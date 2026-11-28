@@ -4,6 +4,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Security
+
+- A very long value typed into a few settings (a storage folder path, a pasted cloud-drive sign-in token, an SSH key fingerprint, or a Compose file in Safe Edit) can no longer make DockNest unresponsive for everyone while it is checked.
+- Recovery Guide restore commands now work when an app's folder path contains "!": pasted into a terminal, they no longer fail with "event not found".
+
 ## [3.0.4] - 2026-11-28
 
 ### Fixed
