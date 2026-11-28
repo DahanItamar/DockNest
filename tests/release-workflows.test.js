@@ -65,11 +65,14 @@ test('release.yml publishes final vX.Y.Z tags only, after Verify and a candidate
   // the beta gate are skipped on it, and the release gate above accepts only a push run, so it can never stand in for
   // the Verify result of main.
   assert.match(ciOn, /\n {2}workflow_dispatch:\n {4}inputs:\n {6}only:\n/);
-  assert.match(ci, /\n {2}linux-integration:\n {4}if: github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.draft == false\n/);
+  // The slow Linux suite runs in shards (scripts/ci-shards.js) on these events; the required linux-integration check is
+  // their fail-closed aggregate on the same events (tests/ci-shards.test.js).
+  assert.match(ci, /\n {2}linux-integration-shard:\n {4}if: github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.draft == false\n/);
   // The gate runs even when a need failed (a skipped required check would count as passing) and then fails itself
   // unless every need succeeded; it stays skipped on drafts and manual runs, like the integration chain.
   assert.match(ci, /\n {2}controlled-beta-gate:\n {4}if: always\(\) && github\.event_name != 'workflow_dispatch' && \(github\.event_name == 'push' \|\| github\.event\.pull_request\.draft == false\)\n {4}needs: \[privacy, check, helper-runtime, browser, linux-integration, mongo-integration\]\n {4}runs-on: [^\n]+\n {4}steps:\n {6}- name: Every needed job passed\n {8}env:\n {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}\n[^]*?job\.result!=='success'[^]*?process\.exit\(1\)/);
-  for (const job of ['privacy', 'check', 'browser', 'upgrade', 's3-integration']) assert.match(ci, new RegExp(`\n {2}${job}:\n {4}if: github\.event_name != 'workflow_dispatch'\n`), `${job} is skipped on a manual run`);
+  for (const job of ['privacy', 'check', 'browser-shard', 'upgrade', 's3-integration']) assert.match(ci, new RegExp(`\n {2}${job}:\n {4}if: github\.event_name != 'workflow_dispatch'\n`), `${job} is skipped on a manual run`);
+  assert.match(ci, /\n {2}browser:\n {4}if: always\(\) && github\.event_name != 'workflow_dispatch'\n/, 'the browser aggregate is skipped on a manual run');
   assert.match(ci, /INTEGRATION_ONLY: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.only \|\| '' \}\}/);
   assert.match(text, /^permissions:\n {2}contents: read\n/m);
 });
