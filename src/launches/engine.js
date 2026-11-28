@@ -9,6 +9,7 @@
 //   They never reach the launch row, a log line, an audit row or an answer. The deploy key is read from its sealed row
 //   only for the helper request.
 import { CronExpressionParser } from 'cron-parser';
+import { backupDefaults } from '../backup-defaults.js';
 import { isIP } from 'node:net';
 import { db, id, audit, transaction } from '../db.js';
 import { seal, open } from '../crypto.js';
@@ -479,7 +480,8 @@ function quietTime(serverId, chosen) {
   for (let slot = 0; slot < 16; slot++) { const hour = 2 + Math.floor(slot / 4), minute = (slot % 4) * 15; if (!used.has(`${minute} ${hour} * * *`)) return { hour, minute }; }
   return { hour: 3, minute: 0 };
 }
-const policyZone = serverId => db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
+// A saved default time zone (Settings > Backup defaults) wins; otherwise the zone of the server's first app, then UTC.
+const policyZone = serverId => (({ saved, timezone }) => saved ? timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
 // Certificate failures that happen after certbot found the domain pointing here (remote/helper/launch.py): only these
 // mean http:// reaches this server. Refusals and a missing certbot say nothing about DNS.
 export const AFTER_DNS_FAILURES = Object.freeze(['RATE_LIMITED', 'CAA_REFUSED', 'CERT_FAILED', 'NO_ACCOUNT_EMAIL']);
@@ -533,7 +535,7 @@ function saveSite(launch, steps) {
     const conflict = coverageConflict(launch.server_id, config);
     if (conflict) throw Object.assign(new Error(conflict.error), { code: conflict.code });
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, launch.server_id, launch.domain, JSON.stringify(config), at);
-    db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,7,?)').run(siteId, schedule, zone, nextRun);
+    db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,?,?)').run(siteId, schedule, zone, backupDefaults(db).retention, nextRun);
     // Restore tests weekly on the chosen test server; with none, off with the reason the site page shows.
     const testServer = launch.options.testServerId && launch.options.testServerId !== launch.server_id ? serverRow(launch.options.testServerId) : null;
     const others = db.prepare('SELECT COUNT(*) AS n FROM servers WHERE id<>?').get(launch.server_id).n;

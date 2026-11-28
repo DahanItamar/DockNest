@@ -2,6 +2,17 @@
 
 All notable changes to DockNest are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and DockNest uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [docs/upgrading.md](docs/upgrading.md) describes what stays stable within a major version and the deprecation policy. Detailed notes for each release live in [docs/releases](docs/releases).
 
+## [3.0.3] - 2026-11-28
+
+### New
+
+- Backup defaults: set the schedule, time zone, number of backups to keep, and whether the schedule starts on, for every new app. Open it from Settings or from Apps & Schedules. Apps you already added keep their own schedule; nothing changes until you save defaults ([#304](https://github.com/DahanItamar/DockNest/issues/304)).
+- Add app shows the schedule the new app will get, and Change sets a different one for that app.
+
+### Improved
+
+- A new schedule editor for Backup defaults, Add app and each app's Schedule: hourly (every 1 to 12 hours), daily, weekly on several days, monthly or cron, with the next three runs shown in the chosen time zone.
+
 ## [3.0.2] - 2026-11-25
 
 ### Fixed

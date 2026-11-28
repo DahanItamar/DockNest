@@ -67,6 +67,7 @@ import { inspectNas } from './nas/service.js';
 import { forgetRuntime } from './nas/runtime-prepare.js';
 import { nasWizard, loginHint } from './nas/guidance.js';
 import { nasEnabled, nasGates, setNasEnabled, withoutGated, GATED_KINDS } from './nas/gate.js';
+import { backupDefaults, saveBackupDefaults, newAppPolicy, previewRuns } from './backup-defaults.js';
 await clearInterruptedExports();
 
 export const app = express();
@@ -227,6 +228,11 @@ for (const [name, { table, time, only }] of Object.entries(histories)) app.get('
   res.json({ items: page.map(row => { if (backups) { const { path: _path, ...rest } = row; return { ...view(rest, verifications), restoreTest: tested.get(rest.id) ?? notTested, ...copies.get(rest.id), ...chains.get(rest.id) }; } return view(row, verifications); }), nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last[time], last.id])).toString('base64url') : null });
 });
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
+// Settings > Backup defaults (issue #304): any signed-in role may read what new apps start with; only an administrator changes it.
+app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
+app.put('/api/settings/backup-defaults', requireAdmin, (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{schedule:saved.schedule,timezone:saved.timezone,retention:saved.retention,enabled:saved.enabled}); res.json(saved); });
+// Any signed-in role: operators edit app schedules too, and the preview only computes dates.
+app.post('/api/settings/backup-defaults/preview', (req,res) => res.json(previewRuns(req.body)));
 app.get('/api/settings/nas', requireAdmin, (_req,res) => res.json(nasGates(db)));
 app.put('/api/settings/nas/:kind', requireAdmin, (req,res) => { const kind=z.enum(GATED_KINDS).parse(req.params.kind),{enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body); setNasEnabled(kind,enabled,db); audit(req.user.id,`settings.${kind}_${enabled?'on':'off'}`); res.json(nasGates(db)); });
 app.post('/api/servers/prepare-key', requireAdmin, rateLimit('server-key',5), async (req,res) => {
@@ -361,6 +367,7 @@ const runtimeProblem = (runtime, server, saved) => {
 };
 app.post('/api/sites', async (req, res) => {
   const data = siteSchema.parse(req.body), server = getServer(data.serverId);
+  const policy = newAppPolicy(db, new Date(), req.body?.policy ?? null); // Refuses a bad wizard schedule before anything is saved.
   { const problem = runtimeProblem(data.config.runtime, server); if (problem) return res.status(400).json({ error: problem }); }
   { const problem = sqliteListProblem(data.config.services, []); if (problem) return res.status(400).json({ error: problem }); } const siteId = id();
   const settings = normalizedSite(data, siteId);
@@ -369,7 +376,7 @@ app.post('/api/sites', async (req, res) => {
   const conflict = coverageConflict(data.serverId, settings);
   if (conflict) return res.status(409).json(conflict);
   db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, data.serverId, data.name, JSON.stringify(settings), now());
-  db.prepare('INSERT INTO policies VALUES (?,0,?,?,7,NULL)').run(siteId, '0 2 * * *', 'Asia/Jerusalem');
+  db.prepare('INSERT INTO policies VALUES (?,?,?,?,?,?)').run(siteId, Number(policy.enabled), policy.schedule, policy.timezone, policy.retention, policy.nextRun);
   audit(req.user.id, 'site.create', siteId); res.status(201).json(getSite(siteId));
 });
 // The current saved site: the failed-backup fix view reads it right before it changes a SQLite list.

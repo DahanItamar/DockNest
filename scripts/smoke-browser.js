@@ -206,7 +206,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Add app',exact:true}).click();
   await siteDialog.waitFor({state:'hidden'});assert.equal(createdSites,1);
   assert.equal(maintenanceSetups,1,'Adding the site sets up its maintenance page once');
-  await page.getByText('App added with its maintenance page, tested on your domain. Set its schedule when ready.').waitFor();
+  await page.getByText('App added with its maintenance page, tested on your domain. Its schedule is off until you turn it on.').waitFor();
   await page.route('**/api/sites/fixture-site',route=>{
     if(route.request().method()==='DELETE'){fixtureSites=[];fixturePolicies=[];return route.fulfill({json:{id:'fixture-site',removed:true,backupsPreserved:true}});}
     assert.equal(route.request().method(),'PATCH');const body=route.request().postDataJSON();assert.equal(body.name,'My shop edited');
@@ -247,12 +247,12 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   });
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
   const scheduleDialog=page.getByRole('dialog');
-  assert.equal(await scheduleDialog.getByLabel('Back up',{exact:true}).inputValue(),'daily');
-  await scheduleDialog.getByLabel('Hour (00–23)',{exact:true}).selectOption('23');
-  await scheduleDialog.getByLabel('Minute (00–59)',{exact:true}).selectOption('45');
-  await scheduleDialog.getByText(/Every day at 23:45/).waitFor();
-  await scheduleDialog.getByText('View cron fields',{exact:true}).click();
-  assert.equal(await scheduleDialog.locator('.cron-separator').count(),4,'Cron preview separates five labelled fields with pipes');
+  // One schedule editor (web/schedule-editor.jsx): frequency tabs, a time field and the next runs.
+  assert.equal(await scheduleDialog.getByRole('radio',{name:'Daily'}).isChecked(),true);
+  await scheduleDialog.getByLabel('Time',{exact:true}).fill('23:45');
+  await scheduleDialog.getByText('Every day at 23:45',{exact:true}).waitFor();
+  await scheduleDialog.getByRole('list',{name:'Next runs'}).waitFor();
+  assert.equal(await scheduleDialog.getByRole('list',{name:'Next runs'}).getByRole('listitem').count(),3,'The preview lists the next three runs');
   await page.screenshot({path:path.join(screenshotDir,'schedule-desktop.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Schedule fits mobile');
@@ -261,22 +261,23 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();
   await scheduleDialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
-  assert.equal(await scheduleDialog.getByLabel('Hour (00–23)',{exact:true}).inputValue(),'23','Saved 24-hour time survives reopening');
+  assert.equal(await scheduleDialog.getByLabel('Time',{exact:true}).inputValue(),'23:45','Saved 24-hour time survives reopening');
   expectedSchedule='15 9 * * 5';
-  await scheduleDialog.getByLabel('Back up',{exact:true}).selectOption('weekly');
-  await scheduleDialog.getByLabel('Day of the week',{exact:true}).selectOption('5');
-  await scheduleDialog.getByLabel('Hour (00–23)',{exact:true}).selectOption('9');
-  await scheduleDialog.getByLabel('Minute (00–59)',{exact:true}).selectOption('15');
-  await scheduleDialog.getByText(/Every Friday at 09:15/).waitFor();
+  await scheduleDialog.getByRole('radio',{name:'Weekly'}).check();
+  await scheduleDialog.getByRole('button',{name:'Mon',exact:true}).click();
+  await scheduleDialog.getByRole('button',{name:'Fri',exact:true}).click();
+  await scheduleDialog.getByLabel('Time',{exact:true}).fill('09:15');
+  await scheduleDialog.getByText('Every Friday at 09:15',{exact:true}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
-  expectedSchedule='0 */6 * * *';
-  await scheduleDialog.getByLabel('Back up',{exact:true}).selectOption('custom');
-  await scheduleDialog.getByLabel('Custom cron expression',{exact:true}).fill(expectedSchedule);
+  expectedSchedule='0 9-17 * * 1-5';
+  await scheduleDialog.getByRole('radio',{name:'Cron'}).check();
+  await scheduleDialog.getByLabel('Cron expression',{exact:true}).fill(expectedSchedule);
+  await scheduleDialog.getByText('Custom: '+expectedSchedule,{exact:true}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
-  assert.equal(await scheduleDialog.getByLabel('Back up',{exact:true}).inputValue(),'custom','Unrecognized schedules remain custom rather than silently changing');
-  assert.equal(await scheduleDialog.getByLabel('Custom cron expression',{exact:true}).inputValue(),expectedSchedule);
+  assert.equal(await scheduleDialog.getByRole('radio',{name:'Cron'}).isChecked(),true,'Unrecognized schedules remain custom rather than silently changing');
+  assert.equal(await scheduleDialog.getByLabel('Cron expression',{exact:true}).inputValue(),expectedSchedule);
   await scheduleDialog.getByRole('button',{name:'Cancel',exact:true}).click();
   await page.route('**/api/sites/fixture-site/readiness',route=>route.fulfill({json:{ready:false,readOnly:true,checks:[{name:'Containers and configuration files',ok:true,message:'Ready'},{name:'Maintenance proxy and website',ok:false,message:'Deploy the maintenance page and integrate it with the source proxy.'}]}}));
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Check readiness'}).click();

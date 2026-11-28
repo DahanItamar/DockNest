@@ -26,6 +26,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 - Discovers the Docker projects and static nginx sites on each server you connect.
 - Backs up each app on its own schedule to encrypted SFTP or S3-compatible storage. Connect storage starts with a provider (own server or NAS, Hetzner, rsync.net, MinIO, Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or another) and fills in its defaults.
 - Verifies recovery points and restores them to a separate copy. The live app is not overwritten.
+- New in 3.0.3: Backup defaults for new apps (schedule, time zone, backups to keep), shown in Add app, and a new schedule editor with hourly, weekly on several days, monthly and cron options and the next runs.
 - New in 3.0.0 (3.0.1-3.0.2 make the browser tab icon follow your accent colour): a notification center; measured recovery time per app; monthly client reports as a PDF, downloaded or emailed; cloud drives as storage (Google Drive, OneDrive, Dropbox, WebDAV, SMB, a local folder); NAS servers (TrueNAS SCALE; Unraid and Synology as early access in Settings); Podman and rootless Docker apps; security hardening (12 to 128 character system passwords, sign-in pause after repeated failures, checksum-pinned helper images); a new look with a choice of accent colour (Settings > Appearance), with a smooth fade when you change it or switch light and dark.
 - Shows live progress, the steps of each job and the reason when one fails.
 
@@ -36,7 +37,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 
 **Backup and restore**
 - Captures images, volumes, bind mounts, writable layers and databases. Database capture is handled for PostgreSQL, MySQL/MariaDB, Redis/Valkey and MongoDB. PostgreSQL, MySQL, MariaDB, Redis and Valkey can also stay running while a consistent dump is taken ([online dumps](docs/online-dumps.md), opt-in per app in the app settings). SQLite files you declare are checked and captured, and you can edit that list per service in the app settings.
-- Per-app schedules, retention, and pinned backups.
+- Per-app schedules, retention, and pinned backups. Backup defaults (Settings, or Apps & Schedules) set the schedule, time zone and retention every new app starts with; Add app shows them and can change them for that app. Schedules can run hourly, daily, weekly on several days, monthly or by cron, and show their next runs.
 - Adding an app hides containers that are already backed up on that server, and DockNest refuses a duplicate that would back up the same container twice.
 - Restore to a separate copy; DockNest does not replace a live app by itself.
 - Apps started with plain `docker run` are backed up too, with a readable Compose file and env files in the encrypted backup that recreate them with the same settings.
