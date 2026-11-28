@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Improved
+
+- Screen readers and voice control now hear the names you see: the menu's Dashboard item, the Collapse menu button, the DockNest logo, and the apps and storage in the phone Map list. The selected Month or Year button on the dashboard is easier to read.
+
 ## [3.0.4] - 2026-11-28
 
 ### Fixed
