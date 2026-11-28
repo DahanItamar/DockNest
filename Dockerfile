@@ -5,8 +5,8 @@
 # no binary: cloud-drive destinations then report that rclone is missing, everything else works as before.
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS rclone
 LABEL io.github.dahanitamar.docknest=build
-ARG RCLONE_VERSION=v1.70.3
-ARG RCLONE_SHA256=7d69057e69385f6514a9684c7eaa424d972096b130284bb34dd967c4ed4f9dad
+ARG RCLONE_VERSION=v1.76.0
+ARG RCLONE_SHA256=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
 RUN mkdir /out && if [ "$(dpkg --print-architecture)" = amd64 ]; then  apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*  && curl -fsSL -o /tmp/rclone.zip "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip"  && echo "${RCLONE_SHA256}  /tmp/rclone.zip" | sha256sum -c -  && unzip -j /tmp/rclone.zip "rclone-${RCLONE_VERSION}-linux-amd64/rclone" -d /out && chmod 0755 /out/rclone; fi
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
 # Every image this file produces carries this label, so scripts/upgrade.sh can prove an untagged image is DockNest's own
