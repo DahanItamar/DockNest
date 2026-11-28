@@ -5,8 +5,9 @@ import {FREQUENCIES,HOUR_STEPS,DAYS,parseSchedule,scheduleCron,describeCron} fro
 // One schedule editor for Backup defaults, the Add app wizard and each app's Schedule dialog: frequency tabs, the
 // matching time fields, the time zone and a live preview of the next runs. It reports {schedule, timezone, valid}.
 export function Field({label,help,options,className='',...props}){
- const id=useId();
- return <label className={'field '+className}><span>{label}</span>{options?<select {...props} aria-describedby={help?id:undefined}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:<input {...props} aria-describedby={help?id:undefined}/>}{help&&<small id={id}>{help}</small>}</label>;
+ // The control is named by its label only; the help text describes it.
+ const id=useId(),control={...props,'aria-labelledby':id+'-label','aria-describedby':help?id+'-help':undefined};
+ return <label className={'field '+className}><span id={id+'-label'}>{label}</span>{options?<select {...control}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:<input {...control}/>}{help&&<small id={id+'-help'}>{help}</small>}</label>;
 }
 const browserZone=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{return '';}})();
 export const zoneName=zone=>(timeZoneOptions(zone).find(([value])=>value===zone)||[zone,zone])[1];

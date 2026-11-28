@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareServerKey, serverReportCommand } from '../src/server-onboarding.js';
+import { LEGACY_BACKUP_DEFAULTS, previewRuns } from '../src/backup-defaults.js';
 const baseUrl = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const screenshotDir = process.env.TEST_SCREENSHOT_DIR || 'data/screenshots';
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
@@ -60,6 +61,9 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.getByRole('navigation').getByRole('button',{name:'Servers',exact:true}).click();
   // Wizard requests stay inside browser fixtures; no real remote connection or key installation occurs.
   const prepared = await prepareServerKey();
+  // Backup defaults as a fresh install has them (nothing saved), and the schedule preview computed like the server does.
+  await page.route('**/api/settings/backup-defaults', route => route.fulfill({json:{...LEGACY_BACKUP_DEFAULTS,saved:false}}));
+  await page.route('**/api/settings/backup-defaults/preview', route => route.fulfill({json:previewRuns(route.request().postDataJSON())}));
   await page.route('**/api/servers/onboarding', route => route.fulfill({json:{reportCommand:serverReportCommand}}));
   await page.route('**/api/servers/prepare-key', route => route.fulfill({json:prepared}));
   let saved = 0;
