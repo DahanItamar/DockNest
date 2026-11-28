@@ -8,6 +8,7 @@ import { mkdir, readdir, realpath, rename, rm, stat, statfs, open as openFile, a
 import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
 import { filesystemCapacity } from '../storage-capacity.js';
+import { trimTrailing } from '../../shared/trim.js';
 
 export const scheme = 'folder', label = 'Local folder';
 const fail = (message, extra = {}) => Object.assign(new Error(message), { status: 400, expose: true, ...extra });
@@ -31,7 +32,7 @@ export async function checkFolder(value) {
   return { path: real, sameDisk: attrs.dev === (await stat(data)).dev };
 }
 
-const rootDir = options => options.root === '/' ? '' : options.root.replace(/\/+$/, '');
+const rootDir = options => options.root === '/' ? '' : trimTrailing(options.root, '/');
 export function resolve(options, remote) {
   if (typeof remote !== 'string' || /[\u0000-\u001f\u007f\\]/.test(remote)) throw new Error('Backup path is outside managed folder storage');
   const normalized = path.posix.resolve(remote);

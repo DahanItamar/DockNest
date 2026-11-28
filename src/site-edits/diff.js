@@ -81,7 +81,8 @@ const SECRET_NAME = /(PASS(WORD|WD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTI
 export function inlineSecretKeys(text) {
   const keys = new Set();
   for (const line of splitLines(text)) {
-    const match = /^\s*-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*[:=]\s*(.*)$/.exec(line);
+    // Leading white space is trimmed first: "^\s*-?\s*" is quadratic on a long line of spaces.
+    const match = /^-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*[:=]\s*(.*)$/.exec(line.trimStart());
     if (!match || !SECRET_NAME.test(match[1])) continue;
     const value = match[2].trim().replace(/^["']|["']$/g, '');
     if (value && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*/.test(value) && !value.startsWith('#')) keys.add(match[1]);
