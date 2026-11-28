@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.4] - 2026-11-28
+
 ### Fixed
 
 - SFTP storage on a NAS (such as UGREEN UGOS Pro) whose backup folder sits inside a share root no longer fails the connection test with "Permission denied". When the storage really refuses to create the folder or write in it, the message now says what to do ([#306](https://github.com/DahanItamar/DockNest/issues/306)).
