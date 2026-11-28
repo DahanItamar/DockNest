@@ -10,7 +10,7 @@ export function Field({label,help,options,className='',...props}){
  return <label className={'field '+className}><span id={id+'-label'}>{label}</span>{options?<select {...control}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:<input {...control}/>}{help&&<small id={id+'-help'}>{help}</small>}</label>;
 }
 const browserZone=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{return '';}})();
-export const zoneName=zone=>(timeZoneOptions(zone).find(([value])=>value===zone)||[zone,zone])[1];
+export const zoneName=zone=>String((timeZoneOptions(zone).find(([value])=>value===zone)||[zone,zone||''])[1]);
 export const zoneCity=zone=>zoneName(zone).replace(/\s\(.*\)$/,'');
 const formatRun=(iso,zone)=>{try{return new Intl.DateTimeFormat('en-GB',{timeZone:zone,weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso));}catch{return iso;}};
 // "Every Sunday at 03:30 · Chicago · keep 14"

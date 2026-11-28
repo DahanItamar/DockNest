@@ -18,7 +18,7 @@ import {detectDatabases,reviewText} from './online-dumps.js';
 import {sqliteGroups,sqliteProblem,mergeSqliteFiles} from './sqlite-files.js';
 import {ScheduleEditor,policySummary,zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
-import {KeepAndStart} from './backup-defaults.jsx';
+import {KeepAndStart,validDefaults} from './backup-defaults.jsx';
 const containerStatus=container=>typeof container.state==='object'?container.state.status:container.state||container.State?.Status||'unknown';
 
 function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
@@ -47,7 +47,7 @@ export function SiteWizard({canSetUpMaintenance=false,engines=[],api,Field,serve
  const [autoMaintenance,setAutoMaintenance]=useState(true);
  // A new app starts on the saved Backup defaults; Change edits this app's schedule before it is saved.
  const [policy,setPolicy]=useState(null),[policyOpen,setPolicyOpen]=useState(false);
- useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live)setPolicy({schedule:d.schedule,timezone:d.timezone,retention:String(d.retention),enabled:Boolean(d.enabled),valid:true});}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
+ useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d))setPolicy({schedule:d.schedule,timezone:d.timezone,retention:String(d.retention),enabled:Boolean(d.enabled),valid:true});}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
  const policyKeep=Number(policy?.retention),policyOk=!policy||(policy.valid&&Number.isInteger(policyKeep)&&policyKeep>=1&&policyKeep<=1000);
  const [step,setStep]=useState(initialSite?'details':'select'),[serverId,setServerId]=useState(initialSite?.serverId||initialSite?.server_id||initialServer||(servers.length===1?servers[0].id:''));
  const [containers,setContainers]=useState([]),[primary,setPrimary]=useState(initialSite?.config.containers?.[0]||''),[additional,setAdditional]=useState(initialSite?.config.containers?.slice(1)||[]);

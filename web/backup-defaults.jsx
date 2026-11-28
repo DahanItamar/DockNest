@@ -39,10 +39,11 @@ function BackupDefaultsDialog({api,saved,onClose,onSaved}){
  </form></Sheet></div>;
 }
 
-// One load per mount; the dialog opens on the saved values.
+export const validDefaults=r=>typeof r?.schedule==='string'&&typeof r?.timezone==='string'&&Number.isInteger(r?.retention);
+// One load per mount; the dialog opens on the saved values. A malformed answer shows the error, never a crash.
 export function useBackupDefaults(api){
  const [saved,setSaved]=useState(null),[error,setError]=useState('');
- useEffect(()=>{let live=true;api('/settings/backup-defaults').then(r=>{if(live)setSaved(r)}).catch(()=>{if(live)setError('Backup defaults could not be loaded.')});return()=>{live=false}},[api]);
+ useEffect(()=>{let live=true;api('/settings/backup-defaults').then(r=>{if(!live)return;if(validDefaults(r))setSaved(r);else setError('Backup defaults could not be loaded.')}).catch(()=>{if(live)setError('Backup defaults could not be loaded.')});return()=>{live=false}},[api]);
  return {saved,setSaved,error};
 }
 // Settings drawer: a one-line summary and Edit; the editor opens as a dialog.
