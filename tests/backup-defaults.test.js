@@ -83,3 +83,12 @@ test('a schedule chosen in Add app wins over the defaults, and a bad one saves n
  const policy=db.prepare('SELECT * FROM policies WHERE site_id=?').get((await r.json()).id);
  assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention,next_run:policy.next_run},{enabled:0,schedule:'0 */6 * * *',timezone:'Europe/London',retention:3,next_run:null});
 });
+
+test('a weekly schedule with no day is refused, never saved as Monday',async()=>{
+ const {parseSchedule,scheduleCron}=await import('../web/backup-defaults-schedule.js');
+ const empty=scheduleCron({...parseSchedule('30 3 * * 0'),days:[]});
+ assert.notEqual(empty.split(/s+/).length,5);
+ const site=db.prepare("SELECT site_id FROM policies LIMIT 1").get().site_id,before=db.prepare('SELECT * FROM policies WHERE site_id=?').get(site);
+ const r=await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:empty,timezone:'UTC',retention:7})});
+ assert.equal(r.status,400);assert.deepEqual(db.prepare('SELECT * FROM policies WHERE site_id=?').get(site),before);
+});

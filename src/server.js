@@ -67,7 +67,7 @@ import { inspectNas } from './nas/service.js';
 import { forgetRuntime } from './nas/runtime-prepare.js';
 import { nasWizard, loginHint } from './nas/guidance.js';
 import { nasEnabled, nasGates, setNasEnabled, withoutGated, GATED_KINDS } from './nas/gate.js';
-import { backupDefaults, saveBackupDefaults, newAppPolicy, previewRuns } from './backup-defaults.js';
+import { backupDefaults, saveBackupDefaults, newAppPolicy, previewRuns, validCron } from './backup-defaults.js';
 await clearInterruptedExports();
 
 export const app = express();
@@ -409,6 +409,7 @@ app.post('/api/sites/:id/policy', (req, res) => {
   if(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id))return res.status(409).json({error:'This app was removed from active apps.'});
   const data = z.object({ enabled: z.boolean(), schedule: z.string().max(100), timezone: z.string().max(100), retention: z.number().int().min(1).max(1000) }).parse(req.body);
   new Intl.DateTimeFormat('en', { timeZone: data.timezone });
+  if (!validCron(data.schedule, data.timezone)) return res.status(400).json({ error: 'Choose a valid schedule: at least one day for a weekly schedule, or five cron fields.' });
   const next = CronExpressionParser.parse(data.schedule, { tz: data.timezone }).next().toISOString();
   db.prepare('UPDATE policies SET enabled=?,schedule=?,timezone=?,retention=?,next_run=? WHERE site_id=?').run(Number(data.enabled), data.schedule, data.timezone, data.retention, next, site.id);
   audit(req.user.id, 'policy.update', site.id, data); res.json({ ...data, next_run: next });

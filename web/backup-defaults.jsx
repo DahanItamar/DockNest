@@ -4,6 +4,7 @@ import {Sheet} from './map/MoveFlow.jsx';
 import './map/map.css';
 import {SwitchRow} from './connections/parts.jsx';
 import {ScheduleEditor,Field,policySummary} from './schedule-editor.jsx';
+import {parseSchedule,scheduleCron} from './backup-defaults-schedule.js';
 
 // Settings > Backup defaults (issue #304): the schedule, time zone and retention new apps start with.
 const retentionValue=text=>{const n=Number(text);return Number.isInteger(n)&&n>=1&&n<=1000?n:null;};
@@ -21,7 +22,7 @@ function BackupDefaultsDialog({api,saved,onClose,onSaved}){
  const [retention,setRetention]=useState(String(saved.retention)),[enabled,setEnabled]=useState(Boolean(saved.enabled));
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const keep=retentionValue(retention);
- const dirty=schedule.schedule!==saved.schedule||schedule.timezone!==saved.timezone||keep!==saved.retention||enabled!==Boolean(saved.enabled);
+ const dirty=schedule.schedule!==scheduleCron(parseSchedule(saved.schedule))||schedule.timezone!==saved.timezone||keep!==saved.retention||enabled!==Boolean(saved.enabled);
  const valid=schedule.valid&&keep!==null;
  async function save(event){
   event.preventDefault();if(busy||!dirty||!valid)return;

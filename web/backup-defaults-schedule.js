@@ -32,7 +32,7 @@ export function scheduleCron(state){
  if(state.frequency==='custom')return String(state.cron||'').trim();
  if(state.frequency==='hourly')return `${Number(state.minute)||0} ${Number(state.every)>1?'*/'+Number(state.every):'*'} * * *`;
  const [h,m]=String(state.time||'02:00').split(':').map(Number);
- if(state.frequency==='weekly')return `${m} ${h} * * ${(state.days?.length?DAYS.map(([d])=>d).filter(d=>state.days.includes(d)):['1']).join(',')}`;
+ if(state.frequency==='weekly')return `${m} ${h} * * ${DAYS.map(([d])=>d).filter(d=>state.days?.includes(d)).join(',')}`.trim();
  if(state.frequency==='monthly')return `${m} ${h} ${Number(state.monthDay)||1} * *`;
  return `${m} ${h} * * *`;
 }

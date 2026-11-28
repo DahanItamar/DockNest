@@ -8,7 +8,7 @@ const KEY = 'backup_defaults';
 export const LEGACY_BACKUP_DEFAULTS = Object.freeze({ schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7, enabled: false });
 
 const validZone = zone => { try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; } };
-const validCron = (schedule, timezone) => { try { CronExpressionParser.parse(schedule, { tz: validZone(timezone) ? timezone : 'UTC' }).next(); return schedule.trim().split(/\s+/).length === 5; } catch { return false; } };
+export const validCron = (schedule, timezone) => { try { CronExpressionParser.parse(schedule, { tz: validZone(timezone) ? timezone : 'UTC' }).next(); return schedule.trim().split(/\s+/).length === 5; } catch { return false; } };
 export const backupDefaultsSchema = z.object({
   schedule: z.string().trim().min(9).max(100),
   timezone: z.string().trim().min(1).max(100).refine(validZone, 'Choose a valid time zone.'),
