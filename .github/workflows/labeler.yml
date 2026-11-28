@@ -14,3 +14,20 @@ jobs:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           sync-labels: false
+  size:
+    runs-on: ubuntu-26.04
+    steps:
+      # Size labels (size/xs to size/xl) from changed lines; lock files and built files do not count.
+      - uses: CodelyTV/pr-size-labeler@19c335e7695ba922de938806dd129f0a9b992644 # v1.12.0
+        with:
+          xs_label: 'size/xs'
+          xs_max_size: '20'
+          s_label: 'size/s'
+          s_max_size: '100'
+          m_label: 'size/m'
+          m_max_size: '400'
+          l_label: 'size/l'
+          l_max_size: '1000'
+          xl_label: 'size/xl'
+          fail_if_xl: 'false'
+          files_to_ignore: 'package-lock.json dist/* build/*'

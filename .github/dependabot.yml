@@ -23,3 +23,14 @@ updates:
         patterns: ['*']
     commit-message:
       prefix: ci
+  # Base images are pinned by digest; these keep the digests current (security fixes in Debian and Alpine).
+  - package-ecosystem: docker
+    directories: ['/', '/helper-runtime']
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      base-images:
+        patterns: ['*']
+    commit-message:
+      prefix: build

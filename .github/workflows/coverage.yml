@@ -1,5 +1,5 @@
-name: Coverage
-# Line coverage of the API, worker and shared code from the Node test suite (Node's built-in coverage, no extra
+name: Coverage and size
+# Bundle size of the built UI, and line coverage of the API, worker and shared code from the Node test suite (Node's built-in coverage, no extra
 # service). Informational: the numbers go to the run summary and an lcov artifact; the Verify workflow decides merges.
 on:
   pull_request:
@@ -30,6 +30,9 @@ jobs:
           --test-reporter=dot --test-reporter-destination=stdout
           --test-reporter=lcov --test-reporter-destination=lcov.info
           tests/*.test.js
+      - name: Bundle size
+        if: always()
+        run: node scripts/bundle-size.js dist >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage summary
         if: always()
         run: node scripts/coverage-summary.js lcov.info >> "$GITHUB_STEP_SUMMARY"
