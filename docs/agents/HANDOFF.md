@@ -10,7 +10,7 @@ State of the project on 2026-10-22: release 2.1.0 is out and 2.2.0 is in integra
 
 ## How the work is organised
 
-- One branch and pull request per section of work, one commit per section, conventional commit messages. `main` is protected by five required checks: privacy, check, browser, linux-integration, controlled-beta-gate.
+- One branch and pull request per section of work, one commit per section, conventional commit messages. `main` is protected by the required checks privacy, check, browser, linux-integration, controlled-beta-gate and s3-integration. `browser` and `linux-integration` are the fail-closed aggregates of four parallel shards each (`scripts/ci-shards.js`).
 - Merge only when the pull request and the latest `main` run are both green. The only exception is a pull request that fixes a red `main`, after its cause is verified.
 - Releases: no public release candidates. Merge the release pull request with the final version, wait for `Verify`, run the release-validation workflow from `main` with the merge commit as `candidate`, then tag that commit `vX.Y.Z`. `release.yml` refuses pre-release tags and any tag without both green runs. See the release order in [release-validation.md](../release-validation.md#release-order).
 - Schema changes are new numbered migrations in `src/migrations.js`; mark purely additive ones `compatible: true` so older releases can still run on the database.
