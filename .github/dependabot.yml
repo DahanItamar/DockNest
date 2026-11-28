@@ -1,0 +1,25 @@
+# Security updates open on their own when an advisory hits a dependency (repository setting). These are the regular
+# version updates: one grouped pull request a month per ecosystem, so pinned actions and packages do not go stale
+# silently. Every pull request still runs the full Verify suite before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci

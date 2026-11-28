@@ -1,0 +1,22 @@
+name: Welcome
+# A short thank-you on someone's first issue or pull request here. It posts one comment and runs no code from them.
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+permissions:
+  issues: write
+  pull-requests: write
+jobs:
+  greet:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
+        with:
+          issue_message: |
+            Thanks for opening your first DockNest issue! A maintainer will look at it soon.
+
+            For a failure, the DockNest version, how it is installed and the exact message help most. Please leave out passwords, keys, host names and IP addresses.
+          pr_message: |
+            Thanks for your first pull request to DockNest! The Verify checks run automatically. Please see [CONTRIBUTING.md](https://github.com/DahanItamar/DockNest/blob/main/CONTRIBUTING.md) and add a line under `[Unreleased]` in CHANGELOG.md for anything users will notice.
