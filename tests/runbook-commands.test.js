@@ -142,6 +142,20 @@ test('restore a single container from its snapshot, with its bind and volume mou
   assert.ok(text.includes('<storage-secret-key>'));
 });
 
+const bash = spawnSync('bash', ['-c', 'exit 0']).status === 0;
+test('a mount path with "!" survives history expansion when pasted into an interactive bash', { skip: !bash && 'needs bash' }, () => {
+  const destination = '/data/a!b "q" $x `y` \\z';
+  const text = all(restoreCommands({ app: { ...compose, kind: 'container', composeFiles: [], configFiles: [] }, backup: backup([{ name: 'app', image: 'app:1', mounts: [{ type: 'bind', destination }] }]), storage: s3, reveal: hidden }));
+  const lines = text.split('\n'), start = lines.findIndex(item => item.startsWith('docker create '));
+  let end = start;
+  while (lines[end].endsWith('\\')) end++;
+  const line = lines.slice(start, end + 1).join('\n');
+  const result = spawnSync('bash', ['-c', `set -o history -o histexpand\nfield() { printf '%s' "$*"; }\ndocker() { printf '%s\\n' "$@"; }\n${line}`], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.ok(result.stdout.split('\n').includes(`type=bind,src=containers 0 Mounts 0 Source,dst=${destination}`), result.stdout);
+});
+
 test('restore a static website: files and nginx settings back, then nginx reloaded', needsShell, () => {
   const app = { folder: 'docs--x', name: 'Docs', kind: 'static', documentRoot: '/var/www/docs site', configFiles: ['/etc/nginx/sites-enabled/docs'], composeFiles: [], domains: ['docs.example.com'] };
   const text = all(restoreCommands({ app, backup: backup([]), storage: sftp, reveal: hidden }));

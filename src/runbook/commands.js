@@ -49,9 +49,11 @@ function command(...words) {
   return [...lines, line].join('\n');
 }
 // A double-quoted word with command substitutions, as in "type=bind,src=$(field ...)": the fixed parts are escaped for
-// double quotes, so the word stays one argument. A long one is cut between characters of its fixed parts.
+// double quotes, so the word stays one argument. A long one is cut between characters of its fixed parts. A "!" leaves the
+// double quotes as a single-quoted '!': pasted into an interactive bash, "!" inside double quotes is history expansion.
+const doubleQuoted = character => (character === '!' ? `"'!'"` : /^["\\$`]$/.test(character) ? '\\' + character : character);
 function join(...parts) {
-  const units = parts.flatMap(part => (typeof part === 'object' ? [part.raw] : [...String(part)].map(character => character.replace(/["\\$`]/, '\\$&'))));
+  const units = parts.flatMap(part => (typeof part === 'object' ? [part.raw] : [...String(part)].map(doubleQuoted)));
   return { raw: double(units.join('')), units };
 }
 const field = (...keys) => raw(`$(field ${keys.join(' ')})`);
