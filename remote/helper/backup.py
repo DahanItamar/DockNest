@@ -412,6 +412,15 @@ def capture_static_stream(req,output):
     (root/'disarmed').touch(mode=0o600);(root/'watchdog.done').touch(mode=0o600);output.flush()
     emit(result={'streamed':True,'root':str(root),'manifest':manifest,'certificates':certificate_facts(),'routing':proxy_routes()})
 
+SHARED_MOUNT_LABEL='docknest.shared-mount'
+SHARED_MOUNT_REFUSED="A running container outside the site shares a mount. Stop it, mount the folder read-only in it, or add the label docknest.shared-mount=ignore to it if it never changes this app's data."
+def shared_mount_acknowledged(c):
+    """The owner set docknest.shared-mount=ignore on this container. Config.Labels also holds the image's LABEL lines, so
+    a label the image already carries is not the owner's acknowledgement and does not count."""
+    if ((c.get('Config') or {}).get('Labels') or {}).get(SHARED_MOUNT_LABEL)!='ignore':return False
+    try:image=json.loads(docker('image','inspect',c['Image']))[0]
+    except Exception:return False
+    return SHARED_MOUNT_LABEL not in ((image.get('Config') or {}).get('Labels') or {})
 def preflight(cfg):
     if cfg.get('deliveryMode','staged') not in ['staged','direct']:raise ValueError('Unsupported backup delivery mode')
     if cfg.get('unresolvedDependencies'):raise ValueError('Resolve required external dependencies before capture')
@@ -459,10 +468,20 @@ def preflight(cfg):
             if not (m['Type']=='bind' and protected_mount(src)):mounts.append(m)
     for c in inspect(others) if others else []:
         if c['Id'] in selected:continue
-        for m in c['Mounts']:
+        # An outside container can only make the copy inconsistent by writing to it. One labelled
+        # docknest.shared-mount=ignore (the owner's explicit acknowledgement, e.g. a Compose management UI that mounts the
+        # projects folder) and a read-only mount (RW false; a missing RW counts as writable) are left out (#307).
+        if shared_mount_acknowledged(c):continue
+        for m in c.get('Mounts') or []:
+            # A tmpfs (Source "") holds no host data; realpath('') would be the helper's working directory.
+            if m.get('Type') not in ('bind','volume') or not m.get('Source') or m.get('RW') is False:continue
             for ours in mounts:
                 a,b=os.path.realpath(m['Source']),os.path.realpath(ours['Source'])
-                if os.path.commonpath([a,b]) in [a,b]:raise ValueError('A running container outside the site shares a mount')
+                if os.path.commonpath([a,b]) in [a,b]:
+                    # Entirely inside a folder this backup excludes: that data is not copied, so the outside container
+                    # cannot change the copy (an app mounting a parent folder that holds other apps' data).
+                    if excluded_path(a,exclusions.get(ours['Source'],[])):continue
+                    raise ValueError(SHARED_MOUNT_REFUSED)
     refuse_protected_sources(cfg)
     for filename in cfg.get('composeFiles',[])+cfg.get('configFiles',[]):
         check_runtime_source(current_runtime(),filename)

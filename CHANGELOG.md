@@ -2,6 +2,15 @@
 
 All notable changes to DockNest are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and DockNest uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [docs/upgrading.md](docs/upgrading.md) describes what stays stable within a major version and the deprecation policy. Detailed notes for each release live in [docs/releases](docs/releases).
 
+## [Unreleased]
+
+## [3.0.4] - 2026-11-28
+
+### Fixed
+
+- SFTP storage on a NAS (such as UGREEN UGOS Pro) whose backup folder sits inside a share root no longer fails the connection test with "Permission denied". When the storage really refuses to create the folder or write in it, the message now says what to do ([#306](https://github.com/DahanItamar/DockNest/issues/306)).
+- Backups no longer refuse an app because a Docker management UI (Arcane, Dockge, Portainer, Komodo) mounts the projects folder. An outside container that mounts the folder read-only is allowed, so is one whose folder this app's backup excludes, and so is one you label `docknest.shared-mount=ignore`. The message now says how to fix it ([#307](https://github.com/DahanItamar/DockNest/issues/307)).
+
 ## [3.0.3] - 2026-11-28
 
 ### New

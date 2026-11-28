@@ -26,6 +26,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 - Discovers the Docker projects and static nginx sites on each server you connect.
 - Backs up each app on its own schedule to encrypted SFTP or S3-compatible storage. Connect storage starts with a provider (own server or NAS, Hetzner, rsync.net, MinIO, Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or another) and fills in its defaults.
 - Verifies recovery points and restores them to a separate copy. The live app is not overwritten.
+- Fixed in 3.0.4: SFTP storage inside a NAS share root (such as UGREEN) connects, and backups work next to Docker management UIs (Arcane, Dockge, Portainer, Komodo) that mount the projects folder.
 - New in 3.0.3: Backup defaults for new apps (schedule, time zone, backups to keep), shown in Add app, and a new schedule editor with hourly, weekly on several days, monthly and cron options and the next runs.
 - New in 3.0.0 (3.0.1-3.0.2 make the browser tab icon follow your accent colour): a notification center; measured recovery time per app; monthly client reports as a PDF, downloaded or emailed; cloud drives as storage (Google Drive, OneDrive, Dropbox, WebDAV, SMB, a local folder); NAS servers (TrueNAS SCALE; Unraid and Synology as early access in Settings); Podman and rootless Docker apps; security hardening (12 to 128 character system passwords, sign-in pause after repeated failures, checksum-pinned helper images); a new look with a choice of accent colour (Settings > Appearance), with a smooth fade when you change it or switch light and dark.
 - Shows live progress, the steps of each job and the reason when one fails.
@@ -204,6 +205,7 @@ Notes:
 
 - ZIP downloads are not encrypted and can contain passwords and keys. Keep them private.
 - To set or change the password on Windows, run `scripts\set-admin-password.ps1`.
+- Using a Docker management UI (Arcane, Dockge, Portainer, Komodo) that mounts your projects folder? Mount it read-only, or add the label `docknest.shared-mount=ignore` to that UI's container, so backups don't refuse the apps under it. See [backup format](docs/backup-format.md).
 
 ## Updating
 

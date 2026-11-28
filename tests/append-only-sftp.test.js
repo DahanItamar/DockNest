@@ -90,6 +90,43 @@ test('detection: a normal destination deletes its probe files and leaves everyth
   assert.ok(fixture.events.every(event => ![event.file, event.from, event.to].includes(folder + '/existing-package.enc')), 'the probe touches only its own files');
 });
 
+test('a server that refuses mkdir of an existing folder (NAS share root) still passes; a missing folder still fails', async () => {
+  normal();
+  const folder = '/share-root/docknest';
+  assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
+  fixture.denied.mkdir.add('/share-root').add('/locked');
+  try {
+    assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
+    // Nothing there: the owner is told the folder was refused and what to do, with no path in the text.
+    await assert.rejects(storage.testStorageTarget(connection('/locked/docknest')), error => error.status === 400 && /refused to create the backup folder/.test(error.message) && !error.message.includes('/locked'));
+  } finally { fixture.denied.mkdir.clear(); }
+});
+
+test('a NAS volume folder the account may pass through but not inspect is accepted only without symlinks', async () => {
+  normal();
+  const folder = '/volume9/share/docknest';
+  assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
+  fixture.denied.mkdir.add('/volume9').add('/volume9/share'); fixture.denied.lstat.add('/volume9');
+  try {
+    assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
+    // The uninspected folder hides a symlink: realpath tells, so the destination is refused.
+    fixture.links.set(folder, '/elsewhere/docknest');
+    await assert.rejects(storage.testStorageTarget(connection(folder)), /without symlinks/);
+    // The backup folder itself must always be inspectable.
+    fixture.links.clear(); fixture.denied.mkdir.add(folder); fixture.denied.lstat.add(folder);
+    await assert.rejects(storage.testStorageTarget(connection(folder)), /refused to create the backup folder/);
+  } finally { fixture.denied.mkdir.clear(); fixture.denied.lstat.clear(); fixture.links.clear(); }
+});
+
+test('a backup folder the account cannot write in says so instead of a bare "Permission denied"', async () => {
+  normal();
+  const folder = '/read-only-share';
+  assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
+  fixture.denied.open.add(folder + '/.docknest-probe');
+  try { await assert.rejects(storage.testStorageTarget(connection(folder)), error => error.status === 400 && /refused to write a file in the backup folder/.test(error.message)); }
+  finally { fixture.denied.open.clear(); }
+});
+
 test('detection: refused delete and refused changes is append-only; probe files are reported, not retried', async () => {
   appendOnly();
   const folder = '/detect-append';

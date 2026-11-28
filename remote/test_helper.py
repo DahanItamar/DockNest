@@ -1112,14 +1112,37 @@ class ProtectedPathTests(unittest.TestCase):
         selected=[{'Id':'web','Name':'/web','Mounts':[{'Type':'bind','Source':'/root/.ssh','Destination':'/k'},{'Type':'bind','Source':'/srv/app','Destination':'/d'}]}]
         with patch('helper.run',side_effect=run):helper.capture_size(selected,[],{},[])
         self.assertEqual(sized,['/srv/app'])
-        def preflight_with(other_source):
-            other=[{'Id':'ci','Mounts':[{'Type':'bind','Source':other_source}]}]
-            with patch.multiple('helper',inspect=Mock(side_effect=lambda ids:selected if ids==['web'] else other),docker=Mock(return_value=b'ci'),mount_exclusions=Mock(return_value={}),scoped_classify=Mock(),mount_table=Mock(return_value=[]),refuse_protected_sources=Mock()),\
+        def preflight_with(other_source,rw=None,labels=None,exclusions=None,image_labels=None,kind='bind',config=True):
+            mount={'Type':kind,'Source':other_source}
+            if rw is not None:mount['RW']=rw
+            other=[{'Id':'ci','Image':'sha256:ui','Mounts':[mount],**({'Config':{'Labels':labels}} if config else {})}]
+            def docker(*args,**_):
+                if args[:2]==('image','inspect'):return json.dumps([{'Config':{'Labels':image_labels}}]).encode()
+                return b'ci'
+            with patch.multiple('helper',inspect=Mock(side_effect=lambda ids:selected if ids==['web'] else other),docker=Mock(side_effect=docker),mount_exclusions=Mock(return_value=exclusions or {}),scoped_classify=Mock(),mount_table=Mock(return_value=[]),refuse_protected_sources=Mock()),\
                  patch('helper.os.path.exists',return_value=True),patch('helper.os.access',return_value=True),patch('helper.os.path.islink',return_value=False),patch('helper.os.path.isdir',return_value=False),patch('helper.os.path.realpath',side_effect=lambda p:p),patch('helper.os.geteuid',return_value=0,create=True),patch('helper.os.path.commonpath',side_effect=__import__('posixpath').commonpath):
                 return preflight({'containers':['web'],'exclusiveSourcesConfirmed':True,'cleanShutdownConfirmed':True})
         # A protected mount is not copied, so another container sharing it is fine; shared copied data is still refused.
         self.assertEqual(preflight_with('/root/.ssh'),selected)
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app')
+        # #307: a management UI that mounts the parent projects folder. Writable and unlabelled: refused, with the way out.
+        with self.assertRaisesRegex(ValueError,'docknest.shared-mount=ignore'):preflight_with('/srv',rw=True)
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',labels={'docknest.shared-mount':'yes'})
+        # Read-only cannot change the copy; the label is the owner's explicit acknowledgement.
+        self.assertEqual(preflight_with('/srv',rw=False),selected)
+        self.assertEqual(preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'}),selected)
+        # An outside mount entirely inside a folder this backup excludes is not copied data; one that reaches the copy is.
+        self.assertEqual(preflight_with('/srv/app/other/data',rw=True,exclusions={'/srv/app':['/srv/app/other']}),selected)
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app/kept',rw=True,exclusions={'/srv/app':['/srv/app/other']})
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app/otherness',rw=True,exclusions={'/srv/app':['/srv/app/other']})
+        # The real Arcane layout: the UI mounts the parent of the excluded folder, so it still reaches copied data.
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,exclusions={'/srv/app':['/srv/app/other']})
+        # A label that comes from the image's LABEL lines is not the owner's acknowledgement.
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'},image_labels={'docknest.shared-mount':'ignore'})
+        self.assertEqual(preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'},image_labels={'org.opencontainers.image.title':'ui'}),selected)
+        # A tmpfs has no host source; an outside container without Config (Podman) is checked like any other.
+        self.assertEqual(preflight_with('',kind='tmpfs'),selected)
+        with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,config=False)
 
     @unittest.skipUnless(__import__('os').name=='posix','Folders that contain SSH host keys need a POSIX host')
     def test_a_mount_of_a_folder_holding_protected_files_is_not_copied(self):
