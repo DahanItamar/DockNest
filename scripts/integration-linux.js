@@ -91,6 +91,14 @@ try {
   // below is unchanged. Partial evidence is marked as such and never reads as a full pass. INTEGRATION_ONLY=mongo is the
   // CI MongoDB matrix (one job per tested major, MONGO_IMAGE); aggregate-gate merges its evidence for the release gate.
   const only = process.env.INTEGRATION_ONLY || '';
+  // INTEGRATION_SHARD=N (CI only, scripts/ci-shards.js): the shared core below, then only shard N's scenarios. The
+  // evidence is marked partial with shardResult; scripts/merge-linux-evidence.js joins every shard into one full result.
+  const shard = process.env.INTEGRATION_SHARD || '';
+  if (shard) {
+    if (only) throw new Error('INTEGRATION_SHARD and INTEGRATION_ONLY cannot be combined');
+    const {LINUX_SHARDS,shardOf}=await import('./ci-shards.js');
+    shardOf(LINUX_SHARDS,shard);evidence.shard=Number(shard);
+  }
   if (only) {
     if (!['self-heal','launch','mongo','dumps'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo" or "dumps", not "${only.slice(0, 40)}"`);
     evidence.only = only;
@@ -285,75 +293,148 @@ try {
   assert.equal(await run('exec',hosts[1],'stat','-c','%a',staticResult.documentRoot+'/assets/logo.txt'),'640');assert.equal(await run('exec',hosts[0],'cat',staticRoot+'/index.html'),'live-edit');
   await assert.rejects(remote(servers[0],{operation:'readiness',config:{...staticCfg,documentRoot:'/etc'}}).then(result=>{if(!result.ready)throw new Error('blocked')}));
   record('Native static discovery, real SFTP encrypted backup and second-host restore preserve original files and permissions; live nginx stays online, live edits survive and unsafe roots are blocked');
-  const {runRestoreCheckScenario}=await import('./integration-restore-check.js');
-  await runRestoreCheckScenario({run,hosts,servers,db,record});
-  const {runStackManagersScenario}=await import('./integration-stack-managers.js');
-  await runStackManagersScenario({run,hosts,servers,record});
-  const {runHelperRuntimeScenario}=await import('./integration-helper-runtime.js');
-  await runHelperRuntimeScenario({run,hosts,servers,record});
-  const {runS3Scenario}=await import('./integration-s3.js');
-  await runS3Scenario({run,until,hosts,servers,db,record,siteId,sftpDestinationId:destinationId});
-  const {runCopiesScenario,runHardenedRestoreScenario}=await import('./integration-copies.js');
-  await runCopiesScenario({run,until,hosts,servers,db,record,siteId});
-  await runHardenedRestoreScenario({run,until,hosts,servers,db,record});
-  const {runLegacyCompatibility}=await import('./integration-legacy.js');
-  await runLegacyCompatibility({run,until,hosts,servers,db,remote,evidence,record});
-  const {runRedisCompatibility}=await import('./integration-redis.js');
-  await runRedisCompatibility({run,until,hosts,servers,db,directory,evidence,record});
-  const {runMilestones}=await import('./integration-milestones.js');
-  await runMilestones({run,until,hosts,servers,db,remote,directory,evidence,record});
-  const {runOnlineDumpScenario}=await import('./integration-online-dumps.js');
-  await runOnlineDumpScenario({run,until,hosts,servers,db,record});
-  const {runMoveScenario}=await import('./integration-move.js');
-  await runMoveScenario({run,until,hosts,servers,db,record,directory});
-  const {runRestoreTestScenario}=await import('./integration-restore-test.js');
-  await runRestoreTestScenario({run,until,hosts,servers,db,record,evidence,staticSiteId:staticId});
-  const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
-  await runKeysSafeScenario({run,until,hosts,servers,db,record});
-  const {runSafeEditScenario}=await import('./integration-safe-edit.js');
-  await runSafeEditScenario({run,until,hosts,servers,db,record});
-  const {runIncrementalScenario}=await import('./integration-incremental.js');
-  await runIncrementalScenario({run,until,hosts,servers,db,directory,record,evidence,sftpDestinationId:destinationId});
-  const {runEmergencyScenario}=await import('./integration-emergency.js');
-  await runEmergencyScenario({run,hosts,db,record,directory});
-  // Before the capture failure cases below, which leave the source server waiting for a recovery review.
-  const {runRunbookScenario}=await import('./integration-runbook.js');
-  await runRunbookScenario({run,until,hosts,servers,db,record,directory,storagePassword});
-  const {runCleanupScenario}=await import('./integration-cleanup.js');
-  await runCleanupScenario({run,hosts,servers,db,record});
-  const {runDomainsScenario}=await import('./integration-domains.js');
-  await runDomainsScenario({run,until,hosts,servers,db,record});
-  const {runLaunchScenario}=await import('./integration-launch.js');
-  await runLaunchScenario({run,until,hosts,servers,db,record,evidence,directory});
-  const {runAppendOnlyScenario}=await import('./integration-append-only.js');
-  await runAppendOnlyScenario({run,until,hosts,servers,db,record});
-  const wrapper=join(directory,'tar-wrapper');
-  await writeFile(wrapper,'#!/bin/sh\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-fail-copy ]; then rm /tmp/docknest-fail-copy; exit 42; fi\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-interrupt-copy ]; then rm /tmp/docknest-interrupt-copy; sleep 180; fi\nexec /bin/tar "$@"\n');
-  await run('cp',wrapper,hosts[0]+':/usr/local/bin/tar');await run('exec',hosts[0],'chmod','755','/usr/local/bin/tar');
-  await run('exec',hosts[0],'touch','/tmp/docknest-fail-copy');
-  const backupsBefore=db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n;
-  enqueueBackup(siteId,'qa');const failedJob=claimJob();await executeJob(failedJob);
-  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(failedJob.id).status,'failed');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n,backupsBefore);
-  assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-a'),'true');
-  assert.equal(await run('exec',hosts[0],'test','!','-e',cfg.maintenance.directory+'/enabled'),'');
-  record('Copy failure restarts the original site, clears maintenance after health checks, publishes no incomplete package and preserves the previous good backup');
-  cfg.stopTimeout=5;cfg.captureTimeout=1;
-  db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(cfg),siteId);
-  await run('exec',hosts[0],'touch','/tmp/docknest-interrupt-copy');
-  enqueueBackup(siteId,'qa');const interrupted=claimJob();
-  console.log('Testing watchdog recovery after capture interruption (about two minutes).');
-  await executeJob(interrupted);
-  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(interrupted.id).status,'recovery_required');
-  await until(async()=>Boolean((await verifyRecovery({...interrupted,status:'recovery_required'})).healthVerified),'Watchdog did not restore health and maintenance state',30);
-  assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-b'),'true');
-  record('Detached Linux watchdog terminates a stuck capture, restarts the original site and clears maintenance after health; central job remains locked until verified recovery');
-  // Last: its Docker daemon restart case stops every container on the source host.
-  const {runSelfHealScenario}=await import('./integration-self-heal.js');
-  await runSelfHealScenario({run,until,hosts,servers,db,directory,record,evidence});
+  // The scenarios after the shared core, one entry each (scripts/ci-shards.js LINUX_SCENARIO_ORDER is their order and
+  // LINUX_SHARDS splits them over the parallel CI jobs). Unset INTEGRATION_SHARD runs every one, in order, as before;
+  // INTEGRATION_SHARD=N runs the shared core above and then only shard N's scenarios. tests/ci-shards.test.js keeps this
+  // table, the order and the shard map equal, so a new scenario cannot be left out of CI.
+  const scenarios={
+    'restore-check':async()=>{
+      const {runRestoreCheckScenario}=await import('./integration-restore-check.js');
+      await runRestoreCheckScenario({run,hosts,servers,db,record});
+    },
+    'stack-managers':async()=>{
+      const {runStackManagersScenario}=await import('./integration-stack-managers.js');
+      await runStackManagersScenario({run,hosts,servers,record});
+    },
+    'helper-runtime':async()=>{
+      const {runHelperRuntimeScenario}=await import('./integration-helper-runtime.js');
+      await runHelperRuntimeScenario({run,hosts,servers,record});
+    },
+    's3':async()=>{
+      const {runS3Scenario}=await import('./integration-s3.js');
+      await runS3Scenario({run,until,hosts,servers,db,record,siteId,sftpDestinationId:destinationId});
+    },
+    'copies':async()=>{
+      const {runCopiesScenario}=await import('./integration-copies.js');
+      await runCopiesScenario({run,until,hosts,servers,db,record,siteId});
+    },
+    'hardened-restore':async()=>{
+      const {runHardenedRestoreScenario}=await import('./integration-copies.js');
+      await runHardenedRestoreScenario({run,until,hosts,servers,db,record});
+    },
+    'legacy':async()=>{
+      const {runLegacyCompatibility}=await import('./integration-legacy.js');
+      await runLegacyCompatibility({run,until,hosts,servers,db,remote,evidence,record});
+    },
+    'redis':async()=>{
+      const {runRedisCompatibility}=await import('./integration-redis.js');
+      await runRedisCompatibility({run,until,hosts,servers,db,directory,evidence,record});
+    },
+    'milestones':async()=>{
+      const {runMilestones}=await import('./integration-milestones.js');
+      await runMilestones({run,until,hosts,servers,db,remote,directory,evidence,record});
+    },
+    'online-dumps':async()=>{
+      const {runOnlineDumpScenario}=await import('./integration-online-dumps.js');
+      await runOnlineDumpScenario({run,until,hosts,servers,db,record});
+    },
+    'move':async()=>{
+      const {runMoveScenario}=await import('./integration-move.js');
+      await runMoveScenario({run,until,hosts,servers,db,record,directory});
+    },
+    'restore-test':async()=>{
+      const {runRestoreTestScenario}=await import('./integration-restore-test.js');
+      await runRestoreTestScenario({run,until,hosts,servers,db,record,evidence,staticSiteId:staticId});
+    },
+    'keys-safe':async()=>{
+      const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
+      await runKeysSafeScenario({run,until,hosts,servers,db,record});
+    },
+    'safe-edit':async()=>{
+      const {runSafeEditScenario}=await import('./integration-safe-edit.js');
+      await runSafeEditScenario({run,until,hosts,servers,db,record});
+    },
+    'incremental':async()=>{
+      const {runIncrementalScenario}=await import('./integration-incremental.js');
+      await runIncrementalScenario({run,until,hosts,servers,db,directory,record,evidence,sftpDestinationId:destinationId});
+    },
+    'emergency':async()=>{
+      const {runEmergencyScenario}=await import('./integration-emergency.js');
+      await runEmergencyScenario({run,hosts,db,record,directory});
+    },
+    // Before the capture failure cases below, which leave the source server waiting for a recovery review.
+    'runbook':async()=>{
+      const {runRunbookScenario}=await import('./integration-runbook.js');
+      await runRunbookScenario({run,until,hosts,servers,db,record,directory,storagePassword});
+    },
+    'cleanup':async()=>{
+      const {runCleanupScenario}=await import('./integration-cleanup.js');
+      await runCleanupScenario({run,hosts,servers,db,record});
+    },
+    'domains':async()=>{
+      const {runDomainsScenario}=await import('./integration-domains.js');
+      await runDomainsScenario({run,until,hosts,servers,db,record});
+    },
+    'launch':async()=>{
+      const {runLaunchScenario}=await import('./integration-launch.js');
+      await runLaunchScenario({run,until,hosts,servers,db,record,evidence,directory});
+    },
+    'append-only':async()=>{
+      const {runAppendOnlyScenario}=await import('./integration-append-only.js');
+      await runAppendOnlyScenario({run,until,hosts,servers,db,record});
+    },
+    'shared-mounts':async()=>{
+      const {runSharedMountsScenario}=await import('./integration-shared-mounts.js');
+      await runSharedMountsScenario({run,until,hosts,servers,db,record,directory});
+    },
+    'sftp-layouts':async()=>{
+      const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
+      await runSftpLayoutsScenario({run,until,hosts,servers,db,record});
+    },
+    'capture-failures':async()=>{
+      const wrapper=join(directory,'tar-wrapper');
+      await writeFile(wrapper,'#!/bin/sh\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-fail-copy ]; then rm /tmp/docknest-fail-copy; exit 42; fi\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-interrupt-copy ]; then rm /tmp/docknest-interrupt-copy; sleep 180; fi\nexec /bin/tar "$@"\n');
+      await run('cp',wrapper,hosts[0]+':/usr/local/bin/tar');await run('exec',hosts[0],'chmod','755','/usr/local/bin/tar');
+      await run('exec',hosts[0],'touch','/tmp/docknest-fail-copy');
+      const backupsBefore=db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n;
+      enqueueBackup(siteId,'qa');const failedJob=claimJob();await executeJob(failedJob);
+      assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(failedJob.id).status,'failed');
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n,backupsBefore);
+      assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-a'),'true');
+      assert.equal(await run('exec',hosts[0],'test','!','-e',cfg.maintenance.directory+'/enabled'),'');
+      record('Copy failure restarts the original site, clears maintenance after health checks, publishes no incomplete package and preserves the previous good backup');
+      cfg.stopTimeout=5;cfg.captureTimeout=1;
+      db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(cfg),siteId);
+      await run('exec',hosts[0],'touch','/tmp/docknest-interrupt-copy');
+      enqueueBackup(siteId,'qa');const interrupted=claimJob();
+      console.log('Testing watchdog recovery after capture interruption (about two minutes).');
+      await executeJob(interrupted);
+      assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(interrupted.id).status,'recovery_required');
+      await until(async()=>Boolean((await verifyRecovery({...interrupted,status:'recovery_required'})).healthVerified),'Watchdog did not restore health and maintenance state',30);
+      assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-b'),'true');
+      record('Detached Linux watchdog terminates a stuck capture, restarts the original site and clears maintenance after health; central job remains locked until verified recovery');
+    },
+    // Last: its Docker daemon restart case stops every container on the source host.
+    'self-heal':async()=>{
+      const {runSelfHealScenario}=await import('./integration-self-heal.js');
+      await runSelfHealScenario({run,until,hosts,servers,db,directory,record,evidence});
+    },
+  };
+  const {LINUX_SCENARIO_ORDER,LINUX_SHARDS,shardOf}=await import('./ci-shards.js');
+  const selected=shard?shardOf(LINUX_SHARDS,shard):LINUX_SCENARIO_ORDER;
+  assert.deepEqual(Object.keys(scenarios),[...LINUX_SCENARIO_ORDER],'The scenario table and LINUX_SCENARIO_ORDER differ');
+  evidence.coreChecks=evidence.checks.length;evidence.scenarios=[];evidence.scenarioChecks={};
+  for(const id of LINUX_SCENARIO_ORDER){
+    if(!selected.includes(id))continue;
+    const before=evidence.checks.length;
+    console.log('Scenario '+id+' started at '+new Date().toISOString());
+    await scenarios[id]();
+    evidence.scenarios.push(id);evidence.scenarioChecks[id]=evidence.checks.length-before;
   }
-  evidence.status = only ? 'partial' : evidence.partial.length ? 'passed (partial)' : 'passed';
+  }
+  evidence.status = only || shard ? 'partial' : evidence.partial.length ? 'passed (partial)' : 'passed';
   if (only) evidence.onlyResult = 'passed';
+  if (shard) evidence.shardResult = 'passed';
   if (!only && evidence.partial.length) console.log('PASSED (PARTIAL): ' + evidence.partial.join('; '));
 } catch (error) {
   evidence.status = 'failed';
