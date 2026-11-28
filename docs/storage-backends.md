@@ -30,6 +30,7 @@ Recovery after a crash re-authenticates whichever file exists before adopting it
 
 - Writes use exclusive create (`wx`, mode 0600) and are synced with `fsync@openssh.com`. Connecting fails if the server does not support it.
 - Publication is an atomic SFTP rename. SFTP cannot sync directories, so whether a rename survives power loss depends on the storage server.
+- The backup folder and each folder above it are created when missing. A server that answers "permission denied" for a folder that already exists (a NAS share root, such as UGOS Pro) is accepted once DockNest has checked that folder is a real directory; the connection test then checks it can write there. A folder above the backup folder that the account may pass through but not inspect is accepted only when the server's realpath of the backup folder equals the path you entered, so no symlink can hide in it. The backup folder itself must always be inspectable.
 - Host keys are pinned by SHA256 fingerprint. Capacity comes from `statvfs@openssh.com` when the server offers it.
 - Since 3.0.0, the Add storage destination form fills the Capacity field from that same reading once the connection details are complete (`POST /api/storage-targets/capacity`, which saves nothing and returns only a size or `null`). The field says "Reported by the server", stays editable, and what you type always wins. If the server reports nothing the field stays empty; leaving it empty saves what the server reports, else 1 TB. Saved destinations are never changed.
 

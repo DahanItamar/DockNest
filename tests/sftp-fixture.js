@@ -21,9 +21,11 @@ export async function startSftpFixture(){
  const faults={writes:false,fsync:false,rename:false,remove:false,corruptReads:false};
  // Append-only servers (docs/storage-backends.md): each flag answers that request with PERMISSION_DENIED, like OpenSSH
  // internal-sftp -P. reopen refuses opening an existing file for writing (a 0400 file under a non-root account).
+ // mkdir: folders whose MKDIR is refused, existing or not, like a NAS share root (UGOS Pro, #306). lstat: paths this
+ // account may pass through but not inspect. open: folders where creating a file is refused. links: REALPATH answers.
  // modes: the permissions each created file asked for. A RENAME over an existing file always fails, as in OpenSSH.
- const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false},features={posixRename:false};
- const modes=new Map();
+ const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false,mkdir:new Set(),lstat:new Set(),open:new Set()},features={posixRename:false};
+ const modes=new Map(),links=new Map();
  // A flag set to a number answers with that status code instead (4 = SSH_FX_FAILURE, a generic failure).
  const refusal=flag=>typeof flag==='number'?flag:constants.STATUS_CODE.PERMISSION_DENIED;
  const attrs=file=>({mode:directories.has(file)?0o40700:0o100600,uid:1000,gid:1000,size:files.get(file)?.length||0,atime:1,mtime:1});
@@ -50,11 +52,11 @@ export async function startSftpFixture(){
     const status=(request,code=constants.STATUS_CODE.OK)=>stream.status(request,code);
     const known=file=>files.has(file)||directories.has(file);
     const fileFor=handle=>handle.length===4?handles.get(handle.readUInt32BE()):undefined;
-    for(const operation of ['STAT','LSTAT'])stream.on(operation,(request,file)=>known(file)?stream.attrs(request,attrs(file)):status(request,constants.STATUS_CODE.NO_SUCH_FILE));
-    stream.on('REALPATH',(request,file)=>known(file)?stream.name(request,[{filename:path.posix.resolve(file),longname:file,attrs:attrs(file)}]):status(request,constants.STATUS_CODE.NO_SUCH_FILE));
-    stream.on('MKDIR',(request,file)=>{if(known(file))return status(request,constants.STATUS_CODE.FAILURE);if(!directories.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);directories.add(file);status(request);});
+    for(const operation of ['STAT','LSTAT'])stream.on(operation,(request,file)=>operation==='LSTAT'&&denied.lstat.has(file)?status(request,constants.STATUS_CODE.PERMISSION_DENIED):known(file)?stream.attrs(request,attrs(file)):status(request,constants.STATUS_CODE.NO_SUCH_FILE));
+    stream.on('REALPATH',(request,file)=>known(file)?stream.name(request,[{filename:links.get(path.posix.resolve(file))||path.posix.resolve(file),longname:file,attrs:attrs(file)}]):status(request,constants.STATUS_CODE.NO_SUCH_FILE));
+    stream.on('MKDIR',(request,file)=>{if(denied.mkdir.has(file))return status(request,constants.STATUS_CODE.PERMISSION_DENIED);if(known(file))return status(request,constants.STATUS_CODE.FAILURE);if(!directories.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);directories.add(file);status(request);});
     stream.on('OPEN',(request,file,flags,attrsIn)=>{
-     if(flags&constants.OPEN_MODE.CREAT){if(files.has(file)&&(flags&constants.OPEN_MODE.EXCL))return status(request,constants.STATUS_CODE.FAILURE);if(!directories.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);files.set(file,Buffer.alloc(0));modes.set(file,attrsIn?.mode??null);}
+     if(flags&constants.OPEN_MODE.CREAT){if(denied.open.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.PERMISSION_DENIED);if(files.has(file)&&(flags&constants.OPEN_MODE.EXCL))return status(request,constants.STATUS_CODE.FAILURE);if(!directories.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);files.set(file,Buffer.alloc(0));modes.set(file,attrsIn?.mode??null);}
      else if(denied.reopen&&files.has(file)&&(flags&constants.OPEN_MODE.WRITE))return status(request,refusal(denied.reopen));
      if(!files.has(file))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);
      const handle=Buffer.alloc(4);handle.writeUInt32BE(counter++);handles.set(handle.readUInt32BE(),file);stream.handle(request,handle);
@@ -97,5 +99,5 @@ export async function startSftpFixture(){
   }));
  });
  server.listen(0,'127.0.0.1');await new Promise((resolve,reject)=>server.once('listening',resolve).once('error',reject));
- return {files,faults,denied,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
+ return {files,faults,denied,links,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
 }

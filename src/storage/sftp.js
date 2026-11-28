@@ -40,14 +40,31 @@ async function ownedRemote(sftp,options,value){
  if(attrs.isSymbolicLink())throw new Error('Backup file cannot be a symlink');
  return value;
 }
+// Fixed texts (no path): the connection test answer never holds paths.
+const FOLDER_REFUSED='The storage refused to create the backup folder. Create it on the storage server, or choose a folder this account can write to.';
+const WRITE_REFUSED='The storage refused to write a file in the backup folder. Give this account write access to that folder, or choose another folder.';
 async function makeRemoteDirectory(sftp,value){
- let current='';
- for(const part of value.split('/').filter(Boolean)){
+ const parts=value.split('/').filter(Boolean);
+ let current='',unchecked=false;
+ for(const [index,part] of parts.entries()){
   current+='/'+part;
-  try{await call(sftp,'mkdir',current,{mode:0o700});}catch(error){if(error.code!==4&&error.code!==11)throw error;}
-  const attrs=await call(sftp,'lstat',current);
+  // Some servers (a NAS share root, #306) answer mkdir of an existing folder this account may not create with
+  // SSH_FX_PERMISSION_DENIED (3), or OP_UNSUPPORTED (8) on some virtual folders, instead of failure (4) or file exists (11). The folder must then already exist: the lstat
+  // below proves it, and if nothing is there the owner is told the folder was refused.
+  let refused=false;
+  try{await call(sftp,'mkdir',current,{mode:0o700});}catch(error){if(error.code===3||error.code===8)refused=true;else if(error.code!==4&&error.code!==11)throw error;}
+  let attrs;
+  try{attrs=await call(sftp,'lstat',current);}
+  catch(error){
+   // A folder above the backup folder that this account may pass through but not inspect (a NAS volume root): its
+   // symlink check moves to the realpath comparison below. The backup folder itself is always inspected.
+   if(refused&&error.code===3&&index<parts.length-1){unchecked=true;continue;}
+   if(refused)throw Object.assign(new Error(FOLDER_REFUSED),{status:400});
+   throw error;
+  }
   if(!attrs.isDirectory()||attrs.isSymbolicLink())throw new Error('Storage path must contain only directories without symlinks');
  }
+ if(unchecked&&await call(sftp,'realpath',value)!=='/'+parts.join('/'))throw new Error('Storage path must contain only directories without symlinks');
 }
 // Connection test and write-mode detection (docs/storage-backends.md, "Append-only SFTP"). The probe files live in the
 // DockNest-owned .docknest-probe folder under fresh random names; nothing else on the destination is opened, renamed or
@@ -65,7 +82,8 @@ const EXPLICITLY_REFUSED=new Set([3,8]),RENAME_OVER_REFUSED=new Set([3,4,8]);
 const CHANGE_NAMES={reopen:'open for writing',permissions:'permission changes',rename:'rename over a file',posixRename:'posix-rename over a file'};
 async function allowed(operation,refused=EXPLICITLY_REFUSED){try{await operation();return true;}catch(error){if(refused.has(error?.code))return false;throw error;}}
 async function writeProbe(sftp,file){
- const handle=await call(sftp,'open',file,'wx',0o400);
+ let handle;
+ try{handle=await call(sftp,'open',file,'wx',0o400);}catch(error){if(error.code===3)throw Object.assign(new Error(WRITE_REFUSED),{status:400});throw error;}
  try{await call(sftp,'write',handle,PROBE,0,PROBE.length,0);try{await call(sftp,'ext_openssh_fsync',handle);}catch{throw new Error('Storage requires working fsync@openssh.com support for durable backup files');}}
  finally{await call(sftp,'close',handle);}
 }
