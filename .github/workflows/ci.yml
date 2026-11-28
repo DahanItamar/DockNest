@@ -104,6 +104,7 @@ jobs:
             sleep 1
           done
           npm run test:browser
+          TEST_BASE_URL=http://127.0.0.1:3000 npm run test:backup-defaults
           npm run test:theme
           npm run test:design
           npm run test:self-backup
