@@ -24,4 +24,17 @@ Never include real credentials, server addresses, backups or customer data in a 
 
 ## Supported versions
 
-Security fixes go to the latest release. See the [security model](docs/security.md) for how authentication, sessions and encryption work.
+| Version | Security fixes |
+| --- | --- |
+| 3.0.x (latest release) | Yes |
+| 2.x and older | No. Upgrade to the latest 3.0.x release (see [upgrading](docs/upgrading.md)). |
+
+Fixes ship as a new patch release. Install it from the Update Center or with `scripts/upgrade.sh`. See the [security model](docs/security.md) for how authentication, sessions and encryption work.
+
+## Security checks on this repository
+
+- Every pull request and every push to `main` runs a Gitleaks scan of the full Git history and a check of tracked files for private infrastructure markers and credential files (`npm run audit:repo`).
+- GitHub secret scanning is on, with push protection.
+- Dependabot security updates are on.
+- An OpenSSF Scorecard check runs every week.
+- Release images are signed with cosign. The release is published only after the image signature and the signed release manifest verify.
