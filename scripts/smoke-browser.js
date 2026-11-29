@@ -195,14 +195,18 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
   await siteDialog.getByLabel('App name',{exact:true}).fill('My shop');
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
+  await siteDialog.getByRole('heading',{name:'Backup plan'}).waitFor(); // Issue #314: the plan has its own step.
+  await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('checkbox',{name:/reviewed external dependencies/}).check();
   await siteDialog.getByRole('checkbox',{name:/normal stop/}).check();
   await siteDialog.getByRole('checkbox',{name:/No containers or processes/}).check();
+  await siteDialog.getByRole('button',{name:'Back',exact:true}).click();
   await siteDialog.getByRole('button',{name:'Back',exact:true}).click();
   assert.equal(await siteDialog.getByLabel('App name',{exact:true}).inputValue(),'My shop','Back preserves edited settings');
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
   assert.equal(await siteDialog.getByLabel('Domains (comma separated)').inputValue(),'shop.example.org','Advanced settings survive navigation');
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
+  await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   let maintenanceSetups=0;
   await page.route('**/api/sites/fixture-site/maintenance/setup',route=>{assert.equal(route.request().method(),'POST');maintenanceSetups++;return route.fulfill({json:{configured:true,files:['/etc/nginx/sites-enabled/shop']}});});

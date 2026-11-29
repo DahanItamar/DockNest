@@ -144,7 +144,7 @@ try {
       const second = await open(viewport, scheme, { settings: fallback });
       await go(second.page, viewport, 'Apps & Schedules');
       dialog = await openSiteDialog(second.page, SITE, 'Backup schedule');
-      await dialog.getByText('Full backup planned').waitFor();
+      await dialog.locator('.choice-facts dd', { hasText: 'Full (starts this plan)' }).waitFor(); // A fact, not a warning (issue #314).
       await shot(second.page, 'setting-fallback-' + tag);
       await second.context.close();
     }

@@ -178,7 +178,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await dialog.getByRole('button', { name: 'Select app example.org', exact: true }).click();
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  const schedule = dialog.locator('.wizard-schedule');
+  const schedule = dialog.locator('.schedule-choice');
   // New apps start as Incremental (issue #314), but a static website is always Full, with the Full defaults.
   const fact = value => schedule.locator('.choice-facts dd', { hasText: value }).first().waitFor();
   await fact(/^Every Sunday at 03:30$/); await fact(/^14 backups$/);
@@ -195,6 +195,8 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await fact(/^Every 6 hours, at 30 past$/); await fact(/^5 backups$/);
   await schedule.locator('.set-editor').scrollIntoViewIfNeeded();
   await shot('wizard-change');
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click(); // Backup plan, then Review & add (issue #314).
+  await dialog.locator('.wizard-plan').waitFor();
   for (const box of await dialog.getByRole('checkbox').all()) if (await box.isVisible() && !(await box.isChecked())) await box.check();
   await dialog.getByRole('button', { name: 'Add app', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
@@ -267,9 +269,15 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   for (const box of await dialog.locator('textarea[required]').all()) if (!await box.inputValue()) await box.fill('/srv/notes/compose.yaml');
   for (const field of await dialog.locator('input[required]').all()) if (await field.isVisible() && await field.getAttribute('type') !== 'checkbox' && !await field.inputValue()) await field.fill('https://notes.example.org/');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  const schedule = dialog.locator('.wizard-schedule'), summary = async (...values) => { for (const value of values) await schedule.locator('.choice-facts dd', { hasText: new RegExp('^' + value + '$') }).first().waitFor(); };
+  const schedule = dialog.locator('.schedule-choice'), summary = async (...values) => { for (const value of values) await schedule.locator('.choice-facts dd', { hasText: new RegExp('^' + value + '$') }).first().waitFor(); };
   await summary('Every 6 hours, on the hour', 'London.*', '30 backups', 'every 3 backups');
   await schedule.getByText('From your Incremental defaults').waitFor();
+  // Automatic backups off: the plan below stays, greyed out and inert, and comes back when it is on again.
+  await schedule.getByRole('checkbox', { name: 'Automatic backups' }).uncheck();
+  await schedule.getByText('Paused', { exact: true }).waitFor();
+  assert.notEqual(await schedule.locator('.choice-plan').getAttribute('inert'), null, 'the paused plan is inert');
+  await schedule.getByRole('checkbox', { name: 'Automatic backups' }).check();
+  assert.equal(await schedule.locator('.choice-plan').getAttribute('inert'), null);
   await schedule.evaluate(element => element.scrollIntoView({ block: 'center' }));
   await shot('wizard-type-review');
   // Change defaults: Backup defaults opens over Add app; saving updates the sets this app has not changed.
@@ -281,7 +289,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     await over.waitFor({ state: 'detached' });
     assert.equal(defaults.incremental.retention, 40);
     await summary('Every 6 hours, on the hour', '40 backups', 'every 3 backups');
-    assert.equal(await dialog.getByRole('heading', { name: 'Review your app' }).count(), 1, 'Add app keeps its step');
+    assert.equal(await dialog.getByRole('heading', { name: 'Backup plan' }).count(), 1, 'Add app keeps its step');
   } else assert.equal(await schedule.getByRole('button', { name: 'Change defaults' }).count(), 0, 'only an administrator changes the defaults');
   await schedule.locator('.choice-disclose').click();
   const type = schedule.getByRole('radiogroup', { name: 'Backup type' }), every = schedule.getByLabel('Full backup every');
@@ -305,6 +313,8 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     await summary('12 backups', 'every 5 backups');
     await schedule.getByText("This app's settings").waitFor(); // Changed for this app only.
   } else assert.equal(await type.getByRole('radio', { name: 'Full' }).isDisabled(), true, 'only an administrator changes the backup type');
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click(); // Backup plan, then Review & add (issue #314).
+  await dialog.locator('.wizard-plan').waitFor();
   for (const box of await dialog.getByRole('checkbox').all()) if (await box.isVisible() && !(await box.isChecked())) await box.check();
   await dialog.getByRole('button', { name: 'Add app', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
