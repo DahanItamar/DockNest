@@ -1,5 +1,5 @@
 // Incremental backups API (docs/incremental-backups.md). Mounted under /api after authentication and CSRF.
-// - GET/PUT /api/sites/:id/incremental: the per-site option (beta, off by default), its chain length and "full now".
+// - GET/PUT /api/sites/:id/incremental: the per-site option (off by default), its chain length and "full now".
 // - GET /api/backups/:id/chain-download: the encrypted packages a backup needs (full first) plus ORDER.txt, streamed as
 //   one uncompressed tar. Nothing is decrypted on the server; each package is checked against its stored SHA-256 while
 //   it streams, and a mismatch cuts the download short so a damaged chain never looks complete.

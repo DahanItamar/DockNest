@@ -26,11 +26,13 @@ const admin=session('admin'),operator=session('operator');
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(host,'QA','localhost',22,'root','fixture','0'.repeat(64),new Date().toISOString());
 const addApp=async name=>{const r=await admin('/sites',{method:'POST',body:JSON.stringify({serverId:host,name,config:{containers:[name]}})});assert.equal(r.status,201);return db.prepare('SELECT * FROM policies WHERE site_id=?').get((await r.json()).id);};
 
-test('with nothing saved, a new app keeps the behaviour of earlier releases',async()=>{
+test('with nothing saved, a new app gets the values of earlier releases with its schedule on',async()=>{
  const read=await (await operator('/settings/backup-defaults')).json();
- assert.deepEqual(read,{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,enabled:false,saved:false});
+ const old={schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7};
+ assert.deepEqual(read,{startAs:'full',full:old,incremental:{...old,interval:6},saved:false});
  const policy=await addApp('legacy-app');
- assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention,next_run:policy.next_run},{enabled:0,schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,next_run:null});
+ assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention},{enabled:1,schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7});
+ assert.ok(Date.parse(policy.next_run)>Date.now()); // New apps' schedules start on (issue #314).
 });
 test('only an administrator saves defaults, and bad values are refused',async()=>{
  const good={schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:true};
@@ -39,7 +41,7 @@ test('only an administrator saves defaults, and bad values are refused',async()=
   assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(bad)})).status,400,JSON.stringify(bad));
  }
  const saved=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(good)});assert.equal(saved.status,200);
- assert.deepEqual(await saved.json(),{...good,saved:true});
+ assert.deepEqual(await saved.json(),{startAs:'full',full:{schedule:good.schedule,timezone:good.timezone,retention:good.retention},incremental:{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,interval:6},saved:true}); // The 3.0.3 shape sets the Full set.
  assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='settings.backup_defaults'").get());
 });
 test('a new app starts with the saved defaults and an existing app does not change',async()=>{
@@ -91,4 +93,123 @@ test('a weekly schedule with no day is refused, never saved as Monday',async()=>
  const site=db.prepare("SELECT site_id FROM policies LIMIT 1").get().site_id,before=db.prepare('SELECT * FROM policies WHERE site_id=?').get(site);
  const r=await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:empty,timezone:'UTC',retention:7})});
  assert.equal(r.status,400);assert.deepEqual(db.prepare('SELECT * FROM policies WHERE site_id=?').get(site),before);
+});
+
+// Backup type in Backup defaults (issue #314): a Full set and an Incremental set, and the type new apps start as.
+const incrementalRow=siteId=>db.prepare('SELECT enabled,interval,force_full FROM site_incremental WHERE site_id=?').get(siteId);
+const policyRow=siteId=>(({enabled,schedule,timezone,retention})=>({enabled,schedule,timezone,retention}))(db.prepare('SELECT * FROM policies WHERE site_id=?').get(siteId));
+const createApp=async(request,body)=>{const r=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,...body})});assert.equal(r.status,201,await r.clone().text());return (await r.json()).id;};
+const putDefaults=async body=>{const r=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(body)});assert.equal(r.status,200,await r.clone().text());return r.json();};
+const fullSet={schedule:'0 2 * * *',timezone:'UTC',retention:7},incSet={schedule:'0 */6 * * *',timezone:'Europe/London',retention:30,interval:2};
+const both={startAs:'full',full:fullSet,incremental:incSet};
+const staticConfig=root=>({kind:'static',documentRoot:root,containers:[]});
+
+test('defaults saved by 3.0.3 or 3.0.4 read as Full with those values; their schedule switch no longer applies',async()=>{
+ db.prepare("INSERT INTO settings VALUES('backup_defaults',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:false}));
+ const old={schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14};
+ assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{startAs:'full',full:old,incremental:{...old,interval:6},saved:true});
+ const site=await createApp(admin,{name:'upgrade-app',config:{containers:['upgrade-app']}});
+ assert.deepEqual(policyRow(site),{enabled:1,...old});assert.equal(incrementalRow(site),undefined); // On, and no row: Full, as in 3.0.3.
+ const wizard=await createApp(admin,{name:'upgrade-wizard',config:{containers:['upgrade-wizard']},policy:{schedule:'0 1 * * *',timezone:'UTC',retention:3,enabled:false}});
+ assert.deepEqual(policyRow(wizard),{enabled:0,schedule:'0 1 * * *',timezone:'UTC',retention:3});assert.equal(incrementalRow(wizard),undefined); // A 3.0.3 Add app page.
+});
+test('both sets round-trip, mirror the per-app limits and refuse bad values',async()=>{
+ const bad=[{...both,startAs:'diff'},{...both,full:{...fullSet,interval:2}},{...both,incremental:{...incSet,interval:0}},{...both,incremental:{...incSet,interval:31}},{...both,incremental:{...incSet,interval:2.5}},
+  {...both,incremental:{...fullSet}},{...both,incremental:{...incSet,schedule:'nope'}},{...both,full:{...fullSet,timezone:'Mars/Olympus'}},{...both,full:{...fullSet,retention:0}},{...both,extra:1},{startAs:'full',full:fullSet}];
+ for(const body of bad) assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(body)})).status,400,JSON.stringify(body));
+ assert.equal((await operator('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(both)})).status,403);
+ for(const interval of [1,30]) assert.equal((await putDefaults({...both,incremental:{...incSet,interval}})).incremental.interval,interval);
+ assert.deepEqual(await putDefaults(both),{...both,saved:true});
+ assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{...both,saved:true});
+ const audit=db.prepare("SELECT detail FROM audit_events WHERE action='settings.backup_defaults' ORDER BY rowid DESC LIMIT 1").get();
+ assert.deepEqual(JSON.parse(audit.detail),{startAs:'full',full:fullSet,incremental:incSet});
+ // `enabled` from a page loaded before the update is accepted and ignored.
+ assert.deepEqual(await putDefaults({...both,enabled:false}),{...both,saved:true});
+ // A page loaded before the update sends the 3.0.3 shape: it changes the Full set and the start switch only.
+ assert.deepEqual(await putDefaults({schedule:'0 4 * * *',timezone:'UTC',retention:9,enabled:false}),{startAs:'full',full:{schedule:'0 4 * * *',timezone:'UTC',retention:9},incremental:incSet,saved:true});
+});
+test('a new app gets the set of the type new apps start as, and existing apps do not change',async()=>{
+ await putDefaults(both);
+ const fullApp=await createApp(admin,{name:'starts-full',config:{containers:['starts-full']}});
+ assert.deepEqual(policyRow(fullApp),{enabled:1,...fullSet});assert.equal(incrementalRow(fullApp),undefined);
+ const fullBefore=db.prepare('SELECT * FROM policies WHERE site_id=?').get(fullApp);
+ await putDefaults({...both,startAs:'incremental'});
+ const incApp=await createApp(admin,{name:'starts-incremental',config:{containers:['starts-incremental']}});
+ assert.deepEqual(policyRow(incApp),{enabled:1,schedule:incSet.schedule,timezone:incSet.timezone,retention:incSet.retention});
+ assert.deepEqual({...incrementalRow(incApp)},{enabled:1,interval:2,force_full:3}); // Through the per-app setting; the first backup is full.
+ assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='site.incremental_update' AND target=?").get(incApp));
+ // Changing the defaults again changes neither app.
+ const incBefore={...incrementalRow(incApp)},incPolicy=db.prepare('SELECT * FROM policies WHERE site_id=?').get(incApp);
+ await putDefaults({...both,full:{...fullSet,retention:99},incremental:{...incSet,interval:9,retention:99}});
+ assert.deepEqual(db.prepare('SELECT * FROM policies WHERE site_id=?').get(fullApp),fullBefore);
+ assert.deepEqual(db.prepare('SELECT * FROM policies WHERE site_id=?').get(incApp),incPolicy);assert.deepEqual({...incrementalRow(incApp)},incBefore);
+});
+test('Add app picks a type and changes its values for that app only, never the defaults',async()=>{
+ await putDefaults(both);
+ const choice={type:'incremental',schedule:'15 1 * * *',timezone:'UTC',retention:5,enabled:false,interval:30};
+ const site=await createApp(admin,{name:'chosen-incremental',config:{containers:['chosen-incremental']},policy:choice});
+ assert.deepEqual(policyRow(site),{enabled:0,schedule:'15 1 * * *',timezone:'UTC',retention:5});assert.equal(incrementalRow(site).interval,30);
+ const full=await createApp(admin,{name:'chosen-full',config:{containers:['chosen-full']},policy:{...choice,type:'full',interval:undefined}});
+ assert.equal(incrementalRow(full),undefined);
+ assert.deepEqual(await (await admin('/settings/backup-defaults')).json(),{...both,saved:true}); // The defaults stay.
+ const before=db.prepare('SELECT COUNT(*) AS n FROM sites').get().n;
+ for(const policy of [{...choice,interval:31},{...choice,type:'differential'},{...choice,schedule:'nope'},{...choice,extra:1}]){
+  const r=await admin('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'chosen-bad',config:{containers:['chosen-bad']},policy})});
+  assert.equal(r.status,400,JSON.stringify(policy));
+ }
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sites').get().n,before);
+});
+test('only an administrator chooses the type; an operator gets the default type with their schedule',async()=>{
+ await putDefaults({...both,startAs:'incremental'});
+ const site=await createApp(operator,{name:'operator-app',config:{containers:['operator-app']},policy:{type:'full',schedule:'0 5 * * *',timezone:'UTC',retention:4,enabled:true}});
+ assert.deepEqual(policyRow(site),{enabled:1,schedule:'0 5 * * *',timezone:'UTC',retention:4});
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:2,force_full:3});
+});
+test('a static site is always Full, with the Full set, whatever the defaults or the request say',async()=>{
+ await putDefaults({...both,startAs:'incremental'});
+ const site=await createApp(admin,{name:'static-default',config:staticConfig('/var/www/example.org')});
+ assert.deepEqual(policyRow(site),{enabled:1,...fullSet});assert.equal(incrementalRow(site),undefined);
+ const chosen=await createApp(admin,{name:'static-chosen',config:staticConfig('/var/www/example.net'),policy:{type:'incremental',...incSet,enabled:true}});
+ assert.equal(incrementalRow(chosen),undefined);
+});
+test('a backup of an app with incremental backups is named by its kind where it is reported',async()=>{
+ const {backupKindText}=await import('../src/incremental.js'),{messageFor}=await import('../src/alerts/events.js'),{kindLabel}=await import('../web/incremental/model.js');
+ assert.equal(backupKindText('full',0,4),'Full backup');
+ assert.equal(backupKindText('incremental',3,4),'Incremental backup (3 of 4)');
+ assert.equal(kindLabel({backupKind:'incremental',chainPosition:2,chainInterval:6}),'Incremental backup (2 of 6)');
+ assert.equal(kindLabel({backupKind:'full',chainPosition:0,chainInterval:6}),'Full backup');
+ assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1',kind:'Incremental backup (3 of 4)'}),'Incremental backup (3 of 4) finished: Wiki on Server 1.');
+ assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1'}),'Backup finished: Wiki on Server 1.'); // Apps without incremental data: as before.
+});
+test('Automatic backups off: the scheduler skips the app, Back up now still works, and on again it is scheduled',async()=>{
+ const {tickScheduler}=await import('../src/engine.js');
+ await putDefaults({...both,startAs:'incremental'});
+ const site=await createApp(admin,{name:'paused-app',config:{containers:['paused-app']},policy:{type:'incremental',schedule:'0 * * * *',timezone:'UTC',retention:5,enabled:false,interval:3}});
+ const jobs=()=>db.prepare("SELECT id,status FROM jobs WHERE site_id=? AND type='backup'").all(site);
+ assert.deepEqual(policyRow(site),{enabled:0,schedule:'0 * * * *',timezone:'UTC',retention:5});
+ assert.equal(db.prepare('SELECT next_run FROM policies WHERE site_id=?').get(site).next_run,null);
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:3,force_full:3}); // Incremental is kept; the first backup is full.
+ tickScheduler(new Date(Date.now()+3*3600000));
+ assert.deepEqual(jobs(),[],'a paused app is never scheduled');
+ const now=await admin('/sites/'+site+'/backup',{method:'POST',body:'{}'});
+ assert.equal(now.status,202,'Back up now works while paused');assert.equal(jobs().length,1);
+ db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE site_id=?").run(new Date().toISOString(),site);
+ // The app's Backup schedule saves Automatic backups on (POST /policy, as the dialog does).
+ const on=await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:'0 * * * *',timezone:'UTC',retention:5})});
+ assert.equal(on.status,200);
+ const next=db.prepare('SELECT next_run FROM policies WHERE site_id=?').get(site).next_run;assert.ok(next);
+ tickScheduler(new Date(Date.parse(next)+1000));
+ assert.equal(jobs().filter(job=>job.status==='queued').length,1,'scheduled again once on');
+ db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE site_id=?").run(new Date().toISOString(),site);
+});
+test('the app Backup schedule stores exactly its type and values: Full, then Incremental again',async()=>{
+ const site=await createApp(admin,{name:'switch-app',config:{containers:['switch-app']},policy:{type:'incremental',...incSet,enabled:true}});
+ // Switching to Full: the incremental setting off (its length kept), then the policy (the dialog's two saves).
+ assert.equal((await admin('/sites/'+site+'/incremental',{method:'PUT',body:JSON.stringify({enabled:false,interval:2})})).status,200);
+ assert.equal((await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,...fullSet})})).status,200);
+ assert.deepEqual(policyRow(site),{enabled:1,...fullSet});assert.deepEqual({...incrementalRow(site)},{enabled:0,interval:2,force_full:0});
+ // Back to Incremental with a new length: the next backup is full again (it starts the plan).
+ assert.equal((await admin('/sites/'+site+'/incremental',{method:'PUT',body:JSON.stringify({enabled:true,interval:9})})).status,200);
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:9,force_full:3});
+ assert.deepEqual(await (await admin('/settings/backup-defaults')).json(),{...both,startAs:'incremental',saved:true}); // The defaults never change.
 });

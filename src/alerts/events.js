@@ -32,7 +32,7 @@ const clock = (iso, timeZone) => { const time = timeOf(iso, timeZone); return ti
 const gb = formatBytes;
 const daysText = value => { const days = Math.max(0, Math.floor(Number(value) || 0)); return days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`; };
 
-// event: { type, at, siteName?, serverName?, targetName?, destinationName?, detail?, version?, freeBytes?, usedPercent?, key, siteId?, serverId? }
+// event: { type, at, kind? (a finished backup's kind, e.g. "Incremental backup (3 of 5)"), siteName?, serverName?, targetName?, destinationName?, detail?, version?, freeBytes?, usedPercent?, key, siteId?, serverId? }
 // destinationName: the storage destination's name as the owner typed it (backup copies), never a host or bucket.
 export function messageFor(event) {
   const site = clean(event.siteName), server = clean(event.serverName, 'your server'), target = clean(event.targetName, 'the new server'), when = clock(event.at, event.timeZone);
@@ -40,7 +40,7 @@ export function messageFor(event) {
     case 'backup.failed':
       if (event.code === 'missed') return `Backup missed: ${site} on ${server} did not run when it was due${when}. Open DockNest to check it.`;
       return `Backup failed: ${site} on ${server}${when}. Open DockNest to see why.`;
-    case 'backup.succeeded': return `Backup finished: ${site} on ${server}${when}.`;
+    case 'backup.succeeded': return `${clean(event.kind, 'Backup')} finished: ${site} on ${server}${when}.`;
     case 'move.finished':
       if (event.detail === 'rolled_back') return `Move undone: ${site} is back on ${server}. Open DockNest for details.`;
       if (event.detail === 'failed') return `Move stopped: ${site} did not move to ${target}. Open DockNest to see why.`;

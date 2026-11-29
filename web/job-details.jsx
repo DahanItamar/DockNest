@@ -8,6 +8,7 @@ import {buildJobReport} from './report/builders.js';
 import {catalogued,EXPLAIN} from './report/catalogue.js';
 import {SqliteFix} from './sqlite-fix.jsx';
 import {sqliteFailure} from './sqlite-files.js';
+import {backupKindText} from './incremental/model.js';
 
 // Human labels for recorded result fields. Unknown keys fall back to sentence case.
 export const FIELD_LABELS={backupId:'Backup ID',restoreId:'Restore ID',targetServerId:'Target server ID',downtimeSeconds:'Service downtime',sourceReady:'Source ready',verification:'Verification',integrity:'Package integrity',isolatedRestore:'Isolated restore',application:'Application check',status:'Status',method:'Method',networkMode:'Network mode',containerIds:'Container IDs',result:'Result',error:'Error',scope:'Check scope',checks:'Checks',passed:'Passed',restoreTested:'Restore tested',diagnostics:'Diagnostics',failure:'Failure point',lastStage:'Last stage',errorType:'Error type',remoteReported:'Reported by server',at:'Recorded at'};
@@ -179,7 +180,7 @@ export function BackupDetails({backup,siteName}){
  </div>;
 }
 
-export function JobDetails({job,siteName,onRefresh,siteKind,nas,containers,storageType,site,policy,downtimeSeconds,onRemovePath,onOpenSettings,onBackup}){
+export function JobDetails({job,siteName,onRefresh,siteKind,nas,containers,interval,storageType,site,policy,downtimeSeconds,onRemovePath,onOpenSettings,onBackup}){
  const [view,setView]=useState('readable'),[refreshing,setRefreshing]=useState(false),[feedback,setFeedback]=useState(''),[failure,setFailure]=useState('');
  const times={createdAt:job.createdAt??job.created_at,startedAt:job.startedAt??job.started_at,finishedAt:job.finishedAt??job.finished_at},siteId=job.siteId??job.site_id;
  const bad=['failed','recovery_required'].includes(job.status),done=job.status==='completed',running=['running','queued'].includes(job.status);
@@ -192,7 +193,8 @@ export function JobDetails({job,siteName,onRefresh,siteKind,nas,containers,stora
  useEffect(()=>{if(!running)return;const id=setInterval(()=>{const f=refreshRef.current;f&&Promise.resolve(f()).catch(()=>{});},5000);return()=>clearInterval(id);},[running]);
  async function refresh(){setRefreshing(true);setFailure('');setFeedback('');try{await onRefresh();setFeedback('Refreshed.');}catch(e){setFailure(e.message||'Could not refresh this job. Try again.');}finally{setRefreshing(false);}}
  async function copy(){try{await navigator.clipboard.writeText(json);setFeedback('JSON copied.');}catch{setFeedback('Could not copy. Select the JSON text and copy it manually.');}}
- const type=job.type==='scrub'?'Integrity check':sentence(job.type||'Job');
+ // A backup of an app with incremental backups names its kind: "Full backup" or "Incremental backup (3 of 5)".
+ const made=job.type==='backup'&&details.incremental,type=job.type==='scrub'?'Integrity check':made?backupKindText(made.backupKind,made.chainPosition,interval):sentence(job.type||'Job');
  return <div className="job-details dn-jd">
   {failure&&<p className="job-refresh-error" role="alert">{failure}</p>}{feedback&&<div className="job-feedback" role="status">{feedback}</div>}
   <section className={'dn-hero '+(bad?'is-bad':done?'is-ok':'is-run')} aria-label="Job outcome"><div className="dn-hero-text"><div className="dn-hero-title"><h3>{type}</h3><StatusLabel value={job.status}/></div><p>{siteName||siteId||'App not recorded'}</p></div>

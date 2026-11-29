@@ -16,9 +16,10 @@ import {engineLabel,groupRuntime,isRootful,oneEngineMessage,runtimeConfig,shared
 import {DatabasesBlock} from './online-dumps.jsx';
 import {detectDatabases,reviewText} from './online-dumps.js';
 import {sqliteGroups,sqliteProblem,mergeSqliteFiles} from './sqlite-files.js';
-import {ScheduleEditor,policySummary,zoneCity} from './schedule-editor.jsx';
+import {zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
-import {KeepAndStart,validDefaults} from './backup-defaults.jsx';
+import {validDefaults,BackupDefaultsDialog} from './backup-defaults.jsx';
+import {ScheduleChoice,PlanFacts,choiceOf,choiceValid,choiceSet,withDefaults} from './schedule-choice.jsx';
 const containerStatus=container=>typeof container.state==='object'?container.state.status:container.state||container.State?.Status||'unknown';
 
 function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
@@ -43,12 +44,12 @@ function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
  </section>;
 }
 
-export function SiteWizard({canSetUpMaintenance=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onSessionExpired}) {
+export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onSessionExpired}) {
  const [autoMaintenance,setAutoMaintenance]=useState(true);
- // A new app starts on the saved Backup defaults; Change edits this app's schedule before it is saved.
- const [policy,setPolicy]=useState(null),[policyOpen,setPolicyOpen]=useState(false);
- useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d))setPolicy({schedule:d.schedule,timezone:d.timezone,retention:String(d.retention),enabled:Boolean(d.enabled),valid:true});}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
- const policyKeep=Number(policy?.retention),policyOk=!policy||(policy.valid&&Number.isInteger(policyKeep)&&policyKeep>=1&&policyKeep<=1000);
+ // A new app starts on the saved Backup defaults (issue #314: the type new apps use, with that type's set); the review
+ // step can change the type and its settings for this app only.
+ const [policy,setPolicy]=useState(null),[defaults,setDefaults]=useState(null),[editDefaults,setEditDefaults]=useState(false);
+ useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d)){setDefaults(d);setPolicy(choiceOf(d.startAs,d));}}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
  const [step,setStep]=useState(initialSite?'details':'select'),[serverId,setServerId]=useState(initialSite?.serverId||initialSite?.server_id||initialServer||(servers.length===1?servers[0].id:''));
  const [containers,setContainers]=useState([]),[primary,setPrimary]=useState(initialSite?.config.containers?.[0]||''),[additional,setAdditional]=useState(initialSite?.config.containers?.slice(1)||[]);
  const [staticSites,setStaticSites]=useState([]),[staticRoot,setStaticRoot]=useState(initialSite?.config.kind==='static'?initialSite.config.documentRoot:'');
@@ -89,11 +90,13 @@ export function SiteWizard({canSetUpMaintenance=false,engines=[],api,Field,serve
  useEffect(()=>{if(!initialPick||pickedOnce.current||loading)return;const wanted=[].concat(initialPick),c=siteChoices.find(x=>wanted.length===1&&x.name===wanted[0])||siteChoices.find(x=>wanted.every(name=>x.containers.some(container=>containerName(container)===name)));if(!c)return;pickedOnce.current=true;if(c.kind==='static')selectStatic(c);else if(c.kind==='network')selectNames(wanted,wanted[0]);else selectNames(c.containers.map(containerName),c.name);},[loading,staticSites,containers]);
  const selected=[primary,...additional].filter(Boolean);
  const isStatic=!!staticRoot,hasSelection=isStatic||!!selected.length;
+ // Backup type (issue #314): a static site is always Full, with the Full defaults.
+ const chosen=policy&&{...policy,type:isStatic?'full':policy.type},chosenSet=chosen&&choiceSet(chosen),policyOk=!chosen||choiceValid(chosen);
  const databases=detectDatabases({selected,containers,services:savedServices,engines});
  const detected=isStatic?{compose:false,composeFiles:[],configFiles:staticSites.find(site=>site.documentRoot===staticRoot)?.configFiles||initialSite?.config.configFiles||[],directory:staticRoot}:detectedConfiguration(containers,selected);
  // Plain `docker run` containers get a step that previews the Compose DockNest keeps for them; Compose apps already have theirs.
  const swarm=groups.some(group=>group.kind==='swarm'&&group.containers.some(container=>selected.includes(containerName(container))));
- const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details','review'],labels={select:'Select app',recreate:'Recreate',details:'App details',review:'Review & add'};
+ const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details',...(!initialSite&&policy?['plan']:[]),'review'],labels={select:'Select app',recreate:'Recreate',details:'App details',plan:'Backup plan',review:'Review & add'};
  const temporaryFolders=containers.filter(c=>selected.includes(containerName(c))).flatMap(c=>(c.temporaryMemoryFolders||[]).map(destination=>({container:containerName(c),destination})));
  useEffect(()=>{
   if(loading||!selected.length||isStatic)return;
@@ -123,14 +126,15 @@ export function SiteWizard({canSetUpMaintenance=false,engines=[],api,Field,serve
   if(step==='select'&&error)return;
   if(step==='details'&&detected.compose&&!settings.composeFiles.trim()){setError('Select the Compose project file below so this app can be backed up.');return;}
   if(step==='details'&&!isStatic){const problem=sqliteProblem(savedServices.filter(service=>selected.includes(service.container)),sqliteText);if(problem){setError(problem);return;}}
+  if(step==='plan'&&!policyOk){setError('Check the backup plan before you continue.');return;}
   if(step!=='review'){setStep(order[order.indexOf(step)+1]);return;}
-  if(!policyOk){setPolicyOpen(true);setError('Fix the backup schedule before adding the app.');return;}
+  if(!policyOk){setStep('plan');setError('Check the backup plan before you continue.');return;}
   setBusy(true);
-  const scheduleNote=policy?(policy.enabled?(text=>text.startsWith('Custom')?'Backup schedule: '+text.slice(8)+' ('+zoneCity(policy.timezone)+' time).':'Backups run '+text[0].toLowerCase()+text.slice(1)+', '+zoneCity(policy.timezone)+' time.')(describeCron(policy.schedule)):'Its schedule is off until you turn it on.'):'Set its schedule when ready.';
+  const scheduleNote=policy?(policy.enabled?(text=>text.startsWith('Custom')?'Backup schedule: '+text.slice(8)+' ('+zoneCity(chosenSet.timezone)+' time).':'Backups run '+text[0].toLowerCase()+text.slice(1)+', '+zoneCity(chosenSet.timezone)+' time.')(describeCron(chosenSet.schedule)):'Automatic backups are off.'):'Set its schedule when ready.';
   const paths=value=>value.split('\n').map(path=>path.trim()).filter(Boolean);
   const domains=settings.domains.split(',').map(normalizeDomain).filter(Boolean);
   try{
-   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{schedule:policy.schedule,timezone:policy.timezone,retention:policyKeep,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(savedServices.length?{services:mergeSqliteFiles(savedServices,Object.fromEntries(Object.entries(sqliteText).filter(([container])=>selected.includes(container))))}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed}},initialSite?'PATCH':'POST');
+   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{type:chosen.type,...chosenSet,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(savedServices.length?{services:mergeSqliteFiles(savedServices,Object.fromEntries(Object.entries(sqliteText).filter(([container])=>selected.includes(container))))}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed}},initialSite?'PATCH':'POST');
    if(!initialSite&&!isStatic&&canSetUpMaintenance&&autoMaintenance&&domains.length){
     try{await api('/sites/'+site.id+'/maintenance/setup',{});onSaved(site,'App added with its maintenance page, tested on your domain. '+scheduleNote);}
     catch(error){if(error.status===401){onSessionExpired();return;}onSaved(site,'App added. The maintenance page was not set up: '+error.message+' Backups still work; visitors may see an error for a few seconds during each one.');}
@@ -202,14 +206,16 @@ export function SiteWizard({canSetUpMaintenance=false,engines=[],api,Field,serve
     {!isStatic&&<SqliteFiles services={savedServices.filter(service=>selected.includes(service.container))} texts={sqliteText} setTexts={setSqliteText} split={sqliteSplit} setSplit={setSqliteSplit} adding={sqliteAdding} setAdding={setSqliteAdding}/>}
    </details>
   </>}
+  {step==='plan'&&policy&&<>
+   <h3>Backup plan</h3>
+   <ScheduleChoice id="wiz" api={api} value={policy} onChange={setPolicy} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} nextFull onChangeDefaults={canChooseType?()=>setEditDefaults(true):undefined}/>
+   {editDefaults&&<BackupDefaultsDialog api={api} saved={defaults} onClose={()=>setEditDefaults(false)} onSaved={next=>{setDefaults(next);setPolicy(previous=>withDefaults(previous,next));}}/>}
+  </>}
   {step==='review'&&<>
    <h3>Review your app</h3>
    {!!initialSite?.config.mountExclusions?.length&&<div className="hint"><strong>Selected backup scope</strong><p>These paths are excluded and must be recovered separately. This backup keeps the application and its selected local state.</p><ul>{initialSite.config.mountExclusions.map(item=><li key={item.path}>{item.path}: {item.reason}</li>)}</ul></div>}
    <dl className="setup-review"><dt>App</dt><dd>{settings.name}</dd><dt>Server</dt><dd>{serverName}</dd><dt>{isStatic?'Website files':'Containers'}</dt><dd>{isStatic?staticRoot:selected.join(', ')}</dd><dt>Health check</dt><dd>{settings.healthUrl}</dd><dt>Backup delivery</dt><dd>{settings.deliveryMode==='direct'?'Direct stream to backup storage':'Temporary copy, then upload'}</dd>{!isStatic&&<><dt>Compose files</dt><dd>{settings.composeFiles||'None selected'}</dd></>}{!isStatic&&(databases.length>0||onlineDumps)&&<><dt>Database backup</dt><dd>{reviewText(databases,onlineDumps)}</dd></>}<dt>Other configuration</dt><dd>{settings.configFiles||'None selected'}</dd></dl>
-   {!initialSite&&policy&&<div className="wizard-schedule">
-    <div className="bd-row"><div className="bd-row-text"><span className="sb-switch-label">Backup schedule</span><span className="t-caption">{policySummary({...policy,retention:policyOk?policyKeep:policy.retention})+(policy.enabled?'':' · starts off')}</span></div><button type="button" className="text-link" aria-expanded={policyOpen} onClick={()=>setPolicyOpen(open=>!open)}>{policyOpen?'Done':'Change'}</button></div>
-    {policyOpen&&<div className="wizard-schedule-editor"><ScheduleEditor api={api} schedule={policy.schedule} timezone={policy.timezone} onChange={next=>setPolicy(p=>({...p,...next}))}/><KeepAndStart retention={policy.retention} enabled={policy.enabled} onRetention={retention=>setPolicy(p=>({...p,retention}))} onEnabled={enabled=>setPolicy(p=>({...p,enabled}))} disabled={busy} switchLabel="Turn on this schedule" switchHelp="Off: the app waits until you turn its schedule on."/></div>}
-   </div>}
+   {!initialSite&&chosen&&<section className="wizard-schedule wizard-plan" aria-labelledby="wiz-plan-title"><div className="bd-row"><span id="wiz-plan-title" className="sb-switch-label">Backup plan</span><button type="button" className="text-link" onClick={()=>setStep('plan')}>Edit</button></div><PlanFacts type={chosen.type} form={chosen.forms[chosen.type]} plan={chosen}/></section>}
    <label className="check"><input type="checkbox" name="externalReferencesConfirmed" checked={settings.externalReferencesConfirmed} onChange={update} required/> I reviewed external dependencies and included the configuration files and secrets needed to recreate this app.</label>
    {!isStatic&&<label className="check"><input type="checkbox" name="cleanShutdownConfirmed" checked={settings.cleanShutdownConfirmed} onChange={update} required={settings.shutdownProfile==='generic'}/> I verified that a normal stop cleanly closes the application and database writers (required for Generic).</label>}
    <label className="check"><input type="checkbox" name="exclusiveSourcesConfirmed" checked={settings.exclusiveSourcesConfirmed} onChange={update} required/> {isStatic?'No deployment or process will change these website files during capture.':'No containers or processes outside this app write to its mounted data.'}</label>

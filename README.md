@@ -38,7 +38,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 
 **Backup and restore**
 - Captures images, volumes, bind mounts, writable layers and databases. Database capture is handled for PostgreSQL, MySQL/MariaDB, Redis/Valkey and MongoDB. PostgreSQL, MySQL, MariaDB, Redis and Valkey can also stay running while a consistent dump is taken ([online dumps](docs/online-dumps.md), opt-in per app in the app settings). SQLite files you declare are checked and captured, and you can edit that list per service in the app settings.
-- Per-app schedules, retention, and pinned backups. Backup defaults (Settings, or Apps & Schedules) set the schedule, time zone and retention every new app starts with; Add app shows them and can change them for that app. Schedules can run hourly, daily, weekly on several days, monthly or by cron, and show their next runs.
+- Per-app schedules, retention, and pinned backups. Backup defaults (Settings, or Apps & Schedules) hold a Full and an Incremental set (schedule, time zone, backups to keep, and for Incremental how often a full backup runs) and the type new apps use; Add app and each app's Backup schedule pick the type and can change its settings for that app. Schedules can run hourly, daily, weekly on several days, monthly or by cron, and show their next runs.
 - Adding an app hides containers that are already backed up on that server, and DockNest refuses a duplicate that would back up the same container twice.
 - Restore to a separate copy; DockNest does not replace a live app by itself.
 - Apps started with plain `docker run` are backed up too, with a readable Compose file and env files in the encrypted backup that recreate them with the same settings.
@@ -47,7 +47,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 - Restore check: Check readiness also lists what a restore on a new server would miss, such as cron jobs and systemd timers that use the app, Docker networks it does not create itself and its certificates. Commands and values from those files are never shown. See [restore check](docs/restore-check.md).
 - Keep up to three extra copies of each backup on other storage, for example SFTP plus S3, each with its own retention.
 - Download a backup as an encrypted file or as a ZIP. An increment downloads as a chain (encrypted packages plus an order file) from the backup library.
-- Incremental backups (off by default): a full backup, then increments that hold only the files that changed in your mounts. Every restore point still restores to a complete copy. Images are saved as before, so the saving comes from mount data. After a backup that contains folder renames, the next backup is full. See [incremental backups](docs/incremental-backups.md).
+- Incremental backups (off by default, per app or for every new app in Backup defaults): a full backup, then increments that hold only the files that changed in your mounts. Every restore point still restores to a complete copy. Images are saved as before, so the saving comes from mount data. After a backup that contains folder renames, the next backup is full. See [incremental backups](docs/incremental-backups.md).
 - Optional maintenance page, designed in a visual editor, while an app is paused. For apps behind nginx on the server, DockNest sets it up, tests it on your domain and undoes it if anything fails.
 
 **Operation**

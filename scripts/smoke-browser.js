@@ -195,14 +195,18 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
   await siteDialog.getByLabel('App name',{exact:true}).fill('My shop');
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
+  await siteDialog.getByRole('heading',{name:'Backup plan'}).waitFor(); // Issue #314: the plan has its own step.
+  await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('checkbox',{name:/reviewed external dependencies/}).check();
   await siteDialog.getByRole('checkbox',{name:/normal stop/}).check();
   await siteDialog.getByRole('checkbox',{name:/No containers or processes/}).check();
+  await siteDialog.getByRole('button',{name:'Back',exact:true}).click();
   await siteDialog.getByRole('button',{name:'Back',exact:true}).click();
   assert.equal(await siteDialog.getByLabel('App name',{exact:true}).inputValue(),'My shop','Back preserves edited settings');
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
   assert.equal(await siteDialog.getByLabel('Domains (comma separated)').inputValue(),'shop.example.org','Advanced settings survive navigation');
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
+  await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   let maintenanceSetups=0;
   await page.route('**/api/sites/fixture-site/maintenance/setup',route=>{assert.equal(route.request().method(),'POST');maintenanceSetups++;return route.fulfill({json:{configured:true,files:['/etc/nginx/sites-enabled/shop']}});});
@@ -210,7 +214,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Add app',exact:true}).click();
   await siteDialog.waitFor({state:'hidden'});assert.equal(createdSites,1);
   assert.equal(maintenanceSetups,1,'Adding the site sets up its maintenance page once');
-  await page.getByText('App added with its maintenance page, tested on your domain. Its schedule is off until you turn it on.').waitFor();
+  await page.getByText('App added with its maintenance page, tested on your domain. Backups run every day at 02:00, Jerusalem time.').waitFor();
   await page.route('**/api/sites/fixture-site',route=>{
     if(route.request().method()==='DELETE'){fixtureSites=[];fixturePolicies=[];return route.fulfill({json:{id:'fixture-site',removed:true,backupsPreserved:true}});}
     assert.equal(route.request().method(),'PATCH');const body=route.request().postDataJSON();assert.equal(body.name,'My shop edited');
@@ -245,16 +249,18 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Cancel',exact:true}).click();
   fixtureSites=savedSites;await page.getByRole('button',{name:'Refresh dashboard'}).click();
   let expectedSchedule='45 23 * * *';
+  // The Backup schedule dialog reads the app's backup type (issue #314); this app makes full backups.
+  await page.route('**/api/sites/fixture-site/incremental',route=>route.fulfill({json:{siteId:'fixture-site',enabled:false,interval:6,fullNext:false,fullNextReason:null,fullNextMessage:null,available:true}}));
   await page.route('**/api/sites/fixture-site/policy',route=>{
     const body=route.request().postDataJSON();assert.equal(body.schedule,expectedSchedule);assert.equal(body.timezone,'Asia/Jerusalem');
     fixturePolicies=[{siteId:'fixture-site',...body}];return route.fulfill({json:fixturePolicies[0]});
   });
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   const scheduleDialog=page.getByRole('dialog');
   // One schedule editor (web/schedule-editor.jsx): frequency tabs, a time field and the next runs.
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Daily'}).isChecked(),true);
   await scheduleDialog.getByLabel('Time',{exact:true}).fill('23:45');
-  await scheduleDialog.getByText('Every day at 23:45',{exact:true}).waitFor();
+  await scheduleDialog.locator('.bd-preview b',{hasText:'Every day at 23:45'}).waitFor();
   await scheduleDialog.getByRole('list',{name:'Next runs'}).waitFor();
   assert.equal(await scheduleDialog.getByRole('list',{name:'Next runs'}).getByRole('listitem').count(),3,'The preview lists the next three runs');
   await page.screenshot({path:path.join(screenshotDir,'schedule-desktop.png'),fullPage:true,animations:'disabled'});
@@ -264,22 +270,22 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.setViewportSize({width:1440,height:960});
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();
   await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   assert.equal(await scheduleDialog.getByLabel('Time',{exact:true}).inputValue(),'23:45','Saved 24-hour time survives reopening');
   expectedSchedule='15 9 * * 5';
   await scheduleDialog.getByRole('radio',{name:'Weekly'}).check();
   await scheduleDialog.getByRole('button',{name:'Mon',exact:true}).click();
   await scheduleDialog.getByRole('button',{name:'Fri',exact:true}).click();
   await scheduleDialog.getByLabel('Time',{exact:true}).fill('09:15');
-  await scheduleDialog.getByText('Every Friday at 09:15',{exact:true}).waitFor();
+  await scheduleDialog.locator('.bd-preview b',{hasText:'Every Friday at 09:15'}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   expectedSchedule='0 9-17 * * 1-5';
   await scheduleDialog.getByRole('radio',{name:'Cron'}).check();
   await scheduleDialog.getByLabel('Cron expression',{exact:true}).fill(expectedSchedule);
-  await scheduleDialog.getByText('Custom: '+expectedSchedule,{exact:true}).waitFor();
+  await scheduleDialog.locator('.bd-preview b',{hasText:'Custom: '+expectedSchedule}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Cron'}).isChecked(),true,'Unrecognized schedules remain custom rather than silently changing');
   assert.equal(await scheduleDialog.getByLabel('Cron expression',{exact:true}).inputValue(),expectedSchedule);
   await scheduleDialog.getByRole('button',{name:'Cancel',exact:true}).click();
