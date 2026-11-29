@@ -109,6 +109,10 @@ test('eligibility follows the table: the first matching row wins', () => {
   assert.deepEqual([repaired.state, repaired.canStart, repaired.offer.blocked, repaired.offer.notice], ['update-available', true, null, undefined]);
   assert.equal(state({ hold: true }).canStart, false); assert.equal(state({ hold: true }).offer.blocked.code, 'UPDATE_ON_HOLD'); assert.equal(state({ hold: true }).offer.update.version, 'v2.3.0');
   assert.equal(state({ hold: true, recoveryPending: true }).offer.blocked.code, 'RECOVERY_REVIEW_REQUIRED');
+  // A running job (a backup in progress) is not a recovery review: the offer says the update waits for it.
+  assert.deepEqual([state({ busy: true }).canStart, state({ busy: true }).offer.blocked.code], [false, 'WORK_RUNNING']);
+  assert.equal(state({ busy: true, hold: true }).offer.blocked.code, 'WORK_RUNNING');
+  assert.equal(state({ busy: true, recoveryPending: true }).offer.blocked.code, 'RECOVERY_REVIEW_REQUIRED');
   for (const base of ['consent-pending', 'checks-off']) assert.deepEqual([state({ base }).state, state({ base }).offer.update], [base, null]);
   assert.equal(state({ base: 'check-failed', latest: null }).state, 'check-failed'); assert.equal(state({ base: 'check-failed' }).offer.update.version, 'v2.3.0');
   assert.equal(state({ latest: { version: 'v2.2.0' } }).state, 'up-to-date'); assert.equal(state({ latest: { version: 'v2.1.0' } }).offer.update, null);

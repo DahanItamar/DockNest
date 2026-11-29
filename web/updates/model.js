@@ -112,6 +112,7 @@ export function submitMessage(error, now = new Date()) {
     UPDATE_IN_PROGRESS: 'An update is already running. This page will show its progress.',
     NOT_OFFERED: 'This version is no longer offered. Check for updates and try again.',
     RECOVERY_REVIEW_REQUIRED: 'Resolve recovery review first. The update cannot start until then.',
+    WORK_RUNNING: 'A backup or another job is running. The update can start when it finishes.',
     UPDATER_BLOCKED: 'Updates are blocked until a server operator confirms on the DockNest host with sudo scripts/install-updater.sh --ack.',
     UPDATER_STATE_MISMATCH: 'DockNest cannot confirm which version is installed. Nothing was changed. Check the server and try again.',
     UPDATER_LOW_DISK: 'The DockNest host has too little free disk space for this update. Free up disk space, for example old Docker images or build cache, then try again.',

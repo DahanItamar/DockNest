@@ -18,12 +18,23 @@ const ms = value => Date.parse(value);
 const iso = at => new Date(at).toISOString();
 const EMPTY = Object.freeze({ active: false, phase: null, to: null, state: null, stale: false, updatedAt: null, events: Object.freeze([]) });
 
+// A backup that is still running has its own publication record ('prepared' until it is published): that is work in
+// progress, not something to review, so it counts in workRunning below and not here. A record whose job is no longer
+// queued or running (a crash or a lost lease) still needs review.
 export function recoveryReviewPending(database = db) {
   try {
-    const jobs = database.prepare("SELECT (SELECT COUNT(*) FROM jobs WHERE status='recovery_required')+(SELECT COUNT(*) FROM restores WHERE status='recovery_required')+(SELECT COUNT(*) FROM artifact_operations WHERE state IN ('prepared','authenticated'))+(SELECT COUNT(*) FROM retention_operations) AS count").get().count;
+    const jobs = database.prepare("SELECT (SELECT COUNT(*) FROM jobs WHERE status='recovery_required')+(SELECT COUNT(*) FROM restores WHERE status='recovery_required')+(SELECT COUNT(*) FROM artifact_operations a WHERE a.state IN ('prepared','authenticated') AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=a.job_id AND j.status IN ('queued','running')))+(SELECT COUNT(*) FROM retention_operations) AS count").get().count;
     let reconciliation = {};
     try { reconciliation = JSON.parse(database.prepare("SELECT value FROM settings WHERE key='artifact_reconciliation'").get()?.value || '{}'); } catch { /* Unreadable means not pending. */ }
     return jobs > 0 || Boolean(reconciliation.pending);
+  } catch { return false; }
+}
+
+// Jobs the upgrade waits for (scripts/deployment-preflight.js refuses while any exist): queued or running backups and
+// restores, Safe Edit steps and self-heal work. The Update Center says so instead of offering a start that would be refused.
+export function workRunning(database = db) {
+  try {
+    return database.prepare("SELECT COUNT(*) AS count FROM jobs WHERE status IN ('queued','running') OR substr(status,1,5) IN ('edit_','heal_')").get().count > 0;
   } catch { return false; }
 }
 

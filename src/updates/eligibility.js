@@ -9,10 +9,11 @@ export const messages = Object.freeze({
   pinMissing: 'The host updater has not verified the installed version yet, so it refused the update. Nothing was changed. This usually happens after an update from the command line. On the DockNest host, run `sudo scripts/install-updater.sh --repair`, then try the update again.',
   hold: 'New work is on hold on the DockNest host. Updates start again once the hold is released.',
   recovery: 'Resolve recovery review first. The update cannot start until then.',
+  busy: 'A backup or another job is running. The update can start when it finishes.',
 });
 const newer = (a, b) => { try { return compareSemver(a, b) > 0; } catch { return false; } };
 
-export function eligibility({ base, current, latest = null, minUpgradeFrom = null, updater, active = null, lastRequest = null, hold = false, recoveryPending = false }) {
+export function eligibility({ base, current, latest = null, minUpgradeFrom = null, updater, active = null, lastRequest = null, hold = false, recoveryPending = false, busy = false }) {
   const none = { update: null, cli: null, blocked: null };
   if (active && ['submitted', 'running'].includes(active.state)) return { state: 'update-in-progress', offer: none, canStart: false };
   const offered = latest && newer(latest.version, current) ? latest : null;
@@ -36,7 +37,7 @@ export function eligibility({ base, current, latest = null, minUpgradeFrom = nul
   if (minUpgradeFrom && newer(minUpgradeFrom, current)) return { state: shown('update-available'), offer: { ...none, cli: { reason: 'min-upgrade-from', command: null } }, canStart: false };
   if (!updater.present) return { state: shown('updater-not-installed'), offer: { ...none, cli: { reason: 'updater-not-installed', command: 'scripts/upgrade.sh' } }, canStart: false };
   if (!updater.supported) return { state: shown('updater-not-installed'), offer: { ...none, cli: { reason: 'updater-outdated', command: 'sudo scripts/install-updater.sh' } }, canStart: false };
-  const blocked = recoveryPending ? { code: 'RECOVERY_REVIEW_REQUIRED', message: messages.recovery } : hold ? { code: 'UPDATE_ON_HOLD', message: messages.hold } : null;
+  const blocked = recoveryPending ? { code: 'RECOVERY_REVIEW_REQUIRED', message: messages.recovery } : busy ? { code: 'WORK_RUNNING', message: messages.busy } : hold ? { code: 'UPDATE_ON_HOLD', message: messages.hold } : null;
   const notice = pinMissing ? { notice: { code: 'UPDATER_PIN_MISSING', message: messages.pinMissing } } : {};
   return { state: shown('update-available'), offer: { update: { version: offered.version, releaseUrl: offered.releaseUrl }, cli: null, blocked, ...notice }, canStart: !blocked };
 }
