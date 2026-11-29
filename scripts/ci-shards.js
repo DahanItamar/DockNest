@@ -31,9 +31,9 @@ export const BROWSER_SHARDS = Object.freeze({
   3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests'],       // 8 36 22 30 74 2 24
   4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps'],     // 52 9 51 25 5 23 33
 });
-// package.json browser scripts that the browser job does not run (manual or dev-server checks). A new *-browser.js
+// package.json browser scripts that the browser job does not run (manual or dev-server checks; a11y runs in accessibility.yml). A new *-browser.js
 // script must be added to a shard above or here, or tests/ci-shards.test.js fails.
-export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas']);
+export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas', 'a11y']);
 
 export const shardNumbers = map => Object.keys(map).map(Number).sort((a, b) => a - b);
 export const allScenarios = map => shardNumbers(map).flatMap(shard => map[shard]);

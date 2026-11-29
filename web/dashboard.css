@@ -98,5 +98,5 @@
 .dash-metrics .dash-metric .metric-label,.dash-metrics .dash-metric small{color:var(--dn-text-on-solid-muted);opacity:1}
 .dash-metrics .dash-metric strong{color:var(--dn-text-on-solid)}
 .dash-metrics .metric-period button{color:var(--dn-text-on-solid-muted)}
-.dash-metrics .metric-period button[aria-pressed=true]{background:rgb(255 255 255 / 20%);color:var(--dn-text-on-solid)}
+.dash-metrics .metric-period button[aria-pressed=true]{background:var(--metric-period);color:var(--dn-text-on-solid)}
 .dash-metrics .metric-period button:hover{background:rgb(255 255 255 / 12%)}

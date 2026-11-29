@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Improved
+
+- Screen readers and voice control now hear the names you see: the menu's Dashboard item, the Collapse menu button, the DockNest logo, and the apps and storage in the phone Map list. The selected Month or Year button on the dashboard is easier to read.
+
 ### Fixed
 
 - The Update Center no longer says "Resolve recovery review first" while a backup is simply running. It now says the update can start when the job finishes, and shows it as a note instead of an error.

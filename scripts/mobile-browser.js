@@ -33,7 +33,7 @@ try{
  await mkdir('test-results/mobile',{recursive:true});
  async function navigate(name){
   if(page.viewportSize().width<900)await page.getByRole('button',{name:'Open navigation',exact:true}).click();
-  await page.getByRole('navigation').getByRole('button',{name,exact:true}).click();
+  await page.getByRole('navigation').getByRole('button',{name:name==='Overview'?'Dashboard':name,exact:true}).click();
   await page.evaluate(()=>scrollTo(0,0));
  }
  async function fits(label){

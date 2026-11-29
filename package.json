@@ -67,7 +67,8 @@
     "test:jobs-sqlite": "node scripts/jobs-sqlite-browser.js",
     "test:recovery-guide": "node scripts/recovery-guide-browser.js",
     "test:nas": "node scripts/nas-browser.js",
-    "test:backup-defaults": "node scripts/backup-defaults-browser.js"
+    "test:backup-defaults": "node scripts/backup-defaults-browser.js",
+    "test:a11y": "node --no-addons scripts/a11y-browser.js"
   },
   "dependencies": {
     "@fontsource-variable/roboto": "^5.3.0",
@@ -83,6 +84,7 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@playwright/test": "^1.55.0",
     "@vitejs/plugin-react": "^5.0.0",
     "vite": "^7.1.0"

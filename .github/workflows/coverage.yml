@@ -1,0 +1,45 @@
+name: Coverage and size
+# Bundle size of the built UI, and line coverage of the API, worker and shared code from the Node test suite (Node's built-in coverage, no extra
+# service). Informational: the numbers go to the run summary and an lcov artifact; the Verify workflow decides merges.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  node:
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the migration tests run released code from its tags, as in the Verify check job
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Node tests with coverage
+        run: >-
+          node --test --experimental-test-coverage
+          --test-coverage-include='src/**' --test-coverage-include='shared/**'
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=lcov.info
+          tests/*.test.js
+      - name: Bundle size
+        if: always()
+        run: node scripts/bundle-size.js dist >> "$GITHUB_STEP_SUMMARY"
+      - name: Coverage summary
+        if: always()
+        run: node scripts/coverage-summary.js lcov.info >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          retention-days: 14
