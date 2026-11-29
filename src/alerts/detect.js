@@ -11,6 +11,7 @@ import { recoveryBySite } from '../restore-tests/views.js';
 import { DISK_USED_PERCENT, DISK_FREE_BYTES } from './events.js';
 import { enabledRules } from './store.js';
 import { detectCertificates } from './certificates.js';
+import { backupKindText, incrementalSettings } from '../incremental.js';
 
 const CURSOR = 'alerts_cursor', UPDATE_NOTIFIED = 'alerts_update_notified';
 const read = key => { try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value ?? 'null'); } catch { return null; } };
@@ -53,7 +54,9 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
     // Incremental chains (2.12.1): a scrub that found a broken chain and a backup that was not saved because its chain
     // could not be confirmed are both reported as the site's "Backup failed", with their own reason.
     const chainBroken = details.chainBroken === true, code = chainBroken ? 'chain_broken' : details.failure?.code === 'chain_inconsistent' ? 'chain_inconsistent' : job.status;
-    count += emit({ type: job.status === 'completed' ? 'backup.succeeded' : 'backup.failed', key: chainBroken ? `site:${job.site_id}:chain` : `site:${job.site_id}`, at: job.finished_at, jobId: job.id, code, siteId: job.site_id, timeZone: zoneFor(job.site_id), serverId: job.server_id, siteName: job.site, serverName: job.server });
+    // An app with incremental backups says which kind finished (issue #314).
+    const made = job.status === 'completed' && details.incremental, kind = made ? backupKindText(made.backupKind, made.chainPosition, incrementalSettings(job.site_id).interval) : undefined;
+    count += emit({ type: job.status === 'completed' ? 'backup.succeeded' : 'backup.failed', ...(kind ? { kind } : {}), key: chainBroken ? `site:${job.site_id}:chain` : `site:${job.site_id}`, at: job.finished_at, jobId: job.id, code, siteId: job.site_id, timeZone: zoneFor(job.site_id), serverId: job.server_id, siteName: job.site, serverName: job.server });
   }
   const changed = db.prepare(`SELECT m.id,m.state,m.waiting_for,m.updated_at,m.site_id,m.source_server_id,m.target_server_id,s.name AS site,a.name AS source,b.name AS target FROM site_moves m JOIN sites s ON s.id=m.site_id JOIN servers a ON a.id=m.source_server_id JOIN servers b ON b.id=m.target_server_id
     WHERE m.updated_at>? AND m.state IN ('completed','rolled_back','failed','waiting','recovery_required') ORDER BY m.updated_at LIMIT 100`).all(cursor.moves);

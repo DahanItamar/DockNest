@@ -1,6 +1,5 @@
 import React,{useState} from 'react';
 import {IconChevronDown} from '@tabler/icons-react';
-import {SwitchRow} from './connections/parts.jsx';
 import {ScheduleEditor,policySummary,zoneName,zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
 import {TypeSegment,FullEvery,NumberRow} from './incremental/IncrementalChoice.jsx';
@@ -36,7 +35,7 @@ export function SetEditor({id,api,type,form,onChange,disabled}){
 
 // Add app and an app's Schedule dialog: {type, enabled, forms: {full, incremental}, own: {full, incremental}}. Both forms
 // live here, so switching type keeps unsaved edits. `own` marks a type whose values are this app's, not the defaults'.
-// `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
+// Automatic backups (the app's schedule on or off) heads the summary; off mutes it. `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
 export const choiceOf=(type,sets,{enabled=true,own={}}={})=>({type,enabled,forms:{full:formOf(sets.full),incremental:formOf(sets.incremental)},own:{full:!!own.full,incremental:!!own.incremental}});
 export const choiceValid=choice=>formValid(choice.type,choice.forms[choice.type]);
 export const choiceSet=choice=>setOf(choice.type,choice.forms[choice.type]);
@@ -48,7 +47,8 @@ export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnl
  const edit=update=>onChange(previous=>{const before=previous.forms[type],after=update(before),changed=['schedule','timezone','retention','every'].some(key=>after[key]!==before[key]);return {...previous,forms:{...previous.forms,[type]:after},own:{...previous.own,[type]:previous.own[type]||changed}};});
  return <div className="schedule-choice">
   <TypeSegment id={id+'-type'} value={type} onChange={next=>onChange(previous=>({...previous,type:next}))} fullOnly={fullOnly} disabled={disabled||!canChooseType}/>
-  <div className="choice-summary">
+  <div className={'choice-summary'+(value.enabled?'':' is-paused')}>
+   <label className="check choice-auto"><input type="checkbox" checked={value.enabled} disabled={disabled} aria-describedby={id+'-auto-help'} onChange={event=>{const enabled=event.target.checked;onChange(previous=>({...previous,enabled}));}}/><span><span className="sb-switch-label">Automatic backups</span><span id={id+'-auto-help'} className="t-caption">{automaticHelp(value.enabled,form)}</span></span></label>
    <dl className="choice-facts">
     <div className="def-row"><dt>Schedule</dt><dd>{describeCron(form.schedule)}</dd></div>
     <div className="def-row"><dt>Time zone</dt><dd>{zoneName(form.timezone)}</dd></div>
@@ -62,6 +62,5 @@ export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnl
    </div>
   </div>
   {open&&<div id={id+'-settings'}><SetEditor id={id} api={api} type={type} form={form} onChange={edit} disabled={disabled}/></div>}
-  <SwitchRow id={id+'-start'} label="Automatic backups" help={automaticHelp(value.enabled,form)} checked={value.enabled} disabled={disabled} onChange={enabled=>onChange(previous=>({...previous,enabled}))}/>
  </div>;
 }

@@ -6,7 +6,7 @@ import {DEFAULT_BACKUPS,saveError} from './incremental/model.js';
 import './incremental/incremental.css';
 
 // An app's Schedule dialog (issue #314): its backup type, that type's schedule, backups to keep and (Incremental) full-
-// backup length. Settings only: "Back up in full now" sits next to Back up now on the app card. The app's current type shows its own values; the other type starts from
+// backup length. Settings only: Back up now makes the next backup of the app's plan, full or incremental. The app's current type shows its own values; the other type starts from
 // the Backup defaults ("Change defaults" edits them while the shown type still matches them). Saving changes this app only. The type is an administrator change (with recent sign-in, as
 // before); other roles change the schedule.
 export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,onSaved,onSessionExpired}){

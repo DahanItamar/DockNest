@@ -36,7 +36,7 @@ function RecoveryActions({backup,busy,onPin,onRestore}){
  return <div className="recovery-actions" ref={box}><button type="button" className="small" aria-label={`Restore backup ${id}`} onClick={()=>onRestore(backup)}>Restore</button><OverflowMenu label={'More actions for backup '+id} items={items}/>{zip&&<ZipDialog backupId={id} onClose={()=>{setZip(false);requestAnimationFrame(()=>box.current?.querySelector('[aria-haspopup=menu]')?.focus())}}/>}</div>;
 }
 
-export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,onFullBackup,query,checking}){
+export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,query,checking}){
  if(!allSites.length)return <section className="panel"><Empty icon={SiteIcon} title="Choose the apps to protect">Connect a server, discover Docker containers, and group the containers that make up each app.</Empty></section>;
  if(!sites.length)return <section className="panel"><Empty icon={SiteIcon} title="No matching apps" action={<button onClick={onClearFilter}>Clear filter</button>}>Try another app name, server or container.</Empty></section>;
  return <Paginated rows={sites} label="Apps" pageSize={4} stableHeight resetKey={query}>{visible=><div className="card-grid site-grid" aria-label="Apps and schedules">{visible.map(site=>{
@@ -64,7 +64,6 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
      {label:'Schedule',icon:SiteIcons.schedule,onSelect:()=>onSchedule(site,policy)},
      {label:'Restore tests',icon:SiteIcons.restore,onSelect:()=>onTests(site)},
      ...(user?.role==='admin'?[{label:'Remove app',icon:SiteIcons.remove,onSelect:()=>onRemove(site)}]:[])]}/>
-    {site.incremental?.enabled&&onFullBackup&&<button type="button" disabled={busy} title="Runs a full backup now. Later backups build on it. Older backups stay." aria-description="Runs a full backup now. Later backups build on it. Older backups stay." onClick={()=>onFullBackup(site)}>Back up in full now</button>}
     <button className="primary" disabled={busy} onClick={()=>onBackup(site)}>Back up now</button>
    </footer>
   </article>;

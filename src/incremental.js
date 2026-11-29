@@ -282,8 +282,11 @@ export function chainViews(backups) {
     const link = byId.get(backup.id);
     if (!link) { result.set(backup.id, { ...outsideChain }); continue; }
     const dependents = below(backup.id);
-    result.set(backup.id, { backupKind: link.backup_kind, chainId: link.chain_id, parentId: link.parent_id, chainPosition: link.chain_position, chainLength: link.chain_position + 1, dependents: dependents.length, pinnedByChain: dependents.some(id => byId.get(id)?.pinned === 1) });
+    result.set(backup.id, { backupKind: link.backup_kind, chainId: link.chain_id, parentId: link.parent_id, chainPosition: link.chain_position, chainLength: link.chain_position + 1, chainInterval: incrementalSettings(backup.site_id).interval, dependents: dependents.length, pinnedByChain: dependents.some(id => byId.get(id)?.pinned === 1) });
   }
   return result;
 }
+// How a backup is named where it is reported (issue #314): "Full backup" or "Incremental backup (3 of 5)", where 5 is the
+// app's increments per full backup (its current setting).
+export const backupKindText = (kind, position, interval) => kind === 'incremental' ? `Incremental backup (${position}${interval ? ` of ${interval}` : ''})` : 'Full backup';
 export const incrementalBackupCount = (database = db) => { try { return database.prepare("SELECT COUNT(*) AS n FROM backup_chain_links WHERE backup_kind='incremental'").get().n; } catch { return 0; } };
