@@ -230,7 +230,7 @@ for (const [name, { table, time, only }] of Object.entries(histories)) app.get('
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
 // Settings > Backup defaults (issue #304): any signed-in role may read what new apps start with; only an administrator changes it.
 app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
-app.put('/api/settings/backup-defaults', requireAdmin, (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,enabled:saved.enabled,full:saved.full,incremental:saved.incremental}); res.json(saved); });
+app.put('/api/settings/backup-defaults', requireAdmin, (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,full:saved.full,incremental:saved.incremental}); res.json(saved); });
 // Any signed-in role: operators edit app schedules too, and the preview only computes dates.
 app.post('/api/settings/backup-defaults/preview', (req,res) => res.json(previewRuns(req.body)));
 app.get('/api/settings/nas', requireAdmin, (_req,res) => res.json(nasGates(db)));

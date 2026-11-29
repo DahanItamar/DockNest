@@ -26,12 +26,13 @@ const admin=session('admin'),operator=session('operator');
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(host,'QA','localhost',22,'root','fixture','0'.repeat(64),new Date().toISOString());
 const addApp=async name=>{const r=await admin('/sites',{method:'POST',body:JSON.stringify({serverId:host,name,config:{containers:[name]}})});assert.equal(r.status,201);return db.prepare('SELECT * FROM policies WHERE site_id=?').get((await r.json()).id);};
 
-test('with nothing saved, a new app keeps the behaviour of earlier releases',async()=>{
+test('with nothing saved, a new app gets the values of earlier releases with its schedule on',async()=>{
  const read=await (await operator('/settings/backup-defaults')).json();
  const old={schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7};
- assert.deepEqual(read,{startAs:'full',enabled:false,full:old,incremental:{...old,interval:6},saved:false});
+ assert.deepEqual(read,{startAs:'full',full:old,incremental:{...old,interval:6},saved:false});
  const policy=await addApp('legacy-app');
- assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention,next_run:policy.next_run},{enabled:0,schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,next_run:null});
+ assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention},{enabled:1,schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7});
+ assert.ok(Date.parse(policy.next_run)>Date.now()); // New apps' schedules start on (issue #314).
 });
 test('only an administrator saves defaults, and bad values are refused',async()=>{
  const good={schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:true};
@@ -40,7 +41,7 @@ test('only an administrator saves defaults, and bad values are refused',async()=
   assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(bad)})).status,400,JSON.stringify(bad));
  }
  const saved=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(good)});assert.equal(saved.status,200);
- assert.deepEqual(await saved.json(),{startAs:'full',enabled:true,full:{schedule:good.schedule,timezone:good.timezone,retention:good.retention},incremental:{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,interval:6},saved:true}); // The 3.0.3 shape sets the Full set.
+ assert.deepEqual(await saved.json(),{startAs:'full',full:{schedule:good.schedule,timezone:good.timezone,retention:good.retention},incremental:{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,interval:6},saved:true}); // The 3.0.3 shape sets the Full set.
  assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='settings.backup_defaults'").get());
 });
 test('a new app starts with the saved defaults and an existing app does not change',async()=>{
@@ -100,30 +101,32 @@ const policyRow=siteId=>(({enabled,schedule,timezone,retention})=>({enabled,sche
 const createApp=async(request,body)=>{const r=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,...body})});assert.equal(r.status,201,await r.clone().text());return (await r.json()).id;};
 const putDefaults=async body=>{const r=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(body)});assert.equal(r.status,200,await r.clone().text());return r.json();};
 const fullSet={schedule:'0 2 * * *',timezone:'UTC',retention:7},incSet={schedule:'0 */6 * * *',timezone:'Europe/London',retention:30,interval:2};
-const both={startAs:'full',enabled:true,full:fullSet,incremental:incSet};
+const both={startAs:'full',full:fullSet,incremental:incSet};
 const staticConfig=root=>({kind:'static',documentRoot:root,containers:[]});
 
-test('defaults saved by 3.0.3 or 3.0.4 read as Full with those values, and a new app is made exactly as before',async()=>{
- db.prepare("INSERT INTO settings VALUES('backup_defaults',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:true}));
+test('defaults saved by 3.0.3 or 3.0.4 read as Full with those values; their schedule switch no longer applies',async()=>{
+ db.prepare("INSERT INTO settings VALUES('backup_defaults',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:false}));
  const old={schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14};
- assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{startAs:'full',enabled:true,full:old,incremental:{...old,interval:6},saved:true});
+ assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{startAs:'full',full:old,incremental:{...old,interval:6},saved:true});
  const site=await createApp(admin,{name:'upgrade-app',config:{containers:['upgrade-app']}});
- assert.deepEqual(policyRow(site),{enabled:1,...old});assert.equal(incrementalRow(site),undefined); // No row: Full, as in 3.0.3.
+ assert.deepEqual(policyRow(site),{enabled:1,...old});assert.equal(incrementalRow(site),undefined); // On, and no row: Full, as in 3.0.3.
  const wizard=await createApp(admin,{name:'upgrade-wizard',config:{containers:['upgrade-wizard']},policy:{schedule:'0 1 * * *',timezone:'UTC',retention:3,enabled:false}});
  assert.deepEqual(policyRow(wizard),{enabled:0,schedule:'0 1 * * *',timezone:'UTC',retention:3});assert.equal(incrementalRow(wizard),undefined); // A 3.0.3 Add app page.
 });
 test('both sets round-trip, mirror the per-app limits and refuse bad values',async()=>{
  const bad=[{...both,startAs:'diff'},{...both,full:{...fullSet,interval:2}},{...both,incremental:{...incSet,interval:0}},{...both,incremental:{...incSet,interval:31}},{...both,incremental:{...incSet,interval:2.5}},
-  {...both,incremental:{...fullSet}},{...both,incremental:{...incSet,schedule:'nope'}},{...both,full:{...fullSet,timezone:'Mars/Olympus'}},{...both,full:{...fullSet,retention:0}},{...both,extra:1},{startAs:'full',enabled:true,full:fullSet}];
+  {...both,incremental:{...fullSet}},{...both,incremental:{...incSet,schedule:'nope'}},{...both,full:{...fullSet,timezone:'Mars/Olympus'}},{...both,full:{...fullSet,retention:0}},{...both,extra:1},{startAs:'full',full:fullSet}];
  for(const body of bad) assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(body)})).status,400,JSON.stringify(body));
  assert.equal((await operator('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(both)})).status,403);
  for(const interval of [1,30]) assert.equal((await putDefaults({...both,incremental:{...incSet,interval}})).incremental.interval,interval);
  assert.deepEqual(await putDefaults(both),{...both,saved:true});
  assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{...both,saved:true});
  const audit=db.prepare("SELECT detail FROM audit_events WHERE action='settings.backup_defaults' ORDER BY rowid DESC LIMIT 1").get();
- assert.deepEqual(JSON.parse(audit.detail),{startAs:'full',enabled:true,full:fullSet,incremental:incSet});
+ assert.deepEqual(JSON.parse(audit.detail),{startAs:'full',full:fullSet,incremental:incSet});
+ // `enabled` from a page loaded before the update is accepted and ignored.
+ assert.deepEqual(await putDefaults({...both,enabled:false}),{...both,saved:true});
  // A page loaded before the update sends the 3.0.3 shape: it changes the Full set and the start switch only.
- assert.deepEqual(await putDefaults({schedule:'0 4 * * *',timezone:'UTC',retention:9,enabled:false}),{startAs:'full',enabled:false,full:{schedule:'0 4 * * *',timezone:'UTC',retention:9},incremental:incSet,saved:true});
+ assert.deepEqual(await putDefaults({schedule:'0 4 * * *',timezone:'UTC',retention:9,enabled:false}),{startAs:'full',full:{schedule:'0 4 * * *',timezone:'UTC',retention:9},incremental:incSet,saved:true});
 });
 test('a new app gets the set of the type new apps start as, and existing apps do not change',async()=>{
  await putDefaults(both);
