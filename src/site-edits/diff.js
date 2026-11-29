@@ -81,11 +81,20 @@ const SECRET_NAME = /(PASS(WORD|WD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTI
 export function inlineSecretKeys(text) {
   const keys = new Set();
   for (const line of splitLines(text)) {
-    // Leading white space is trimmed first: "^\s*-?\s*" is quadratic on a long line of spaces.
-    const match = /^-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*[:=]\s*(.*)$/.exec(line.trimStart());
-    if (!match || !SECRET_NAME.test(match[1])) continue;
-    const value = match[2].trim().replace(/^["']|["']$/g, '');
-    if (value && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*/.test(value) && !value.startsWith('#')) keys.add(match[1]);
+    // Parsed step by step instead of one regular expression with several white-space runs, so the time stays linear
+    // in the line length (a Compose line can be up to the 256 KB file limit). Same result as
+    // /^\s*-?\s*["']?(NAME)["']?\s*[:=]\s*(.*)$/: an optional list dash, an optionally quoted key, then : or =.
+    let rest = line.trimStart();
+    if (rest.startsWith('-')) rest = rest.slice(1).trimStart();
+    const key = /^["']?([A-Za-z_][A-Za-z0-9_]*)["']?/.exec(rest);
+    if (!key || !SECRET_NAME.test(key[1])) continue;
+    const after = rest.slice(key[0].length).trimStart();
+    if (after[0] !== ':' && after[0] !== '=') continue;
+    // White space after the separator may include line-break characters (as \s does); the value itself may not.
+    const tail = after.slice(1).trimStart();
+    if (/[\n\r\u2028\u2029]/.test(tail)) continue;
+    const value = tail.trim().replace(/^["']|["']$/g, '');
+    if (value && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*/.test(value) && !value.startsWith('#')) keys.add(key[1]);
   }
   return [...keys].sort();
 }
