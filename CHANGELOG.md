@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- The Update Center no longer says "Resolve recovery review first" while a backup is simply running. It now says the update can start when the job finishes, and shows it as a note instead of an error.
+
 ### Security
 
 - The Docker image now ships rclone 1.76.0 (was 1.70.3). The older rclone had published critical vulnerabilities, most in rclone features DockNest does not use (serve, remote control), and one in TLS certificate checks of its Go runtime. Cloud drive connections keep working as before.

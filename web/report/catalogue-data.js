@@ -7,6 +7,7 @@ export const CATALOGUE=Object.freeze([
  "The storage refused to create the backup folder. Create it on the storage server, or choose a folder this account can write to.",
  "The storage refused to write a file in the backup folder. Give this account write access to that folder, or choose another folder.",
  "A running container outside the site shares a mount",
+ "A backup or another job is running. The update can start when it finishes.",
  "A running container outside the site shares a mount. Stop it, mount the folder read-only in it, or add the label docknest.shared-mount=ignore to it if it never changes this app's data.",
  "A verified SHA256 SSH host-key fingerprint is required",
  "APP_ORIGIN must be an HTTP(S) origin without a trailing slash",

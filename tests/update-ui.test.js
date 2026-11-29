@@ -60,7 +60,7 @@ test('polling backoff, elapsed time, highlights and submit errors',()=>{
  assert.equal(formatElapsed(15000),'00:15');assert.equal(formatElapsed(3661000),'1:01:01');
  assert.deepEqual(highlightChips({security:true,features:3,improvements:5,fixes:0,extra:'<b>'}).map(c=>c.label),['Security fixes','3 new features','5 improvements']);
  assert.deepEqual(highlightChips({features:'3'}),[]);
- for(const code of ['REAUTH_REQUIRED','UPDATE_IN_PROGRESS','NOT_OFFERED','RECOVERY_REVIEW_REQUIRED','UPDATER_BLOCKED','UPDATER_STATE_MISMATCH','UPDATER_LOW_DISK','UPDATER_BUSY','UPDATER_REFUSED','UPDATER_RATE_LIMITED','UPDATER_UNAVAILABLE'])assert.ok(submitMessage({code,message:'raw'}).length>10&&submitMessage({code,message:'raw'})!=='raw',code);
+ for(const code of ['REAUTH_REQUIRED','UPDATE_IN_PROGRESS','NOT_OFFERED','RECOVERY_REVIEW_REQUIRED','WORK_RUNNING','UPDATER_BLOCKED','UPDATER_STATE_MISMATCH','UPDATER_LOW_DISK','UPDATER_BUSY','UPDATER_REFUSED','UPDATER_RATE_LIMITED','UPDATER_UNAVAILABLE'])assert.ok(submitMessage({code,message:'raw'}).length>10&&submitMessage({code,message:'raw'})!=='raw',code);
  assert.match(submitMessage({status:401,message:'Invalid password or code.'}),/not accepted/);
 });
 test('the update UI never uses dangerouslySetInnerHTML or text-glyph icons',async()=>{

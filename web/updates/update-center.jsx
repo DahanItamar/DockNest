@@ -102,6 +102,7 @@ function Hero({data,offer,meta,up,status,openConfirm,checking,onConsent}){
  else if(notInstalled){alert=<AlertPanel variant="warning" title="The host updater is not set up">Set up the host updater once below to install this version from here.</AlertPanel>;canStart=false}
  else if(tooOld){alert=<AlertPanel variant="warning" title="The host updater needs an update first">The host updater on this server is too old to install DockNest {version}.</AlertPanel>;canStart=false}
  else if(notResponding){alert=<AlertPanel variant="error" title="The host updater is not responding" action={<a href="#/update-center">Follow the steps below</a>}>Updates cannot start until it answers. Run the commands below on the DockNest host, then check the connection again.</AlertPanel>;canStart=false}
+ else if(blocked?.code==='WORK_RUNNING'){alert=<AlertPanel variant="info" title="Waiting for a job to finish">{blocked.message}</AlertPanel>;canStart=false}
  else if(blocked){alert=<AlertPanel variant="error" title="Update blocked">{blocked.message||'Updates cannot start right now.'}</AlertPanel>;canStart=false}
  // 2.11.1: the last request was refused because the updater has no verified record of this version (fixed with --repair).
  const pinMissing=!alert&&data.offer?.notice?.code==='UPDATER_PIN_MISSING';
