@@ -17,8 +17,10 @@ jobs:
     steps:
       - id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      # Docker base images are pinned by digest, and fetch-metadata reports a digest refresh as "major"; the real
+      # major and minor tag changes are already ignored in .github/dependabot.yml, so every Docker update here is safe.
       - name: Merge when every required check passes
-        if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == ''
+        if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == '' || steps.metadata.outputs.package-ecosystem == 'docker'
         run: gh pr merge --auto --merge "$PR"
         env:
           PR: ${{ github.event.pull_request.html_url }}
