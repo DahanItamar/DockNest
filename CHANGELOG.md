@@ -6,7 +6,14 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### New
 
-- Backup defaults can now turn on incremental backups for every new app and choose how often a full backup is made (every 2 to 31 backups; off and every 7 unless you change it). Add app shows the choice, and an administrator can change it for that app. Static sites always make full backups, and apps you already added keep their own setting ([#314](https://github.com/DahanItamar/DockNest/issues/314)).
+- Backup defaults now have a Full and an Incremental tab, each with its own schedule, time zone and backups to keep (Incremental also sets how often a full backup is made), and you choose which type new apps use. Your current defaults become the Full tab, and new apps still start as Full until you change that ([#314](https://github.com/DahanItamar/DockNest/issues/314)).
+- Add app and each app's Backup schedule show the backup type and its settings. Switching type fills in that type's defaults; changes apply to that app only, and "Change defaults" opens Backup defaults. Static websites always use Full.
+- Apps using incremental backups have a "Back up in full now" button next to Back up now.
+
+### Changed
+
+- New apps' automatic backups now always start on. Backup defaults no longer has "Start the schedule for new apps", so a saved "off" there no longer applies. You can still turn Automatic backups off for one app in Add app or in its Backup schedule.
+- Clearer wording in the Backup schedule dialog: "Backups to keep", "Automatic backups", and a description of each backup type.
 
 ## [3.0.4] - 2026-11-28
 
