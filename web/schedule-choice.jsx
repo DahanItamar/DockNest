@@ -35,7 +35,7 @@ export function SetEditor({id,api,type,form,onChange,disabled}){
 
 // Add app and an app's Schedule dialog: {type, enabled, forms: {full, incremental}, own: {full, incremental}}. Both forms
 // live here, so switching type keeps unsaved edits. `own` marks a type whose values are this app's, not the defaults'.
-// Automatic backups (the app's schedule on or off) heads the summary; off mutes it. `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
+// Automatic backups (this app's backups on or off) comes first; off mutes the type and summary below it. `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
 export const choiceOf=(type,sets,{enabled=true,own={}}={})=>({type,enabled,forms:{full:formOf(sets.full),incremental:formOf(sets.incremental)},own:{full:!!own.full,incremental:!!own.incremental}});
 export const choiceValid=choice=>formValid(choice.type,choice.forms[choice.type]);
 export const choiceSet=choice=>setOf(choice.type,choice.forms[choice.type]);
@@ -45,10 +45,10 @@ export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnl
  const [open,setOpen]=useState(false),type=fullOnly?'full':value.type,form=value.forms[type],own=value.own[type];
  // The editor reports its values when it opens; only a real change makes them this app's own.
  const edit=update=>onChange(previous=>{const before=previous.forms[type],after=update(before),changed=['schedule','timezone','retention','every'].some(key=>after[key]!==before[key]);return {...previous,forms:{...previous.forms,[type]:after},own:{...previous.own,[type]:previous.own[type]||changed}};});
- return <div className="schedule-choice">
+ return <div className={'schedule-choice'+(value.enabled?'':' is-paused')}>
+  <label className="check choice-auto"><input type="checkbox" checked={value.enabled} disabled={disabled} aria-describedby={id+'-auto-help'} onChange={event=>{const enabled=event.target.checked;onChange(previous=>({...previous,enabled}));}}/><span><span className="sb-switch-label">Automatic backups</span><span id={id+'-auto-help'} className="t-caption">{automaticHelp(value.enabled,form)}</span></span></label>
   <TypeSegment id={id+'-type'} value={type} onChange={next=>onChange(previous=>({...previous,type:next}))} fullOnly={fullOnly} disabled={disabled||!canChooseType}/>
-  <div className={'choice-summary'+(value.enabled?'':' is-paused')}>
-   <label className="check choice-auto"><input type="checkbox" checked={value.enabled} disabled={disabled} aria-describedby={id+'-auto-help'} onChange={event=>{const enabled=event.target.checked;onChange(previous=>({...previous,enabled}));}}/><span><span className="sb-switch-label">Automatic backups</span><span id={id+'-auto-help'} className="t-caption">{automaticHelp(value.enabled,form)}</span></span></label>
+  <div className="choice-summary">
    <dl className="choice-facts">
     <div className="def-row"><dt>Schedule</dt><dd>{describeCron(form.schedule)}</dd></div>
     <div className="def-row"><dt>Time zone</dt><dd>{zoneName(form.timezone)}</dd></div>

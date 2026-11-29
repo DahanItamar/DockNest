@@ -41,6 +41,7 @@ export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,
   }catch(failure){failed(failure)}finally{setBusy(false)}
  }
  return <form className="modal-body site-wizard inc-form" onSubmit={save} noValidate>
+  <p className="t-caption app-schedule-intro">Schedule for <b>{site.name}</b>. Old backups are deleted only after a new backup succeeds and is verified.</p>
   <ScheduleChoice id="app-schedule" api={api} value={value} onChange={setValue} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} onChangeDefaults={canChooseType&&defaults?()=>setEditDefaults(true):undefined}/>
   {editDefaults&&<BackupDefaultsDialog api={api} saved={defaults} onClose={()=>setEditDefaults(false)} onSaved={next=>{setDefaults(next);setValue(previous=>withDefaults(previous,next));}}/>}
   {data.available===false&&<AlertPanel variant="info" title="Not available">Incremental backups need a Docker app on a server with the latest helper.</AlertPanel>}

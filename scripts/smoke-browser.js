@@ -245,6 +245,8 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Cancel',exact:true}).click();
   fixtureSites=savedSites;await page.getByRole('button',{name:'Refresh dashboard'}).click();
   let expectedSchedule='45 23 * * *';
+  // The Backup schedule dialog reads the app's backup type (issue #314); this app makes full backups.
+  await page.route('**/api/sites/fixture-site/incremental',route=>route.fulfill({json:{siteId:'fixture-site',enabled:false,interval:6,fullNext:false,fullNextReason:null,fullNextMessage:null,available:true}}));
   await page.route('**/api/sites/fixture-site/policy',route=>{
     const body=route.request().postDataJSON();assert.equal(body.schedule,expectedSchedule);assert.equal(body.timezone,'Asia/Jerusalem');
     fixturePolicies=[{siteId:'fixture-site',...body}];return route.fulfill({json:fixturePolicies[0]});
@@ -277,7 +279,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   expectedSchedule='0 9-17 * * 1-5';
   await scheduleDialog.getByRole('radio',{name:'Cron'}).check();
   await scheduleDialog.getByLabel('Cron expression',{exact:true}).fill(expectedSchedule);
-  await scheduleDialog.getByText('Custom: '+expectedSchedule,{exact:true}).waitFor();
+  await scheduleDialog.locator('.bd-preview b',{hasText:'Custom: '+expectedSchedule}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').locator('.choice-disclose').click();
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Cron'}).isChecked(),true,'Unrecognized schedules remain custom rather than silently changing');
