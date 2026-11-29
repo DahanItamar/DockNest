@@ -33,7 +33,7 @@ jobs:
         run: |
           [[ $REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::$REF_NAME is not a final vX.Y.Z tag. Release candidates are not published; validate the main commit with the Release validation workflow (candidate input) and tag vX.Y.Z instead."; exit 1; }
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # all branches and tags: origin/main must be present for the ancestry checks
           persist-credentials: false
@@ -88,10 +88,10 @@ jobs:
       layers: ${{ steps.pins.outputs.layers }}
       manifest_digest: ${{ steps.pins.outputs.manifest_digest }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
@@ -104,7 +104,7 @@ jobs:
           echo "tar_sha256=$(sha256sum helper-runtime.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "layers=$(node scripts/pin-helper-runtime.js --layers-from-tar helper-runtime.tar)" >> "$GITHUB_OUTPUT"
           echo "manifest_digest=$(node scripts/pin-helper-runtime.js --manifest-digest-from-tar helper-runtime.tar)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: helper-runtime
           path: helper-runtime.tar
@@ -119,11 +119,11 @@ jobs:
       packages: write   # push to ghcr.io with GITHUB_TOKEN
       id-token: write   # cosign keyless signing through GitHub OIDC
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
       - name: Resolve release
@@ -135,7 +135,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/docknest" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-      - uses: docker/login-action@371161bbe7024a29a25c5e19bfcbc0804fe9ad2c # v4.5.2
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -144,7 +144,7 @@ jobs:
       # It was built and proven in the helper-runtime job. The tar is checked here against that job's outputs (its SHA-256, and
       # its image ID and layers read from the tar itself) before they are written into shared/helper-runtime.js of this build
       # only (the tagged commit keeps null). Nothing is built with these permissions and nothing is pushed on its own.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: helper-runtime
       - name: Verify and pin the helper runtime image
@@ -161,7 +161,7 @@ jobs:
           [ "$(node scripts/pin-helper-runtime.js --manifest-digest-from-tar helper-runtime.tar)" = "$MANIFEST" ] || { echo "::error::the helper runtime manifest digest differs"; exit 1; }
           node scripts/pin-helper-runtime.js --image-id "$IMAGE_ID" --tar-sha256 "$TAR_SHA256" --layers "$LAYERS" --manifest-digest "$MANIFEST"
       - id: meta
-        uses: docker/metadata-action@80c7e94dd9b9319bd5eb7a0e0fe9291e23a2a2e9 # v6.1.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.release.outputs.image }}
           # Only final versions get this far, so every pattern applies and latest=auto adds latest. The retag step
@@ -175,7 +175,7 @@ jobs:
             org.opencontainers.image.title=DockNest
             org.opencontainers.image.licenses=AGPL-3.0-only
       - id: build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64   # arm64 is not published yet; build from source on ARM hosts
@@ -185,7 +185,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       # cosign-release is pinned explicitly (the installer's own default today) so signing and verification use one known
       # cosign. The host updater's installer must pin this same version, and a change here changes both (F6, D14).
-      - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.0.5'
       - name: Sign image by digest
