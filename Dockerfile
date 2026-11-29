@@ -3,12 +3,12 @@
 # the SHA-256 below (taken from the release's signed SHA256SUMS; verify the PGP signature of that file when the pin is
 # bumped). Keep RCLONE_VERSION in step with src/storage/rclone-pin.js (a test compares them). Other CPU architectures get
 # no binary: cloud-drive destinations then report that rclone is missing, everything else works as before.
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS rclone
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS rclone
 LABEL io.github.dahanitamar.docknest=build
 ARG RCLONE_VERSION=v1.76.0
 ARG RCLONE_SHA256=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
 RUN mkdir /out && if [ "$(dpkg --print-architecture)" = amd64 ]; then  apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*  && curl -fsSL -o /tmp/rclone.zip "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip"  && echo "${RCLONE_SHA256}  /tmp/rclone.zip" | sha256sum -c -  && unzip -j /tmp/rclone.zip "rclone-${RCLONE_VERSION}-linux-amd64/rclone" -d /out && chmod 0755 /out/rclone; fi
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
 # Every image this file produces carries this label, so scripts/upgrade.sh can prove an untagged image is DockNest's own
 # (an older release or a build stage) before it removes it; it never removes an untagged image without it.
 LABEL io.github.dahanitamar.docknest=build
@@ -17,7 +17,7 @@ COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 LABEL io.github.dahanitamar.docknest=app
 ENV NODE_ENV=production PORT=3000 DATA_DIR=/data NODE_OPTIONS=--no-addons
 WORKDIR /app
