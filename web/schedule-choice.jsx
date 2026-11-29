@@ -1,6 +1,5 @@
 import React,{useState} from 'react';
 import {IconChevronDown} from '@tabler/icons-react';
-import {StatusLabel} from './system.jsx';
 import {ScheduleEditor,policySummary,zoneName,zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
 import {TypeSegment,FullEvery,NumberRow} from './incremental/IncrementalChoice.jsx';
@@ -63,7 +62,6 @@ export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnl
  const edit=update=>onChange(previous=>{const before=previous.forms[type],after=update(before),changed=['schedule','timezone','retention','every'].some(key=>after[key]!==before[key]);return {...previous,forms:{...previous.forms,[type]:after},own:{...previous.own,[type]:previous.own[type]||changed}};});
  return <div className="schedule-choice">
   <label className="check choice-auto"><input type="checkbox" checked={value.enabled} disabled={disabled} aria-describedby={id+'-auto-help'} onChange={event=>{const enabled=event.target.checked;onChange(previous=>({...previous,enabled}));}}/><span><span className="sb-switch-label">Automatic backups</span><span id={id+'-auto-help'} className="t-caption">{automaticHelp(value.enabled,form)}</span></span></label>
-  {!value.enabled&&<div className="choice-paused"><StatusLabel state="pending">Paused</StatusLabel></div>}
   <div className={'choice-plan'+(value.enabled?'':' is-paused')} inert={!value.enabled}>
   <TypeSegment id={id+'-type'} value={type} onChange={next=>onChange(previous=>({...previous,type:next}))} fullOnly={fullOnly} disabled={disabled||!canChooseType}/>
   <div className="choice-summary">

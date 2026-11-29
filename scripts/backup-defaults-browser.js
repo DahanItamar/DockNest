@@ -274,7 +274,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await schedule.getByText('From your Incremental defaults').waitFor();
   // Automatic backups off: the plan below stays, greyed out and inert, and comes back when it is on again.
   await schedule.getByRole('checkbox', { name: 'Automatic backups' }).uncheck();
-  await schedule.getByText('Paused', { exact: true }).waitFor();
+  await schedule.getByText(/^Paused. DockNest won't back up this app/).waitFor();
   assert.notEqual(await schedule.locator('.choice-plan').getAttribute('inert'), null, 'the paused plan is inert');
   await schedule.getByRole('checkbox', { name: 'Automatic backups' }).check();
   assert.equal(await schedule.locator('.choice-plan').getAttribute('inert'), null);
