@@ -30,7 +30,7 @@ Legend: **Yes** = documented or implemented. **Partial** = possible with limits 
 | **Scheduled** restore tests | **Yes** (daily, weekly or monthly on a test server, `src/restore-tests/`) | No | No | No | Unknown | No |
 | Scheduled repository/integrity checks | Partial (restore tests run on a schedule; scrub is on demand, `POST /api/backups/:id/scrub`) | Yes (cron) | Yes, scheduled maintenance ([overview](https://linuxlinks.com/backrest-web-ui-orchestrator-restic-backup)) | No | Unknown | n/a |
 | Outbound notifications | **Yes**: Telegram, email, WhatsApp, Discord, Slack, Microsoft Teams, Google Chat, Mattermost, ntfy, Gotify, Pushover, Matrix, webhook (`src/alerts/`) | Partial (scripts) | Yes: Discord, Slack, Gotify, Shoutrrr, Healthchecks ([overview](https://linuxlinks.com/backrest-web-ui-orchestrator-restic-backup)) | Yes ([README](https://github.com/offen/docker-volume-backup)) | Yes ([docs](https://raw.githubusercontent.com/Darkdragon14/VolumeVault/HEAD/docs/index.md)) | Provider-dependent |
-| Dedup / incremental | Partial (incremental mount data, beta; no dedup) | Yes | Yes | No | No | Provider-dependent |
+| Dedup / incremental | Partial (incremental mount data; no dedup) | Yes | Yes | No | No | Provider-dependent |
 | Storage backends | SFTP and S3-compatible with optional Object Lock; up to 3 extra copies per backup (local disk only with an explicit `ALLOW_LOCAL_BACKUP_STORAGE` override) | Many | Many (restic) | S3, WebDAV, SSH, Azure, Dropbox, Google Drive, local ([README](https://github.com/offen/docker-volume-backup)) | S3, R2, WebDAV, SFTP, Azure, Dropbox, Google Drive, local ([docs](https://raw.githubusercontent.com/Darkdragon14/VolumeVault/HEAD/docs/index.md)) | Provider |
 | Many remote hosts from one dashboard | Yes, over SSH with pinned host keys | No (per host) | Partial (one instance per host, or a remote repo) | No (per host) | No remote Docker host support at v1.0.0 ([release](https://newreleases.io/project/github/Darkdragon14/VolumeVault/release/v1.0.0); may have changed) | Per provider |
 | Manager needs the Docker socket | **No** (`compose.yaml`) | n/a | n/a | Yes, to stop containers | Uses the Docker CLI (socket access assumed; verify) | n/a |
@@ -50,7 +50,7 @@ Legend: **Yes** = documented or implemented. **Partial** = possible with limits 
 ## Where DockNest loses
 
 1. **Integrity scrubs run on demand only.** Restore tests and alerts run on their own, but a scheduled scrub of every stored package is not offered yet.
-2. **Storage efficiency.** Incremental backups cover mount data only and are beta; there is no dedup. restic and Kopia will be much cheaper for frequent backups of large sites. A benchmark is needed so this can be stated with numbers (backlog item PM-19).
+2. **Storage efficiency.** Incremental backups cover mount data only; there is no dedup. restic and Kopia will be much cheaper for frequent backups of large sites. A benchmark is needed so this can be stated with numbers (backlog item PM-19).
 3. **Downtime.** Docker captures pause writers. Engines and volume tools can do online file copies (with consistency caveats).
 4. **Prerequisites.** Root SSH and Python 3.9+ on each source, and an SFTP or S3-compatible target. Each one loses some trial users.
 5. **Trust and maturity.** 44 stars (2026-10-31) and one maintainer. Backup buyers are conservative.

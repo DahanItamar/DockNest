@@ -10,7 +10,7 @@ import { deploymentHeld } from '../deployment-hold.js';
 import { checksEnabled, ensureCheckRow, checkNow, startCheck, compareSemver, finalTag, releaseUrl, limits, highlights, releaseNotes as cleanNotes } from './check.js';
 import { releaseNotes as noteFile, frontMatter } from '../../scripts/release-manifest.js';
 import { eligibility } from './eligibility.js';
-import { recoveryReviewPending } from './requests.js';
+import { recoveryReviewPending, workRunning } from './requests.js';
 import { TransportError } from './transport.js';
 import { incrementalBackupCount } from '../incremental.js';
 
@@ -29,7 +29,7 @@ export function updateState(database, release, service = null) {
   const base = baseState(database, release);
   if (!service) return base;
   const info = service.updaterInfo(), snapshot = service.snapshot(), last = service.latestRow();
-  const offer = eligibility({ base: base.state, current: release.version, latest: base.check?.latest ?? null, minUpgradeFrom: base.check?.latest?.minUpgradeFrom ?? null, updater: info, active: service.activeRow(), lastRequest: last, hold: deploymentHeld(database), recoveryPending: recoveryReviewPending(database) });
+  const offer = eligibility({ base: base.state, current: release.version, latest: base.check?.latest ?? null, minUpgradeFrom: base.check?.latest?.minUpgradeFrom ?? null, updater: info, active: service.activeRow(), lastRequest: last, hold: deploymentHeld(database), recoveryPending: recoveryReviewPending(database), busy: workRunning(database) });
   const retry = last?.state === 'rolled_back' && offer.offer.update?.version === last.to_version ? { requestId: last.id, version: last.to_version, allowed: (info.consecutiveExit4[last.to_version] ?? 0) < 2 } : null;
   const { present, version, supported, selfUpdateFailed, blocked, status, lastHeartbeatAt, installMode, env } = info;
   // installMode and the coarse env (already regex-checked by the transport) feed the admin's problem reports.
@@ -149,7 +149,7 @@ export function updateRoutes({ release, fetch, service } = {}) {
     await service.sync();
     const current = state(), offered = current.offer.update?.version;
     if (current.state === 'update-in-progress') return fail(409, 'UPDATE_IN_PROGRESS', 'An update is already in progress.');
-    if (current.offer.blocked && current.offer.blocked.code !== 'UPDATE_ON_HOLD' && current.offer.blocked.code !== 'RECOVERY_REVIEW_REQUIRED') return fail(409, current.offer.blocked.code, current.offer.blocked.message);
+    if (current.offer.blocked && current.offer.blocked.code !== 'UPDATE_ON_HOLD' && current.offer.blocked.code !== 'RECOVERY_REVIEW_REQUIRED' && current.offer.blocked.code !== 'WORK_RUNNING') return fail(409, current.offer.blocked.code, current.offer.blocked.message);
     if (current.offer.cli?.reason?.startsWith('updater-')) return fail(503, 'UPDATER_UNAVAILABLE', 'The host updater is not installed or is out of date.');
     if (offered !== version) return fail(409, 'NOT_OFFERED', 'That version is not the current offer.');
     if (current.offer.blocked) return fail(409, current.offer.blocked.code, current.offer.blocked.message);

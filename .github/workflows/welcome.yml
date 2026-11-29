@@ -39,7 +39,7 @@ jobs:
           body=$(printf '%s\n' "$body" | sed 's/^          //')
           gh issue comment "$NUMBER" --repo "$REPOSITORY" --body "$body"
   pull-request:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.type != 'Bot' && github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-26.04
     permissions:
       issues: write
@@ -47,6 +47,8 @@ jobs:
     steps:
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
         with:
+          # Required by the action even though this job only runs for pull requests; issues are answered above.
+          issue_message: Thank you for opening this issue.
           pr_message: |
             Thank you for your first pull request to DockNest. The Verify checks run automatically, and a maintainer will review it soon.
 

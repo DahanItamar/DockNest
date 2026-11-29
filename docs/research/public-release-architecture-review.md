@@ -1,5 +1,7 @@
 # DockNest: public-release architecture review
 
+> Note (2026-11-29): historical research from before the public release. The current state is in the [support matrix](../support-matrix.md), the [changelog](../../CHANGELOG.md) and [upgrading](../upgrading.md).
+
 Date: 2026-10-03  
 Status: research and proposal, awaiting approval  
 Repository baseline reviewed: `678e9ec`

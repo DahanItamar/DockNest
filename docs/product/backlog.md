@@ -74,6 +74,7 @@ Date: 2026-10-21. Owner: Product Manager. Ordered by target release, then by dep
   - A Linux run against a real S3-compatible endpoint with Object Lock enabled (MinIO in CI, plus one public provider by hand). It covers publish, read-back authentication, restore, retention delete of an unlocked object, and refused deletion of a locked object.
   - The evidence is recorded in `docs/acceptance.md` with versions.
   - The README stays at "in beta" wording until this passes.
+  - Status: done. The Linux integration `s3` scenario backs up and restores through a MinIO-compatible server, `s3-integration` is a required check, and Cloudflare R2 passed one manual run on 2026-10-28 ([storage backends](../storage-backends.md)). The README no longer calls S3 beta.
 - **Owner role:** [Reality Checker](https://github.com/msitarzewski/agency-agents/blob/main/testing/testing-reality-checker.md) · **Tier:** sonnet-medium · **Depends on:** `feat/s3-storage` · **Target:** 2.1.0
 
 ### PM-04 — Guard test against merged "Verified" wording
