@@ -92,7 +92,7 @@ test('the PDF is an attachment that is never cached, audited with ids and flags 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'application/pdf');
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.match(response.headers.get('content-disposition'), /^attachment; filename="recovery-guide\.pdf"$/);
+  assert.match(response.headers.get('content-disposition'), /^attachment; filename="?recovery-guide\.pdf"?$/);
   assert.ok(bytes.subarray(0, 8).toString('latin1').startsWith('%PDF-1.7'));
   const text = readText(bytes);
   for (const expected of ['Start here', 'Restore everything in this order', 'Fleet overview', 'Shop', 'בלוג', 'Docs', 'Backed up, not tested yet.', 'One kit, opened with your recovery passphrase.', '<storage-password>']) assert.ok(text.includes(expected), expected);

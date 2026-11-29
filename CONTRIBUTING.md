@@ -82,4 +82,4 @@ Besides the Verify suite, every pull request gets:
 - A bundle size table and a coverage summary of the Node tests in the Coverage and size run (informational).
 - Area labels from the files it changes, a size label (size/xs to size/xl), a short acknowledgement on every new issue (not the maintainer's own), and a thank-you on someone's first pull request.
 
-Dependabot opens one grouped update a month for npm packages, GitHub Actions and the pinned Docker base images, and security updates when an advisory appears. OpenSSF Scorecard reviews the repository's security practices every week.
+Dependabot opens one grouped update a month for npm packages, GitHub Actions and the pinned Docker base images, and security updates when an advisory appears. Minor and patch updates merge by themselves once every required check passes (`dependabot-auto-merge.yml`); major versions (and the Node.js 24 and Alpine lines of the base images) are skipped and upgraded in a planned release. OpenSSF Scorecard reviews the repository's security practices every week.

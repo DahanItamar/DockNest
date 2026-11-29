@@ -11,6 +11,10 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    # Major versions change APIs (Vite 8 was declined in #322); they are upgraded in a planned release instead.
+    ignore:
+      - dependency-name: '*'
+        update-types: [version-update:semver-major]
     commit-message:
       prefix: deps
   - package-ecosystem: github-actions
@@ -32,5 +36,12 @@ updates:
     groups:
       base-images:
         patterns: ['*']
+    # The runtime is Node.js 24 (AGENTS.md) and the helper runtime's Alpine release sets its Python version: those move
+    # only in a planned release, so Dependabot keeps them current within their line (patches and digests).
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: alpine
+        update-types: [version-update:semver-major, version-update:semver-minor]
     commit-message:
       prefix: build

@@ -1,0 +1,25 @@
+name: Dependabot auto-merge
+# Turns on auto-merge for Dependabot's minor and patch updates, so they merge by themselves once every required check
+# (the full Verify suite, Linux integration included) has passed, and never before. Major updates are ignored in
+# .github/dependabot.yml and anything else stays for a maintainer. It never checks out or runs the pull request's code.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'DahanItamar/DockNest'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Merge when every required check passes
+        if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == ''
+        run: gh pr merge --auto --merge "$PR"
+        env:
+          PR: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
