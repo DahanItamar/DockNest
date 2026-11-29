@@ -7,6 +7,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Improved
 
 - Screen readers and voice control now hear the names you see: the menu's Dashboard item, the Collapse menu button, the DockNest logo, and the apps and storage in the phone Map list. The selected Month or Year button on the dashboard is easier to read.
+
 ### Security
 
 - The Docker image now ships rclone 1.76.0 (was 1.70.3). The older rclone had published critical vulnerabilities, most in rclone features DockNest does not use (serve, remote control), and one in TLS certificate checks of its Go runtime. Cloud drive connections keep working as before.
