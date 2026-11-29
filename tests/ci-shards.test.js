@@ -8,7 +8,7 @@ const counts = list => list.reduce((map, id) => map.set(id, (map.get(id) || 0) +
 
 test('every Linux integration scenario is in exactly one shard, in the full run order', () => {
   assert.equal(new Set(LINUX_SCENARIO_ORDER).size, LINUX_SCENARIO_ORDER.length, 'no scenario is listed twice');
-  assert.deepEqual(shardNumbers(LINUX_SHARDS), [1, 2, 3, 4]);
+  assert.deepEqual(shardNumbers(LINUX_SHARDS), [1, 2, 3, 4, 5]);
   const all = allScenarios(LINUX_SHARDS);
   for (const [id, n] of counts(all)) assert.equal(n, 1, `${id} is in ${n} shards`);
   assert.deepEqual([...all].sort(), [...LINUX_SCENARIO_ORDER].sort(), 'the shards together hold exactly the scenarios of the full run');
@@ -22,7 +22,7 @@ test('every Linux integration scenario is in exactly one shard, in the full run 
   assert.equal(LINUX_SHARDS[shardWith('self-heal')].at(-1), 'self-heal');
   assert.equal(LINUX_SHARDS[shardWith('capture-failures')].at(-1) === 'capture-failures' || LINUX_SHARDS[shardWith('capture-failures')].at(-1) === 'self-heal', true, 'nothing but self-heal follows the capture failure cases');
   assert.equal(shardWith('milestones'), shardWith('online-dumps'), 'online dumps reuse the database images the milestones pulled');
-  assert.throws(() => shardOf(LINUX_SHARDS, '5'), /Unknown CI shard/);
+  assert.throws(() => shardOf(LINUX_SHARDS, '6'), /Unknown CI shard/);
   assert.throws(() => shardOf(LINUX_SHARDS, '1; rm'), /Unknown CI shard/);
   assert.deepEqual(shardOf(LINUX_SHARDS, '2'), LINUX_SHARDS[2]);
 });

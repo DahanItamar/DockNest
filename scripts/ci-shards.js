@@ -11,15 +11,18 @@
 // scenarios in this order too.
 export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'keys-safe', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'capture-failures', 'self-heal']);
 export const LINUX_SHARDS = Object.freeze({
-  // ~21 min: the short storage/compatibility scenarios, then Safe Edit (real health windows).
-  1: ['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'hardened-restore', 'legacy', 'redis', 'safe-edit'],
-  // ~22 min: site moves, restore tests, and the shared-mount cases (#307).
-  2: ['move', 'restore-test', 'shared-mounts'],
-  // ~22 min: native engine milestones then online dumps (same database images, pulled once), then launch.
-  3: ['milestones', 'online-dumps', 'launch'],
-  // ~22 min: the rest. capture-failures leaves the source server locked for a recovery review and self-heal restarts
+  // Minutes per scenario from the 2026-11-29 main run; each shard also builds the ~5 minute shared core.
+  // ~17 min: Safe Edit (real health windows, the longest scenario) with the three shortest checks.
+  1: ['restore-check', 'stack-managers', 'helper-runtime', 'safe-edit'],
+  // ~16 min: restore tests, the short storage/compatibility scenarios and the shared-mount cases (#307).
+  2: ['s3', 'copies', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
+  // ~15 min: native engine milestones then online dumps (same database images, pulled once), then keys.
+  3: ['redis', 'milestones', 'online-dumps', 'keys-safe'],
+  // ~15 min: site moves, then incremental chains.
+  4: ['move', 'incremental'],
+  // ~17 min: the rest. capture-failures leaves the source server locked for a recovery review and self-heal restarts
   // the Docker daemon, so both stay at the end of their shard, as in the full run.
-  4: ['keys-safe', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],
+  5: ['emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],
 });
 
 // Browser suites (npm run test:<name>, scripts/run-browser-shard.js). They mock the API in the page or start their own
