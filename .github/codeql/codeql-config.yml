@@ -1,0 +1,12 @@
+name: DockNest CodeQL
+# Test-only and generated files are not shipped and are left out. scripts/release-validation.js and
+# scripts/integration-env-live.js run in CI with secrets, so scripts/ stays scanned except the browser test drivers.
+paths-ignore:
+  - tests/
+  - remote/test_*.py
+  - updater/test_*.py
+  - scripts/*-browser.js
+  - docs/design/
+  - dist/
+  - build/
+  - node_modules/

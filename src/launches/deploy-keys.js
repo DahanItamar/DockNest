@@ -12,6 +12,7 @@ import { seal, open } from '../crypto.js';
 import { requireAdmin, requireRecentAuth, rateLimit } from '../auth.js';
 import { transport } from '../engine.js';
 import { parseGitHost, LaunchInputError } from './validate.js';
+import { trimTrailing } from '../../shared/trim.js';
 
 const httpError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const now = () => new Date().toISOString();
@@ -51,7 +52,7 @@ export function parseHostKeyLine(line, expectedHost) {
   return { line: `${expectedHost} ${type} ${data}`, type, sha256: sha256Fingerprint(blob) };
 }
 const knownHostsName = ({ host, port }) => (port === 22 ? host : `[${host}]:${port}`);
-const normaliseSha = text => { const value = String(text ?? '').trim().replace(/^SHA256:/i, '').replace(/=+$/, ''); return /^[A-Za-z0-9+/]{43}$/.test(value) ? 'SHA256:' + value : null; };
+const normaliseSha = text => { const value = trimTrailing(String(text ?? '').trim().replace(/^SHA256:/i, ''), '='); return /^[A-Za-z0-9+/]{43}$/.test(value) ? 'SHA256:' + value : null; };
 
 // Reads the Git host key from `server`'s network view. The helper connects and returns the key; trust comes only from
 // the administrator comparing the fingerprint with the one the Git host publishes.

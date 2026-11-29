@@ -21,6 +21,7 @@ import { ROOT_ID } from './drive-root.js';
 import { listOneDrives } from './onedrive-graph.js';
 import { loadSecrets, saveSettings, saveToken, markReconnect, settingsOf } from './rclone-state.js';
 import { fetchAccount } from './account-info.js';
+import { trimTrailing } from '../../shared/trim.js';
 
 export const scheme = 'rclone', label = 'Cloud drive';
 // Rate limits and retries (docs/cloud-drives.md, "Rate limits").
@@ -28,7 +29,7 @@ const SAFE_FLAGS = ['--ask-password=false', '--tpslimit', '8', '--retries', '3',
 const MAX_OUTPUT = 16 * 1024 * 1024, MAX_STDERR = 64 * 1024;
 
 // ---- confinement ------------------------------------------------------------------------------------------------------
-const rootDir = options => options.root === '/' ? '' : options.root.replace(/\/+$/, '');
+const rootDir = options => options.root === '/' ? '' : trimTrailing(options.root, '/');
 export function resolve(options, remote) {
   if (typeof remote !== 'string' || /[\u0000-\u001f\u007f\\]/.test(remote)) throw new Error('Backup path is outside managed cloud storage');
   const normalized = path.posix.resolve(remote);
