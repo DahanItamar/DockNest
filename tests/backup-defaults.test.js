@@ -172,3 +172,12 @@ test('a static site is always Full, with the Full set, whatever the defaults or 
  const chosen=await createApp(admin,{name:'static-chosen',config:staticConfig('/var/www/example.net'),policy:{type:'incremental',...incSet,enabled:true}});
  assert.equal(incrementalRow(chosen),undefined);
 });
+test('a backup of an app with incremental backups is named by its kind where it is reported',async()=>{
+ const {backupKindText}=await import('../src/incremental.js'),{messageFor}=await import('../src/alerts/events.js'),{kindLabel}=await import('../web/incremental/model.js');
+ assert.equal(backupKindText('full',0,4),'Full backup');
+ assert.equal(backupKindText('incremental',3,4),'Incremental backup (3 of 4)');
+ assert.equal(kindLabel({backupKind:'incremental',chainPosition:2,chainInterval:6}),'Incremental backup (2 of 6)');
+ assert.equal(kindLabel({backupKind:'full',chainPosition:0,chainInterval:6}),'Full backup');
+ assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1',kind:'Incremental backup (3 of 4)'}),'Incremental backup (3 of 4) finished: Wiki on Server 1.');
+ assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1'}),'Backup finished: Wiki on Server 1.'); // Apps without incremental data: as before.
+});

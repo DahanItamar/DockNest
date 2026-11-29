@@ -129,7 +129,6 @@ try {
       await dialog.getByRole('radiogroup', { name: 'Backup type' }).waitFor();
       assert.equal(await dialog.getByRole('radio', { name: 'Full' }).isChecked(), true, label + ': Full while off');
       assert.equal(await dialog.getByLabel('Full backup every').count(), 0, label + ': interval shown with Incremental only');
-      assert.equal(await page.locator('.site-card', { hasText: 'pawmeadow.com' }).getByRole('button', { name: 'Back up in full now' }).count(), 0, label + ': a full backup on demand only when incremental is on');
       await shot(page, 'setting-off-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
       dialog = await openSiteDialog(page, SITE, 'Backup schedule');
@@ -164,11 +163,8 @@ try {
       assert.match(await alert.evaluate(el => el.className), /alert-error/, label + ': red alert panel');
       await shot(page, 'setting-error-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
-      // Back up in full now, next to Back up now on the card: marks the chain and queues a backup.
-      await page.locator('.site-card', { hasText: SITE }).getByRole('button', { name: 'Back up in full now' }).click();
-      await page.getByText('Full backup queued. Follow progress in Jobs.').waitFor();
-      assert.deepEqual(calls.filter(call => call.method === 'PUT').at(-1).body, { fullNow: true });
-      assert.equal(calls.some(call => call.path === '/sites/site-1/backup'), false, label + ': the engine queues the backup, the page does not');
+      // No separate full-backup action (issue #314): Back up now makes the next backup of the plan.
+      assert.equal(await page.getByRole('button', { name: /full now/i }).count(), 0, label + ': no full-backup button');
       await context.close();
     }
     { // Backup list and chain dialog.
@@ -177,7 +173,7 @@ try {
       await openGroup(page);
       const rows = page.locator('.recovery-row');
       await rows.first().waitFor();
-      assert.match(await rows.first().innerText(), /Increment 1/, label + ': newest is an increment');
+      assert.match(await rows.first().innerText(), /Incremental backup \(1 of 6\)/, label + ': newest is an increment, named with its place in the chain');
       const menuFor = async row => { await row.getByRole('button', { name: /^More actions for backup/ }).click(); };
       await menuFor(rows.first());
       assert.equal(await page.getByRole('menuitem', { name: /^Download full ZIP/ }).count(), 0, label + ': no ZIP for an increment');

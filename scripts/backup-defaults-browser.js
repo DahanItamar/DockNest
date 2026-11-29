@@ -311,8 +311,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   assert.deepEqual(created.policy, role === 'admin'
     ? { type: 'incremental', schedule: '0 */6 * * *', timezone: 'Europe/London', retention: 12, enabled: true, interval: 4 }
     : { type: 'incremental', schedule: '0 */6 * * *', timezone: 'Europe/London', retention: 30, enabled: true, interval: 2 }); // The server keeps the default type for an operator.
-  // An incremental app offers a full backup on demand next to Back up now (operators too, like Back up now).
-  await page.locator('.site-card').getByRole('button', { name: 'Back up in full now' }).waitFor();
   // The app's Schedule dialog, from the card's Backup type row: its own type and values.
   await page.getByRole('button', { name: /^Change backup type for / }).click();
   const app = page.getByRole('dialog', { name: 'Backup schedule' }), appType = app.getByRole('radiogroup', { name: 'Backup type' });
