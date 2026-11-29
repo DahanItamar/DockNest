@@ -482,7 +482,7 @@ function quietTime(serverId, chosen) {
   return { hour: 3, minute: 0 };
 }
 // A saved default time zone (Settings > Backup defaults) wins; otherwise the zone of the server's first app, then UTC.
-const policyZone = serverId => (({ saved, timezone }) => saved ? timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
+const policyZone = serverId => (defaults => defaults.saved ? defaults[defaults.startAs].timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
 // Certificate failures that happen after certbot found the domain pointing here (remote/helper/launch.py): only these
 // mean http:// reaches this server. Refusals and a missing certbot say nothing about DNS.
 export const AFTER_DNS_FAILURES = Object.freeze(['RATE_LIMITED', 'CAA_REFUSED', 'CERT_FAILED', 'NO_ACCOUNT_EMAIL']);
@@ -528,7 +528,7 @@ export function siteConfig(launch, steps, siteId) {
   };
 }
 function saveSite(launch, steps) {
-  const siteId = id(), at = now(), time = quietTime(launch.server_id, backupTime(launch.options.backupTime)), zone = policyZone(launch.server_id);
+  const siteId = id(), at = now(), time = quietTime(launch.server_id, backupTime(launch.options.backupTime)), zone = policyZone(launch.server_id), defaults = backupDefaults(db);
   const schedule = `${time.minute} ${time.hour} * * *`;
   const nextRun = CronExpressionParser.parse(schedule, { tz: zone, currentDate: new Date(launchTransport.now()) }).next().toISOString();
   transaction(() => {
@@ -536,9 +536,9 @@ function saveSite(launch, steps) {
     const conflict = coverageConflict(launch.server_id, config);
     if (conflict) throw Object.assign(new Error(conflict.error), { code: conflict.code });
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, launch.server_id, launch.domain, JSON.stringify(config), at);
-    db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,?,?)').run(siteId, schedule, zone, backupDefaults(db).retention, nextRun);
-    // A launched app is a new Docker app, so it starts with the incremental backups of Backup defaults (issue #314).
-    { const incremental = backupDefaults(db).incremental; if (incremental.enabled) applyIncrementalSettings(siteId, { enabled: true, interval: incremental.interval }, launch.created_by); }
+    db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,?,?)').run(siteId, schedule, zone, defaults[defaults.startAs].retention, nextRun);
+    // A launched app is a new Docker app: it keeps the backups to keep and the backup type new apps start as (issue #314).
+    if (defaults.startAs === 'incremental') applyIncrementalSettings(siteId, { enabled: true, interval: defaults.incremental.interval }, launch.created_by);
     // Restore tests weekly on the chosen test server; with none, off with the reason the site page shows.
     const testServer = launch.options.testServerId && launch.options.testServerId !== launch.server_id ? serverRow(launch.options.testServerId) : null;
     const others = db.prepare('SELECT COUNT(*) AS n FROM servers WHERE id<>?').get(launch.server_id).n;

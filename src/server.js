@@ -230,7 +230,7 @@ for (const [name, { table, time, only }] of Object.entries(histories)) app.get('
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
 // Settings > Backup defaults (issue #304): any signed-in role may read what new apps start with; only an administrator changes it.
 app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
-app.put('/api/settings/backup-defaults', requireAdmin, (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{schedule:saved.schedule,timezone:saved.timezone,retention:saved.retention,enabled:saved.enabled,incremental:saved.incremental}); res.json(saved); });
+app.put('/api/settings/backup-defaults', requireAdmin, (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,enabled:saved.enabled,full:saved.full,incremental:saved.incremental}); res.json(saved); });
 // Any signed-in role: operators edit app schedules too, and the preview only computes dates.
 app.post('/api/settings/backup-defaults/preview', (req,res) => res.json(previewRuns(req.body)));
 app.get('/api/settings/nas', requireAdmin, (_req,res) => res.json(nasGates(db)));
@@ -367,9 +367,9 @@ const runtimeProblem = (runtime, server, saved) => {
 };
 app.post('/api/sites', async (req, res) => {
   const data = siteSchema.parse(req.body), server = getServer(data.serverId);
-  const policy = newAppPolicy(db, new Date(), req.body?.policy ?? null); // Refuses a bad wizard schedule before anything is saved.
-  // Changing an app's incremental setting is an administrator change; other roles get the saved defaults (issue #314).
-  if (req.user.role !== 'admin') policy.incremental = backupDefaults(db).incremental;
+  // Refuses a bad wizard choice before anything is saved. A static site is always Full; choosing the backup type is an
+  // administrator change, so other roles get the default type (issue #314).
+  const policy = newAppPolicy(db, new Date(), req.body?.policy ?? null, { canIncremental: data.config.kind !== 'static', canChooseType: req.user.role === 'admin' });
   { const problem = runtimeProblem(data.config.runtime, server); if (problem) return res.status(400).json({ error: problem }); }
   { const problem = sqliteListProblem(data.config.services, []); if (problem) return res.status(400).json({ error: problem }); } const siteId = id();
   const settings = normalizedSite(data, siteId);
@@ -382,7 +382,7 @@ app.post('/api/sites', async (req, res) => {
     db.prepare('INSERT INTO policies VALUES (?,?,?,?,?,?)').run(siteId, Number(policy.enabled), policy.schedule, policy.timezone, policy.retention, policy.nextRun);
     // Incremental backups from Backup defaults or the Add app choice (issue #314), through the per-app setting. A static
     // site cannot use them and stays full; off adds nothing, exactly as before.
-    if (policy.incremental.enabled && settings.kind !== 'static') applyIncrementalSettings(siteId, { enabled: true, interval: policy.incremental.interval }, req.user.id);
+    if (policy.incremental.enabled) applyIncrementalSettings(siteId, { enabled: true, interval: policy.incremental.interval }, req.user.id);
   });
   audit(req.user.id, 'site.create', siteId); res.status(201).json(getSite(siteId));
 });
