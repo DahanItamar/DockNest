@@ -78,6 +78,6 @@ Besides the Verify suite, every pull request gets:
 - CodeQL code scanning, Dependency review (known vulnerabilities and licenses that cannot be combined with AGPL-3.0) and, for workflow changes, actionlint.
 - Container scan: Trivy checks the DockNest and helper runtime images built from the pull request; a critical vulnerability with a fix available fails it, the rest goes to the Security tab.
 - A bundle size table and a coverage summary of the Node tests in the Coverage and size run (informational).
-- Area labels from the files it changes, a size label (size/xs to size/xl), and a welcome note on someone's first issue or pull request.
+- Area labels from the files it changes, a size label (size/xs to size/xl), a short acknowledgement on every new issue (not the maintainer's own), and a thank-you on someone's first pull request.
 
 Dependabot opens one grouped update a month for npm packages, GitHub Actions and the pinned Docker base images, and security updates when an advisory appears. OpenSSF Scorecard reviews the repository's security practices every week.

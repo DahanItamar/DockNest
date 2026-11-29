@@ -1,22 +1,53 @@
 name: Welcome
-# A short thank-you on someone's first issue or pull request here. It posts one comment and runs no code from them.
+# One short, plain acknowledgement on every new issue (wording for feature requests and for reports), and a thank-you
+# on someone's first pull request. Issues the maintainer opens get nothing. It posts one comment with the workflow token
+# and never checks out or runs code from the issue or pull request.
 on:
   issues:
     types: [opened]
   pull_request_target:
     types: [opened]
 permissions:
-  issues: write
-  pull-requests: write
+  contents: read
 jobs:
-  greet:
+  issue:
+    if: github.event_name == 'issues' && github.event.issue.user.login != github.repository_owner && github.event.issue.user.type != 'Bot'
     runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+    steps:
+      - name: Acknowledge the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          FEATURE: ${{ contains(github.event.issue.labels.*.name, 'enhancement') }}
+        run: |
+          if [ "$FEATURE" = "true" ]; then
+            body='Thank you for the suggestion. It has been received and will be reviewed by a maintainer soon.
+
+          Requests are weighed against how DockNest is used and what is already planned, so a decision can take a little time. You will get an answer here either way, and an update on this issue if it is scheduled.'
+          else
+            body='Thank you for the report. It has been received and will be reviewed by a maintainer soon.
+
+          If you have not included them yet, these details help us look into it faster:
+          - your DockNest version and how it is installed
+          - the exact message you see, and the steps that lead to it
+
+          Please leave out passwords, keys, host names and IP addresses. If a detail is sensitive, mention that you have it and we will ask for it privately. Security issues belong in a private report, as described in [SECURITY.md](https://github.com/'"$REPOSITORY"'/blob/main/SECURITY.md).'
+          fi
+          body=$(printf '%s\n' "$body" | sed 's/^          //')
+          gh issue comment "$NUMBER" --repo "$REPOSITORY" --body "$body"
+  pull-request:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
         with:
-          issue_message: |
-            Thanks for opening your first DockNest issue! A maintainer will look at it soon.
-
-            For a failure, the DockNest version, how it is installed and the exact message help most. Please leave out passwords, keys, host names and IP addresses.
           pr_message: |
-            Thanks for your first pull request to DockNest! The Verify checks run automatically. Please see [CONTRIBUTING.md](https://github.com/DahanItamar/DockNest/blob/main/CONTRIBUTING.md) and add a line under `[Unreleased]` in CHANGELOG.md for anything users will notice.
+            Thank you for your first pull request to DockNest. The Verify checks run automatically, and a maintainer will review it soon.
+
+            Please see [CONTRIBUTING.md](https://github.com/DahanItamar/DockNest/blob/main/CONTRIBUTING.md), and add a line under `[Unreleased]` in CHANGELOG.md for anything users will notice.
