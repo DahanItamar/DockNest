@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.5] - 2026-11-29
+
 ### New
 
 - Backup defaults now have a Full and an Incremental tab, each with its own schedule, time zone and backups to keep (Incremental also sets how often a full backup is made), and you choose which type new apps use. Your current defaults become the Full tab, and new apps still start as Full until you change that ([#314](https://github.com/DahanItamar/DockNest/issues/314)).
