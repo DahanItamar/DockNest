@@ -38,6 +38,8 @@ If you change capture, restore, SSH or SFTP code, also run the Linux integration
 npm run test:integration
 ```
 
+Locally this runs every scenario in one process. CI splits the Linux suite and the browser suites into four parallel shards each (`scripts/ci-shards.js`); every Linux shard builds the same shared core first, and the required `linux-integration` and `browser` checks pass only when every shard passed. The `linux-integration` check also joins the shard evidence into one result and fails if any scenario is missing or ran twice. A new scenario in `scripts/integration-linux.js` or a new browser suite in `package.json` must be added to a shard; `npm test` fails until it is. To run one Linux shard locally: `INTEGRATION_SHARD=2 npm run test:integration`.
+
 CI runs all of these on every pull request, plus browser tests and a Gitleaks scan of the full history. A pull request is merged only when CI passes.
 
 ## Pull requests
