@@ -5,7 +5,7 @@
 # The base is pinned by digest (the multi-arch index of alpine:3.20, looked up from the registry; bump tag and digest
 # together). Packages come from Alpine's signed repositories at build time; the image ID recorded by the release build is
 # what ties a release to exactly these bytes.
-FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Marks the image as DockNest's own: an old runtime is removed from a NAS only when it carries this label.
 LABEL org.docknest.helper=1
 # Python 3 (standard library only is used), the Docker CLI (talks to the host's socket) and tar for archives.
