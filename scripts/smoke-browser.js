@@ -210,7 +210,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Add app',exact:true}).click();
   await siteDialog.waitFor({state:'hidden'});assert.equal(createdSites,1);
   assert.equal(maintenanceSetups,1,'Adding the site sets up its maintenance page once');
-  await page.getByText('App added with its maintenance page, tested on your domain. Its schedule is off until you turn it on.').waitFor();
+  await page.getByText('App added with its maintenance page, tested on your domain. Backups run every day at 02:00, Jerusalem time.').waitFor();
   await page.route('**/api/sites/fixture-site',route=>{
     if(route.request().method()==='DELETE'){fixtureSites=[];fixturePolicies=[];return route.fulfill({json:{id:'fixture-site',removed:true,backupsPreserved:true}});}
     assert.equal(route.request().method(),'PATCH');const body=route.request().postDataJSON();assert.equal(body.name,'My shop edited');

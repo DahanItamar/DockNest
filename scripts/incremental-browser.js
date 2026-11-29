@@ -109,7 +109,8 @@ async function reveal(page, name) {
   throw new Error('not found: ' + name);
 }
 const wide = { width: 1280, height: 900 }, phone = { width: 390, height: 844 };
-const openSiteDialog = async (page, site, name) => { await page.locator('.site-card', { hasText: site }).getByRole('button', { name: /^Change incremental backups for/ }).click(); return page.getByRole('dialog', { name }); };
+// The app's Backup schedule dialog, with its settings expanded.
+const openSiteDialog = async (page, site, name) => { await page.locator('.site-card', { hasText: site }).getByRole('button', { name: /^Change backup type for/ }).click(); const dialog = page.getByRole('dialog', { name }); await dialog.locator('.choice-disclose').click(); return dialog; };
 const openGroup = async page => { await page.locator('details.backup-group', { hasText: SITE }).locator('summary').click(); };
 
 try {
@@ -121,26 +122,29 @@ try {
       const { context, page, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Apps & Schedules');
       const card = page.locator('.site-card', { hasText: SITE });
-      assert.match(await card.locator('.def-row', { hasText: 'Incremental' }).innerText(), /Full every 7 backups/, label);
-      assert.match(await page.locator('.site-card', { hasText: 'pawmeadow.com' }).locator('.def-row', { hasText: 'Incremental' }).innerText(), /Off/, label);
+      assert.match(await card.locator('.def-row', { hasText: 'Backup type' }).innerText(), /Incremental\s+Full every 7 backups/, label);
+      assert.match(await page.locator('.site-card', { hasText: 'pawmeadow.com' }).locator('.def-row', { hasText: 'Backup type' }).innerText(), /Full/, label);
       await shot(page, 'sites-row-' + tag);
-      let dialog = await openSiteDialog(page, 'pawmeadow.com', 'Incremental backups');
-      await dialog.getByRole('switch').waitFor();
-      assert.equal(await dialog.getByLabel('Full backup every').isDisabled(), true, label + ': interval disabled while off');
+      let dialog = await openSiteDialog(page, 'pawmeadow.com', 'Backup schedule');
+      await dialog.getByRole('radiogroup', { name: 'Backup type' }).waitFor();
+      assert.equal(await dialog.getByRole('radio', { name: 'Full' }).isChecked(), true, label + ': Full while off');
+      assert.equal(await dialog.getByLabel('Full backup every').count(), 0, label + ': interval shown with Incremental only');
+      assert.equal(await page.locator('.site-card', { hasText: 'pawmeadow.com' }).getByRole('button', { name: 'Back up in full now' }).count(), 0, label + ': a full backup on demand only when incremental is on');
       await shot(page, 'setting-off-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
-      dialog = await openSiteDialog(page, SITE, 'Incremental backups');
-      await dialog.getByRole('switch').waitFor();
+      dialog = await openSiteDialog(page, SITE, 'Backup schedule');
+      await dialog.getByRole('radio', { name: 'Incremental' }).waitFor();
+      assert.equal(await dialog.getByRole('radio', { name: 'Incremental' }).isChecked(), true, label);
       assert.equal(await dialog.getByLabel('Full backup every').inputValue(), '7', label + ': 6 increments = every 7 backups');
-      assert.match(await dialog.innerText(), /1 full, then 6 increments/);
-      await oneLine(dialog.getByRole('button'), label); await noScrollbar(dialog, label);
+      assert.match(await dialog.innerText(), /1 full backup, then 6 that save only changes./);
+      await oneLine(dialog.locator('.modal-foot, .inc-row-add').getByRole('button'), label); await noScrollbar(dialog, label);
       await shot(page, 'setting-on-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
       assert.deepEqual(errors, [], label);
       await context.close();
       const second = await open(viewport, scheme, { settings: fallback });
       await go(second.page, viewport, 'Apps & Schedules');
-      dialog = await openSiteDialog(second.page, SITE, 'Incremental backups');
+      dialog = await openSiteDialog(second.page, SITE, 'Backup schedule');
       await dialog.getByText('Full backup planned').waitFor();
       await shot(second.page, 'setting-fallback-' + tag);
       await second.context.close();
@@ -148,19 +152,21 @@ try {
     { // Settings errors: out-of-range interval stays on the field; a server refusal is a red alert panel.
       const { context, page, calls } = await open(viewport, scheme, { onApi: ({ path, method, route }) => { if (method === 'PUT' && /incremental$/.test(path) && refuse.length) return route.fulfill({ status: 409, json: { error: 'x', code: refuse.shift() } }); } });
       await go(page, viewport, 'Apps & Schedules');
-      const dialog = await openSiteDialog(page, SITE, 'Incremental backups');
+      const dialog = await openSiteDialog(page, SITE, 'Backup schedule');
       const input = dialog.getByLabel('Full backup every');
-      await input.fill('1'); await dialog.getByRole('button', { name: 'Save' }).click();
+      await input.fill('1'); await input.blur();
       assert.equal(await input.getAttribute('aria-invalid'), 'true', label + ': interval below 2 refused in the page');
+      assert.equal(await dialog.getByRole('button', { name: 'Save schedule' }).isDisabled(), true, label + ': Save waits for a valid interval');
       assert.equal(calls.filter(call => call.method === 'PUT').length, 0, label + ': nothing sent');
-      await input.fill('7'); refuse.push('static_site');
-      await dialog.getByRole('button', { name: 'Save' }).click();
+      await input.fill('8'); refuse.push('static_site');
+      await dialog.getByRole('button', { name: 'Save schedule' }).click();
       const alert = dialog.getByRole('alert'); await alert.waitFor();
       assert.match(await alert.evaluate(el => el.className), /alert-error/, label + ': red alert panel');
       await shot(page, 'setting-error-' + tag);
-      // Full backup now: marks the chain and queues a backup.
-      await dialog.getByRole('button', { name: 'Full backup now' }).click();
-      await dialog.waitFor({ state: 'detached' });
+      await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
+      // Back up in full now, next to Back up now on the card: marks the chain and queues a backup.
+      await page.locator('.site-card', { hasText: SITE }).getByRole('button', { name: 'Back up in full now' }).click();
+      await page.getByText('Full backup queued. Follow progress in Jobs.').waitFor();
       assert.deepEqual(calls.filter(call => call.method === 'PUT').at(-1).body, { fullNow: true });
       assert.equal(calls.some(call => call.path === '/sites/site-1/backup'), false, label + ': the engine queues the backup, the page does not');
       await context.close();
