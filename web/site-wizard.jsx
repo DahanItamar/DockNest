@@ -19,7 +19,7 @@ import {sqliteGroups,sqliteProblem,mergeSqliteFiles} from './sqlite-files.js';
 import {zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
 import {validDefaults,BackupDefaultsDialog} from './backup-defaults.jsx';
-import {ScheduleChoice,choiceOf,choiceValid,choiceSet,withDefaults} from './schedule-choice.jsx';
+import {ScheduleChoice,PlanFacts,choiceOf,choiceValid,choiceSet,withDefaults} from './schedule-choice.jsx';
 const containerStatus=container=>typeof container.state==='object'?container.state.status:container.state||container.State?.Status||'unknown';
 
 function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
@@ -96,7 +96,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  const detected=isStatic?{compose:false,composeFiles:[],configFiles:staticSites.find(site=>site.documentRoot===staticRoot)?.configFiles||initialSite?.config.configFiles||[],directory:staticRoot}:detectedConfiguration(containers,selected);
  // Plain `docker run` containers get a step that previews the Compose DockNest keeps for them; Compose apps already have theirs.
  const swarm=groups.some(group=>group.kind==='swarm'&&group.containers.some(container=>selected.includes(containerName(container))));
- const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details','review'],labels={select:'Select app',recreate:'Recreate',details:'App details',review:'Review & add'};
+ const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details',...(!initialSite&&policy?['plan']:[]),'review'],labels={select:'Select app',recreate:'Recreate',details:'App details',plan:'Backup plan',review:'Review & add'};
  const temporaryFolders=containers.filter(c=>selected.includes(containerName(c))).flatMap(c=>(c.temporaryMemoryFolders||[]).map(destination=>({container:containerName(c),destination})));
  useEffect(()=>{
   if(loading||!selected.length||isStatic)return;
@@ -126,8 +126,9 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   if(step==='select'&&error)return;
   if(step==='details'&&detected.compose&&!settings.composeFiles.trim()){setError('Select the Compose project file below so this app can be backed up.');return;}
   if(step==='details'&&!isStatic){const problem=sqliteProblem(savedServices.filter(service=>selected.includes(service.container)),sqliteText);if(problem){setError(problem);return;}}
+  if(step==='plan'&&!policyOk){setError('Check the backup plan before you continue.');return;}
   if(step!=='review'){setStep(order[order.indexOf(step)+1]);return;}
-  if(!policyOk){setError('Fix the backup schedule before adding the app.');return;}
+  if(!policyOk){setStep('plan');setError('Check the backup plan before you continue.');return;}
   setBusy(true);
   const scheduleNote=policy?(policy.enabled?(text=>text.startsWith('Custom')?'Backup schedule: '+text.slice(8)+' ('+zoneCity(chosenSet.timezone)+' time).':'Backups run '+text[0].toLowerCase()+text.slice(1)+', '+zoneCity(chosenSet.timezone)+' time.')(describeCron(chosenSet.schedule)):'Automatic backups are off.'):'Set its schedule when ready.';
   const paths=value=>value.split('\n').map(path=>path.trim()).filter(Boolean);
@@ -205,12 +206,16 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
     {!isStatic&&<SqliteFiles services={savedServices.filter(service=>selected.includes(service.container))} texts={sqliteText} setTexts={setSqliteText} split={sqliteSplit} setSplit={setSqliteSplit} adding={sqliteAdding} setAdding={setSqliteAdding}/>}
    </details>
   </>}
+  {step==='plan'&&policy&&<>
+   <h3>Backup plan</h3>
+   <ScheduleChoice id="wiz" api={api} value={policy} onChange={setPolicy} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} nextFull onChangeDefaults={canChooseType?()=>setEditDefaults(true):undefined}/>
+   {editDefaults&&<BackupDefaultsDialog api={api} saved={defaults} onClose={()=>setEditDefaults(false)} onSaved={next=>{setDefaults(next);setPolicy(previous=>withDefaults(previous,next));}}/>}
+  </>}
   {step==='review'&&<>
    <h3>Review your app</h3>
    {!!initialSite?.config.mountExclusions?.length&&<div className="hint"><strong>Selected backup scope</strong><p>These paths are excluded and must be recovered separately. This backup keeps the application and its selected local state.</p><ul>{initialSite.config.mountExclusions.map(item=><li key={item.path}>{item.path}: {item.reason}</li>)}</ul></div>}
    <dl className="setup-review"><dt>App</dt><dd>{settings.name}</dd><dt>Server</dt><dd>{serverName}</dd><dt>{isStatic?'Website files':'Containers'}</dt><dd>{isStatic?staticRoot:selected.join(', ')}</dd><dt>Health check</dt><dd>{settings.healthUrl}</dd><dt>Backup delivery</dt><dd>{settings.deliveryMode==='direct'?'Direct stream to backup storage':'Temporary copy, then upload'}</dd>{!isStatic&&<><dt>Compose files</dt><dd>{settings.composeFiles||'None selected'}</dd></>}{!isStatic&&(databases.length>0||onlineDumps)&&<><dt>Database backup</dt><dd>{reviewText(databases,onlineDumps)}</dd></>}<dt>Other configuration</dt><dd>{settings.configFiles||'None selected'}</dd></dl>
-   {!initialSite&&policy&&<div className="wizard-schedule"><ScheduleChoice id="wiz" api={api} value={policy} onChange={setPolicy} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} onChangeDefaults={canChooseType?()=>setEditDefaults(true):undefined}/></div>}
-   {editDefaults&&<BackupDefaultsDialog api={api} saved={defaults} onClose={()=>setEditDefaults(false)} onSaved={next=>{setDefaults(next);setPolicy(previous=>withDefaults(previous,next));}}/>}
+   {!initialSite&&chosen&&<section className="wizard-schedule wizard-plan" aria-labelledby="wiz-plan-title"><div className="bd-row"><span id="wiz-plan-title" className="sb-switch-label">Backup plan</span><button type="button" className="text-link" onClick={()=>setStep('plan')}>Edit</button></div><PlanFacts type={chosen.type} form={chosen.forms[chosen.type]} plan={chosen}/></section>}
    <label className="check"><input type="checkbox" name="externalReferencesConfirmed" checked={settings.externalReferencesConfirmed} onChange={update} required/> I reviewed external dependencies and included the configuration files and secrets needed to recreate this app.</label>
    {!isStatic&&<label className="check"><input type="checkbox" name="cleanShutdownConfirmed" checked={settings.cleanShutdownConfirmed} onChange={update} required={settings.shutdownProfile==='generic'}/> I verified that a normal stop cleanly closes the application and database writers (required for Generic).</label>}
    <label className="check"><input type="checkbox" name="exclusiveSourcesConfirmed" checked={settings.exclusiveSourcesConfirmed} onChange={update} required/> {isStatic?'No deployment or process will change these website files during capture.':'No containers or processes outside this app write to its mounted data.'}</label>

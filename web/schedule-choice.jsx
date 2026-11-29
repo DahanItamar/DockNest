@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {IconChevronDown} from '@tabler/icons-react';
+import {StatusLabel} from './system.jsx';
 import {ScheduleEditor,policySummary,zoneName,zoneCity} from './schedule-editor.jsx';
 import {describeCron} from './backup-defaults-schedule.js';
 import {TypeSegment,FullEvery,NumberRow} from './incremental/IncrementalChoice.jsx';
@@ -33,28 +34,40 @@ export function SetEditor({id,api,type,form,onChange,disabled}){
  </div>;
 }
 
+// One type's values, one fact per line. `plan` adds Automatic backups and the type (Add app's review).
+export function PlanFacts({type,form,plan,nextFull}){
+ return <dl className="choice-facts">
+  {plan&&<div className="def-row"><dt>Automatic backups</dt><dd>{plan.enabled?'On':'Paused'}</dd></div>}
+  {plan&&<div className="def-row"><dt>Backup type</dt><dd>{TYPE_NAMES[type]}</dd></div>}
+  <div className="def-row"><dt>Schedule</dt><dd>{describeCron(form.schedule)}</dd></div>
+  <div className="def-row"><dt>Time zone</dt><dd>{zoneName(form.timezone)}</dd></div>
+  <div className="def-row"><dt>Keep</dt><dd>{form.retention+' backups'}</dd></div>
+  {type==='incremental'&&<div className="def-row"><dt>Full backup</dt><dd>{'every '+form.every+' backups'}</dd></div>}
+  {type==='incremental'&&nextFull&&<div className="def-row"><dt>Next backup</dt><dd>Full (starts this plan)</dd></div>}
+ </dl>;
+}
+
 // Add app and an app's Schedule dialog: {type, enabled, forms: {full, incremental}, own: {full, incremental}}. Both forms
 // live here, so switching type keeps unsaved edits. `own` marks a type whose values are this app's, not the defaults'.
-// Automatic backups (this app's backups on or off) comes first; off mutes the type and summary below it. `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
+// Automatic backups (this app's backups on or off) comes first; off greys out the type and summary below it and makes
+// them inert, keeping their values. `onChangeDefaults` shows "Change defaults" while the shown type uses the defaults.
+// `nextFull`: the next backup starts a new chain (a "Next backup" fact for Incremental).
 export const choiceOf=(type,sets,{enabled=true,own={}}={})=>({type,enabled,forms:{full:formOf(sets.full),incremental:formOf(sets.incremental)},own:{full:!!own.full,incremental:!!own.incremental}});
 export const choiceValid=choice=>formValid(choice.type,choice.forms[choice.type]);
 export const choiceSet=choice=>setOf(choice.type,choice.forms[choice.type]);
 // New defaults replace the sets this app has not changed.
 export const withDefaults=(choice,sets)=>({...choice,forms:Object.fromEntries(Object.entries(choice.forms).map(([type,form])=>[type,choice.own[type]?form:formOf(sets[type])]))});
-export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnly=false,disabled,onChangeDefaults}){
+export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnly=false,disabled,onChangeDefaults,nextFull}){
  const [open,setOpen]=useState(false),type=fullOnly?'full':value.type,form=value.forms[type],own=value.own[type];
  // The editor reports its values when it opens; only a real change makes them this app's own.
  const edit=update=>onChange(previous=>{const before=previous.forms[type],after=update(before),changed=['schedule','timezone','retention','every'].some(key=>after[key]!==before[key]);return {...previous,forms:{...previous.forms,[type]:after},own:{...previous.own,[type]:previous.own[type]||changed}};});
- return <div className={'schedule-choice'+(value.enabled?'':' is-paused')}>
+ return <div className="schedule-choice">
   <label className="check choice-auto"><input type="checkbox" checked={value.enabled} disabled={disabled} aria-describedby={id+'-auto-help'} onChange={event=>{const enabled=event.target.checked;onChange(previous=>({...previous,enabled}));}}/><span><span className="sb-switch-label">Automatic backups</span><span id={id+'-auto-help'} className="t-caption">{automaticHelp(value.enabled,form)}</span></span></label>
+  {!value.enabled&&<div className="choice-paused"><StatusLabel state="pending">Paused</StatusLabel></div>}
+  <div className={'choice-plan'+(value.enabled?'':' is-paused')} inert={!value.enabled}>
   <TypeSegment id={id+'-type'} value={type} onChange={next=>onChange(previous=>({...previous,type:next}))} fullOnly={fullOnly} disabled={disabled||!canChooseType}/>
   <div className="choice-summary">
-   <dl className="choice-facts">
-    <div className="def-row"><dt>Schedule</dt><dd>{describeCron(form.schedule)}</dd></div>
-    <div className="def-row"><dt>Time zone</dt><dd>{zoneName(form.timezone)}</dd></div>
-    <div className="def-row"><dt>Keep</dt><dd>{form.retention+' backups'}</dd></div>
-    {type==='incremental'&&<div className="def-row"><dt>Full backup</dt><dd>{'every '+form.every+' backups'}</dd></div>}
-   </dl>
+   <PlanFacts type={type} form={form} nextFull={nextFull}/>
    <div className="choice-foot">
     <span className="t-caption">{own?"This app's settings":'From your '+TYPE_NAMES[type]+' defaults'}</span>
     {!own&&onChangeDefaults&&<button type="button" className="text-link" onClick={onChangeDefaults}>Change defaults</button>}
@@ -62,5 +75,6 @@ export function ScheduleChoice({id,api,value,onChange,canChooseType=true,fullOnl
    </div>
   </div>
   {open&&<div id={id+'-settings'}><SetEditor id={id} api={api} type={type} form={form} onChange={edit} disabled={disabled}/></div>}
+  </div>
  </div>;
 }
