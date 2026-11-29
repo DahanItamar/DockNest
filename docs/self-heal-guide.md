@@ -10,8 +10,8 @@ It is off for every app until an administrator turns it on. The design is in [se
 > its worker) is stopped, the laptop it runs on sleeps, or the server is unreachable, nothing is healed. Docker's own
 > restart policy still restarts containers that exit.
 
-Not validated yet: this release adds self-heal with unit tests and a Linux Docker integration test
-(`scripts/integration-self-heal.js`). Until that test passes in CI on Linux, treat it as untested on real servers.
+Tested by unit tests and a Linux Docker integration test (`scripts/integration-self-heal.js`, the `self-heal`
+scenario), which is part of the required Linux integration run on every release commit.
 
 ## What it does
 

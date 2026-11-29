@@ -142,8 +142,8 @@ New in 3.0.0, with synthetic data:
 | Where | What you need |
 | :-- | :-- |
 | DockNest host (runs the dashboard) | Linux with Docker and Docker Compose, and Node.js 24 for the one-time setup. |
-| Each server you back up | Linux, Docker, Python 3.9 or newer and SSH with a key. Root access, and free disk space for a temporary copy (or use direct streaming). |
-| Backup storage | SFTP server that supports `fsync@openssh.com`, or an S3-compatible bucket. S3-compatible storage is supported: backup and restore are validated against a MinIO-compatible server, and Cloudflare R2 passed a manual run; other providers are not tested on every release. See [storage backends](docs/storage-backends.md). |
+| Each server you back up | Linux, Docker, Python 3.9 or newer and SSH with a key. Root access (a NAS can use a user with passwordless sudo), and free disk space for a temporary copy (or use direct streaming). |
+| Backup storage | SFTP server that supports `fsync@openssh.com`, or an S3-compatible bucket. S3-compatible storage is supported: backup and restore are validated against a MinIO-compatible server, and Cloudflare R2 passed a manual run; other providers are not tested on every release. See [storage backends](docs/storage-backends.md). Since 3.0.0 also a local folder, or a cloud drive (Google Drive, OneDrive, Dropbox), WebDAV or an SMB share when DockNest runs on `linux/amd64`; see [cloud drives](docs/cloud-drives.md). |
 | You | A browser and an authenticator app. |
 
 ## Install

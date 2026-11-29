@@ -98,6 +98,7 @@ These decisions belong to the owner. Each has a PM recommendation, the date by w
   4. Source boot recovery either has a real reboot drill or is labelled experimental.
   5. 90 days with no reported data-loss or upgrade-breakage bug.
 - Until all five hold, keep the README's beta note.
+- **Status (3.0.0):** the README has no beta note, and 3.0.0 removed the Beta labels from incremental backups, launching apps and safe changes ([upgrading](../upgrading.md)). Unraid and Synology support are the only early-access items, off by default.
 
 ### Q12 — Root SSH on source servers
 - **Context:** `planRestore` blocks restores without UID 0 ("Root SSH required to restore ownership"). Capture also needs root for ownership and data access ([architecture review §7](../research/public-release-architecture-review.md)).
