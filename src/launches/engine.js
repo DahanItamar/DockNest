@@ -10,6 +10,7 @@
 //   only for the helper request.
 import { CronExpressionParser } from 'cron-parser';
 import { backupDefaults } from '../backup-defaults.js';
+import { applyIncrementalSettings } from '../incremental.js';
 import { isIP } from 'node:net';
 import { db, id, audit, transaction } from '../db.js';
 import { seal, open } from '../crypto.js';
@@ -536,6 +537,8 @@ function saveSite(launch, steps) {
     if (conflict) throw Object.assign(new Error(conflict.error), { code: conflict.code });
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, launch.server_id, launch.domain, JSON.stringify(config), at);
     db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,?,?)').run(siteId, schedule, zone, backupDefaults(db).retention, nextRun);
+    // A launched app is a new Docker app, so it starts with the incremental backups of Backup defaults (issue #314).
+    { const incremental = backupDefaults(db).incremental; if (incremental.enabled) applyIncrementalSettings(siteId, { enabled: true, interval: incremental.interval }, launch.created_by); }
     // Restore tests weekly on the chosen test server; with none, off with the reason the site page shows.
     const testServer = launch.options.testServerId && launch.options.testServerId !== launch.server_id ? serverRow(launch.options.testServerId) : null;
     const others = db.prepare('SELECT COUNT(*) AS n FROM servers WHERE id<>?').get(launch.server_id).n;

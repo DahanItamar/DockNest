@@ -28,7 +28,7 @@ const addApp=async name=>{const r=await admin('/sites',{method:'POST',body:JSON.
 
 test('with nothing saved, a new app keeps the behaviour of earlier releases',async()=>{
  const read=await (await operator('/settings/backup-defaults')).json();
- assert.deepEqual(read,{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,enabled:false,saved:false});
+ assert.deepEqual(read,{schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,enabled:false,incremental:{enabled:false,interval:6},saved:false});
  const policy=await addApp('legacy-app');
  assert.deepEqual({enabled:policy.enabled,schedule:policy.schedule,timezone:policy.timezone,retention:policy.retention,next_run:policy.next_run},{enabled:0,schedule:'0 2 * * *',timezone:'Asia/Jerusalem',retention:7,next_run:null});
 });
@@ -39,7 +39,7 @@ test('only an administrator saves defaults, and bad values are refused',async()=
   assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(bad)})).status,400,JSON.stringify(bad));
  }
  const saved=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(good)});assert.equal(saved.status,200);
- assert.deepEqual(await saved.json(),{...good,saved:true});
+ assert.deepEqual(await saved.json(),{...good,incremental:{enabled:false,interval:6},saved:true}); // A save without incremental keeps it off.
  assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='settings.backup_defaults'").get());
 });
 test('a new app starts with the saved defaults and an existing app does not change',async()=>{
@@ -91,4 +91,77 @@ test('a weekly schedule with no day is refused, never saved as Monday',async()=>
  const site=db.prepare("SELECT site_id FROM policies LIMIT 1").get().site_id,before=db.prepare('SELECT * FROM policies WHERE site_id=?').get(site);
  const r=await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:empty,timezone:'UTC',retention:7})});
  assert.equal(r.status,400);assert.deepEqual(db.prepare('SELECT * FROM policies WHERE site_id=?').get(site),before);
+});
+
+// Incremental backups in Backup defaults (issue #314).
+const incrementalRow=siteId=>db.prepare('SELECT enabled,interval,force_full FROM site_incremental WHERE site_id=?').get(siteId);
+const createApp=async(request,body)=>{const r=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,...body})});assert.equal(r.status,201,await r.clone().text());return (await r.json()).id;};
+const plain={schedule:'0 2 * * *',timezone:'UTC',retention:7,enabled:false};
+const putDefaults=async body=>{const r=await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify(body)});assert.equal(r.status,200);return r.json();};
+
+test('defaults saved by 3.0.3 or 3.0.4 read as incremental off, and a new app is made exactly as before',async()=>{
+ db.prepare("INSERT INTO settings VALUES('backup_defaults',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:true}));
+ assert.deepEqual(await (await operator('/settings/backup-defaults')).json(),{schedule:'30 3 * * 0',timezone:'America/Chicago',retention:14,enabled:true,incremental:{enabled:false,interval:6},saved:true});
+ const site=await createApp(admin,{name:'upgrade-app',config:{containers:['upgrade-app']}});
+ assert.equal(incrementalRow(site),undefined); // No row, as in 3.0.3: incremental off.
+ const wizard=await createApp(admin,{name:'upgrade-wizard',config:{containers:['upgrade-wizard']},policy:{schedule:'0 1 * * *',timezone:'UTC',retention:3,enabled:false}});
+ assert.equal(incrementalRow(wizard),undefined); // A 3.0.3 Add app page sends no incremental choice.
+});
+test('incremental defaults round-trip, mirror the per-app limits and refuse bad values',async()=>{
+ for(const incremental of [{enabled:true,interval:0},{enabled:true,interval:31},{enabled:true,interval:2.5},{enabled:'yes',interval:6},{enabled:true},{enabled:true,interval:6,extra:1},null,'on']){
+  assert.equal((await admin('/settings/backup-defaults',{method:'PUT',body:JSON.stringify({...plain,incremental})})).status,400,JSON.stringify(incremental));
+ }
+ assert.equal((await operator('/settings/backup-defaults',{method:'PUT',body:JSON.stringify({...plain,incremental:{enabled:true,interval:2}})})).status,403);
+ for(const interval of [1,30,2]) assert.deepEqual((await putDefaults({...plain,incremental:{enabled:true,interval}})).incremental,{enabled:true,interval});
+ assert.deepEqual((await (await operator('/settings/backup-defaults')).json()).incremental,{enabled:true,interval:2});
+ // A page loaded before the upgrade saves without incremental: the saved choice stays.
+ assert.deepEqual((await putDefaults({...plain,retention:9})).incremental,{enabled:true,interval:2});
+ const audit=db.prepare("SELECT detail FROM audit_events WHERE action='settings.backup_defaults' ORDER BY rowid DESC LIMIT 1").get();
+ assert.deepEqual(JSON.parse(audit.detail).incremental,{enabled:true,interval:2});
+});
+test('a new app inherits incremental defaults through the per-app setting, and existing apps do not change',async()=>{
+ await putDefaults({...plain,incremental:{enabled:false,interval:6}});
+ const existing=await createApp(admin,{name:'before-defaults',config:{containers:['before-defaults']}});
+ await admin('/sites/'+existing+'/incremental',{method:'PUT',body:JSON.stringify({enabled:true,interval:9})});
+ const existingRow={...incrementalRow(existing)},offApp=await createApp(admin,{name:'still-off',config:{containers:['still-off']}});
+ await putDefaults({...plain,incremental:{enabled:true,interval:2}});
+ assert.deepEqual({...incrementalRow(existing)},existingRow);assert.equal(incrementalRow(offApp),undefined);
+ const site=await createApp(admin,{name:'inherits',config:{containers:['inherits']}});
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:2,force_full:3}); // The first backup is full (feature-enabled).
+ assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='site.incremental_update' AND target=?").get(site));
+ const view=await (await admin('/sites/'+site+'/incremental')).json();
+ assert.equal(view.enabled,true);assert.equal(view.interval,2);
+ // Changing the defaults again leaves that app as it is.
+ await putDefaults({...plain,incremental:{enabled:false,interval:6}});
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:2,force_full:3});
+});
+test('Add app changes the incremental choice for that app only, within the per-app limits',async()=>{
+ await putDefaults({...plain,incremental:{enabled:true,interval:6}});
+ const off=await createApp(admin,{name:'chosen-off',config:{containers:['chosen-off']},policy:{...plain,incremental:{enabled:false,interval:6}}});
+ assert.equal(incrementalRow(off),undefined);
+ const on=await createApp(admin,{name:'chosen-on',config:{containers:['chosen-on']},policy:{...plain,incremental:{enabled:true,interval:30}}});
+ assert.equal(incrementalRow(on).interval,30);
+ const before=db.prepare('SELECT COUNT(*) AS n FROM sites').get().n;
+ const bad=await admin('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'chosen-bad',config:{containers:['chosen-bad']},policy:{...plain,incremental:{enabled:true,interval:31}}})});
+ assert.equal(bad.status,400);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sites').get().n,before);
+ // Only an administrator changes incremental backups; an operator's new app gets the saved defaults, whatever it sends.
+ const operatorApp=await createApp(operator,{name:'operator-app',config:{containers:['operator-app']},policy:{...plain,incremental:{enabled:false,interval:6}}});
+ assert.equal(incrementalRow(operatorApp).enabled,1);
+});
+test('a static site stays full even when the default is on',async()=>{
+ await putDefaults({...plain,incremental:{enabled:true,interval:6}});
+ const site=await createApp(admin,{name:'static-default',config:{kind:'static',documentRoot:'/var/www/example.org',containers:[]}});
+ assert.equal(incrementalRow(site),undefined);
+ const chosen=await createApp(admin,{name:'static-chosen',config:{kind:'static',documentRoot:'/var/www/example.net',containers:[]},policy:{...plain,incremental:{enabled:true,interval:6}}});
+ assert.equal(incrementalRow(chosen),undefined);
+});
+test('the dialog form converts between backups and increments like the per-app dialog',async()=>{
+ const {incrementalForm,incrementalValue,incrementalValid}=await import('../web/incremental/model.js');
+ assert.deepEqual(incrementalForm(undefined),{enabled:false,every:'7'}); // Defaults saved before 3.0.5.
+ assert.deepEqual(incrementalForm({enabled:true,interval:2}),{enabled:true,every:'3'});
+ assert.deepEqual(incrementalValue({enabled:true,every:'3'}),{enabled:true,interval:2});
+ assert.deepEqual(incrementalValue({enabled:false,every:'x'},{enabled:false,interval:9}),{enabled:false,interval:9}); // Off keeps the saved length.
+ for(const every of ['1','32','2.5','']) assert.equal(incrementalValid({enabled:true,every}),false,every);
+ assert.equal(incrementalValid({enabled:false,every:''}),true);
+ assert.equal(incrementalValid({enabled:true,every:'31'}),true);
 });
