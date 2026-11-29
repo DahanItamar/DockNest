@@ -16,8 +16,14 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The separate Incremental backups dialog is gone: the app's Backup schedule now holds its backup type, and Back up now makes the next backup of the plan, full or incremental.
 - Clearer wording in the Backup schedule dialog: "Backups to keep", "Automatic backups" (which says when the app is backed up), and a description of each backup type.
 
+### Improved
+
+- Screen readers and voice control now hear the names you see: the menu's Dashboard item, the Collapse menu button, the DockNest logo, and the apps and storage in the phone Map list. The selected Month or Year button on the dashboard is easier to read.
+
 ### Security
 
+- A very long value typed into a few settings (a storage folder path, a pasted cloud-drive sign-in token, an SSH key fingerprint, or a Compose file in Safe Edit) can no longer make DockNest unresponsive for everyone while it is checked.
+- Recovery Guide restore commands now work when an app's folder path contains "!": pasted into a terminal, they no longer fail with "event not found".
 - The Docker image now ships rclone 1.76.0 (was 1.70.3). The older rclone had published critical vulnerabilities, most in rclone features DockNest does not use (serve, remote control), and one in TLS certificate checks of its Go runtime. Cloud drive connections keep working as before.
 
 ## [3.0.4] - 2026-11-28

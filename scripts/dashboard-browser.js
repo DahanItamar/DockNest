@@ -66,7 +66,7 @@ for(const group of await page.locator('.backup-group>summary').all())await group
 const libraryBadges=await page.locator('.recovery-status .status').allTextContents();
 assert.ok(libraryBadges.length>0&&libraryBadges.every(text=>text==='Integrity checked'),'Library badges agree with the dashboard count: '+libraryBadges.join(', '));
 // Keep previous content visible when a background refresh fails.
-if(await page.evaluate(()=>innerWidth<900&&!document.querySelector('.mobile-open')))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('button',{name:'Overview',exact:true}).click();
+if(await page.evaluate(()=>innerWidth<900&&!document.querySelector('.mobile-open')))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('button',{name:'Dashboard',exact:true}).click();
 await page.route('**/api/state',r=>r.fulfill({status:503,json:{error:'Fixture refresh unavailable.'}}));
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.getByRole('alert').filter({hasText:'Fixture refresh unavailable.'}).waitFor();
@@ -109,7 +109,7 @@ await page.getByRole('button',{name:'Close dialog'}).click();
 await page.setViewportSize({width:390,height:844});
 assert.equal(await page.locator('.recovery-status small').evaluateAll(lines=>lines.every(line=>line.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(line).lineHeight||'18')+1)),true,'Row status line stays within two lines on phones');
 await page.setViewportSize({width:1440,height:1100});
-await page.getByRole('navigation').getByRole('button',{name:'Overview',exact:true}).click();
+await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();
 await page.route('**/api/state',r=>r.fulfill({json:{...state,servers:[],sites:[],policies:[],jobs:[],backups:[]}}));
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.getByRole('button',{name:'Connect a server',exact:true}).waitFor();

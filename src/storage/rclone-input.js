@@ -46,8 +46,10 @@ const printable = (value, max) => typeof value === 'string' && value.length <= m
 // fields (and numeric expires_in, which newer rclone adds) are accepted; anything else is refused, never kept.
 export function parseToken(text) {
   let raw = String(text ?? '').trim();
-  const block = /--->\s*([\s\S]*?)\s*<---/.exec(raw);
-  if (block) raw = block[1].trim();
+  // The text between the first "--->" and the next "<---", found without a regular expression (one with \s* around a lazy
+  // group is cubic on a long run of spaces).
+  const open = raw.indexOf('--->'), close = open < 0 ? -1 : raw.indexOf('<---', open + 4);
+  if (close >= 0) raw = raw.slice(open + 4, close).trim();
   if (!raw.startsWith('{') || raw.length > 20000) throw fail('That is not the token JSON that rclone authorize prints.');
   let data;
   try { data = JSON.parse(raw); } catch { throw fail('That is not valid token JSON.'); }
