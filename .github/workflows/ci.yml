@@ -127,18 +127,18 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           node -e "const failed=Object.entries(JSON.parse(process.env.NEEDS)).filter(([,job])=>job.result!=='success');if(failed.length){console.error('Browser shards did not pass: '+failed.map(([name,job])=>name+'='+job.result).join(', '));process.exit(1);}"
-  # The Linux integration suite runs in four parallel shards (scripts/ci-shards.js LINUX_SHARDS). Every shard builds the
+  # The Linux integration suite runs in five parallel shards (scripts/ci-shards.js LINUX_SHARDS). Every shard builds the
   # shared core (three nested Docker hosts, SFTP storage, site-a/group/static backups and restores) and then only its own
   # scenarios. A manual run with `only` runs that one scenario in a single job instead.
   linux-integration-shard:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: ubuntu-26.04
-    # Each shard is about 30 minutes (5 of them the shared core); the longest single scenario is Safe Edit (~20 min).
+    # Each shard is about 20-22 minutes (5 of them the shared core); the longest single scenario is Safe Edit (~17 min).
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.only != '' && '["only"]' || '["1", "2", "3", "4"]') }}
+        shard: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.only != '' && '["only"]' || '["1", "2", "3", "4", "5"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
