@@ -12,6 +12,29 @@ if (shots) await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
 const state = { servers: [], sites: [], policies: [], jobs: [], backups: [], audit: [], storage: { used: 0, total: 1e12 } };
 const errors = [];
+// Automatic backups off (issue #314): everything under the checkbox is inert. A real mouse click on the type or the
+// chevron changes nothing, Tab skips it, and checking the box again restores the same values and the controls.
+async function pausedPlanIsInert(page, scope) {
+  const auto = scope.getByRole('checkbox', { name: 'Automatic backups' }), plan = scope.locator('.choice-plan');
+  const checkedType = async () => (await scope.locator('.choice-plan input[type=radio]:checked').first().getAttribute('value'));
+  const before = { type: await checkedType(), facts: await scope.locator('.choice-facts').innerText() };
+  await auto.uncheck();
+  assert.notEqual(await plan.getAttribute('inert'), null, 'the paused plan is inert');
+  for (const target of [scope.locator('.choice-plan .bd-segment label:not(.selected)').first(), scope.locator('.choice-disclose')]) {
+    const box = await target.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  assert.equal(await checkedType(), before.type, 'a click on the type does nothing while paused');
+  assert.equal(await scope.locator('.choice-disclose').getAttribute('aria-expanded'), 'false', 'a click on the chevron does nothing while paused');
+  await auto.focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('.choice-plan'))), false, 'Tab skips the paused plan');
+  await auto.check();
+  assert.equal(await plan.getAttribute('inert'), null);
+  assert.deepEqual({ type: await checkedType(), facts: await scope.locator('.choice-facts').innerText() }, before, 'checking it again restores the same values');
+  await scope.locator('.choice-disclose').click();
+  assert.equal(await scope.locator('.choice-disclose').getAttribute('aria-expanded'), 'true', 'the controls work again');
+  await scope.locator('.choice-disclose').click();
+}
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   const legacy = { schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7 }; // Nothing saved: the 3.0.3 defaults.
   let defaults = { startAs: 'full', enabled: false, full: legacy, incremental: { ...legacy, interval: 6 }, saved: false }, put = null;
@@ -272,12 +295,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   const schedule = dialog.locator('.schedule-choice'), summary = async (...values) => { for (const value of values) await schedule.locator('.choice-facts dd', { hasText: new RegExp('^' + value + '$') }).first().waitFor(); };
   await summary('Every 6 hours, on the hour', 'London.*', '30 backups', 'every 3 backups');
   await schedule.getByText('From your Incremental defaults').waitFor();
-  // Automatic backups off: the plan below stays, greyed out and inert, and comes back when it is on again.
-  await schedule.getByRole('checkbox', { name: 'Automatic backups' }).uncheck();
-  await schedule.getByText(/^Paused. DockNest won't back up this app/).waitFor();
-  assert.notEqual(await schedule.locator('.choice-plan').getAttribute('inert'), null, 'the paused plan is inert');
-  await schedule.getByRole('checkbox', { name: 'Automatic backups' }).check();
-  assert.equal(await schedule.locator('.choice-plan').getAttribute('inert'), null);
+  await pausedPlanIsInert(page, schedule);
   await schedule.evaluate(element => element.scrollIntoView({ block: 'center' }));
   await shot('wizard-type-review');
   // Change defaults: Backup defaults opens over Add app; saving updates the sets this app has not changed.
@@ -327,6 +345,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await appType.waitFor();
   assert.equal(await appType.getByRole('radio', { name: 'Incremental' }).isChecked(), true);
   await app.getByText(role === 'admin' ? "This app's settings" : 'From your Incremental defaults').waitFor(); // Its values match the defaults until changed.
+  await pausedPlanIsInert(page, app);
   await app.locator('.choice-disclose').click();
   if (role === 'admin') {
     assert.equal(await app.getByLabel('Full backup every').inputValue(), '5');

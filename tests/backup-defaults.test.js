@@ -181,3 +181,35 @@ test('a backup of an app with incremental backups is named by its kind where it 
  assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1',kind:'Incremental backup (3 of 4)'}),'Incremental backup (3 of 4) finished: Wiki on Server 1.');
  assert.equal(messageFor({type:'backup.succeeded',siteName:'Wiki',serverName:'Server 1'}),'Backup finished: Wiki on Server 1.'); // Apps without incremental data: as before.
 });
+test('Automatic backups off: the scheduler skips the app, Back up now still works, and on again it is scheduled',async()=>{
+ const {tickScheduler}=await import('../src/engine.js');
+ await putDefaults({...both,startAs:'incremental'});
+ const site=await createApp(admin,{name:'paused-app',config:{containers:['paused-app']},policy:{type:'incremental',schedule:'0 * * * *',timezone:'UTC',retention:5,enabled:false,interval:3}});
+ const jobs=()=>db.prepare("SELECT id,status FROM jobs WHERE site_id=? AND type='backup'").all(site);
+ assert.deepEqual(policyRow(site),{enabled:0,schedule:'0 * * * *',timezone:'UTC',retention:5});
+ assert.equal(db.prepare('SELECT next_run FROM policies WHERE site_id=?').get(site).next_run,null);
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:3,force_full:3}); // Incremental is kept; the first backup is full.
+ tickScheduler(new Date(Date.now()+3*3600000));
+ assert.deepEqual(jobs(),[],'a paused app is never scheduled');
+ const now=await admin('/sites/'+site+'/backup',{method:'POST',body:'{}'});
+ assert.equal(now.status,202,'Back up now works while paused');assert.equal(jobs().length,1);
+ db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE site_id=?").run(new Date().toISOString(),site);
+ // The app's Backup schedule saves Automatic backups on (POST /policy, as the dialog does).
+ const on=await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:'0 * * * *',timezone:'UTC',retention:5})});
+ assert.equal(on.status,200);
+ const next=db.prepare('SELECT next_run FROM policies WHERE site_id=?').get(site).next_run;assert.ok(next);
+ tickScheduler(new Date(Date.parse(next)+1000));
+ assert.equal(jobs().filter(job=>job.status==='queued').length,1,'scheduled again once on');
+ db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE site_id=?").run(new Date().toISOString(),site);
+});
+test('the app Backup schedule stores exactly its type and values: Full, then Incremental again',async()=>{
+ const site=await createApp(admin,{name:'switch-app',config:{containers:['switch-app']},policy:{type:'incremental',...incSet,enabled:true}});
+ // Switching to Full: the incremental setting off (its length kept), then the policy (the dialog's two saves).
+ assert.equal((await admin('/sites/'+site+'/incremental',{method:'PUT',body:JSON.stringify({enabled:false,interval:2})})).status,200);
+ assert.equal((await admin('/sites/'+site+'/policy',{method:'POST',body:JSON.stringify({enabled:true,...fullSet})})).status,200);
+ assert.deepEqual(policyRow(site),{enabled:1,...fullSet});assert.deepEqual({...incrementalRow(site)},{enabled:0,interval:2,force_full:0});
+ // Back to Incremental with a new length: the next backup is full again (it starts the plan).
+ assert.equal((await admin('/sites/'+site+'/incremental',{method:'PUT',body:JSON.stringify({enabled:true,interval:9})})).status,200);
+ assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:9,force_full:3});
+ assert.deepEqual(await (await admin('/settings/backup-defaults')).json(),{...both,startAs:'incremental',saved:true}); // The defaults never change.
+});
