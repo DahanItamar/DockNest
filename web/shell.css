@@ -259,6 +259,8 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 .bd-preview ol{list-style:none;margin:6px 0 0;padding:8px 0 0;border-top:1px solid var(--border-subtle);display:grid;gap:2px;font-size:var(--fs-caption);color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .bd-preview ol::before{content:"Next runs";font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin-bottom:2px}
 .bd-keep input{max-width:120px}
+/* Incremental backups for new apps (issue #314): the per-app rows (web/incremental/incremental.css) under Keep. */
+.bd-incremental .sb-switch-row{border-top:0}
 .bd-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--dn-space-3)}
 .backup-defaults small{margin-bottom:0}
 .bd-row{display:flex;align-items:center;justify-content:space-between;gap:var(--dn-space-3)}.bd-row-text{display:grid;gap:2px;min-width:0}.bd-row-text .t-caption{color:var(--text-muted)}.bd-row>button{flex:none}

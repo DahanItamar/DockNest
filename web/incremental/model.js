@@ -6,6 +6,8 @@ export const toBackups=increments=>Number(increments)+1;
 export const toIncrements=backups=>Number(backups)-1;
 export const validBackups=value=>/^\d+$/.test(String(value).trim())&&Number(value)>=MIN_BACKUPS&&Number(value)<=MAX_BACKUPS;
 export const intervalLine=backups=>'1 full, then '+count(backups-1,'increment');
+// Summary lines (Backup defaults, Add app): "incremental, full every 7 backups".
+export const incrementalSummary=incremental=>'incremental, full every '+toBackups(incremental.interval)+' backups';
 
 export const isIncremental=backup=>backup?.backupKind==='incremental';
 // A row shows chain details for increments and for full backups that start a chain.
@@ -21,3 +23,8 @@ export const SAVE_ERRORS={
  incremental_off:{reason:'Incremental backups are off for this app.',action:'Turn them on and save, then start a full backup.'}
 };
 export const saveError=error=>SAVE_ERRORS[error?.code]||{reason:error?.message||'Incremental settings could not be saved.',action:'Check the choices and try again.'};
+// Saved incremental defaults ({enabled, interval} in increments) <-> the form ({enabled, every} in backups). Defaults saved
+// before 3.0.5 have none and read as off, full every 7.
+export const incrementalForm=incremental=>({enabled:incremental?.enabled===true,every:String(Number.isInteger(incremental?.interval)?toBackups(incremental.interval):DEFAULT_BACKUPS)});
+export const incrementalValue=(form,saved)=>({enabled:form.enabled,interval:validBackups(form.every)?toIncrements(form.every):Number.isInteger(saved?.interval)?saved.interval:DEFAULT_BACKUPS-1});
+export const incrementalValid=form=>!form.enabled||validBackups(form.every);

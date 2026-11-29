@@ -1,9 +1,10 @@
 import React,{useEffect,useState} from 'react';
 import {AlertPanel,StatusLabel} from '../system.jsx';
-import {DEFAULT_BACKUPS,MIN_BACKUPS,MAX_BACKUPS,toBackups,toIncrements,validBackups,intervalLine,saveError} from './model.js';
+import {DEFAULT_BACKUPS,toBackups,toIncrements,validBackups,saveError} from './model.js';
+import {IncrementalChoice} from './IncrementalChoice.jsx';
 import './incremental.css';
 
-// Site settings, Incremental backups (beta): on/off, how often a full backup is made, and a full backup on demand.
+// Site settings, Incremental backups: on/off, how often a full backup is made, and a full backup on demand.
 export function IncrementalDialog({client,site,onClose,onSaved,onSessionExpired}){
  const [data,setData]=useState(null),[loadError,setLoadError]=useState('');
  const [enabled,setEnabled]=useState(false),[every,setEvery]=useState(String(DEFAULT_BACKUPS));
@@ -34,14 +35,7 @@ export function IncrementalDialog({client,site,onClose,onSaved,onSessionExpired}
  }
  const nextFull=enabled&&data.fullNext;
  return <form className="modal-body site-wizard inc-form" onSubmit={save} noValidate>
-  <div className="sb-switch-row">
-   <span className="sb-switch-text"><span id="inc-on" className="sb-switch-label">Incremental backups</span><span id="inc-on-help" className="t-caption">{enabled?'Between full backups, only changed files are saved.':'Every backup is a complete package.'}</span></span>
-   <button type="button" role="switch" className="switch" aria-checked={enabled} aria-labelledby="inc-on" aria-describedby="inc-on-help" onPointerDown={event=>event.preventDefault()} onClick={()=>{setError(null);setEnabled(value=>!value)}}></button>
-  </div>
-  <div className="inc-row">
-   <div className="inc-row-text"><label className="inc-row-label" htmlFor="inc-every">Full backup every</label><span className="t-caption" id="inc-every-help">{validBackups(every)?intervalLine(Number(every)):'Enter 2 to 31.'}</span></div>
-   <div className="inc-row-control"><input id="inc-every" type="number" inputMode="numeric" min={MIN_BACKUPS} max={MAX_BACKUPS} step="1" value={every} disabled={!enabled} aria-invalid={enabled&&touched&&bad?'true':undefined} aria-describedby="inc-every-help" onChange={event=>{setError(null);setEvery(event.target.value)}} onBlur={()=>setTouched(true)}/><span className="inc-unit">backups</span></div>
-  </div>
+  <IncrementalChoice enabled={enabled} every={every} touched={touched} onEnabled={value=>{setError(null);setEnabled(value)}} onEvery={value=>{setError(null);setEvery(value)}} onTouched={()=>setTouched(true)}/>
   <div className="inc-row">
    <div className="inc-row-text"><span className="inc-row-label" id="inc-full">New chain</span><span className="t-caption" id="inc-full-help">A full backup, then increments. Old backups stay.</span>{(!data.enabled||!enabled)&&<span className="t-caption inc-hint">Save first.</span>}</div>
    <div className="inc-row-add"><button type="button" aria-describedby="inc-full-help" disabled={busy||!data.enabled||!enabled} onClick={fullNow}>Full backup now</button></div>
