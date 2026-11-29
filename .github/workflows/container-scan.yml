@@ -1,0 +1,61 @@
+name: Container scan
+# Trivy scans the DockNest image and the helper runtime image as they are built from this commit, plus both
+# Dockerfiles. A critical vulnerability that already has a fix fails the run; everything else (high, unfixed, Dockerfile
+# findings) goes to the Security tab, so the base images can be updated deliberately. The Trivy binary is downloaded at
+# a fixed version and checked by SHA-256, like gitleaks and actionlint.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 3 * * 2'
+permissions:
+  contents: read
+jobs:
+  trivy:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy
+        run: |
+          curl --fail --silent --show-error --location https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz --output /tmp/trivy.tar.gz
+          echo 'bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  /tmp/trivy.tar.gz' | sha256sum --check
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+      - name: Build images
+        run: |
+          docker build --tag docknest-scan:local .
+          docker build --tag docknest-helper-runtime-scan:local helper-runtime
+      - name: Fail on fixable critical vulnerabilities
+        run: |
+          for image in docknest-scan:local docknest-helper-runtime-scan:local; do
+            /tmp/trivy image --quiet --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$image"
+          done
+      - name: Report for the Security tab
+        if: always()
+        run: |
+          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format sarif --output trivy-docknest.sarif docknest-scan:local
+          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format sarif --output trivy-helper-runtime.sarif docknest-helper-runtime-scan:local
+          /tmp/trivy config --quiet --format sarif --output trivy-dockerfiles.sarif .
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: trivy-docknest.sarif
+          category: trivy-docknest-image
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: trivy-helper-runtime.sarif
+          category: trivy-helper-runtime-image
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: trivy-dockerfiles.sarif
+          category: trivy-dockerfiles

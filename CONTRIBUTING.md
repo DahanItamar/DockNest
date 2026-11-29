@@ -71,3 +71,15 @@ A release pull request (version bump) is not complete until all of these are don
 ## License
 
 By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+## Automated checks and bots
+
+Besides the Verify suite, every pull request gets:
+
+- Architecture boundaries (`tests/architecture.test.js`, part of `npm run check`): the UI, the API and worker, shared code and the Python helper (standard library only) stay separate.
+- CodeQL code scanning, Dependency review (known vulnerabilities and licenses that cannot be combined with AGPL-3.0) and, for workflow changes, actionlint.
+- Container scan: Trivy checks the DockNest and helper runtime images built from the pull request; a critical vulnerability with a fix available fails it, the rest goes to the Security tab.
+- A bundle size table and a coverage summary of the Node tests in the Coverage and size run (informational).
+- Area labels from the files it changes, a size label (size/xs to size/xl), a short acknowledgement on every new issue (not the maintainer's own), and a thank-you on someone's first pull request.
+
+Dependabot opens one grouped update a month for npm packages, GitHub Actions and the pinned Docker base images, and security updates when an advisory appears. OpenSSF Scorecard reviews the repository's security practices every week.

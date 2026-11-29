@@ -1,0 +1,28 @@
+# Area labels for pull requests, from the files they change (actions/labeler). One pull request can carry several.
+'area: storage':
+  - changed-files:
+      - any-glob-to-any-file: ['src/storage/**', 'src/storage*.js', 'web/storage*']
+'area: backup and restore':
+  - changed-files:
+      - any-glob-to-any-file: ['src/engine.js', 'src/backup*.js', 'src/restore*.js', 'remote/helper/backup.py', 'remote/helper/restore*.py', 'remote/helper/incremental.py']
+'area: remote helper':
+  - changed-files:
+      - any-glob-to-any-file: ['remote/**']
+'area: UI':
+  - changed-files:
+      - any-glob-to-any-file: ['web/**', 'index.html', 'public/**']
+'area: API':
+  - changed-files:
+      - any-glob-to-any-file: ['src/**', 'shared/**']
+'area: CI':
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**']
+'area: tests':
+  - changed-files:
+      - any-glob-to-any-file: ['tests/**', 'scripts/integration-*.js', 'scripts/*-browser.js', 'remote/test_*.py']
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['docs/**', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md']
+'area: updates':
+  - changed-files:
+      - any-glob-to-any-file: ['src/updates/**', 'updater/**', 'scripts/upgrade*.sh']
