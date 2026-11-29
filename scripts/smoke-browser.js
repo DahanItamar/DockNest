@@ -255,7 +255,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
     const body=route.request().postDataJSON();assert.equal(body.schedule,expectedSchedule);assert.equal(body.timezone,'Asia/Jerusalem');
     fixturePolicies=[{siteId:'fixture-site',...body}];return route.fulfill({json:fixturePolicies[0]});
   });
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').locator('.choice-disclose').click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   const scheduleDialog=page.getByRole('dialog');
   // One schedule editor (web/schedule-editor.jsx): frequency tabs, a time field and the next runs.
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Daily'}).isChecked(),true);
@@ -270,7 +270,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.setViewportSize({width:1440,height:960});
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();
   await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').locator('.choice-disclose').click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   assert.equal(await scheduleDialog.getByLabel('Time',{exact:true}).inputValue(),'23:45','Saved 24-hour time survives reopening');
   expectedSchedule='15 9 * * 5';
   await scheduleDialog.getByRole('radio',{name:'Weekly'}).check();
@@ -279,13 +279,13 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await scheduleDialog.getByLabel('Time',{exact:true}).fill('09:15');
   await scheduleDialog.locator('.bd-preview b',{hasText:'Every Friday at 09:15'}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').locator('.choice-disclose').click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   expectedSchedule='0 9-17 * * 1-5';
   await scheduleDialog.getByRole('radio',{name:'Cron'}).check();
   await scheduleDialog.getByLabel('Cron expression',{exact:true}).fill(expectedSchedule);
   await scheduleDialog.locator('.bd-preview b',{hasText:'Custom: '+expectedSchedule}).waitFor();
   await scheduleDialog.getByRole('button',{name:'Save schedule',exact:true}).click();await scheduleDialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').locator('.choice-disclose').click();
+  await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Cron'}).isChecked(),true,'Unrecognized schedules remain custom rather than silently changing');
   assert.equal(await scheduleDialog.getByLabel('Cron expression',{exact:true}).inputValue(),expectedSchedule);
   await scheduleDialog.getByRole('button',{name:'Cancel',exact:true}).click();
