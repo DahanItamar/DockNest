@@ -41,14 +41,14 @@ try{
  await page.getByRole('button',{name:'Open account preferences'}).click();await page.getByRole('radio',{name:'Light',exact:true}).check();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
  await page.emulateMedia({colorScheme:'light'});await page.emulateMedia({colorScheme:'dark'});assert.equal(await page.locator('html').getAttribute('data-theme'),'light','Explicit Light overrides OS');
  await page.getByRole('radio',{name:'Dark',exact:true}).check();await page.getByRole('button',{name:'Close preferences'}).click();await page.waitForTimeout(450);
- await page.getByRole('button',{name:'Toggle navigation'}).click();await page.waitForTimeout(450);
+ await page.getByRole('button',{name:/^(Collapse|Expand) menu$/}).click();await page.waitForTimeout(450);
  const storageButton=page.getByRole('button',{name:/Backup storage:.*stored/});await storageButton.focus();await page.locator('#compact-storage-details').waitFor();
  assert.match(await storageButton.locator('b').innerText(),/GB/);assert.match(await storageButton.locator('small').innerText(),/^\/ .*GB$/);
  assert.match(await page.locator('#compact-storage-details').innerText(),/Total capacity/);assert.equal(await page.locator('.system-health').count(),0);
  const compactBox=await storageButton.boundingBox();assert.ok(compactBox.y+compactBox.height<=1000,'Compact data fits the rail');
  await page.keyboard.press('Escape');await page.locator('#compact-storage-details').waitFor({state:'hidden'});
  await mkdir('data/theme-verification',{recursive:true});await page.screenshot({path:'data/theme-verification/compact-dark.png',animations:'disabled'});
- await page.getByRole('button',{name:'Toggle navigation'}).click();await page.waitForTimeout(450);
+ await page.getByRole('button',{name:/^(Collapse|Expand) menu$/}).click();await page.waitForTimeout(450);
  const avatarMotion=()=>page.locator('.berry-profile .avatar').evaluate(el=>getComputedStyle(el).transitionDuration);assert.notEqual(await avatarMotion(),'0s','Avatar has a real transition without reduced motion, so the reduced-motion check can fail');await page.emulateMedia({reducedMotion:'reduce'});await page.getByRole('button',{name:'Switch to light theme'}).hover();assert.equal(await avatarMotion(),'0s','Reduced motion removes the avatar transition');
  await mkdir('data/theme-verification',{recursive:true});await page.screenshot({path:'data/theme-verification/dashboard-dark.png',animations:'disabled'});
  for(const width of [1440,1024,768,390,320]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);const box=await page.locator('.theme-toggle').boundingBox();assert.ok(box.width>=34&&box.height>=34);assert.equal(box.width,box.height,'Theme control stays square at every viewport')}
