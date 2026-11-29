@@ -51,5 +51,5 @@ State of the project on 2026-10-22: release 2.1.0 is out and 2.2.0 is in integra
 - Accessibility: dialogs do not return focus to the button that opened them; the dashboard "Open library" link contrast is 3.5:1 in light theme.
 - Probe threads can outlive a timed-out probe and send a late request to an already validated address.
 - Release validation seeds 2.0.0 data instead of capturing a real site, and does not cover image mode.
-- S3 storage stays beta until a full Linux backup and restore over S3 passes.
+- Done since: S3 storage is no longer beta. A full Linux backup and restore over S3 runs in the Linux integration suite (`s3` scenario), and `s3-integration` is a required check.
 - 2.3.0: restructure `src/` and `web/` into modules, add formatting and linting in one isolated commit listed in `.git-blame-ignore-revs`, adopt release-please, remove dead code, and turn [README.md](README.md) into a short team handbook.
