@@ -33,7 +33,7 @@ on the storage report after release, is far below the estimate.
 
 | Topic | Decision |
 |---|---|
-| Default | Off. Opt in per app under backup settings: "Incremental backups". Existing apps and backups do not change. |
+| Default | Off. Opt in per app under backup settings: "Incremental backups". Existing apps and backups do not change. Since 3.0.5, Backup defaults can turn it on, with its length, for every new app (static sites stay full); saving the defaults never changes an existing app. |
 | Chain | One full package, then up to N increments. Default N = 6 (with daily backups, one full per week). Range 1 to 30. |
 | What is incremental | Mount archives (`mount-I-J.tar`). Images only when their ID is new to the chain (see Images). Manifest, config files and restore guide are always complete. |
 | New full package when | The interval is reached; the chain's full package is missing, unverified or being removed; the source's tar snapshot file is missing or does not match; the container, mount or image set changed; the storage destination changed; the app moved; the manifest format changed; the previous increment renamed folders (GNU tar repeats rename records in later increments, so the chain ends there); the owner asks ("Make a full backup now"). |

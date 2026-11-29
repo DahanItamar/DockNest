@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### New
+
+- Backup defaults can now turn on incremental backups for every new app and choose how often a full backup is made (every 2 to 31 backups; off and every 7 unless you change it). Add app shows the choice, and an administrator can change it for that app. Static sites always make full backups, and apps you already added keep their own setting ([#314](https://github.com/DahanItamar/DockNest/issues/314)).
+
 ## [3.0.4] - 2026-11-28
 
 ### Fixed
