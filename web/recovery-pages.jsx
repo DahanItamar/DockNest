@@ -36,7 +36,7 @@ function RecoveryActions({backup,busy,onPin,onRestore}){
  return <div className="recovery-actions" ref={box}><button type="button" className="small" aria-label={`Restore backup ${id}`} onClick={()=>onRestore(backup)}>Restore</button><OverflowMenu label={'More actions for backup '+id} items={items}/>{zip&&<ZipDialog backupId={id} onClose={()=>{setZip(false);requestAnimationFrame(()=>box.current?.querySelector('[aria-haspopup=menu]')?.focus())}}/>}</div>;
 }
 
-export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,query,checking}){
+export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,onFullBackup,query,checking}){
  if(!allSites.length)return <section className="panel"><Empty icon={SiteIcon} title="Choose the apps to protect">Connect a server, discover Docker containers, and group the containers that make up each app.</Empty></section>;
  if(!sites.length)return <section className="panel"><Empty icon={SiteIcon} title="No matching apps" action={<button onClick={onClearFilter}>Clear filter</button>}>Try another app name, server or container.</Empty></section>;
  return <Paginated rows={sites} label="Apps" pageSize={4} stableHeight resetKey={query}>{visible=><div className="card-grid site-grid" aria-label="Apps and schedules">{visible.map(site=>{
@@ -54,7 +54,7 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
      <div className="def-row"><dt>Retention</dt><dd>{policy.retention!=null?`${count(policy.retention,'successful backup')}`:'Not configured'}</dd></div>
      {(summary=>summary&&<div className="def-row"><dt>Storage</dt><dd>{summary.main}<span className="t-caption">{summary.copies}</span>{summary.missing&&<StatusLabel state="needs-review">Copy missing</StatusLabel>}{user?.role==='admin'&&onStorage&&<button type="button" className="cp-link" aria-label={`Change storage for ${site.name}`} onClick={()=>onStorage(site)}>Change</button>}</dd></div>)(siteStorageSummary(site))}
      <HardeningRow site={site} checking={checking?.has(site.id)}/>
-     {site.config?.kind!=='static'&&site.incremental&&<div className="def-row"><dt>Incremental</dt><dd>{site.incremental.enabled?'Full every '+toBackups(site.incremental.interval)+' backups':'Off'}{!site.incremental.enabled&&<span className="t-caption">Every backup is complete</span>}{onIncremental&&<button type="button" className="cp-link" aria-label={`Change incremental backups for ${site.name}`} onClick={()=>onIncremental(site)}>Change</button>}</dd></div>}
+     {site.config?.kind!=='static'&&site.incremental&&<div className="def-row"><dt>Backup type</dt><dd>{site.incremental.enabled?'Incremental':'Full'}{site.incremental.enabled&&<span className="t-caption">Full every {toBackups(site.incremental.interval)} backups</span>}{onIncremental&&<button type="button" className="cp-link" aria-label={`Change backup type for ${site.name}`} onClick={()=>onIncremental(site)}>Change</button>}</dd></div>}
      {onEditHistory&&<div className="def-row"><dt>Changes</dt><dd>{user?.role==='admin'&&site.config?.kind!=='static'&&onSafeEdit?'Safe Edit':'History'}<span className="t-caption">{site.config?.kind==='static'?'Static sites have nothing to edit':'Backup first, rollback if unhealthy'}</span>{user?.role==='admin'&&site.config?.kind!=='static'&&onSafeEdit&&<button type="button" className="cp-link" aria-label={`Edit ${site.name} with Safe Edit`} onClick={()=>onSafeEdit(site)}>Edit</button>}<button type="button" className="cp-link" aria-label={`Edit history for ${site.name}`} onClick={()=>onEditHistory(site)}>History</button></dd></div>}
     </dl>
    </div>
@@ -64,6 +64,7 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
      {label:'Schedule',icon:SiteIcons.schedule,onSelect:()=>onSchedule(site,policy)},
      {label:'Restore tests',icon:SiteIcons.restore,onSelect:()=>onTests(site)},
      ...(user?.role==='admin'?[{label:'Remove app',icon:SiteIcons.remove,onSelect:()=>onRemove(site)}]:[])]}/>
+    {site.incremental?.enabled&&onFullBackup&&<button type="button" disabled={busy} title="Runs a full backup now. Later backups build on it. Older backups stay." aria-description="Runs a full backup now. Later backups build on it. Older backups stay." onClick={()=>onFullBackup(site)}>Back up in full now</button>}
     <button className="primary" disabled={busy} onClick={()=>onBackup(site)}>Back up now</button>
    </footer>
   </article>;

@@ -4,7 +4,8 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
 
 /* Setting rows: label and a short description left, the control right. */
 .inc-form{display:flex;flex-direction:column;gap:0}
-.inc-form .sb-switch-row{border-top:0}
+/* Backup type row: the schedule editor's segmented control (.bd-segment) on the right. */
+.inc-type .bd-segment{flex:0 1 240px;grid-template-columns:repeat(2,1fr)}.inc-type .inc-segment-one{grid-template-columns:1fr}
 .inc-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border-subtle)}
 .inc-row-text{display:flex;flex-direction:column;min-width:0}
 .inc-row-label{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:500;color:var(--heading)}
@@ -16,11 +17,11 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
 .inc-row-add button{white-space:nowrap}
 .inc-form .inc-next{margin:12px 0 0}
 .inc-load{min-height:var(--control-height);display:flex;align-items:center}
-.inc-hint{display:block;color:var(--text-muted)}
 .inc-form>.alert-panel{margin-top:16px}
 
 .inc-chain .inc-table .inc-when{white-space:normal}.inc-when b,.inc-when small{display:block}.inc-when small{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted)}
 @media(max-width:599px){
+ .inc-type .bd-segment{flex:none}
  .inc-row{flex-direction:column;align-items:stretch;gap:8px}
  .inc-row-control{flex:none}
  .inc-row-add button{width:100%}
