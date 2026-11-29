@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Security
+
+- The Docker image now ships rclone 1.76.0 (was 1.70.3). The older rclone had published critical vulnerabilities, most in rclone features DockNest does not use (serve, remote control), and one in TLS certificate checks of its Go runtime. Cloud drive connections keep working as before.
+
 ## [3.0.4] - 2026-11-28
 
 ### Fixed
