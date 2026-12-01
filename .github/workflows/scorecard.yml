@@ -28,9 +28,6 @@ jobs:
           name: scorecard-results
           path: results.sarif
           retention-days: 5
-  # scorecard-action allows no run steps in its own job, so the filter runs here. Repository-setup advice that does not
-  # apply to a one-maintainer project (fuzzing, best-practices badge, review approvals, branch approvers, repository age,
-  # SAST on every commit) stays in the published score and the artifact, not in the Security tab.
   security-tab:
     needs: analysis
     runs-on: ubuntu-26.04

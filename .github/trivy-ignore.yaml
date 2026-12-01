@@ -1,4 +1,3 @@
-# Dockerfile findings reviewed on 2026-12-01 and accepted, each with its reason.
 misconfigurations:
   - id: DS-0002
     paths:

@@ -10,8 +10,6 @@ paths-ignore:
   - dist/
   - build/
   - node_modules/
-# Every /api route passes the app's own rate limiter (src/auth.js rateLimit, mounted in src/server.js),
-# which CodeQL does not recognise, so this rule only reports false positives here.
 query-filters:
   - exclude:
       id: js/missing-rate-limiting
