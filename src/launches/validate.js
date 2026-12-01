@@ -107,6 +107,7 @@ export function checkEnv(env) {
   const result = {};
   for (const [key, value] of entries) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) refuse('INVALID_ENV', `${key.slice(0, 40)} is not a valid environment name.`, 'env');
+    if (key === '__proto__') refuse('INVALID_ENV', `${key} is not a valid environment name.`, 'env');
     if (/^(COMPOSE_|DOCKER_|BUILDKIT_)/i.test(key)) refuse('ENV_KEY_REFUSED', `${key} could change how Docker runs the site, so DockNest does not allow it.`, 'env');
     if (typeof value !== 'string' || /[\r\n\u0000]/.test(value) || Buffer.byteLength(value) > ENV_LIMITS.valueBytes) refuse('INVALID_ENV', `The value of ${key} must be one line of at most 8 KB.`, 'env');
     result[key] = value;

@@ -29,7 +29,7 @@ updates:
       prefix: ci
   # Base images are pinned by digest; these keep the digests current (security fixes in Debian and Alpine).
   - package-ecosystem: docker
-    directories: ['/', '/helper-runtime']
+    directories: ['/', '/helper-runtime', '/tests/integration', '/tests/integration/site']
     schedule:
       interval: monthly
     open-pull-requests-limit: 2

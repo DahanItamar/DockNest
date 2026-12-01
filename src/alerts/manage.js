@@ -12,7 +12,7 @@ const now = () => new Date().toISOString();
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
 export const nameField = z.string().transform(value => value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()).pipe(z.string().min(1, 'Enter a name.').max(80, 'Use up to 80 characters for the name.'));
-const values = z.record(z.string().max(64), z.unknown()).refine(record => Object.keys(record).length <= 24, 'Too many fields.');
+const values = z.record(z.string().max(64).refine(key => !['__proto__', 'constructor', 'prototype'].includes(key), 'Unknown field.'), z.unknown()).refine(record => Object.keys(record).length <= 24, 'Too many fields.');
 const issue = error => { const first = error.issues?.[0]; return httpError(400, first?.message ?? 'The settings are not valid.', first?.path?.length ? { field: String(first.path[0]) } : {}); };
 const adminRequired = () => httpError(403, 'Only an administrator can change this kind of connection.', { code: 'ALERTS_ADMIN_REQUIRED' });
 const reauthRequired = () => httpError(403, 'Verify your own authenticator or recovery code before this change.', { code: 'REAUTH_REQUIRED' });

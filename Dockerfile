@@ -38,5 +38,6 @@ COPY --from=build --chown=node:node /app/CHANGELOG.md ./CHANGELOG.md
 # pattern can match nothing in a plain build (the glob keeps COPY from failing); without the tar the container runtime refuses.
 COPY CHANGELOG.md helper-runtime.ta[r] /app/
 USER node
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 CMD ["node", "src/healthcheck.js"]
 EXPOSE 3000
 CMD ["node", "src/server.js"]

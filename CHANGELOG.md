@@ -4,6 +4,17 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.6] - 2026-12-01
+
+### New
+
+- DockNest now reports its health to Docker: `docker ps`, Portainer, Dockge and other tools show the API and worker containers as healthy, or unhealthy if the app stops answering. The check starts after a two-minute grace period, so a slow first start or migration is never reported as a failure.
+
+### Security
+
+- Alert connection settings and environment values for launched sites refuse reserved names such as `__proto__`, `constructor` and `prototype`.
+- The Docker image is built on the latest Node.js 24 base image, with current security updates.
+
 ## [3.0.5] - 2026-11-29
 
 ### New
