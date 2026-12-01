@@ -1,0 +1,150 @@
+[
+  {
+    "rule": "py/clear-text-logging-sensitive-data",
+    "path": "remote/helper/common.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/common.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/launch.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/maintenance.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/move.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/nas.py"
+  },
+  {
+    "rule": "py/tarslip",
+    "path": "remote/helper/restore.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/runtime.py"
+  },
+  {
+    "rule": "py/overly-permissive-file",
+    "path": "remote/helper/staging.py"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "scripts/decrypt-backup.js"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "scripts/emergency-open.js"
+  },
+  {
+    "rule": "js/incomplete-url-substring-sanitization",
+    "path": "scripts/integration-domains.js"
+  },
+  {
+    "rule": "js/indirect-command-line-injection",
+    "path": "scripts/integration-env-live.js"
+  },
+  {
+    "rule": "js/shell-command-injection-from-environment",
+    "path": "scripts/integration-env-live.js"
+  },
+  {
+    "rule": "js/bad-tag-filter",
+    "path": "scripts/integration-linux.js"
+  },
+  {
+    "rule": "js/http-to-file-access",
+    "path": "scripts/integration-linux.js"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "scripts/recovery-kit.js"
+  },
+  {
+    "rule": "js/file-access-to-http",
+    "path": "scripts/release-validation.js"
+  },
+  {
+    "rule": "js/indirect-command-line-injection",
+    "path": "scripts/release-validation.js"
+  },
+  {
+    "rule": "js/shell-command-injection-from-environment",
+    "path": "scripts/release-validation.js"
+  },
+  {
+    "rule": "js/polynomial-redos",
+    "path": "src/alerts/addresses.js"
+  },
+  {
+    "rule": "js/remote-property-injection",
+    "path": "src/alerts/manage.js"
+  },
+  {
+    "rule": "js/user-controlled-bypass",
+    "path": "src/alerts/manage.js"
+  },
+  {
+    "rule": "js/remote-property-injection",
+    "path": "src/alerts/providers/index.js"
+  },
+  {
+    "rule": "js/log-injection",
+    "path": "src/launches/engine.js"
+  },
+  {
+    "rule": "js/remote-property-injection",
+    "path": "src/launches/validate.js"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "src/recovery-kit.js"
+  },
+  {
+    "rule": "js/user-controlled-bypass",
+    "path": "src/reports/routes.js"
+  },
+  {
+    "rule": "js/user-controlled-bypass",
+    "path": "src/runbook/guide.js"
+  },
+  {
+    "rule": "js/user-controlled-bypass",
+    "path": "src/runbook/inventory.js"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "src/self-backup.js"
+  },
+  {
+    "rule": "js/loop-bound-injection",
+    "path": "src/site-edits/diff.js"
+  },
+  {
+    "rule": "js/regex-injection",
+    "path": "src/site-edits/engine.js"
+  },
+  {
+    "rule": "js/http-to-file-access",
+    "path": "src/storage/rclone.js"
+  },
+  {
+    "rule": "js/remote-property-injection",
+    "path": "src/storage/write-mode.js"
+  },
+  {
+    "rule": "js/file-system-race",
+    "path": "src/updates/transport.js"
+  },
+  {
+    "rule": "js/regex/missing-regexp-anchor",
+    "path": "web/job-details.jsx"
+  }
+]
