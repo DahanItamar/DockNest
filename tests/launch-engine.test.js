@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { checkEnv } from '../src/launches/validate.js';
 
 const directory = await mkdtemp(join(tmpdir(), 'docknest-launch-engine-'));
 Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
@@ -127,6 +128,7 @@ test('input rules: domains (punycode, no wildcard, no www), URLs, refs, paths an
   assert.equal((await check({ source: 'git', domain: 'g.example.com', repo: { url: 'git@github.com:o/r.git', ref: 'main' } })).body.code, 'DEPLOY_KEY_REQUIRED');
   for (const key of ['COMPOSE_FILE', 'DOCKER_HOST', 'BUILDKIT_PROGRESS', 'compose_project_name']) assert.equal((await check(pasted('e.example.com', { env: { [key]: 'x' } }))).body.code, 'ENV_KEY_REFUSED', key);
   for (const value of ['a\nb', 'a\rb', 'a\u0000b']) assert.equal((await check(pasted('e.example.com', { env: { KEY: value } }))).body.code, 'INVALID_ENV');
+  assert.throws(() => checkEnv(JSON.parse('{"__proto__":"x"}')), error => error.code === 'INVALID_ENV');
   const echoed = await check(pasted('e.example.com', { env: { 'BAD KEY': SECRET } }));
   assert.ok(!JSON.stringify(echoed.body).includes(SECRET), 'a refused value is never echoed');
 });

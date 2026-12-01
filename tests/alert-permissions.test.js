@@ -98,6 +98,7 @@ test('setting on: an operator lists, creates (with re-verification), edits, test
   assert.equal((await staleOperator('PATCH', `/connections/${made.body.id}`, { name: 'Mine renamed' })).status, 200, 'a rename needs no re-verification');
   assert.equal((await staleOperator('PATCH', `/connections/${made.body.id}`, { values: { chatId: '-1009' } })).body.code, 'REAUTH_REQUIRED');
   assert.equal((await operator('PATCH', `/connections/${made.body.id}`, { values: { chatId: '-1009' } })).status, 200);
+  for (const key of ['constructor', 'prototype']) assert.equal((await operator('PATCH', `/connections/${made.body.id}`, { values: JSON.parse(`{"${key}":"x"}`) })).status, 400, key);
   assert.equal((await operator('POST', `/connections/${made.body.id}/test`)).status, 200);
   assert.equal((await operator('POST', `/alerts/nodes/${node.body.id}/test`)).status, 200);
   assert.equal((await operator('PATCH', `/alerts/rules/${line.body.id}`, { events: ['backup.failed', 'server.unreachable'] })).status, 200);
