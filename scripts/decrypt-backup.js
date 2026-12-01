@@ -5,22 +5,9 @@ import { createGunzip } from 'node:zlib';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { resolve, join, basename, dirname } from 'node:path';
-// Recovery kit tool: decrypts DockNest packages without DockNest. Standard library only.
-//   node decrypt-backup.js <payload.enc> <master.key> <new-output.tar.gz>
-//   node decrypt-backup.js --chain <chain folder with ORDER.txt> <master.key> <new empty output folder>
-//   node decrypt-backup.js --chain <backup_...--ID.tar.gz.enc> <master.key> <new empty output folder>
-// Chain mode (incremental backups, docs/incremental-backups.md) checks every file and every link before it writes a
-// single package: each file's size and SHA-256, its AES-256-GCM tag, and inside each sealed manifest the chain id, the
-// position and the parent's backup id and SHA-256. It then writes the decrypted packages in restore order, and
-// CHAIN.json, which the bundled helper (python3 helper.py restore-chain) reads to rebuild the files.
-// Given one package file instead of a folder (no DockNest, no ORDER.txt: a copy of the site's storage folder), the
-// chain is found from the sealed manifests: each increment names its parent's backup ID, whose file is found by name in
-// the same folder and must have the SHA-256 the increment recorded.
 const usage = 'Usage: node decrypt-backup.js <payload.enc> <master.key> <new-output.tar.gz>\n       node decrypt-backup.js --chain <chain folder with ORDER.txt | the backup_...--ID.tar.gz.enc to restore> <master.key> <new empty output folder>';
-// One backup ID pattern, as helper.py checks it (CHAIN_ID / CHAIN_PACKAGE_NAME), and its longest chain (MAX_CHAIN).
 const BACKUP_ID = /^[A-Za-z0-9-]{1,64}$/, MAX_CHAIN = 31;
 const broken = id => new Error(`This backup depends on backup ${id}, which is missing or damaged. Restore ${id}'s chain from an earlier point, or pick a full backup.`);
-// The output folder must be new or empty; it is created private.
 async function prepareOutput(output) {
   try { if ((await readdir(output)).length) throw new Error('The output folder must be new or empty.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   await mkdir(output, { recursive: true, mode: 0o700 });
@@ -51,7 +38,6 @@ async function decryptTo(input, output, sinks = []) {
     const file = createWriteStream(partial, { flags: 'wx', mode: 0o600 });
     const tee = new Writable({ write(chunk, _encoding, callback) { for (const sink of sinks) sink.update(chunk); if (file.write(chunk)) callback(); else file.once('drain', callback); }, final(callback) { file.end(callback); }, destroy(error, callback) { file.destroy(); callback(error); } });
     await pipeline(createReadStream(input, { start: 16, end: info.size - 17 }), decipherFor(info), tee);
-    // Reserve the output first so an existing file cannot be overwritten.
     const reservation = await open(output, 'wx', 0o600);
     await reservation.close();
     try { await rename(partial, output); } catch (error) { await rm(output, { force: true }); throw error; }
@@ -70,8 +56,6 @@ if (!chainMode) {
   await decryptChain(resolve(inputArg), resolve(outputArg));
 }
 
-// Reads manifest.json from a decrypted payload (.tar.gz) as it streams: tar headers are 512-byte blocks, entries are
-// padded to 512 bytes, and pax ('x') or GNU ('L') records may carry a long name.
 function manifestReader() {
   let buffer = Buffer.alloc(0), remaining = 0, padding = 0, capture = null, pending = null, done = false, manifest = null, nextName = null;
   const gunzip = createGunzip();
@@ -119,10 +103,8 @@ async function decryptChain(folder, output) {
     return { position: Number(position), file, kind, backupId, sha256, size: Number(size), parent, parentSha256 };
   });
   if (!order.length) throw new Error('ORDER.txt lists no backups.');
-  // ORDER.txt is not authenticated: ids become file names, so only plain ids, hashes and sizes are accepted.
   for (const item of order) if (!BACKUP_ID.test(item.backupId) || !/^[a-f0-9]{64}$/.test(item.sha256) || !Number.isSafeInteger(item.size) || (item.parent !== '-' && !BACKUP_ID.test(item.parent))) throw new Error('ORDER.txt has an invalid line; it was not written by DockNest.');
   await prepareOutput(output);
-  // 1. Every encrypted file: present, the listed size and SHA-256, and listed in order with matching parents.
   const actual = [];
   for (const [index, item] of order.entries()) {
     const file = join(folder, basename(item.file));
@@ -133,7 +115,6 @@ async function decryptChain(folder, output) {
     if (index && (item.parent !== order[index - 1].backupId || item.parentSha256 !== actual[index - 1])) throw broken(order[index - 1].backupId);
     actual.push(sha256);
   }
-  // 2. Decrypt each one (GCM-authenticated) and check the links inside its sealed manifest against the real files.
   let chainId = null;
   const written = [];
   try { await decryptMembers(); await writeChainFile(output, chainId, order.map((item, index) => ({ file: basename(written[index]), backupId: item.backupId, kind: item.kind, sha256: actual[index] }))); }
@@ -151,8 +132,6 @@ async function decryptChain(folder, output) {
   } }
 }
 
-// CHAIN.json: the decrypted packages in restore order with each backup ID and encrypted SHA-256 (the parent links the
-// sealed manifests name). The helper's restore-chain step checks those links again before it extracts anything.
 async function writeChainFile(output, chainId, packages) {
   const handle = await open(join(output, 'CHAIN.json'), 'wx', 0o600);
   try { await handle.writeFile(JSON.stringify({ formatVersion: 1, chainId, packages }, null, 1) + '\n'); } finally { await handle.close(); }
@@ -164,9 +143,6 @@ function report(chainId, written, output) {
   console.log(`Rebuild the files as root on Linux with GNU tar: python3 helper.py restore-chain ${output} <new empty folder>`);
 }
 
-// Without ORDER.txt: start at the package to restore and follow the parent links of the sealed manifests back to the
-// full backup. Files are named backup_<time>--<backup ID>.tar.gz.enc (as DockNest stores them); the parent's file must
-// be the only one with that ID in the folder and must have the SHA-256 its child recorded.
 async function decryptFromPackage(file, output) {
   const idOf = name => { const match = /^backup_.+--([^/\\]+)\.tar\.gz\.enc$/.exec(name); return match && BACKUP_ID.test(match[1]) ? match[1] : null; };
   const folder = dirname(file), names = await readdir(folder);

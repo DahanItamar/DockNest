@@ -1,15 +1,8 @@
-"""Backup and restore of Podman and rootless apps (docs/podman-rootless.md, ADR decisions 4, 5, 8, 11).
-Run: python3 remote/test_podman_backup.py
-Proves, with fake engines and temporary folders only: format 3 manifests are checked in one place and only a restore may
-use one; source folders must be real folders inside the rootless user's home; owners are translated with the ID maps
-(refusing the whole restore on the first unmappable file, never producing host root); restore targets keep the engine
-kind and rootless-ness; a rootless restore folder is root-owned and traversable only; systemd-managed containers and
-native database engines are refused; and operations that cannot work in another engine are refused. No real engine runs."""
 import hashlib, io, json, os, pathlib, stat, sys, tarfile, tempfile, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 
 R = helper.RuntimeRefused
@@ -120,8 +113,6 @@ class TargetTests(unittest.TestCase):
         self.assertIsNone(translation); self.assertFalse(target.rootless)
 
 class FakeTree:
-    """A tiny file system for translate_tree: nodes by path, descriptors as 'fd:<path>', fwalk bottom-up, stat and chown
-    through (descriptor, name) only, so a call by path (which would follow a link) cannot happen unnoticed."""
     def __init__(self, nodes): self.nodes = dict(nodes); self.walks = 0; self.chowns = []; self.swap = None
     def children(self, path): return sorted(p for p in self.nodes if p != path and p.rsplit('/', 1)[0] == path)
     def kind(self, path): return self.nodes[path][0]
@@ -147,7 +138,6 @@ class FakeTree:
         assert dir_fd is not None and follow_symlinks is False, 'a chown by path follows links'
         path = self.path(dir_fd, name); self.chowns.append(path)
         node = self.nodes[path]
-        # A hard link is one inode: every name that shares it changes owner together, as on a real file system.
         for other, value in list(self.nodes.items()):
             if other == path or (len(node) > 3 and len(value) > 3 and value[3] == node[3]): self.nodes[other] = (value[0], uid, gid) + tuple(value[3:])
     def opener(self, path): return 'fd:' + path
@@ -167,7 +157,6 @@ class TranslateTreeTests(unittest.TestCase):
         self.assertLess(fs.chowns.index('/data/sub/f'), fs.chowns.index('/data/sub'))
         self.assertEqual(fs.chowns[-1], '/data')
     def test_hard_links_are_one_inode_and_not_a_change(self):
-        # Two names of one file (the fixture app makes such a pair): re-owning the first changes the owner the second shows.
         fs = tree({'/data/sub/one': ('file', 100005, 100005, 7), '/data/sub/two': ('file', 100005, 100005, 7), '/data/three': ('file', 1001, 1001, 8), '/data/sub/four': ('file', 1001, 1001, 8)})
         fs.run()
         self.assertEqual({fs.nodes[p][1:3] for p in ('/data/sub/one', '/data/sub/two')}, {(300005, 300005)})
@@ -179,22 +168,19 @@ class TranslateTreeTests(unittest.TestCase):
         real = fs.chown
         def chown(name, uid, gid, dir_fd=None, follow_symlinks=True):
             real(name, uid, gid, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-            for other in ('/data/sub/one', '/data/sub/two'):  # a name of the inode is swapped for another owner meanwhile
+            for other in ('/data/sub/one', '/data/sub/two'):
                 node = fs.nodes[other]; fs.nodes[other] = (node[0], 0, 0) + tuple(node[3:])
         with self.assertRaisesRegex(R, 'changed while'):
             helper.translate_tree('/data', SOURCE, TARGET, chown=chown, fwalk=fs.fwalk, stat_at=fs.stat_at, opener=fs.opener)
     def test_a_name_outside_the_restore_folder_refuses_the_restore(self):
-        # The file has three links but only two names inside the folder: the third is somewhere else on the server.
         fs = tree({'/data/sub/one': ('file', 100005, 100005, 7), '/data/sub/two': ('file', 100005, 100005, 7)})
         fs.outside = {7: 1}
         with self.assertRaisesRegex(R, 'linked from outside'): fs.run()
         self.assertEqual(fs.chowns, [], 'nothing is re-owned')
-        # A single name with a link elsewhere is the same case.
         solo = tree({'/data/sub/only': ('file', 100005, 100005, 9)})
         solo.outside = {9: 1}
         with self.assertRaisesRegex(R, 'linked from outside'): solo.run()
         self.assertEqual(solo.chowns, [])
-        # Directories always have more links than names counted: they are not files with names.
         self.assertEqual(tree().run(), 5, 'a tree with directories and no extra links is fine')
     def test_a_name_whose_inode_was_swapped_after_the_first_chown_is_refused(self):
         fs = tree({'/data/sub/one': ('file', 100005, 100005, 7), '/data/sub/two': ('file', 100005, 100005, 7)})
@@ -204,7 +190,7 @@ class TranslateTreeTests(unittest.TestCase):
             info = real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
             if fs.walks == 2 and name in ('one', 'two'):
                 seen['n'] += 1
-                if seen['n'] == 2: info.st_ino = 99  # the second name is now a different file that happens to carry the new owner
+                if seen['n'] == 2: info.st_ino = 99
                 if seen['n'] == 2: info.st_uid, info.st_gid = 300005, 300005
             return info
         with self.assertRaisesRegex(R, 'changed while'):
@@ -215,7 +201,7 @@ class TranslateTreeTests(unittest.TestCase):
         self.assertEqual(fs.nodes['/etc-shadow'], ('file', 0, 0), 'the file a link points at is untouched')
         self.assertIn('/data/link', fs.chowns)
     def test_symlink_swap_between_the_passes_is_refused(self):
-        def swap(fs): fs.nodes['/data/sub/f'] = ('link', 0, 0)  # replaced by a link owned by root after the first look
+        def swap(fs): fs.nodes['/data/sub/f'] = ('link', 0, 0)
         fs = tree(); fs.swap = swap
         with self.assertRaisesRegex(R, 'changed while'): fs.run()
         self.assertNotIn('/data/sub/f', fs.chowns)
@@ -248,7 +234,7 @@ class FolderTests(unittest.TestCase):
             if path not in table: raise FileNotFoundError(path)
             return table[path]
         helper.refuse_links('/d/data-0-0/app/db.sqlite', lstat)
-        helper.refuse_links('/d/data-0-0/app/db.sqlite-wal', lstat)  # a sidecar that is not there is fine
+        helper.refuse_links('/d/data-0-0/app/db.sqlite-wal', lstat)
         table['/d/data-0-0/app'] = SimpleNamespace(st_mode=stat.S_IFLNK | 0o777)
         with self.assertRaisesRegex(R, 'link'): helper.refuse_links('/d/data-0-0/app/db.sqlite', lstat)
         with self.assertRaises(R): helper.refuse_links('/d/missing/db', lstat)
@@ -306,7 +292,6 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(docker.call_args[0], ('info', '--format', '{{.Store.GraphRoot}}'))
 
 class PreflightTests(unittest.TestCase):
-    """The systemd-managed and native-database refusals, through the real functions with fake inspect data."""
     def test_systemd_managed_container_refused_only_for_other_engines(self):
         record = {'Id': 'a' * 64, 'Name': '/web', 'Config': {'Image': 'registry.invalid/web:1', 'Labels': {'PODMAN_SYSTEMD_UNIT': 'web.service'}}, 'HostConfig': {}, 'Mounts': [], 'State': {'Running': True}}
         cfg = {'containers': ['web'], 'exclusiveSourcesConfirmed': True, 'cleanShutdownConfirmed': True}

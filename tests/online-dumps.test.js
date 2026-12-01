@@ -47,7 +47,6 @@ test('the helper carries the dumps module and its restore guide section', () => 
 test('the engine capability list is the one the helper follows, and Redis/Mongo text is driven by it', async () => {
   const { DATABASE_ENGINES, engineCapabilities } = await import('../shared/database-engines.js');
   const { readFileSync } = await import('node:fs');
-  // Drift guard: an engine reports an online copy exactly when its helper module sets dump_format.
   const byFile = { postgres: 'engine_postgres.py', mysql: 'engine_mysql.py', mariadb: 'engine_mysql.py', redis: 'engine_redis.py', mongo: 'engine_mongo.py' };
   for (const engine of DATABASE_ENGINES) {
     const source = readFileSync(new URL('../remote/helper/' + byFile[engine.id], import.meta.url), 'utf8');

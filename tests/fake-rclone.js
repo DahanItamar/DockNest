@@ -1,8 +1,3 @@
-// A stand-in for the rclone binary, for tests only: no network, no accounts. It keeps "remote" files in ./store next to this
-// script, logs every call to ./calls.jsonl and follows ./control.json:
-//   { fail: [{ cmd, stderr, code, times }], refresh: true, about: {total,free,used}, duplicates: ["name"], authLocation }
-// Real rclone behaviours it imitates: exit 3/4 for a missing path, `moveto` overwrites, `lsjson --stat`, `cat --offset/--count`,
-// `obscure -` from stdin, `authorize` listening on 127.0.0.1:53682 and printing the token block.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -23,9 +18,9 @@ for (let i = 0; i < argv.length; i++) {
 const command = positional[0] === 'config' || positional[0] === 'backend' ? positional.slice(0, 2).join(' ') : positional[0];
 const conf = {};
 if (flags['--config']) {
-  try { for (const line of fs.readFileSync(flags['--config'], 'utf8').split('\n')) { const match = /^(\w+) = (.*)$/.exec(line); if (match) conf[match[1]] = match[2]; } } catch { /* none */ }
+  try { for (const line of fs.readFileSync(flags['--config'], 'utf8').split('\n')) { const match = /^(\w+) = (.*)$/.exec(line); if (match) conf[match[1]] = match[2]; } } catch {  }
 }
-let mode = null; try { mode = fs.statSync(flags['--config']).mode & 0o777; } catch { /* none */ }
+let mode = null; try { mode = fs.statSync(flags['--config']).mode & 0o777; } catch {  }
 fs.appendFileSync(path.join(here, 'calls.jsonl'), JSON.stringify({ command, args: argv.filter(arg => arg !== flags['--config']), confKeys: Object.keys(conf), confType: conf.type ?? null, confRoot: conf.root_folder_id ?? null, confMode: mode, env: Object.keys(process.env).filter(key => key.startsWith('RCLONE')), envValues: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('RCLONE'))), home: process.env.HOME, cwdConf: flags['--config'] ?? null }) + '\n');
 
 const fail = (stderr, code = 1) => { process.stderr.write(stderr + '\n'); process.exit(code); };
@@ -97,7 +92,6 @@ switch (command) {
       process.stdout.write('Paste the following into your remote machine --->\n' + JSON.stringify({ access_token: 'issued-access-' + randomBytes(4).toString('hex'), token_type: 'Bearer', refresh_token: 'issued-refresh-' + randomBytes(4).toString('hex'), expiry: '2031-01-01T00:00:00Z' }) + '\n<---End paste\n');
       server.close(); setTimeout(() => process.exit(0), 50);
     });
-    // Like the real rclone, the link is a NOTICE line: it is hidden when the log level is ERROR or CRITICAL.
     const quiet = ['ERROR', 'CRITICAL'].includes(String(flags['--log-level'] ?? 'NOTICE').toUpperCase());
     server.listen(Number(process.env.DOCKNEST_TEST_AUTH_PORT || 53682), '127.0.0.1', () => !quiet && process.stderr.write(`NOTICE: Make sure your Redirect URL is set to "http://127.0.0.1:53682/" in your custom config.\nIf your browser doesn't open automatically go to the following link: http://127.0.0.1:${process.env.DOCKNEST_TEST_AUTH_PORT || 53682}/auth?state=${state}\nLog in and authorize rclone for access\nWaiting for code...\n`));
     await new Promise(() => {});

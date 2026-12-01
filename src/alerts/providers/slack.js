@@ -1,6 +1,3 @@
-// Slack (docs/alert-channels.md, "Slack, Discord and Google Chat"). An incoming webhook URL is the login. It answers a
-// plain `200 ok`, or 400 invalid_payload, 403, 404 no_service, 410 channel_is_archived: a rotated or removed webhook is
-// a 404, which is final.
 import { z } from 'zod';
 import { parts, cut, slackEscape, urlField, failure, ok, field, freeze } from './common.js';
 
@@ -22,7 +19,6 @@ export default freeze({
   destination: freeze(['url']),
   host: freeze(['url']),
   target: () => ({ hosts: ['hooks.slack.com'] }),
-  // Slack's only escapes are & < > (they also stop <!channel> and <@user> mentions); the title is bold, the link is <url|text>.
   format: (message, values) => {
     const { title, where, reason, url } = parts(message);
     return { method: 'POST', url: values.url, json: { text: cut([`*${slackEscape(title)}*`, where && slackEscape(where), reason && slackEscape(reason), url && `<${url}|Open job>`].filter(Boolean).join('\n'), 3500) } };

@@ -1,7 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 
-// Run in the built image with /data bound to a restricted host directory.
 await mkdir('/data', {recursive:true,mode:0o700});
 for (const [file,encoding] of [['master.key','base64'],['setup.token','base64url']]) {
  try { await writeFile('/data/'+file,randomBytes(32).toString(encoding)+'\n',{flag:'wx',mode:0o600}); }

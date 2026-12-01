@@ -1,8 +1,3 @@
-// Keys safe (docs/keys-safe.md) without SSH: the rule list schema, the install fingerprint key, the silent first
-// baseline, config.changed once per new fingerprint set, known-good (Safe Edit, restore, administrator), the re-baseline
-// after a key change, the padlock table, the key proof of a backup and of a restore test, and that a known key value,
-// its SHA-256 and its base64 never reach the API, the audit trail, alerts, jobs or logs. Real Docker:
-// scripts/integration-keys-safe.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -14,7 +9,6 @@ const directory = await mkdtemp(join(tmpdir(), 'docknest-keys-safe-'));
 Object.assign(process.env, { DATA_DIR: join(directory, 'data'), BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
 const masterKey = randomBytes(32);
 await writeFile(process.env.MASTER_KEY_FILE, masterKey.toString('base64'));
-// Everything DockNest prints while these tests run, checked for the key value at the end.
 const printed = [];
 for (const name of ['log', 'warn', 'error']) { const original = console[name]; console[name] = (...args) => { printed.push(args.map(String).join(' ')); original(...args); }; }
 
@@ -33,7 +27,6 @@ const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listen
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 
-// A made-up key value; none of these forms may appear anywhere DockNest stores, returns or prints.
 const VALUE = 'base64:' + randomBytes(32).toString('base64');
 const FORMS = [VALUE, createHash('sha256').update(VALUE).digest('hex'), Buffer.from(VALUE).toString('base64'), VALUE.slice(7)];
 const assertNoValue = (text, where) => { for (const form of FORMS) assert.ok(!String(text).includes(form), `${where} holds the key value or a plain hash of it`); };
@@ -76,7 +69,6 @@ test('the fingerprint key is HKDF-SHA256 of the master key with the install id a
   assert.deepEqual(fingerprintKey('server-a'), Buffer.from(hkdfSync('sha256', masterKey, id, 'docknest key fingerprint v1\0server-a', 32)));
   assert.notDeepEqual(fingerprintKey('server-a'), fingerprintKey('server-b'), 'fingerprints from two servers cannot be linked');
   assert.notEqual(fingerprintKeyCheck('server-a'), fingerprintKeyCheck('server-b'));
-  // A known answer shared with remote/test_keys.py: the same key, rule and value give the same fingerprint in both.
   assert.equal(createHmac('sha256', Buffer.from([...Array(32).keys()])).update(Buffer.from('laravel-app-key\0base64:example-value')).digest('hex').slice(0, 32), '372a976441289f5e938a50f5f0854fa1');
   assert.equal(Buffer.from(hkdfSync('sha256', Buffer.alloc(32, 7), 'install-example', 'docknest key fingerprint v1', 32)).toString('hex'), '8a83e6d685821150680f171cc6214255eedd47545f27989405563e85ff5a6cdc');
   const request = keysRequest('server-a');
@@ -104,13 +96,10 @@ test('the first scan is a silent baseline; a hand change raises config.changed o
   assert.deepEqual(audits('config.changed', siteId)[0], { files: ['/srv/wiki/compose.yaml'], keys: [] });
   const changedAt = items(siteId)['/srv/wiki/compose.yaml'].first_seen_changed_at; assert.ok(changedAt);
   assert.match(db.prepare("SELECT message FROM alert_outbox WHERE event='config.changed'").get().message, /Wiki on Main server changed outside Safe Edit/);
-  // A second change to another file is a new set: one more alert; the first time seen stays.
   store.recordScan(siteId, scanOf({ compose: 'services: {web: {image: "app:2"}}\n', env: `APP_KEY=${VALUE}\nDEBUG=1\n` }));
   assert.equal(audits('config.changed', siteId).length, 2); assert.equal(items(siteId)['/srv/wiki/compose.yaml'].first_seen_changed_at, changedAt);
-  // Put back by hand: known-good again, no alert.
   store.recordScan(siteId, scanOf());
   assert.ok(Object.values(items(siteId)).every(row => row.first_seen_changed_at === null)); assert.equal(audits('config.changed', siteId).length, 2);
-  // A changed key value is a changed item too, named by its key name only.
   store.recordScan(siteId, scanOf({ value: 'base64:another-made-up-value' }));
   assert.deepEqual(audits('config.changed', siteId)[2], { files: [], keys: ['APP_KEY'] });
   for (const row of db.prepare("SELECT message,payload FROM alert_outbox WHERE event='config.changed'").all()) assertNoValue(JSON.stringify(row), 'the alert');
@@ -119,7 +108,6 @@ test('the first scan is a silent baseline; a hand change raises config.changed o
 test('known-good: Safe Edit marks the files it wrote, an administrator re-verifies, audit entries name files and keys only', async () => {
   const serverId = serverRow('Edit server'), siteId = siteRow(serverId, 'Shop');
   store.recordScan(siteId, scanOf());
-  // The scan that marks known-good is the scan that sees the change: trusted items raise no alert, the others do.
   const only = safeEditItems({ written: ['/srv/wiki/compose.yaml'], recreated: ['web'], project: 'wiki' });
   store.recordScan(siteId, scanOf({ compose: 'changed: 1\n', env: 'APP_KEY=x\n', value: 'x' }), { trust: { source: 'safe-edit', actor: 'edit:1', only } });
   assert.deepEqual(audits('config.changed', siteId), [{ files: ['/srv/wiki/.env'], keys: ['APP_KEY'] }], 'only what the edit did not write');
@@ -130,7 +118,6 @@ test('known-good: Safe Edit marks the files it wrote, an administrator re-verifi
   assert.deepEqual(audits('config.known_good', siteId)[0], { source: 'safe-edit', files: ['/srv/wiki/compose.yaml'], keys: ['APP_KEY'] });
   assert.equal(keysView(siteId).state, 'red', 'still no backup');
 
-  // The API: operators cannot, a stale sign-in cannot, an administrator with a fresh one can, after a fresh scan.
   const scans = [];
   engine.transport.remote = async (_server, request) => { scans.push(request); return request.operation === 'key-scan' ? scanOf({ compose: 'changed again: 2\n', env: 'APP_KEY=x\n', value: 'x' }) : {}; };
   const operator = user('operator'), stale = user('admin', { recent: false }), admin = user('admin');
@@ -145,7 +132,6 @@ test('known-good: Safe Edit marks the files it wrote, an administrator re-verifi
   assert.ok(Object.values(items(siteId)).every(row => row.first_seen_changed_at === null && row.known_good === row.fingerprint));
   const entry = audits('config.known_good', siteId).at(-1);
   assert.deepEqual(entry, { source: 'admin', files: ['/srv/wiki/.env', '/srv/wiki/compose.yaml'], keys: ['APP_KEY'] });
-  // A scan that fails marks nothing.
   engine.transport.remote = async () => { throw Object.assign(new Error('unreachable'), { code: 'ECONNREFUSED' }); };
   store.recordScan(siteId, scanOf());
   const refused = await admin('POST', `/sites/${siteId}/keys/known-good`);
@@ -161,7 +147,6 @@ test('a new fingerprint key (rotation) re-baselines each app silently with one a
   const alerted = audits('config.changed', other).length;
   const keyRow = db.prepare('SELECT * FROM app_keys WHERE site_id=? AND location=?').get(siteId, 'env:wiki-web-1');
   db.prepare('UPDATE app_keys SET in_backup=? WHERE site_id=?').run('backup-before-rotation', siteId);
-  // A new install id gives a new fpKey, exactly as a new master key does: every stored fingerprint is now foreign.
   db.prepare("UPDATE settings SET value=? WHERE key='install_id'").run(randomUUID());
   const before = audits('keys.rebaselined', null).length;
   store.recordScan(siteId, scanOf()); store.recordScan(other, scanOf({ compose: 'hand edit\n' }));
@@ -171,7 +156,6 @@ test('a new fingerprint key (rotation) re-baselines each app silently with one a
   assert.notEqual(row.fingerprint, keyRow.fingerprint); assert.equal(row.in_backup, 'backup-before-rotation'); assert.equal(row.changed_at, null);
   assert.ok(Object.values(items(siteId)).every(item => item.known_good === item.fingerprint));
   assert.ok(items(other)['/srv/wiki/compose.yaml'].first_seen_changed_at, 'an item that was changed stays changed');
-  // After its re-baseline, a real change is an alert again.
   store.recordScan(siteId, scanOf({ compose: 'later hand edit\n' }));
   assert.equal(audits('config.changed', siteId).length, 1);
 });
@@ -197,7 +181,6 @@ test('the padlock: none, red without a backup, green in the last backup, amber w
   store.recordScan(siteId, inBackup, { backup: { id: backupId, backupKind: 'full', chainId: null } });
   view = keysView(siteId);
   assert.equal(view.state, 'green'); assert.ok(view.keys.every(key => key.status === 'in-backup' && key.backupId === backupId && /^[0-9a-f]{8}$/.test(key.fingerprint)));
-  // Verified: a restore test whose restored keys matched.
   const saved = provenKeys(db.prepare('SELECT manifest FROM backups WHERE id=?').get(backupId).manifest), proven = saved.keys;
   assert.equal(proven.length, 2); assert.equal(saved.comparable, true);
   assert.deepEqual(provenKeys(JSON.stringify({ keys: proven.map(key => ({ ...key, inBackup: true })), keysCheck: 'f'.repeat(32) })).comparable, false, 'a proof made with another fingerprint key is not compared');
@@ -208,7 +191,6 @@ test('the padlock: none, red without a backup, green in the last backup, amber w
   assert.deepEqual([matched.check.status, matched.check.detail, matched.verified.length], ['passed', '2 keys match the backup', 2]);
   store.markVerified(siteId, 'test-1', matched.verified);
   assert.ok(keysView(siteId).keys.every(key => key.status === 'verified' && key.verifiedTestId === 'test-1'));
-  // A value changed after the newest backup: amber, "changed", and no longer verified.
   store.recordScan(siteId, scanOf({ value: 'base64:a-newer-made-up-value' }));
   view = keysView(siteId);
   assert.equal(view.state, 'amber'); assert.ok(view.keys.every(key => key.status === 'changed' && key.changedAt));
@@ -331,7 +313,6 @@ test('readiness and discovery record the scans they carry and never return them'
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM config_fingerprints WHERE site_id=?').get(staticSite).n, 0);
   await engine.discover({ id: serverId });
   assert.equal(requests.at(-1).keys, undefined, 'a discovery for other purposes carries no key');
-  // An app with work in progress (here a Safe Edit, then a move job) is left out of the discovery scan.
   const editId = randomUUID();
   db.prepare("INSERT INTO site_edits(id,site_id,server_id,state,created_by,created_at) VALUES(?,?,?,'queued','test',?)").run(editId, siteId, serverId, at);
   await engine.discover({ id: serverId }, { scanKeys: true });
@@ -354,7 +335,6 @@ test('Mark as known-good: busy apps, static websites and a race are refused with
   store.recordScan(siteId, scanOf());
   const admin = user('admin');
   engine.transport.remote = async (_server, request) => {
-    // A restore test starts while the scan runs: the recorded scan sees it and marks nothing.
     if (request.operation === 'key-scan') db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'restore-test','test_queued','check_space',?)").run(randomUUID(), siteId, at);
     return scanOf({ compose: 'raced\n' });
   };

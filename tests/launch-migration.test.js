@@ -1,7 +1,3 @@
-// Migration 17 (launch a new site, docs/launch-site.md "Data model" and "Upgrade safety"): compatible, keeps every row,
-// adds only the launch and deploy key objects, widens server_installs to allow 'git' without touching its rows, and the
-// constraints that back up the engine: one queued or running launch per server, one live slug per server, append-only
-// history, a failure written once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -43,7 +39,7 @@ test('a 14-schema (2.14.x) database gains only the launch objects, keeps every r
   db.prepare("INSERT INTO sites VALUES('site','s','shop','{}','2026-01-01')").run();
   for (const [installId, pkg, status] of [['i1', 'nginx', 'completed'], ['i2', 'certbot', 'failed'], ['i3', 'docker', 'queued']]) db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,error,created_at) VALUES(?,?,?,?,?,'[]','admin',?,'2026-01-02')").run(installId, 's', pkg, status, status, status === 'failed' ? 'reason' : null);
   assert.throws(() => db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES('x','s','git','queued','queued','[]','a','x')").run(), /CHECK constraint failed/, '2.14 refuses git');
-  migrate(db, { file, list: migrations.slice(0, 16), log: quiet }); // 2.15's Safe Edit and self-heal tables first
+  migrate(db, { file, list: migrations.slice(0, 16), log: quiet });
   const before = schema(db), installs = db.prepare('SELECT * FROM server_installs ORDER BY id').all().map(row => ({ ...row }));
   const result = migrate(db, { file, list: migrations.slice(0, 17), now: () => new Date('2026-11-02T08:00:00.000Z'), log: quiet });
   assert.equal(result.from, 16); assert.equal(result.to, 17); assert.match(result.snapshot, /state-v16-to-v17-/);
@@ -65,7 +61,6 @@ test('a 14-schema (2.14.x) database gains only the launch objects, keeps every r
 test('2.15 code can keep using the database: a schema at 17 is compatible with a list that stops at 16', () => withDatabase(16, async (db, file) => {
   assert.deepEqual(schema(db).filter(row => NEW_OBJECTS.includes(row.name)), [], 'nothing launch-related before 17');
   migrate(db, { file, list: migrations.slice(0, 17), log: quiet });
-  // An older list (up to 16) on a 17 database continues without changes because 17 is compatible.
   const messages = []; const result = migrate(db, { file, list: migrations.slice(0, 16), log: message => messages.push(message) });
   assert.deepEqual(result, { from: 17, to: 17, snapshot: null });
   assert.match(messages.join('\n'), /only adds compatible objects/);
@@ -80,14 +75,14 @@ test('launch constraints: one queued or running launch per server, one live slug
   insert('b', { server: 't' });
   db.prepare("UPDATE site_launches SET state='done' WHERE id='a'").run();
   insert('c', { state: 'running' });
-  insert('d', { slug: 'a', state: 'failed' }); // ended launches do not hold their slug
+  insert('d', { slug: 'a', state: 'failed' });
   assert.throws(() => insert('e', { slug: 'a', state: 'done' }), /UNIQUE constraint failed: site_launches\.server_id, site_launches\.slug/, 'a live slug is unique per server');
-  insert('f', { slug: 'b', state: 'cancelled', server: 't' }); // an ended launch frees its slug
+  insert('f', { slug: 'b', state: 'cancelled', server: 't' });
   for (const values of [{ source: 'svn' }, { state: 'paused' }, { slug: 'x'.repeat(41) }, { domain: 'a'.repeat(254) }, { repo: 'x'.repeat(513) }, { webPort: 0 }, { webPort: 65536 }, { loopback: 80 }, { webPort: 8.5 }]) assert.throws(() => insert('z' + Math.random(), { server: 't', state: 'done', ...values }), /CHECK constraint failed/, JSON.stringify(values));
   db.prepare("UPDATE site_launches SET state='failed',failed_step='build',reason='The build failed.' WHERE id='c'").run();
   assert.throws(() => db.prepare("UPDATE site_launches SET reason='Something else.' WHERE id='c'").run(), /a launch failure is written once/);
   assert.throws(() => db.prepare("UPDATE site_launches SET failed_step='start' WHERE id='c'").run(), /a launch failure is written once/);
-  db.prepare("UPDATE site_launches SET state='needs_attention' WHERE id='c'").run(); // the state may still change
+  db.prepare("UPDATE site_launches SET state='needs_attention' WHERE id='c'").run();
   assert.throws(() => db.prepare("DELETE FROM site_launches WHERE id='a'").run(), /append-only/);
   const step = (step, state = 'pending') => db.prepare('INSERT INTO site_launch_steps(launch_id,step,state) VALUES(?,?,?)').run('a', step, state);
   for (const name of ['check', 'fetch', 'build', 'start', 'check_health', 'web', 'certificate', 'save', 'maintenance', 'first_backup', 'teardown']) step(name, name === 'check' ? 'launch_queued' : 'pending');
@@ -102,7 +97,6 @@ test('launch constraints: one queued or running launch per server, one live slug
   assert.equal(db.prepare("SELECT deploy_key_id FROM site_launches WHERE id='b'").get().deploy_key_id, null, 'deleting a key leaves the launch history');
 }));
 
-// ---- server_installs rebuild hardening (upgrade notes in docs/upgrading.md, "Launching sites in 2.16") ----
 const tableShape = (db, table) => ({
   columns: db.prepare('SELECT cid,name,type,"notnull",dflt_value,pk FROM pragma_table_info(?)').all(table).map(row => ({ ...row })),
   foreignKeys: db.prepare('SELECT id,seq,"table","from","to",on_update,on_delete,"match" FROM pragma_foreign_key_list(?)').all(table).map(row => ({ ...row })),
@@ -126,12 +120,12 @@ test('a 2.14.0-shaped database with rows across its tables migrates to 17 with e
   run("INSERT INTO site_certificates(site_id,source,name,checked_at) VALUES('site1','certbot','shop.example.com',?)", T);
   run("INSERT INTO site_hardening(site_id,checked_at,facts) VALUES('site1',?,'{}')", T);
   run("INSERT INTO settings VALUES('maintenance','{\"title\":\"Back soon\"}')");
-  run("INSERT INTO settings VALUES('shared_password_hash','h')"); // a real 2.14 start already wrote it (repeatable baseline)
+  run("INSERT INTO settings VALUES('shared_password_hash','h')");
   const installs = [['i1', 's1', 'nginx', 'completed', 'completed', '[{"name":"Connected","status":"done"}]', 'u', null, T, T, T], ['i2', 's1', 'certbot', 'failed', 'failed', '[]', 'u', 'Installing certbot failed. Nothing else was changed by DockNest.', T, T, T], ['i3', 's2', 'docker', 'queued', 'queued', '[]', 'u', null, T, null, null], ['i4', 's2', 'compose', 'running', 'install', '[]', 'u', null, T, T, null]];
   for (const row of installs) run('INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,error,created_at,started_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...row);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(row => row.name);
   const before = allRows(db, tables), shapeBefore = tableShape(db, 'server_installs');
-  migrate(db, { file, list: migrations.slice(0, 16), log: quiet }); // 15 (safe-edits) and 16 (self-heal) apply first, as on a 2.15 install
+  migrate(db, { file, list: migrations.slice(0, 16), log: quiet });
   assert.ok(Object.values(before).filter(rows => rows.length).length >= 12, 'the fixture has rows in most tables');
   migrate(db, { file, list: migrations.slice(0, 17), log: quiet });
   assert.deepEqual(allRows(db, tables), before, 'no row of any 2.14 table changes, server_installs included (ids and every value)');
@@ -139,7 +133,6 @@ test('a 2.14.0-shaped database with rows across its tables migrates to 17 with e
   assert.equal(shapeBefore.foreignKeys[0].on_delete, 'CASCADE');
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-  // The kept foreign key still works: an install for an unknown server is refused, and git is now accepted.
   assert.throws(() => run("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES('x','missing','git','queued','queued','[]','u','x')"), /FOREIGN KEY constraint failed/);
   run("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES('g','s1','git','queued','queued','[]','u','x')");
 }));
@@ -162,7 +155,6 @@ test('the rebuild refuses, changing nothing, when an install row lost its server
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 14);
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='site_launches'").get(), undefined, 'nothing of migration 17 is left');
   });
-  // A view or a trigger on another table that names server_installs would break on the rename: refused, nothing changed.
   for (const sql of ['CREATE VIEW install_view AS SELECT id,package FROM server_installs', "CREATE TRIGGER server_note AFTER INSERT ON servers BEGIN INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES(NEW.id,NEW.id,'nginx','queued','queued','[]','x','x'); END"]) {
     await withDatabase(14, async (db, file) => {
       db.exec(sql);

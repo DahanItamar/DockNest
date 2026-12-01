@@ -1,4 +1,3 @@
-/* Server cleanup on the Storage page (docs/server-cleanup.md). Tokens only; card, table, alert and dialog come from the system. */
 .sc-root .card-title{margin:0}
 .sc-lead{margin:4px 0 0}
 .sc-controls{display:flex;align-items:flex-end;gap:12px;margin-top:16px}

@@ -1,5 +1,3 @@
-// The restore check (docs/restore-check.md): Ignore and Note answers per finding, joined onto the readiness result;
-// migration 21 adds one compatible table and nothing else.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile, rm } from 'node:fs/promises';

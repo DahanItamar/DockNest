@@ -13,7 +13,6 @@ async function folder(t) {
   await mkdir(directory);
   return { root, directory, dir: async (name, mtime) => { await mkdir(join(directory, name)); await writeFile(join(directory, name, 'state.sqlite'), 'x'); if (mtime) await utimes(join(directory, name), mtime / 1000, mtime / 1000); } };
 }
-// Names that must never be removed, whatever their age: snapshots, partial copies, near misses, files and links.
 const canaries = ['state-v1-to-v2-20200101T000000000Z.sqlite', 'state-v4-to-v5-20200101T000000000Z.sqlite.partial', 'pre-downgrade-20200101T000000Z.partial',
   'pre-downgrade-20200101T000000Z.sqlite', 'pre-downgrade-20201301T000000Z', 'pre-downgrade-2020-01-01', 'PRE-ROLLBACK-1', 'pre-rollback-', 'pre-rollback-12x', 'pre-rollback--1',
   'pre-rollback-1.5', 'xpre-rollback-1', 'pre-rollback-1234567890123', 'notes', '.pre-rollback-1', ...(win32 ? [] : ['pre-rollback-1 ', 'pre-rollback-2\n'])];
@@ -36,8 +35,8 @@ test('keeps the newest 2 of each prefix and never touches snapshots, partial fil
 test('a name dated in the future is ordered by its modification time, capped at now', async t => {
   const f = await folder(t);
   await f.dir('pre-downgrade-20260101T080000Z'); await f.dir('pre-downgrade-20260201T080000Z');
-  await f.dir('pre-downgrade-20991231T235959Z', Date.UTC(2025, 0, 1)); // a wrong clock: actually the oldest
-  await f.dir('pre-rollback-9999999999', Date.UTC(2099, 0, 1)); // future name and future time: counts as now
+  await f.dir('pre-downgrade-20991231T235959Z', Date.UTC(2025, 0, 1));
+  await f.dir('pre-rollback-9999999999', Date.UTC(2099, 0, 1));
   await f.dir('pre-rollback-1700000000'); await f.dir('pre-rollback-1600000000');
   const result = pruneUpgradeArtifacts({ directory: f.directory, now });
   assert.deepEqual(result.removed.sort(), ['pre-downgrade-20991231T235959Z', 'pre-rollback-1600000000']);

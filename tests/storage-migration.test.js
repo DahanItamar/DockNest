@@ -47,7 +47,6 @@ test('active downloads and destination collisions block changes; manager kits us
  db.prepare('INSERT INTO downloads VALUES(?,?,?)').run('download','corrupt',Date.now()+60000);
  await assert.rejects(migrateStorage(),/Active operations/);db.prepare('DELETE FROM downloads').run();
  const entry=migrationPlan()[0],destination=entry.destination.slice('sftp:storage:'.length);
- // A journaled destination is also verified rather than overwritten.
  fixture.files.set(destination,Buffer.from('unrelated'));
  await assert.rejects(migrateStorage());fixture.files.delete(destination);await migrateStorage();
  const id='00000000-0000-4000-8000-000000000001',source='/backups/docknest-manager/0123456789abcdef/'+id+'.dkit',bytes=Buffer.from('synthetic encrypted recovery kit');

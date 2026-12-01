@@ -1,8 +1,3 @@
-// The owner's own login notes per app (docs/recovery-guide.md "Login notes"): how to sign in to the app itself, for the
-// person who restores it. Sealed with the master key like every other secret; written only by an administrator who
-// re-verified; never returned by the API, logged or audited (the audit entry names the app only). They appear only in a
-// PDF made with login details, inside its "Contains secrets" marking. Each note is sealed to its app id, so a row moved
-// to another app does not open.
 import { db, audit, transaction } from '../db.js';
 import { seal, open } from '../crypto.js';
 

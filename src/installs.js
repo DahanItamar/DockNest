@@ -1,7 +1,3 @@
-// Optional "Install on server" (docs/moving-sites.md). A person can ask DockNest to install nginx, Docker, Docker
-// Compose or certbot on a server a move is blocked on. Everything about WHAT runs lives in the helper
-// (remote/helper/install.py: a fixed package name -> fixed argv table). This file never builds a command for execution; the
-// `command` text it produces is only shown to the person ("Show command") so they can run it themselves.
 import { z } from 'zod';
 import { db, id, audit } from './db.js';
 import { transport } from './engine.js';
@@ -13,19 +9,14 @@ import { INSTALL_PACKAGES, PACKAGE_MAP, installLabel, installSupported, installC
 export { INSTALL_PACKAGES, PACKAGE_MAP, installLabel, installSupported, installCommand, osFacts, installInfo };
 const LABELS = Object.fromEntries(INSTALL_PACKAGES.map(name => [name, installLabel(name)]));
 
-// ---------- API ----------
 const httpError = (status, message, code) => Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
-// siteId: the site whose move asked for the install, so its Docker need applies (the server panel sends none).
 const bodySchema = z.object({ package: z.enum(INSTALL_PACKAGES), siteId: z.uuid().optional() }).strict();
 const ACTIVE_JOB = "('queued','running','recovery_required','move_queued','move_running')";
 const ENDED_MOVE = "('draft','rolled_back','cancelled','failed','switched_back','cleaned')";
 
-// A site move to or from this server that has started and not ended.
 export const moveActive = serverId => !!db.prepare(`SELECT 1 FROM site_moves WHERE (source_server_id=? OR target_server_id=?) AND state NOT IN ${ENDED_MOVE}`).get(serverId, serverId);
-// An install on this server that is queued or running (the move start path refuses while one is).
 export const installActive = serverId => !!db.prepare("SELECT 1 FROM server_installs WHERE server_id=? AND status IN ('queued','running')").get(serverId);
 
-// Any queued or running work that uses this server: site jobs on it, moves to or from it, or another install.
 export function serverBusy(serverId) {
   return !!(
     db.prepare(`SELECT 1 FROM jobs j WHERE j.status IN ${ACTIVE_JOB} AND ? IN (COALESCE((SELECT server_id FROM sites WHERE id=j.site_id),''),COALESCE(json_extract(j.details,'$.targetServerId'),''),COALESCE(json_extract(j.details,'$.sourceServerId'),''))`).get(serverId)
@@ -39,13 +30,12 @@ export function serverBusy(serverId) {
 
 const plainRemote = (error, name) => (error?.hostKeyRejected ? `The saved host key for ${name} no longer matches. Check the server on the Servers page.` : `DockNest could not read ${name}. Test the connection on the Servers page.`);
 
-// The site's own selected containers decide its Docker need, as in move preflight.
 function siteNeed(siteId) {
   if (!siteId) return {};
   const site = db.prepare('SELECT config FROM sites WHERE id=?').get(siteId);
   if (!site) throw httpError(404, 'App not found.');
   let config = {};
-  try { config = JSON.parse(site.config); } catch { /* An unreadable configuration counts as several containers. */ }
+  try { config = JSON.parse(site.config); } catch {  }
   return dockerNeed(Array.isArray(config.containers) ? config.containers.length : 2);
 }
 
@@ -59,11 +49,9 @@ export async function requestInstall(serverId, body, actor) {
   let status;
   try { status = await transport.remote(server, { operation: 'install-status' }); }
   catch (error) { throw httpError(409, plainRemote(error, server.name), 'SERVER_UNREACHABLE'); }
-  // Re-verified here, not trusted from the browser: the person saw an earlier preview.
   const info = installInfo(status, name, need);
   if (!info.supported) throw httpError(409, info.reason ?? `DockNest cannot install ${LABELS[name]} on ${server.name}. Use "Show command" or install it yourself.`, 'INSTALL_UNSUPPORTED');
   if (status?.installed?.[name] !== false) throw httpError(409, name === 'docker' ? installErrorText('DOCKER_NOT_RUNNING', name) : `${LABELS[name]} is already installed on ${server.name}.`, 'ALREADY_INSTALLED');
-  // The checks above awaited the network; look again right before writing so two requests cannot both start.
   if (serverBusy(server.id)) throw busy();
   const steps = [{ name: 'Connected', status: 'queued' }, { name: 'Package list updated', status: 'queued' }, { name: `Installing ${LABELS[name]}`, status: 'queued' }, { name: `Checking ${LABELS[name]} works`, status: 'queued' }];
   const jobId = id(), at = new Date().toISOString();
@@ -72,17 +60,14 @@ export async function requestInstall(serverId, body, actor) {
   return { job: { id: jobId } };
 }
 
-// The same shape as a job (GET /api/jobs/:id), so the UI polls one thing.
 export function installJobView(row) {
   if (!row) return row;
   let steps = [];
-  try { steps = JSON.parse(row.steps); } catch { /* Shown without steps. */ }
+  try { steps = JSON.parse(row.steps); } catch {  }
   return { id: row.id, site_id: null, type: 'install', status: row.status, stage: row.stage, created_at: row.created_at, started_at: row.started_at, finished_at: row.finished_at, error: row.error, details: { serverId: row.server_id, package: row.package, steps } };
 }
 export const findInstall = jobId => installJobView(db.prepare('SELECT * FROM server_installs WHERE id=?').get(jobId));
 
-// ---------- worker ----------
-// Installs wait while any site job runs, or needs recovery, on the same server. The worker runs one thing at a time.
 export function claimInstall() {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -96,9 +81,7 @@ export function failInterruptedInstalls(at = new Date().toISOString()) {
   db.prepare("UPDATE server_installs SET status='failed',stage='failed',error='DockNest stopped while installing. Check the server, then try again.',finished_at=? WHERE status='running'").run(at);
 }
 
-// Stage names the helper reports -> which step is running. Earlier steps are done when a later one starts.
 const STAGE_STEP = { connected: 0, update: 1, install: 2, verify: 3 };
-// Only the helper's short codes are understood; every other failure (lost connection, odd error) gets a fixed sentence.
 const plainError = (error, name, label) => (error?.remoteReported ? installErrorText(String(error.message), label) : error?.hostKeyRejected ? `The saved host key for ${name} no longer matches.` : `The connection to ${name} failed or was lost. The install may still be finishing on the server; check it before trying again.`);
 
 export async function executeInstall(job) {

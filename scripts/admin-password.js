@@ -7,7 +7,6 @@ import { passwordHash, seal, open, base32, digest, verifyTotp } from '../src/cry
 import { qrEnrollment } from '../src/auth.js';
 
 async function main() {
-// Secrets arrive on stdin, never in process arguments or environment variables.
 let input='';for await(const chunk of process.stdin)input+=chunk;
 const data=JSON.parse(input), mode=process.argv[2];
 const file=path.join(config.dataDir,'admin-enrollment.html');

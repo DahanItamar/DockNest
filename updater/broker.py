@@ -1,23 +1,7 @@
 #!/usr/bin/env python3
-"""DockNest host updater broker (docs/updater-threat-model.md). Python 3 standard library only.
-
-Root broker behind docknest-updater.socket (D1): reads one JSON request from the api container, applies the upgrade-only
-policy, verifies the release as the unprivileged docknest-verify account (D14, I19), runs scripts/upgrade.sh as the
-checkout owner (D2) and publishes an allow-listed copy of its status into the docknest_updater volume (F1).
-
-Published files (status/, root:root 0755, files 0644, written only here):
-  status.json   allow-listed upgrade.sh status of the current or last request (STATUS_FIELDS)
-  current.json  {requestId, target, acceptedAt, events: [{phase, at}] (at most 32), truncated} (A15, I32)
-  service.json  {schema, version, protocol, actions, installMode, env, blocked, blockedReason, consecutiveExit4,
-                 heartbeatAt, requestId, lastResult: {requestId, exitCode, refusal, reason, finishedAt}} (I31, I35, D23)
-Root-owned state in /var/lib/docknest-updater: state.json (block, counts, limits, active run), pins.json (TOFU),
-history/<id>.json and <id>.log (authoritative audit, F5), mirror.git and sigstore/ (owned by docknest-verify).
-2.2.0 scope: action "upgrade" only; the read-only "check" action (D19) and self-update (D6) arrive in 2.3.0, until then
-`sudo scripts/install-updater.sh --repair` reinstalls this file.
-"""
 import base64, datetime, json, math, os, posixpath, queue, re, signal, socket, stat, struct, subprocess, sys, tempfile, threading, time, uuid
 try: import fcntl, pwd
-except ImportError: fcntl = pwd = None  # Windows: only the pure functions are unit-tested there
+except ImportError: fcntl = pwd = None
 
 VERSION = '2.2.0'
 PROTOCOL = 1
@@ -25,7 +9,6 @@ ACTIONS = ('upgrade',)
 REPOSITORY = 'DahanItamar/DockNest'
 REMOTE = 'https://github.com/DahanItamar/DockNest.git'
 IMAGE = 'ghcr.io/dahanitamar/docknest'
-# Numeric GitHub ids of the repository and its owner, compared with the Fulcio certificate extensions (F9, P9).
 REPOSITORY_ID, OWNER_ID = '1426164448', '125464728'
 COSIGN_VERSION = 'v3.0.5'
 ISSUER = 'https://token.actions.githubusercontent.com'
@@ -41,33 +24,28 @@ PROJECT = 'docknest'
 VOLUME = 'docknest_updater'
 
 MAX_REQUEST, READ_SECONDS, STATUS_CAP, ASSET_CAP = 4096, 2.0, 16384, 65536
-RUN_LIMIT, RUN_GRACE = 2 * 3600, 15 * 60          # per-run hard stop, then SIGKILL after the grace (AR2-N3)
+RUN_LIMIT, RUN_GRACE = 2 * 3600, 15 * 60
 COOLDOWN, RUNS_PER_DAY, CONNECTIONS_PER_MINUTE, IDLE_EXIT = 60, 6, 10, 600
-# Runs that end before changing anything (exit 2 or 3) give their daily slot back; this wider cap still bounds how
-# often verification and the pre-checks can be started in 24 hours.
 ATTEMPTS_PER_DAY = 24
 CLOCK_SKEW = 300
-FLOOR_BYTES = 2 * 1024 ** 3                        # plus the last image size (D10)
+FLOOR_BYTES = 2 * 1024 ** 3
 POLL = 2.0
 
 CODES = ('busy', 'invalid', 'rate-limited', 'version-refused', 'state-mismatch', 'low-disk', 'duplicate', 'stale', 'needs-host-ack')
 PHASES = ('verify', 'preflight', 'fetch', 'idle', 'backup', 'checkout', 'build', 'stop', 'restore-snapshot', 'start', 'health',
           'rollback', 'release', 'cleanup', 'done', 'failed')
-# Failure reasons shared with upgrade.sh (section 7.1); the broker adds its verify and refusal reasons. Anything else is "unknown".
 REASONS = ('tracked-files-edited', 'secret-missing', 'min-upgrade-from', 'compose-invalid', 'tag-missing', 'not-on-main',
            'signature-invalid', 'jobs-active', 'backup-failed', 'checkout-failed', 'build-failed', 'pull-failed', 'health-timeout',
            'snapshot-restore-failed', 'revert-failed', 'interrupted', 'low-disk', 'state-mismatch', 'tag-moved',
            'verify-unavailable', 'time-limit', 'unknown')
 BLOCK_REASONS = ('exit-5', 'exit-6', 'interrupted', 'unexpected-exit', 'repeated-rollback')
-# Flags the run step needs; an upgrade.sh whose --capabilities lacks one is refused with state-mismatch (F18, N15).
 REQUIRED_FLAGS = ('--non-interactive', '--upgrade-only', '--no-fetch', '--expect-commit', '--request-id', '--status-file', '--version')
 FORBIDDEN_FLAGS = ('--force', '--allow-data-rollback', '--wait', '--timeout', '--dry-run', '--no-verify')
-# .git/config keys a run accepts (F3d); anything else is refused by name.
 GIT_CONFIG_ALLOWED = re.compile(r'(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)'
                                 r'|remote\.[^\n=]+\.(url|fetch)|branch\.[^\n=]+\.(remote|merge|rebase)|user\.[^\n=]+|pull\.[^\n=]+|init\.[^\n=]+)\Z')
 
 UUID_RE = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
-TAG_RE = re.compile(r'v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\Z')  # final releases only (D11)
+TAG_RE = re.compile(r'v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\Z')
 SEMVER_RE = re.compile(r'v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(?:-([0-9A-Za-z.-]{1,32}))?\Z')
 ISO_RE = re.compile(r'(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z\Z')
 USER_RE = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
@@ -75,19 +53,17 @@ SHA_RE = re.compile(r'[0-9a-f]{40}\Z')
 DIGEST_RE = re.compile(r'sha256:[0-9a-f]{64}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 NOTES_RE = re.compile(r'docs/releases/\d{4}-\d{2}-\d{2}-v\d+\.\d+(\.\d+)?\.md\Z')
-CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')  # C0 except tab and newline, DEL and C1
+CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 REQUEST_KEYS = frozenset(('schema', 'id', 'action', 'version', 'requestedBy', 'requestedAt'))
 
 
 class Refused(Exception):
-    """A fixed refusal code (CODES) plus a reason kept in the broker's log and history only."""
     def __init__(self, code, detail='', extra=None):
         super().__init__(code); self.code, self.detail, self.extra = code, detail, extra or {}
 
 
 class PinMissing(str):
-    """A host-state reason whose fix is recording the installed release's pin (install-updater.sh --repair, 2.11.1).
-    The answer then carries the fixed marker {'detail': 'pin-missing'}; the reason text itself never leaves the host."""
+    pass
 
 
 def mismatch_extra(reason):
@@ -111,13 +87,11 @@ def semver(text):
 
 
 def newer(target, current):
-    """Full SemVer precedence: a final target is newer than X.Y.Z-pre of the same X.Y.Z, never than itself."""
     (t, t_pre), (c, c_pre) = semver(target), semver(current)
     if t != c: return t > c
     return t_pre is None and c_pre is not None
 
 
-# ---------------------------------------------------------------- request channel (section 3, R2 to R5, N14)
 
 def _pairs(pairs):
     out = {}
@@ -137,12 +111,10 @@ def _reject(_):
 
 
 def parse_request(raw):
-    """One JSON request -> dict. Every failure, including RecursionError and MemoryError, is Refused('invalid')."""
     try:
         if not isinstance(raw, bytes) or len(raw) > MAX_REQUEST: raise ValueError('size')
         value = json.loads(raw.decode('utf-8', 'strict'), object_pairs_hook=_pairs, parse_int=_int, parse_float=_reject, parse_constant=_reject)
         if type(value) is not dict: raise ValueError('not an object')
-        # action first: anything but an exact supported string ("downgrade", "Upgrade", "check" before 2.3.0) is invalid.
         if type(value.get('action')) is not str or value['action'] not in ACTIONS: raise Refused('invalid', 'action')
         if set(value) != REQUEST_KEYS: raise ValueError('fields')
         if type(value['schema']) is not int or value['schema'] != 1: raise ValueError('schema')
@@ -160,7 +132,6 @@ def parse_request(raw):
 
 
 def read_request(conn, now=time.monotonic):
-    """Read until the client's half-close: at most MAX_REQUEST bytes within READ_SECONDS (R3)."""
     deadline, chunks, size = now() + READ_SECONDS, [], 0
     while True:
         left = deadline - now()
@@ -174,8 +145,6 @@ def read_request(conn, now=time.monotonic):
 
 
 def response(accepted, value, extra=None):
-    # extra is additive and fixed: the rate-limit detail {'limit': 'cooldown'|'daily', 'retryAt': ISO time} (2.4.1), or
-    # {'detail': 'pin-missing'} on a state-mismatch fixed by --repair (2.11.1). Older APIs ignore both.
     return json.dumps({'accepted': True, 'id': value} if accepted else {'accepted': False, 'code': value, **(extra or {})}, separators=(',', ':')).encode()
 
 
@@ -183,13 +152,11 @@ CGROUP_FORMS = (re.compile(r'\A/system\.slice/docker-([0-9a-f]{64})\.scope\Z'), 
 
 
 def cgroup_paths(text):
-    """The cgroup paths of a peer, printable and bounded, for the refusal log line."""
     paths = ','.join(dict.fromkeys(line.split(':', 2)[2] for line in text.splitlines() if line.count(':') >= 2))
     return ''.join(ch if ch.isprintable() else '?' for ch in paths)[:300] or 'unknown'
 
 
 def cgroup_container(text, parent=None):
-    """The one container id named by /proc/<pid>/cgroup, or None (N2)."""
     found = set()
     for line in text.splitlines():
         parts = line.split(':', 2)
@@ -204,7 +171,6 @@ def cgroup_container(text, parent=None):
     return found.pop() if len(found) == 1 else None
 
 
-# ---------------------------------------------------------------- policy and state machine (sections 6 and 7)
 
 def new_state():
     return {'schema': 1, 'blocked': False, 'blockedReason': None, 'exit4': {}, 'lastAccepted': None, 'runs': [], 'attempts': [], 'lastRunEnd': 0,
@@ -212,8 +178,6 @@ def new_state():
 
 
 def admit(state, request, now, current, recorded=lambda request_id: False):
-    """The refusal code for a parsed request, or None. Checked before anything is fetched. recorded(id) is true when a
-    history record exists, so trimming the id list can never let a request overwrite an audit record."""
     if state['blocked']: return 'needs-host-ack'
     if state['active']: return 'busy'
     if request['id'] in state['ids'] or recorded(request['id']): return 'duplicate'
@@ -230,9 +194,6 @@ def admit(state, request, now, current, recorded=lambda request_id: False):
 
 
 def rate_limit_detail(state, now):
-    """Which limit refused a request and the earliest time a new run is allowed, or None when neither applies. The limits
-    themselves: 60 s after a run ends, at most RUNS_PER_DAY runs that changed something and ATTEMPTS_PER_DAY accepted runs
-    in any 24 hours."""
     cooldown = state['lastRunEnd'] + COOLDOWN if now - state['lastRunEnd'] < COOLDOWN else None
     daily = None
     for times, cap in ((state['runs'], RUNS_PER_DAY), (state['attempts'], ATTEMPTS_PER_DAY)):
@@ -256,55 +217,45 @@ def block(state, reason):
 
 
 def finish(state, code, now, reason=None):
-    """Record the end of the active run. code: upgrade.sh exit code, or None for an interrupted run step."""
     active, state['active'], state['lastRunEnd'] = state['active'], None, now
-    # Exit 2 (refused before changing anything) and 3 (jobs still busy) changed nothing: give the daily slot back.
     if code in (2, 3) and active and active.get('acceptedAt') in state['runs']: state['runs'].remove(active['acceptedAt'])
     target = active['target'] if active else None
     state['lastResult'] = {'requestId': active and active['id'], 'exitCode': code, 'refusal': None,
                            'reason': reason if reason in REASONS else (None if reason is None else 'unknown'), 'finishedAt': iso(now)}
-    # Consecutive exit-4 results per target (D17, D22): only a success or --ack resets the count, so refusals in between
-    # cannot be used to keep cycling.
     if code == 0: state['exit4'].pop(target, None)
     elif code == 4:
         state['exit4'][target] = state['exit4'].get(target, 0) + 1
         if state['exit4'][target] >= 2: block(state, 'repeated-rollback')
-    # Once the run step started, every end other than 0, 2, 3 or 4 blocks (fail closed); before it, nothing ran.
     elif active and active.get('runStepStarted') and code not in (2, 3):
         block(state, 'exit-%d' % code if code in (5, 6) else 'interrupted' if code is None else 'unexpected-exit')
     return state['lastResult']
 
 
 def reconcile(state, last_status, now):
-    """On start: classify a run the broker did not finish (F8, N5). Returns the recorded result or None."""
     active = state['active']
     if not active: return None
-    if not active.get('runStepStarted'): return finish(state, 2, now, 'interrupted')  # stopped in verify: nothing changed
+    if not active.get('runStepStarted'): return finish(state, 2, now, 'interrupted')
     if last_status and last_status.get('requestId') == active['id'] and last_status.get('phase') in ('cleanup', 'done') and last_status.get('ok') is True:
         return finish(state, 0, now)
     return finish(state, None, now, 'interrupted')
 
 
 def ack(state):
-    """sudo scripts/install-updater.sh --ack (D15, D23): lifts the block and the consecutive exit-4 counts."""
     if state['active']: raise Refused('busy', 'a run is active')
     state['blocked'], state['blockedReason'], state['exit4'] = False, None, {}
 
 
 def run_deadline(started, now):
-    """Per-run limit: None, 'term' at 2 h, 'kill' after 15 min more (AR2-N3, N19)."""
     if now - started >= RUN_LIMIT + RUN_GRACE: return 'kill'
     if now - started >= RUN_LIMIT: return 'term'
     return None
 
 
 def idle_exit(last_accepted, now, running):
-    """Only accepted requests reset the idle timer; refused or malformed chatter never keeps the broker resident."""
     return not running and now - last_accepted >= IDLE_EXIT
 
 
 class Limiter:
-    """At most CONNECTIONS_PER_MINUTE connections; more are closed without reading."""
     def __init__(self): self.times = []
     def allow(self, now):
         self.times = [t for t in self.times if now - t < 60]
@@ -312,7 +263,6 @@ class Limiter:
         self.times.append(now); return True
 
 
-# ---------------------------------------------------------------- status channel (section 4, R9, I18, I32)
 
 STATUS_FIELDS = ('phase', 'from', 'to', 'startedAt', 'updatedAt', 'ok', 'error', 'rollbackHint', 'requestId', 'warning', 'reason', 'schemaFrom', 'schemaTo', 'cleanup')
 
@@ -322,12 +272,10 @@ def clean_text(value, cap):
 
 
 def validate_status(raw, request_id):
-    """upgrade.sh status -> (allow-listed dict, dropped field names). None when it belongs to another request.
-    Raises ValueError for a known field with an invalid value; the caller then publishes a failed status."""
     if len(raw) > STATUS_CAP: raise ValueError('status larger than 16 KiB')
     value = json.loads(raw.decode('utf-8', 'strict'), object_pairs_hook=_pairs, parse_int=_int, parse_float=_reject, parse_constant=_reject)
     if type(value) is not dict: raise ValueError('status is not an object')
-    if value.get('requestId') != request_id: return None  # a stale file from an earlier run is never shown as current
+    if value.get('requestId') != request_id: return None
     out, dropped = {}, sorted(key for key in value if key not in STATUS_FIELDS)
     for key in STATUS_FIELDS:
         if key not in value: continue
@@ -343,7 +291,7 @@ def validate_status(raw, request_id):
             if item is not None and type(item) is not str: raise ValueError(key)
             if item is not None: item = clean_text(item, 1024 if key == 'warning' else 4096)
             if key == 'warning' and value[key] is not None and len(value[key]) > 1024: raise ValueError('warning longer than 1024')
-        elif key == 'cleanup':  # additive (upgrade.sh after 2.4.1): the one-line retention summary of a success
+        elif key == 'cleanup':
             if item is not None and type(item) is not str: raise ValueError(key)
             if item is not None: item = clean_text(item, 256)
         elif key == 'reason':
@@ -366,7 +314,6 @@ def new_current(request_id, target, accepted):
 
 
 def add_event(current, phase, now):
-    """Phase events are made here from validated phase changes, never copied (A15): fixed ids, broker time, 32 maximum."""
     if phase not in PHASES: return
     events = current['events']
     if events and events[-1]['phase'] == phase: return
@@ -384,8 +331,6 @@ def service_doc(state, install_mode, env, now=None):
 
 
 def read_work_status(dir_fd, owner_uid):
-    """status.json from the run step's directory: O_NOFOLLOW|O_NONBLOCK relative to a directory descriptor, a regular file
-    owned by the checkout owner with one link, at most 16 KiB (I18). None when absent."""
     try: fd = os.open('status.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, 'O_CLOEXEC', 0), dir_fd=dir_fd)
     except FileNotFoundError: return None
     try:
@@ -402,9 +347,6 @@ PUBLISHED = ('status.json', 'current.json', 'service.json')
 
 
 def read_published(dir_fd, name, owner_uid=0):
-    """One of the broker's own published files, read back on start (reconcile): O_NOFOLLOW|O_NONBLOCK relative to the
-    status/ descriptor, a single-link regular file of root within 16 KiB. None when absent. A planted link or FIFO is
-    never followed or read, so a forged file cannot turn an interrupted run into a success."""
     if name not in PUBLISHED: raise ValueError('not a published file')
     try: fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, 'O_CLOEXEC', 0), dir_fd=dir_fd)
     except FileNotFoundError: return None
@@ -419,7 +361,6 @@ def read_published(dir_fd, name, owner_uid=0):
 
 
 def publish(dir_fd, name, document):
-    """Exclusive temporary name, explicit 0644, fsync, rename. Only the three allow-listed names."""
     if name not in PUBLISHED: raise ValueError('not a published file')
     data = json.dumps(document, separators=(',', ':'), sort_keys=True).encode()
     temp = '.%s.%s' % (name, os.urandom(6).hex())
@@ -433,7 +374,6 @@ def publish(dir_fd, name, document):
 
 
 def check_volume_dir(path, sock_name='updater.sock'):
-    """Before binding or publishing: _data is root:root 0755, no link, no mount point, and the socket path fits sun_path."""
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode): raise ValueError('%s is not a directory' % path)
     if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o755): raise ValueError('%s must be root:root 0755' % path)
@@ -441,11 +381,8 @@ def check_volume_dir(path, sock_name='updater.sock'):
     if len(os.fsencode(os.path.join(path, sock_name))) > 107: raise ValueError('socket path longer than 107 bytes')
 
 
-# ---------------------------------------------------------------- host state, checkout and Docker checks
 
 def check_tree(root, owner_uid, lstat=os.lstat, walk=os.walk):
-    """N1 (I11): the checkout, .git (recursively), .env, compose.override.yaml and data/ belong to the owner or root and
-    have no group or other write bit. Returns the first offending path or None. Links are never followed."""
     def bad(path):
         try: info = lstat(path)
         except FileNotFoundError: return False
@@ -460,7 +397,6 @@ def check_tree(root, owner_uid, lstat=os.lstat, walk=os.walk):
 
 
 def git_config_refusal(listing):
-    """`git config --file .git/config --list -z` output -> the first key outside the allow-list, or None (F3d)."""
     for entry in listing.split('\0'):
         if not entry: continue
         key = entry.split('\n', 1)[0].lower()
@@ -469,19 +405,13 @@ def git_config_refusal(listing):
 
 
 def tracked_change_refusal(porcelain):
-    """F10, I15: a modified tracked file refuses the run. Untracked and ignored files (compose.override.yaml, .env, data/)
-    are the operator's and stay allowed: with --expect-commit, upgrade.sh builds from `git archive <sha>`."""
     for entry in porcelain.split('\0'):
         if len(entry) > 3 and entry[2] == ' ' and entry[:2] not in ('??', '!!'): return entry[3:]
     return None
 
 
 def host_state_refusal(mode, current, exact_tag, head, pinned, label=None, repo_digests=()):
-    """F2, F18, N12: package.json at HEAD, the exact tag at HEAD and the pinned commit of the current release agree; image
-    mode also needs the running api image's version label and RepoDigest. Returns a reason or None."""
     if not current or exact_tag != 'v' + current: return 'package.json and the tag at HEAD disagree'
-    # No pin at all is the state a manual CLI upgrade left before 2.11.1 (--repair records it); a pin for another commit
-    # is not something --repair changes, so it stays a plain reason.
     if not pinned: return PinMissing('HEAD is not the verified commit of v%s (no pin recorded)' % current)
     if pinned.get('commit') != head: return 'HEAD is not the verified commit of v%s' % current
     if mode == 'image':
@@ -491,7 +421,6 @@ def host_state_refusal(mode, current, exact_tag, head, pinned, label=None, repo_
 
 
 def mount_refusal(containers, api_id):
-    """F15, section 4: the api container mounts the volume read-only and no container mounts it read-write."""
     api_ro = False
     for container in containers:
         for mount in container.get('Mounts') or []:
@@ -506,7 +435,6 @@ def install_mode(config_image):
 
 
 def capabilities_refusal(output, mode):
-    """F18: every required flag appears in `upgrade.sh --capabilities` (text or JSON)."""
     flags = set(re.findall(r'--[a-z][a-z-]*', output or ''))
     needed = REQUIRED_FLAGS + (('--expect-image-digest',) if mode == 'image' else ())
     missing = [flag for flag in needed if flag not in flags]
@@ -514,7 +442,6 @@ def capabilities_refusal(output, mode):
 
 
 def run_argv(target, commit, request_id, digest=None):
-    """F17: the exact argv of the run step. No shell, no value from the request except the validated tag and UUID."""
     if not TAG_RE.match(target) or not SHA_RE.match(commit) or not UUID_RE.match(request_id): raise ValueError('argv')
     argv = ['/bin/sh', 'scripts/upgrade.sh', '--non-interactive', '--upgrade-only', '--no-fetch', '--expect-commit', commit,
             '--version', target, '--request-id', str(uuid.UUID(request_id)), '--status-file', WORK_DIR + '/status.json']
@@ -525,14 +452,12 @@ def run_argv(target, commit, request_id, digest=None):
 
 
 def git_env(home):
-    """Clean git environment (F3, F3a): no system or global config, no replace objects, hooks off for every git call."""
     return {'PATH': PATH, 'HOME': home, 'LANG': 'C.UTF-8', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
             'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.hooksPath',
             'GIT_CONFIG_VALUE_0': '/dev/null'}
 
 
 def as_user(uid, gid, env, argv):
-    """setpriv drop (D2, I12): no --bounding-set (no CAP_SETPCAP), no inheritable caps, clean env, parent-death SIGTERM."""
     return [SETPRIV, '--reuid=%d' % uid, '--regid=%d' % gid, '--init-groups', '--inh-caps=-all', '--reset-env', '--pdeathsig=SIGTERM',
             '--', ENV, '-i'] + ['%s=%s' % item for item in sorted(env.items())] + list(argv)
 
@@ -560,7 +485,6 @@ def disk_bucket(free):
 
 
 def coarse_env(docker_text, compose_text, os_release, release, machine, git_text, free):
-    """I35: coarse values only, each checked before it is written, never from owner configuration."""
     family, major = os_family(os_release)
     env = {'docker': coarse_version(docker_text), 'compose': coarse_version(compose_text), 'os': family, 'osVersion': major,
            'kernel': coarse_version(release), 'arch': machine if re.match(r'[a-z0-9_]{1,16}\Z', machine or '') else None,
@@ -569,7 +493,6 @@ def coarse_env(docker_text, compose_text, os_release, release, machine, git_text
 
 
 def journal_fields(fields):
-    """Native journald datagram (F5): KEY=value lines; values with a newline use the length-prefixed form."""
     out = b''
     for key, value in fields.items():
         if not re.match(r'[A-Z][A-Z0-9_]{0,63}\Z', key): continue
@@ -579,12 +502,10 @@ def journal_fields(fields):
 
 
 def escape_log(data, prefix):
-    """Run-step output for the history log: control characters escaped, each line prefixed (F5)."""
     text = data.decode('utf-8', 'replace')
     return ''.join('%s%s\n' % (prefix, CONTROL.sub(lambda m: '\\x%02x' % ord(m.group()), line)) for line in text.splitlines())
 
 
-# ---------------------------------------------------------------- version trust (section 5)
 
 def oid_der(dotted):
     parts = [int(p) for p in dotted.split('.')]
@@ -614,7 +535,6 @@ def der_items(data):
 
 
 def fulcio_ids(der, depth=0):
-    """The Fulcio source repository and owner id extensions (.15 and .17) of a certificate (F9, P9)."""
     found = {}
     if depth > 16: raise ValueError('DER too deep')
     for tag, value in der_items(der):
@@ -636,7 +556,6 @@ def bundle_certificate(bundle):
 
 
 def redirect_allowed(location):
-    """Section 8: one redirect, https, port 443 or none, exact asset host, no credentials."""
     from urllib.parse import urlsplit
     try: url = urlsplit(location)
     except ValueError: return False
@@ -654,7 +573,6 @@ def identity_flags(tag, commit):
 
 
 def verification_refusal(result, target, mode, pins, ids=(REPOSITORY_ID, OWNER_ID)):
-    """Root re-checks the verifier's result (section 5 steps 2 to 5). Returns (reason, pin) - reason None when it passes."""
     if not isinstance(result, dict) or result.get('ok') is not True: return (result or {}).get('reason') if (result or {}).get('reason') in REASONS else 'verify-unavailable', None
     manifest, tag_commit = result.get('manifest') or {}, result.get('tagCommit')
     if not SHA_RE.match(tag_commit or ''): return 'tag-missing', None
@@ -672,7 +590,6 @@ def verification_refusal(result, target, mode, pins, ids=(REPOSITORY_ID, OWNER_I
     return None, {'commit': tag_commit, 'digest': digest or (pin or {}).get('digest')}
 
 
-# ---------------------------------------------------------------- process helpers (Linux only)
 
 def load_json(path, default):
     try:
@@ -692,7 +609,6 @@ def save_json(path, value, mode=0o600):
 
 
 class StateFile:
-    """Load-modify-save of state.json under flock(state.lock), shared by the service and the installer commands."""
     def __init__(self, directory=STATE_DIR): self.directory = directory
     def __enter__(self):
         self.fd = os.open(os.path.join(self.directory, 'state.lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -720,7 +636,6 @@ def journal(message, **fields):
 
 
 class Host:
-    """Everything that touches the host. Kept thin so the policy above stays unit-testable."""
     def __init__(self, config):
         self.cfg = config
         self.checkout, self.uid, self.gid = config['checkout'], int(config['ownerUid']), int(config['ownerGid'])
@@ -754,7 +669,6 @@ class Host:
         try: result = json.loads(out[-65536:] or b'null')
         except ValueError: result = None
         if isinstance(result, dict): return result
-        # the verifier never started or crashed: keep its last stderr line (printable, 200 characters) for the host
         last = (err.strip().splitlines() or [b''])[-1].decode('ascii', 'replace')
         journal('verifier did not answer', exit_code=code, detail=re.sub(r'[^ -~]', '?', last)[:200] or None, result='verify-unavailable')
         return {'ok': False, 'reason': 'verify-unavailable'}
@@ -771,7 +685,6 @@ class Host:
                           release, os.uname().release, os.uname().machine, text([GIT, '--version']), disk.f_bavail * disk.f_frsize)
 
 
-# ---------------------------------------------------------------- the service
 
 class Broker:
     def __init__(self, config, host=None):
@@ -780,7 +693,6 @@ class Broker:
         self.stop, self.running, self.last_accepted = threading.Event(), False, time.time()
         self.mode, self.env, self.status_fd = 'source', {}, None
 
-    # -- publishing
     def open_status(self):
         check_volume_dir(self.cfg['volume'])
         if self.status_fd is None:
@@ -807,12 +719,11 @@ class Broker:
         try: self.env = self.host.environment()
         except (OSError, subprocess.SubprocessError): pass
 
-    # -- request handling
     def peer(self, conn):
         pid, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         if uid != int(self.cfg.get('apiUid', 1000)): raise Refused('invalid', 'peer uid %d' % uid)
         pidfd = None
-        try: pidfd = conn.getsockopt(socket.SOL_SOCKET, 77)  # SO_PEERPIDFD, Linux 6.5+
+        try: pidfd = conn.getsockopt(socket.SOL_SOCKET, 77)
         except OSError: pass
         try:
             with open('/proc/%d/cgroup' % pid, encoding='utf-8') as handle: cgroups = handle.read(65536)
@@ -822,7 +733,6 @@ class Broker:
         finally:
             if pidfd is not None: os.close(pidfd)
         api = self.host.api_container()
-        # The cgroup path is not secret and shows why a caller was refused (for example a cgroup_parent or nested LXC).
         if container != api['Id']: raise Refused('invalid', 'peer is not the api container (cgroup %s)' % cgroup_paths(cgroups))
         return {'pid': pid, 'uid': uid, 'container': container}, api
 
@@ -871,7 +781,6 @@ class Broker:
         return version
 
     def preconditions(self, state, current, api):
-        """Section 6 and 7 checks before a run: host state, checkout control, mounts, build inputs, capabilities, disk."""
         host, pins = self.host, load_json(os.path.join(STATE_DIR, 'pins.json'), {})
         offending = check_tree(host.checkout, host.uid)
         if offending: return 'checkout path %s is not owned by the checkout owner or is group/other writable' % offending
@@ -904,7 +813,6 @@ class Broker:
         path = os.path.join(STATE_DIR, 'history', request_id + '.json')
         save_json(path, {**load_json(path, {}), **update})
 
-    # -- the run (main thread, so PR_SET_PDEATHSIG follows the broker's lifetime)
     def execute(self, request, current):
         rid, target, started = request['id'], request['version'], time.time()
         cur = new_current(rid, target, started)
@@ -917,7 +825,7 @@ class Broker:
         self.history(rid, {'verification': {'reason': reason, 'tagCommit': (result or {}).get('tagCommit'), 'ancestor': (result or {}).get('ancestor'),
                                             'imageVerified': (result or {}).get('imageVerified')}})
         if reason: return self.end(rid, current, target, started, cur, 2, reason, 'Release verification failed (%s); nothing was changed.' % reason)
-        pins = load_json(pins_path, {}); pins[target] = pin; save_json(pins_path, pins)  # TOFU (section 5 rule 5)
+        pins = load_json(pins_path, {}); pins[target] = pin; save_json(pins_path, pins)
         mirror = os.path.join(STATE_DIR, 'mirror.git')
         code, _, _ = self.host.owner([GIT, '-c', 'safe.directory=' + mirror, '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
                                       '-C', self.host.checkout, 'fetch', '--no-tags', mirror, 'refs/tags/%s:refs/tags/%s' % (target, target)], timeout=600)
@@ -933,29 +841,26 @@ class Broker:
         try: log = os.open(os.path.join(STATE_DIR, 'history', rid + '.out'), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except OSError:
             os.close(dir_fd); return self.end(rid, current, target, started, cur, 2, 'state-mismatch', 'Could not create the run log; nothing was changed.')
-        # Parent death (A11, I27): setpriv --pdeathsig=SIGTERM arms it after the uid change (which would clear an earlier
-        # one), so no preexec_fn runs in the forked child. If the broker dies in the moments between fork and that prctl,
-        # the child gets no signal; systemd's stop (KillMode=mixed) then kills what is left in the unit's cgroup (P10).
         try:
-            with StateFile() as state:  # written and fsynced right before the run step exists (F8)
+            with StateFile() as state:
                 state['active']['runStepStarted'] = True
             try:
                 child = subprocess.Popen(as_user(self.host.uid, self.host.gid, env, argv), cwd=self.host.checkout, stdin=subprocess.DEVNULL, stdout=log,
                                          stderr=log, start_new_session=True, close_fds=True)
-            except OSError:  # nothing ran: never an interrupted block
+            except OSError:
                 with StateFile() as state: state['active']['runStepStarted'] = False
                 os.close(dir_fd); return self.end(rid, current, target, started, cur, 2, 'state-mismatch', 'The run step could not start; nothing was changed.')
         finally: os.close(log)
         journal('run step started', request_id=rid, target=target, result='running')
         try: code, last = self.follow(child, dir_fd, rid, current, target, started, cur)
-        except BaseException:  # never leave a run step unwatched: TERM, its own revert time, then KILL
+        except BaseException:
             for sig, wait in ((signal.SIGTERM, RUN_GRACE - 30), (signal.SIGKILL, 30)):
                 try: os.killpg(child.pid, sig); child.wait(wait); break
                 except (ProcessLookupError, subprocess.TimeoutExpired): continue
             raise
         finally: os.close(dir_fd)
-        if code < 0: code = None  # killed by a signal: interrupted
-        if last and last.get('phase') in ('cleanup', 'done') and last.get('ok') is True: code = 0  # a cleanup abort is a success
+        if code < 0: code = None
+        if last and last.get('phase') in ('cleanup', 'done') and last.get('ok') is True: code = 0
         reason = None if code == 0 else 'interrupted' if code is None else (last or {}).get('reason')
         return self.end(rid, current, target, started, cur, code, reason, None, last)
 
@@ -964,7 +869,6 @@ class Broker:
         while True:
             now = time.time()
             if self.stop.is_set() and stop_at is None: stop_at = now
-            # On the broker's own SIGTERM: the same TERM, grace and KILL as the time limit, before systemd's 15 min stop timeout.
             action = run_deadline(started, now) or (run_deadline(stop_at - RUN_LIMIT - 30, now) if stop_at else None)
             if action and action != signalled:
                 journal('run step %s at the time limit or on stop' % action, request_id=rid, result='time-limit')
@@ -981,10 +885,10 @@ class Broker:
             except (OSError, ValueError, RecursionError) as error:
                 journal('invalid run-step status: %s' % type(error).__name__, request_id=rid, result='status-invalid')
                 self.publish('status.json', failed_status(rid, current, target, started, now, 'The host updater could not read the upgrade status.'))
-            with StateFile() as state: self.publish_service(state, now)  # heartbeat
+            with StateFile() as state: self.publish_service(state, now)
             code = child.poll()
             if code is not None:
-                try:  # the final status may land right before exit
+                try:
                     raw = read_work_status(dir_fd, self.host.uid); checked = validate_status(raw, rid) if raw else None
                     if checked and checked[0] != last: last = checked[0]; self.publish('status.json', last); add_event(cur, last['phase'], time.time())
                 except (OSError, ValueError, RecursionError): pass
@@ -992,7 +896,6 @@ class Broker:
             time.sleep(POLL)
 
     def end(self, rid, current, target, started, cur, code, reason, error, last=None):
-        """Final event and status: current.json ends with done or failed and status.json carries a boolean ok (the kit guard reads both)."""
         now = time.time()
         add_event(cur, 'done' if code == 0 else 'failed', now); self.publish('current.json', cur)
         if code == 0:
@@ -1007,13 +910,12 @@ class Broker:
         self.history(rid, {'exitCode': code, 'reason': result['reason'], 'finishedAt': result['finishedAt'], 'finalStatus': last,
                            'blocked': state['blocked'], 'blockedReason': state['blockedReason']})
         out = os.path.join(STATE_DIR, 'history', rid + '.out')
-        if os.path.exists(out):  # attach run-step output escaped and prefixed; never forwarded to the journal (F5)
+        if os.path.exists(out):
             with open(out, 'rb') as handle: data = handle.read(1048576)
             save_json(os.path.join(STATE_DIR, 'history', rid + '.log.json'), {'lines': escape_log(data, 'run| ')}); os.unlink(out)
         journal('run finished', request_id=rid, target=target, exit_code=code, reason=result['reason'], result='blocked' if state['blocked'] else 'finished')
         self.running = False
 
-    # -- lifecycle
     def startup(self):
         self.refresh()
         with StateFile() as state:
@@ -1043,13 +945,13 @@ class Broker:
         while not self.stop.is_set():
             try: request, current = self.runs.get(timeout=5)
             except queue.Empty:
-                if self.lock.acquire(blocking=False):  # no admission in flight while deciding to exit
+                if self.lock.acquire(blocking=False):
                     if idle_exit(self.last_accepted, time.time(), self.running) and self.runs.empty(): self.stop.set(); return 0
                     self.lock.release()
                 continue
             fd = os.open(os.path.join(STATE_DIR, 'lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one run at a time; the installer's --ack and --repair test it
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.execute(request, current)
             except Exception as error:  # noqa: BLE001
                 journal('run failed in the broker: %s' % type(error).__name__, request_id=request['id'], result='broker-error')
@@ -1061,7 +963,6 @@ class Broker:
         return 0
 
 
-# ---------------------------------------------------------------- verifier (runs as docknest-verify, I19)
 
 def fetch_asset(url, cap=ASSET_CAP, timeout=10):
     import http.client, ssl
@@ -1086,14 +987,13 @@ def fetch_asset(url, cap=ASSET_CAP, timeout=10):
 
 
 def verify_main(payload):
-    """Fetch into the mirror, check ancestry, download and cosign-verify the manifest (and image), read the numeric ids."""
-    os.umask(0o022)  # the checkout owner reads the mirror
+    os.umask(0o022)
     target, mode = payload['target'], payload['mode']
     if not TAG_RE.match(target) or mode not in ('source', 'image'): return {'ok': False, 'reason': 'unknown'}
     mirror = os.path.join(STATE_DIR, 'mirror.git')
     git = [GIT, '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '--git-dir', mirror]
     code, _, _ = run(git + ['fetch', '--no-tags', REMOTE, 'refs/heads/main:refs/heads/main', 'refs/tags/%s:refs/tags/%s' % (target, target)], timeout=600, env=dict(os.environ))
-    if code: return {'ok': False, 'reason': 'tag-missing'}  # also a force-moved main or tag: a non-forced fetch refuses
+    if code: return {'ok': False, 'reason': 'tag-missing'}
     tag_commit = run(git + ['rev-parse', '--verify', 'refs/tags/%s^{commit}' % target], env=dict(os.environ))[1].decode().strip()
     ancestor = run(git + ['merge-base', '--is-ancestor', tag_commit, 'refs/heads/main'], env=dict(os.environ))[0] == 0
     base = 'https://github.com/%s/releases/download/%s/' % (REPOSITORY, target)
@@ -1107,7 +1007,7 @@ def verify_main(payload):
         code = run([COSIGN, 'verify-blob'] + flags + ['--bundle', os.path.join(work, 'b.json'), os.path.join(work, 'm.json')], timeout=300, env=dict(os.environ))[0]
         if code: return {'ok': False, 'reason': 'signature-invalid'}
         manifest = json.loads(manifest_bytes, object_pairs_hook=_pairs)
-        ids = fulcio_ids(bundle_certificate(json.loads(bundle_bytes)))  # the same in-memory bundle cosign verified (F9, I14)
+        ids = fulcio_ids(bundle_certificate(json.loads(bundle_bytes)))
         image_ok = None
         if mode == 'image':
             digest = (manifest.get('image') or {}).get('digest') or ''
@@ -1122,7 +1022,6 @@ def verify_main(payload):
         os.rmdir(work)
 
 
-# ---------------------------------------------------------------- command line (service and installer helpers)
 
 def load_config(path=CONFIG):
     info = os.lstat(path)
@@ -1142,7 +1041,7 @@ def status_text(state, history):
     if last:
         lines.append('Last result: request %s, exit %s, reason %s, finished %s' % (last['requestId'], last['exitCode'], last['reason'], last['finishedAt']))
         final = (history or {}).get('finalStatus') or {}
-        indent = lambda text: '\n'.join('  ' + line for line in clean_text(text, 4096).split('\n'))  # no embedded line can pose as a field
+        indent = lambda text: '\n'.join('  ' + line for line in clean_text(text, 4096).split('\n'))
         if final.get('error'): lines.append('Error:\n' + indent(final['error']))
         if final.get('rollbackHint'): lines.append('Rollback:\n' + indent(final['rollbackHint']))
     return '\n'.join(lines)
@@ -1176,7 +1075,7 @@ def main(argv):
             if command == 'ack': journal('block acknowledged on the host', result='acknowledged')
         finally: os.close(fd)
         return 0
-    if command == 'record-current':  # installer: verify the installed release and record its pin (F2, I10, I17)
+    if command == 'record-current':
         current = broker.current_version(); broker.refresh()
         result = broker.host.verifier({'target': 'v' + current, 'mode': broker.mode})
         pins_path = os.path.join(STATE_DIR, 'pins.json'); pins = load_json(pins_path, {})

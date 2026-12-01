@@ -1,4 +1,3 @@
-// Pure helpers for the Update Center and the lock view (docs/update-center.md sections 6 and 7). No React, no network.
 export const STAGES = [
   { id: 'verify', name: 'Verify', phases: ['verify'] },
   { id: 'prepare', name: 'Prepare', phases: ['preflight', 'fetch'] },
@@ -6,11 +5,9 @@ export const STAGES = [
   { id: 'install', name: 'Install', phases: ['checkout', 'build', 'stop', 'restore-snapshot', 'start'] },
   { id: 'confirm', name: 'Confirm', phases: ['health', 'rollback', 'release', 'cleanup'] },
 ];
-// restore-snapshot only occurs in CLI rollbacks; it is mapped to Install but never listed.
 export const PHASES = ['verify', 'preflight', 'fetch', 'idle', 'backup', 'checkout', 'build', 'stop', 'start', 'health', 'rollback', 'release', 'cleanup'];
 export const stageOf = phase => STAGES.findIndex(s => s.phases.includes(phase));
 export const FINAL_STATES = ['succeeded', 'rolled_back', 'not_changed', 'lost'];
-// The lock view renders while the request runs, and stays through needs_action until the host confirms.
 export const isLocking = p => !!p && (p.state === 'running' || p.state === 'needs_action' || (p.active === true && ![...FINAL_STATES, 'resolved'].includes(p.state)));
 export const retryDelay = failures => [2000, 4000, 8000][failures] ?? 10000;
 const pad = n => String(n).padStart(2, '0');
@@ -19,7 +16,6 @@ export function formatElapsed(ms) {
   return (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s % 60);
 }
 export const STATUS_LABEL = { complete: 'Done', current: 'In progress', waiting: 'Waiting', failed: 'Stopped', 'rolled-back': 'Rolled back' };
-// Stage status for the 5-stage track. lastPhase is the last forward phase this browser saw (or the reported phase).
 export function trackFor({ phase, state, lastPhase }) {
   const forwardPhase = lastPhase && lastPhase !== 'rollback' && stageOf(lastPhase) >= 0 ? lastPhase : phase !== 'rollback' ? phase : null;
   const forward = forwardPhase ? stageOf(forwardPhase) : -1, current = Math.max(stageOf(phase), 0);
@@ -34,7 +30,6 @@ export function trackFor({ phase, state, lastPhase }) {
     return { id: stage.id, name: stage.name, status };
   });
 }
-// Status of each of the 13 listed phases for "Show details" (names only, no output).
 export function phaseStatuses({ phase, state, lastPhase }) {
   const forwardPhase = lastPhase && PHASES.includes(lastPhase) && lastPhase !== 'rollback' ? lastPhase : phase !== 'rollback' ? phase : null;
   const f = forwardPhase ? PHASES.indexOf(forwardPhase) : -1, out = {};
@@ -60,7 +55,6 @@ export const PHASE_LABEL = {
   build: () => 'Building the new version', stop: () => 'Stopping DockNest', start: () => 'Starting DockNest', health: () => 'Checking health',
   rollback: (to, from) => 'Restoring ' + from, release: () => 'Resuming backups and restores', cleanup: () => 'Removing old update files',
 };
-// What the admin reads for the current stage (docs/update-center.md section 7 table).
 export function liveFor({ phase, to, from }) {
   if (phase === 'rollback') return ['Rolling back to ' + from, 'DockNest is going back to the previous version. This page keeps checking.'];
   const i = Math.max(stageOf(phase), 0);
@@ -74,17 +68,14 @@ export function liveFor({ phase, to, from }) {
 }
 export const vv = v => typeof v === 'string' && v ? (v.startsWith('v') ? v : 'v' + v) : '';
 export const safeVersion = v => typeof v === 'string' && /^v\d+\.\d+\.\d+$/.test(v) ? v : null;
-// True when version a is the same as or newer than b (both vX.Y.Z); false when either is not a plain release version.
 export function atLeast(a, b) {
   const x = safeVersion(vv(a))?.slice(1).split('.').map(Number), y = safeVersion(vv(b))?.slice(1).split('.').map(Number);
   if (!x || !y) return false;
   const i = x.findIndex((n, k) => n !== y[k]);
   return i < 0 || x[i] > y[i];
 }
-// A rolled-back run is superseded once the running version has reached its target; a stuck (needs-action) run targets the running version itself, so it needs a strictly newer one. For example after a manual scripts/upgrade.sh.
 export const isSuperseded = (item, current) => (item.outcome === 'rolled_back' && atLeast(current, item.version)) || (item.outcome === 'needs_action' && atLeast(current, item.version) && vv(current) !== vv(item.version));
 export const tagUrl = v => safeVersion(v) ? 'https://github.com/DahanItamar/DockNest/releases/tag/' + v : null;
-// Highlight chips from the (display-only) typed highlights block.
 export function highlightChips(h) {
   if (!h || typeof h !== 'object') return [];
   const count = v => Number.isInteger(v) && v > 0 && v < 1000 ? v : 0, chips = [];
@@ -95,8 +86,6 @@ export function highlightChips(h) {
   return chips;
 }
 export const HISTORY_STATUS = { succeeded: 'Installed', installed: 'Installed', rolled_back: 'Rolled back', needs_action: 'Needs manual action', resolved: 'Resolved on the host', not_changed: 'Not changed', refused: 'Not changed', busy: 'Not changed', lost: 'Closed without a result' };
-// Messages for every submit error code (REQ-05). Unknown codes fall back to the server text.
-// The earliest time a new run is allowed, as HH:MM in the viewer's time zone; the date is added when it is not today.
 export function retryTime(retryAt, now = new Date()) {
   const at = new Date(retryAt);
   if (typeof retryAt !== 'string' || Number.isNaN(at.getTime())) return null;
@@ -127,7 +116,6 @@ export function submitMessage(error, now = new Date()) {
     if (error?.limit === 'cooldown') return 'The updater waits 60 seconds between runs.' + (when ? ' Try again at ' + when + '.' : ' Try again shortly.');
     return 'The updater is limiting update runs right now. Try again later.';
   }
-  // 2.11.1: the broker marks a refusal fixed by --repair (no verified record of the installed version) with this detail.
   if (code === 'UPDATER_STATE_MISMATCH' && (error?.detail ?? error?.data?.detail) === 'pin-missing') return PIN_MISSING;
   if (code === 'RATE_LIMITED' || status === 429) {
     const wait = Number(error?.retryAfter);

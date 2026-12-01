@@ -1,8 +1,3 @@
-// Append-only SFTP (docs/storage-backends.md, "Append-only SFTP"): real OpenSSH accounts on the storage host whose
-// internal-sftp refuses requests with -P. One refuses delete and every way to change a written file (append-only); one
-// refuses only deletes (broken: refused at test time). A real site is backed up to the append-only account, retention
-// keeps the aged-out package instead of deleting it (and nothing counts as freed), the server itself refuses a direct
-// delete, and the kept package restores on the second host. Passwords are throwaway values and are never printed.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -74,7 +69,6 @@ export async function runAppendOnlyScenario({ run, until, hosts, servers, db, re
     assert.equal((await statFile(first.path)).size, first.size, 'the kept package is still on the storage');
     assert.equal(keptSummary(targetId, 'sftp:' + targetId + ':').backups, 1);
     assert.equal((await storageCapacity({ options: targetOptions(targetId) })).managedBytes, freeBefore + second.size, 'nothing is reported as freed');
-    // The server, not DockNest, enforces it: a delete sent straight to the adapter is refused by OpenSSH.
     const options = targetOptions(targetId);
     await assert.rejects(adapters.sftp.removeFile(options, remotePath), error => error.code === 3, 'OpenSSH refuses the delete');
     await assert.rejects(adapters.sftp.renameFile(options, second.path.slice(('sftp:' + targetId + ':').length), remotePath), 'a rename over a package is refused');
@@ -87,7 +81,6 @@ export async function runAppendOnlyScenario({ run, until, hosts, servers, db, re
     copyId = JSON.parse(restored.details).result.containerId;
     assert.equal(await run('exec', hosts[1], 'docker', 'exec', copyId, 'python', '-c', "import sqlite3;print(sqlite3.connect('/site/database.sqlite').execute('SELECT value FROM records').fetchone()[0])"), 'append-first');
     record('Second-host restore from the package the append-only storage kept brings back its database row');
-    // The server stops refusing: a new test detects it (never assumed), releases the kept package, and retention deletes it.
     await run('exec', storageHost, 'sed', '-i', `s|internal-sftp -P ${DENY_ALL}|internal-sftp|`, '/etc/ssh/sshd_config');
     await run('kill', '--signal', 'HUP', storageHost);
     const { testSaved } = await import('../src/storage-targets.js'), { retain } = await import('../src/engine.js');
@@ -102,7 +95,6 @@ export async function runAppendOnlyScenario({ run, until, hosts, servers, db, re
   } finally {
     if (copyId) await run('exec', hosts[1], 'docker', 'rm', '-f', copyId).catch(() => {});
     await run('exec', hosts[0], 'docker', 'rm', '-f', 'ao-site').catch(() => {});
-    // Later scenarios must not pick this destination up (recovery kits go to every main destination).
     db.prepare('DELETE FROM site_storage WHERE site_id=?').run(siteId);
   }
 }

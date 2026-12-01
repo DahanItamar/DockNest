@@ -1,10 +1,3 @@
-// Self-heal API (docs/self-heal.md, "API"). Mounted under /api after session, CSRF and the API rate limit.
-// - GET  /api/sites/:id/self-heal   any signed-in user: settings, watched containers, stream state, recent history.
-// - PUT  /api/sites/:id/self-heal   administrators: { enabled, maxRestarts, windowMinutes }. Turning it on finds the
-//   site's containers with a Docker health check on the server (read-only helper call); none gives 422 NO_HEALTHCHECK.
-// - GET  /api/self-heal/events      the history table, newest first, keyset paged (`after` is the cursor).
-// Responses carry names, codes and fixed sentences only: never a host, a label value other than the Compose project
-// and service, an environment value or remote output.
 import express from 'express';
 import { z } from 'zod';
 import { db, audit, transaction } from '../db.js';
@@ -13,7 +6,6 @@ import { remote } from '../ssh.js';
 import { hasForeignRuntime } from '../runtime.js';
 import { LIMITS, MIN_GAP_MS, CONTAINER, NOT_WATCHING, WATCH_PER_SERVER, reasonText } from './limits.js';
 
-// SSH from the API for "find containers with a health check"; tests replace it.
 export const healApi = { resolve: (server, names) => remote(server, { operation: 'self-heal-resolve', names }) };
 export const selfHealRoutes = express.Router();
 const RUNTIME = 'self_heal_runtime';
@@ -38,7 +30,6 @@ const watchedOf = row => { try { const list = JSON.parse(row?.watched ?? '[]'); 
 const readJson = key => { try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value ?? 'null'); } catch { return null; } };
 const workerOnline = () => { const beat = readJson('worker_heartbeat'); return Boolean(beat?.running) && Date.now() - Date.parse(beat.lastSeen) < 60_000; };
 
-// Keyset cursor over (at, id), newest first.
 const cursorSchema = z.string().max(512).transform((value, context) => {
   try { return z.tuple([z.string().min(1).max(40), z.string().min(1).max(64)]).parse(JSON.parse(Buffer.from(value, 'base64url').toString('utf8'))); }
   catch { context.addIssue({ code: 'custom', message: 'Invalid pagination cursor.' }); return z.NEVER; }
@@ -54,7 +45,6 @@ export function eventsPage({ siteId = null, after = null, limit = 20 }) {
   return { items: page.map(row => ({ ...eventView(row), siteId: row.site_id, siteName: row.site_name })), nextCursor: rows.length > limit ? encode(page.at(-1)) : null };
 }
 
-// connected | connecting | off, and "Not watching: {reason}" when it is not watching.
 export function streamView(site, row) {
   const notWatching = code => (code && NOT_WATCHING[code] ? `Not watching: ${NOT_WATCHING[code]}` : null);
   if (site.config.kind === 'static') return { state: 'off', reason: 'static', notWatching: notWatching('static') };
@@ -110,7 +100,6 @@ selfHealRoutes.put('/sites/:id/self-heal', requireAdmin, handle(async (req, res)
   if (data.enabled) {
     if (site.config.kind === 'static') throw NO_HEALTHCHECK();
     if (hasForeignRuntime(site.config)) throw httpError(409, 'ENGINE_UNSUPPORTED', 'Self-heal is available for rootful Docker only in this release.');
-    // Turning it on (or on again) finds the watched containers on the server; a change of limits keeps them.
     if (!current?.enabled || !watched.length) {
       const names = (site.config.containers ?? []).filter(name => typeof name === 'string' && CONTAINER.test(name));
       if (!names.length) throw NO_HEALTHCHECK();
@@ -131,8 +120,6 @@ selfHealRoutes.put('/sites/:id/self-heal', requireAdmin, handle(async (req, res)
   const action = !current?.enabled && data.enabled ? 'self_heal.enabled' : current?.enabled && !data.enabled ? 'self_heal.disabled' : (current && (current.max_restarts !== data.maxRestarts || current.window_minutes !== data.windowMinutes)) ? 'self_heal.changed' : null;
   transaction(() => {
     if (data.enabled) {
-      // One stream per server watches at most WATCH_PER_SERVER containers, counted over every enabled site on it,
-      // inside the write transaction so two administrators can never pass the cap together.
       const others = db.prepare('SELECT h.watched FROM self_heal_settings h JOIN sites s ON s.id=h.site_id WHERE h.enabled=1 AND s.server_id=? AND h.site_id<>? AND h.site_id NOT IN (SELECT site_id FROM site_archives)').all(site.server_id, site.id)
         .reduce((sum, row) => sum + watchedOf(row).length, 0);
       if (others + watched.length > WATCH_PER_SERVER) throw httpError(422, 'TOO_MANY_CONTAINERS', `Self-heal can watch up to ${WATCH_PER_SERVER} containers per server; this server would have ${others + watched.length}.`);

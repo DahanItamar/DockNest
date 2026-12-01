@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { listOneDrives } from '../src/storage/onedrive-graph.js';
 
-// A fake Microsoft Graph on a local port: no network, no accounts.
 const TOKEN = 'fixture-graph-access-token-123';
 let mode = 'ok';
 const requests = [];

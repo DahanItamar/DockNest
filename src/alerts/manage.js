@@ -1,15 +1,3 @@
-// Connections and alert nodes for the API (docs/alert-channels.md, "Who may do what", "API" and "Sealed storage,
-// redaction, audit and roles"). routes.js checks who is signed in and passes the role from the session; everything here
-// takes `role` from the caller and never from a request body.
-// - A Connection holds the login (sealed with the master key as one value) and the plain destination. Views carry plain
-//   fields and `<field>Set` flags; a secret is never returned, logged, audited or put in an error.
-// - Secrets left out of a PATCH keep their saved value. Changing a `host` field needs every saved secret typed again, so a
-//   saved token can never be pointed at a new server by editing the server alone.
-// - A change of a secret, a `host` or a `destination` field needs a recent re-verification (`recent`), for administrators
-//   and operators alike, and is audited by field name only.
-// - Other (webhook URL) is admin-only to create, edit or delete. Operators may still pick and test one an admin saved.
-// - A failed test answers with the provider's own fixed sentence for an administrator. For an operator every failure is one
-//   sentence, OPERATOR_TEST_FAILED, recorded as such too, and routes.js answers it at a fixed time.
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { seal } from '../crypto.js';
@@ -23,8 +11,6 @@ export const OPERATOR_TEST_FAILED = 'DockNest could not deliver to this address.
 const now = () => new Date().toISOString();
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
-// Names: one line, at most 80 characters. Control characters and bidi overrides or isolates are dropped (they could make a
-// name read as another); Hebrew, Arabic and other right-to-left names need none of them and stay as typed.
 export const nameField = z.string().transform(value => value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()).pipe(z.string().min(1, 'Enter a name.').max(80, 'Use up to 80 characters for the name.'));
 const values = z.record(z.string().max(64), z.unknown()).refine(record => Object.keys(record).length <= 24, 'Too many fields.');
 const issue = error => { const first = error.issues?.[0]; return httpError(400, first?.message ?? 'The settings are not valid.', first?.path?.length ? { field: String(first.path[0]) } : {}); };
@@ -35,11 +21,9 @@ const mustConnection = connectionId => getConnection(connectionId) ?? (() => { t
 const secretKeys = item => item.fields.filter(field => field.secret).map(field => field.key);
 const labelOf = (item, key) => item.fields.find(field => field.key === key)?.label ?? key;
 
-// The view for one signed-in role: `editable` is false for Other when the viewer is an operator (shown, not editable).
 export const viewFor = (row, role) => ({ ...connectionView(row), editable: role === 'admin' || !provider(row.provider)?.adminOnly });
 export const listConnectionViews = role => db.prepare('SELECT * FROM connections ORDER BY created_at,id').all().map(row => viewFor(row, role));
 
-// Full values -> the sealed part and the plain settings, each checked by the provider's own schema.
 function parseValues(item, input) {
   const { secret, settings } = split(item.id, input);
   const login = item.secretSchema.safeParse(secret); if (!login.success) throw issue(login.error);
@@ -47,15 +31,12 @@ function parseValues(item, input) {
   return { secret: login.data, settings: destination.data };
 }
 
-// The saved values of a Connection merged with a change. Secrets left out (or empty) keep their saved value; a changed
-// `host` field needs every saved secret typed again. Returns the parsed result and what changed, by field name.
 function merge(item, row, incoming) {
   let current; try { current = openSecret(row); } catch { current = null; }
   const saved = { ...(current ?? {}), ...(parsed(row.settings) ?? {}) }, secrets = new Set(secretKeys(item));
   const typed = key => secrets.has(key) && incoming[key] !== undefined && incoming[key] !== '';
   const next = { ...saved };
   for (const [key, value] of Object.entries(incoming)) if (!(secrets.has(key) && !typed(key))) next[key] = value;
-  // Email keeps the 2.8 rule: clearing the user name clears the password too.
   if (item.id === 'email' && 'username' in incoming && !incoming.username) next.password = '';
   const result = parseValues(item, next), before = current ? { ...current, ...(parsed(row.settings) ?? {}) } : saved, after = { ...result.secret, ...result.settings };
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => !same(before[key], after[key]));
@@ -66,7 +47,6 @@ function merge(item, row, incoming) {
   return { ...result, changed, hostChanged, replaced, destinationChanged: item.destination.some(key => changed.includes(key)) };
 }
 
-// ---- Connections -------------------------------------------------------------------------------------------------
 export function createConnection(input, actor, { role, recent }) {
   const body = z.object({ provider: z.string().max(32), name: nameField, values: values.default({}) }).strict().safeParse(input); if (!body.success) throw issue(body.error);
   const item = mustProvider(body.data.provider);
@@ -92,17 +72,13 @@ export function updateConnection(connectionId, input, actor, { role, recent }) {
   const privateOk = privateOkFor({ provider: item, role, hostChanged: Boolean(change?.hostChanged), previous: row.private_ok });
   const write = () => transaction(() => {
     if (!change) { db.prepare('UPDATE connections SET name=?,updated_at=?,updated_by=? WHERE id=?').run(name, at, actor, connectionId); return; }
-    // A new login or destination starts with no test or send result: the old ones were about something else.
     db.prepare(`UPDATE connections SET name=?,secret=?,settings=?,private_ok=?,updated_at=?,updated_by=?${sensitive ? ',last_test=NULL,last_test_at=NULL,last_send=NULL,last_send_at=NULL,last_error=NULL' : ''} WHERE id=?`).run(name, seal(JSON.stringify(change.secret)), JSON.stringify(change.settings), privateOk, at, actor, connectionId);
-    // A new destination keeps its pending items (they go to the new place) but no finished dedup history, so a real alert
-    // to it is never suppressed by one the old destination got.
     if (change.destinationChanged) db.prepare("DELETE FROM alert_outbox WHERE connection_id=? AND status<>'pending'").run(connectionId);
-    // A replaced secret also removes the frozen 2.8 row that still holds the old one (docs, "Rollback").
     if (change.replaced) purgeLegacyCredential(legacyCredentialId(row));
   });
   if (change?.replaced) scrubbing(write); else sealedWrite(write);
   const fields = [...(body.data.name !== undefined && body.data.name !== row.name ? ['name'] : []), ...(change?.changed ?? [])].slice(0, 16);
-  audit(actor, 'connection.update', connectionId, { provider: item.id, fields, role }); // field names only, never values
+  audit(actor, 'connection.update', connectionId, { provider: item.id, fields, role });
   return viewFor(getConnection(connectionId), role);
 }
 
@@ -117,7 +93,6 @@ export function deleteConnection(connectionId, actor, { role, recent }) {
   return { deleted: true };
 }
 
-// The answer to a test that went through. WhatsApp and Teams only learn that the service took the message.
 const passed = item => ({ ok: true, delivered: !item.testNote, ...(item.testNote ? { note: item.testNote } : {}) });
 const failedSentence = (error, role) => (role === 'admin' ? (error instanceof DeliveryError ? error.message : 'The test message could not be sent.') : OPERATOR_TEST_FAILED);
 const testFailed = message => httpError(502, message, { code: 'TEST_FAILED' });
@@ -135,8 +110,6 @@ export async function testConnection(connectionId, actor, { role }) {
   return passed(item);
 }
 
-// "Send test" with unsaved values: sent once, stored nowhere. Editing a saved Connection merges its saved secrets by the
-// same rules as a save (a changed host needs them typed again). Private addresses follow who would save it now.
 export async function testValues(input, actor, { role, recent }) {
   const body = z.object({ provider: z.string().max(32), name: z.string().max(200).optional(), values: values.default({}), connectionId: z.uuid().optional() }).strict().safeParse(input); if (!body.success) throw issue(body.error);
   const item = mustProvider(body.data.provider);
@@ -145,8 +118,6 @@ export async function testValues(input, actor, { role, recent }) {
   if (body.data.connectionId) {
     const row = mustConnection(body.data.connectionId); if (row.provider !== item.id) throw httpError(400, 'This connection is for another provider.');
     const change = merge(item, row, body.data.values); ({ secret, settings } = change);
-    // A saved login sent to a new destination (another chat, recipient or number) is the same act as saving that
-    // destination, so it needs the same recent re-verification.
     if (change.destinationChanged && !recent) throw reauthRequired();
     privateOk = privateOkFor({ provider: item, role, hostChanged: change.hostChanged, previous: row.private_ok });
   } else { ({ secret, settings } = parseValues(item, body.data.values)); privateOk = privateOkFor({ provider: item, role }); }
@@ -157,9 +128,6 @@ export async function testValues(input, actor, { role, recent }) {
   return passed(item);
 }
 
-// ---- Nodes -------------------------------------------------------------------------------------------------------
-// A node is one provider plus one Connection of that provider. Without one it sends nothing and shows "Needs a
-// connection"; `prefill` keeps a 2.8 destination (a chat ID, recipients) so "New connection" can offer it. No secrets.
 export function nodeView(row) {
   const connection = row.connection_id ? getConnection(row.connection_id) : null, usable = connection && connection.provider === row.provider ? connection : null;
   const prefill = row.prefill ? parsed(row.prefill) : null;
@@ -191,7 +159,6 @@ export function createNode(input, actor, { role }) {
   return nodeView(getNode(nodeId));
 }
 
-// Changing a node's provider clears its Connection unless one of the new provider comes with it.
 export function updateNode(nodeId, input, actor, { role }) {
   const row = mustNode(nodeId);
   const body = z.object({ name: nameField.optional(), provider: z.string().max(32).optional(), connectionId: z.uuid().nullable().optional() }).strict().safeParse(input); if (!body.success) throw issue(body.error);
@@ -200,7 +167,6 @@ export function updateNode(nodeId, input, actor, { role }) {
   const connection = connectionFor(item, connectionId);
   transaction(() => {
     db.prepare('UPDATE alert_nodes SET name=?,provider=?,connection_id=?,prefill=?,updated_at=? WHERE id=?').run(body.data.name ?? row.name, item.id, connection?.id ?? null, connection || providerChanged ? null : row.prefill, now(), nodeId);
-    // Its pending items follow it to the new Connection when no other node is left on the old one (as a 2.8 node's queue).
     if (connection && row.connection_id && connection.id !== row.connection_id) carryPending(row.connection_id, connection.id, nodeId);
   });
   const fields = Object.keys(body.data).filter(key => key !== 'name' || body.data.name !== row.name);
@@ -208,7 +174,6 @@ export function updateNode(nodeId, input, actor, { role }) {
   return nodeView(getNode(nodeId));
 }
 
-// Removes the node and its lines (ON DELETE CASCADE). Its Connection stays; its outbox rows keep their dedup history.
 export function deleteNode(nodeId, actor, { role }) {
   const row = mustNode(nodeId);
   db.prepare('DELETE FROM alert_nodes WHERE id=?').run(nodeId);

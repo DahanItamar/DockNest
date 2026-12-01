@@ -72,10 +72,8 @@ await clearInterruptedExports();
 
 export const app = express();
 app.disable('x-powered-by');
-// Default: trust no proxy (req.ip is the socket peer). TRUST_PROXY lists the exact proxy addresses (see src/config.js).
 app.set('trust proxy', config.trustProxy);
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"] } }, strictTransportSecurity: config.secureCookies ? undefined : false }));
-// The Safe Edit review carries whole Compose files and has its own body limit (src/site-edits/routes.js).
 const jsonBody = express.json({ limit: '128kb' });
 app.use((req, res, next) => (REVIEW_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use('/api', (req, res, next) => {
@@ -84,11 +82,9 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.get('/healthz', (_req, res) => { db.prepare('SELECT 1').get(); res.json({ status: 'ok' }); });
-// Public release identity for upgrade checks; deliberately nothing about hosts, users or configuration.
 const release = Object.freeze({ version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, schemaVersion });
 recordRelease(db, release);
 app.get('/api/version', (_req, res) => res.json(release));
-// Public progress and the 423 lock read one in-memory snapshot of the update service (refreshed every 2 s), before any session work.
 export const updates = createUpdateService({ release });
 if (process.env.NODE_ENV !== 'test') updates.start(); else updates.rebuild();
 app.get('/api/updates/progress', progressHandler(updates));
@@ -96,8 +92,6 @@ app.use('/api', lockMiddleware(updates));
 app.use('/api', session);
 app.use('/api/auth', auth);
 app.use('/api', requireAuth, csrf, rateLimit('api', 600, 60 * 1000));
-// A change to servers, apps, storage, Self Backup or the guide's note may leave the Recovery Guide out of date
-// (src/runbook/state.js): compare the digest once such a request has succeeded. Other changes do not touch its inputs.
 const INVENTORY_ROUTES = /^\/(servers|sites|storage-targets|self-backup|moves|runbook\/notes)(\/|$)/;
 app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && INVENTORY_ROUTES.test(req.path)) res.once('finish', () => { if (res.statusCode < 400) noteInventoryChange().catch(() => {}); });
@@ -132,22 +126,17 @@ const notFound = message => { const error = new Error(message); error.status = 4
 const getServer = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId) || notFound('Server not found.');
 const getSite = siteId => parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId)) || notFound('App not found.');
 const safeServer = row => { const { private_key, ...rest } = parse(row); return rest; };
-// List endpoints pass a preloaded Map so each backup row does not issue its own verification query.
 const view = (row, verifications) => {
   const parsed = parse(row), converted = { ...parsed };
   for (const [name, value] of Object.entries(parsed)) converted[name.replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase())] = value;
   if ('verified' in converted) {converted.status=converted.verified?'Verified':'Unverified';converted.verification=verifications instanceof Map&&verifications.has(converted.id)?verifications.get(converted.id):backupVerification(converted.id);}
   if (converted.manifest?.downtimeSeconds != null) converted.downtimeMs = converted.manifest.downtimeSeconds * 1000;
-  // Keys safe: a backup's key proof (full fingerprints and the key that made them) stays on the server; the padlock
-  // shows 8 characters of a fingerprint.
   if (converted.manifest && typeof converted.manifest === 'object' && ['keys', 'keysCheck', 'keysServerId'].some(name => name in converted.manifest)) { const { keys: _keys, keysCheck: _check, keysServerId: _server, ...manifest } = converted.manifest; converted.manifest = manifest; }
   if (converted.detail) converted.details = converted.detail;
   if (converted.target) converted.targetId = converted.target;
   return converted;
 };
 const linuxPath = z.string().regex(/^\/[a-zA-Z0-9_./-]+$/).refine(value => !value.split('/').includes('..'), 'Parent path traversal is not allowed.').refine(value => !value.startsWith('//'), 'Start the path with a single slash.');
-// Same system folders the helper refuses for maintenance pages (remote/helper/paths.py SYSTEM_TREES), so the default
-// maintenance folder under the staging root is always deployable.
 const systemTrees = ['/etc', '/root', '/boot', '/proc', '/sys', '/dev', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/usr/bin', '/usr/sbin', '/usr/lib', '/usr/local/bin', '/usr/local/sbin', '/var/spool', '/var/log', '/run'];
 const outsideSystemFolders = value => !systemTrees.some(root => value === root || value.startsWith(root + '/')) && !value.split('/').includes('.ssh');
 const healthUrl = z.string().max(2048).refine(value => !value || probeUrlAllowed(value), probeUrlMessage);
@@ -155,13 +144,11 @@ const siteSchema = z.object({
   serverId: z.uuid(), name: z.string().trim().min(1).max(100),
   config: z.object({
     kind:z.enum(['docker','static']).default('docker'),
-    // Container engine of the app; missing means rootful Docker (docs/podman-rootless.md).
     runtime: runtimeSchema.optional(),
     documentRoot:linuxPath.optional(),
     containers: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)).max(30),
     stagingRoot: linuxPath.refine(value => value !== '/', 'Use a dedicated staging directory.').refine(value => outsideSystemFolders(value.replace(/\/+$/, '')), 'Use a staging directory outside system folders such as /etc, /root or /usr/bin, for example /var/lib/docknest.').default('/var/lib/docknest'),
     deliveryMode: z.enum(['staged','direct']).default('staged'),
-    // Online logical dumps (docs/online-dumps.md): opt-in; absent means every database stops for a file copy.
     onlineDumps: z.boolean().optional(),
     dumpTimeout: z.number().int().min(60).max(21600).optional(),
     sqliteIntegrityCheck: z.enum(['full','off']).optional(),
@@ -196,7 +183,6 @@ const serverSchema = z.object({
   privateKey: z.string().min(50).max(30000), hostKey: z.string().regex(/^(?:[a-fA-F0-9]{64}|SHA256:[A-Za-z0-9+/]{43}=?)$/),
 });
 const fingerprint = value => value.startsWith('SHA256:') ? Buffer.from(value.slice(7), 'base64').toString('hex') : value.toLowerCase();
-// Display names only for the accounts that appear in the audit rows being returned, never the whole account list.
 const actorNames = rows => {
   const ids = [...new Set(rows.map(row => row.actor).filter(actor => typeof actor === 'string' && actor))];
   if (!ids.length) return {};
@@ -212,26 +198,20 @@ app.get('/api/state', async (req, res) => {
   worker.online = worker.running && Date.now() - Date.parse(worker.lastSeen) < 60000;
   res.json({ servers: db.prepare('SELECT * FROM servers ORDER BY created_at').all().map(safeServer).map(view).map(server => ({ ...server, appLinks: serverLinksView(server.id) })), archivedSites: db.prepare('SELECT id,name,server_id FROM sites WHERE id IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view), sites: db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view).map(site => { const bootRecovery = bootRecoveryStatus(site.id); return { ...site, launch: launchOfSite(site.id), bootRecovery, bootRecoveryOutdated: bootRecovery.outdated, storage: siteStorageSummary(site.id), recovery: recoverySummary(recoveries.get(site.id)), hardening: hardeningView(site.id), keys: keysView(site.id), ...(site.config?.kind !== 'static' ? { incremental: (({ enabled, interval }) => ({ enabled, interval }))(incrementalSettings(site.id)) } : {}) }; }), policies: db.prepare('SELECT * FROM policies').all().map(view), jobs: db.prepare("SELECT * FROM jobs WHERE type NOT IN ('self-heal','domain-check') ORDER BY created_at DESC,id DESC LIMIT 500").all().map(view), backups: ((tested, copies, chains) => backups.map(({ path: _path, ...backup }) => ({ ...view(backup, verifications), restoreTest: tested.get(backup.id) ?? notTested, ...copies.get(backup.id), ...chains.get(backup.id) })))(backupTestStates(backups.map(backup => backup.id)), backupCopyViews(backups), chainViews(backups)), restores: db.prepare('SELECT * FROM restores ORDER BY created_at DESC,id DESC LIMIT 500').all().map(view), audit: auditRows, actors: actorNames(auditRows), worker, storage, maintenance: settings ? normalizeMaintenance(JSON.parse(settings.value)) : maintenanceDefaults, alertsAccess: canManageAlerts(req.user), databaseEngines: engineCapabilities(), ...(req.user.role === 'admin' ? { notifications: notificationSummary(req.user.id), update: { available: cachedOffer(db, release) }, runbook: runbookSummary() } : {}) });
 });
-// Keyset-paginated history: the cursor is the last row's (timestamp,id), so pages stay stable while new rows arrive.
 const historyCursor = z.string().max(512).transform((value, context) => { try { const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')); return z.tuple([z.string().min(1).max(64), z.string().min(1).max(128)]).parse(decoded); } catch { context.addIssue({ code: 'custom', message: 'Invalid pagination cursor.' }); return z.NEVER; } });
 const historyQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), cursor: historyCursor.optional() });
-// Self-heal restarts are listed in their own history (GET /api/self-heal/events) and domain checks on the domain path
-// (GET /api/domains), not among site jobs.
 const histories = { backups: { table: 'backups', time: 'captured_at' }, jobs: { table: 'jobs', time: 'created_at', only: "type NOT IN ('self-heal','domain-check')" }, restores: { table: 'restores', time: 'created_at' }, audit: { table: 'audit_events', time: 'created_at' } };
 for (const [name, { table, time, only }] of Object.entries(histories)) app.get('/api/' + name, (req, res) => {
   const { limit, cursor } = historyQuery.parse(req.query);
   const filters = [only, cursor && `(${time},id)<(?,?)`].filter(Boolean);
   const rows = db.prepare(`SELECT * FROM ${table} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${time} DESC,id DESC LIMIT ?`).all(...(cursor || []), limit + 1), page = rows.slice(0, limit), last = page.at(-1);
-  // Backup listings never expose storage paths, matching /api/state.
   const backups = name === 'backups', verifications = backups ? backupVerifications(page.map(row => row.id)) : null;
   const tested = backups ? backupTestStates(page.map(row => row.id)) : null, copies = backups ? backupCopyViews(page) : null, chains = backups ? chainViews(page) : null;
   res.json({ items: page.map(row => { if (backups) { const { path: _path, ...rest } = row; return { ...view(rest, verifications), restoreTest: tested.get(rest.id) ?? notTested, ...copies.get(rest.id), ...chains.get(rest.id) }; } return view(row, verifications); }), nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last[time], last.id])).toString('base64url') : null });
 });
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
-// Settings > Backup defaults (issue #304): any signed-in role may read what new apps start with; only an administrator changes it.
 app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
 app.put('/api/settings/backup-defaults', requireAdmin, rateLimit('backup-defaults', 30, 60_000), (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,full:saved.full,incremental:saved.incremental}); res.json(saved); });
-// Any signed-in role: operators edit app schedules too, and the preview only computes dates.
 app.post('/api/settings/backup-defaults/preview', (req,res) => res.json(previewRuns(req.body)));
 app.get('/api/settings/nas', requireAdmin, (_req,res) => res.json(nasGates(db)));
 app.put('/api/settings/nas/:kind', requireAdmin, (req,res) => { const kind=z.enum(GATED_KINDS).parse(req.params.kind),{enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body); setNasEnabled(kind,enabled,db); audit(req.user.id,`settings.${kind}_${enabled?'on':'off'}`); res.json(nasGates(db)); });
@@ -243,7 +223,6 @@ app.post('/api/servers/prepare-key', requireAdmin, rateLimit('server-key',5), as
 app.post('/api/servers/connect', requireAdmin, rateLimit('server-connect',5), async (req,res) => {
   const data=serverSchema.parse(req.body), serverId=id();
   const server={id:serverId,host:data.host,port:data.port,username:data.username,private_key:seal(data.privateKey),host_key:fingerprint(data.hostKey)};
-  // Root keeps today's rules. A non-root user is accepted only on a detected NAS with passwordless sudo (src/nas/connect.js).
   let capabilities;
   try{capabilities=await connectCapabilities(server,{inspect:inspectNas,test:testServer});}
   catch(error){if(error instanceof ConnectRefused)return res.status(409).json({error:error.message,...(error.fix?{fix:error.fix}:{})});throw error;}
@@ -279,14 +258,11 @@ app.post('/api/servers/:id/test', async (req, res) => {
   const server = getServer(req.params.id);
   try {
     const result = await testServer(server);
-    // Merged, so facts recorded elsewhere (the CPU count from a restore test's Check space) survive a connection test.
     let previous = {}; try { previous = JSON.parse(server.capabilities || '{}') || {}; } catch { previous = {}; }
     db.prepare("UPDATE servers SET status='connected',capabilities=? WHERE id=?").run(JSON.stringify({ ...previous, ...withoutNasFacts(result) }), server.id);
     audit(req.user.id, 'server.test', server.id, { success: true }); res.json(result);
   } catch (error) { db.prepare("UPDATE servers SET status='failed' WHERE id=?").run(server.id); const hint = loginHint(server, error, { synology: nasEnabled('synology', db) }); if (hint) error.message = hint; throw Object.assign(error, serverTestFailure(error)); }
 });
-// Read-only NAS readiness for the server panel: identity, helper runtime, staging folder, Docker and key persistence, each
-// failed check with one fix. Runs fixed argv commands over SSH, changes nothing and stores nothing.
 app.get('/api/servers/:id/nas', requireAdmin, rateLimit('server-nas', 20, 60_000), async (req, res) => {
   const server = getServer(req.params.id);
   const { nas, identity, helperRuntime, stagingBase, ready, checks, gatedOff } = await inspectNas(server);
@@ -303,7 +279,6 @@ app.get('/api/servers/:id/project-files', requireAdmin, async (req,res)=>{
   const directory=linuxPath.optional().parse(req.query.path);
   res.json(await browseProjectFiles(getServer(req.params.id),containerNames(req.query.containers),directory));
 });
-// Any signed-in role may read: the helper only inspects the containers and never returns environment values.
 app.get('/api/servers/:id/describe-containers', async (req, res) => res.json(await describeContainers(getServer(req.params.id), containerNames(req.query.containers))));
 function normalizedSite(data, siteId) {
   const settings = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
@@ -316,8 +291,6 @@ function normalizedSite(data, siteId) {
   }
   return { ...data.config, ...(data.config.kind==='static'?{maintenanceRequired:false}:{}),maintenance, maintenancePage: settings ? normalizeMaintenance(JSON.parse(settings.value)) : maintenanceDefaults };
 }
-// Host paths the helper reads or writes as root. An operator may keep saved values, and may add configuration, Compose and
-// static website paths only when discovery reports them for that server; anything else needs an administrator.
 const defaultStagingRoot = '/var/lib/docknest';
 export function sitePathChanges(saved, next, siteId) {
   const same = saved && saved.serverId === next.serverId ? saved.config || {} : {};
@@ -344,11 +317,10 @@ async function sitePathRefusal(req, saved, next, siteId) {
   const changes = sitePathChanges(saved, next, siteId), fields = Object.keys(changes).filter(field => changes[field].length);
   if (!fields.length) return null;
   let found = { configFiles: new Set(), composeFiles: new Set(), documentRoot: new Set() };
-  if (fields.every(field => field in found)) { try { found = discoveredSitePaths(await discover(getServer(next.serverId))); } catch { /* Unconfirmed paths need an administrator. */ } }
+  if (fields.every(field => field in found)) { try { found = discoveredSitePaths(await discover(getServer(next.serverId))); } catch {  } }
   const refused = fields.filter(field => !found[field] || changes[field].some(value => !found[field].has(value)));
   return refused.length ? { error: `Only an administrator can change the ${refused.map(field => pathLabels[field]).join(', ')} of an app, unless discovery found the path on this server. Ask an administrator to make this change.`, code: 'ADMIN_REQUIRED' } : null;
 }
-// Only lists that are new or changed are checked: a stored list that was already odd must not block unrelated edits.
 export function sqliteListProblem(next, saved) {
   const before = new Map((Array.isArray(saved) ? saved : []).map(service => [service.container, JSON.stringify(service.sqliteFiles || [])]));
   for (const service of next || []) {
@@ -358,7 +330,6 @@ export function sqliteListProblem(next, saved) {
   }
   return '';
 }
-// A runtime is saved only when that server reported the engine; an app's engine is never changed or dropped by an edit.
 const serverCapabilities = server => { try { return JSON.parse(server.capabilities || '{}') || {}; } catch { return {}; } };
 const runtimeProblem = (runtime, server, saved) => {
   if (!saved) return runtimeRefusal(runtime, serverCapabilities(server));
@@ -367,8 +338,6 @@ const runtimeProblem = (runtime, server, saved) => {
 };
 app.post('/api/sites', async (req, res) => {
   const data = siteSchema.parse(req.body), server = getServer(data.serverId);
-  // Refuses a bad wizard choice before anything is saved. A static site is always Full; choosing the backup type is an
-  // administrator change, so other roles get the default type (issue #314).
   const policy = newAppPolicy(db, new Date(), req.body?.policy ?? null, { canIncremental: data.config.kind !== 'static', canChooseType: req.user.role === 'admin' });
   { const problem = runtimeProblem(data.config.runtime, server); if (problem) return res.status(400).json({ error: problem }); }
   { const problem = sqliteListProblem(data.config.services, []); if (problem) return res.status(400).json({ error: problem }); } const siteId = id();
@@ -380,13 +349,10 @@ app.post('/api/sites', async (req, res) => {
   transaction(() => {
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, data.serverId, data.name, JSON.stringify(settings), now());
     db.prepare('INSERT INTO policies VALUES (?,?,?,?,?,?)').run(siteId, Number(policy.enabled), policy.schedule, policy.timezone, policy.retention, policy.nextRun);
-    // Incremental backups from Backup defaults or the Add app choice (issue #314), through the per-app setting. A static
-    // site cannot use them and stays full; off adds nothing, exactly as before.
     if (policy.incremental.enabled) applyIncrementalSettings(siteId, { enabled: true, interval: policy.incremental.interval }, req.user.id);
   });
   audit(req.user.id, 'site.create', siteId); res.status(201).json(getSite(siteId));
 });
-// The current saved site: the failed-backup fix view reads it right before it changes a SQLite list.
 app.get('/api/sites/:id', (req, res) => res.json(getSite(req.params.id)));
 app.patch('/api/sites/:id', async (req, res) => {
   const site = getSite(req.params.id), data = siteSchema.parse(req.body), server = getServer(data.serverId);
@@ -394,7 +360,6 @@ app.patch('/api/sites/:id', async (req, res) => {
   { const savedConfig = typeof site.config === 'string' ? JSON.parse(site.config) : site.config, problem = runtimeProblem(data.config.runtime, server, savedConfig || {});
     if (problem) return res.status(400).json({ error: problem });
     if (data.config.runtime === undefined && savedConfig?.runtime) data.config.runtime = savedConfig.runtime; }
-  // The site form does not edit the SQLite check mode; keep the saved choice.
   const savedCheckMode = (typeof site.config === 'string' ? JSON.parse(site.config) : site.config)?.sqliteIntegrityCheck;
   if (data.config.sqliteIntegrityCheck === undefined && savedCheckMode) data.config.sqliteIntegrityCheck = savedCheckMode;
   { const problem = sqliteListProblem(data.config.services, (typeof site.config === 'string' ? JSON.parse(site.config) : site.config)?.services); if (problem) return res.status(400).json({ error: problem }); }
@@ -403,7 +368,6 @@ app.patch('/api/sites/:id', async (req, res) => {
   const saved = typeof site.config === 'string' ? JSON.parse(site.config) : site.config, next = normalizedSite(data, site.id);
   const refusal = await sitePathRefusal(req, { serverId: site.server_id, config: saved }, { serverId: data.serverId, config: next }, site.id);
   if (refusal) return res.status(403).json(refusal);
-  // Probe targets stay operator-editable (operators already run backups and maintenance on these hosts); the helper enforces the address policy and the audit trail names who moved a probe.
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
   const conflict = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
@@ -421,7 +385,6 @@ app.post('/api/sites/:id/policy', (req, res) => {
   db.prepare('UPDATE policies SET enabled=?,schedule=?,timezone=?,retention=?,next_run=? WHERE site_id=?').run(Number(data.enabled), data.schedule, data.timezone, data.retention, next, site.id);
   audit(req.user.id, 'policy.update', site.id, data); res.json({ ...data, next_run: next });
 });
-// Storage per site and backup copies (docs/backup-copies.md). Names only: never a credential or connection detail.
 app.get('/api/sites/:id/storage', (req, res) => res.json(siteStorageView(getSite(req.params.id).id)));
 app.put('/api/sites/:id/storage', requireAdmin, requireRecentAuth, (req, res) => {
   const site = getSite(req.params.id);
@@ -438,7 +401,6 @@ app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     audit(req.user.id,'site.removed',site.id,{backupsPreserved:true});
   });
-  // Incremental backups: the source's snapshot files of a removed site go too (best effort; backups stay restorable).
   if(incrementalSettings(site.id).enabled)discardIncrementalState(site.id).catch(()=>{});
   res.json({id:site.id,removed:true,backupsPreserved:true});
 });
@@ -465,14 +427,11 @@ app.post('/api/jobs/:id/recovery', async (req, res) => {
 const verifiedBackup=backupId=>{
   if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw Object.assign(new Error('Package retention is in progress.'),{status:409});
   const row=db.prepare('SELECT * FROM backups WHERE id=? AND verified=1').get(backupId)||notFound('Verified backup not found.');
-  // Reads the main package, or its newest verified copy once the main one aged out (docs/backup-copies.md).
   return {...row,path:packagePath(row)};
 };
-// ZIP export is for full backups (docs/incremental-backups.md, phase 1); an increment offers Download chain.
 const refuseIncrementalZip=backupId=>{if(linkOf(backupId)?.backup_kind==='incremental')throw Object.assign(new Error('This backup is incremental. Use Download chain.'),{status:409,publicCode:'incremental_zip'});};
 const zipExportOf=req=>{const backup=verifiedBackup(req.params.id),item=findZipExport(backup.id,req.params.exportId)||notFound('ZIP preparation not found.');return {backup,item};};
 app.post('/api/backups/:id/zip-exports', (req, res) => {
-  // The retention check and the lease that protects the backup while it is read happen in one transaction.
   const {backup,result}=transaction(()=>{const row=verifiedBackup(req.params.id);refuseIncrementalZip(row.id);return {backup:row,result:startZipExport(row)};});
   if(result.created)audit(req.user.id,'backup.zip_prepare',backup.id);
   res.status(202).json(result.item);
@@ -483,7 +442,6 @@ app.delete('/api/backups/:id/zip-exports/:exportId', (req, res) => { const {back
 app.get('/api/backups/:id/zip-exports/:exportId/download', async (req, res, next) => {
   try{
     if(req.headers.range)return res.status(416).json({error:'Full ZIP downloads do not support byte ranges. Start a new download.'});
-    // streamZipExport takes its download lease before its first await, so the retention check and the lease share this transaction.
     let streaming,target;
     transaction(()=>{const found=zipExportOf(req);target=found.backup;streaming=streamZipExport(found.item,found.backup,res);streaming.catch(()=>{});});
     audit(req.user.id,'backup.download_zip',target.id,{decrypted:true,streamed:true});
@@ -531,9 +489,6 @@ app.post('/api/backups/:id/pin', (req, res) => {
   const data = z.object({ pinned: z.boolean() }).parse(req.body);
   const result = db.prepare('UPDATE backups SET pinned=? WHERE id=?').run(Number(data.pinned), req.params.id);
   if (!result.changes) notFound('Backup not found.');
-  // A pinned backup must never be removed when its Object Lock ends.
-  // Pinning an increment pins its whole chain: the packages it builds on are kept while it is (deletionBlocked), and none
-  // of them is removed when an Object Lock ends.
   if (data.pinned) for (const backupId of [req.params.id, ...chainAncestors(req.params.id)]) { db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backupId); db.prepare("UPDATE backup_copies SET delete_state=NULL,delete_after=NULL WHERE backup_id=? AND delete_state='deferred'").run(backupId); }
   audit(req.user.id, 'backup.pin', req.params.id, data); res.json(data);
 });
@@ -545,19 +500,16 @@ app.post('/api/backups/:id/copies/:targetId/retry', requireAdmin, (req, res) => 
   res.status(202).json({ status: 'pending', nextAttemptAt: new Date(result.nextAttemptAt).toISOString() });
 });
 app.post('/api/backups/:id/scrub', (req,res)=>res.status(202).json(enqueueScrub(req.params.id,req.user.id)));
-// A chosen restore source that is not a verified copy: 409 with its code, so the dialog can say which copy is unusable.
 const sourceRefusal = error => { if (error.code === 'source_unavailable') throw Object.assign(new Error(error.message), { status: 409, expose: true, publicCode: error.code }); throw error; };
 app.post('/api/backups/:id/restore-plan', async (req, res) => {
   const data = z.object({ serverId: z.uuid(), mode: z.enum(['copy', 'new-copy', 'replace']).default('copy'), mappings: z.record(z.string(), z.unknown()).default({}), sourceTargetId: z.string().min(1).max(64).nullable().optional(), runtime: runtimeSchema.optional() }).parse(req.body);
   const plan = await planRestore(req.params.id, { ...data, sourceTargetId: data.sourceTargetId || null, mode: data.mode === 'copy' ? 'new-copy' : data.mode }).catch(sourceRefusal);
-  // Where it restores from (docs/backup-copies.md): the main copy first, then copies newest-verified first.
   res.json({ plan, sources: plan.sources, source: plan.source });
 });
 app.post('/api/backups/:id/restore', async (req, res) => {
   const data = z.object({ plan: z.object({ serverId: z.uuid(), mode: z.string(), mappings: z.record(z.string(), z.unknown()).default({}) }).passthrough(), confirmation: z.string(), sourceTargetId: z.string().min(1).max(64).nullable().optional() }).parse(req.body);
   const backup = db.prepare('SELECT * FROM backups WHERE id=?').get(req.params.id) || notFound('Backup not found.');
   if (data.confirmation !== getSite(backup.site_id).name) return res.status(409).json({ error: 'Type the app name to confirm the restore.' });
-  // Never trust the executable flag, capabilities or blockers submitted by a client.
   const sourceTargetId = data.sourceTargetId || (typeof data.plan.sourceTargetId === 'string' ? data.plan.sourceTargetId : null);
   const plan = await planRestore(backup.id, { serverId: data.plan.serverId, mode: data.plan.mode, mappings: data.plan.mappings, sourceTargetId, runtime: runtimeSchema.optional().parse(data.plan.runtime) }).catch(sourceRefusal);
   res.status(202).json(await enqueueRestore(backup.id, plan, req.user.id));
@@ -572,14 +524,11 @@ app.post('/api/sites/:id/maintenance/deploy', async (req, res) => res.json(await
 app.post('/api/sites/:id/maintenance/setup', requireAdmin, async (req, res) => res.json(await setupMaintenance(getSite(req.params.id).id, req.user.id)));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 const dist = path.resolve('dist');
-// Unknown non-API paths get the app with a 404 status; the app renders its own 404 page.
 if (existsSync(dist)) { app.use(express.static(dist, { index: false })); app.get('/{*path}', (req, res) => { if (req.path !== '/' && req.path !== '/index.html') res.status(404); res.sendFile(path.join(dist, 'index.html')); }); }
 app.use((error, req, res, _next) => {
   if (res.headersSent) return res.end();
   if (error instanceof ZodError) return res.status(400).json({ error: error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ') });
-  // SSH and Docker errors can include remote output. Expose only errors intentionally sanitized by adapters.
   const message = error.expose === false ? 'Operation failed. Inspect the job status and source health.' : error.message;
-  // Object-storage failures map only to 400/502/504 so a provider 401 never ends the admin session.
   const status = error.s3Code !== undefined || error.s3Status !== undefined ? ([400, 502, 504].includes(error.status) ? error.status : 502) : error.status || (error instanceof SyntaxError ? 400 : 422);
   res.status(status).json({ error: message || 'Operation failed.', ...reportErrorFields(error), ...(error.publicCode ? { code: error.publicCode } : {}) });
 });

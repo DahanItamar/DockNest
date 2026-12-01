@@ -1,7 +1,5 @@
 import { Readable } from 'node:stream';
 
-// Keep requests bounded and deliver their results in file order, even if SFTP
-// completes them out of order. Only a small window lives in manager memory.
 export function sftpReadStream(sftp,file,{start=0,end}={}){
  if(!Number.isSafeInteger(start)||start<0||(end!==undefined&&(!Number.isSafeInteger(end)||end<start)))throw new Error('Invalid SFTP read range');
  const chunkSize=64*1024,windowSize=16;

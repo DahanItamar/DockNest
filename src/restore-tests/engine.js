@@ -1,14 +1,3 @@
-// Automatic restore test engine (docs/restore-tests.md): test rows, the ticked step machine and its worker jobs.
-// - tickRestoreTests() runs each worker tick. Every step that touches the test server is one short `restore-test` job
-//   (statuses test_queued/test_running, which releases before 2.9.0 never claim). Waits for health and stability are
-//   polls on later ticks, so the worker is never held for a whole test: between polls the check_health job rests in
-//   test_waiting (never claimed) and the tick queues it again when the next poll is due, so a test leaves one job row
-//   per step.
-// - A started test holds its test server until its clean-up is done or acknowledged (src/restore-tests/hold.js). It
-//   never makes its site busy, so a stuck clean-up blocks only the test server.
-// - The result is written once (a trigger enforces it). Backup evidence is written only for passed and failed, and
-//   never replaces evidence from another method (recordTestVerification).
-// - Clean-up always runs once anything reached the server, also after a failure, cancel, time limit or restart.
 import { helperSource } from '../helper-bundle.js';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
@@ -30,15 +19,12 @@ export const STEPS = Object.freeze(['check_space', 'copy_backup', 'restore_copy'
 export const LABELS = Object.freeze({ check_space: 'Check space', copy_backup: 'Copy backup', restore_copy: 'Restore copy', start_containers: 'Start containers', check_health: 'Check health', clean_up: 'Clean up' });
 export const RESULTS = Object.freeze(['passed', 'failed', 'couldnt_run', 'cancelled']);
 const NEXT = { check_space: 'copy_backup', copy_backup: 'restore_copy', restore_copy: 'start_containers', start_containers: 'check_health' };
-// Seconds; tests shrink them with `testTiming.scale`.
 export const testTiming = { scale: 1, stableSeconds: 60, pollSeconds: 10, cancelPollMs: 1000, cleanupSeconds: 600, retryMinutes: [5, 15, 60] };
-// SSH and the clock; tests replace members.
 export const testTransport = {
   remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options),
   upload: uploadBackupTo,
   now: () => Date.now(),
 };
-// The reaper the helper starts on the test server is the reviewed helper itself.
 const reaperSource = helperSource().toString('base64');
 const LOCKED = new Set(['restore-test-prepare', 'restore-test-run', 'restore-test-teardown']);
 const iso = ms => new Date(ms).toISOString();
@@ -46,8 +32,6 @@ const clock = () => testTransport.now();
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 const server = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId);
 
-// ---------- reasons and checks ----------
-// One plain sentence, at most 300 characters, with no data paths, URLs with credentials, tokens or keys.
 export function plainReason(text, fallback = 'The test could not finish.') {
   let value = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (!value || secretValue.test(value)) return fallback;
@@ -66,7 +50,6 @@ function cleanChecks(list) {
   return checks;
 }
 
-// ---------- persistence ----------
 export function loadTest(testId) {
   const row = db.prepare('SELECT * FROM restore_tests WHERE id=?').get(testId);
   return row ? { ...row, limits: JSON.parse(row.limits), progress: JSON.parse(row.progress), checks: JSON.parse(row.checks), cancel_requested: !!row.cancel_requested } : null;
@@ -84,34 +67,22 @@ const stepSeconds = (testId, names) => names.reduce((sum, name) => {
   return sum + (row?.state === 'done' && row.started_at && row.finished_at ? Math.max(0, (Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000) : 0);
 }, 0);
 
-// ---------- creating a test ----------
-// The newest verified backup that retention is not removing. (The scheduler and "Run test now" call this; PR C.)
-// With `sourceTargetId` (testing a copy): the newest backup with a verified copy on that destination.
 export function latestTestableBackup(siteId, sourceTargetId = null) {
   if (sourceTargetId) return db.prepare("SELECT b.* FROM backups b JOIN backup_copies c ON c.backup_id=b.id AND c.target_id=? AND c.status='verified' AND c.delete_state IS NULL WHERE b.site_id=? AND NOT EXISTS (SELECT 1 FROM retention_operations r WHERE r.backup_id=b.id) ORDER BY b.captured_at DESC,b.id DESC LIMIT 1").get(sourceTargetId, siteId) ?? null;
   return db.prepare('SELECT * FROM backups b WHERE b.site_id=? AND b.verified=1 AND NOT EXISTS (SELECT 1 FROM retention_operations r WHERE r.backup_id=b.id) ORDER BY b.captured_at DESC,b.id DESC LIMIT 1').get(siteId) ?? null;
 }
-// The backup a new test checks: the one asked for, or the newest testable one. Throws the contract's 409s.
 export function testableBackup(siteId, backupId = null, sourceTargetId = null) {
   if (sourceTargetId && !targetSummary(sourceTargetId)) throw httpError(409, 'SOURCE_UNAVAILABLE', 'The copy storage chosen for restore tests was removed. Choose another one.');
-  // A copy can be tested while the main package is unverified or gone; whether every package is on that storage is
-  // checked by Check space and Copy backup, which end the test as "couldn't run".
   const backup = backupId ? db.prepare(`SELECT * FROM backups WHERE id=? AND site_id=?${sourceTargetId ? '' : ' AND verified=1'}`).get(backupId, siteId) : latestTestableBackup(siteId, sourceTargetId);
   if (!backup && sourceTargetId && !backupId) throw httpError(409, 'NO_VERIFIED_COPY', `Not tested: no verified copy on ${targetSummary(sourceTargetId).name} yet.`);
   if (!backup || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backup.id)) throw httpError(409, 'NO_VERIFIED_BACKUP', 'Not tested: no verified backup yet.');
   return backup;
 }
 
-// ---------- testing a copy (docs/restore-tests.md, "Testing a copy") ----------
-// Fail closed: a test from a copy reads every package of the chain from that storage, or it does not run. It never
-// falls back to the main package, so a pass always means the copy itself restores.
 const NO_FALLBACK = 'It never falls back to the main storage.';
 const storageName = targetId => targetSummary(targetId)?.name ?? 'the chosen storage';
-// A copy queued for deletion (delete_state set) does not count, as in latestTestableBackup.
 const verifiedOn = (backup, targetId) => restoreSources(backup).some(source => source.targetId === targetId && source.status === 'verified' && source.path
   && (source.role === 'main' || !!db.prepare('SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND delete_state IS NULL').get(backup.id, targetId)));
-// Before anything reaches the test server: the backup and each package it builds on have a verified copy there.
-// A broken chain itself is the backup's fault, not the storage's: Copy backup reports it as a failed test.
 export function copyChainProblem(backupId, targetId) {
   if (!targetSummary(targetId)) return 'The copy storage chosen for this test was removed, so the test did not run. Choose another one in the restore test settings.';
   let members;
@@ -126,7 +97,6 @@ export function copyChainProblem(backupId, targetId) {
 const copyUnavailableReason = (error, targetId) => error.own
   ? `The copy on ${storageName(targetId)} could not be read or did not pass authentication, so the test did not run. ${NO_FALLBACK}`
   : `Backup ${error.backupId}, which this backup builds on, could not be read from ${storageName(targetId)} or did not pass authentication, so the test did not run. ${NO_FALLBACK}`;
-// What the test read, for the result: the main package or the named copy (names and roles only, never paths).
 const sourceRecord = source => source ? { role: source.role === 'copy' ? 'copy' : 'main', targetId: source.targetId ? String(source.targetId).slice(0, 64) : null, name: String(source.name ?? '').slice(0, 80) } : null;
 export const needsExternalStorage = manifest => (manifest?.excludedPaths || manifest?.backupPlan?.coverage?.excludedPaths || []).some(item => item?.requiredForRestore);
 export function createRestoreTest({ siteId, serverId, backupId = null, trigger = 'manual', limits = {}, internet = false, liveServer = false, probe = null, sourceTargetId = null, actor }) {
@@ -163,12 +133,10 @@ export function cancelRestoreTest(testId, actor) {
   return { cancelRequested: !!changed || !!loadTest(testId)?.cancel_requested };
 }
 
-// ---------- verdicts and evidence ----------
 function evidenceFor(test, result, failedStep, checks) {
   const base = { testId: test.id, internet: !!test.limits.internet, checks: checks.length, sourceRole: test.progress?.source?.role === 'copy' || (!test.progress?.source && test.limits.sourceTargetId) ? 'copy' : 'main', ...(test.limits.sourceTargetId ? { sourceTargetId: test.limits.sourceTargetId } : {}) };
   const evidence = [];
   const authentic = checks.find(item => item.kind === 'authentic');
-  // A failed authentication is recorded at once like a scrub does (copy_backup), so only a pass is added here.
   if (authentic?.status === 'passed') evidence.push(['integrity', { ...base, status: 'passed' }]);
   if (result === 'passed') evidence.push(['isolatedRestore', { ...base, status: 'passed' }]);
   else if (failedStep !== 'copy_backup') evidence.push(['isolatedRestore', { ...base, status: 'failed', failedStep }]);
@@ -176,7 +144,6 @@ function evidenceFor(test, result, failedStep, checks) {
   if (data.length) evidence.push(['application', { ...base, status: data.every(item => item.status === 'passed') ? (result === 'passed' ? 'passed' : 'partial') : 'failed', scope: 'configured database checks; application workflows need separate review' }]);
   return evidence;
 }
-// Writes the result once, skips the steps that will not run and leaves clean-up pending when the server was touched.
 function conclude(test, result, { step = test.step, reason = null, checks = [] } = {}) {
   const all = cleanChecks([...(test.checks || []), ...(checks || [])]);
   const at = clock(), failedStep = result === 'passed' ? null : step;
@@ -192,19 +159,15 @@ function conclude(test, result, { step = test.step, reason = null, checks = [] }
     const cleanup = db.prepare('SELECT cleanup FROM restore_tests WHERE id=?').get(test.id).cleanup;
     if (cleanup === 'done') setStep(test.id, 'clean_up', 'skipped', 'Nothing reached the test server.');
     if (['passed', 'failed'].includes(result) && test.backup_id) for (const [kind, evidence] of evidenceFor(test, result, failedStep, all)) recordTestVerification(test.backup_id, kind, evidence, test.job_id);
-    // Keys safe (docs/keys-safe.md): only a passed test whose restored keys matched may say "Verified in a restore test".
     if (result === 'passed' && test.progress.keysVerified?.length) markVerified(test.site_id, test.id, test.progress.keysVerified);
     audit('worker', 'restore_test.' + result, test.site_id, { test: test.id, ...(failedStep ? { step: failedStep } : {}), server: test.server_id });
     return true;
   });
-  // The newest restore test result is part of the Recovery Guide (src/runbook/state.js).
   if (concluded) noteInventoryChange().catch(() => {});
   return concluded;
 }
 
-// ---------- the tick ----------
 const activeJob = testId => db.prepare("SELECT id,status FROM jobs WHERE type='restore-test' AND json_extract(details,'$.testId')=? AND status IN ('test_queued','test_running','test_waiting')").get(testId);
-// The check and the insert share one immediate transaction, so the API and the worker can never both add a step job.
 function ensureJob(test, step) {
   const jobId = id();
   transaction(() => {
@@ -214,7 +177,6 @@ function ensureJob(test, step) {
     db.prepare('UPDATE restore_tests SET job_id=? WHERE id=?').run(jobId, test.id);
   });
 }
-// Backups go first: a test does not start while a backup on the test server is due within the test's time limit.
 function backupDueOn(serverId, untilMs) {
   return !!db.prepare('SELECT 1 FROM policies p JOIN sites s ON s.id=p.site_id WHERE p.enabled=1 AND s.server_id=? AND p.next_run IS NOT NULL AND p.next_run<=? AND p.site_id NOT IN (SELECT site_id FROM site_archives)').get(serverId, iso(untilMs));
 }
@@ -223,7 +185,6 @@ export function tickRestoreTests() {
     try { advance(loadTest(testId)); } catch (error) { console.error(`Restore test ${testId} could not advance: ${error.code ?? error.name}`); }
   }
 }
-// One test, at once: used when a test is created, cancelled or its clean-up retried, so it does not wait for the tick.
 export function advanceRestoreTest(testId) {
   const test = loadTest(testId);
   if (test) advance(test);
@@ -233,7 +194,6 @@ function advance(test) {
   const job = activeJob(test.id);
   if (test.result === null) {
     if (!test.started_at && test.cancel_requested) {
-      // A queued first step that no worker has claimed yet is withdrawn, so the test ends at once.
       const withdrawn = !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status='test_queued'").run(iso(clock()), job.id).changes === 1;
       if (withdrawn) conclude(test, 'cancelled', { step: null, reason: 'The test was cancelled before it started.' });
       return;
@@ -243,8 +203,8 @@ function advance(test) {
       if (deploymentHeld(db)) return;
       const holder = heldBy(test.server_id);
       if (holder && holder !== test.id) return;
-      if (cleanupHeld(test.server_id)) return;  // a server cleanup runs there; start after it (src/cleanup-hold.js)
-      if (launchHeld(test.server_id)) return;  // a launch holds the server; start after it (src/launches/hold.js)
+      if (cleanupHeld(test.server_id)) return;
+      if (launchHeld(test.server_id)) return;
       if (backupDueOn(test.server_id, clock() + test.limits.timeLimitMinutes * 60000)) return;
       ensureJob(test, 'check_space');
       return;
@@ -259,7 +219,6 @@ function advance(test) {
   if (test.cleanup === 'pending' && !job && (!test.cleanup_next_at || Date.parse(test.cleanup_next_at) <= clock())) ensureJob(test, 'clean_up');
 }
 
-// ---------- the worker job ----------
 jobRunners['restore-test'] = executeRestoreTestJob;
 export async function executeRestoreTestJob(job) {
   const { testId, step } = JSON.parse(job.details || '{}');
@@ -274,7 +233,6 @@ export async function executeRestoreTestJob(job) {
   if (after?.result === null && after.step === 'check_health') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_running'").run(job.id);
   else db.prepare("UPDATE jobs SET status=?,stage=?,finished_at=?,error=? WHERE id=? AND status='test_running'").run(error ? 'failed' : 'completed', error ? 'failed' : 'completed', iso(clock()), error, job.id);
 }
-// Cancel and the time limit stop the current helper call (its stdin closes and the helper ends itself).
 async function guarded(test, work) {
   const controller = new AbortController(); let why = null;
   const check = () => {
@@ -289,8 +247,6 @@ async function guarded(test, work) {
   catch (error) { if (why) throw Object.assign(new Error(why), { stopped: why }); throw error; }
   finally { clearInterval(timer); }
 }
-// The container engine of a Podman or rootless backup travels with every step; the helper checks it against what it recorded at
-// prepare, and teardown and the reaper use the recorded one. Nothing here needs it for rootful Docker.
 export function testRuntime(test) {
   try {
     const row = test.backup_id && db.prepare('SELECT manifest FROM backups WHERE id=?').get(test.backup_id);
@@ -317,7 +273,7 @@ async function runStep(test, step) {
         db.prepare("UPDATE restore_tests SET started_at=?,deadline_at=?,step='check_space' WHERE id=? AND started_at IS NULL").run(iso(at), iso(at + test.limits.timeLimitMinutes * 60000), test.id);
       });
     } catch (error) {
-      if (/UNIQUE constraint failed: restore_tests\.server_id/.test(error.message)) return; // another test holds the server; wait
+      if (/UNIQUE constraint failed: restore_tests\.server_id/.test(error.message)) return;
       throw error;
     }
     test = loadTest(test.id);
@@ -339,7 +295,6 @@ function advanceTo(test, step, detail, progress = {}) {
   });
 }
 const addChecks = (test, checks) => { test.checks = cleanChecks([...(test.checks || []), ...(checks || [])]); db.prepare('UPDATE restore_tests SET checks=? WHERE id=? AND result IS NULL').run(JSON.stringify(test.checks), test.id); };
-// A helper verdict ('failed' or 'couldnt_run') ends the test at this step; 'ok' moves on.
 function verdict(test, step, answer) {
   if (answer?.outcome === 'ok') { addChecks(test, answer.checks); return true; }
   conclude(loadTest(test.id), answer?.outcome === 'failed' ? 'failed' : 'couldnt_run', { step, reason: answer?.reason, checks: answer?.checks });
@@ -352,10 +307,8 @@ const STEP_RUNNERS = {
     const missing = test.limits.sourceTargetId ? copyChainProblem(backup.id, test.limits.sourceTargetId) : null;
     if (missing) { conclude(test, 'couldnt_run', { step: 'check_space', reason: missing }); return; }
     const manifest = JSON.parse(backup.manifest || '{}');
-    // An increment restores its whole chain, so the space needed is the chain's sum (docs/incremental-backups.md).
     const need = { bytes: chainSize(backup.id), kind: manifest.kind === 'static' ? 'static' : 'docker', containers: manifest.containers?.length || 1, grouped: (manifest.containers?.length || 0) > 1, architecture: manifest.kind === 'static' ? null : manifest.architecture ?? null, liveServer: !!test.limits.liveServer };
     const answer = await call(test, { operation: 'restore-test-check', testId: test.id, need, limits: helperLimits(test) }, signal);
-    // The test server's CPU count is kept with its facts, so the settings sheet and PUT settings can cap the CPU limit.
     if (Number.isInteger(answer?.facts?.nproc) && answer.facts.nproc >= 1 && answer.facts.nproc <= 4096) db.prepare("UPDATE servers SET capabilities=json_set(COALESCE(capabilities,'{}'),'$.cpus',?) WHERE id=? AND json_valid(COALESCE(capabilities,'{}'))").run(answer.facts.nproc, test.server_id);
     const problem = answer?.problems?.[0] ?? (manifest.kind !== 'static' ? cpuProblem(test.limits.cpus, answer?.facts?.nproc) : null);
     if (problem || answer?.ok !== true) { conclude(loadTest(test.id), 'couldnt_run', { step: 'check_space', reason: problem ?? 'The test server did not pass Check space.' }); return; }
@@ -364,25 +317,21 @@ const STEP_RUNNERS = {
   async copy_backup(test, signal) {
     db.prepare("UPDATE restore_tests SET cleanup='pending' WHERE id=? AND cleanup IS NULL").run(test.id);
     const target = server(test.server_id);
-    // An increment asks for room for its whole chain (`chainLength`) and the helper answers one path per package.
     const prepare = ({ chainLength } = {}) => call(test, { operation: 'restore-test-prepare', testId: test.id, deadline: Date.parse(test.deadline_at) / 1000, grace: Math.min(3600, Math.max(60, Math.round(testTiming.cleanupSeconds * testTiming.scale))), reaper: reaperSource, ...(chainLength ? { chainLength } : {}) }, signal);
     const sourceTargetId = test.limits.sourceTargetId ?? null;
     let upload;
     try { upload = await testTransport.upload(target, test.backup_id, null, { prepare, signal, ...(sourceTargetId ? { sourceTargetId } : {}) }); }
     catch (error) {
       if (signal.aborted) throw error;
-      // Testing a copy: a package missing from that storage or failing there says nothing about the main package.
       if (sourceTargetId && error?.code === 'copy_unavailable') {
         conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: copyUnavailableReason(error, sourceTargetId) });
         return;
       }
-      // A package the tested backup builds on is missing or damaged: the backup cannot be restored as it is.
       if (error?.code === 'chain_broken') {
         conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: error.message, checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
         return;
       }
       if (/checksum differs|unable to authenticate|Unsupported backup format|Truncated backup/i.test(String(error?.message))) {
-        // As a scrub does: the package is marked unverified, so no test, restore or move picks it again.
         transaction(() => {
           recordVerification(test.backup_id, 'integrity', { status: 'failed', method: 'full package authentication failed during an automatic restore test', testId: test.id }, test.job_id);
           db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(test.backup_id);
@@ -434,7 +383,6 @@ const STEP_RUNNERS = {
   },
 };
 
-// ---------- clean-up ----------
 async function runCleanup(test) {
   if (test.cleanup !== 'pending') return;
   setStep(test.id, 'clean_up', 'running');
@@ -465,28 +413,22 @@ async function runCleanup(test) {
     });
   } finally { clearTimeout(timer); }
 }
-// A needs_cleanup test: the administrator asks for one more try (POST /api/restore-tests/:id/cleanup, PR C).
 export function retryRestoreTestCleanup(testId, actor) {
   const changed = db.prepare("UPDATE restore_tests SET cleanup='pending',cleanup_attempts=0,cleanup_next_at=NULL WHERE id=? AND cleanup='failed'").run(testId).changes;
   if (!changed) throw httpError(409, 'NOT_NEEDED', 'This test does not need clean-up.');
   audit(actor, 'restore_test.cleanup_retry', testId, {});
   return { cleanup: 'pending' };
 }
-// Acknowledge only when the test server reports nothing left (POST /api/jobs/:id/recovery, PR C).
 export async function acknowledgeRestoreTestCleanup(testId, actor) {
   const test = loadTest(testId);
   if (!test || test.cleanup !== 'failed') throw httpError(409, 'NOT_NEEDED', 'This test does not need clean-up.');
   const status = await call(test, { operation: 'restore-test-status', testId });
   if (status?.present !== false) throw httpError(409, 'LEFTOVERS', 'The test server still has containers, networks, firewall rules or files from this test.');
-  // Another acknowledge or a retry may have changed the row meanwhile: then nothing is written and nothing audited.
   if (db.prepare("UPDATE restore_tests SET cleanup='acknowledged' WHERE id=? AND cleanup='failed'").run(testId).changes !== 1) throw httpError(409, 'NOT_NEEDED', 'This test does not need clean-up.');
   audit(actor, 'restore_test.recovery_acknowledged', test.site_id, { test: testId });
   return { cleanup: 'acknowledged' };
 }
 
-// ---------- worker start ----------
-// A step that was running when the worker stopped has an unknown outcome on the server: the test ends couldnt_run and
-// its clean-up runs first on the next tick. A clean-up that was running simply runs again.
 export function recoverInterruptedRestoreTests() {
   for (const job of db.prepare("SELECT * FROM jobs WHERE type='restore-test' AND status='test_running'").all()) {
     db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Worker interrupted; the restore test cleans up from its journal.',finished_at=? WHERE id=? AND status='test_running'").run(iso(clock()), job.id);
@@ -498,7 +440,6 @@ export function recoverInterruptedRestoreTests() {
   }
 }
 
-// ---------- read model (the API in PR C builds on this) ----------
 export function testState(test) {
   if (test.result === null) return test.started_at ? 'running' : 'queued';
   if (test.cleanup === 'pending') return 'cleaning';

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {coverageIndex,splitGroup,availableChoices,overlaps,overlapMessage,coveredCaption,hiddenCaption} from '../shared/backup-coverage.js';
-// One container or static website folder belongs to one app: the wizard, the Map "+" and the API share these rules.
 const sites=[
  {id:'media',name:'Gallery',serverId:'host',config:{kind:'docker',containers:['media-web','media-db']}},
  {id:'paper',name:'Paperless',serverId:'host',config:{kind:'docker',containers:['paper-redis']}},
@@ -57,7 +56,6 @@ test('overlaps names taken containers and static folders',()=>{
 });
 
 test('what an edited app already had stays free for it, in the wizard and on the server alike',()=>{
- // An install from before this check: Legacy also backs up media-db, and Old blog the same folder as Blog.
  const legacy={id:'legacy',name:'Legacy',serverId:'host',config:{kind:'docker',containers:['legacy-web','media-db']}};
  const own=coverageIndex([...sites,legacy],'host',{exceptSiteId:'legacy',keep:legacy.config});
  assert.equal(own.containers.has('media-db'),false);

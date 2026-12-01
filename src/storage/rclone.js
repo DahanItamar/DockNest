@@ -1,13 +1,3 @@
-// Cloud-drive and network-share adapter: the bundled `rclone` binary as a transport, one child process per operation
-// (docs/cloud-drives.md). DockNest encrypts every package before it reaches any adapter, so rclone only ever moves
-// ciphertext; its own crypt backend, daemon and mount are never used.
-//  - Configuration: a temporary rclone.conf (mode 0600) in a private folder under DATA_DIR/tmp, passed with --config and
-//    removed in a finally. Secrets never appear in arguments, rclone gets a minimal environment, and its stderr is parsed
-//    for known failures and then dropped (rclone-errors.js).
-//  - If rclone refreshed the OAuth token, the file is read back and the new token is sealed and saved.
-//  - Operations on one destination run one at a time, so two refreshes never race.
-//  - Publication keeps `.partial` + server-side move. syncFile is a check that the file exists: these providers have no
-//    fsync; an upload counts as durable once rclone exits 0 and the size (and Drive's MD5) matches what was streamed.
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -24,11 +14,9 @@ import { fetchAccount } from './account-info.js';
 import { trimTrailing } from '../../shared/trim.js';
 
 export const scheme = 'rclone', label = 'Cloud drive';
-// Rate limits and retries (docs/cloud-drives.md, "Rate limits").
 const SAFE_FLAGS = ['--ask-password=false', '--tpslimit', '8', '--retries', '3', '--low-level-retries', '10', '--timeout', '5m', '--contimeout', '30s', '--log-level', 'ERROR', '--stats', '0'];
 const MAX_OUTPUT = 16 * 1024 * 1024, MAX_STDERR = 64 * 1024;
 
-// ---- confinement ------------------------------------------------------------------------------------------------------
 const rootDir = options => options.root === '/' ? '' : trimTrailing(options.root, '/');
 export function resolve(options, remote) {
   if (typeof remote !== 'string' || /[\u0000-\u001f\u007f\\]/.test(remote)) throw new Error('Backup path is outside managed cloud storage');
@@ -36,14 +24,12 @@ export function resolve(options, remote) {
   if (!normalized.startsWith(rootDir(options) + '/') || normalized === rootDir(options) + '/') throw new Error('Backup path is outside managed cloud storage');
   return normalized;
 }
-// "dn:" is the one remote in every generated config. An SMB share is the first path component of the remote.
 const REMOTE = 'dn';
 function remoteOf(options, value) {
   const share = options.backend === 'smb' ? options.settings?.share + '/' : '';
   return `${REMOTE}:${share}${value.replace(/^\/+/, '')}`;
 }
 
-// ---- configuration file -----------------------------------------------------------------------------------------------
 const plain = value => {
   const text = String(value ?? '');
   if (/[\u0000-\u001f\u007f]/.test(text)) throw new Error('A storage setting holds a control character');
@@ -66,12 +52,10 @@ export function buildConfig(options, secrets) {
 }
 const tokenLine = text => { const match = /^token = (\{.*\})$/m.exec(text); return match ? match[1] : null; };
 
-// ---- processes --------------------------------------------------------------------------------------------------------
 function command(args) {
   const bin = config.rcloneBin;
   return bin.endsWith('.js') ? { cmd: process.execPath, args: [bin, ...args] } : { cmd: bin, args };
 }
-// No RCLONE_* and nothing else from the container's environment: a stray RCLONE_CONFIG_PASS or backend option cannot leak in.
 export function childEnvironment(home) {
   const env = { PATH: process.env.PATH ?? '', HOME: home, TMPDIR: home, LANG: 'C' };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
@@ -88,8 +72,6 @@ async function acquire(key) {
   return () => { release(); if (locks.get(key) === chain) locks.delete(key); };
 }
 const tempRoot = () => path.join(config.dataDir, 'tmp');
-// Once per process, before the first folder is made: every rclone-* folder found now was left by a crash (none can be live yet),
-// so all of them go, whatever their age. Every caller waits for the same sweep, so it never meets a folder made after it began.
 let sweeping = null;
 function sweepStale() {
   sweeping ??= (async () => {
@@ -97,7 +79,7 @@ function sweepStale() {
       for (const name of await readdir(tempRoot())) {
         if (name.startsWith('rclone-')) await rm(path.join(tempRoot(), name), { recursive: true, force: true }).catch(() => {});
       }
-    } catch { /* no folder yet */ }
+    } catch {  }
   })();
   return sweeping;
 }
@@ -108,8 +90,6 @@ export async function privateFolder() {
 }
 const secretsOf = options => (options.persist === false ? options.secrets : loadSecrets(options.id)) ?? options.secrets ?? {};
 
-// Starts rclone with a fresh private config and holds the destination's lock until the process has ended and the folder is
-// removed. Resolves { child, finished } where `finished` is { code, stderr, spawnFailed }.
 async function launch(options, args, { input = false } = {}) {
   const release = await acquire(options.id ?? 'unsaved');
   let folder;
@@ -126,7 +106,7 @@ async function launch(options, args, { input = false } = {}) {
       child.once('error', () => { spawnFailed = true; resolveRun({ code: -1, stderr: '', spawnFailed }); });
       child.once('close', code => resolveRun({ code, stderr, spawnFailed }));
     }).then(async result => {
-      try { await writeBack(options, file, secrets); } catch { /* the old token stays; the next operation refreshes again */ }
+      try { await writeBack(options, file, secrets); } catch {  }
       if (result.code === 0 && options.persist !== false && options.id && !options.settings?.account) learnAccount(options.id).catch(() => {});
       try { await rm(folder, { recursive: true, force: true }); } finally { release(); }
       return result;
@@ -164,7 +144,6 @@ async function run(options, args, { input, stdin, limit = MAX_OUTPUT } = {}) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// ---- version ----------------------------------------------------------------------------------------------------------
 let checkedVersion = null;
 export async function version() {
   if (checkedVersion) return checkedVersion;
@@ -185,7 +164,6 @@ export async function version() {
   return (checkedVersion = { major, minor, patch });
 }
 export const resetVersionCheck = () => { checkedVersion = null; };
-// Hides a password as rclone stores it in a config file. `rclone obscure -` reads it from stdin, so it is never an argument.
 export async function obscure(options, secret) {
   const { cmd, args } = command(['obscure', '-']);
   return new Promise((resolveRun, reject) => {
@@ -199,7 +177,6 @@ export async function obscure(options, secret) {
   });
 }
 
-// ---- operations -------------------------------------------------------------------------------------------------------
 const baseName = value => value.slice(value.lastIndexOf('/') + 1), parentOf = value => value.slice(0, value.lastIndexOf('/')) || '/';
 const attributes = item => {
   const size = Number(item.Size), mtime = new Date(item.ModTime || 0);
@@ -217,7 +194,6 @@ export async function statFile(options, value, { hash = false } = {}) {
   return attributes(item);
 }
 const isMissing = error => error?.code === 'ENOENT';
-// Google Drive allows two files with one name, so its listing is counted instead of trusting a single answer.
 async function nameCount(options, value) {
   let items;
   try { items = await lsjson(options, parentOf(value), ['--files-only']); } catch (error) { if (isMissing(error)) return 0; throw error; }
@@ -248,8 +224,6 @@ export async function openRead(options, value, { start, end } = {}) {
   output.once('close', () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   return output;
 }
-// Streams to the temporary name with `rcat`. The name must be free first; afterwards the provider is asked for the size
-// (and Drive's MD5) and both must match what was streamed.
 export function openWrite(options, value) {
   let proc = null, written = 0, failed = null;
   const md5 = createHash('md5');
@@ -300,7 +274,6 @@ export async function removeDirectory(options, value) {
   for (const name of ['payload.enc.partial', 'payload.enc']) { try { await removeFile(options, value + '/' + name); } catch (error) { if (!isMissing(error)) throw error; } }
   try { await run(options, ['rmdir', remoteOf(options, value)]); } catch (error) { if (!isMissing(error)) throw error; }
 }
-// Files below a managed directory, as storage values.
 export async function list(options, value) {
   const items = await lsjson(options, value, ['--recursive', '--files-only']);
   return (items ?? []).map(item => ({ value: value.replace(/\/+$/, '') + '/' + item.Path, size: Number(item.Size) }));
@@ -323,12 +296,11 @@ export async function test(options) {
     if (!await absent(options, published)) throw new Error('Storage delete verification failed');
     return { connected: true, writeVerified: true, copyVerified: true, readVerified: true, rangeVerified: true, deleteVerified: true, duplicateCheck: options.backend === 'drive' };
   } finally {
-    for (const value of [temporary, published]) { try { await removeFile(options, value); } catch (error) { if (!isMissing(error)) { /* cleanup is best effort after a failed probe */ } } }
+    for (const value of [temporary, published]) { try { await removeFile(options, value); } catch (error) { if (!isMissing(error)) {  } } }
   }
 }
 
 const readings = new Map();
-// Free and total space as the provider reports it (`rclone about`); otherwise the size the owner typed; otherwise unbounded.
 export async function capacity(options, { maxAgeMs = 0, managedBytes = 0 } = {}) {
   const cached = readings.get(options.id);
   let about = cached && Date.now() - cached.at < maxAgeMs ? cached.about : undefined;
@@ -344,14 +316,10 @@ export async function capacity(options, { maxAgeMs = 0, managedBytes = 0 } = {})
   if (options.capacity > 0) return { ...common, used: managedBytes, total: options.capacity, available: Math.max(0, options.capacity - managedBytes), capacitySource: 'configured', estimated: true };
   return { ...common, used: managedBytes, total: null, available: null, unbounded: true, capacitySource: 'cloud-storage', estimated: false };
 }
-// Account name or e-mail the provider reports for the stored access token, or null. Best effort: a failure is not a failed
-// connect, test or backup (src/storage/account-info.js).
 export async function account(options) {
   if (!BACKENDS[options.backend]?.oauth) return null;
   return fetchAccount(options.backend, secretsOf(options).token?.access_token);
 }
-// A saved destination without an account name learns it once, after its first successful operation or test, so existing
-// destinations show it without a new sign-in. Once per destination per run; never throws.
 const accountTried = new Set();
 export async function learnAccount(targetId) {
   if (accountTried.has(targetId)) return null;
@@ -364,8 +332,6 @@ export async function learnAccount(targetId) {
     return found;
   } catch { return null; }
 }
-// The drives the signed-in account can use, for the short list shown after sign-in. OneDrive asks Microsoft Graph with the
-// fresh access token; Google Drive has `rclone backend drives`. A failure is an error, never an empty list.
 export async function drives(options) {
   if (options.backend === 'onedrive') return listOneDrives(secretsOf(options).token?.access_token);
   let data;

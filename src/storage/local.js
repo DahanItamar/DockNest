@@ -1,4 +1,3 @@
-// Local filesystem adapter (tests and explicitly allowed deployments only).
 import { createReadStream, createWriteStream } from 'node:fs';
 import { stat, mkdir, rename, rm, realpath, statfs, open as openFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,14 +10,12 @@ export async function localPath(file){
  return value;
 }
 async function syncLocalDirectories(...directories){
- // Windows does not support opening directory handles for fsync through this API.
  if(process.platform==='win32')return;
  const pending=new Set();
  for(let directory of directories){
   directory=path.resolve(directory);
   while(!pending.has(directory)){pending.add(directory);const parent=path.dirname(directory);if(parent===directory)break;directory=parent;}
  }
- // Sync descendants before ancestors so newly created backup directories survive too.
  for(const directory of [...pending].sort((a,b)=>b.length-a.length)){
   const handle=await openFile(directory,'r');try{await handle.sync();}finally{await handle.close();}
  }
@@ -31,7 +28,6 @@ export async function statFile(file){const value=await localPath(file),attrs=awa
 export async function openRead(file,options={}){return createReadStream(await localPath(file),options);}
 export async function openWrite(file){return createWriteStream(file,{flags:'wx',mode:0o600});}
 export async function syncFile(file){
- // Windows FlushFileBuffers requires a writable handle; POSIX fsync can use r.
  const value=await localPath(file),handle=await openFile(value,process.platform==='win32'?'r+':'r');
  try{await handle.sync();}finally{await handle.close();}
  await syncLocalDirectories(path.dirname(value));

@@ -1,4 +1,3 @@
-// The global brake on guessing the system password, and the password length rule for NEW passwords only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -66,7 +65,6 @@ test('new system passwords are 12 to 128 characters; the bounds are inclusive an
 });
 
 test('signing in still accepts any stored password: only new passwords follow the new length rule', async () => {
-  // The login, verify and reauth bodies use a length-1 to 256 schema, not the new-password rule (src/auth.js passwordSchema).
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/auth.js', import.meta.url), 'utf8');
   assert.match(source, /const passwordSchema=z\.string\(\)\.min\(1\)\.max\(256\);/);
@@ -77,7 +75,6 @@ test('signing in still accepts any stored password: only new passwords follow th
   assert.match(source, /password:newPasswordSchema,setupToken/);
 });
 
-// ---- the owner is never kept out by someone else's guessing ----
 const { rememberSignIn, knownSignIn, forgetKnownSignIns, DEVICE_COOKIE, KNOWN_MS } = await import('../src/login-guard.js');
 const { digest } = await import('../src/crypto.js');
 const request = (ip, cookie) => ({ ip, headers: cookie ? { cookie } : {} });
@@ -114,7 +111,6 @@ test('a forged, tampered, expired or revoked cookie is ignored', () => {
   const forged = [`${cookie.name}=${id}.${'A'.repeat(signature.length)}`, `${cookie.name}=${id}`, `${cookie.name}=${id}.${signature}.x`, `${cookie.name}=${id.slice(1)}.${signature}`, `${cookie.name}=abc.def`, `${cookie.name}=`,
     `${cookie.name}=${'z'.repeat(32)}.${signature}`];
   for (const value of forged) assert.equal(guard(request('203.0.113.9', value)).passed, false, value.slice(0, 40));
-  // A validly signed id that was never stored (or whose row has expired) is no better.
   db.prepare("UPDATE rate_limits SET reset_at=? WHERE key LIKE 'device:%'").run(Date.now() - 1);
   assert.equal(guard(request('203.0.113.9', `${cookie.name}=${cookie.value}`)).passed, false, 'expired');
   db.prepare("DELETE FROM rate_limits WHERE key LIKE 'login-ok:%'").run();

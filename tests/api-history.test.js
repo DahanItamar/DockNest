@@ -23,7 +23,6 @@ db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?
 const stamp=index=>new Date(Date.UTC(2026,0,1,0,0,index)).toISOString();
 function backup(name,capturedAt){db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(name,site,job,capturedAt,join(directory,'private-'+name),100,'a'.repeat(64),'{}',0,1,capturedAt);}
 function request(route){return fetch(base+route,{headers:{Cookie:'dbm_session='+token,Origin:process.env.APP_ORIGIN,'x-csrf-token':csrf}});}
-// Counts statements that read verification evidence so list endpoints cannot regress to one query per backup.
 function countVerificationQueries(){
  const prepare=db.prepare,counter={count:0,restore:()=>{db.prepare=prepare;}};
  db.prepare=function(sql,...rest){if(/FROM backup_verifications\b/.test(sql))counter.count++;return prepare.call(this,sql,...rest);};

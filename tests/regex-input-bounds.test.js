@@ -1,5 +1,3 @@
-// Long request values handled in linear time (CodeQL js/polynomial-redos): each input below held the event loop for
-// seconds or more with the regular expression it replaced. The bound is generous; a regression is orders of magnitude slower.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { trimTrailing } from '../shared/trim.js';

@@ -1,6 +1,3 @@
-// The in-house Recovery Guide PDF writer (src/runbook/pdf.js), its fonts and its bidi pass: pinned font files, the
-// golden structure (xref offsets, object count, trailer), escaping (injected PDF operators stay text), right-to-left
-// Hebrew mixed with Latin text and digits, the ToUnicode round trip, the "Contains secrets" mark and the limits.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,7 +57,6 @@ test('golden structure: header, xref offsets of every object, object count and t
   assert.deepEqual(renderPdf(sample, { title: 'Recovery Guide', createdAt }), pdf, 'the same input gives the same bytes');
   assert.match(readText(pdf), /Start here[\s\S]*1\.\nOpen Storage\.[\s\S]*git clone --branch v3\.0\.0/);
   assert.match(readText(pdf), /Page 1 of 1/);
-  // The only links are the two DockNest credit links, real URI annotations, and nothing from the input.
   assert.deepEqual([...text.matchAll(/\/URI \(([^)]*)\)/g)].map(match => match[1]).sort(), ['https://github.com/DahanItamar/DockNest', 'https://trydocknest.com']);
   assert.equal([...text.matchAll(/\/Subtype \/Link/g)].length, 2);
   assert.ok(/\/Subtype \/Image [^>]*\/SMask/.test(text) && text.includes('/Im1'), 'the DockNest mark is in the page header as an image with a transparent background');

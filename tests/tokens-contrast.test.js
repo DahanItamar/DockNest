@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-// WCAG 2.x contrast gate for the DockNest v2 tokens in web/tokens.css. Parses only the token section
 // (before the "@aliases" marker): plain :root{} rules are light, :root[data-theme=dark]{} rules override
-// them for dark. Rules inside @media are ignored. Text pairs need 4.5:1; UI, border and focus pairs 3:1.
 const file = readFileSync(new URL('../web/tokens.css', import.meta.url), 'utf8');
 const css = file.split('@aliases')[0].replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -18,8 +16,6 @@ function topLevelRules(text) {
   return rules;
 }
 const decls = body => Object.fromEntries([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);?/g)].map(m => [m[1], m[2].trim()]));
-// Accents: Teal is the default (plain :root); Blue, Indigo and Orange override through :root[data-accent=NAME] (light) and
-// :root[data-accent=NAME][data-theme=dark]. Every accent is gated in both themes.
 const ACCENTS = ['teal', 'blue', 'indigo', 'orange', 'pink'];
 const light = {}, darkOnly = {}, accentLight = {}, accentDark = {};
 for (const [sel, body] of topLevelRules(css)) {
@@ -57,8 +53,6 @@ const lum = ([r, g, b]) => { const f = c => { c /= 255; return c <= .03928 ? c /
   return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
 
-// [foreground, background, minimum, category]. Alpha colours are composited over the
-// background, and an alpha background over --dn-bg-surface.
 const T = 4.5, L = 3, U = 3;
 const pairs = [];
 const add = (fgs, bgs, min, cat) => { for (const f of fgs) for (const b of bgs) pairs.push([f, b, min, cat]); };
@@ -70,7 +64,6 @@ add(['--dn-text-on-solid'], ['--dn-brand-solid', '--dn-brand-solid-hover', '--dn
 add(['--dn-warning-on-solid'], ['--dn-warning-solid', '--dn-warning-solid-hover'], T, 'text-on-solid');
 add(['--dn-text-on-solid-muted'], ['--dn-brand-solid', '--dn-chrome-solid'], T, 'text-on-solid');
 add(['--dn-text-on-solid'], ['--dn-chrome-solid', '--dn-chrome-solid-hover'], T, 'text-on-solid');
-// Chrome (blue) roles: nav current item, header accents, icon chips
 add(['--dn-chrome-text'], [...neutralBgs, '--dn-chrome-surface', '--dn-chrome-chip'], T, 'chrome-text');
 add(['--dn-brand-text'], ['--dn-brand-chip'], T, 'chrome-text');
 add(['--dn-brand-text-soft'], ['--dn-bg-selected', '--dn-brand-surface'], T, 'text');
@@ -86,9 +79,7 @@ add(['--dn-share-issued-text'], ['--dn-share-issued-surface'], T, 'feature-text'
 add(['--dn-share-confirmed-text'], ['--dn-share-confirmed-surface'], T, 'feature-text');
 add(['--dn-text-primary'], ['--dn-map-canvas'], T, 'feature-text');
 add(['--dn-text-tertiary'], ['--dn-map-canvas'], T, 'feature-text');
-// Large text (>=24px or >=18.66px bold): page titles may use secondary on app bg.
 add(['--dn-text-tertiary'], ['--dn-bg-app', '--dn-bg-surface'], L, 'large-text');
-// UI component boundaries and state indicators (WCAG 1.4.11).
 add(['--dn-border-strong'], neutralBgs, U, 'ui-border');
 add(['--dn-focus-color'], [...neutralBgs, '--dn-brand-surface', '--dn-bg-selected'], U, 'focus-ring');
 add(['--dn-brand-solid'], ['--dn-bg-surface', '--dn-bg-app', '--dn-bg-subtle'], U, 'ui-solid-vs-surface');
@@ -101,7 +92,6 @@ add(['--dn-share-pending-border'], ['--dn-bg-surface', '--dn-share-pending-surfa
 add(['--dn-safe-locked-icon'], ['--dn-safe-locked-surface', '--dn-bg-surface'], U, 'feature-graphic');
 add(['--dn-safe-unlocked-icon'], ['--dn-safe-unlocked-surface', '--dn-bg-surface'], U, 'feature-graphic');
 add(['--dn-viz-1', '--dn-viz-2', '--dn-viz-3', '--dn-viz-4'], ['--dn-bg-surface'], U, 'data-viz');
-// Decorative (reported, not gated): dividers and card edges are not required to identify a control.
 add(['--dn-border-subtle', '--dn-border'], ['--dn-bg-surface', '--dn-bg-app'], 0, 'decorative');
 for (const s of ['success', 'warning', 'danger', 'info']) add([`--dn-${s}-border`], [`--dn-${s}-surface`], 0, 'decorative');
 

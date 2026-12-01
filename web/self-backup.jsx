@@ -11,7 +11,6 @@ import { ReportProblem } from './report/ReportProblem.jsx';
 import { buildSelfBackupReport } from './report/builders.js';
 import {catalogued,EXPLAIN} from './report/catalogue.js';
 
-// The server records one of three fixed messages (src/self-backup.js); only which one it was is reported, never the text.
 export function selfBackupFailureFacts(run){
  const text=typeof run?.error==='string'?run.error:'';
  return {destination:run?.storage?.mode,ended:text.startsWith('Worker interrupted.')?'worker-interrupted':/deployment/i.test(text)&&!/^(Self|DockNest) [Bb]ackup failed\./.test(text)?'deployment-hold':'failed'};

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { evaluateMove, cpuFit, planPorts, maskValue, estimateDowntime, describeDuration, preflightHash, PORT_SEARCH_RANGE } from '../src/moves/preflight.js';
 
 const GiB = 1024 ** 3;
-// A Compose site that can move without notes. Each test changes only what it is about.
 function facts(change = f => f) {
   const base = {
     site: { id: 'site', name: 'Shop', kind: 'compose', domains: ['shop.example.com'], containerCount: 2, architecture: 'x86_64', packageBytes: 2 * GiB,
@@ -142,7 +141,6 @@ test('planPorts remaps only conflicts, keeps host IPs, honours reservations and 
     { hostIp: '0.0.0.0', protocol: 'udp', containerPort: 9000, from: 9000, to: 9001 },
   ]);
   assert.equal(new Set(map.map(item => item.to)).size, map.length);
-  // Input order does not change the result.
   assert.deepEqual(planPorts([...bindings].reverse(), [8080, 8082, 9000]).map, map);
   assert.deepEqual(planPorts([{ hostPort: 65535, containerPort: 1 }], [65535]).exhausted.length, 1, 'never past 65535');
   assert.deepEqual(planPorts([], [1, 2]), { map: [], exhausted: [] });
@@ -168,7 +166,6 @@ test('downtime estimate is honest and explained', () => {
   const unknown = evaluateMove(facts(f => { f.site.timings = undefined; }));
   assert.equal(unknown.canStart, true); assert.match(only(unknown, 'downtime')[0].text, /cannot estimate the downtime yet/);
   assert.equal(unknown.sentence, 'Shop is ready to move to new-srv. It stays online while the copy is tested.');
-  // Owner decision: more than 30 minutes is an amber warning that needs "Move anyway", never a refusal.
   const long = evaluateMove(facts(f => { f.site.timings = { backupSeconds: 1500, restoreSeconds: 900 }; }));
   assert.equal(long.canStart, true); assert.equal(long.needsMoveAnyway, true);
   assert.equal(only(long, 'downtime')[0].status, 'warn'); assert.match(only(long, 'downtime')[0].text, /Move anyway/);
@@ -250,7 +247,6 @@ test('a mount a copy cannot read blocks the move; CPU limits the new server must
   assert.deepEqual(cpuFit(null, null, 1), { cpus: null, cpuset: null });
 });
 
-// Keys safe: owners, modes and the target file system (docs/adr-3.0.0-keys-safe.md, section 6).
 const own = result => result.details.checks.filter(item => ['owner-map', 'file-mode', 'target-filesystem'].includes(item.id));
 test('a normal pair of servers shows no ownership notes and stays ready', () => {
   const result = evaluateMove(facts());
@@ -303,7 +299,6 @@ test('owner decision: findings are warnings that need "I checked these"; a faile
   const failed = evaluateMove(facts(f => { delete f.source.ownership; }));
   assert.equal(failed.canStart, false); assert.equal(failed.needsOwnershipCheck, false, 'a missing probe blocks; a tick cannot override it');
   assert.notEqual(preflightHash(remapped), preflightHash(evaluateMove(facts())), 'the acknowledgement need is part of what was reviewed');
-  // A tick covers the notes that were shown: a new or different note (still needing a tick) changes the hash.
   const both = evaluateMove(facts(f => { f.target.ownership.engine.mode = 'userns'; f.source.ownership.modes.truncated = true; f.source.ownership.modes.scanned = 20000; }));
   assert.equal(both.needsOwnershipCheck, true);
   assert.notEqual(preflightHash(both), preflightHash(remapped), 'an extra note needs a fresh review');

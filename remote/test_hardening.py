@@ -1,11 +1,7 @@
-"""Copies keep the original's hardening (issue 145): restores, restore tests and moves reproduce CapDrop, CapAdd within
-Docker's defaults, ReadonlyRootfs (with its RAM folders), no-new-privileges, seccomp and AppArmor, or refuse with a
-reason; each new copy of a hardened container is inspected before it starts. Docker is faked here; real Docker runs in
-scripts/integration-copies.js, integration-restore-test.js and integration-move.js. Run: python3 remote/test_hardening.py"""
 import unittest, tempfile, pathlib, json, os, sys, hashlib
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 PROFILE={'defaultAction':'SCMP_ACT_ERRNO','syscalls':[{'names':['read','write','exit_group'],'action':'SCMP_ACT_ALLOW'}]}
@@ -15,7 +11,6 @@ def container(name='app',networks=None,**host):
         'NetworkSettings':{'Networks':networks or {}},'Mounts':[]}
 
 def created_host_config(args):
-    """What Docker stores for `docker create` flags: the CLI reads a seccomp profile file and stores its contents."""
     hc={'CapDrop':[],'CapAdd':[],'SecurityOpt':[],'ReadonlyRootfs':'--read-only' in args,'Privileged':'--privileged' in args,'Tmpfs':{}}
     for i,arg in enumerate(args[:-1]):
         value=args[i+1]
@@ -29,7 +24,6 @@ def created_host_config(args):
     return hc
 
 class FakeCreates:
-    """Patches helper.docker for create (and the calls around it) and helper.inspect to report what was created."""
     def __init__(self,mutate=None):self.creates={};self.calls=[];self.mutate=mutate or (lambda hc:hc)
     def inspect(self,ids):return [{'Id':cid,'Name':'/'+cid,'State':{'Running':True},'NetworkSettings':{'Networks':{}},'HostConfig':self.mutate(created_host_config(self.creates[cid]))} for cid in ids]
 
@@ -63,7 +57,7 @@ class SecurityOptionTests(unittest.TestCase):
         for option in ['seccomp=unconfined','seccomp:unconfined']:self.assertEqual(self.args(option),['--security-opt','seccomp=unconfined'])
         self.assertEqual(self.args('seccomp=builtin'),[],'builtin is the default profile')
     def test_a_custom_seccomp_profile_is_written_privately_and_passed_by_path(self):
-        stored='seccomp='+json.dumps(PROFILE,separators=(',',':'))  # Docker stores the profile contents
+        stored='seccomp='+json.dumps(PROFILE,separators=(',',':'))
         with tempfile.TemporaryDirectory() as d:
             args=helper.hardening_args(container(SecurityOpt=[stored]),d)
             self.assertEqual(args[0],'--security-opt');path=pathlib.Path(args[1].split('=',1)[1])
@@ -76,12 +70,11 @@ class SecurityOptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             profile=pathlib.Path(d)/'profile.json';profile.write_text(json.dumps(PROFILE))
             if os.name=='posix':
-                # Read the written copy while d still exists.
                 args=helper.hardening_args(container(SecurityOpt=['seccomp='+str(profile)]),d)
                 self.assertEqual(json.loads(pathlib.Path(args[1].split('=',1)[1]).read_text()),PROFILE)
             fifo=pathlib.Path(d)/'fifo.json'
             if hasattr(os,'mkfifo'):
-                os.mkfifo(fifo)  # a FIFO never hangs the helper: opened non-blocking, refused as not a file
+                os.mkfifo(fifo)
                 with self.assertRaisesRegex(ValueError,'not on this server'):self.args('seccomp='+str(fifo))
     def test_apparmor_profiles_must_be_loaded_here(self):
         with tempfile.TemporaryDirectory() as d:
@@ -96,7 +89,6 @@ class SecurityOptionTests(unittest.TestCase):
             with self.assertRaises(ValueError,msg=option):self.args(option)
         with self.assertRaisesRegex(ValueError,'security option mask'):self.args('mask=/proc')
     def test_options_that_only_turn_protection_off_are_left_out_so_the_copy_is_stricter(self):
-        # Upgrade safety: these sites restored before 2.14.0 (the option was dropped); they still do.
         for option in ['systempaths=unconfined','systempaths:unconfined','writable-cgroups=true','writable-cgroups=false']:self.assertEqual(self.args(option),[],option)
         self.assertEqual(helper.hardening(container(SecurityOpt=['systempaths=unconfined','writable-cgroups=false']))['relaxed'],['systempaths=unconfined'])
     def test_selinux_labels_are_kept(self):
@@ -112,7 +104,6 @@ class ShortfallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:copy={'Name':'/x','HostConfig':created_host_config(helper.hardening_args(o,d)+['img'])}
         self.assertIsNone(helper.hardening_shortfall(o,copy))
     def test_a_copy_that_drops_more_passes(self):
-        # A restore test with internet drops NET_ADMIN on top.
         o=container(CapDrop=['NET_RAW'])
         self.assertIsNone(helper.hardening_shortfall(o,container(CapDrop=['NET_RAW','NET_ADMIN'])))
     def test_each_lost_protection_is_named(self):
@@ -129,7 +120,6 @@ class ShortfallTests(unittest.TestCase):
         self.assertIn('masked system paths',helper.hardening_shortfall(container(),container(SecurityOpt=['systempaths=unconfined'])))
         self.assertIsNone(helper.hardening_shortfall(container(SecurityOpt=['systempaths=unconfined']),container()),'the stricter copy passes')
     def test_compose_copies_are_always_inspected_and_never_weaker(self):
-        # A Compose copy is built from the site's files, which may add what the original never had.
         plain=container('web')
         for weaker in [['seccomp=unconfined'],['apparmor=unconfined'],['label=disable'],['systempaths=unconfined']]:
             with patch('helper.inspect',return_value=[container('copy',SecurityOpt=weaker)]),self.assertRaises(ValueError,msg=weaker):helper.verify_hardening([plain],['cid'],every=True)
@@ -145,7 +135,6 @@ class ShortfallTests(unittest.TestCase):
         with patch('helper.inspect',return_value=[container()]),self.assertRaisesRegex(ValueError,'read-only root'):helper.verify_hardening([container(ReadonlyRootfs=True)],['cid'])
 
 class ComposeTests(unittest.TestCase):
-    """The Compose allow-list and the move plan (restore_network_plan) agree on capabilities."""
     def config(self,**service):return {'services':{'web':{'image':'x',**service}},'networks':{'default':{'name':'shop_default'}},'volumes':{}}
     def manifest(self):return {'containers':[{**container('web',{'shop_default':{}}),'Mounts':[]}]}
     def test_default_only_cap_add_is_accepted_by_both_the_plan_and_the_allow_list(self):
@@ -191,7 +180,6 @@ class MovePreflightFactTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name=='posix','Restore test journals sync directories (POSIX only)')
 class RestoreTestCopyTests(unittest.TestCase):
-    """A hardened site is testable: the restore test copy gets the original's protections and is checked."""
     def run_test(self,host,mutate=None,internet=False):
         import test_restore_tests as rt
         m=rt.manifest();m['containers'][0]['HostConfig'].update(host)

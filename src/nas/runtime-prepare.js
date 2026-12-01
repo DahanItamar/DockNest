@@ -3,18 +3,11 @@ import { identityFor, sudoPrefix } from './command.js';
 import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from './mounts.js';
 import { ensureRuntimeImage } from './runtime-image.js';
 
-// Before a helper call on a server that uses the helper runtime container: make sure the pinned image is loaded, and
-// compute the folders the call may see. The folders come from DockNest's own stored facts and the request's config, plus
-// the bind mounts Docker reports for the app's containers; a helper request can never add a mount of its own.
-// Calls that only look (discovery, tests, readiness) skip a folder the deny-list refuses; every other call refuses
-// as a whole, so a backup never silently misses a folder.
 const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore']);
-// Bind mounts every container has and no backup holds (the host's clock and name files, the Docker socket). They are left out of
-// the helper's folders on purpose: the helper never copies them, and they must not make a whole backup refuse.
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const CACHE_MS = 5 * 60 * 1000;
-const ready = new Map(); // server id -> { runId, until }
+const ready = new Map();
 
 const parent = path => (typeof path === 'string' && path.startsWith('/') ? posix.dirname(path) : null);
 export function requestPaths(server, request, facts) {
@@ -41,10 +34,6 @@ async function containerNames(run, lead, request) {
   return out.code === 0 ? String(out.stdout).split('\n').map(line => line.trim()).filter(line => /^[a-f0-9]{64}$/.test(line)).slice(0, 200) : [];
 }
 
-// The deny-list is checked on the path as written and again on where it really points: a link from an app folder to /etc is
-// refused. The folder is then mounted from the resolved path (src) at the path the helper uses (dst), so a link swapped in
-// after this check cannot change what is mounted. realpath -e runs on the server with a fixed argv. DockNest's own staging folder may not exist yet: it is created
-// (mkdir -p, owner only) and resolved again; any other folder that does not exist is refused.
 async function resolvedMount(run, lead, path, { nasKind, create }) {
   let out = await run([...lead, 'realpath', '-e', '--', path]).catch(() => ({ code: 1, stdout: '' }));
   if (out.code !== 0 && create) {
@@ -70,7 +59,6 @@ export async function computeRuntimeMounts({ server, request, run, identity, nas
   return computeMounts(allowed, { nasKind });
 }
 
-// Returns the ssh options with runtimeMounts filled in; host-runtime servers get the options back unchanged.
 export async function prepareRuntime(server, request, options = {}, { connect, makeRunner }) {
   const { runtime, identity, nasKind } = identityFor(server);
   if (runtime !== 'container') return options;
@@ -88,5 +76,4 @@ export async function prepareRuntime(server, request, options = {}, { connect, m
     return { ...withImage, runtimeMounts: await computeRuntimeMounts({ server, request, run, identity, nasKind }) };
   } finally { client.end(); }
 }
-// Called when a server's connection details change, so the next call checks the image again.
 export const forgetRuntime = serverId => ready.delete(serverId);

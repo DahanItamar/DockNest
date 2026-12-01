@@ -1,19 +1,14 @@
-"""Image archive names from Podman (docs/podman-rootless.md). Run: python3 remote/test_podman_image_names.py
-A DockNest backup saves images by ID, and a restore refuses an archive that names any image. Podman's `save` writes an image that has no
-name as localhost/<id>:latest. Only that exact form, with the ID of the image the archive's own manifest holds, is accepted; every
-near miss and every real tag is still refused before anything is loaded. Fake archives; no engine runs."""
 import hashlib, io, json, pathlib, sys, tarfile, tempfile, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 
 CONFIG = b'{"architecture":"amd64","os":"linux","config":{}}'
 OTHER_CONFIG = b'{"architecture":"arm64","os":"linux","config":{}}'
-ID = hashlib.sha256(CONFIG).hexdigest()        # the ID of an image is the SHA-256 of its config file
+ID = hashlib.sha256(CONFIG).hexdigest()
 OTHER = hashlib.sha256(OTHER_CONFIG).hexdigest()
 def archive(folder, tags, config=None, extra=None, name='images.tar', content=CONFIG):
-    """A docker-archive with one image: its config file (named config, holding `content`) and a manifest naming `tags`."""
     path = pathlib.Path(folder) / name
     config = config or ID + '.json'
     members = {'manifest.json': json.dumps([{'Config': config, 'RepoTags': tags, 'Layers': []}]).encode(), config: content, **{k: v.encode() for k, v in (extra or {}).items()}}
@@ -51,7 +46,6 @@ class NameTests(unittest.TestCase):
         for config in ('../%s.json' % ID, ID[:63] + '.json', 'config.json'):
             self.assertIsNotNone(self.load(['localhost/%s:latest' % ID], config=config)[0], config)
     def test_the_config_file_must_hash_to_the_id_in_the_name(self):
-        # A config file only called <id>.json is not enough: its bytes must hash to that ID.
         error, loaded = self.load(['localhost/%s:latest' % ID], content=OTHER_CONFIG)
         self.assertIsNotNone(error, 'the file is named for ID but holds another config'); self.assertFalse(loaded)
         error, loaded = self.load(['localhost/%s:latest' % ID], content=CONFIG + b' ')
@@ -59,10 +53,8 @@ class NameTests(unittest.TestCase):
         error, loaded = self.load(['localhost/%s:latest' % ID], content=b'')
         self.assertIsNotNone(error); self.assertFalse(loaded)
     def test_a_config_hex_that_differs_from_the_tag_hex_is_refused(self):
-        # The config file hashes to OTHER and is named for OTHER, while the tag carries ID.
         error, loaded = self.load(['localhost/%s:latest' % ID], config=OTHER + '.json', content=OTHER_CONFIG)
         self.assertIsNotNone(error); self.assertFalse(loaded)
-        # The reverse: the tag carries OTHER while the config (named and hashing to ID) belongs to another image.
         error, loaded = self.load(['localhost/%s:latest' % OTHER])
         self.assertIsNotNone(error); self.assertFalse(loaded)
     def test_a_missing_or_oversized_config_member_is_refused(self):
@@ -123,7 +115,6 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(helper.Runtime().save_arguments(), ['save'])
         self.assertEqual(helper.Runtime().argv(*helper.Runtime().save_arguments(), 'sha256:a'), ['docker', 'save', 'sha256:a'])
     def test_both_saves_pass_the_number_of_images(self):
-        # engine_save: two references become one multi-image archive; one stays a plain docker archive.
         import os
         with tempfile.TemporaryDirectory() as folder:
             seen = []

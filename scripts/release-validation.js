@@ -1,14 +1,3 @@
-// Real end-to-end release validation: a DockNest 2.0.0 installation (the repo's own compose.yaml, read-only containers,
-// the real named volume) is upgraded to TARGET exactly as the release notes say, drained, downgraded and upgraded again
-// with scripts/upgrade.sh, and its data and configuration are compared at every step. Linux with Docker only.
-// Usage: node scripts/release-validation.js [--target vX.Y.Z | --candidate <commit sha>] [--out DIR] [--allow-local]
-// (default target: newest final tag). --candidate validates an untagged commit as the release its package.json names: the
-// version tag is created only inside the throwaway clone, never in this repository, and nothing is pushed anywhere.
-// Needs the release tags in the repository it runs from (fetch-depth 0). Throwaway credentials only; nothing secret is
-// printed, written to the evidence directory or kept after the run (containers, volume and temp checkout are removed).
-// Compose runs NODE_ENV=production, which refuses an http origin, so the instance uses APP_ORIGIN=https://test.invalid
-// with SECURE_COOKIES=true and this client sends that Origin and the session cookie by hand over loopback http.
-// Data seeding is by rows written through v2.0.0's own db.js, not by a real SSH capture (see docs/release-validation.md).
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, chmodSync } from 'node:fs';
@@ -17,7 +6,6 @@ import path from 'node:path';
 
 const FROM_TAG = 'v2.0.0', VOLUME = 'docker-backup-manager_state', TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/, SHA = /^[0-9a-f]{40}$/;
 
-// The tag a candidate commit will be released as: v + its package.json version, which must be a final X.Y.Z.
 export function candidateTag(candidate, packageJson) {
   if (!SHA.test(candidate || '')) throw new Error(`--candidate must be a full 40-character lowercase commit SHA, got "${candidate}".`);
   let version = ''; try { version = JSON.parse(packageJson).version; } catch { throw new Error(`Cannot read package.json at ${candidate} (is the commit fetched?).`); }
@@ -27,8 +15,6 @@ export function candidateTag(candidate, packageJson) {
 const ORIGIN = process.env.RV_ORIGIN || 'https://test.invalid', BASE = process.env.RV_BASE_URL || 'http://127.0.0.1:3000';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), sha = data => createHash('sha256').update(data).digest('hex');
 
-// Runs inside the api container (CommonJS, read-only): per-table row digests of /data/state.sqlite. Transient auth tables
-// and settings the system rewrites on every start are left out; a spec from an earlier run fixes the compared columns.
 export const DIGEST = `
 const {DatabaseSync}=require('node:sqlite'),{createHash}=require('node:crypto');
 const sha=t=>createHash('sha256').update(t).digest('hex');
@@ -46,13 +32,9 @@ for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table
 }
 db.close();console.log(JSON.stringify(out));`;
 
-// Inspects a pre-upgrade snapshot file without opening it for writing.
 export const SNAPSHOT = `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/data/upgrade-snapshots/'+process.argv[1],{readOnly:true});
 console.log(JSON.stringify({version:d.prepare('PRAGMA user_version').get().user_version,integrity:d.prepare('PRAGMA integrity_check').get().integrity_check,servers:d.prepare('SELECT COUNT(*) n FROM servers').get().n,backups:d.prepare('SELECT COUNT(*) n FROM backups').get().n}));d.close();`;
 
-// Runs inside the v2.0.0 api container (ESM) against its own db.js: one realistic server, site, policy, finished job, a
-// legacy backup (verified=1, no backup_verifications rows), a restore, audit events and a settings marker. The policy's
-// next_run lies far in the future so the scheduler never rewrites it; no queue, journal or retention rows are created.
 export const SEED = `const {db,audit}=await import('./src/db.js'),{seal}=await import('./src/crypto.js');
 const now=new Date().toISOString(),run=(sql,...values)=>db.prepare(sql).run(...values);
 run("INSERT INTO servers(id,name,host,port,username,private_key,host_key,status,created_at,note) VALUES(?,?,?,?,?,?,?,?,?,?)",'rv-server','Release validation host','host.example.invalid',22,'docknest',seal('throwaway-not-a-real-private-key'),'0'.repeat(64),'unchecked',now,'seeded by release validation');
@@ -65,7 +47,6 @@ run("INSERT INTO settings(key,value) VALUES('rv_marker','kept')");
 audit('release-validation','server.created','rv-server',{});audit('release-validation','backup.completed','rv-backup',{});
 db.close();console.log('seeded');`;
 
-// RFC 6238 SHA-1/6 digits, as DockNest enrols it. The secret comes from the setup response and is never printed.
 const unbase32 = secret => { let bits = 0, value = 0; const bytes = []; for (const char of secret.toUpperCase().replace(/=+$/, '')) { value = (value << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char); bits += 5; if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(bytes); };
 export function totpAt(secret, counter) { const time = Buffer.alloc(8); time.writeBigUInt64BE(BigInt(counter)); const mac = createHmac('sha1', unbase32(secret)).update(time).digest(), offset = mac[19] & 15; return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0'); }
 
@@ -79,7 +60,7 @@ export async function http(method, url, { body, cookie, csrf } = {}) {
   if (cookie) headers.cookie = 'dbm_session=' + cookie;
   if (csrf) headers['x-csrf-token'] = csrf;
   const response = await fetch(BASE + url, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
-  const text = await response.text(); let data = null; try { data = JSON.parse(text); } catch { /* empty or non-JSON body */ }
+  const text = await response.text(); let data = null; try { data = JSON.parse(text); } catch {  }
   return { status: response.status, data, cookie: response.headers.getSetCookie().map(value => /^dbm_session=([^;]+)/.exec(value)?.[1]).find(Boolean) };
 }
 
@@ -88,7 +69,6 @@ async function main() {
   const root = path.resolve(import.meta.dirname, '..'), out = path.resolve(opt('out') || 'release-validation-evidence');
   const phases = [], tables = {}, evidence = { schema: 1, startedAt: new Date().toISOString(), capture: 'seeded rows written through v2.0.0 db.js (no real SSH capture)', phases, tables, versions: {} };
   const transcript = []; let baselineFiles = {}, clone = '', work = '', failed = false, current = null, lastCounter = -1;
-  // In candidate mode the target tag does not exist in this repository: everything read from it here uses the commit.
   let target = '', candidate = '';
   const admin = { email: 'admin@release-validation.invalid', password: secret(randomBytes(12).toString('base64url')), totp: '', session: null };
 
@@ -111,7 +91,6 @@ async function main() {
   const check = (name, ok, detail = '') => { current.checks.push({ name, ok: Boolean(ok), detail: redact(detail) }); console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : ' (' + redact(detail) + ')'}`); if (!ok) throw new Error(`Check failed: ${name}${detail ? ' (' + detail + ')' : ''}`); };
   const until = async (probe, seconds, label) => { const end = Date.now() + seconds * 1000; for (;;) { if (await probe().catch(() => false)) return; if (Date.now() > end) throw new Error('Timed out waiting for ' + label); await sleep(3000); } };
 
-  // A code for a counter above the last one used (the server rejects replays), within its +-1 step window; waits otherwise.
   async function nextCode() { for (;;) { const now = Math.floor(Date.now() / 30000), counter = Math.max(now, lastCounter + 1); if (counter <= now + 1) { lastCounter = counter; return totpAt(admin.totp, counter); } await sleep(1000); } }
   async function login() {
     const first = await http('POST', '/api/auth/login', { body: { password: admin.password } });
@@ -201,7 +180,6 @@ async function main() {
       check(`tag ${FROM_TAG} exists`, sh('git', ['rev-parse', '-q', '--verify', `refs/tags/${FROM_TAG}`], { cwd: root, fail: false }).status === 0);
       if (candidate) {
         check(`candidate commit ${candidate} exists`, sh('git', ['cat-file', '-e', `${candidate}^{commit}`], { cwd: root, fail: false }).status === 0);
-        // Re-validating an already tagged commit is fine; a version tagged on another commit means the version was not bumped.
         const tagged = sh('git', ['rev-parse', '-q', '--verify', `refs/tags/${target}^{commit}`], { cwd: root, fail: false, quiet: true }).out.trim();
         check(`${target} is not already tagged on another commit`, !tagged || tagged === candidate, tagged && `${target} is ${tagged}`);
       } else check(`tag ${target} exists (fetch tags first)`, sh('git', ['rev-parse', '-q', '--verify', `refs/tags/${target}`], { cwd: root, fail: false }).status === 0);
@@ -220,15 +198,12 @@ async function main() {
     await phase(`Install ${FROM_TAG} with Compose`, async () => {
       work = mkdtempSync(path.join(tmpdir(), 'docknest-release-validation-')); clone = path.join(work, 'docknest');
       sh('git', ['clone', '--quiet', root, clone], { cwd: work });
-      // A candidate gets its version tag in this throwaway clone only, so the documented `git checkout <tag>` and
-      // `upgrade.sh --version <tag>` steps run unchanged. `git fetch --tags` from the clone's origin does not remove it.
       if (candidate && sh('git', ['rev-parse', '-q', '--verify', `refs/tags/${target}`], { fail: false, quiet: true }).status !== 0) sh('git', ['tag', target, candidate]);
       sh('git', ['-c', 'advice.detachedHead=false', 'checkout', '--quiet', FROM_TAG]);
       sh('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error']);
-      // The production container refuses http, so the instance claims a documentation-only https origin and the client sends it.
       writeFileSync(path.join(clone, '.env'), ['APP_DOMAIN=test.invalid', 'APP_ORIGIN=' + ORIGIN, 'SECURE_COOKIES=true', ''].join('\n'), { mode: 0o600 });
       sh('npm', ['run', '--silent', 'setup']);
-      for (const name of ['data/master.key', 'data/setup.token']) chmodSync(path.join(clone, name), 0o644); // readable by the container's uid 1000; data/ stays 0700
+      for (const name of ['data/master.key', 'data/setup.token']) chmodSync(path.join(clone, name), 0o644);
       secret(readFileSync(path.join(clone, 'data/master.key'), 'utf8').trim()); secret(readFileSync(path.join(clone, 'data/setup.token'), 'utf8').trim());
       baselineFiles = fileHashes();
       check('master.key is a base64 32-byte key and setup.token exists', Buffer.from(readFileSync(path.join(clone, 'data/master.key'), 'utf8').trim(), 'base64').length === 32 && readFileSync(path.join(clone, 'data/setup.token'), 'utf8').trim().length > 20);
@@ -280,8 +255,6 @@ async function main() {
       compose(['up', '-d', 'worker']); await workerChecks('after worker restart', compose(['exec', '-T', 'api', 'test', '-f', 'src/worker-status.js'], { fail: false }).status === 0);
     });
 
-    // Compatible downgrade (only additive migrations since 2.0.0) needs no data rollback; otherwise upgrade.sh restores the
-    // pre-upgrade snapshot, which holds exactly the baseline, so the same comparison applies.
     await phase(`Downgrade to ${FROM_TAG} with upgrade.sh`, async () => {
       const rollback = evidence.versions.targetCompatFloor > 1; evidence.dataRollback = rollback;
       const statusDir = path.join(work, 'status'); mkdirSync(statusDir, { mode: 0o700 });
@@ -293,7 +266,6 @@ async function main() {
     });
 
     await phase(`Upgrade to ${tag} again with upgrade.sh`, async () => {
-      // v2.0.0 has no scripts/upgrade.sh: use the target's copy from outside the checkout, as docs/upgrading.md instructs.
       const copy = path.join(work, 'tools'); mkdirSync(copy); writeFileSync(path.join(copy, 'upgrade.sh'), gitShow(tag, 'scripts/upgrade.sh').out);
       const result = sh('sh', [path.join(copy, 'upgrade.sh'), '--version', tag, '--non-interactive', '--wait', '120', '--timeout', '300', '--status-file', path.join(work, 'status', 'upgrade.json')], { fail: false });
       check('upgrade.sh exits 0', result.status === 0, `exit ${result.status}`);
@@ -304,7 +276,6 @@ async function main() {
   } catch (error) {
     failed = true; phases.push({ name: 'Setup', status: 'failed', ms: 0, checks: [], error: redact(error.message) }); console.error('FAILED: ' + redact(error.message));
   } finally {
-    // Always leave the machine clean: containers, the named volumes, the local image and the temporary checkout.
     if (clone && existsSync(path.join(clone, 'compose.yaml'))) { compose(['down', '--volumes', '--remove-orphans', '--timeout', '30'], { fail: false }); sh('docker', ['image', 'rm', '-f', 'docknest:local'], { fail: false }); }
     if (work) rmSync(work, { recursive: true, force: true });
     if (transcript.length) { mkdirSync(path.join(out, 'logs'), { recursive: true }); writeFileSync(path.join(out, 'logs', '99-cleanup.log'), redact(transcript.splice(0).join('\n\n')) + '\n'); }
@@ -314,7 +285,6 @@ async function main() {
       ...phases.map(entry => `| ${entry.name} | ${icon[entry.status]} | ${seconds(entry.ms)} | ${entry.checks.filter(item => item.ok).length}/${entry.checks.length}${entry.error ? ' - ' + entry.error.replace(/\|/g, '/').slice(0, 160) : ''} |`), '',
       `Data: ${evidence.capture}. Docker ${evidence.versions.docker || '?'}, Compose ${evidence.versions.compose || '?'}, Node ${process.version}.`, ''].join('\n');
     writeFileSync(path.join(out, 'evidence.json'), JSON.stringify(evidence, null, 2) + '\n'); writeFileSync(path.join(out, 'summary.md'), summary);
-    // Last line of defence: the redacted evidence must not contain any credential generated or read by this run.
     const files = d => readdirSync(d, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(path.join(d, entry.name)) : [path.join(d, entry.name)]);
     const dirty = files(out).filter(file => leaks(readFileSync(file, 'utf8')) > 0);
     if (dirty.length) { for (const file of dirty) writeFileSync(file, 'Removed: this file contained a credential.\n'); console.error(`FAILED: credentials found in evidence files (${dirty.map(file => path.basename(file)).join(', ')}); the files were blanked.`); failed = true; }

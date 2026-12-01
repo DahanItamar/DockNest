@@ -1,12 +1,7 @@
-// Pure rules for "Install on server" (docs/moving-sites.md): which packages DockNest may install where, and the line a
-// person would run themselves. No I/O, so the move preflight can use it. What actually runs is decided in
-// remote/helper/install.py (INSTALL_PLAN_JSON); tests/server-install.test.js keeps the two package tables identical.
 export const INSTALL_PACKAGES = Object.freeze(['nginx', 'docker', 'compose', 'certbot', 'git']);
 const LABELS = { nginx: 'nginx', docker: 'Docker', compose: 'Docker Compose', certbot: 'certbot', git: 'Git' };
 export const installLabel = name => LABELS[name];
 
-// Distro packages only: no curl|sh, no third-party repositories. Keep identical to INSTALL_PLAN_JSON in
-// remote/helper/install.py; tests/server-install.test.js compares the two.
 export const PACKAGE_MAP = Object.freeze({
   apt: { nginx: ['nginx'], certbot: ['certbot', 'python3-certbot-nginx'], docker: ['docker.io'], compose: ['docker-compose-v2'], git: ['git'] },
   dnf: { nginx: ['nginx'], certbot: ['certbot', 'python3-certbot-nginx'], docker: ['moby-engine'], compose: [], git: ['git'] },
@@ -21,7 +16,6 @@ function versionAtLeast(text, major, minor) {
   return have[0] > major || (have[0] === major && have[1] >= minor);
 }
 
-// Whether DockNest itself may install the package here. Anything not listed is unsupported (fail closed).
 export function installSupported(manager, osId, versionId, name) {
   const packages = PACKAGE_MAP[manager]?.[name];
   if (!packages?.length) return false;
@@ -36,45 +30,34 @@ export function installSupported(manager, osId, versionId, name) {
   return false;
 }
 
-// The exact line a person would run. Only for display. Empty when there is no sensible distro-package line.
 export function installCommand(manager, osId, name) {
   const packages = PACKAGE_MAP[manager]?.[name];
   if (!packages?.length) return '';
   if (manager === 'apt' && APT_IDS.includes(osId)) return `sudo apt-get update && sudo apt-get install -y --no-install-recommends ${packages.join(' ')}`;
   if (manager === 'dnf' && DNF_IDS.includes(osId)) {
-    // RHEL, Rocky and Alma do not ship these in their own repositories (they need EPEL or a vendor repository); nginx and
-    // git are in their base repositories.
     if (osId !== 'fedora' && name !== 'nginx' && name !== 'git') return '';
     return `sudo dnf install -y ${packages.join(' ')}`;
   }
   return '';
 }
 
-// Normalises what the helper reports about the operating system; anything odd becomes "unknown".
 export function osFacts(facts) {
   const osId = String(facts?.os?.id ?? ''), versionId = String(facts?.os?.versionId ?? '');
   return { id: idText.test(osId) ? osId : '', versionId: /^[0-9][0-9.]{0,19}$/.test(versionId) ? versionId : '', manager: ['apt', 'dnf'].includes(facts?.packageManager) ? facts.packageManager : null };
 }
 
 export const DOCKER_DOCS = 'https://docs.docker.com/engine/install/';
-// Several containers are restored as a group, which needs Docker 28. One gate for move preflight and install requests.
 export const MIN_DOCKER_MAJOR = 28;
 export const dockerNeed = containerCount => ({ needDockerMajor: (containerCount ?? 1) > 1 ? MIN_DOCKER_MAJOR : 0 });
-// Candidate version the system's own sources offer ("27.5"), validated; anything else is unknown.
 export function candidateMajor(facts, name) {
   const match = /^(\d{1,3})\.(\d{1,3})$/.exec(String(facts?.candidates?.[name] ?? ''));
   return match ? Number(match[1]) : null;
 }
 
-/**
- * @param {{ needDockerMajor?: number }} [need] the Docker major version the site needs (28 for several containers).
- * @returns {{ package: string, command: string, supported: boolean, reason?: string }}
- */
 export function installInfo(facts, name, need = {}) {
   const os = osFacts(facts);
   const info = { package: name, command: installCommand(os.manager, os.id, name), supported: installSupported(os.manager, os.id, os.versionId, name) };
   const needed = name === 'docker' ? need.needDockerMajor : 0, offered = candidateMajor(facts, 'docker');
-  // Fail-closed: an offered version that cannot be read does not meet the need.
   if (info.supported && needed && !(offered >= needed)) {
     const shown = offered === null ? "DockNest could not read which Docker version this server's packages offer" : `This server's packages offer Docker ${facts.candidates.docker}`;
     return { package: name, supported: false, command: `# Follow Docker's official steps for your system: ${DOCKER_DOCS}`, reason: `${shown}; this app needs ${needed} or newer. Install Docker from Docker's own repository instead.` };
@@ -82,7 +65,6 @@ export function installInfo(facts, name, need = {}) {
   return info;
 }
 
-// Helper failure codes -> fixed sentences. The helper never sends free text; an unknown code gets the generic one.
 const dpkgHint = ' Run "sudo dpkg --configure -a" on the server before trying again.';
 const ERRORS = {
   UNKNOWN_PACKAGE: () => 'DockNest cannot install that.',

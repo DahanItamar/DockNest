@@ -1,5 +1,3 @@
-// /api/moves (docs/moving-sites.md, "API for the UI"). Administrators only; starting a move also needs a recent
-// re-verification, like other sensitive actions. The JSON shapes here are the contract the Map UI builds against.
 import express from 'express';
 import { z } from 'zod';
 import { requireAdmin, requireRecentAuth, rateLimit } from '../auth.js';
@@ -15,7 +13,6 @@ const options = z.object({
 
 export const moveRoutes = express.Router();
 moveRoutes.use(requireAdmin);
-// Errors from the engine carry a plain sentence, and for a changed preview the fresh preview to show instead.
 const send = (res, error) => res.status(error.status || 500).json({ error: error.status ? error.message : 'The move could not be updated. Try again.', ...(error.code ? { code: error.code } : {}), ...(error.preview ? { preview: error.preview } : {}), ...(error.moveId ? { moveId: error.moveId } : {}) });
 const handle = fn => async (req, res, next) => { try { await fn(req, res); } catch (error) { if (error.status) return send(res, error); next(error); } };
 
@@ -45,7 +42,6 @@ moveRoutes.post('/:id/resolve', requireRecentAuth, handle(async (req, res) => {
   res.json(await resolveMove(uuid.parse(req.params.id), body.action, req.user.id, { confirmation: body.confirmation }));
 }));
 
-// /api/settings/cloudflare-dns: the optional token for automatic DNS switching. The token is never returned.
 export const cloudflareRoutes = express.Router();
 cloudflareRoutes.use(requireAdmin);
 cloudflareRoutes.get('/', (_req, res) => res.json(cloudflare.connectionInfo()));

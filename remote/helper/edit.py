@@ -1,7 +1,4 @@
-# helper/edit.py: Safe Edit (docs/safe-edit.md): load, check, prepare, apply, poll, rollback, finish, status.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     NOFOLLOW, SAFE_NAME, atomic_json, diagnostic, emit, mount_option, private_staging_base, sync_directory)
@@ -26,7 +23,6 @@ from .discovery import (
     temporary_mounts, tmpfs_argument)
 from .launch import (
     launch_plugin_dirs)
-# Mutable state used here lives in common: SNAPSHOT_FILTER, STOPPING
 # </build:header>
 """Safe Edit operations. Final contract (shared with src/site-edits/engine.js):
 
@@ -76,8 +72,6 @@ EDIT_PULL_SECONDS=15*60
 EDIT_MIN_COMPOSE=(2,24)
 EDIT_BINARY=getattr(os,'O_BINARY',0)
 EDIT_OPS=('edit-load','edit-check','edit-prepare','edit-apply','edit-poll','edit-rollback','edit-finish','edit-status')
-# Item 1: the move allow-list, plus the settings that are compared with the current model ("already had it").
-# Any other key is refused, even when the site already has it.
 EDIT_DIFF_KEYS={'privileged','cap_add','cap_drop','devices','pid','ipc','uts','userns_mode','network_mode','security_opt',
     'sysctls','cgroup_parent','cgroup','volumes_from','use_api_socket','gpus','runtime','group_add','device_cgroup_rules',
     'storage_opt','build','isolation'}
@@ -127,12 +121,10 @@ class EditRefused(Exception):
         super().__init__(code);self.code=code;self.field=field;self.reason=reason or EDIT_REASONS[code]
 def edit_refuse(code,field=None,reason=None):raise EditRefused(code,field,reason)
 
-# ---- request validation ----
 def edit_abs(value,code='INVALID_REQUEST'):
     if not isinstance(value,str) or not value.startswith('/') or '\0' in value or len(value)>1024 or '..' in value.split('/'):edit_refuse(code)
     return lexical(value)
 def edit_real(path):
-    # The helper runs on Linux; unit tests on Windows keep the written path.
     return lexical(os.path.realpath(path)) if os.name=='posix' else lexical(path)
 def edit_system(path):
     return path=='/' or protected_lexical(path) or any(within(path,root) for root in SYSTEM_TREES) or posixpath.basename(path) in EDIT_SOCKETS
@@ -141,7 +133,6 @@ def edit_path_refused(path):
 def edit_inside(path,roots):
     return any(within(p,root) for root in roots for p in [lexical(path)]) and any(within(edit_real(path),root) for root in roots)
 def edit_symlink_component(path):
-    """True when any existing component of the absolute path is a symbolic link (item 6)."""
     current=''
     for part in [p for p in lexical(path).split('/') if p]:
         current+='/'+part
@@ -174,13 +165,11 @@ def edit_request(req):
     if len(set(clean['files']))!=len(clean['files']):edit_refuse('INVALID_REQUEST')
     return edit_id,site,roots,clean
 
-# ---- process execution (items 2, 3, 11): fixed argv, no shell, env -i with a fixed PATH ----
 def edit_env(inv=None):
     env={'PATH':EDIT_PATH,'HOME':'/root','COMPOSE_EXPERIMENTAL_GIT_REMOTE':'0','COMPOSE_EXPERIMENTAL_OCI_REMOTE':'0'}
     if inv and inv.get('dockerConfig'):env['DOCKER_CONFIG']=inv['dockerConfig']
     return env
 def edit_exec(args,timeout=120,env=None):
-    """The only place Safe Edit starts a process. stderr is discarded: Docker's messages never leave the helper."""
     if STOPPING:raise ValueError('DockNest stopped this step.')
     started=time.monotonic();label=' '.join(args[:3]) if args[:2]==['docker','compose'] else ' '.join(args[:2])
     diagnostic(command=label,phase='start')
@@ -203,7 +192,6 @@ def edit_compose_version(inv=None):
     match=re.match(r'(\d+)\.(\d+)',text)
     return text[:32],bool(match) and (int(match[1]),int(match[2]))>=EDIT_MIN_COMPOSE
 
-# ---- per-site lock and journal ----
 def edit_lock(site,wait=60):
     try:import fcntl
     except ImportError:return None
@@ -219,7 +207,6 @@ def edit_root():
     if os.name=='posix':private_staging_base(EDITS_ROOT)
     return EDITS_ROOT
 def edit_model_key():
-    """A server-local secret: model and env-file hashes are keyed, so a hash never helps guess a secret value."""
     path=edit_root()/'.model-key'
     try:
         fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW|EDIT_BINARY,0o600)
@@ -244,13 +231,11 @@ def edit_private_write(path,data):
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|NOFOLLOW|EDIT_BINARY,0o600)
     with os.fdopen(fd,'wb') as output:output.write(data);output.flush();os.fsync(output.fileno())
 
-# ---- files ----
 def edit_sha(data):return hashlib.sha256(data).hexdigest()
 def edit_read(path,limit=EDIT_FILE_LIMIT):
-    """Bytes and identity of a regular file, opened without following a final symbolic link."""
     try:fd=os.open(path,os.O_RDONLY|NOFOLLOW|EDIT_BINARY|getattr(os,'O_NONBLOCK',0))
     except OSError as error:
-        if error.errno==errno.ELOOP:edit_refuse('PATH_REFUSED')  # the file itself is a symbolic link
+        if error.errno==errno.ELOOP:edit_refuse('PATH_REFUSED')
         raise
     try:
         info=os.fstat(fd)
@@ -261,8 +246,6 @@ def edit_read(path,limit=EDIT_FILE_LIMIT):
     if len(data)>limit:edit_refuse('FILE_TOO_LARGE')
     return data,{'inode':info.st_ino,'dev':info.st_dev,'uid':getattr(info,'st_uid',0),'gid':getattr(info,'st_gid',0),'mode':stat.S_IMODE(info.st_mode),'sha256':edit_sha(data)}
 def edit_atomic_write(path,data,uid,gid,mode,tag):
-    """Item: O_NOFOLLOW temp file in the same folder, original owner and mode, fsync, rename, fsync of the folder.
-    The target itself must be a regular file or absent, never a symbolic link."""
     path=lexical(path);folder,name=posixpath.split(path)
     if os.path.islink(path) or (os.path.lexists(path) and not os.path.isfile(path)):edit_refuse('PATH_REFUSED')
     temporary=posixpath.join(folder,'.%s.docknest-%s.tmp'%(name,tag))
@@ -282,11 +265,9 @@ def edit_atomic_write(path,data,uid,gid,mode,tag):
         try:os.unlink(temporary)
         except FileNotFoundError:pass
 
-# ---- .env editor: keeps comments, order, quoting, `export`, CRLF and a missing final newline ----
 EDIT_ENV_LINE=re.compile(r'([ \t]*)(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)(.*)',re.S)
 EDIT_PLAIN=re.compile(r'[A-Za-z0-9_./:@+,%^~=-]*')
 def edit_env_entries(text):
-    """Entries {lines, key, head, quote, eol}. A quoted value may continue over several lines, as in Compose."""
     lines=re.findall(r'[^\n]*\n|[^\n]+$',text);entries=[];i=0
     while i<len(lines):
         line=lines[i];body=line[:-1] if line.endswith('\n') else line
@@ -316,7 +297,6 @@ def edit_env_quote(value,quote):
     if quote in ('',"'") and "'" not in value:return "'%s'"%value
     return '"%s"'%value.replace('\\','\\\\').replace('"','\\"').replace('$','\\$')
 def edit_env_apply(text,edits):
-    """edits: [{key, value} | {key, remove: True}] already validated. Returns the new text."""
     entries=edit_env_entries(text)
     newline='\r\n' if text.count('\r\n')*2>text.count('\n') else '\n'
     for item in edits:
@@ -341,7 +321,6 @@ def edit_env_apply(text,edits):
 def edit_env_value_problem(value):
     return not isinstance(value,str) or len(value.encode())>EDIT_VALUE_LIMIT or any(c in value for c in '\r\n\0')
 def edit_env_edits(req,files):
-    """Validated env edits grouped by file (item 2). files: the editable env files."""
     items=req.get('env') or []
     if not isinstance(items,list) or len(items)>EDIT_ENV_KEYS:edit_refuse('ENV_REFUSED')
     grouped={};seen=set()
@@ -357,39 +336,22 @@ def edit_env_edits(req,files):
         grouped.setdefault(target,[]).append({'key':key,'value':item['value']})
     return grouped
 
-# ---- Compose resolution (item 3) ----
-# Optional YAML node properties before a key: a tag (!!str), an anchor (&a) or an alias (*a). New ones are refused below;
-# the key patterns still see through the ones a file already has.
 EDIT_KEY_PROPS=r'(?:[!&*][^\s]*[ \t]+)*'
 def edit_text_includes(text):
     match=re.search(r'(?m)^'+EDIT_KEY_PROPS+r'["\']?include["\']?[ \t]*:.*(?:\n(?:[ \t#].*|)$)*',text)
     return match[0].strip() if match else None
 EDIT_FILE_VALUE=re.compile(r'(?m)(?:^|[\s{,\-])'+EDIT_KEY_PROPS+r'["\']?file["\']?[ \t]*:[ \t]*([^\n,}#]*)')
-# Raw-text guards (security review B4): constructs a regex cannot read reliably are refused when the candidate adds
-# them, and so is any new include / extends / file key, in any quoting or position. Counted against the original
-# file, so what a site already has keeps working; the path checks below still validate what remains.
 EDIT_ESCAPED_KEY=re.compile(r'"(?:[^"\\\n]|\\.)*\\(?:[^"\\\n]|\\.)*"[ \t]*:')
 EDIT_RAW_PATTERNS={
     'complex-key':re.compile(r'(?m)^[ \t]*(?:-[ \t]+)?\?(?:[ \t]|$)'),
     'top-level-merge':re.compile(r"(?m)^[\"']?<<[\"']?[ \t]*:"),
     'top-level-flow':re.compile(r'(?m)\A(?:[ \t]*(?:#.*)?\n)*[ \t]*(?:---[ \t]*\n(?:[ \t]*(?:#.*)?\n)*)?\{'),
 }
-# A mapping key include / extends / file (Compose keys are lower case): at the start of a line or list item, after { or
-# a comma in flow style, or as a ? complex key; quoted or not; with or without node properties. An environment key FILE
-# or a list item that is just the word "file" is not a key.
 EDIT_REFERENCE_KEY=re.compile(r"(?m)(?:(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)"+EDIT_KEY_PROPS+r"[\"']?(include|extends|file)[\"']?[ \t]*:|\?[ \t]+"+EDIT_KEY_PROPS+r"[\"']?(include|extends|file)[\"']?[ \t]*$)")
-# Line breaks YAML honours but these line-based checks do not see (security review delta: bare CR, NEL, LS, PS).
 EDIT_HIDDEN_BREAKS=re.compile('\r(?!\n)|[\u0085\u2028\u2029]')
-# Quote-agnostic (security review re-check): YAML quoting is never parsed. Every token that could start an anchor (&),
-# an alias (*) or a tag (!) after whitespace or a flow indicator counts, inside quotes and block scalars too. A token the
-# candidate has more often than the original is refused, so new shell `&&`, `*` globs and `!` after a space are refused
-# as well (the guide says to put such commands in a script or edit by hand). Tokens the file already has stay allowed.
 EDIT_PROPERTY_TOKEN=re.compile(r'(?m)(?:^|[\s\[\]{},:])([&*!][^\s\[\]{},]*)')
-# An alias used as a mapping key, at the start of a line or list item or inside a flow mapping.
 EDIT_ALIAS_KEY=re.compile(r'(?m)(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)(\*\S+)[ \t]*:')
 def edit_extra_bytes(original,candidate):
-    """Fail-closed byte allow-list (final B4 guard): printable ASCII, tab, LF and the CR of a CRLF are always allowed; any
-    other byte value (all non-ASCII UTF-8 included) only as often as the original has it. True when the candidate adds one."""
     def counts(text):
         data=text.encode('utf-8');found={}
         for i,b in enumerate(data):
@@ -399,8 +361,6 @@ def edit_extra_bytes(original,candidate):
     before=counts(original)
     return any(n>before.get(b,0) for b,n in counts(candidate).items())
 def edit_invisible(text):
-    """Every format (Cf: BOM, zero-width, bidi) or control (C*) character except tab, newline and the CR of a CRLF, as
-    a sorted list: a candidate may only keep the ones its original has (a file that starts with a BOM keeps working)."""
     import unicodedata
     found=[]
     for i,c in enumerate(text):
@@ -408,10 +368,8 @@ def edit_invisible(text):
         if unicodedata.category(c).startswith('C'):found.append(c)
     return sorted(found)
 def edit_yaml_properties(text):
-    """Every &, * or ! token after whitespace or a flow indicator, as a sorted list (quotes are not interpreted)."""
     return sorted(EDIT_PROPERTY_TOKEN.findall(text))
 def edit_new(before,after):
-    """Items of `after` (a list) not in `before`, counting repeats."""
     remaining=list(before);extra=[]
     for item in after:
         if item in remaining:remaining.remove(item)
@@ -423,10 +381,7 @@ def edit_raw_problems(original,candidate):
     if edit_extra_bytes(original,candidate):edit_refuse('YAML_REFUSED','bytes',EDIT_REASONS['EXTRA_BYTES'])
     if EDIT_HIDDEN_BREAKS.search(candidate):edit_refuse('YAML_REFUSED','line-break')
     if edit_new(edit_invisible(original),edit_invisible(candidate)):edit_refuse('YAML_REFUSED','invisible')
-    # A BOM the original already starts with must not hide the first key from the ^-anchored checks below: one leading
-    # U+FEFF is set aside on both sides (a BOM the candidate adds was refused above by the byte and invisible checks).
     original,candidate=edit_without_bom(original),edit_without_bom(candidate)
-    # Escaped keys: the exact set must stay as it is (not only their number).
     if sorted(EDIT_ESCAPED_KEY.findall(candidate))!=sorted(EDIT_ESCAPED_KEY.findall(original)):edit_refuse('YAML_REFUSED','escaped-key')
     for name,pattern in EDIT_RAW_PATTERNS.items():
         if len(pattern.findall(candidate))>len(pattern.findall(original)):edit_refuse('YAML_REFUSED',name)
@@ -435,8 +390,6 @@ def edit_raw_problems(original,candidate):
     keys=lambda text:[a or b for a,b in EDIT_REFERENCE_KEY.findall(text)]
     for token in edit_new(keys(original),keys(candidate)):edit_refuse('PATH_REFUSED',token)
 def edit_text_problems(original,candidate,inv,roots):
-    """Before any Compose call: a candidate may not add an include block, nor a new `file:` reference (extends,
-    secrets, configs) that leaves the site's folders or is interpolated, anchored or protected."""
     edit_raw_problems(original,candidate)
     original,candidate=edit_without_bom(original or ''),edit_without_bom(candidate)
     if edit_text_includes(candidate) and edit_text_includes(candidate)!=edit_text_includes(original or ''):edit_refuse('PATH_REFUSED','include')
@@ -457,15 +410,6 @@ def edit_env_file_paths(service):
         if isinstance(item,str):yield item,True
         elif isinstance(item,dict) and isinstance(item.get('path'),str):yield item['path'],item.get('required',True) is not False
         else:edit_refuse('COMPOSE_INVALID')
-# ---- isolated Compose view (#168): defence in depth behind the text rules ----
-# A candidate is resolved by `docker compose config` in private mount, network and PID namespaces (a fresh /proc, so
-# /proc/<pid>/root of host processes is out of reach). Every top-level folder except the system ones (/usr, /bin, /sbin,
-# /lib*, /etc) is an empty tmpfs: other sites wherever they live (/srv, /opt, /var/www, /data, ...), Docker's data and
-# sockets (/var, /run), home folders, /dev and /sys. Secret corners of /etc are hidden too. A hide path that is a
-# symbolic link is hidden at its real target. Only this site's own folders, its Compose and env files, the check
-# folder, the files the current model already reads, the Compose plugin folders and /dev/null, zero, random, urandom
-# are bound back, read-only. No network, no Docker socket. No image is pulled: the same namespace technique as the
-# launch sandbox (launch.py), so it works offline. Exit 97 = the view could not be built (fail closed).
 EDIT_SANDBOX_SYSTEM=('usr','bin','sbin','lib','lib32','lib64','libx32','etc','proc')
 EDIT_SANDBOX_HIDE=('/etc/docker','/etc/docknest','/etc/ssh','/etc/letsencrypt','/etc/ssl/private','/etc/sudoers.d')
 EDIT_SANDBOX_BLANK=('/etc/shadow','/etc/gshadow','/etc/sudoers')
@@ -529,13 +473,10 @@ def edit_sandbox_spec(keep,inv=None):
     folders=sorted(dict.fromkeys(lexical(k) for k in [*keep,*plugins] if isinstance(k,str) and k.startswith('/')),key=lambda p:(p.count('/'),p))
     return {'keep':folders,'hide':list(EDIT_SANDBOX_HIDE),'system':list(EDIT_SANDBOX_SYSTEM),'blank':list(EDIT_SANDBOX_BLANK),'devices':list(EDIT_SANDBOX_DEVICES)}
 def edit_isolated(argv,keep,inv=None):
-    """argv wrapped in the isolated view. ISOLATION_FAILED without unshare or mount (fail closed)."""
     if not edit_sandbox_ready():edit_refuse('ISOLATION_FAILED')
     python=sys.executable if sys.executable and os.path.isabs(sys.executable) else 'python3'
     return [*EDIT_UNSHARE,python,'-I','-c',EDIT_SANDBOX_CODE,json.dumps(edit_sandbox_spec(keep,inv)),*argv]
 def edit_isolation_keep(inv,roots,model=None,extra=()):
-    """What the isolated view shows: the site's folders, Compose and env files, and the files the current model already
-    reads (env_file, file-based secrets and configs), so what a site has today keeps resolving."""
     keep=[*roots,inv['projectDirectory'],*(posixpath.dirname(f) for f in inv['files']),*inv['envFiles'],*extra]
     for service in ((model or {}).get('services') or {}).values():
         if isinstance(service,dict):
@@ -546,7 +487,6 @@ def edit_isolation_keep(inv,roots,model=None,extra=()):
                 keep.append(lexical(item['file'] if item['file'].startswith('/') else posixpath.join(inv['projectDirectory'],item['file'])))
     return [k for k in keep if not edit_path_refused(k)]
 def edit_config(inv,files,envs,first,isolate=None):
-    """isolate: None runs Compose on the host (the site's current files); a keep list runs it in the isolated view."""
     flags=['--no-interpolate','--no-env-resolution','--no-path-resolution'] if first else ['--no-env-resolution']
     tail=['config','--format','json',*flags]
     try:
@@ -557,8 +497,6 @@ def edit_config(inv,files,envs,first,isolate=None):
     except (subprocess.TimeoutExpired,ValueError,OSError):edit_refuse('COMPOSE_INVALID')
     if not isinstance(model,dict) or not isinstance(model.get('services'),dict):edit_refuse('COMPOSE_INVALID')
     return model
-# The candidate's own declaration (#168): names under the top-level services, volumes, configs and secrets of each file,
-# read from the text (JSON exactly; block YAML by indentation; None when a file does not spell a section plainly).
 EDIT_DECLARED_KINDS=('services','volumes','configs','secrets')
 EDIT_TOP_SECTION=re.compile(r'''^(["']?)(services|volumes|configs|secrets)\1[ \t]*:(.*)$''')
 EDIT_CHILD_KEY=re.compile(r'''^(?:[!&][^\s]*[ \t]+)*(?:"([^"\\\n]*)"|'([^'\n]*)'|([^\s"'#:\-?\[\]{},&*!|>%@`][^:#]*?))[ \t]*:(?:[ \t]|$)''')
@@ -593,7 +531,6 @@ def edit_declared(text):
         if name!='<<':found[section].add(name)
     return found
 def edit_undeclared(texts,model):
-    """{kind: names in the resolved model that no file declares itself} (all of them for a kind a file hides)."""
     declared={k:set() for k in EDIT_DECLARED_KINDS}
     for text in texts:
         for kind,names in edit_declared(text).items():
@@ -604,14 +541,11 @@ def edit_undeclared(texts,model):
         result[kind]=resolved if declared[kind] is None else resolved-declared[kind]
     return result
 def edit_declared_check(original_texts,current_first,candidate_texts,candidate_first):
-    """Refuse a resolved service, volume, config or secret the candidate does not declare itself (an include or extends
-    the text rules missed), unless the current files already resolve it the same way."""
     before=edit_undeclared(original_texts,current_first);after=edit_undeclared(candidate_texts,candidate_first)
     for kind in EDIT_DECLARED_KINDS:
         extra=sorted(after[kind]-before[kind])
         if extra:edit_refuse('COMPOSE_UNDECLARED','%s.%s'%(kind,extra[0]))
 def edit_first_pass_checks(first,current_first,inv,roots):
-    """env_file and file-based secrets/configs are validated before the full (interpolating) pass."""
     existing={p for s in ((current_first or {}).get('services') or {}).values() if isinstance(s,dict) for p,_ in edit_env_file_paths(s)}
     for name,service in first['services'].items():
         if not isinstance(service,dict):edit_refuse('COMPOSE_INVALID')
@@ -627,11 +561,8 @@ def edit_first_pass_checks(first,current_first,inv,roots):
             if isinstance(item,dict) and isinstance(item.get('file'),str):
                 current=((current_first or {}).get(kind) or {}).get(key)
                 if current!=item:edit_check_reference(item['file'],inv,roots,'%s.%s'%(kind,key))
-# ---- environment variable removal: where a removed key is still used ----
 EDIT_VAR_REF=re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+])?|\$([A-Za-z_][A-Za-z0-9_]*)')
 def edit_var_refs(value):
-    """[(name, has_default)] for every ${NAME}, ${NAME:-x} and $NAME in the strings of a value ($$ is a literal dollar).
-    No default means bare or the required forms ${NAME:?} and ${NAME?}: without the variable Compose fails or gives it an empty value."""
     found=[]
     if isinstance(value,str):
         for match in EDIT_VAR_REF.finditer(value.replace('$$','')):found.append((match[1] or match[3],match[2] in (':-','-',':+','+')))
@@ -644,8 +575,6 @@ def edit_passes_through(service,name):
     env=service.get('environment')
     return (isinstance(env,list) and name in env) or (isinstance(env,dict) and name in env and env[name] is None)
 def edit_env_use(first,model,removed):
-    """removed: [(key, env file path)] -> {key: {required, services}}. `required`: some reference to the key has no default
-    (so the site cannot run without it). `services`: the services that read it by reference, pass-through or env_file."""
     use={}
     for key,path in removed:
         passing=set()
@@ -661,13 +590,9 @@ def edit_env_use(first,model,removed):
         use[key]={'required':required,'services':sorted(names),'passThrough':sorted(passing)}
     return use
 def edit_unset_refs(candidate_first,current_first,defined):
-    """Variables the candidate Compose reads without a default that no env file defines and the current Compose did not
-    already read that way: restoring such a reference (an undo) would start a service with an empty value."""
     def needed(model):return {n for n,default in edit_var_refs(model) if not default}
     return sorted(needed(candidate_first)-needed(current_first or {})-set(defined))
 def edit_env_digests(model,key,overrides):
-    """Keyed digest of every service env_file (the full pass runs with --no-env-resolution), using candidate bytes
-    for files this edit rewrites."""
     result={}
     for service in model['services'].values():
         for value,required in edit_env_file_paths(service):
@@ -682,11 +607,9 @@ def edit_env_digests(model,key,overrides):
             result[path]=edit_keyed(key,data)
     return result
 
-# ---- the gate (items 1, 4, 6, 12) ----
 def edit_caps(values):return {str(c).upper().removeprefix('CAP_') for c in values or []}
 def edit_mounts(service):return [m for m in service.get('volumes') or [] if isinstance(m,dict)]
 def edit_frozen(service):
-    """Item 4: a service that already has host access."""
     if service.get('privileged') or service.get('devices'):return True
     if any(service.get(k)=='host' for k in ('pid','ipc','uts','userns_mode','network_mode')):return True
     if str(service.get('network_mode') or '').startswith('container:'):return True
@@ -720,7 +643,6 @@ def edit_new_ports(current_ports,candidate_ports,ssh_port):
     return [{'host':port,'allAddresses':wide} for port,wide in seen.items()]
 def edit_empty(value):return value is None or value is False or value==[] or value=={} or value==''
 def edit_gate(current,candidate,roots,current_env,candidate_env):
-    """Allow-list first, then the per-service comparison with the current resolved model. Raises EditRefused."""
     cur=current['services'];cand=candidate['services']
     unknown=[k for k in candidate if k not in COMPOSE_TOP_KEYS and not k.startswith('x-')]
     if unknown:edit_refuse('UNKNOWN_SETTING',sorted(unknown)[0])
@@ -781,7 +703,6 @@ def edit_gate(current,candidate,roots,current_env,candidate_env):
                 if service.get(key)!=before.get(key):edit_refuse('SERVICE_FROZEN',field+key)
             for value,_ in edit_env_file_paths(service):
                 if candidate_env.get(lexical(value))!=current_env.get(lexical(value)):edit_refuse('SERVICE_FROZEN',field+'env_file')
-    # Item 6: nested read-write binds across services, unless the same pair already existed.
     def rw_binds(services):
         return [(n,edit_real(m['source'])) for n,s in services.items() for m in edit_mounts(s) if m.get('type')=='bind' and isinstance(m.get('source'),str) and not m.get('read_only')]
     old_pairs=set();binds=rw_binds(cur)
@@ -806,30 +727,22 @@ def edit_changes(current,candidate):
 def edit_image_services(current,candidate):
     return sorted(n for n,s in candidate['services'].items() if s.get('image') and s.get('image')!=(current['services'].get(n) or {}).get('image'))
 def edit_existing_image_changes(current,candidate):
-    """Services that ran before and get another image: only these make a data safety copy (a new service has no data)."""
     return [n for n in edit_image_services(current,candidate) if n in (current.get('services') or {})]
 def edit_digest(key,kind,model,env_digests,before):
     canonical=json.dumps({'kind':kind,'model':model,'envFiles':env_digests,'before':before},sort_keys=True,separators=(',',':'))
     return edit_keyed(key,canonical.encode())
 
-# ---- Compose sites: load and candidate check ----
 def edit_env_targets(inv):
-    """The interpolation env files Safe Edit may change: the recorded --env-file list, else the project's .env."""
     if inv['envFiles']:return list(inv['envFiles'])
     default=posixpath.join(inv['projectDirectory'],'.env')
     return [default] if os.path.isfile(default) and not os.path.islink(default) else []
 def edit_resolve(inv,roots,key,files=None,envs=None,overrides=None,current_first=None,existing=False,isolate=None):
-    """Two passes: references checked on the uninterpolated model, then the full model. existing=True for the
-    site's current files (what it already reads stays allowed, protected paths never are). isolate: a keep list to
-    run both passes in the isolated view."""
     first=edit_config(inv,files,envs,True,isolate)
     edit_first_pass_checks(first,first if existing else current_first,inv,roots)
     model=edit_config(inv,files,envs,False,isolate)
     return first,model,edit_env_digests(model,key,overrides or {})
-# ---- guided tabs (Ports, Image): where the one line to change is, or why the change belongs in Compose ----
 EDIT_VAR=re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)')
 def edit_locate(texts,patterns):
-    """{file, line} (1-based) when exactly one line of all the Compose files matches, else None."""
     hits=[]
     for path,text in texts.items():
         if text is None:continue
@@ -837,8 +750,6 @@ def edit_locate(texts,patterns):
             if any(pattern.search(line) for pattern in patterns):hits.append({'file':path,'line':number})
     return hits[0] if len(hits)==1 else None
 def edit_guided(first,texts):
-    """Per service: imageAt or imageReason (IMAGE_FROM_ENV with imageVariable, or EDIT_IN_COMPOSE), and per port
-    at or reason. Anchors, extends and several files that set the same value are never guessed."""
     raw=first.get('services') or {};result={}
     images=[str((svc or {}).get('image') or '') for svc in raw.values()]
     for name,svc in raw.items():
@@ -890,8 +801,6 @@ def edit_compose_load(req,inv,roots):
         try:
             key=edit_model_key()
             first,model,_=edit_resolve(inv,roots,key,existing=True)
-            # Every change is checked in the isolated view, so a site whose current files do not resolve there (no
-            # unshare, or an include from outside its folders) cannot be edited; the tabs say so up front.
             try:edit_config(inv,None,None,True,edit_isolation_keep(inv,roots,model))
             except EditRefused:unusable(['compose','env','ports','image'],'ISOLATION_FAILED')
             running=edit_project_containers(inv)
@@ -907,7 +816,6 @@ def edit_compose_load(req,inv,roots):
                     'healthcheck':bool(health and not health.get('disable')) or any('Health' in (c.get('State') or {}) for c in running if c.get('service')==name),
                     'imageAt':where['imageAt'],'imageReason':where['imageReason'],'imageVariable':where['imageVariable']})
         except EditRefused as refused:unusable(['compose','ports','image'],refused.code)
-    # A guided tab is usable when it can make at least one text edit; otherwise it says why (and which variable).
     variables={}
     if services and usable['image'] and not any(s['imageAt'] for s in services):
         variable=next((s['imageVariable'] for s in services if s['imageVariable']),None)
@@ -916,7 +824,6 @@ def edit_compose_load(req,inv,roots):
     if services and usable['ports'] and any(s['ports'] for s in services) and not any(p.get('at') for s in services for p in s['ports']):unusable(['ports'],'EDIT_IN_COMPOSE')
     emit(result={'ok':True,'files':files,'env':env,'services':services,'composeVersion':version,'usable':usable,'reasons':reasons,'variables':variables})
 def edit_candidates(req,inv,roots):
-    """Validated candidate Compose texts and env edits: {path: bytes} for files that differ, plus the originals."""
     items=req.get('files') or []
     if not isinstance(items,list) or len(items)>len(inv['files']):edit_refuse('INVALID_REQUEST')
     compose={};originals={};seen=set()
@@ -951,12 +858,9 @@ def edit_candidates(req,inv,roots):
         if new!=original:env[path]=new;originals[path]=(original,info)
     return compose,env,originals,changes
 def edit_compose_check(req,inv,roots,key,keep=False):
-    """Candidate check in a private 0700 folder. Returns the verdict and the context prepare needs."""
     version,recent=edit_compose_version(inv)
     if not recent:edit_refuse('COMPOSE_TOO_OLD')
     compose,env,originals,changes=edit_candidates(req,inv,roots)
-    # The current Compose bytes the declared-name check compares against: read once, before the current files are
-    # resolved, and checked unchanged after (a hand edit in between is FILE_CHANGED, not a silent mismatch).
     def current_bytes():
         try:return {p:edit_read(p)[0] for p in inv['files']}
         except FileNotFoundError:edit_refuse('FILE_CHANGED')
@@ -981,7 +885,6 @@ def edit_compose_check(req,inv,roots,key,keep=False):
         view=edit_isolation_keep(inv,roots,current,[folder.as_posix()])
         try:candidate_first,candidate,candidate_env=edit_resolve(inv,roots,key,files,envs,written,current_first,isolate=view)
         except EditRefused as refused:
-            # The site's current files must resolve in the same view; if they do not, say so instead of blaming the change.
             if refused.code=='COMPOSE_INVALID':
                 try:edit_config(inv,None,None,True,view)
                 except EditRefused:edit_refuse('ISOLATION_FAILED')
@@ -1011,7 +914,6 @@ def edit_compose_check(req,inv,roots,key,keep=False):
     finally:
         if not keep:shutil.rmtree(folder,ignore_errors=True)
 
-# ---- Docker facts ----
 def edit_project_containers(inv):
     try:ids=edit_docker('ps','-aq','--no-trunc','--filter','label=com.docker.compose.project='+inv['project'],inv=inv).decode().split()
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,OSError):return []
@@ -1028,11 +930,9 @@ def edit_project_resources(inv):
 def edit_holder_name(edit_id,service):
     return 'docknest-edit-hold-%s-%s'%(edit_id,edit_sha(str(service).encode())[:10])
 def edit_hold_images(edit_id,journal,inv):
-    """A created, never started container per journalled image ID: Docker never prunes an image a container uses.
-    Outside the Compose project (its labels are overridden), so --remove-orphans and project listings never see it."""
     for service,item in (journal.get('images') or {}).items():
         name=edit_holder_name(edit_id,service)
-        if not item.get('id'):edit_refuse('FAILED')  # an image DockNest cannot hold is never left unprotected
+        if not item.get('id'):edit_refuse('FAILED')
         if name in journal['holders']:continue
         try:edit_docker('create','--name',name,'--label','docknest.edit.hold='+edit_id,'--label','com.docker.compose.project=','--label','com.docker.compose.service=','--network','none','--entrypoint','/docknest-edit-hold',item['id'],inv=inv)
         except subprocess.CalledProcessError:
@@ -1046,13 +946,11 @@ def edit_release_holders(edit_id,journal,inv):
         try:edit_docker('rm','-f','-v',name,inv=inv)
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):pass
 def edit_remove_temporaries(edit_id,journal):
-    """Temporary files an interrupted atomic write left next to the site's files."""
     for record in journal.get('files') or []:
         folder,name=posixpath.split(record['path'])
         try:os.unlink(posixpath.join(folder,'.%s.docknest-%s.tmp'%(name,edit_id[:8])))
         except OSError:pass
 def edit_image_present(ref,inv):
-    """True when the image reference (tag or digest) is already on the server."""
     if not isinstance(ref,str) or not ref:return False
     try:edit_docker('image','inspect','--format','{{.Id}}',ref,inv=inv);return True
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,OSError):return False
@@ -1063,16 +961,7 @@ def edit_disk_low():
     try:return shutil.disk_usage('/var/lib/docker' if os.path.isdir('/var/lib/docker') else '/').free<1024**3
     except OSError:return False
 
-# ---- data safety copy (owner decision: data rolls back in place, only when an image changes) ----
-# The site's writable data sets are copied into the journal folder after its services stop and before the candidate is
-# written. A rollback with data stops the services, replaces each data set's contents from the copy exactly (extras
-# removed), then starts the pinned previous version. Finish removes the copy; a failed rollback keeps it.
-# Data sets: every mount of the site's containers that a backup copies and a container can write: named volumes of the
-# local driver (by their Mountpoint) and bind folders. Not: files (Compose and configuration files come back through the
-# file journal), read-only mounts, tmpfs, protected paths, and the paths the site excludes from its backups.
 EDIT_DATA_SCAN_LIMIT=1000000
-# Time budget of a copy (and of a restore, 1.5x): DockNest's call limits for edit-apply and edit-rollback are scaled from
-# the measured size with the same throughput (src/site-edits/state.js COPY), so a larger copy is refused at review.
 EDIT_COPY_BYTES_PER_SECOND=20*1024*1024
 EDIT_COPY_MAX_SECONDS=3*3600
 def edit_stopping():return bool(globals().get('STOPPING'))
@@ -1088,7 +977,6 @@ def edit_site_containers(inv):
 def edit_exclusions(cfg):
     return sorted({lexical(item['path']) for item in (cfg or {}).get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('path'),str) and item['path'].startswith('/')})
 def edit_data_sets(cfg,containers):
-    """[{kind, name, path, exclude}]: the copy plan. A volume of another driver refuses the edit (DATA_NOT_LOCAL)."""
     found={}
     for c in containers:
         for m in c.get('Mounts') or []:
@@ -1103,13 +991,11 @@ def edit_data_sets(cfg,containers):
         if entry['kind']=='bind' and (os.path.islink(path) or not os.path.isdir(path) or edit_path_refused(path) or protected_lexical(path)):continue
         if any(within(path,item) for item in excluded) or within(path,str(EDITS_ROOT)):continue
         exclude=[item for item in excluded if within(item,path) and item!=path]
-        if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))  # never copy the journal into itself
+        if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))
         sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude})
-    # A data set inside another one is part of the outer copy.
     return [s for s in sets if not any(o is not s and within(s['path'],o['path']) for o in sets)]
 def edit_skip(path,exclude):return any(within(path,item) for item in exclude)
 def edit_data_size(sets,limit=EDIT_DATA_SCAN_LIMIT):
-    """Bytes the copy needs (lstat sizes, links never followed), or None past `limit` entries."""
     total=0;count=0
     for s in sets:
         stack=[s['path']]
@@ -1130,7 +1016,6 @@ def edit_data_size(sets,limit=EDIT_DATA_SCAN_LIMIT):
                 if stat.S_ISDIR(st.st_mode):stack.append(path)
     return total
 def edit_copy_meta(st,target):
-    """Owner, mode, times and extended attributes (POSIX ACLs live there) of one entry; a link's own owner only."""
     link=stat.S_ISLNK(st.st_mode)
     if edit_is_root():
         try:edit_chown(target,st.st_uid,st.st_gid)
@@ -1163,12 +1048,11 @@ def edit_copy_entry(source,target,st):
             finally:os.close(out)
         finally:os.close(fd)
     elif stat.S_ISFIFO(st.st_mode) and hasattr(os,'mkfifo'):os.mkfifo(target,0o600)
-    else:return False  # sockets and device nodes are runtime state: not copied
+    else:return False
     return True
 def edit_copy_tree(source,target,exclude=()):
-    """Copies the contents of `source` into the existing folder `target`; symbolic links stay links (never followed)."""
     for entry in sorted(os.scandir(source),key=lambda e:e.name):
-        if edit_stopping():edit_refuse('FAILED')  # DockNest stopped waiting: stop between entries, markers stay true
+        if edit_stopping():edit_refuse('FAILED')
         path=posixpath.join(source,entry.name)
         if edit_skip(path,exclude):continue
         st=entry.stat(follow_symlinks=False);dest=posixpath.join(target,entry.name)
@@ -1176,7 +1060,6 @@ def edit_copy_tree(source,target,exclude=()):
         if stat.S_ISDIR(st.st_mode):edit_copy_tree(path,dest,exclude)
         edit_copy_xattrs(path,dest,stat.S_ISLNK(st.st_mode));edit_copy_meta(st,dest)
 def edit_clear(path,exclude=()):
-    """Removes everything inside `path` except the excluded paths (and the folders that lead to them)."""
     for entry in list(os.scandir(path)):
         if edit_stopping():edit_refuse('FAILED')
         child=posixpath.join(path,entry.name)
@@ -1186,7 +1069,6 @@ def edit_clear(path,exclude=()):
             shutil.rmtree(child)
         else:os.unlink(child)
 def edit_snapshot(edit_id,journal,sets):
-    """Copies each data set into the journal folder; a marker per set makes a re-run continue where it stopped."""
     base=edit_dir(edit_id)/'data';base.mkdir(mode=0o700,exist_ok=True)
     for index,s in enumerate(sets):
         record=journal['data'][index]
@@ -1203,11 +1085,9 @@ def edit_snapshot(edit_id,journal,sets):
             raise
         record['state']='saved';edit_save(edit_id,journal)
 def edit_restore_data(edit_id,journal):
-    """Replaces each data set's contents with the copy, exactly. Idempotent: a restored set is skipped."""
     base=edit_dir(edit_id)/'data'
     for index,record in enumerate(journal.get('data') or []):
         if record.get('state')=='restored':continue
-        # 'restoring' is written before the live folder is cleared, so a run stopped midway is finished by the next one.
         if record.get('state') not in ('saved','restoring') or not (base/str(index)).is_dir():edit_refuse('ROLLBACK_FAILED')
         path=record['path']
         if os.path.islink(path) or not os.path.isdir(path):edit_refuse('ROLLBACK_FAILED')
@@ -1218,7 +1098,6 @@ def edit_restore_data(edit_id,journal):
         if 'mode' in root:os.chmod(path,root['mode'])
         record['state']='restored';edit_save(edit_id,journal)
 def edit_take_data_copy(edit_id,journal,cfg,containers,stop):
-    """Measure, check space (1.2x), stop the services, copy. Fails before any write with DISK_FULL."""
     sets=edit_data_sets(cfg,containers)
     if 'data' not in journal:
         size=edit_data_size(sets,limit=10**9) or 0
@@ -1231,7 +1110,6 @@ def edit_take_data_copy(edit_id,journal,cfg,containers,stop):
     stop()
     edit_snapshot(edit_id,journal,[{'path':r['path'],'exclude':r['exclude']} for r in journal['data']])
 
-# ---- maintenance ----
 def edit_maintenance_config(req):
     cfg=req.get('config')
     if not isinstance(cfg,dict):edit_refuse('INVALID_REQUEST')
@@ -1249,7 +1127,6 @@ def edit_maintenance(cfg,enabled,running=None):
     except EditRefused:raise
     except Exception:edit_refuse('MAINTENANCE_FAILED')
 
-# ---- single-container sites ----
 EDIT_HOST_DEFAULTS={'Privileged':(False,None),'CapAdd':(None,[]),'CapDrop':(None,[]),'Devices':(None,[]),'DeviceRequests':(None,[]),
     'DeviceCgroupRules':(None,[]),'SecurityOpt':(None,[]),'Sysctls':(None,{}),'GroupAdd':(None,[]),'VolumesFrom':(None,[]),'Links':(None,[]),
     'Dns':(None,[]),'DnsSearch':(None,[]),'DnsOptions':(None,[]),'CgroupParent':('',None),'Runtime':('runc','',None),'PidMode':('',None),
@@ -1267,7 +1144,6 @@ def edit_container(name,inv):
     if len(items)!=1 or items[0].get('Name','').lstrip('/')!=name:edit_refuse('INVALID_REQUEST')
     return items[0]
 def edit_container_plan(c,inv):
-    """Everything the recreate keeps, read from inspect. Settings the recreate cannot reproduce refuse the edit."""
     hc=c.get('HostConfig') or {};config=c.get('Config') or {}
     for key,allowed in EDIT_HOST_DEFAULTS.items():
         if key in hc and hc[key] not in allowed:edit_refuse('UNSUPPORTED_CONTAINER')
@@ -1379,7 +1255,6 @@ def edit_create_args(plan,env_file,name):
     args+=['--env-file',str(env_file),plan['imageRef']]
     return args+command
 
-# ---- operations ----
 def edit_load(req,edit_id,site,roots,inv):
     if 'container' not in inv:return edit_compose_load(req,inv,roots)
     c=edit_container(inv['container'],inv)
@@ -1393,13 +1268,11 @@ def edit_load(req,edit_id,site,roots,inv):
         'ports':[{**p,'host':str(p['host'])} for p in plan['ports']],'frozen':not usable['env'],'healthcheck':health}],'composeVersion':None,'usable':usable,'reasons':reasons})
 EDIT_OWN_LABEL='io.github.dahanitamar.docknest'
 def edit_refuse_own_site(containers):
-    """DockNest's own containers carry its image label: changing them would stop the dashboard mid-edit."""
     if any(EDIT_OWN_LABEL in (((c.get('Config') or {}).get('Labels')) or {}) for c in containers):edit_refuse('OWN_SITE')
 def edit_check(req,edit_id,site,roots,inv):
     key=edit_model_key();containers=edit_site_containers(inv)
     edit_refuse_own_site(containers)
     verdict,_=edit_container_check(req,inv,key) if 'container' in inv else edit_compose_check(req,inv,roots,key)
-    # An image change rolls data back in place: every data set must be copyable (local volumes), and Review shows the size.
     if verdict.get('imageChanged'):
         size=edit_data_size(edit_data_sets(req.get('config') if isinstance(req.get('config'),dict) else {},containers))
         if size is None or size>EDIT_COPY_BYTES_PER_SECOND*EDIT_COPY_MAX_SECONDS:edit_refuse('DATA_TOO_LARGE')
@@ -1451,8 +1324,6 @@ def edit_prepare(req,edit_id,site,roots,inv):
                 if error.errno==errno.ENOSPC:edit_refuse('DISK_FULL')
                 raise
         journal=edit_journal(edit_id)
-        # Only images that are not on the server yet are pulled: locally built or loaded images are used as they are, and
-        # apply always runs with --pull never. A failed pull fails closed only when the image is still missing.
         if container:
             wanted={inv['container']:context['candidate']['imageRef']} if context['candidate']['imageRef']!=context['plan']['imageRef'] else {}
         else:
@@ -1463,8 +1334,6 @@ def edit_prepare(req,edit_id,site,roots,inv):
             elif missing:edit_compose(inv,['pull','--quiet',*missing],context['files'],context['envs'],timeout=EDIT_PULL_SECONDS)
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
             if any(not edit_image_present(wanted[name],inv) for name in missing):edit_refuse('DISK_FULL' if edit_disk_low() else 'PULL_FAILED')
-        # Checked again after a pull that reported success: Compose skips a service with pull_policy: never (and may
-        # skip others), so an image that is still missing fails here, before the maintenance page, not at apply.
         if any(not edit_image_present(wanted[name],inv) for name in missing):edit_refuse('PULL_FAILED')
         emit(result={'ok':True,'pulled':missing})
     finally:
@@ -1479,7 +1348,6 @@ def edit_restore_files(edit_id,journal):
         if edit_sha(data)!=record['sha256']:edit_refuse('ROLLBACK_FAILED')
         edit_atomic_write(record['path'],data,record['uid'],record['gid'],record['mode'],edit_id[:8])
 def edit_reference(journal,inv,roots,key):
-    """Gate on the REAL files in the real folder (item 5): same resolution, same gate, same digest."""
     _,model,env_digests=edit_resolve(inv,roots,key,None,None,None,journal['currentFirst'],isolate=edit_isolation_keep(inv,roots,journal['currentModel']))
     edit_gate(journal['currentModel'],model,roots,journal['currentEnv'],env_digests)
     before={r['path']:r['sha256'] for r in journal['files']}
@@ -1596,8 +1464,6 @@ def edit_rollback(req,edit_id,site,roots,inv):
         if journal['kind']=='container':edit_rollback_container(edit_id,journal,inv)
         else:
             edit_restore_files(edit_id,journal)
-            # Data back in place (only when an image changed): every container of the project stops first, the
-            # candidate's new services included, so nothing writes while the copy goes back.
             if journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back') and any(r.get('state')!='restored' for r in journal['data']):
                 ids=[c['id'] for c in edit_project_containers(inv) if c.get('id')]
                 if ids:edit_docker('stop','--time','30',*ids,timeout=300,inv=inv)
@@ -1640,13 +1506,11 @@ def edit_finish(req,edit_id,site,roots,inv):
     if not journal:emit(result={'ok':True,'journal':False});return
     cfg=edit_maintenance_config(req)
     if journal.get('servicesStopped') and journal.get('state')=='prepared':
-        # The safety copy stopped the site but nothing was written (no space, the copy failed): start it as it was.
         try:
             if journal['kind']=='container':edit_docker('start',journal['container']['id'],inv=inv)
             else:edit_compose(inv,['up','-d','--no-build','--pull','never'],timeout=900)
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):edit_refuse('APPLY_FAILED')
     edit_remove_temporaries(edit_id,journal)
-    # After Restore backup the owner checks the site first: clean up, but leave the maintenance page on.
     if journal.get('maintenanceOn') and not journal.get('maintenanceBefore') and req.get('keepMaintenance') is not True:
         running=[c['id'] for c in edit_project_containers(inv) if (c.get('State') or {}).get('Running')] if 'container' not in inv else [x for x in [edit_container_id(inv['container'],inv)] if x]
         edit_maintenance(cfg,False,running)
@@ -1681,7 +1545,6 @@ def edit_status(req,edit_id,site,roots,inv):
 EDIT_HANDLERS={'edit-load':edit_load,'edit-check':edit_check,'edit-prepare':edit_prepare,'edit-apply':edit_apply,'edit-poll':edit_poll,
     'edit-rollback':edit_rollback,'edit-finish':edit_finish,'edit-status':edit_status}
 def edit_copy_facts(edit_id):
-    """What a failed apply or rollback reports about the data safety copy: whether it is on disk and its journalled size."""
     facts={'dataCopy':(edit_dir(edit_id)/'data').is_dir()}
     try:size=(edit_journal(edit_id) or {}).get('dataBytes')
     except Exception:size=None
@@ -1689,13 +1552,10 @@ def edit_copy_facts(edit_id):
     return facts
 def edit_id_ok(req):return isinstance(req.get('editId'),str) and bool(EDIT_UUID.fullmatch(req['editId']))
 def edit_cleanup_busy(req):
-    """A running server cleanup holds the shared cleanup lock: answer an edit-* op with SITE_BUSY, which the engine
-    retries (a rollback is never stranded by a helper error), with the copy facts apply and rollback always report."""
     op=req.get('operation')
     extra=edit_copy_facts(req['editId']) if op in ('edit-rollback','edit-apply') and edit_id_ok(req) else {}
     emit(result={'ok':False,'code':'SITE_BUSY','reason':EDIT_REASONS['SITE_BUSY'],**extra})
 def edit_operation(req,watch=None):
-    """Entry point for every edit-* op: validate, take the site lock, run, answer with one result line."""
     global SNAPSHOT_FILTER
     op=req.get('operation');lock=None
     try:
@@ -1710,10 +1570,7 @@ def edit_operation(req,watch=None):
         if op in ('edit-rollback','edit-apply') and edit_id_ok(req):extra=edit_copy_facts(req['editId'])
         emit(result={'ok':False,'code':refused.code,'reason':refused.reason,**({'field':refused.field[:200]} if refused.field else {}),**extra})
     except Exception as error:
-        # Never str(error): Docker output, paths and values stay on the server.
         diagnostic(phase='edit-failure',exceptionType=type(error).__name__)
-        # Out of space while preparing (pulls) is DISK_FULL. Anywhere else (apply, rollback) it is a plain failure: the
-        # candidate may be on disk, so the edit goes through edit-status and rollback, and the journal is kept.
         code='DISK_FULL' if op=='edit-prepare' and isinstance(error,OSError) and error.errno==errno.ENOSPC else 'ROLLBACK_FAILED' if op=='edit-rollback' else 'FAILED'
         extra=edit_copy_facts(req['editId']) if op in ('edit-rollback','edit-apply') and edit_id_ok(req) else {}
         emit(result={'ok':False,'code':code,'reason':EDIT_REASONS[code],**extra})

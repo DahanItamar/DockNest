@@ -34,8 +34,6 @@ try{
   }
   assert.deepEqual(errors,[]);await page.close();
  }
- // Simulate a reload while all JS and CSS are still in flight: the critical
- // document scrollbar rule must already apply from the HTML alone.
  const page=await browser.newPage();
  await page.route('**/assets/**',route=>route.abort());await page.goto(base);
  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).scrollbarWidth),'none');

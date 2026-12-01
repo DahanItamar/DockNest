@@ -21,11 +21,9 @@ export function backupFilename(backupId,at=new Date()){
 }
 export function managerBackupFilename(keyId,backupId,at=new Date()){
  if(!/^[a-f0-9]{16}$/.test(keyId))throw new Error('Invalid manager key identifier');
- // Use the same identifier validation for site archives and manager kits.
  backupFilename(backupId,at);
  return 'docknest_'+keyId+'_'+timestamp(at)+'--'+backupId+'.dkit';
 }
-// An emergency kit (docs/emergency-kit.md) under docknest-recovery/emergency/: the key digest prefix tells which split opens it.
 export function emergencyKitFilename(digest,backupId,at=new Date()){
  if(!/^[a-f0-9]{64}$/.test(digest))throw new Error('Invalid emergency key digest');
  backupFilename(backupId,at);

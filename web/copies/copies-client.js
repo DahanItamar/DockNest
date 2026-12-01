@@ -1,5 +1,3 @@
-// The only place that knows the storage-per-site and backup-copy routes (docs/backup-copies.md, API contract v1).
-// `api` is the app's fetch helper: api(path, body, method). scripts/copies-browser.js mocks these routes.
 export function createCopiesClient(api){
  const id=encodeURIComponent;
  return {

@@ -3,8 +3,6 @@ import {IconX} from '@tabler/icons-react';
 import {StatusLabel,AlertPanel} from '../system.jsx';
 import {createPdf,saveBlob,reauth,PDF_FAILED} from './client.js';
 
-// "Download Recovery Guide": choose the apps and what goes in, then the server makes the PDF. Login details need the
-// administrator's fresh sign-in check, which is asked for here; they are never part of the copy next to the kit.
 const OPTIONS=[
  ['addresses','Server addresses','Where your servers and storage are. Off, the commands show placeholders.'],
  ['logins','Login details','Administrators only. You will be asked to sign in again.'],
@@ -18,7 +16,6 @@ export function ExportDialog({api,apps,only,onClose,onMade}){
  const [sel,setSel]=useState(only&&ids.includes(only)?[only]:ids),[inc,setInc]=useState({addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[need,setNeed]=useState(false),[password,setPassword]=useState(''),[code,setCode]=useState(''),[checking,setChecking]=useState(false),[checkError,setCheckError]=useState('');
  useEffect(()=>{const d=ref.current;try{d.showModal()}catch{d.setAttribute('open','')}d.querySelector('h2')?.focus();return()=>{try{d.close()}catch{}}},[]);
- // The warning, the sign-in check and errors sit low in a scrolling body: bring the newest one into view.
  useEffect(()=>{const all=ref.current?.querySelectorAll('[data-reveal]');all?.[all.length-1]?.scrollIntoView?.({block:'nearest'})},[inc.logins,need,error]);
  const toggle=key=>{setInc(v=>({...v,[key]:!v[key]}));if(key==='logins')setNeed(false)};
  async function make(){

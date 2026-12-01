@@ -1,16 +1,11 @@
-"""Launch helper operations (docs/launch-site.md, "Security review changes"). Run: python3 remote/test_launch.py
-Every command is faked: the tests record the exact argv and environment the helper would run (git under env -i, Compose
-with explicit -p/-f/--env-file, buildx with the pinned BuildKit, certbot with --cert-name docknest-<slug>) and prove the
-journal is written before each create, the deploy key never leaves its 0600 file, and teardown is label-gated."""
 import unittest, tempfile, pathlib, json, io, os, sys, socket, stat, base64, hashlib, subprocess, time, shlex
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 LID='3f2b8a6e-4c1d-4e5f-9a7b-0c1d2e3f4a5b'
 SHA='a'*40
-# Built at runtime so the file never holds a PEM-shaped block; the body is a made-up canary, not a key.
 PEM_KIND='OPENSSH '+'PRIVATE'+' KEY'
 KEY='-----BEGIN '+PEM_KIND+'-----\n'+'FAKEFIXTURE'*4+'\n'+'SECRETKEYMATERIAL0123456789=\n-----END '+PEM_KIND+'-----\n'
 def host_blob(kind='ssh-ed25519'):
@@ -29,7 +24,6 @@ class Gate(Exception):
     def __init__(self,code,field):super().__init__(code);self.code=code;self.field=field
 
 class Host:
-    """A fake server. Every process the helper starts goes through launch_watch, which is replaced here."""
     def __init__(self,test,**kw):
         self.test=test;self.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);test.addCleanup(self.tmp.cleanup);root=pathlib.Path(os.path.realpath(self.tmp.name))
         self.root=root;self.launches=root/'launches';self.sites=root/'srv'/'docknest';self.acme=root/'acme';self.le=root/'letsencrypt';self.conf=root/'nginx'/'conf.d'
@@ -41,8 +35,8 @@ class Host:
         self.fail=kw.get('fail',{});self.dns=kw.get('dns',PUBLIC_V4);self.tools=set(kw.get('tools',{'ssh','nginx','certbot','git','docker','buildx','unshare','mount'}))
         self.ports=kw.get('ports',[]);self.addresses=kw.get('addresses',['203.0.113.10']);self.keyscan=kw.get('keyscan','')
         self.containers=kw.get('containers',[]);self.gate=kw.get('gate');self.nogate=kw.get('nogate');self.on_call=kw.get('on_call')
-        self.ss=kw.get('ss',{});self.proc=kw.get('proc',{})  # port -> `ss -ltnpH` output / process names from /proc
-        self.labels={}  # docker object -> launch label, for teardown
+        self.ss=kw.get('ss',{});self.proc=kw.get('proc',{})
+        self.labels={}
     def site(self,slug='shop'):return self.sites/slug
     def start_journal(self,**extra):
         (self.launches/LID).mkdir(parents=True,exist_ok=True)
@@ -117,8 +111,8 @@ class Host:
             patch('helper.inspect',side_effect=lambda ids:[c for c in self.containers if c['Id'] in ids]),
             patch('helper.launch_port_users_proc',side_effect=lambda port:list(self.proc.get(port,[])))]
         if self.gate is not None:patches.append(patch('helper.edit_gate',side_effect=self.gate,create=True))
-        if self.nogate:patches.append(patch('helper.edit_gate',None))  # the bundle without Safe Edit's gate
-        if os.name!='posix':patches.append(patch('helper.atomic_json',side_effect=lambda path,value:pathlib.Path(path).write_text(json.dumps(value))))  # Windows cannot open a folder to fsync it
+        if self.nogate:patches.append(patch('helper.edit_gate',None))
+        if os.name!='posix':patches.append(patch('helper.atomic_json',side_effect=lambda path,value:pathlib.Path(path).write_text(json.dumps(value))))
         for item in patches:item.start()
         try:helper.main(request)
         finally:
@@ -128,7 +122,6 @@ class Host:
 
 def gate_ok(current,candidate,roots,current_env,candidate_env):return []
 
-# The exact hardening of every git call (owner decision: git 2.37+, CVE classes closed by configuration).
 GIT_CONFIG=['-c','protocol.allow=never','-c','protocol.https.allow=always','-c','protocol.ssh.allow=always','-c','protocol.file.allow=never','-c','protocol.ext.allow=never',
     '-c','http.followRedirects=false','-c','submodule.recurse=false','-c','transfer.bundleURI=false','-c','core.hooksPath=/dev/null','-c','core.symlinks=false']
 def GIT_ENV(folder):
@@ -232,7 +225,6 @@ class FetchTests(unittest.TestCase):
         spec=json.loads(sandbox[9]);self.assertEqual(spec['keep'],[str(site)])
         self.assertTrue({str(host.sites),str(host.launches),'/etc/docknest','/root','/home','/var/lib/docker/volumes'}<=set(spec['hide']))
         compile(helper.LAUNCH_SANDBOX_CODE,'<sandbox>','exec')
-        # -c: libmount must not resolve the fd link to its real path, which the tmpfs mounted above it hides.
         self.assertIn("mount('-c','--bind','/proc/self/fd/%d'%fd,path,fds=(fd,))",helper.LAUNCH_SANDBOX_CODE)
         self.assertEqual(config['argv'][len(sandbox):],['docker','compose','-p','shop','-f',str(site/'app'/'compose.yaml'),'--project-directory',str(site/'app'),'--env-file',str(site/'.env'),'config','--format','json'])
         self.assertEqual(config['env']['PATH'],helper.LAUNCH_PATH)
@@ -345,14 +337,12 @@ class FetchTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def test_without_the_safe_edit_gate_the_launch_is_refused(self):
-        # Fail closed: a helper without edit_gate (patched out here) refuses instead of skipping the check.
         result=Host(self,nogate=True).run('launch-fetch',source='compose',composeText='services: {}\n')
         self.assertEqual((result['ok'],result['code']),(False,'GATE_UNAVAILABLE'))
     def test_the_bundle_carries_the_real_safe_edit_gate(self):
         self.assertTrue(callable(helper.edit_gate))
         self.assertEqual(helper.edit_gate.__code__.co_varnames[:5],('current','candidate','roots','current_env','candidate_env'))
     def real_gate(self,service,**top):
-        """launch-fetch through the bundled edit_gate (nothing patched): the refusals the owner would see."""
         model=lambda h:{'name':'shop','services':{'web':{'image':'nginx:alpine',**service}},**top}
         return Host(self,model=model).run('launch-fetch',source='compose',composeText='x: 1\n')
     def test_real_gate_refuses_host_access_and_reports_the_field(self):
@@ -395,14 +385,12 @@ class GateTests(unittest.TestCase):
         everyone=Host(self,gate=gate_ok,model=model).run('launch-fetch',source='compose',composeText='x: 1\n')
         self.assertEqual([r['service'] for r in everyone['gate']['refusals'] if r['code']=='PORT_NOT_LOOPBACK'],['web','db'],'without a web service every service is checked at once')
     def test_bare_and_malformed_ports_are_not_loopback(self):
-        # "5432" resolves to {target:5432} with no host_ip: Docker publishes it on 0.0.0.0.
         cases={'bare container port':[{'target':5432,'mode':'ingress','protocol':'tcp'}],'empty host_ip':[{'target':80,'published':'80','host_ip':''}],
             'not a dict':['5432'],'ipv6 any':[{'target':80,'published':'80','host_ip':'::'}]}
         for name,ports in cases.items():
             self.assertEqual(helper.launch_port_problems({'services':{'db':{'image':'y','ports':ports}}},'web'),[{'code':'PORT_NOT_LOOPBACK','service':'db','field':'services.db.ports'}],name)
         ok=[{'target':80,'published':'8080','host_ip':'127.0.0.1'},{'target':81,'published':'8081','host_ip':'::1'}]
         self.assertEqual(helper.launch_port_problems({'services':{'db':{'image':'y','ports':ok}}},'web'),[])
-        # The web service is skipped: its ports are replaced through !override.
         self.assertEqual(helper.launch_port_problems({'services':{'web':{'image':'x','ports':[{'target':80}]}}},'web'),[])
     def test_env_file_outside_the_site_is_refused(self):
         model=lambda h:{'services':{'web':{'image':'x','env_file':[{'path':'/root/.ssh/id_rsa','required':True}]}}}
@@ -557,7 +545,6 @@ class NginxTests(unittest.TestCase):
         self.assertTrue(text.startswith('# Managed by DockNest launch %s;'%LID))
         self.assertIn('server_name shop.example.com www.shop.example.com;',text);self.assertIn('proxy_pass http://127.0.0.1:18080;',text)
         self.assertEqual(host.journal()['created']['nginx'],[str(host.conf/'docknest-shop.conf')])
-        # A retry of the same step skips its own file when it reads nginx -T.
         own=dump('').replace('f0.conf','docknest-shop.conf').replace(':\n\n',':\n'+text+'\n')
         host.nginx_dump=own;host.events=io.StringIO()
         self.assertTrue(host.run('launch-web',domain='shop.example.com',loopbackPort=18080)['ok'])
@@ -671,10 +658,8 @@ class FactsTests(unittest.TestCase):
         result=host.run('launch-facts',source='compose',domain='shop.example.com')
         self.assertEqual(result['ports'],{'80':{'port':80,'holder':'nginx','process':'nginx'},'443':{'port':443,'holder':'other','process':'python3'}})
         self.assertEqual([c['argv'] for c in host.argvs('ss')],[['ss','-ltnpH','sport = :80'],['ss','-ltnpH','sport = :443']])
-        # Nothing listening, and a port Docker publishes without a listening socket.
         host=Host(self,tools={'ss','nginx','certbot','git','docker','buildx'},ports=[443])
         self.assertEqual(host.run('launch-facts',source='compose',domain='shop.example.com')['ports'],{'80':{'port':80,'holder':'none'},'443':{'port':443,'holder':'other'}})
-        # A LISTEN row whose process ss cannot show still blocks, without a name; docker-proxy keeps its own name.
         host=Host(self,tools={'ss','nginx','certbot','git','docker','buildx'},ss={80:'LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\n',443:'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("docker-proxy",pid=77,fd=4))\n'},ports=[80,443])
         self.assertEqual(host.run('launch-facts',source='compose',domain='shop.example.com')['ports'],{'80':{'port':80,'holder':'other'},'443':{'port':443,'holder':'other','process':'docker-proxy'}})
     def test_port_holder_without_ss_uses_proc_and_never_a_command_line(self):
@@ -682,11 +667,9 @@ class FactsTests(unittest.TestCase):
         result=host.run('launch-facts',source='compose',domain='shop.example.com')
         self.assertEqual(result['ports'],{'80':{'port':80,'holder':'nginx','process':'nginx'},'443':{'port':443,'holder':'other','process':'apache2'}})
         self.assertEqual(host.argvs('ss'),[],'ss is not installed')
-        # An unreadable or odd process name: still another program, and the name is not passed on.
         host=Host(self,proc={80:[''],443:['bad name;rm -rf /']},ports=[80,443])
         result=host.run('launch-facts',source='compose',domain='shop.example.com')
         self.assertEqual(result['ports'],{'80':{'port':80,'holder':'other'},'443':{'port':443,'holder':'other'}})
-        # nginx next to another program on the same port is another program.
         host=Host(self,proc={443:['nginx','caddy']},ports=[443])
         self.assertEqual(host.run('launch-facts',source='compose',domain='shop.example.com')['ports']['443'],{'port':443,'holder':'other','process':'caddy'})
     def test_ss_listener_lines_are_parsed_by_their_local_port_only(self):
@@ -749,7 +732,6 @@ class FactsTests(unittest.TestCase):
         self.assertEqual(host.run('launch-host-key',gitHost='[2606:4700::1]:2222',allowPrivate=True)['hostKeyLine'],'[2606:4700::1]:2222 ssh-ed25519 '+blob)
 
 class ReviewTests(unittest.TestCase):
-    """Fixes from the #172 review."""
     def test_syntax_directives_in_every_form(self):
         for text in ('//syntax=evil/frontend\nFROM x\n','// syntax = evil/x\nFROM x\n','{"syntax":"evil/frontend"}\n','["FROM x"]\n',
                 'FROM x\n# syntax=evil/frontend\n','  #SYNTAX=ghcr.io/x/y\nFROM x\n'):

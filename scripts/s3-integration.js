@@ -1,8 +1,3 @@
-// Real S3 semantics against a MinIO-compatible server (CI job s3-integration).
-// Env: S3_ENDPOINT (e.g. http://127.0.0.1:9000), S3_ACCESS_KEY, S3_SECRET_KEY, optional S3_REGION.
-// Provider mode (S3_BUCKET set, e.g. Cloudflare R2 or Backblaze B2): uses that existing bucket only, writes below a
-// random /ci-<suffix> prefix, skips bucket creation and Object Lock, and deletes everything it wrote at the end.
-// Credentials are never printed. Results: data/qa/s3-integration.json (S3_PROVIDER names the provider).
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -42,7 +37,6 @@ await step('conditional copy publish refuses an existing destination and a repla
  await assert.rejects(s3.statFile(plain,root+'/large.bin.partial'),error=>error.code==='ENOENT');
  await pipeline(Readable.from([Buffer.from('second')]),s3.openWrite(plain,root+'/second.partial'));
  await assert.rejects(s3.renameFile(plain,root+'/second.partial',root+'/large.bin'),/already exists/);
- // The adapter pins copies with x-amz-copy-source-if-match; a stale ETag must be refused by the server.
  await assert.rejects(s3Request(plain,{method:'PUT',key:root.slice(1)+'/third',headers:{'x-amz-copy-source':'/'+plainBucket+root+'/second.partial','x-amz-copy-source-if-match':'"00000000000000000000000000000000"'}}),error=>error.s3Status===412||error.s3Code==='PreconditionFailed');
 });
 await step('readiness probe: write, multipart, copy, read, range and delete',async()=>{

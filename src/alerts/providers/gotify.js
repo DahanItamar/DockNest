@@ -1,5 +1,3 @@
-// Gotify (docs/alert-channels.md, "Providers"). The user's own server; the application token is the secret. `POST /message`
-// with `X-Gotify-Key`; the link rides in `extras` as a click action. Priority 8 for failures, 5 otherwise.
 import { z } from 'zod';
 import { parts, plainText, cut, urgent, serverUrl, failure, field, freeze } from './common.js';
 

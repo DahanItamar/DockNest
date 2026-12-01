@@ -5,7 +5,6 @@ import './copies.css';
 
 const ICONS={success:CheckCircle2,running:Loader,queued:Clock,failed:CircleX,'needs-review':TriangleAlert};
 
-// One small label per destination: plain text and a semantic icon. Failed copies get a Retry button.
 export function CopyLabel({name,state,word,title}){
  const Icon=ICONS[state]||Clock;
  return <span className={'status status-'+state+' cp-label'} title={title||name+', '+word}><Icon className="status-icon" size={16} stroke={2} aria-hidden="true"/><span className="cp-label-name">{name}</span><span className="cp-label-word">{word}</span></span>;

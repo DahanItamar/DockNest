@@ -1,7 +1,3 @@
-// Browser checks for the notification center: the bell (unread count, newest four, pinned running jobs, Mark all read,
-// outside click and Escape), the page (folders, filters, Mark read, Archive, Open), the toast stack (max three, "+N more",
-// errors stay, success clears in 5 s, pause on hover) and the "updated" toast. Runs the real server with fictional data only.
-// Needs Chrome (TEST_BROWSER_CHANNEL to change it). SHOTS_DIR also writes pictures: light and dark at 1280, light at 390.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
@@ -30,7 +26,6 @@ db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,
 db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(shop, server, 'Shop', '{"containers":["web","db"]}', iso(now - 90 * 86400_000));
 db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at) VALUES(?,?,'backup','running','dump',?,?)").run('job-running-0001', shop, iso(now - 2 * MIN), iso(now - 2 * MIN));
 
-// A fictional inbox: older ones first so the newest ends on top.
 const feed = [
   [{ type: 'update.available', key: 'occ:update:3.0.1', version: '3.0.1' }, 600],
   [{ type: 'certificate.expiring', key: 'site:cert', siteName: 'Shop', daysLeft: 6 }, 240],
@@ -55,7 +50,7 @@ try {
   const open = async ({ width = 1280, height = 800, scheme = 'light', clock = false } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
     await context.addCookies([{ name: 'dbm_session', value: token, url: base }]);
-    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch { /* none */ } }, scheme);
+    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch {  } }, scheme);
     const page = await context.newPage(); page.setDefaultTimeout(12000); if (clock) await page.clock.install(); page.on('pageerror', error => failures.push('pageerror: ' + error.message));
     page.on('console', message => { if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) failures.push('console: ' + message.text()); });
     await page.goto(base);
@@ -64,17 +59,15 @@ try {
     await page.getByRole('main').waitFor();
     return { context, page };
   };
-  // Wide screens have folder tabs; narrow ones one selector that opens a sheet.
   const folder = async (page, name) => { const tab = page.getByRole('tab', { name }); if (await tab.count()) { await tab.click(); return; } await page.locator('.nc-folder').click(); await page.getByRole('radio', { name }).click(); };
   const shot = async (page, name, scheme, width) => { await page.waitForTimeout(400); if (shots) await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`) }); };
 
   for (const [width, scheme] of [[1280, 'light'], [768, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']]) {
-    await call('POST', '/notifications/read-all'); // start each pass the same way
+    await call('POST', '/notifications/read-all');
     db.prepare("UPDATE notifications SET read_at=NULL,archived_at=NULL WHERE title NOT IN ('Update available','Restore test passed again')").run();
     const { context, page } = await open({ width, scheme });
     const bell = page.getByRole('banner').getByRole('button', { name: /^Notifications/ });
     await bell.waitFor();
-    // Bell: unread count, newest four, pinned running job.
     await bell.click();
     const popover = page.getByRole('dialog', { name: 'Notifications' });
     await popover.waitFor();
@@ -83,20 +76,18 @@ try {
     assert.ok(await popover.getByRole('button', { name: 'Open notification center' }).count());
     await shot(page, 'bell', scheme, width);
     await page.keyboard.press('Escape'); await popover.waitFor({ state: 'detached' });
-    await bell.click(); await popover.waitFor(); await page.mouse.click(width - 40, 500); await popover.waitFor({ state: 'detached' }); // outside click
-    // Mark all read from the bell.
+    await bell.click(); await popover.waitFor(); await page.mouse.click(width - 40, 500); await popover.waitFor({ state: 'detached' });
     await bell.click(); await popover.getByRole('button', { name: 'Mark all read' }).click();
     assert.equal(await unread(), 0, 'all read');
     await page.keyboard.press('Escape');
     await call('POST', '/notifications/unarchive', { ids: [1] });
     db.prepare("UPDATE notifications SET read_at=NULL WHERE title NOT IN ('Update available','Restore test passed again')").run();
 
-    // Page.
     const menu = page.getByRole('button', { name: 'Open navigation' }); if (await menu.isVisible()) await menu.click();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Notifications/ }).click();
     await page.getByRole('heading', { name: 'Notification center' }).waitFor();
     await page.locator('.nc-toolbar').first().waitFor();
-    await page.getByRole('banner').getByRole('button', { name: /unread/ }).waitFor({ timeout: 9000 }); // the 5 s state poll brings the count
+    await page.getByRole('banner').getByRole('button', { name: /unread/ }).waitFor({ timeout: 9000 });
     assert.ok(await page.locator('.nc-row').count() >= 8, 'rows listed');
     await shot(page, 'v2-center', scheme, width);
     await folder(page, /^Needs action/);
@@ -129,7 +120,6 @@ try {
       await page.getByRole('heading', { name: /Job Activity|Jobs/ }).first().waitFor();
     }
 
-    // Toast stack: four new problems -> three shown plus "+1 more"; errors stay, newest at the bottom.
     await call('GET', '/state');
     for (const [index, name] of ['Alpha', 'Bravo', 'Charlie', 'Delta'].entries()) emit({ type: 'backup.failed', key: `site:toast${index}-${width}-${scheme}`, siteName: name, serverName: 'Server 1' });
     const stack = page.getByRole('region', { name: 'Notifications' });
@@ -145,18 +135,17 @@ try {
     await context.close();
   }
 
-  // Success toast clears in 5 s and pauses on hover. The page clock is controlled, so there are no real sleeps: time moves only when we run it.
   {
     const { context, page } = await open({ clock: true });
     emit({ type: 'backup.succeeded', key: 'site:toast-ok', siteName: 'Shop', serverName: 'Server 1' });
     const toast = page.locator('.nc-toast-success', { hasText: 'Shop on Server 1' });
-    for (let step = 0; step < 40 && !(await toast.count()); step++) await page.clock.runFor(1000); // the 5 s state poll brings it in
+    for (let step = 0; step < 40 && !(await toast.count()); step++) await page.clock.runFor(1000);
     await toast.waitFor();
     await toast.hover();
     await page.clock.runFor(30_000); assert.equal(await toast.count(), 1, 'paused while hovered, however long');
     await page.mouse.move(5, 5);
     await page.clock.runFor(2000); assert.equal(await toast.count(), 1, 'still there while time is left');
-    await page.clock.runFor(4000); await toast.waitFor({ state: 'detached' }); // success clears itself
+    await page.clock.runFor(4000); await toast.waitFor({ state: 'detached' });
     await context.close();
   }
 } finally { await browser?.close(); http.close(); }

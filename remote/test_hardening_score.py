@@ -1,7 +1,6 @@
-"""Hardening score facts (docs/hardening-score.md): what discovery and backups read from `docker inspect`, and what never leaves."""
 import json, subprocess, unittest
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 from helper import container_hardening_facts, hardening_report, image_pin, engine_rootless, root_user
 
 

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {splitFieldErrors,regionFromEndpoint,retentionWindowDays,lockWarnings} from '../web/storage-form.js';
 
-// Chrome compiles the HTML pattern attribute with the v flag; an invalid pattern silently disables validation.
 const patterns=async()=>{
  const found=[];
  for(const name of (await readdir(new URL('../web/',import.meta.url))).filter(name=>name.endsWith('.jsx')))

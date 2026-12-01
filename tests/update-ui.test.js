@@ -98,7 +98,6 @@ test('the updater rate-limit message names the limit and the earliest time, and 
  assert.equal(submitMessage({code:'UPDATER_RATE_LIMITED',limit:'daily',retryAt:later.toISOString()},now),'The updater has reached its daily limit for updates (6 runs in 24 hours), so nothing was changed. You can update again at '+hhmm(later)+'.');
  const next=submitMessage({code:'UPDATER_RATE_LIMITED',limit:'daily',retryAt:tomorrow.toISOString()},now);
  assert.match(next,/^The updater has reached its daily limit for updates \(6 runs in 24 hours\), so nothing was changed\. You can update again at .+ at \d\d:\d\d\.$/);assert.ok(next.includes(hhmm(tomorrow)));
- // An older updater names no limit: the generic text, with no claim about minutes or a daily cap.
  assert.equal(submitMessage({code:'UPDATER_RATE_LIMITED'},now),'The updater is limiting update runs right now. Try again later.');
  assert.equal(submitMessage({status:429,code:'RATE_LIMITED',retryAfter:12}),'Too many requests. Try again in 12 seconds.');
  assert.equal(submitMessage({status:429,code:'RATE_LIMITED',retryAfter:1}),'Too many requests. Try again in 1 second.');

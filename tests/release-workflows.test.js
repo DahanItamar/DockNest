@@ -13,14 +13,12 @@ test('release.yml publishes final vX.Y.Z tags only, after Verify and a candidate
   assert.ok(gateAt >= 0 && runtimeAt > gateAt && publishAt > runtimeAt, 'the gate comes first, then the helper runtime build, then the publish job');
   assert.equal([...jobs.matchAll(/^ {2}[\w-]+:$/gm)].length, 3, 'exactly three jobs');
   const gate = jobs.slice(gateAt, runtimeAt), runtime = jobs.slice(runtimeAt, publishAt), publish = jobs.slice(publishAt);
-  // The helper runtime image is built by a job that can only read the repository and has no secret, and the publish job needs it.
   assert.match(runtime, /\n {4}needs: gate\n/);
   assert.match(runtime, /\n {4}permissions:\n {6}contents: read[^\n]*\n {4}outputs:/);
   assert.doesNotMatch(runtime, /: write|secrets\.|id-token|packages|docker\/login-action|cosign/);
   assert.match(runtime, /scripts\/build-helper-runtime\.sh/);
   assert.doesNotMatch(runtime, /--pin/, 'the build job never pins; the publish job verifies and pins');
 
-  // The gate is read-only; only the publish job can write, and it runs only after the gate succeeded.
   assert.match(gate, /\n {4}permissions:\n {6}contents: read[^\n]*\n {6}actions: read[^\n]*\n {4}steps:/);
   assert.doesNotMatch(gate, /: write/);
   assert.match(publish, /\n {4}needs: \[gate, helper-runtime\]\n/);
@@ -39,14 +37,12 @@ test('release.yml publishes final vX.Y.Z tags only, after Verify and a candidate
   const login = publish.indexOf('docker/login-action@'), build = publish.indexOf('docker/build-push-action@'), sign = publish.indexOf('cosign sign'), release = publish.indexOf('gh release create');
   assert.ok(login > 0 && build > login && sign > build && release > sign, 'login, build, signing and the release happen in the publish job');
 
-  // The refusal regex, as the step runs it (a whole-string bash match), accepts final tags only.
   assert.match(gate.slice(refuse, checkout), /shell: bash/);
   const final = new RegExp(/\[\[ \$REF_NAME =~ (\^v\[0-9\]\S+) \]\]/.exec(gate.slice(refuse, checkout))[1]);
   for (const tag of ['v2.1.0', 'v2.2.0', 'v10.20.30']) assert.ok(final.test(tag), tag);
-  for (const tag of ['v2.1.0-rc.1', 'v2.2.0-beta', 'v2.2', 'v2.2.0' + '.1', /* split: not an IP address for the privacy audit */ '2.2.0', 'v2.2.0-rc.1+build']) assert.ok(!final.test(tag), tag);
+  for (const tag of ['v2.1.0-rc.1', 'v2.2.0-beta', 'v2.2', 'v2.2.0' + '.1',  '2.2.0', 'v2.2.0-rc.1+build']) assert.ok(!final.test(tag), tag);
 
   assert.doesNotMatch(text, /--prerelease|prerelease=/, 'no GitHub pre-release can be created');
-  // Unfiltered listings (filtered queries lag and flip), filtered in jq, retried 6 times 20 s apart, at most 3 pages.
   assert.doesNotMatch(text, /\/runs\?(?:[^"\n]*&)?(?:branch|event|status|head_sha)=/, 'no filter query parameters on the runs API');
   assert.match(text, /actions\/workflows\/release-validation\.yml\/runs\?per_page=100&page=\$page"/);
   assert.match(text, /actions\/workflows\/ci\.yml\/runs\?per_page=100&page=\$page"/);
@@ -56,20 +52,11 @@ test('release.yml publishes final vX.Y.Z tags only, after Verify and a candidate
   assert.match(text, /\.display_title == \\"Release validation candidate \$GITHUB_SHA\\"/);
   assert.match(text, /\.conclusion == \\"success\\" and \.event == \\"workflow_dispatch\\" and \.head_branch == \\"main\\" and \.head_repository\.full_name == \\"\$GITHUB_REPOSITORY\\"/);
   assert.match(text, /for run in \$runs; do git merge-base --is-ancestor "\$run" origin\/main/, 'the validating run itself ran from a main commit');
-  // Verify runs for main pushes (the run the release gate reads) and pull requests, never a tag push (a second run on
-  // the tagged SHA hid the first). The slow Linux job is skipped only on draft pull requests.
   const ci = await workflow('ci.yml'), ciOn = ci.slice(ci.indexOf('\non:'), ci.indexOf('\nconcurrency:'));
   assert.match(ciOn, /\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n/);
   assert.doesNotMatch(ciOn, /tags/);
-  // A manual run (workflow_dispatch, optional `only` scenario) runs the Linux integration job alone: every other job and
-  // the beta gate are skipped on it, and the release gate above accepts only a push run, so it can never stand in for
-  // the Verify result of main.
   assert.match(ciOn, /\n {2}workflow_dispatch:\n {4}inputs:\n {6}only:\n/);
-  // The slow Linux suite runs in shards (scripts/ci-shards.js) on these events; the required linux-integration check is
-  // their fail-closed aggregate on the same events (tests/ci-shards.test.js).
   assert.match(ci, /\n {2}linux-integration-shard:\n {4}if: github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.draft == false\n/);
-  // The gate runs even when a need failed (a skipped required check would count as passing) and then fails itself
-  // unless every need succeeded; it stays skipped on drafts and manual runs, like the integration chain.
   assert.match(ci, /\n {2}controlled-beta-gate:\n {4}if: always\(\) && github\.event_name != 'workflow_dispatch' && \(github\.event_name == 'push' \|\| github\.event\.pull_request\.draft == false\)\n {4}needs: \[privacy, check, helper-runtime, browser, linux-integration, mongo-integration\]\n {4}runs-on: [^\n]+\n {4}steps:\n {6}- name: Every needed job passed\n {8}env:\n {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}\n[^]*?job\.result!=='success'[^]*?process\.exit\(1\)/);
   for (const job of ['privacy', 'check', 'browser-shard', 'upgrade', 's3-integration']) assert.match(ci, new RegExp(`\n {2}${job}:\n {4}if: github\.event_name != 'workflow_dispatch'\n`), `${job} is skipped on a manual run`);
   assert.match(ci, /\n {2}browser:\n {4}if: always\(\) && github\.event_name != 'workflow_dispatch'\n/, 'the browser aggregate is skipped on a manual run');
@@ -79,13 +66,10 @@ test('release.yml publishes final vX.Y.Z tags only, after Verify and a candidate
 
 test('release.yml signs the manifest with a pinned cosign and verifies it before the release is published', async () => {
   const text = await workflow('release.yml'), publish = text.slice(text.indexOf('\n  publish:\n'));
-  // One cosign-installer, with cosign-release pinned explicitly to an exact version (F6): signing and both
-  // verifications run with that one binary.
   const installers = [...text.matchAll(/uses: sigstore\/cosign-installer@\S+[^\n]*\n {8}with:\n {10}cosign-release: '([^']+)'\n/g)];
   assert.equal(installers.length, 1); assert.equal(text.split('sigstore/cosign-installer@').length, 2);
   const pinned = installers[0][1];
   assert.match(pinned, /^v\d+\.\d+\.\d+$/);
-  // When the updater's file list names a cosign pin for hosts, it is the same version (I4).
   const list = await readFile(new URL(`../${UPDATER_LIST}`, import.meta.url), 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if (list && JSON.parse(list).cosign) assert.equal(JSON.parse(list).cosign.version, pinned);
 
@@ -99,7 +83,6 @@ test('release.yml signs the manifest with a pinned cosign and verifies it before
   assert.ok(verifyLocal < create && create < download && download < verifyPublished && verifyPublished < release, 'verify, draft, verify the uploaded copy, then publish');
   assert.equal(publish.split('cosign sign-blob').length, 2); assert.equal(publish.split('gh release edit').length, 2);
 
-  // Verification pins the identity a host verifier pins: this workflow at this tag, pushed, at this commit.
   const verify = publish.slice(publish.indexOf("cat > \"$RUNNER_TEMP/verify.sh\" <<'EOF'"), publish.indexOf('\n          EOF\n'));
   for (const flag of ['--certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"', '--certificate-oidc-issuer https://token.actions.githubusercontent.com',
     '--certificate-github-workflow-repository "$GITHUB_REPOSITORY"', '--certificate-github-workflow-trigger push', '--certificate-github-workflow-ref "$GITHUB_REF"', '--certificate-github-workflow-sha "$GITHUB_SHA"']) assert.ok(verify.includes(flag), flag);
@@ -108,7 +91,6 @@ test('release.yml signs the manifest with a pinned cosign and verifies it before
   assert.match(verify, /cosign verify-blob "\$\{identity\[@\]\}" --bundle "\$1\/docknest-release\.json\.sigstore\.json" "\$1\/docknest-release\.json"/);
   assert.match(verify, /release-manifest\.js --check "\$1\/docknest-release\.json" --version "\$VERSION" --commit "\$GITHUB_SHA" --repository "\$GITHUB_REPOSITORY" --digest "\$DIGEST"/);
 
-  // The release is only ever created as a draft with both signed files; a published release is never rewritten.
   const step = publish.slice(publish.indexOf('Create the GitHub Release as a draft'));
   assert.match(step, /assets=\(docknest-release\.json docknest-release\.json\.sigstore\.json\)/);
   assert.match(step, /set -- "\$GITHUB_REF_NAME" "\$\{assets\[@\]\}" --draft --title/);
@@ -122,7 +104,6 @@ test('release.yml signs the manifest with a pinned cosign and verifies it before
 test('release.yml pushes only a commit tag and moves the version tags by digest after the draft verifies', async () => {
   const text = await workflow('release.yml'), publish = text.slice(text.indexOf('\n  publish:\n'));
   const at = needle => { const index = publish.indexOf(needle); assert.ok(index >= 0, needle); return index; };
-  // The build pushes one non-version tag; the metadata tags reach only the retag step.
   const build = publish.slice(at('docker/build-push-action@'), at('sigstore/cosign-installer@'));
   assert.match(build, /\n {10}tags: \$\{\{ steps\.release\.outputs\.image \}\}:sha-\$\{\{ github\.sha \}\}\n/);
   assert.equal(publish.split('steps.meta.outputs.tags').length, 2, 'the version tags are used once, by the retag step');
@@ -134,16 +115,13 @@ test('release.yml pushes only a commit tag and moves the version tags by digest 
   assert.match(publish, /\[ "\$got" = "\$DIGEST" \] \|\| \{ echo "::error::/);
   assert.equal(publish.split('cosign sign --yes').length, 2); assert.match(publish, /cosign sign --yes "\$IMAGE"/);
 
-  // The release lookup fails on any unexpected error instead of treating it as "no release".
   assert.doesNotMatch(text, /\|\| echo none|gh release view "\$GITHUB_REF_NAME" --json isDraft/);
   assert.match(publish, /draft=\$\(gh release list --limit 1000 --json tagName,isDraft --jq '[^']*select\(\.tagName == \$ENV\.GITHUB_REF_NAME\)[^']*error\("more than one release for the tag"\)[^']*'\)/);
   assert.match(publish, /\*\) echo "::error::unexpected release state \$draft"; exit 1 ;;/);
   for (const step of publish.split('\n      - ').filter(step => /gh release (list|view)|imagetools inspect/.test(step))) assert.match(step, /set -o pipefail|set -euo pipefail/);
 
-  // A reused draft keeps only the two signed files, and the draft is checked to carry exactly those.
   assert.match(publish, /case "\$name" in docknest-release\.json\|docknest-release\.json\.sigstore\.json\) ;; \*\) gh release delete-asset "\$GITHUB_REF_NAME" "\$name" --yes ;; esac/);
   assert.match(publish, /\[ "\$names" = "docknest-release\.json docknest-release\.json\.sigstore\.json" \]/);
-  // After publishing, the public assets are compared byte for byte (SHA-256) with the signed local files.
   const final = publish.slice(release);
   assert.match(final, /gh release download "\$GITHUB_REF_NAME" --dir "\$RUNNER_TEMP\/final"/);
   assert.match(final, /\[ "\$\(sha256sum < "\$asset"\)" = "\$\(sha256sum < "\$RUNNER_TEMP\/final\/\$asset"\)" \] \|\| \{ echo "::error::/);
@@ -154,13 +132,11 @@ test('the image build pins its base by digest and sends only an allow-listed con
   const froms = [...dockerfile.matchAll(/^FROM (\S+)/gm)].map(match => match[1]);
   assert.equal(froms.length, 3, "build, pinned rclone download, runtime");
   for (const from of froms) assert.match(from, /^node:24-bookworm-slim@sha256:[a-f0-9]{64}$/);
-  // The runtime stage needs the system certificates, or rclone fails every HTTPS call with an x509 error.
   const runtime = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
   assert.match(runtime, /apt-get install -y --no-install-recommends [^\n]*\bca-certificates\b/);
   const ignore = (await readFile(new URL('../.dockerignore', import.meta.url), 'utf8')).replace(/\r\n/g, '\n').split('\n').filter(line => line && !line.startsWith('#'));
   assert.equal(ignore[0], '*', 'everything is excluded first');
   const allowed = ignore.filter(line => line.startsWith('!')).map(line => line.slice(1).replace(/\/$/, ''));
-  // Every path the Dockerfile copies from the build stage, and the integration host's start script, is allowed.
   const copied = [...dockerfile.matchAll(/^COPY --from=build \S+ \/app\/(\S+)/gm)].map(match => match[1].replace(/\*.*$/, '').replace(/\/$/, ''));
   for (const need of [...copied.filter(name => !['package', 'node_modules', 'dist'].includes(name)), 'package.json', 'package-lock.json', 'index.html', 'vite.config.js', 'web', 'public', 'tests/integration/start.sh'])
     assert.ok(allowed.includes(need), need);
@@ -178,7 +154,6 @@ test('release-validation.yml validates a main commit privately and names the run
   assert.doesNotMatch(text, /packages: write|contents: write|docker\/login-action|docker push|git push|git tag (?!-l )/,'nothing is pushed or tagged');
   assert.match(text, /\[ "\$DISPATCH_REF" = refs\/heads\/main \]/);
   assert.match(text, /git merge-base --is-ancestor "\$CANDIDATE" origin\/main/);
-  // Inputs are validated by whole-string bash matches, never line-wise grep, so a multi-line value cannot pass.
   assert.doesNotMatch(text, /\| grep -Eq/);
   const resolve = text.slice(text.indexOf('name: Resolve what to validate'), text.indexOf('name: Validate v2.0.0'));
   assert.match(resolve, /shell: bash/);
@@ -190,7 +165,6 @@ test('release-validation.yml validates a main commit privately and names the run
 });
 
 test('every action in every workflow is pinned to a full commit SHA', async () => {
-  // ci.yml too: the release gate trusts its Verify result, so a moved action tag there could fake a green check.
   for (const name of ['release.yml', 'release-validation.yml', 'ci.yml', 'env-live.yml', 'codeql.yml']) {
     const uses = [...(await workflow(name)).matchAll(/uses: (\S+)/g)].map(match => match[1]);
     assert.ok(uses.length > 0, name);

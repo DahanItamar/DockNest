@@ -1,7 +1,4 @@
-# helper/guides.py: Independent restore guide texts written into every backup package.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 # </build:header>
 RESTORE_GUIDE="""# Independent restore guide — format v1
@@ -20,7 +17,6 @@ Delete plaintext staging securely according to your storage policy; filesystem d
 """
 
 def hand_steps_guide(files):
-    """Restore-guide steps for configuration files outside the folders a move may create: nothing writes them back."""
     steps=''.join('- copy %s (config-%d.tar) from the backup to %s\n'%(posixpath.basename(path),index,path) for index,path in files)
     return '\n# Put back by hand\nThese configuration files live outside the app folders, where neither a move nor a restore writes. After restoring, put each one back yourself:\n'+steps
 

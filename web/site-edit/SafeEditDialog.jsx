@@ -16,8 +16,6 @@ const FROZEN='This service has host access. Change it by hand.';
 const size=n=>n>=1024**3?(n/1024**3).toFixed(1)+' GB':Math.max(1,Math.round(n/1024**2))+' MB';
 const envKey=(file,key)=>file+'\n'+key;
 
-// Safe Edit for one site: Compose, Environment, Ports and Image, then Review, Apply and the timeline.
-// `initialEditId` opens an existing edit (from the history list) straight on its timeline.
 export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit=true}){
  const client=useMemo(()=>createSafeEditClient(api),[api]),guard=useGuard(client),narrow=useNarrow();
  const [stage,setStage]=useState(initialEditId?'progress':'loading');
@@ -43,7 +41,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
    setReplaced({});setRemoved({});setDraft(null);setAdded([]);setEditing({});
    const rowsP=[],rowsI=[];
    for(const s of v.services||[]){
-    // The server's file and line win; the UI's own locator is the fallback.
     const own=v.kind==='compose'?locate(files,s):{image:null,ports:s.ports.map(()=>null)};
     s.ports.forEach((p,i)=>rowsP.push({service:s.name,reason:p.reason,container:p.container,host:p.host,protocol:p.protocol,hostIp:p.hostIp,frozen:s.frozen||!!p.reason,loc:p.host==null?null:v.kind==='container'?{}:(p.at||own.ports[i]),value:p.host==null?'':String(p.host),applied:p.host==null?'':String(p.host),stale:false}));
     rowsI.push({service:s.name,image:s.image,frozen:s.frozen,reason:s.imageReason,variable:s.imageVariable,loc:s.imageReason?null:v.kind==='container'?{}:(s.imageAt||own.image),value:s.image,applied:s.image,stale:false});
@@ -55,7 +52,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
  },[client,site.id]);
  useEffect(()=>{if(!initialEditId)load()},[]);// eslint-disable-line
 
- // Progress follows the existing restore-test pattern: refresh every 3 s, only while the edit is active.
  const refresh=useCallback(async()=>{try{setEdit(await client.get(editId));setError('')}catch(e){setError(friendlyError(e));if(e.status>=400&&e.status<500)setPollStopped(true)}},[client,editId]);
  useEffect(()=>{if(stage==='progress'&&editId)refresh()},[stage,editId,refresh]);
  const active=stage==='progress'&&!pollStopped&&(!edit||ACTIVE.has(edit.state));
@@ -67,7 +63,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
  const changedFiles=files.filter(f=>texts[f.path]!==f.text);
  const envFile=view?.env?.[0]?.file;
  const envChanges=[...Object.entries(replaced).map(([k,value])=>{const [f,key]=k.split('\n');return {file:f,key,value}}),...Object.keys(removed).map(k=>{const [f,key]=k.split('\n');return {file:f,key,remove:true}}),...added.filter(a=>envFile&&validKey(a.key)&&a.value).map(a=>({file:envFile,key:a.key,value:a.value}))];
- // A single-container site has no Compose text: its ports and image travel as containerChanges.
  const containerChanges=useMemo(()=>{
   if(!isContainer)return null;
   const img=images[0],out={};
@@ -92,7 +87,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
   });
   setBusy(false);
  }
- // `rv`: the review to apply (an undo has its own); `seconds`: the time limit, left out for the server's default.
  async function apply(rv,seconds){
   setBusy(true);setError('');
   await guard.run(async()=>{const r=await client.apply(site.id,rv.token,seconds);setEdit(null);done.current=false;setPollStopped(false);setUndoing(null);setEditId(r.edit.id);setStage('progress')},e=>{
@@ -101,7 +95,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
   });
   setBusy(false);
  }
- // Undo of a finished edit's Compose replace: the server builds the review from the files as they were.
  async function startUndo(){
   setBusy(true);setError('');setUndoing({loading:true});setStage('undo');
   await guard.run(async()=>{setUndoing({review:await client.undoReview(edit.id)})},e=>setUndoing({failure:{code:e.code,text:friendlyError(e)}}));
@@ -109,7 +102,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
  }
  async function act(fn){setBusy(true);setError('');await guard.run(async()=>{await fn();await refresh()},e=>setError(friendlyError(e)));setBusy(false)}
 
- // Guided edits write the same text a person would type in Compose.
  function changePort(i,value){
   const p=ports[i];
   setPorts(list=>list.map((x,n)=>n===i?{...x,value}:x));touch();
@@ -262,7 +254,6 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
    {guard.prompt}
   </Shell>;
  }
- // Progress and outcome.
  const isUndo=!!edit?.undoOf;
  const outcome=outcomeOf(edit),stepNow=runningStep(edit),acts=edit?.actions||{};
  const again=()=>{done.current=false;setEdit(null);setEditId(null);setReview(null);load()};

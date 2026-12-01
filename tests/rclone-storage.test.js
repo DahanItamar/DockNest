@@ -9,10 +9,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-// The rclone binary is a fake (tests/fake-rclone.js): no network and no accounts.
 process.env.DOCKNEST_TEST_AUTH_PORT = String(await new Promise(resolvePort => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolvePort(port)); }); }));
-// A fake Google, Microsoft Graph and Dropbox API on one local port: no network, no accounts. `provider.account` is what they
-// report; null makes them answer 500.
 const provider = { account: 'fixture.user@example.invalid', calls: [] };
 const providerServer = http.createServer((request, response) => {
   provider.calls.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
@@ -32,7 +29,6 @@ const root = await mkdtemp(join(tmpdir(), 'docknest-rclone-')), fakeDir = join(r
 await (await import('node:fs/promises')).mkdir(fakeDir);
 await copyFile(new URL('./fake-rclone.js', import.meta.url), join(fakeDir, 'rclone.js'));
 Object.assign(process.env, { DATA_DIR: root, MASTER_KEY_FILE: join(root, 'master.key'), SETUP_TOKEN_FILE: join(root, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000', DOCKNEST_RCLONE_BIN: join(fakeDir, 'rclone.js'), RCLONE_CONFIG_PASS: 'must-not-reach-rclone', RCLONE_TEST_LEAK: 'must-not-reach-rclone' });
-// A folder a crashed run left behind, young or old, is removed before the first operation.
 await (await import('node:fs/promises')).mkdir(join(root, 'tmp', 'rclone-crashed'), { recursive: true });
 await writeFile(join(root, 'tmp', 'rclone-crashed', 'rclone.conf'), 'token = leftover');
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -64,7 +60,6 @@ const resetCalls = () => rm(join(fakeDir, 'calls.jsonl'), { force: true });
 const readAll = async stream => { const parts = []; for await (const chunk of stream) parts.push(chunk); return Buffer.concat(parts); };
 const leftoverFolders = async () => (await readdir(join(root, 'tmp')).catch(() => [])).filter(name => name.startsWith('rclone-'));
 
-// Fake values are built at run time so no literal looks like a credential to a secret scanner.
 const fake = value => Array.from(value).join('');
 const TOKEN = { access_token: 'fixture-access-token-0001', token_type: 'Bearer', refresh_token: 'fixture-refresh-token-0001', expiry: '2031-01-01T00:00:00Z' };
 function seedDrive({ backend = 'drive', root: folder = '/docknest', secrets = { token: TOKEN }, settings = {} } = {}) {
@@ -128,7 +123,6 @@ test('uploads stream through rcat, refuse overwrites, serve exact ranges, rename
   assert.ok((await readAll(await rclone.openRead(dest, '/docknest/site/a.enc', { start: 1000, end: 1999 }))).equals(bytes.subarray(1000, 2000)));
   assert.ok((await readAll(await rclone.openRead(dest, '/docknest/site/a.enc', { start: 4990 }))).equals(bytes.subarray(4990)));
   await assert.rejects(rclone.openRead(dest, '/docknest/site/a.enc', { start: -1 }), /Invalid/);
-  // Renaming onto an existing file is refused, the source is kept.
   await pipeline(Readable.from([Buffer.from('other')]), rclone.openWrite(dest, '/docknest/site/b.partial'));
   await assert.rejects(rclone.renameFile(dest, '/docknest/site/b.partial', '/docknest/site/a.enc'), error => error.code === 'EEXIST');
   assert.equal((await rclone.statFile(dest, '/docknest/site/b.partial')).size, 5);
@@ -188,12 +182,10 @@ test('a token rclone refreshed is sealed and saved, and the config file is gone'
   assert.equal(saved.token.refresh_token, TOKEN.refresh_token);
   assert.ok(!db.prepare('SELECT credential FROM storage_targets WHERE id=?').get(targetId).credential.includes('refreshed-access'), 'stored sealed');
   assert.equal(JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(targetId).settings).tokenExpiresAt, '2031-01-01T00:00:00Z');
-  // The next operation starts from the saved token.
   await resetCalls();
   await control({});
   await rclone.statFile(storage.targetOptions(targetId), '/docknest/none').catch(() => {});
   assert.deepEqual(await leftoverFolders(), []);
-  // A failed operation still removes the folder.
   await control({ fail: [{ cmd: 'lsjson', stderr: 'boom', code: 1 }] });
   await rclone.statFile(dest, '/docknest/x').catch(() => {});
   assert.deepEqual(await leftoverFolders(), []);
@@ -210,7 +202,6 @@ test('a revoked token marks the destination needs_reconnect once, with one audit
   }
   assert.equal(db.prepare('SELECT status FROM storage_targets WHERE id=?').get(targetId).status, 'needs_reconnect');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.reconnect_needed' AND target=?").get(targetId).n, 1);
-  // Alert: the event reads only the destination name.
   assert.doesNotThrow(() => detectJobsAndMoves(new Date(Date.now() + 1000).toISOString()));
   assert.ok('reconnects' in JSON.parse(db.prepare("SELECT value FROM settings WHERE key='alerts_cursor'").get().value));
   assert.match(messageFor({ type: 'storage.reconnect_needed', destinationName: 'My cloud' }), /Storage needs you to sign in again: My cloud/);
@@ -260,7 +251,6 @@ test('sign-in A: the pasted address is checked, rebuilt from code and state and 
   const started = await response.json();
   assert.match(started.url, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?state=/);
   const state = new URL(started.url).searchParams.get('state');
-  // A second address sign-in cannot start while one is open (the helper's port is fixed).
   assert.equal((await post('/storage-targets/rclone/authorize', { backend: 'dropbox' })).status, 409);
   const pasteRoute = `/storage-targets/rclone/authorize/${started.sessionId}`;
   for (const pasted of ['http://evil.example.invalid:53682/?state=' + state + '&code=fixture-code-12345', 'http://127.0.0.1:53682/?state=WrongState123456&code=fixture-code-12345', 'http://127.0.0.1:53682/?state=' + state + '&code=fixture-code-12345&extra=1', 'http://127.0.0.1:53682/?state=' + state + '&code=fixture-code-12345#x', 'garbage']) {
@@ -280,7 +270,6 @@ test('sign-in A: the pasted address is checked, rebuilt from code and state and 
   const forwarded = (await readFile(join(fakeDir, 'auth-requests.jsonl'), 'utf8')).trim().split('\n');
   assert.deepEqual(forwarded, ['/?state=' + state + '&code=fixture-code-12345'], 'only code and state are forwarded');
   assert.equal(oauth.sessionCount(), 1);
-  // The destination is created from the session: the token is tested, sealed, never returned.
   const created = await post('/storage-targets/rclone/connect', { backend: 'drive', sessionId: started.sessionId, name: 'Family Drive', root: 'docknest/prod' });
   assert.equal(created.status, 201);
   const text = await created.text(), view = JSON.parse(text);
@@ -308,7 +297,6 @@ test('sign-in B and C: a pasted token, and the owner\'s own app passed by enviro
   assert.equal(secrets.clientId, 'own-app-id-1234'); assert.equal(secrets.clientSecret, 'own-app-secret-5678'); assert.equal(secrets.token.refresh_token, TOKEN.refresh_token);
   const conf = (await calls()).filter(item => item.command !== 'version');
   assert.ok(conf.length > 0 && conf.every(item => !JSON.stringify(item.args).includes('own-app')), 'client credentials are never arguments');
-  // Own app on an address sign-in: handed to the helper through its environment only.
   await resetCalls(); await rm(join(fakeDir, 'auth-requests.jsonl'), { force: true });
   const address = await (await post('/storage-targets/rclone/authorize', { backend: 'drive', clientId: 'own-app-id-1234', clientSecret: 'own-app-secret-5678' })).json();
   const authorize = (await calls()).find(item => item.command === 'authorize');
@@ -339,7 +327,6 @@ test('Reconnect replaces only the token, clears the state and keeps the folder a
   assert.equal(secrets.token.refresh_token, 'fresh-refresh-token-0002'); assert.equal(secrets.clientSecret, 'keep-secret');
   assert.equal(row.status, 'connected');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.reconnected' AND target=?").get(targetId).n, 1);
-  // A reconnect that does not work leaves the old state: the owner can try again.
   db.prepare("UPDATE storage_targets SET status='needs_reconnect' WHERE id=?").run(targetId);
   const again = await (await post('/storage-targets/rclone/authorize', { backend: 'drive', flow: 'token' })).json();
   await post(`/storage-targets/rclone/authorize/${again.sessionId}`, { pasted: JSON.stringify(fresh) });
@@ -367,7 +354,6 @@ test('WebDAV and SMB destinations: login stored obscured and sealed, strict endp
     assert.equal((await post('/storage-targets/rclone/connect', { backend: 'smb', host: 'nas.example.invalid', share: 'backups', username: 'fixture-user', password: fake('fixture-pass-2'), name: 'NAS', root: '', ...bad })).status, 400, JSON.stringify(bad));
   }
   assert.equal((await post('/storage-targets/rclone/connect', { backend: 'smb', host: 'nas.example.invalid', share: 'backups', username: 'u', password: fake('p'), name: 'NAS', root: '' }, operator)).status, 403);
-  // The saved destination can be tested and used through the existing routes.
   assert.equal((await post(`/storage-targets/${view.id}/test`, {})).status, 200);
   assert.equal((await post(`/storage-targets/${view.id}/use`, {})).status, 200);
   assert.deepEqual(await leftoverFolders(), []);
@@ -432,7 +418,6 @@ test('a slow cloud-drive test answers 202 after a short wait, then the page poll
   const first = await post(`/storage-targets/${targetId}/test`, {});
   assert.equal(first.status, 202);
   assert.equal((await first.json()).checking, true);
-  // A second press while it runs joins the same test and does not start another.
   assert.equal((await post(`/storage-targets/${targetId}/test`, {})).status, 202);
   let answer;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -478,7 +463,7 @@ test('Google sign-in asks rclone for drive.file only, and other providers set no
     const started = await post('/storage-targets/rclone/authorize', { backend });
     assert.equal(started.status, 201, backend);
     await call('DELETE', '/storage-targets/rclone/authorize/' + (await started.json()).sessionId);
-    await new Promise(resolveWait => setTimeout(resolveWait, 400)); // the stopped helper lets go of its port
+    await new Promise(resolveWait => setTimeout(resolveWait, 400));
   }
   const authorize = (await calls()).filter(item => item.command === 'authorize');
   assert.equal(authorize.length, 2);
@@ -527,21 +512,19 @@ test('an existing destination without an account learns it after a passing Test 
   await rclone.statFile(storage.targetOptions(viaOperation), '/docknest').catch(() => {});
   for (let attempt = 0; attempt < 50 && !settingsOfTarget(viaOperation).account; attempt++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
   assert.equal(settingsOfTarget(viaOperation).account, 'Late.User@example.invalid');
-  // A failing provider never fails the Test.
   provider.account = null;
   const quiet = seedDrive({ settings: { account: undefined } });
   assert.equal((await post('/storage-targets/' + quiet + '/test', {})).status, 200);
   provider.account = 'fixture.user@example.invalid';
 });
 test('changing the Google app on a destination with backups needs a confirmation and keeps the sign-in open', async () => {
-  db.prepare('DELETE FROM rate_limits').run(); // this file makes many sign-in and connect calls from one address
+  db.prepare('DELETE FROM rate_limits').run();
   const signIn = async (clientId) => {
     const started = await (await post('/storage-targets/rclone/authorize', { backend: 'drive', flow: 'token', ...(clientId ? { clientId, clientSecret: 'new-client-secret-9' } : {}) })).json();
     await post('/storage-targets/rclone/authorize/' + started.sessionId, { pasted: JSON.stringify(TOKEN) });
     return started.sessionId;
   };
   const make = () => { const id = seedDrive({ secrets: { token: TOKEN, clientId: 'old-client-id-1234', clientSecret: 'old-client-secret' } }); db.prepare("UPDATE storage_targets SET status='needs_reconnect' WHERE id=?").run(id); return id; };
-  // Backups on it: the answer is a 409 that names the consequence, and the same sign-in works for the retry.
   const kept = make();
   db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,created_at,updated_at) VALUES('fixture-backup',?,?,'verified',0,?,?)").run(kept, 'rclone:' + kept + ':/docknest/x.enc', at, at);
   const sessionId = await signIn('new-client-id-5678');
@@ -554,14 +537,12 @@ test('changing the Google app on a destination with backups needs a confirmation
   assert.equal((await post('/storage-targets/' + kept + '/reconnect', { sessionId, confirmHidden: true })).status, 200);
   const stamp = JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(kept).settings).clientChangedAt;
   assert.ok(Number.isFinite(Date.parse(stamp)), 'the change is stamped on the destination');
-  // The same Google app again (or none changed) needs no confirmation.
   const same = make();
   db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,created_at,updated_at) VALUES('fixture-backup-2',?,?,'verified',0,?,?)").run(same, 'rclone:' + same + ':/docknest/y.enc', at, at);
   const again = await (await post('/storage-targets/rclone/authorize', { backend: 'drive', flow: 'token', clientId: 'old-client-id-1234', clientSecret: 'old-client-secret' })).json();
   await post('/storage-targets/rclone/authorize/' + again.sessionId, { pasted: JSON.stringify(TOKEN) });
   assert.equal((await post('/storage-targets/' + same + '/reconnect', { sessionId: again.sessionId })).status, 200);
   assert.equal(JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(same).settings).clientChangedAt, undefined, 'no stamp when the app is the same');
-  // Only packages older than the stamp are hidden by the change; newer or unstamped ones that are missing stay a real problem.
   const { hiddenByClientChange } = await import('../src/storage/rclone-state.js');
   const before = new Date(Date.parse(stamp) - 60_000).toISOString(), after = new Date(Date.parse(stamp) + 60_000).toISOString();
   assert.equal(hiddenByClientChange('rclone:' + kept + ':/docknest/a.enc', before), true);

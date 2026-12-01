@@ -3,10 +3,6 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-// Podman and rootless engines in the UI (docs/podman-rootless.md) against the mocked API: Discover & add an app grouped by
-// engine (with the "One app, one engine" refusal), the engine badge on apps, the restore-test refusal reason, the engines of
-// a Podman-only server, desktop and phone, both themes. Run against a dev server serving this worktree:
-// TEST_BASE_URL=http://127.0.0.1:5311 (npm run dev:web). SHOTS_DIR also writes screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 const NOW=Date.now();
@@ -64,17 +60,14 @@ async function discover(scheme,width){
  await d.getByRole('heading',{name:'Discover & add an app'}).waitFor();
  await d.getByRole('combobox',{name:/Source server/}).selectOption('s1');
  await d.locator('.application-group').first().waitFor();
- // Headings name the engine; rootful Docker comes first.
  const headings=await d.locator('h3.engine-heading').allInnerTexts();
  assert.equal(headings[0],'Docker');
- // A Compose project split over two engines is refused in words, and cannot be selected.
  const shop=d.getByRole('region',{name:'shop'});
  await shop.getByText('One app, one engine').waitFor();
  await shop.getByText("shop's containers run in two engines. Make two apps.").waitFor();
  assert.equal(await shop.getByRole('button',{name:'Select app shop'}).isDisabled(),true);
  await shot(page,`P1-engines-discover-${width}-${scheme}`);
  await d.getByRole('textbox',{name:/Find an app/}).fill('queue');
- // Another engine is named on its card; selecting it keeps its engine for the saved app.
  const queue=d.getByRole('region',{name:'queue'});
  await queue.getByText('Podman rootless, user svc').first().waitFor();
  await queue.getByRole('button',{name:'Select app queue'}).click();
@@ -109,7 +102,6 @@ async function refusal(scheme,width){
  await d.getByText(/cannot limit memory for user apps, so DockNest will not test there/).first().waitFor();
  await d.getByText('Podman rootless, user svc').first().waitFor();
  assert.equal(await d.getByRole('button',{name:'Run test'}).isDisabled(),true,'Run test is refused, not offered');
- // Another server that does run the engine, with delegation, clears the reason.
  await d.getByRole('combobox',{name:'Test server'}).selectOption('s1');
  assert.equal(await d.getByText('cannot test Notes').count(),0);
  await d.getByRole('combobox',{name:'Test server'}).selectOption('s2');

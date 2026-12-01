@@ -1,19 +1,9 @@
-// A minimal PDF 1.7 writer for the Recovery Guide (docs/recovery-guide.md "PDF"). It only writes; it parses no input.
-// Layout: a title page, headings, paragraphs, numbered lists, simple tables and monospaced command boxes, with automatic
-// page breaks, a header and a footer with page numbers on every page, and a "Contains secrets" mark on every page when
-// the guide holds login details. Text uses the embedded TrueType fonts as Type0/CIDFontType2 with Identity-H and a
-// ToUnicode map, so it can be selected and searched; right-to-left lines are reordered by bidi.js and carry their
-// logical text as ActualText. Every text is written as glyph ids in hex, and every other string through pdfString(), so
-// no byte of input ever becomes a PDF operator. No JavaScript, forms, embedded files or actions. The only links are the
-// two DockNest credit links in the footer (fixed addresses, never from input).
 import { deflateSync, inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { font } from './fonts.js';
 import { visualOrder, paragraphLevel, hasRightToLeft, CONTROLS } from './bidi.js';
 
-// The DockNest mark (public/brand/mark.png, the brand file of the web app) as a lossless image with its own alpha mask. The file is much larger than
-// the 15 pt it is drawn at, so it stays sharp. Read once; a PNG this reader does not know is skipped, never an error for the guide.
 const MARK = { height: 15 };
 let markCache;
 function markImage() {
@@ -46,7 +36,6 @@ function markImage() {
 
 export const LIMITS = Object.freeze({ pages: 2000, bytes: 64 * 1024 * 1024 });
 const PAGE = { width: 595.28, height: 841.89, margin: 56, top: 62, bottom: 56 };
-// Spacing steps: 4 within a block, 8 between blocks, 16 and 24 before headings.
 export const CREDIT = { text: 'Made with DockNest', links: [{ label: 'github.com/DahanItamar/DockNest', url: 'https://github.com/DahanItamar/DockNest' }, { label: 'trydocknest.com', url: 'https://trydocknest.com' }] };
 const WIDTH = PAGE.width - 2 * PAGE.margin;
 const STYLES = {
@@ -65,8 +54,6 @@ const FALLBACK = ['regular', 'hebrew'];
 const tooLarge = () => Object.assign(new Error('The Recovery Guide is too large to make as a PDF. Choose fewer apps.'), { status: 413 });
 const number = value => (Math.round(value * 100) / 100).toString();
 
-// The one escaping function for PDF strings: printable ASCII as a literal string with \, ( and ) escaped and control
-// characters as octal escapes; anything else as UTF-16BE hex with a byte order mark.
 export function pdfString(value) {
   const text = String(value);
   if ([...text].every(character => character.codePointAt(0) < 0x80)) {
@@ -77,7 +64,6 @@ export function pdfString(value) {
   return '<' + bytes.toString('hex').toUpperCase() + '>';
 }
 
-// The font and glyph for one character: the style's font, then Roboto, then Noto Sans Hebrew, else a "?".
 function glyphFor(character, preferred) {
   const code = character.codePointAt(0);
   for (const key of [preferred, ...FALLBACK]) { const face = font(key), id = face.cmap.get(code); if (id) return { key, id, face }; }
@@ -88,8 +74,6 @@ function measure(text, style) {
   for (const character of text) { const { id, face } = glyphFor(character, style.font); total += face.widths[id] * style.size / face.unitsPerEm; }
   return total;
 }
-// A command box: a list item's box (the narrowest) holds lines up to COMMAND_WIDTH. Commands are folded to fit before
-// they get here (src/runbook/commands.js); a command line is never re-wrapped, as that would break it when copied.
 const BOX = { pad: 8, indent: 20 }, COMMAND_WIDTH = WIDTH - BOX.indent - 2 * BOX.pad;
 export const commandFits = line => measure(line, STYLES.mono) <= COMMAND_WIDTH;
 
@@ -102,7 +86,6 @@ class Layout {
   ensure(height) { if (this.y - height < PAGE.bottom) this.newPage(); }
   left() { return this.y - PAGE.bottom; }
   width(text, style) { return measure(text, style); }
-  // Logical lines that fit `width`; a word longer than a line is broken between characters.
   wrap(text, style, width) {
     const lines = [];
     for (const paragraph of String(text).replace(CONTROLS, '').replace(/\t/g, ' ').split('\n')) {
@@ -120,7 +103,6 @@ class Layout {
     }
     return lines;
   }
-  // One line at the current baseline. `reorder` false keeps logical order (command boxes: what is copied is what runs).
   line(text, style, { x = PAGE.margin, width = WIDTH, align = 'left', color = COLORS.text, base = 0, reorder = true } = {}) {
     const shown = reorder ? visualOrder(text, base) : text.replace(CONTROLS, '');
     if (!shown) return;
@@ -153,7 +135,6 @@ class Layout {
     this.ensure(style.before + style.lead + STYLES.body.lead * 3);
     this.y -= style.before; this.paragraph(text, style);
   }
-  // `wrap`: a value box (a login detail), whose long lines may wrap; a command line that does not fit is an error.
   commandLines(text, indent = 0, wrap = false) {
     const style = STYLES.mono, width = WIDTH - indent - 2 * BOX.pad, lines = [];
     for (const line of String(text).split('\n')) {
@@ -178,7 +159,6 @@ class Layout {
     items.forEach((item, index) => {
       const entry = typeof item === 'string' ? { text: item } : item, label = `${index + 1}.`, base = paragraphLevel(entry.text), style = STYLES.body;
       const lines = this.wrap(entry.text, style, WIDTH - indent);
-      // A small step (text and its command box) stays on one page; a big one may break.
       const need = lines.length * style.lead + (entry.command ? this.commandLines(entry.command, base ? 0 : indent).length * STYLES.mono.lead + 2 * BOX.pad + 12 : 0);
       if (need <= 160) this.ensure(need);
       lines.forEach((line, row) => {
@@ -212,7 +192,6 @@ class Layout {
     }
     this.y -= STYLES.body.after * 2;
   }
-  // The title block opens the first page; the guide goes on right below it (no page of its own).
   titlePage({ title, subtitle, lines = [] }) {
     this.paragraph(title, STYLES.title, { after: 4 });
     if (subtitle) this.paragraph(subtitle, STYLES.subtitle, { color: COLORS.muted, after: 8 });
@@ -221,12 +200,10 @@ class Layout {
   }
 }
 
-// A section that asks for a new page gets one only when less than this much of the page is left, so no page is left half empty.
 const NEW_PAGE_BELOW = 120;
 const FONT_ORDER = ['regular', 'bold', 'mono', 'hebrew'];
 const fontIndex = key => FONT_ORDER.indexOf(key) + 1;
 
-// Header and footer of page `index` of `total`, drawn over the page content.
 function frame(layout, index, total, { header, secrets }) {
   const saved = [layout.page, layout.y];
   layout.page = []; layout.y = PAGE.height - 34;
@@ -239,7 +216,6 @@ function frame(layout, index, total, { header, secrets }) {
   if (mark) layout.page.push(`q ${number(markWidth)} 0 0 ${number(MARK.height)} ${PAGE.margin} ${number(layout.y - 4)} cm /Im1 Do Q`);
   layout.line(header, STYLES.small, { color: COLORS.muted, base: rtl, align: rtl ? 'right' : 'left', ...(rtl ? {} : { x: PAGE.margin + (mark ? markWidth + 8 : 0) }) });
   layout.y = 34; layout.line(`Page ${index + 1} of ${total}`, STYLES.small, { color: COLORS.muted, align: 'right' });
-  // The credit: fixed text and two real links (rectangles under the words, underlined).
   const links = []; let x = PAGE.margin;
   layout.line(CREDIT.text, STYLES.small, { color: COLORS.muted, x }); x += measure(CREDIT.text, STYLES.small) + 8;
   for (const link of CREDIT.links) {
@@ -262,8 +238,6 @@ function toUnicode(map) {
   return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${blocks.join('\n')}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`;
 }
 
-// document: [{ type: 'title' | 'heading' | 'paragraph' | 'list' | 'command' | 'table' | 'pageBreak', ... }]
-// options: { title, header, secrets, createdAt (ISO) }. Returns the PDF bytes; throws a 413 error beyond LIMITS.
 export function renderPdf(document, { title, header = title, secrets = false, createdAt = new Date().toISOString() }) {
   const layout = new Layout();
   for (const block of document) {
@@ -282,7 +256,7 @@ export function renderPdf(document, { title, header = title, secrets = false, cr
   const objects = [];
   const add = body => { objects.push(body); return objects.length; };
   const stream = (dictionary, data) => { const packed = deflateSync(data); return Buffer.concat([Buffer.from(`<< ${dictionary ? dictionary + ' ' : ''}/Length ${packed.length} /Filter /FlateDecode >>\nstream\n`), packed, Buffer.from('\nendstream')]); };
-  add(null); add(null); // 1: catalog, 2: page tree (filled in below)
+  add(null); add(null);
   const info = add(`<< /Title ${pdfString(title)} /Producer (DockNest) /CreationDate (D:${createdAt.replace(/[-:T]/g, '').slice(0, 14)}Z) >>`);
   const resources = [], mark = markImage();
   let markObject = 0;

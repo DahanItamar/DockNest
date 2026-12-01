@@ -1,8 +1,4 @@
-# helper/engine_redis.py: Redis 7 and Valkey 8 standalone contract, final-save log proof, offline RDB/AOF checks, key digests
-# and online RDB snapshots.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     inspect, run)
@@ -10,11 +6,6 @@ from .engine_base import (
     DatabaseEngine, dump_command, in_writable_mount, require_readable_logs, stop_window_gap, time_left, writable_mount_source)
 # </build:header>
 def redis_query(container,service,command,raw=False):
-    """Loopback only; password variables/files remain inside the container.
-
-    An explicit --requirepass value is transported through stdin, never Docker
-    command arguments or service evidence. Shell source is static and not interpolated.
-    """
     database=str(service.get('database') or '0')
     if not re.fullmatch(r'\d{1,3}',database) or int(database)>15:raise ValueError('Redis checks require a supported numeric database 0..15')
     if service.get('user') not in [None,'default']:raise ValueError('Redis ACL users require a reviewed adapter')
@@ -38,7 +29,6 @@ def redis_pairs(value):
     return dict(zip(value[::2],value[1::2]))
 
 def redis_info(container,service,section):
-    # redis-cli renders INFO verbatim even when --json is selected.
     output=redis_query(container,service,['INFO',section],raw=True).decode()
     return dict(line.split(':',1) for line in output.splitlines() if line and not line.startswith('#') and ':' in line)
 
@@ -60,9 +50,6 @@ def redis_aof_inventory(directory):
     return inventory
 
 def redis_aof_check(service,c,original,staging_root):
-    # Redis 7.4 opens every AOF member with fopen("r+") even without --fix:
-    # https://github.com/redis/redis/blob/7.4/src/redis-check-aof.c#L213
-    # Only a disposable byte-identical copy is writable; live data is never mounted.
     if staging_root is None:raise ValueError('Redis offline AOF checks require private capture staging')
     staging_root=pathlib.Path(staging_root)
     if not staging_root.is_dir() or staging_root.resolve()!=staging_root or staging_root.stat().st_mode&0o077 or ',' in str(staging_root):raise ValueError('Redis AOF check staging must be a private regular directory without mount separators')
@@ -98,11 +85,8 @@ def redis_aof_check(service,c,original,staging_root):
         if 'All AOF files and manifest are valid' not in proof:raise ValueError('Redis offline multipart AOF check did not pass')
     return {'aofValidationCopyVerified':True,'aofSourceUnchangedVerified':True}
 
-# Valkey is a Redis fork with the same protocol, files and CLI (valkey-cli, valkey-server, valkey-check-rdb); official
-# images ship redis-* names too, but detection never relies on them. Supported: Redis 7.x and Valkey 7.2 / 8.x.
 REDIS_BINARIES=('redis-server','valkey-server')
 REDIS_SUPPORTED={'redis':r'7\.\d+\.\d+','valkey':r'(?:7\.2|8\.\d+)\.\d+'}
-# The RDB checker is redis-check-rdb or valkey-check-rdb; a static script picks whichever the image has.
 REDIS_CHECK_RDB='for tool in redis-check-rdb valkey-check-rdb; do if command -v "$tool" >/dev/null 2>&1; then exec "$tool" "$1"; fi; done; exit 127'
 REDIS_FILE_NAME=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}')
 
@@ -110,7 +94,6 @@ class RedisEngine(DatabaseEngine):
     binary='redis-server'
     version_pattern=r'\bv=(\d+\.\d+\.\d+)\b'
     check_field='key'
-    # Online dump (docs/online-dumps.md): a BGSAVE snapshot, loaded by placing the RDB in a fresh data folder.
     dump_format='Redis RDB snapshot (BGSAVE)'
     init_marker='Ready to accept connections'
 
@@ -127,14 +110,11 @@ class RedisEngine(DatabaseEngine):
 
     def validate(self,service,c):
         cid=c['Id'];server=redis_info(cid,service,'server');replication=redis_info(cid,service,'replication');persistence=redis_info(cid,service,'persistence')
-        # Valkey keeps redis_version at its compatibility level and reports its own number as valkey_version.
         flavor='valkey' if 'valkey_version' in server or server.get('server_name')=='valkey' or service['version'].startswith('8.') else 'redis'
-        # The binary may report either number (Valkey answers to both names), so either one identifies the same server.
         reported=[server.get('valkey_version'),server.get('redis_version')] if flavor=='valkey' else [server.get('redis_version')]
         native=service['version'] if service['version'] in reported or (flavor=='valkey' and 'valkey_version' not in server) else None
         if not re.fullmatch(REDIS_SUPPORTED[flavor],service['version']):raise ValueError('Redis native capture is limited to tested Redis 7 and Valkey 8 versions')
         if native!=service['version']:raise ValueError('Redis native version does not match the version of the installed server binary')
-        # Valkey 8.1 and later name the mode server_mode (redis_mode is kept only for Redis clients that ask).
         if (server.get('redis_mode') or server.get('server_mode'))!='standalone':raise ValueError('Redis native version/mode does not match the standalone contract')
         if replication.get('role')!='master' or replication.get('connected_slaves')!='0':raise ValueError('Redis replication requires a reviewed adapter')
         options=redis_pairs(redis_query(cid,service,['CONFIG','GET','dir','dbfilename','appendonly','appenddirname','appendfilename','save','port','tls-port','cluster-enabled','aclfile','shutdown-on-sigterm','shutdown-on-sigint','loglevel','logfile']))
@@ -149,12 +129,8 @@ class RedisEngine(DatabaseEngine):
         acl=redis_pairs(redis_query(cid,service,['ACL','GETUSER','default']))
         if 'on' not in acl.get('flags',[]) or acl.get('commands')!='+@all' or acl.get('keys') not in ['~*','%RW~*'] or acl.get('channels')!='&*' or acl.get('selectors',[]):raise ValueError('Redis restricted ACL configuration requires a reviewed adapter')
         if not (rdb or aof):
-            # Cache only: no RDB schedule and no append-only file, so nothing on disk to prove or back up. The stopped
-            # copy still includes the app's folders; the clean exit code is the shutdown evidence.
             service.update({'flavor':flavor,'persistence':'cache','rdbEnabled':False,'aofEnabled':False})
             return
-        # The native proof uses NOTICE persistence messages and Docker stdout logs.
-        # Reject invisible evidence before interrupting any source services.
         if options['logfile'] or options['loglevel'] not in ['debug','verbose','notice']:
             raise ValueError('Redis shutdown proof requires logfile "" and loglevel notice or more verbose; update the persistent Redis configuration before retrying')
         require_readable_logs(c,'Redis shutdown proof requires readable Docker logs; logging driver none is unsupported','Redis Docker logs are unavailable; fix the logging driver before retrying','Redis Docker logs are unavailable; enable a readable logging driver before retrying')
@@ -200,9 +176,6 @@ class RedisEngine(DatabaseEngine):
         if (command=='DUMP' and not value) or redis_query(cid,service,['TYPE',key])!=kind:raise ValueError('Redis named key changed during its read-only check')
         return {'name':check['name'],'type':kind,'sha256':hashlib.sha256(kind.encode()+b'\x00'+value).hexdigest(),'method':'read-only Redis TYPE and '+command+' digest'}
 
-    # Online snapshot (docs/online-dumps.md). Only an RDB-only server takes one: with an append-only file on, a server
-    # starts from that file and ignores the RDB, so a restored snapshot would silently come back empty. Such servers
-    # (and cache-only ones, which keep nothing on disk) keep the stopped file copy.
     def data_directory(self,service,c):
         return service.get('dataDirectory')
 
@@ -234,14 +207,12 @@ class RedisEngine(DatabaseEngine):
         keys=self.key_count(cid,service)
         reply=redis_query(cid,service,['BGSAVE'])
         if not isinstance(reply,str) or 'Background saving started' not in reply:raise ValueError('the server did not start a snapshot')
-        # Done when no save runs, it ended well and a save was counted: rdb_saves, or LASTSAVE (whole seconds) moving on.
         while True:
             time_left(deadline);after=info()
             if after.get('rdb_bgsave_in_progress')=='0':
                 if after.get('rdb_last_bgsave_status')!='ok':raise ValueError('the server could not write its snapshot')
                 if int(after.get('rdb_saves','-1'))>saves or int(redis_query(cid,service,['LASTSAVE']))>last:break
             time.sleep(0.5)
-        # The file is read through the container (never a link on the host) into a new private file.
         code,_=dump_command(['docker','exec',cid,'cat','--',service['dataDirectory']+'/'+name],time_left(deadline),stdout=directory/'dump.rdb')
         if code:raise ValueError('the snapshot file could not be read')
         image=inspect([cid])[0]['Image']
@@ -253,7 +224,6 @@ class RedisEngine(DatabaseEngine):
         names=listing['databases']
         if len(names)!=1 or not isinstance(names[0],str) or not REDIS_FILE_NAME.fullmatch(names[0]) or not isinstance(listing.get('keys'),int):raise ValueError('The database dump in this backup has no valid listing')
         data=listing['dataDirectory'];deadline=time.monotonic()+timeout
-        # The fresh copy ran once on an empty folder; stop it, put the snapshot in place (owned like the folder), start it.
         run(['docker','stop','--time','60',cid],timeout=90)
         image=inspect([cid])[0]['Image']
         place='set -eu; d="$1"; f="$2"; cp /docknest-load/dump.rdb "$d/.docknest-load.tmp"; chown "$(stat -c %u:%g "$d")" "$d/.docknest-load.tmp"; chmod 600 "$d/.docknest-load.tmp"; mv -f "$d/.docknest-load.tmp" "$d/$f"'
@@ -264,5 +234,4 @@ class RedisEngine(DatabaseEngine):
                 if redis_query(cid,service,['PING'])=='PONG':break
             except ValueError:pass
             time_left(deadline);time.sleep(1)
-        # Loaded means keys came back: any key when the source had some (a TTL may have expired a few meanwhile).
         if listing['keys']>0 and self.key_count(cid,service)==0:raise ValueError('The restored database has no keys after loading its snapshot')

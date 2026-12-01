@@ -14,7 +14,6 @@ const release = { version: '2.2.0', commit, repository, image: 'ghcr.io/dahanita
 const highlights = '---\nsecurity: true\nfeatures: 3\nimprovements: 0\nfixes: 12\n---\n';
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 
-// A throwaway repository root: package.json, optional notes and optional updater files.
 function fixture(t, { notes = '# DockNest 2.2\n', files = {} } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'docknest-release-manifest-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -44,7 +43,6 @@ test('release manifest refuses anything that is not a final, bumped, fully ident
   for (const bad of [undefined, 'DockNest', 'a/b/c', 'own er/x']) assert.throws(() => manifest({ ...release, repository: bad }, root), /--repository/);
   assert.throws(() => manifest({ ...release, digest: 'latest' }, root), /--digest/);
   assert.throws(() => manifest({ ...release, digest: '' }, root), /--image and --digest go together/);
-  // The real repository still produces a manifest for its own version.
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(manifest({ version: pkg.version, commit, repository }).prerelease, false);
 });
@@ -58,20 +56,17 @@ test('release notes resolve to the exact dated version file, or the minor file f
   assert.equal(releaseNotes('2.2.0-rc.1', files), null);
   assert.equal(releaseNotes('2.0.0-rc.1', files), 'docs/releases/2026-10-17-v2.0.md');
   assert.equal(releaseNotes('2.0.1-rc.1', files), null);
-  // Only the dated name the host verifier accepts counts (threat model D20 path rule).
   assert.equal(releaseNotes('2.3.0', files), null); assert.equal(releaseNotes('2.4.0', files), null);
 });
 
 test('highlights front matter is parsed strictly and becomes the manifest highlights', t => {
   assert.deepEqual(frontMatter(highlights + '# DockNest 2.2\n'), { highlights: { security: true, features: 3, improvements: 0, fixes: 12 }, body: '# DockNest 2.2\n' });
-  // Any key order and CRLF line endings; the result has a fixed key order and the body keeps no front matter.
   const reordered = frontMatter('---\r\nfixes: 99\r\nsecurity: false\r\nimprovements: 1\r\nfeatures: 0\r\n---\r\n\r\n# Notes\r\n');
   assert.deepEqual(reordered, { highlights: { security: false, features: 0, improvements: 1, fixes: 99 }, body: '# Notes\n' });
   assert.deepEqual(Object.keys(reordered.highlights), ['security', 'features', 'improvements', 'fixes']);
   const result = manifest(release, fixture(t, { notes: highlights + '# DockNest 2.2\n' }).root);
   assert.deepEqual(result.highlights, { security: true, features: 3, improvements: 0, fixes: 12 });
   assert.deepEqual(Object.keys(result).slice(-2), ['highlights', 'updater']);
-  // The template ships valid front matter, so a copied notes file publishes.
   assert.deepEqual(frontMatter(readFileSync(new URL('../docs/releases/TEMPLATE.md', import.meta.url), 'utf8')).highlights, { security: false, features: 0, improvements: 0, fixes: 0 });
 });
 
@@ -115,7 +110,6 @@ test('updater block is empty without a file list and hashes every listed file wh
   const expected = { version: '1.0.0', files: { 'updater/broker.py': sha256(broker) }, units: { 'updater/systemd/docknest-updater.service': sha256(unit) }, cosign: list.cosign };
   assert.deepEqual(updaterBlock(root), expected);
   assert.deepEqual(manifest(release, root).updater, expected);
-  // An existing but still empty list is valid: version only, nothing to self-update yet.
   assert.deepEqual(updaterBlock(fixture(t, { files: { [UPDATER_LIST]: '{"version":"1.0.0","files":[],"units":[]}' } }).root), { version: '1.0.0', files: {}, units: {} });
 });
 
@@ -172,15 +166,12 @@ test('updater files and the notes file must be regular files whose real path sta
   const outside = mkdtempSync(path.join(tmpdir(), 'docknest-outside-'));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   writeFileSync(path.join(outside, 'broker.py'), 'outside');
-  // A directory link in the middle of the path: an lstat of the last component alone accepts it. A junction needs no
-  // privilege on Windows; elsewhere the type is ignored and it is a plain directory symlink.
   const { dir, root, write } = fixture(t, { files: { 'updater/broker.py': 'inside' } });
   symlinkSync(outside, path.join(dir, 'updater', 'linked'), 'junction');
   write(UPDATER_LIST, JSON.stringify({ version: '1.0.0', files: ['updater/linked/broker.py'], units: [] }));
   assert.throws(() => updaterBlock(root), /updater\/linked\/broker\.py resolves outside the repository/);
   write(UPDATER_LIST, JSON.stringify({ version: '1.0.0', files: ['updater/broker.py'], units: [] }));
   assert.equal(updaterBlock(root).files['updater/broker.py'], sha256('inside'));
-  // A notes path that is not a regular file fails the release with the notes file named.
   const notes = fixture(t, { notes: null });
   mkdirSync(path.join(notes.dir, 'docs/releases/2026-11-02-v2.2.md'), { recursive: true });
   assert.throws(() => manifest(release, notes.root), /^Error: docs\/releases\/2026-11-02-v2\.2\.md: docs\/releases\/2026-11-02-v2\.2\.md is not a regular file$/);

@@ -1,6 +1,3 @@
-// Migration 9 (restore tests, docs/restore-tests.md "Data model"): additive only, no rows, floor unchanged, idempotent,
-// and the constraints that back up the engine: limit ranges, one unfinished test per site, one started test per test
-// server (queued ones wait), results written once, append-only history.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -33,7 +30,6 @@ test('an 8-schema (2.8.x) database gains only the restore test objects, keeps ev
   db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES('s','n','h',22,'root','k','f','2026-01-01')").run();
   db.prepare("INSERT INTO sites VALUES('site','s','shop','{}','2026-01-01')").run();
   const before = schema(db), settings = db.prepare('SELECT key,value FROM settings WHERE key<>? ORDER BY key').all('schema_compat_floor').map(row => ({ ...row }));
-  // The 2.9.0 list (up to 9): later migrations have their own tests.
   const upTo9 = migrations.slice(0, 9), result = migrate(db, { file, list: upTo9, now: () => new Date('2026-10-26T08:00:00.000Z'), log: quiet });
   assert.equal(result.from, 8); assert.equal(result.to, 9); assert.match(result.snapshot, /state-v8-to-v9-/);
   for (const row of before) assert.deepEqual(schema(db).find(item => item.name === row.name), row, 'existing objects keep their definition');
@@ -87,7 +83,6 @@ test('migration 26 (restore test source): a 25-schema database keeps its setting
   assert.deepEqual({ ...db.prepare('SELECT * FROM restore_test_settings').get() }, { ...before, source_target_id: null }, 'every existing row means the main package');
   assert.throws(() => db.prepare("UPDATE restore_test_settings SET source_target_id=?").run('x'.repeat(65)), /CHECK/);
   assert.deepEqual(migrate(db, { file, list: upTo26, log: quiet }), { from: 26, to: 26, snapshot: null }, 'restarting is a no-op');
-  // Idempotent when run again (the column already exists).
   migrations[25].up(db);
   assert.equal(compatFloor(migrations), 1, 'the migration is compatible: older releases ignore the column');
 }));

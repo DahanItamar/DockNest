@@ -7,7 +7,6 @@ import {X} from './icons.jsx';
 import {count} from './plural.js';
 import './hardening.css';
 
-// Read-only view of site.hardening (docs/hardening-score.md): {grade,checkedAt,passed,total,findings:[{id,severity,title,fix,container}]}.
 const GRADE_STATE={A:'success',B:'success',C:'needs-review',D:'needs-review',E:'failed',F:'failed'};
 const SEVERITY_STATE={high:'failed',medium:'needs-review',low:'queued'};
 const toFix=n=>n+' to fix';
@@ -44,7 +43,6 @@ function Notice({site,checking}){
  :<span className="t-caption">{isStatic(site)?'Static site, nothing to check.':'Not checked yet. Next backup checks it.'}</span>;
 }
 
-// Sites page: one definition row in every site card. `checking` is true only while a backup of this site is running.
 export function HardeningRow({site,checking=false}){
  const h=site.hardening,[dialog,show]=useDialog(site),list=findingsOf(h),graded=!isStatic(site)&&!!h?.grade;
  return <div className="def-row"><dt>Hardening</dt><dd>
@@ -54,7 +52,6 @@ export function HardeningRow({site,checking=false}){
  </dd></div>;
 }
 
-// Map details panel: grade, the first three findings, See all.
 export function HardeningSection({site,checking=false}){
  const h=site.hardening,[dialog,show]=useDialog(site),list=findingsOf(h),graded=!isStatic(site)&&!!h?.grade;
  return <section className="hd-section"><h3 className="map-group-title">Hardening</h3>

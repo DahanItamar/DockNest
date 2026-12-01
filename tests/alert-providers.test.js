@@ -1,7 +1,3 @@
-// The eleven new providers, the message template and Telegram on the template (docs/alert-channels.md, "Providers",
-// "Message template", "Test plan" Per provider, Secrets and Delivery). Requests go to local fake servers or to a mocked
-// `alertHttp.fetch`; a fake resolver answers every name and the `dial` seam points checked addresses at 127.0.0.1, so
-// nothing reaches the internet. Every token, key and URL below is fictional.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -31,7 +27,6 @@ const { parameter, GRAPH_VERSION } = await import('../src/alerts/providers/whats
 const { providers, provider, split } = registry;
 const originalFetch = delivery.alertHttp.fetch, originalIo = { ...outboundIo };
 
-// ---- Fictional logins ------------------------------------------------------------------------------------------------
 const quad = (...parts) => parts.join('.');
 const TG = '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35);
 const DISCORD_ID = '123456789012345678', DISCORD_TOKEN = 'dTok' + 'a1B2c3D4'.repeat(4), THREAD = '223456789012345678';
@@ -56,7 +51,6 @@ const VALUES = {
 };
 const NEW_PROVIDERS = Object.keys(VALUES).filter(id => id !== 'telegram');
 const FIXED = ['telegram', 'whatsapp', 'discord', 'slack', 'teams', 'googlechat', 'pushover'], USER_HOST = ['mattermost', 'ntfy', 'gotify', 'matrix', 'webhook'];
-// What must never appear anywhere: every secret value and the secret part of every URL.
 const probes = id => Object.entries(VALUES[id]).filter(([key]) => provider(id).fields.find(field => field.key === key)?.secret).flatMap(([, value]) => {
   if (!/^https?:/.test(value)) return [value];
   const url = new URL(value); return [value, ...url.pathname.split('/'), ...[...url.searchParams.values()], url.search.slice(1)].filter(part => part && part.length >= 12);
@@ -65,11 +59,9 @@ const probes = id => Object.entries(VALUES[id]).filter(([key]) => provider(id).f
 const MSG = Object.freeze({ title: 'Backup failed', site: 'shop.example.com', server: 'web-box', reason: 'The backup did not finish. Open DockNest to see why.', time: '03:00 UTC', url: 'https://dock.example.com/?job=job-0001-aaaa', event: 'backup.failed', at: '2026-10-27T03:00:00Z', id: 'item-0001' });
 const OK_MSG = Object.freeze({ ...MSG, title: 'Backup finished', reason: 'The backup finished.', event: 'backup.succeeded', url: null });
 
-// ---- Harness ---------------------------------------------------------------------------------------------------------
 const reset = () => { db.exec('DELETE FROM alert_outbox;DELETE FROM alert_lines;DELETE FROM alert_nodes;DELETE FROM connections;'); connections.setAllowPrivateNetwork(false, 'admin-id', 'admin'); };
 const privateNetwork = enabled => connections.setAllowPrivateNetwork(enabled, 'admin-id', 'admin');
 const restore = () => { delivery.alertHttp.fetch = originalFetch; Object.assign(outboundIo, originalIo); outboundLimits.totalMs = 10_000; };
-// A Connection of `id` with a node and a line for backup events (a stand-in for what the Connections routes do in PR 4).
 function connect(id, values = VALUES[id], { privateOk = false, events: lineEvents = ['backup.failed', 'backup.succeeded'] } = {}) {
   const item = provider(id), { secret, settings } = split(id, values), at = new Date().toISOString(), connectionId = randomUUID(), nodeId = randomUUID();
   connections.insertConnection({ id: connectionId, provider: id, name: `${id} test`, secret: seal(JSON.stringify(item.secretSchema.parse(secret))), settings: item.settingsSchema.parse(settings), privateOk });
@@ -83,19 +75,17 @@ const T0 = Date.parse('2026-11-10T00:00:00Z');
 const fire = (extra = {}, at = T0) => delivery.emit({ type: 'backup.failed', key: `site:${randomUUID()}`, siteName: 'shop', serverName: 'srv', jobId: 'job-0001-aaaa', code: 'failed', ...extra }, { at });
 const outbox = connectionId => db.prepare('SELECT status,attempts,next_attempt_at,message,payload,id FROM alert_outbox WHERE connection_id=? ORDER BY created_at,rowid').all(connectionId).map(row => ({ ...row }));
 const sentence = async (id, status, body = {}, text = '') => provider(id).explain(status, body, { text });
-// Everything a leak could show up in, as one string: the Connection view, audit rows, outbox rows and the Connection's last error.
 function everything() {
   return JSON.stringify([connections.listConnections(), db.prepare('SELECT * FROM audit_events').all(), db.prepare('SELECT * FROM alert_outbox').all(), db.prepare('SELECT last_error,last_test,last_send FROM connections').all()]);
 }
 
-// ---- Fake HTTPS and HTTP servers, resolver and dial seam (as in alert-outbound.test.js) -----------------------------
 const HOSTS = ['mail.example.com', 'api.telegram.org', 'graph.facebook.com', 'discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com', 'hooks.slack.com', 'prod-01.westus.logic.azure.com', 'flow.api.powerplatform.com', 'chat.googleapis.com', 'api.pushover.net', 'ntfy.sh', 'chat.example.com', 'gotify.example.com', 'matrix.example.com', 'hooks.example.com'];
 const certDir = await mkdtemp(join(tmpdir(), 'docknest-providers-tls-'));
 let material = null;
 try {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certDir, 'k.pem'), '-out', join(certDir, 'c.pem'), '-days', '2', '-subj', '/CN=fixture.test', '-addext', `subjectAltName=${HOSTS.map(host => `DNS:${host}`).join(',')}`], { stdio: 'ignore' });
   material = { key: await readFile(join(certDir, 'k.pem')), cert: await readFile(join(certDir, 'c.pem')) };
-} catch { /* openssl missing: the HTTPS tests are skipped */ }
+} catch {  }
 const noTls = material ? false : 'openssl is not available';
 async function fakeServer({ secure = true, handler } = {}) {
   const seen = [], sockets = new Set();
@@ -105,7 +95,6 @@ async function fakeServer({ secure = true, handler } = {}) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return { port: server.address().port, host: '127.0.0.1', seen, close: () => { for (const socket of sockets) socket.destroy(); server.close(); } };
 }
-// name -> address (all fake); every address is dialed to `server`.
 function fakeNet(table, server) {
   const dialed = [];
   outboundIo.resolve = async host => { if (!table[host]) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); return [].concat(table[host]).map(address => ({ address, family: net.isIP(address) })); };
@@ -115,7 +104,6 @@ function fakeNet(table, server) {
 }
 const publicTable = () => Object.fromEntries(HOSTS.map((host, index) => [host, quad(93, 184, 216, index + 10)]));
 
-// ---- Validation -------------------------------------------------------------------------------------------------------
 const parse = (id, values) => { const { secret, settings } = split(id, values), item = provider(id), a = item.secretSchema.safeParse(secret), b = item.settingsSchema.safeParse(settings); return a.success && b.success ? { ok: true, secret: a.data, settings: b.data } : { ok: false, message: (a.error ?? b.error).issues[0].message }; };
 const URL_PART = `/api/webhooks/${DISCORD_ID}/${DISCORD_TOKEN}`;
 const INVALID = [
@@ -145,7 +133,6 @@ test('validation: every provider accepts its valid forms, keeps them canonical, 
   for (const id of Object.keys(VALUES)) { const result = parse(id, VALUES[id]); assert.equal(result.ok, true, `${id}: ${result.message}`); }
   for (const [id, values, expected] of VALID) { const result = parse(id, values); assert.equal(result.ok, true, `${id} ${JSON.stringify(values)}: ${result.message}`); assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, { ...result.settings, ...result.secret }[key]])), expected, id); }
   for (const [id, values, pattern] of INVALID) { const result = parse(id, values); assert.equal(result.ok, false, `${id} ${JSON.stringify(values).slice(0, 80)}`); assert.match(result.message, pattern, id); assert.ok(!probes(id).some(probe => result.message.includes(probe)), 'a validation message never repeats the secret'); }
-  // Unknown extra fields are refused (strict schemas), and the WhatsApp defaults apply when the fields are missing.
   assert.equal(parse('discord', { ...VALUES.discord, extra: 'x' }).ok, false);
   assert.equal(parse('whatsapp', { token: WA_TOKEN, phoneNumberId: '1234567890', to: '15550100' }).settings.template, 'docknest_alert');
   assert.equal(parse('whatsapp', { token: WA_TOKEN, phoneNumberId: '1234567890', to: '15550100' }).settings.language, 'en');
@@ -168,12 +155,10 @@ test('registry: every provider has the contract fields, secrets and webhook URLs
   assert.deepEqual(provider('whatsapp').fields.filter(field => field.more).map(field => [field.key, field.default]), [['template', 'docknest_alert'], ['language', 'en']]);
   assert.match(provider('whatsapp').fields.find(field => field.key === 'template').help, /within 24 hours of a message from you/);
   for (const id of ['ntfy', 'gotify', 'matrix']) assert.deepEqual(provider(id).host, ['server']);
-  // A saved secret is never part of a view: only `<field>Set` flags.
   assert.deepEqual(registry.sealedView('discord', { url: VALUES.discord.url }), { urlSet: true });
   assert.deepEqual(registry.sealedView('pushover', PUSH_TOKEN && { token: PUSH_TOKEN, user: PUSH_USER }), { tokenSet: true, userSet: true });
 });
 
-// ---- Format: native output per provider -----------------------------------------------------------------------------
 const JOB = 'https://dock.example.com/?job=job-0001-aaaa';
 const BODY_TEXT = 'Backup failed\nshop.example.com on web-box at 03:00 UTC\nThe backup did not finish. Open DockNest to see why.';
 test('format: each provider renders the one message natively', () => {
@@ -207,7 +192,6 @@ test('format: no link without a URL; success messages are quiet (no priority); P
   for (const type of ['backup.succeeded', 'move.finished', 'update.available', 'restore_test.recovered', 'test']) assert.equal(common.urgent({ event: type }), false, type);
 });
 
-// ---- Escaping, unicode, limits -------------------------------------------------------------------------------------
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|‍|️/u;
 test('escaping: markup, mentions and HTML in a site name are neutral in every provider', () => {
   const nasty = { ...MSG, site: '@everyone <b>&</b> *x* _y_ [z](http://evil.example.com) `c` ~s~ <!channel> <users/all> |p|', server: '@here #1 > q' };
@@ -237,7 +221,7 @@ test('unicode and right-to-left text pass through every provider intact, and no 
 });
 
 test('limits: an over-long message is cut at the provider limit, never inside a character, with an ellipsis', () => {
-  const star = '\u{1d4b3}', longText = (star + 'a').repeat(4000);          // astral characters: two UTF-16 units each
+  const star = '\u{1d4b3}', longText = (star + 'a').repeat(4000);
   const big = { ...MSG, title: longText, site: longText, server: longText, reason: longText };
   const values = id => ({ ...parse(id, VALUES[id]).secret, ...parse(id, VALUES[id]).settings });
   const lone = text => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
@@ -253,11 +237,9 @@ test('limits: an over-long message is cut at the provider limit, never inside a 
   assert.ok(provider('teams').format(big, values('teams')).json.attachments[0].content.body.every(block => block.text.length <= 1000));
   assert.ok(provider('whatsapp').format(big, values('whatsapp')).json.template.components[0].parameters.every(param => param.text.length <= 200 && !lone(param.text)));
   assert.ok(Buffer.byteLength(JSON.stringify(provider('matrix').format(big, values('matrix')).json)) < 60 * 1024, 'Matrix: well under the 65 KB event limit');
-  // The cut text of a normal message is untouched.
   assert.equal(common.cut('short', 10), 'short'); assert.equal(common.cut('abcdef', 4), 'abc…');
 });
 
-// ---- WhatsApp -------------------------------------------------------------------------------------------------------
 test('WhatsApp: template parameters are cleaned (newlines, tabs, runs of spaces, length, empty), free text is the fallback', () => {
   assert.equal(parameter('a\nb\tc'), 'a b c'); assert.equal(parameter('a     b      c'), 'a b c', 'never more than 4 spaces in a row'); assert.equal(parameter('   '), '-'); assert.equal(parameter(''), '-'); assert.equal(parameter('x'.repeat(500)).length, 200);
   const values = { ...parse('whatsapp', VALUES.whatsapp).secret, ...parse('whatsapp', VALUES.whatsapp).settings };
@@ -293,7 +275,6 @@ test('WhatsApp end to end: the template message is sent to graph.facebook.com wi
   } finally { restore(); }
 });
 
-// ---- Send: every provider over a real fake HTTPS server through the guarded client ----------------------------------
 test('send: each provider reaches its own host through outbound.js and the fake server sees the exact request', { skip: noTls }, async () => {
   reset(); const server = await fakeServer(); fakeNet(publicTable(), server);
   try {
@@ -321,7 +302,6 @@ test('send: the official hosts of Discord (ptb, canary, discordapp) and Teams (a
     for (const host of ['ptb.discord.com', 'canary.discord.com', 'discordapp.com']) { const c = connect('discord', { url: `https://${host}${URL_PART}` }); server.seen.length = 0; await delivery.sendWith(c.row(), MSG); assert.equal(server.seen[0].headers.host, host); }
     const flow = connect('teams', { url: 'https://flow.api.powerplatform.com/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=fixtureSig0123' }); server.seen.length = 0;
     await delivery.sendWith(flow.row(), MSG); assert.equal(server.seen[0].headers.host, 'flow.api.powerplatform.com'); assert.equal(server.seen[0].json.type, 'message');
-    // A stored URL that no longer passes (a hand-edited row) sends nothing; and the guard names the exact list.
     const bad = connect('slack'); db.prepare('UPDATE connections SET secret=? WHERE id=?').run(seal(JSON.stringify({ url: `https://evil.example.com${SLACK_PATH}` })), bad.id);
     server.seen.length = 0; await assert.rejects(delivery.sendWith(bad.row(), MSG), /saved settings cannot be read/); assert.equal(server.seen.length, 0);
     for (const [id, hosts] of [['slack', ['hooks.slack.com']], ['discord', ['discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com']], ['teams', ['*.logic.azure.com', '*.api.powerplatform.com']], ['googlechat', ['chat.googleapis.com']], ['pushover', ['api.pushover.net']], ['whatsapp', ['graph.facebook.com']], ['telegram', ['api.telegram.org']]]) assert.deepEqual(delivery.guardFor({ provider: id, private_ok: 1 }, provider(id), {}), { hosts, privateAllowed: false }, id);
@@ -332,7 +312,6 @@ test('send: the official hosts of Discord (ptb, canary, discordapp) and Teams (a
   } finally { server.close(); restore(); }
 });
 
-// ---- Failures: final, retry and wait -----------------------------------------------------------------------------------
 const WAIT_BODY = { discord: { retry_after: 7.5 }, telegram: { parameters: { retry_after: 9 } }, matrix: { retry_after_ms: 8000 } };
 test('delivery: a rejected login or a gone destination is final at once, a 5xx is retried 1 and 5 minutes later, for every provider', async () => {
   try {
@@ -345,7 +324,6 @@ test('delivery: a rejected login or a gone destination is final at once, a 5xx i
         else { assert.deepEqual([row.status, row.attempts, row.next_attempt_at], ['pending', 1, T0 + 60_000], `${id} ${status} is retried`); }
         assert.equal(connection.row().last_send, 'failed'); assert.ok(connection.row().last_error && connection.row().last_error.length <= 200, `${id} ${status}: one sentence`);
       }
-      // 5xx three times: tries at 1 minute and 5 minutes, then it gives up.
       reset(); const connection = connect(id); mock(() => reply(503)); fire();
       await delivery.deliverDue({ at: T0 }); await delivery.deliverDue({ at: T0 + 60_000 }); assert.equal(outbox(connection.id)[0].next_attempt_at, T0 + 60_000 + 5 * 60_000, id);
       await delivery.deliverDue({ at: T0 + 6 * 60_000 }); assert.deepEqual([outbox(connection.id)[0].status, outbox(connection.id)[0].attempts], ['failed', 3], id);
@@ -383,11 +361,9 @@ test('delivery: provider-specific answers map to the plain sentences of the ADR'
   assert.match(provider('ntfy').explain(401, {}).message, /token/); assert.match(provider('ntfy').explain(404, {}).message, /not found/); assert.match(provider('gotify').explain(401, {}).message, /application token/); assert.match(provider('mattermost').explain(404, {}).message, /webhook/);
   assert.match(provider('webhook').explain(401, {}).message, /header/); assert.match(provider('webhook').explain(404, {}).message, /no longer exists/);
   for (const id of Object.keys(VALUES)) for (const status of [200, 201, 202, 204]) assert.equal(provider(id).explain(status, status === 200 && id === 'whatsapp' ? { messages: [{}] } : {}, { text: 'ok' }), null, `${id} ${status} succeeds`);
-  // Telegram keeps its 2.8 answers: 400 and 5xx retried, 401, 403 and 404 final.
   assert.equal(provider('telegram').explain(400, {}).final, false); assert.equal(provider('telegram').explain(403, {}).final, true);
 });
 
-// ---- Secrets ---------------------------------------------------------------------------------------------------------
 test('secrets: no login, webhook URL, response text or provider error appears in views, audit, outbox, last_error, errors or logs', async () => {
   const logs = [], saved = { ...console }; for (const name of ['log', 'error', 'warn', 'info', 'debug']) console[name] = (...args) => logs.push(args.map(String).join(' '));
   const errors = [];
@@ -409,7 +385,6 @@ test('secrets: no login, webhook URL, response text or provider error appears in
   } finally { Object.assign(console, saved); restore(); }
 });
 
-// ---- The guard ---------------------------------------------------------------------------------------------------------
 test('guard: a fixed-host provider reaches its own host only, on a public address, even when its row and the setting allow private', async () => {
   const server = await fakeServer({ secure: false }); privateNetwork(true);
   try {
@@ -449,19 +424,16 @@ test('guard: a user-host provider reaches private addresses only for an admin-sa
       await delivery.sendWith(connection.row(), MSG); assert.equal(server.seen.length, 1, `${id}: LAN send works with the setting on`); assert.ok(dialed.length === 1, id);
       privateNetwork(false); await assert.rejects(delivery.sendWith(connection.row(), MSG), error => error.message === provider(id).unreachable, `${id}: turning the setting off stops it at once`); assert.equal(server.seen.length, 1);
     }
-    // Always refused, whatever the Connection and the setting say.
     privateNetwork(true);
     for (const address of ['169.254.169.254', '127.0.0.1', '[fd00:ec2::253]', '[fd00:ec2::23]', '[fd00:ec2::254]', '[::1]', '100.100.100.200', '0.0.0.0']) {
       fakeNet({}, server);
       for (const id of ['ntfy', 'gotify', 'matrix']) {
         const edited = { ...LAN[id], server: `http://${address}:8080` };
         assert.equal(parse(id, edited).ok, false, `${id} ${address}: refused when saved`);
-        // A row edited behind DockNest's back is refused when it is read at send time, before any connection.
         reset(); const connection = connect(id, LAN[id], { privateOk: true }); db.prepare('UPDATE connections SET settings=? WHERE id=?').run(JSON.stringify(split(id, edited).settings), connection.id);
         server.seen.length = 0; await assert.rejects(delivery.sendWith(connection.row(), MSG), /saved settings cannot be read/, `${id} ${address}`); assert.equal(server.seen.length, 0);
       }
     }
-    // Names that resolve to refused or mixed answers.
     for (const answers of [['169.254.169.254'], ['fd00:ec2::253'], [quad(93, 184, 216, 34), '192.168.1.20'], ['127.0.0.1']]) {
       const dialed = fakeNet({ 'ntfy.example.com': answers }, server); reset(); const connection = connect('ntfy', { server: 'https://ntfy.example.com', topic: 'abc' }, { privateOk: true });
       await assert.rejects(delivery.sendWith(connection.row(), MSG)); assert.deepEqual(dialed, []);
@@ -489,7 +461,6 @@ test('guard: trailing-dot hosts are refused at validation and again at send', as
   assert.equal(common.hostProblem('localhost.'), 'Remove the dot at the end of the server name.');
 });
 
-// ---- User hosts: URLs are built from the saved, validated value -------------------------------------------------------
 test('user hosts: the request URL comes from the Connection\'s saved server or webhook URL, with its path, port and scheme', async () => {
   try {
     const cases = [
@@ -509,7 +480,6 @@ test('user hosts: the request URL comes from the Connection\'s saved server or w
   } finally { privateNetwork(false); restore(); }
 });
 
-// ---- Use cases -------------------------------------------------------------------------------------------------------
 test('use case: ntfy.sh public over HTTPS, and a self-hosted ntfy on the LAN with a token, with the private setting on and off', { skip: noTls }, async () => {
   const web = await fakeServer(), lan = await fakeServer({ secure: false });
   try {
@@ -565,8 +535,6 @@ test('use case: Matrix retries reuse the transaction id, so a retry never posts 
     assert.equal(calls.length, 2); assert.equal(calls[0].url, calls[1].url, 'same path and transaction id'); assert.equal(outbox(connection.id)[0].status, 'sent');
     assert.ok(calls[0].url.includes(`/send/m.room.message/${outbox(connection.id)[0].id}-`), 'the transaction id starts with the outbox item id');
     fire({ key: 'site:second' }, T0 + 120_000); await delivery.deliverDue({ at: T0 + 120_000 }); assert.notEqual(calls[2].url, calls[0].url, 'a different message has its own transaction id');
-    // The same item with new text (the "N more alerts" count grew while it was in flight) is a new event, and two test
-    // messages (no outbox item) are two events: a homeserver answers a reused transaction id with the old event.
     const values = { ...parse('matrix', VALUES.matrix).secret, ...parse('matrix', VALUES.matrix).settings }, txn = message => provider('matrix').format(message, values).path.split('/').pop();
     assert.equal(txn({ ...MSG, id: 'item-1' }), txn({ ...MSG, id: 'item-1' }), 'a retry of the same message keeps its id');
     assert.notEqual(txn({ ...events.plainTemplate('2 more alerts. Open DockNest to see them.'), id: 'item-1' }), txn({ ...events.plainTemplate('3 more alerts. Open DockNest to see them.'), id: 'item-1' }), 'new text on the same item');
@@ -595,7 +563,7 @@ test('use case: very long names and Hebrew text go through the whole path (emit,
 test('use case: the same event reaches several providers, once per Connection, and two nodes on one Connection send once', async () => {
   try {
     reset(); const ids = ['telegram', 'discord', 'slack', 'ntfy', 'matrix', 'webhook'], made = ids.map(id => connect(id));
-    const again = randomUUID(), at = new Date().toISOString(); // a second node and line on the Discord Connection
+    const again = randomUUID(), at = new Date().toISOString();
     db.prepare('INSERT INTO alert_nodes(id,provider,name,connection_id,prefill,created_at,updated_at) VALUES(?,?,?,?,NULL,?,?)').run(again, 'discord', 'second node', made[1].id, at, at);
     db.prepare('INSERT INTO alert_lines(id,node_id,source_kind,source_id,events,enabled,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)').run(randomUUID(), again, 'docknest', null, JSON.stringify(['backup.failed']), at, at);
     const calls = mock(() => reply(200, {}));
@@ -604,7 +572,6 @@ test('use case: the same event reaches several providers, once per Connection, a
     assert.equal(await delivery.deliverDue({ at: T0 }), ids.length); assert.equal(calls.length, ids.length);
     for (const made1 of made) assert.equal(outbox(made1.id).length, 1);
     assert.deepEqual(calls.map(call => new URL(call.url).hostname).sort(), ['api.telegram.org', 'discord.com', 'hooks.example.com', 'hooks.slack.com', 'matrix.example.com', 'ntfy.sh']);
-    // Each Connection has its own dedup history: another event type or source is independent.
     assert.equal(fire({ key: 'site:other' }, T0 + 1000), ids.length);
   } finally { restore(); }
 });
@@ -622,7 +589,6 @@ test('use case: a provider down for hours: three tries, then failed; one that as
   } finally { restore(); }
 });
 
-// ---- Template, reasons, deep link ------------------------------------------------------------------------------------
 test('template: every event has a title, a catalogue reason, the names the owner typed and the job link; unknown codes give the generic sentence', () => {
   const base = { at: '2026-10-27T03:00:00Z', siteName: 'shop', serverName: 'srv', targetName: 'new-srv', jobId: 'job-0001-aaaa', version: '2.10.0', freeBytes: 2 * 1024 ** 3, usedPercent: 95.4, daysLeft: 5 };
   const expected = {
@@ -656,7 +622,6 @@ test('template: every event has a title, a catalogue reason, the names the owner
   assert.equal(events.templateFor({ ...base, type: 'backup.failed', code: 'something-new' }).reason, 'The backup did not finish. Open DockNest to see why.', 'an unknown code falls back to the event\'s sentence');
   assert.equal(reasons.reasonFor('nonsense', 'x'), reasons.UNKNOWN_REASON); assert.equal(reasons.reasonFor('constructor', 'x'), reasons.UNKNOWN_REASON); assert.equal(events.templateFor({ type: 'nonsense' }), null);
   const test1 = events.testMessage(); assert.deepEqual({ ...test1, at: '' }, { title: 'DockNest test message', site: '', server: '', reason: 'Your alerts are connected.', time: '', url: null, event: 'test', at: '' });
-  // Raw error text never gets in: the template has no field for it, and a hostile detail or code only selects a sentence.
   assert.ok(!JSON.stringify(events.templateFor({ ...base, type: 'backup.failed', code: '/etc/passwd secret=hunter2', detail: 'ssh root@10.0.0.1', error: 'boom' })).match(/passwd|hunter2|root@|boom/));
 });
 
@@ -675,7 +640,6 @@ test('template in the outbox: the structured message is stored and a retry sends
     assert.deepEqual(Object.keys(stored), ['title', 'site', 'server', 'reason', 'time', 'url', 'event', 'at']); assert.ok(outbox(connection.id)[0].payload.length < 4096);
     await delivery.deliverDue({ at: T0 }); await delivery.deliverDue({ at: T0 + 60_000 }); assert.deepEqual(calls[0].body, calls[1].body, 'the retry is byte for byte the first try');
     assert.equal(outbox(connection.id)[0].status, 'sent');
-    // A migrated 2.8 item has `payload = NULL` and goes out as its text.
     const at = Date.now(); db.prepare("INSERT INTO alert_outbox(id,connection_id,node_id,event,dedupe_key,message,payload,status,attempts,next_attempt_at,expires_at,created_at) VALUES(?,?,?,?,?,?,NULL,'pending',0,?,?,?)").run(randomUUID(), connection.id, connection.nodeId, 'backup.failed', 'backup.failed:legacy', 'Backup failed: old on srv at 03:00 UTC. Open DockNest to see why.', T0, T0 + 86400_000, new Date(at).toISOString());
     await delivery.deliverDue({ at: T0 + 10 * 60_000 }); assert.match(calls.at(-1).body.content, /Backup failed\*\*\nold on srv at 03:00 UTC\. Open DockNest to see why\./.test(calls.at(-1).body.content) ? /./ : /Backup failed/);
     assert.match(calls.at(-1).body.content, /Backup failed/);
@@ -734,7 +698,6 @@ test('the 2.8 behaviour is intact: Telegram verify (getMe) and the redirect sent
   } finally { restore(); }
 });
 
-// PR 4 backlog: bidi overrides and isolates never reach any provider; a Markdown link in a name is never a link in Teams.
 test('bidi override and isolate characters are dropped from the template and every provider; Teams never renders a name as a link', () => {
   const controls = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map(code => String.fromCharCode(code));
   const site = `shop${controls.join('')}gnp.exe`, template = events.templateFor({ type: 'backup.failed', siteName: site, serverName: `srv${controls[4]}`, at: '2026-10-23T03:00:00Z' }, { origin: 'https://dock.example.com' });

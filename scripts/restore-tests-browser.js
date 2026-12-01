@@ -4,14 +4,6 @@ import {mkdir} from 'node:fs/promises';
 import {assertQuietFooters} from './footer-rule.js';
 import path from 'node:path';
 
-// Restore tests UI (docs/restore-tests.md) against the mocked API contract: overview columns and consistency, the
-// failed-test alert, test jobs and their timeline, the Restore tests dialog (switch, live-server gate, presets and
-// custom values), operators, phone 390, both themes and reduced motion. Run against a dev server serving this
-// worktree: TEST_BASE_URL=http://127.0.0.1:5311. SHOTS_DIR also writes screenshots.
-// REAL_API=1 instead runs the main screens against the real API (src/restore-tests/routes.js): it starts DockNest in
-// this process on a throwaway database, serves the built app (run `npm run build` first) and fakes only the test
-// server's helper, so settings, Run test, the 6-a-day limit, re-verification and the job timeline go through the real
-// routes, validation and engine. REAL_PORT picks the port (default 5399).
 const REAL=process.env.REAL_API==='1',realPort=Number(process.env.REAL_PORT||5399);
 const base=REAL?'http://127.0.0.1:'+realPort:process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
@@ -117,12 +109,10 @@ async function overview(scheme,width){
  assert.doesNotMatch(summaries,/recovery points?|\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/i,'no date and no recovery-point count in the summary');
  assert.equal(await page.locator('.dash-site-schedule small,.dash-site-latest small,.dash-site-latest b').count(),0,'summary has nothing but the status and the schedule');
  assert.equal(await page.locator('.dash-sites .dash-summary').count(),1,'the intro strip stays on a healthy overview');
- // Consistency: the summary equals the card's latest test, for every site
  for(const site of sites){
   const c=mock.cards[site.id],expected=c.last?{passed:'Passed',failed:'Failed',couldnt_run:'Couldn\u2019t run'}[c.last.result]:'Not tested';
   assert.match((await row(page,site.name).locator('.dash-site-latest').textContent()).trim(),new RegExp('^'+expected),site.name);
  }
- // Opened site: Run test link and a tested status per backup
  await row(page,'cinderbean.com').locator('summary').click();
  const open1=row(page,'cinderbean.com');
  await open1.getByRole('button',{name:'Run test'}).waitFor();
@@ -130,7 +120,6 @@ async function overview(scheme,width){
  assert.deepEqual(marks.map(x=>x.trim()),['Passed','Passed','Not tested']);
  await shot(page,`overview-${width}-${scheme}`);
  await noOverflow(page,'overview '+width);
- // Run test posts once, shows the notice, and the row turns into "Testing now"
  await open1.getByRole('button',{name:'Run test'}).click();
  await page.getByRole('status').filter({hasText:'Test started.'}).waitFor();
  assert.deepEqual(mock.runs.map(r=>r.siteId),['s1']);
@@ -221,30 +210,24 @@ async function dialogFlow(scheme){
  await d.getByRole('heading',{name:'Restore tests'}).waitFor();
  await d.getByRole('switch').waitFor();
  await assertQuietFooters(d,'Restore tests footer');
- // Off by default: How often disabled, no live alert, Advanced closed
  assert.equal(await switchOf(d).getAttribute('aria-checked'),'false');
  assert.equal(await d.getByLabel('How often').isDisabled(),true);
  assert.equal(await d.locator('details.rt-adv').evaluate(el=>el.open),false);
  assert.equal(await d.locator('details.rt-adv summary').evaluate(el=>getComputedStyle(el).listStyleType),'none');
  assert.equal(await d.locator('summary .rt-chev').count(),1,'product chevron icon');
- // Switch OFF look: solid border-control track, light knob (tokens)
  const root=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return {bc:s.getPropertyValue('--border-control').trim(),pf:s.getPropertyValue('--primary-foreground').trim()}});
  const sw=switchOf(d),rgb=hex=>{const n=parseInt(hex.slice(1),16);return `rgb(${n>>16}, ${n>>8&255}, ${n&255})`};
  assert.equal(await sw.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),rgb(root.bc),'off track is --border-control');
  assert.equal(await sw.evaluate(el=>getComputedStyle(el,'::after').backgroundColor),rgb(root.pf),'off knob is --primary-foreground');
  await shot(page,`dialog-off-${scheme}`);
- // No server yet: Run test disabled with its reason; the switch never changes that
  const run=d.getByRole('button',{name:'Run test'});
  assert.equal(await run.isDisabled(),true);
  assert.match(await d.locator('.rt-why').textContent(),/^Choose a test server to run one\.$/);
- // Server choices: placeholder first, live server marked
  const options=await d.getByLabel('Test server').locator('option').allTextContents();
  assert.deepEqual(options,['Choose a server','Frankfurt-1','Ashburn-1 (live server)','Home NAS']);
- // Test from: main storage by default, then the app's copy destinations
  assert.deepEqual(await d.getByLabel('Test from').locator('option').allTextContents(),['Main storage','Copy on Offsite bucket']);
  assert.equal(await d.getByLabel('Test from').inputValue(),'');
  assert.equal(await d.locator('.alert-panel.alert-warning').count(),0);
- // Live server gate
  await d.getByLabel('Test server').selectOption({label:'Ashburn-1 (live server)'});
  const warn=d.locator('.alert-panel.alert-warning');
  await warn.waitFor();
@@ -254,13 +237,11 @@ async function dialogFlow(scheme){
  await warn.getByLabel('Allow live server').check();
  assert.equal(await run.isDisabled(),false);
  assert.equal((await d.locator('.rt-why').textContent()).trim(),'');
- // Changing the server clears the opt-in
  await d.getByLabel('Test server').selectOption({label:'Home NAS'});
  assert.equal(await d.locator('.alert-panel.alert-warning').count(),0);
  await d.getByLabel('Test server').selectOption({label:'Ashburn-1 (live server)'});
  assert.equal(await d.getByLabel('Allow live server').isChecked(),false,'opt-in is not remembered across servers');
  await d.getByLabel('Allow live server').check();
- // Run test works while the schedule is off, and shows the caption with the enter motion
  await run.click();
  const done=d.locator('.rt-why.rt-done');
  await done.waitFor();
@@ -272,12 +253,10 @@ async function dialogFlow(scheme){
  assert.equal(mock.saves.at(-1).body.sourceTargetId,null,'main storage is sent as null');
  assert.deepEqual(mock.runs.map(r=>r.siteId),['s4']);
  await shot(page,`dialog-live-${scheme}`);
- // Footer order and sizes
  const buttons=await d.locator('.modal-foot button').allTextContents();
  assert.deepEqual(buttons,['Cancel','Run test','Save']);
  const heights=await d.locator('.modal-foot button').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().height)));
  assert.equal(new Set(heights).size,1,'equal button heights');
- // Turn on, pick weekly, open Advanced, presets
  await sw.click();
  assert.equal(await sw.getAttribute('aria-checked'),'true');
  assert.equal(await d.getByLabel('How often').isDisabled(),false);
@@ -289,7 +268,6 @@ async function dialogFlow(scheme){
  assert.deepEqual(await cpu.locator('option').allTextContents(),['Half a core','1 core','2 cores','4 cores','Custom']);
  assert.deepEqual([await time.inputValue(),await mem.inputValue(),await cpu.inputValue()],['30','1024','1'],'defaults 30 min, 1 GB, 1 core');
  assert.equal(await d.locator('details.rt-adv input[aria-label^="Custom"]').count(),0);
- // Custom reveals a plain text input with range placeholders; invalid values show inline messages
  await time.selectOption('custom');
  const t=d.getByLabel('Custom time limit in minutes');
  await t.waitFor();
@@ -321,7 +299,6 @@ async function dialogFlow(scheme){
  await page.getByRole('status').filter({hasText:'Restore test settings saved.'}).waitFor();
  const saved=mock.saves.at(-1).body;
  assert.deepEqual({...saved,probe:saved.probe},{enabled:true,cadence:'monthly',serverId:'ash',allowLiveServer:true,allowInternet:false,timeLimitMinutes:45,memoryMb:1536,cpus:1.5,probe:{path:'/health'},sourceTargetId:null});
- // Reopen: saved values come back; non-preset values open as Custom
  await card.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();
  const d2=dialog(page);
  await d2.getByRole('switch').waitFor();
@@ -348,7 +325,6 @@ async function dialogErrors(){
  mock.saveError='LIVE_SERVER_NOT_ALLOWED';
  await d.getByRole('button',{name:'Save'}).click();
  await d.getByText('Allow live server to use that server.').waitFor();
- // Turning tests on without a server is stopped on the page
  mock.saveError=null;
  await d.getByLabel('Test server').selectOption('');
  await switchOf(d).click();
@@ -373,7 +349,6 @@ async function internetAndReverify(){
  assert.match(await warn.textContent(),/Internet accessThe test copy can reach the internet with your live keys\. Email stays blocked\./);
  await shot(page,'dialog-internet');
  await d.getByRole('button',{name:'Save'}).click();
- // The app's own confirm-it-is-you step appears inside the dialog, nothing is saved yet
  const box=d.getByRole('group',{name:'Please confirm it is you'});
  await box.waitFor();
  assert.equal(mock.saves.length,0);
@@ -384,7 +359,6 @@ async function internetAndReverify(){
  await box.getByRole('button',{name:'Verify and continue'}).click();
  await page.getByRole('status').filter({hasText:'Restore test settings saved.'}).waitFor();
  assert.equal(mock.saves.at(-1).body.allowInternet,true);assert.equal(mock.reauths,1);
- // Live server needs the same check
  mock.reverified=false;
  await card.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();
  const d2=dialog(page);await d2.getByRole('switch',{name:'Auto tests'}).waitFor();
@@ -408,7 +382,6 @@ async function operator(){
  await d.locator('details.rt-adv summary').click();
  assert.equal(await d.getByRole('switch',{name:'Allow internet'}).isDisabled(),true);
  await context.close();
- // An operator with a saved server can run a test and sees the API's limit message
  freshMock();
  const second=await open({role:'operator',page:'Apps & Schedules'});
  const p=second.page;
@@ -449,13 +422,11 @@ async function phone(scheme){
 }
 
 async function motion(){
- // Reduced motion: no hover or enter motion on the new pieces
  const {context,page}=await open({motion:false});
  await row(page,'cinderbean.com').locator('summary').waitFor();
  const chev=row(page,'cinderbean.com').locator('.dash-chevron');
  assert.equal(await css(chev,'transitionDuration'),'0s');
  await context.close();
- // With motion: arrow, restore icon and chevrons use the shared timing and the approved transforms
  const {context:c2,page:p2}=await open({motion:true});
  await row(p2,'cinderbean.com').locator('summary').waitFor();
  const link=row(p2,'cinderbean.com');
@@ -475,14 +446,12 @@ async function motion(){
 }
 
 async function pickerRules(){
- // The approved picker rules are in the shipped stylesheet and supported by this browser
  const {context,page}=await open({page:'Apps & Schedules'});
  const rules=await page.evaluate(()=>{const out=[];const walk=list=>{for(const r of list){if(r.cssRules&&!(r instanceof CSSStyleRule))walk(r.cssRules);if(r.cssText&&/position-area/.test(r.cssText))out.push(r.cssText)}};for(const s of document.styleSheets){try{walk(s.cssRules)}catch{}}return out});
  assert.ok(rules.some(t=>/position-area:\s*block-end span-inline-end/.test(t)&&/position-try(-fallbacks)?:\s*flip-block/.test(t)&&/scrollbar-width:\s*none/.test(t)),'select picker opens downward first with a hidden scrollbar');
  await context.close();
 }
 
-// ---------- REAL_API=1: the real routes, a throwaway database, a fake helper ----------
 async function realApi(){
  const {existsSync}=await import('node:fs');
  const {mkdtemp,writeFile:write}=await import('node:fs/promises');
@@ -499,7 +468,6 @@ async function realApi(){
  const {digest}=await import(new URL('crypto.js',root));
  const {claimJob,executeJob}=await import(new URL('engine.js',root));
  const rt=await import(new URL('restore-tests/engine.js',root));
- // The test server's helper answers as a healthy single-container site would.
  rt.testTiming.scale=0.001;
  const answer=request=>({
   'restore-test-check':{ok:true,problems:[],facts:{nproc:2,probeTools:true}},'restore-test-prepare':{root:'/x',remotePath:'/x/p',reaper:true},
@@ -523,13 +491,11 @@ async function realApi(){
  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at) VALUES(?,?,'backup','completed','completed',?,?,?)").run(jobId,siteId,now(),now(),now());
  db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId,siteId,jobId,now(),path.join(dir,'b.enc'),4096,'a'.repeat(64),JSON.stringify({kind:'docker',architecture:'x86_64',containers:[{Name:'/cinderbean-web',State:{Running:true},Config:{ExposedPorts:{'8080/tcp':{}}}}]}),0,1,now());
  const fresh=session('admin'),stale=session('admin',Date.now()-3600000);
- // The update check was already answered, so its ask-once dialog stays closed.
  db.prepare("INSERT INTO update_preferences(id,check_enabled,decided_by,decided_at) VALUES(1,0,(SELECT id FROM users LIMIT 1),?)").run(now());
  const signedIn=async token=>{const context=await browser.newContext({viewport:{width:1440,height:900}});await context.addCookies([{name:'dbm_session',value:token,url:base}]);const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/');await page.locator('.berry-sidebar').waitFor();return {context,page};};
  const goto=async(page,name)=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
  const openDialog=async page=>{await goto(page,'Apps & Schedules');await page.locator('.site-card',{hasText:'cinderbean.com'}).getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();const d=dialog(page);await d.getByRole('switch',{name:'Auto tests'}).waitFor();return d;};
  try{
-  // Settings go through the real PUT: off on a fresh install, then on with a spare server.
   const {context,page}=await signedIn(fresh);
   await page.waitForFunction(()=>document.querySelector('.dash-site-latest .status'));
   assert.equal((await page.locator('.dash-site-latest').first().textContent()).trim(),'Not tested');
@@ -539,13 +505,12 @@ async function realApi(){
   await switchOf(d).click();
   await d.locator('details.rt-adv summary').click();
   await d.getByLabel('CPU',{exact:true}).selectOption('custom');await d.getByLabel('Custom CPU in cores').fill('3');
-  await d.getByText('Enter 0.5 to 2 cores.').waitFor(); // the core count Check space records for the server
+  await d.getByText('Enter 0.5 to 2 cores.').waitFor();
   await d.getByLabel('CPU',{exact:true}).selectOption('1');
   await d.getByRole('button',{name:'Save'}).click();
   await page.getByRole('status').filter({hasText:'Restore test settings saved.'}).waitFor();
   const saved=db.prepare('SELECT * FROM restore_test_settings WHERE site_id=?').get(siteId);
   assert.equal(saved.enabled,1);assert.equal(saved.server_id,spare);assert.ok(saved.next_due_at,'the schedule has a due time');
-  // Run test through the real POST; the engine then finishes it with the fake helper.
   d=await openDialog(page);
   await d.getByRole('button',{name:'Run test'}).click();
   await d.locator('.rt-why.rt-done').waitFor();
@@ -556,7 +521,6 @@ async function realApi(){
   await d.getByRole('button',{name:'Cancel'}).click();
   await page.goto(base+'/');await page.locator('.berry-sidebar').waitFor();
   await page.waitForFunction(()=>/^Passed/.test(document.querySelector('.dash-site-latest')?.textContent.trim()||''));
-  // The Jobs timeline reads GET /api/restore-tests/:id.
   await goto(page,'Jobs');
   const first=page.locator('table.data-table tbody tr').first();
   await first.waitFor();
@@ -568,13 +532,11 @@ async function realApi(){
   assert.match(await jd.locator('.dn-hero').textContent(),/Restore test\s*Passed/);
   await shot(page,'real-job');
   await jd.getByRole('button',{name:'Close dialog'}).click();
-  // Six manual tests a day: the API's own sentence reaches the dialog.
   for(let index=0;index<5;index++)db.prepare("INSERT INTO restore_tests(id,site_id,backup_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,finished_at,result) VALUES(?,?,?,?,?,'manual','{}','fixture',?,?,'cancelled')").run(randomUUID(),siteId,backupId,now(),spare,now(),now());
   d=await openDialog(page);
   await d.getByRole('button',{name:'Run test'}).click();
   await d.getByText('You can run 6 tests a day for each app.').waitFor();
   await context.close();
-  // Allow internet from a session that has not re-verified: the real REVERIFY_REQUIRED opens the app's check.
   const second=await signedIn(stale);
   d=await openDialog(second.page);
   await d.locator('details.rt-adv summary').click();

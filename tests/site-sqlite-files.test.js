@@ -4,7 +4,6 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// The site form edits SQLite file lists per service; the API keeps its own rules.
 const directory = await mkdtemp(join(tmpdir(), 'docknest-sqlite-'));
 Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -16,12 +15,10 @@ const base = `http://127.0.0.1:${server.address().port}/api`;
 const token = randomBytes(32).toString('base64url'), csrf = 'fixture-csrf', user = id(), host = id(), other = id();
 db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user, 'sqlite@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), 'Sqlite', 'admin');
 db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), user, csrf, Date.now() + 3600000, Date.now(), Date.now(), Date.now());
-// The private key is not a sealed value, so discovery fails without contacting anything: no path is confirmed.
 for (const server of [host, other]) db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(server, 'Fixture', '127.0.0.1', 1, 'root', 'fixture', '0'.repeat(64), new Date().toISOString());
 const role = value => db.prepare('UPDATE users SET role=? WHERE id=?').run(value, user);
 const call = (route, method, body) => fetch(base + route, { method, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const service = (container, extra = {}) => ({ container, engine: 'generic', sqliteVersion: '3.45.1', sqliteFiles: ['/data/app.db'], ...extra });
-// Every test adds the same two containers, and one container belongs to one app: earlier fixtures are archived first.
 test.beforeEach(() => db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) SELECT id,? FROM sites').run(new Date().toISOString()));
 const body = (services, name = 'Edit fixture') => ({ serverId: host, name, config: { containers: ['web', 'worker'], services } });
 

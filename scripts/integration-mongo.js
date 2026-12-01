@@ -3,17 +3,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// MongoDB on the disposable nested Linux hosts created by integration-linux, one tested major per CI matrix job
-// (MONGO_IMAGE, default mongo:7.0; INTEGRATION_ONLY=mongo). A root-authenticated fixture with network none and no
-// published ports is captured cold, restored in isolation and restore-tested, and every copy must answer the same
-// read-only document count. A real SIGKILL must be refused, _FILE credentials must work, and auth without readable
-// credentials and a missing mongosh must be refused while the source keeps running. Fixture passwords are random,
-// written to mode-600 files and never logged.
 export async function runMongoCompatibility({ run, until, hosts, servers, db, directory, evidence, record }) {
   const { enqueueBackup, enqueueRestore, claimJob, executeJob, planBackup, planRestore, verifyEncrypted } = await import('../src/engine.js');
   const { backupVerification } = await import('../src/recovery-evidence.js');
   const rt = await import('../src/restore-tests/engine.js');
-  // 15 s stability window and short polls instead of 60 s, as in the restore test scenario: the same property, less CI time.
   rt.testTiming.scale = 0.25; rt.testTiming.cancelPollMs = 200;
   const [source, target] = hosts, name = 'qa-mongo-native', imageName = process.env.MONGO_IMAGE || 'mongo:7.0';
   const password = randomBytes(24).toString('base64url'), filePassword = randomBytes(24).toString('base64url');
@@ -23,20 +16,11 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
     await run('exec', source, 'chmod', mode, destination);
   };
   await secret('mongo.env', 'MONGO_INITDB_ROOT_USERNAME=demo\nMONGO_INITDB_ROOT_PASSWORD=' + password + '\n', '/root/qa-mongo.env', '600');
-  // The image's entrypoint drops to the mongodb user before it reads _FILE variables, so the secret is mounted
-  // read-only for everyone in the container (0444, like a Docker secret) on a disposable host.
   await secret('mongo-root', filePassword, '/root/qa-mongo-secret', '444');
-  // --password=VALUE (not -p VALUE): a random base64url password can start with "-" and mongosh then printed its usage and failed the probe (the intermittent "did not become ready").
-  // The fixture's own shell, authenticated from the container environment or secret file like DockNest's helper.
   const mongo = (host, container, script) => run('exec', host, 'docker', 'exec', container, 'sh', '-c',
     'p="${MONGO_INITDB_ROOT_PASSWORD:-}"; [ -z "${MONGO_INITDB_ROOT_PASSWORD_FILE:-}" ] || p=$(cat "$MONGO_INITDB_ROOT_PASSWORD_FILE"); exec mongosh --quiet --norc --username="$MONGO_INITDB_ROOT_USERNAME" --password="$p" --authenticationDatabase admin shop --eval "$1"', 'qa', script);
   const count = (host, container) => mongo(host, container, 'print(db.orders.countDocuments({}))');
   const redact = text => [password, filePassword].reduce((value, secretValue) => value.split(secretValue).join('[redacted]'), String(text ?? ''));
-  // The image's first start runs a temporary localhost-only server (--bind_ip 127.0.0.1) to create the root user; the
-  // real one starts with --bind_ip_all. getCmdLineOpts.argv is the literal command line (parsed reports bindIp '*').
-  // Ready means the real server (not the init one) answers an authenticated ping on two consecutive probes, so a
-  // restart between the init server and the real one cannot slip through. 8.0 on a cold nested host can need minutes
-  // for first-start initialisation, so the window is 300 s; an exited container fails at once instead of waiting it out.
   const ready = async container => {
     const end = Date.now() + 300 * 1000;
     let last = '', streak = 0;
@@ -51,7 +35,6 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
       }
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    // Diagnosable without the password: the fixture's state, its last log lines and the last probe error, redacted.
     const state = await run('exec', source, 'docker', 'inspect', '--format', '{{json .State}}', container).catch(() => 'unknown');
     const logs = await run('exec', source, 'sh', '-c', 'docker logs --tail 40 "$1" 2>&1', 'qa', container).catch(error => String(error.stderr || ''));
     throw new Error(redact('MongoDB fixture ' + container + ' did not become ready. State: ' + state + '\nLast probe: ' + last + '\nLast logs:\n' + logs));
@@ -89,7 +72,6 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
   const siteId = site('Native MongoDB fixture', config(name, [{ container: name, engine: 'mongo', database: 'shop', dependsOn: [], checks: [{ name: 'Orders', collection: 'orders' }] }]));
   const plan = await planBackup(siteId);
   assert.deepEqual([plan.services[0].engine, plan.services[0].version], ['mongo', nativeVersion]);
-  // The plan ran DockNest's mongosh call, which exits 72 unless mongosh reads telemetry as off (pre-seeded config).
   record('MongoDB ' + nativeVersion + ': the DockNest mongosh call reads telemetry as off before it connects');
   assert.ok(nativeVersion.startsWith(imageName.split(':')[1] + '.'), nativeVersion);
   const stopWindow = Math.floor(Date.now() / 1000) - 1;
@@ -103,13 +85,11 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
   assert.equal(verification.consistency.status, 'passed');
   const proof = JSON.stringify(verification.consistency);
   for (const field of ['wiredTigerClosedVerified', 'lockFileEmptyVerified', 'cleanShutdownLogVerified']) assert.match(proof, new RegExp('"' + field + '":true'));
-  // The exact log ids the helper's proof relies on, read independently from this capture's stop.
   const entries = await logEntries(stopWindow);
   const closed = entries.findIndex(entry => entry.c === 'STORAGE' && entry.id === 4795901 && entry.msg === 'WiredTiger closed');
   assert.ok(closed >= 0, 'mongod logged STORAGE 4795901 "WiredTiger closed"');
   assert.ok(entries.slice(closed + 1).some(entry => entry.c === 'CONTROL' && entry.id === 23138 && entry.msg === 'Shutting down' && entry.attr?.exitCode === 0), 'then CONTROL 23138 "Shutting down" exitCode 0');
   assert.ok(![JSON.stringify(plan), JSON.stringify(completed), JSON.stringify(verification)].some(leaks), 'the root password never reaches plans, jobs or evidence');
-  // DockNest's mongosh runs leave nothing in the writable layer that the backup commits as a snapshot.
   assert.deepEqual(await writableLayer(name), layerBefore);
   assert.ok(!layerBefore.some(line => /\.mongodb|\/tmp\/tmp\./.test(line)));
   assert.ok(await running(name));
@@ -145,8 +125,6 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
   assert.equal(test.checks.find(check => check.kind === 'database')?.status, 'passed', JSON.stringify(test.checks));
   record('MongoDB restore test on a second server passes its read-only document count check');
 
-  // A real SIGKILL instead of this fixture's stop: consistency is refused, no package is published, the source recovers.
-  // Intercept only this container's stop; any earlier wrapper is preserved and put back.
   assert.match(initial.Id, /^[a-f0-9]{64}$/);
   const marker = '/tmp/docknest-mongo-force-kill', savedDocker = '/usr/local/bin/docker-mongo-qa-real';
   const wrapper = join(directory, 'mongo-docker-wrapper');
@@ -174,7 +152,6 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
   assert.equal(await verifyEncrypted(backup.path), backup.checksum);
   record('Real MongoDB SIGKILL rejects native consistency, publishes no new package, recovers the source and keeps the previous snapshot');
 
-  // Root password from MONGO_INITDB_ROOT_PASSWORD_FILE: the contract reads it inside the container.
   const filed = 'qa-mongo-file';
   await run('exec', source, 'docker', 'run', '-d', '--name', filed, '--network', 'none', '--restart', 'no', '-e', 'MONGO_INITDB_ROOT_USERNAME=demo',
     '-e', 'MONGO_INITDB_ROOT_PASSWORD_FILE=/run/secrets/mongo-root', '-v', '/root/qa-mongo-secret:/run/secrets/mongo-root:ro', '-v', filed + '-data:/data/db', imageName);
@@ -184,13 +161,11 @@ export async function runMongoCompatibility({ run, until, hosts, servers, db, di
   assert.ok(!leaks(JSON.stringify(filePlan)));
   record('MongoDB root credentials from a _FILE secret pass the contract without entering the plan');
 
-  // Auth on, no credentials in the container: refused at plan time, before anything stops.
   const locked = 'qa-mongo-locked';
   await run('exec', source, 'docker', 'run', '-d', '--name', locked, '--network', 'none', '--restart', 'no', imageName, '--auth');
   await until(async () => await run('exec', source, 'docker', 'exec', locked, 'mongosh', '--quiet', '--norc', '--eval', 'print(db.runCommand({ ping: 1 }).ok)') === '1', 'MongoDB auth fixture did not become ready');
   const lockedSite = site('MongoDB without credentials', config(locked, []));
   await assert.rejects(planBackup(lockedSite), /MongoDB requires authentication/);
-  // No mongosh in the container: refused with a plain reason, no image is pulled for it.
   await run('exec', source, 'docker', 'exec', locked, 'sh', '-c', 'rm -f "$(command -v mongosh)"');
   await assert.rejects(planBackup(lockedSite), /mongosh\) is missing/);
   assert.ok(await running(locked));

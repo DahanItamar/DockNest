@@ -3,12 +3,6 @@ import { IconExternalLink, IconCircleCheck } from '@tabler/icons-react';
 import { AlertPanel } from '../system.jsx';
 import { labelOf, maskAccount, pasteKind, PASTE_HELP, RCLONE_NAMES } from './drive-model.js';
 
-// Sign in to Google Drive, OneDrive or Dropbox (docs/cloud-drives.md, "Signing in"). Three ways, one component:
-//  A. address: open the provider's sign-in link, then paste the 127.0.0.1:53682 address the browser could not open;
-//  B. token: paste the JSON that `rclone authorize` printed on the owner's own computer;
-//  C. own app: the owner's client ID and secret, then A again with them.
-// The session starts when this appears and is cancelled when it goes away; nothing polls. The parent calls `complete()` on
-// Test & connect: it sends the paste and resolves with the session. `guard` is the app's re-verify step (useReauth).
 const viaGuard = (guard, work) => new Promise((resolve, reject) => { guard.run(async () => resolve(await work()), reject); });
 const STEP_SUB = { drive: 'Opens in a new tab. DockNest only sees the files it creates.', onedrive: 'Opens in a new tab. DockNest keeps its backups in one folder.', dropbox: 'Opens in a new tab. DockNest keeps its backups in one folder.' };
 const PATH = '/storage-targets/rclone/authorize';
@@ -36,7 +30,6 @@ export const OAuthSignIn = forwardRef(function OAuthSignIn({ api, backend, guard
   }, [backend, mode, own.applied, retry]);
 
   useImperativeHandle(ref, () => ({
-    // Sends the paste; resolves with what the connect call needs. Rejects with a sentence the parent shows.
     async complete() {
       if (done) return { sessionId: session.id, backend, account: done.account };
       if (session.phase !== 'ready') throw new Error(session.phase === 'error' ? session.message : 'The sign-in is still starting. Wait a moment, then try again.');

@@ -1,5 +1,3 @@
-// Maps any status string used by the API to one of the five states.
-// 'active' is an account state, so it is success; only jobs in flight are running.
 export function statusState(value){
  const v=String(value||'');
  if(/recovery|review/i.test(v))return 'needs-review';

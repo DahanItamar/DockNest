@@ -6,8 +6,6 @@ import {count} from '../plural.js';
 import {usageLines,removalAdvice} from './model.js';
 import './copies.css';
 
-// Removing a destination: always asks first. A 409 destination_in_use says how many copies and sites hold it
-// and offers "Delete copies"; nothing is deleted without that explicit step.
 export function useDestinationRemoval(client,{onDone,onSessionExpired}){
  const [removal,setRemoval]=useState(null),[busy,setBusy]=useState(false),guard=useGuard(client),pending=useRef(false);
  const fail=failure=>{
@@ -30,7 +28,6 @@ export function useDestinationRemoval(client,{onDone,onSessionExpired}){
  };
 }
 
-// The panel under a destination card. Error and warning panels announce themselves.
 export function RemovalPanel({state,target}){
  const {removal,busy,waiting}=state;
  if(!removal||removal.target.id!==target.id)return null;

@@ -1,8 +1,3 @@
-// The client report (docs/client-reports.md): one document model per client and period, built only from the allow-listed
-// fields below, then drawn by the Recovery Guide's PDF writer (src/runbook/pdf.js). Nothing here reads a host name, an
-// address, a user name, a port, a key, a token, a storage endpoint or bucket, a path, a container name or an environment
-// value, so none can reach the PDF (decision 4); tests/client-reports.test.js renders a fixture full of them to prove it.
-// Server names and hardening finding titles are the only opt-in extras, both off by default.
 import { db } from '../db.js';
 import { hardeningView } from '../hardening.js';
 import { worstState } from '../domains/hops.js';
@@ -14,17 +9,13 @@ import { longDate } from './period.js';
 export const INCLUDE_DEFAULTS = Object.freeze({ serverNames: false, findingTitles: false });
 export const ACCENTS = Object.freeze(['default', 'blue', 'green', 'amber', 'red', 'violet', 'teal']);
 const json = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
-// A name the owner typed, shown as typed minus control characters and bidi overrides (a name can never reorder its neighbours).
 export const plain = (value, max = 80) => String(value ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 export const includeOf = stored => { const own = typeof stored === 'string' ? json(stored, {}) : stored; return Object.fromEntries(Object.keys(INCLUDE_DEFAULTS).map(name => [name, own?.[name] === true])); };
 const STATES = { good: 'Good', attention: 'Needs attention', unprotected: 'Not protected' };
 const FAILED_COPY = new Set(['failed', 'gave_up']);
 
-// Recovery time of a passed restore test, measured the same way as everywhere else (shared/recovery-time.js).
 const measured = test => formatRecoveryTime(recoveryTime(db.prepare('SELECT step,state,started_at,finished_at FROM restore_test_steps WHERE test_id=?').all(test.id), { result: 'passed', finished_at: test.finished_at })?.seconds);
 const about = text => (text ? (text.startsWith('under') ? text : `about ${text}`) : null);
-// The same two caveats the screens show (docs/recovery-time-adr.md, decision 5), in words, so a client never reads an old or
-// outgrown number as current: "not recent" and "may be low". Both are judged at the time the report is made.
 export function recoveryCaveats(value) {
   const notes = [];
   if (value?.stale) notes.push('not recent');
@@ -44,7 +35,6 @@ export const sizeText = bytes => { const n = Number(bytes) || 0; if (n < 1024) r
 
 function appFacts(site, period, include, madeAt) {
   const { start, end } = period, id = site.id;
-  // Jobs are never pruned, so counts come from them; sizes come from the backups retention has not removed yet.
   const count = status => db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE site_id=? AND type='backup' AND status=? AND COALESCE(finished_at,created_at)>=? AND COALESCE(finished_at,created_at)<?").get(id, status, start, end).n;
   const taken = count('completed'), failed = count('failed');
   const missed = db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.missed' AND target=? AND created_at>=? AND created_at<?").get(id, start, end).n;
@@ -72,7 +62,6 @@ function appFacts(site, period, include, madeAt) {
   };
 }
 
-// client: a `clients` row; period: from resolvePeriod; madeAt: ms. Returns the JSON the preview shows and the PDF draws.
 export function buildReport(client, period, madeAt = Date.now()) {
   const include = includeOf(client.include);
   const sites = db.prepare('SELECT s.id,s.name,s.server_id,a.archived_at FROM client_apps c JOIN sites s ON s.id=c.site_id LEFT JOIN site_archives a ON a.site_id=s.id WHERE c.client_id=? ORDER BY s.name,s.id').all(client.id);

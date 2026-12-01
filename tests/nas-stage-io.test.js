@@ -5,11 +5,9 @@ import { Duplex, PassThrough, Readable, Writable } from 'node:stream';
 import { helperDownload, helperUpload } from '../src/nas/stage-io.js';
 import { setSudoAuditSink } from '../src/nas/run.js';
 
-// A fake SSH connection that plays the helper's side of the stage-read and stage-write protocol (remote/helper/stage_io.py).
 const sudoServer = { id: 's1', username: 'admin', capabilities: JSON.stringify({ nas: { kind: 'truenas' }, helperRuntime: 'host', stagingBase: '/mnt/tank/.docknest' }) };
 const sha = buffer => createHash('sha256').update(buffer).digest('hex');
 const deps = client => ({ connect: async () => client, withRuntime: async (_server, _request, options) => options });
-// A channel is a Duplex whose readable side is the server's stdout and whose writable side is the helper's stdin.
 const channel = (onFinal, onWrite) => {
   const stream = new Duplex({ autoDestroy: false, emitClose: false, read() {}, write(chunk, _e, done) { onWrite?.(String(chunk)); done(); }, final(done) { onFinal(); done(); } });
   stream.stderr = new PassThrough(); stream.destroy = () => {};

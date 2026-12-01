@@ -1,8 +1,3 @@
-// Incremental backups API (docs/incremental-backups.md). Mounted under /api after authentication and CSRF.
-// - GET/PUT /api/sites/:id/incremental: the per-site option (off by default), its chain length and "full now".
-// - GET /api/backups/:id/chain-download: the encrypted packages a backup needs (full first) plus ORDER.txt, streamed as
-//   one uncompressed tar. Nothing is decrypted on the server; each package is checked against its stored SHA-256 while
-//   it streams, and a mismatch cuts the download short so a damaged chain never looks complete.
 import express from 'express';
 import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -18,7 +13,6 @@ const notFound = message => { throw Object.assign(new Error(message), { status: 
 const site = siteId => parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId)) || notFound('App not found.');
 const view = (row, settings) => ({ siteId: row.id, enabled: settings.enabled, interval: settings.interval, fullNext: settings.fullNext, fullNextReason: settings.fullNextReason, fullNextMessage: settings.fullNextReason ? FULL_REASONS[settings.fullNextReason] ?? null : null, available: row.config?.kind !== 'static', beta: true });
 
-// ---- tar (POSIX ustar; sizes past 8 GiB use the GNU/POSIX base-256 form that GNU tar, bsdtar and Python read) ----------
 const BLOCK = 512;
 export function tarHeader(name, size, mtimeMs = Date.now()) {
   const header = Buffer.alloc(BLOCK);
@@ -35,8 +29,6 @@ export function tarHeader(name, size, mtimeMs = Date.now()) {
 }
 export const tarPadding = size => (BLOCK - (size % BLOCK)) % BLOCK;
 export const packageName = (index, backupId) => `${String(index + 1).padStart(2, '0')}-${backupId}.enc`;
-// ORDER.txt: what to restore, in which order, and how to check each file without DockNest. Not a secret: ids and
-// checksums of encrypted files only.
 export function orderText(members) {
   const lines = [
     'DockNest incremental backup chain',
@@ -61,8 +53,6 @@ export function orderText(members) {
 
 export const incrementalRoutes = express.Router();
 incrementalRoutes.get('/sites/:id/incremental', (req, res) => { const row = site(req.params.id); res.json(view(row, incrementalSettings(row.id))); });
-// "Full backup now" ({ fullNow: true } alone) is a backup request: the same role as Back up now (operators too). Changing
-// the option or its interval stays an administrator change with recent authentication.
 const fullNowOnly = body => Boolean(body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 && body.fullNow === true);
 const settingsChange = (req, res, next) => fullNowOnly(req.body) ? next() : requireAdmin(req, res, () => requireRecentAuth(req, res, next));
 incrementalRoutes.put('/sites/:id/incremental', settingsChange, async (req, res) => {
@@ -71,14 +61,9 @@ incrementalRoutes.put('/sites/:id/incremental', settingsChange, async (req, res)
   const staticSite = row.config?.kind === 'static';
   let outcome, job = null;
   try {
-    // fullNow marks the next backup full and starts it now through the same enqueue as Back up now (deployment hold,
-    // site moving, busy and archived guards, audit). The settings change commits in the job's transaction, so a refused
-    // backup leaves the settings and the audit trail exactly as they were.
     if (req.body?.fullNow === true) job = enqueueBackup(row.id, req.user.id, {}, { within: () => { outcome = applyIncrementalSettings(row.id, req.body, req.user.id, { staticSite }); } });
     else outcome = updateIncrementalSettings(row.id, req.body, req.user.id, { staticSite });
   } catch (error) { if (error.status && error.code) return res.status(error.status).json({ error: error.message, code: error.code }); throw error; }
-  // Turning the option off removes the source's snapshot files. A running backup may still write them; it removes them
-  // itself after its commit once it sees the option off (src/engine.js), so the discard is skipped while the site is busy.
   if (outcome.discard && !busySite(row.id)) await discardIncrementalState(row.id);
   if (job) {
     audit(req.user.id, 'backup.full_now', row.id, { job: job.id });
@@ -97,9 +82,7 @@ incrementalRoutes.get('/backups/:id/chain-download', async (req, res, next) => {
       const chain = verifyChainLinks(loadChain(req.params.id));
       if (!inChain(chain)) throw Object.assign(new Error('This backup is not part of an incremental chain. Use Download.'), { status: 409, publicCode: 'not_incremental' });
       for (const member of chain) {
-        // Every package must be verified, as for a single Download.
         if (member.verified !== 1 || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
-        // The same download lease as a single download: nothing of the chain is deleted while it streams.
         const lease = id(); db.prepare('INSERT INTO downloads VALUES (?,?,?)').run(lease, member.id, Date.now() + 120000); leases.push(lease);
       }
       return chain.map(member => ({ ...member, path: packagePath(member) }));

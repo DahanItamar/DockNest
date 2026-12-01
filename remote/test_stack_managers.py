@@ -1,18 +1,12 @@
-"""Stack managers (docs/site-setup.md, since 3.0.0): Portainer and Dockge stacks found through the manager's mounts.
-Run: python3 remote/test_stack_managers.py
-Proves that a stack's Compose folder as the manager container names it maps to the host, that the app is marked with
-its manager, that label paths escaping the stacks folder map to nothing, that no environment value leaves the helper,
-and that browsing a Portainer stack's folder stays inside it."""
 import json, pathlib, sys, tempfile, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'stack-managers-inspect.json'
 
 def fixture(root):
-    """The fixture's `docker inspect` records with {root} replaced by a temporary host folder."""
     def swap(value):
         if isinstance(value, str): return value.replace('{root}', str(root))
         if isinstance(value, list): return [swap(item) for item in value]
@@ -63,7 +57,6 @@ class StackManagerTests(unittest.TestCase):
             found = helper.configuration_paths(self.by_name(name))
             self.assertEqual((found['composeFiles'], found['directory']), ([], ''), name)
             self.assertNotIn('manager', found)
-        # The manager's own Compose project is not one of its stacks.
         self.assertNotIn('manager', helper.configuration_paths(self.by_name('dockge'), helper.stack_managers(self.containers)))
 
     def test_label_paths_that_leave_the_stacks_folder_map_to_nothing(self):

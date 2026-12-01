@@ -1,9 +1,3 @@
-// Safe Edit API (docs/safe-edit.md, "API"). Mounted under /api after session, CSRF and the API rate limit.
-// - Load, review, apply, cancel, retry and Restore backup are administrators only, with a re-verification within the
-//   last 5 minutes (Compose text may hold secrets). Reading an edit and the history is open to every signed-in user.
-// - Every answer is `Cache-Control: no-store`. Nothing here logs a request, echoes a body or returns a value, a payload,
-//   a helper message or Docker output; errors are one fixed sentence and a code. DockNest keeps no request log, and
-//   problem reports are built in the browser from fixed allow-lists, so these routes never reach either.
 import express from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
@@ -12,8 +6,6 @@ import { LIMITS } from './state.js';
 import { editView, reviewSiteEdit, reviewUndoSiteEdit, applySiteEdit, cancelSiteEdit, retrySiteEdit, restoreSiteEditBackup } from './engine.js';
 import { detailOf, historyOf, historyQuery } from './views.js';
 
-// The review body carries whole Compose files (at most 10 of 256 KB) and environment values (at most 200 of 8 KB), so it
-// gets its own body limit; src/server.js skips the general 128 KB parser for this one path.
 export const REVIEW_PATH = /^\/api\/sites\/[^/]+\/edit\/review\/?$/;
 const reviewBody = express.json({ limit: '4mb' });
 
@@ -22,7 +14,6 @@ const absolute = z.string().min(2).max(4096).regex(/^\/[^\0\r\n]*$/);
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 const reviewSchema = z.object({
   files: z.array(z.object({ path: absolute, sha256: hex64, text: z.string().max(LIMITS.fileBytes) }).strict()).max(LIMITS.files).optional(),
-  // A single-container site's environment is the file "container" (remote/helper/edit.py).
   env: z.array(z.object({ file: z.union([absolute, z.literal('container')]), key: z.string().min(1).max(128), value: z.string().max(LIMITS.valueBytes).optional(), remove: z.literal(true).optional() }).strict().refine(entry => (entry.value === undefined) !== (entry.remove === undefined), 'Give a value or remove: true.')).max(LIMITS.envKeys).optional(),
   containerChanges: z.object({ image: z.string().min(1).max(512).regex(/^[^\s\0]+$/).optional(), ports: z.array(z.object({ host: z.number().int().min(1).max(65535), container: z.number().int().min(1).max(65535), protocol: z.enum(['tcp', 'udp']).optional(), hostIp: z.string().max(64).optional() }).strict()).max(50).optional() }).strict().optional(),
 }).strict();
@@ -34,7 +25,6 @@ const send = (res, error) => res.status(error.status).json({ error: error.messag
 const handle = fn => async (req, res, next) => {
   try { await fn(req, res); }
   catch (error) {
-    // Zod messages name limits, never the rejected value; still, only a fixed sentence goes back.
     if (error instanceof z.ZodError) return res.status(400).json({ error: 'The request is not valid.', code: 'INVALID' });
     if (error.status && error.status < 600) return send(res, error);
     console.error(`Safe Edit request failed: ${error?.code ?? error?.name}`);

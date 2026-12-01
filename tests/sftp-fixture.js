@@ -1,10 +1,7 @@
-// Synthetic, loopback-only SFTP storage for transfer and browser verification.
 import ssh2 from 'ssh2';
 const {Server,utils}=ssh2,constants=utils.sftp;
 import { randomBytes,createHash,generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
-// ssh2's generateKeyPairSync('ed25519') strips leading zero bytes from the public key, so about 1 in 256 keys
-// is "Malformed OpenSSH private key". Encode the OpenSSH container here from node:crypto key material instead.
 const field=value=>{const bytes=Buffer.from(value),length=Buffer.alloc(4);length.writeUInt32BE(bytes.length);return Buffer.concat([length,bytes]);};
 export function generateHostKey(){
  const {d,x}=generateKeyPairSync('ed25519').privateKey.export({format:'jwk'}),seed=Buffer.from(d,'base64url'),publicKey=Buffer.from(x,'base64url'),name='ssh-ed25519';
@@ -16,17 +13,10 @@ export function generateHostKey(){
 export async function startSftpFixture(){
  const host={private:generateHostKey()},password=randomBytes(32).toString('base64url');
  const files=new Map(),directories=new Set(['/']),clients=new Set(),events=[];
- // Filesystem the fixture reports through statvfs@openssh.com; blocks of 0 means "not supported" (failure status).
  const volume={blockSize:4096,blocks:0,free:0,available:0};
  const faults={writes:false,fsync:false,rename:false,remove:false,corruptReads:false};
- // Append-only servers (docs/storage-backends.md): each flag answers that request with PERMISSION_DENIED, like OpenSSH
- // internal-sftp -P. reopen refuses opening an existing file for writing (a 0400 file under a non-root account).
- // mkdir: folders whose MKDIR is refused, existing or not, like a NAS share root (UGOS Pro, #306). lstat: paths this
- // account may pass through but not inspect. open: folders where creating a file is refused. links: REALPATH answers.
- // modes: the permissions each created file asked for. A RENAME over an existing file always fails, as in OpenSSH.
  const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false,mkdir:new Set(),lstat:new Set(),open:new Set()},features={posixRename:false};
  const modes=new Map(),links=new Map();
- // A flag set to a number answers with that status code instead (4 = SSH_FX_FAILURE, a generic failure).
  const refusal=flag=>typeof flag==='number'?flag:constants.STATUS_CODE.PERMISSION_DENIED;
  const attrs=file=>({mode:directories.has(file)?0o40700:0o100600,uid:1000,gid:1000,size:files.get(file)?.length||0,atime:1,mtime:1});
  const server=new Server({hostKeys:[host.private]},client=>{
@@ -35,12 +25,9 @@ export async function startSftpFixture(){
   client.on('ready',()=>client.on('session',accept=>{
    const session=accept();session.on('sftp',accept=>{
     const stream=accept(),handles=new Map();let counter=0;
-    // The fixture advertises fsync in ssh2's VERSION packet; requests below
-    // use its public SFTP server API. This override is confined to the fixture.
     const protocol=stream._protocol,send=protocol.channelData;
     protocol.channelData=function(channel,packet){
      if(channel===stream.outgoing.id&&packet.length===9&&packet[4]===2){
-      // statvfs always; posix-rename only when a test asks for it (features.posixRename, read when the session starts).
       const extension=Buffer.concat(['fsync@openssh.com','statvfs@openssh.com',...(features.posixRename?['posix-rename@openssh.com']:[])].map(extensionName=>{
        const name=Buffer.from(extensionName),value=Buffer.from(extensionName.startsWith('statvfs')?'2':'1'),entry=Buffer.alloc(8+name.length+value.length);
        entry.writeUInt32BE(name.length);name.copy(entry,4);entry.writeUInt32BE(value.length,4+name.length);value.copy(entry,8+name.length);return entry;

@@ -2,11 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Launch a new site from the Map (docs/launch-site.md) against a mocked API that follows the shapes of the launch engine
-// (src/launches): both sources, the check with install offers (including git), the trust warning with the fresh sign-in
-// check, the timeline, waiting DNS, failure, needs attention, certificate failed, the Remove launch offer and the Deploy
-// keys section, on desktop and a 390 px phone, light and dark. Waits are on conditions; every timestamp is seeded in the
-// past. Run against a dev server: TEST_BASE_URL=http://127.0.0.1:5205. Set SHOTS_DIR to also write screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 const T=Date.now(),ago=s=>new Date(T-s*1000).toISOString(),ahead=s=>new Date(T+s*1000).toISOString();
@@ -23,7 +18,6 @@ const PUB='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ7vQ2mK4nT0xS9fHq3Lw8bYzR1uE6cVd
 const KEYS=[
  {id:'11111111-1111-4111-8111-111111111111',name:'Shop deploy key',gitHost:'github.com',publicKey:PUB,fingerprint:'SHA256:keykeykeykey',hostKey:{sha256:FP,type:'ssh-ed25519'},pinnedFromServerId:'a',pinnedFromServerName:'Commerce host',pinnedAt:ago(3*86400),createdAt:ago(3*86400)},
  {id:'22222222-2222-4222-8222-222222222222',name:'Docs repo key',gitHost:'gitlab.com',publicKey:PUB,fingerprint:'SHA256:keykeykeykey',hostKey:{sha256:FP,type:'ssh-ed25519'},pinnedFromServerId:'b',pinnedFromServerName:'Content host',pinnedAt:ago(14*86400),createdAt:ago(14*86400)}];
-// Steps as the engine answers them: states queued, running, waiting, done, failed, skipped, pending.
 const ORDER=['check','fetch','build','start','check_health','web','certificate','save','maintenance','first_backup'];
 const steps=({done=0,running=-1,failed=-1,waiting=-1,teardown=null}={})=>[...ORDER.map((step,i)=>({step,state:i<done?'done':i===failed?'failed':i===running?'running':i===waiting?'waiting':'pending',startedAt:i<done||i===running||i===failed||i===waiting?ago(300-i*30):null,finishedAt:i<done||i===failed?ago(290-i*30):null,detail:null,result:{}})),{step:'teardown',state:teardown||'pending',startedAt:teardown?ago(60):null,finishedAt:teardown==='failed'?ago(30):null,detail:teardown==='failed'?'The nginx file could not be removed':null,result:{}}];
 let mock,browser;const errors=[];
@@ -71,8 +65,6 @@ async function open({width=1440,height=900,scheme='light'}={}){
   if(endpoint==='/api/alerts')return json({role:'admin',providers:[],connections:[],nodes:[],rules:[],events:[],sourceKinds:[],limits:{},settings:{}});
   if(endpoint==='/api/connections/providers')return json({providers:[{id:'telegram',label:'Telegram',icon:'brand-telegram',fields:[]}]});
   if(endpoint==='/api/connections')return json({role:'admin',settings:{certificateDays:14},connections:[]});
-  // Deploy keys, as src/launches/deploy-keys.js: reading a host key needs no re-verification and stores nothing; create,
-  // repin and delete need it; create and repin carry the confirmed fingerprint (409 HOST_KEY_CHANGED when it moved).
   if(endpoint==='/api/deploy-keys'&&m==='GET')return json({keys:mock.keys});
   if(endpoint==='/api/deploy-keys/host-key'){mock.keyCalls.push(['host-key',body]);return json({gitHost:body.gitHost,fingerprint:FP,type:'ssh-ed25519'})}
   let mm=endpoint.match(/^\/api\/deploy-keys\/([^/]+)\/host-key$/);
@@ -113,7 +105,6 @@ async function gotoMap(page){
  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).first().click();
  await page.locator('.map-root').waitFor();
 }
-// Desktop: the "+" beside the server opens New site with that server. Phone: Add app on the server, then the New site row.
 async function openNew(page,server='Commerce host'){
  await gotoMap(page);
  if(phone(page))await page.locator('.map-list-group',{hasText:server}).getByRole('button',{name:'Add app'}).click();
@@ -123,7 +114,6 @@ async function openNew(page,server='Commerce host'){
 }
 const dialog=page=>page.locator('dialog[open]').last();
 async function shot(page,name,scheme){if(!shots)return;await page.mouse.move(2,2);await page.waitForTimeout(80);await page.screenshot({path:`${shots}/${name}-${phone(page)?'phone':'desktop'}-${scheme}.png`,animations:'disabled'})}
-// No sideways scroll and every button in the dialog footer has the same height and one line.
 async function layoutOk(page){
  const r=await page.evaluate(()=>{
   const d=[...document.querySelectorAll('dialog[open]')].pop();if(!d)return {ok:true};
@@ -172,9 +162,7 @@ try{
    const d=dialog(page);
    assert.equal(await page.getByRole('button',{name:'Check',exact:true}).isDisabled(),true,'Check waits for a source and a domain');
    await fillCompose(page);
-   // The two included rows are on this tab too, as text: the server decides daily backups and weekly restore tests
    await d.getByText('Backups',{exact:true}).waitFor();await d.getByText('Daily',{exact:true}).waitFor();await d.getByText('Restore tests',{exact:true}).waitFor();await d.getByText('Weekly',{exact:true}).waitFor();
-   // Environment: reserved and invalid names are refused, values hide, a variable can be removed
    await page.getByRole('button',{name:'Add variable'}).click();
    await page.getByLabel('Key',{exact:true}).fill('COMPOSE_FILE');
    await d.getByText('This name is reserved.').waitFor();
@@ -193,7 +181,6 @@ try{
    assert.equal(await d.getByText(/builds and runs code/).count(),0,'no trust warning for a pasted Compose file');
    await d.getByText('Docker',{exact:true}).waitFor();await d.getByText('Points here').waitFor();
    await shot(page,'32-built-launch-check',scheme);await layoutOk(page);
-   // Launch asks for the fresh sign-in check, then goes
    mock.needReauth=true;
    await page.getByRole('button',{name:'Launch',exact:true}).click();
    await reauth(page);
@@ -206,10 +193,8 @@ try{
    await d.getByRole('progressbar').waitFor();
    assert.ok(await d.locator('.dn-tl-item').count()>=9,'a timeline of the steps');
    assert.ok((await d.locator('.dn-tl-dur').allTextContents()).some(x=>/min|\ds/.test(x)),'durations from seeded times');
-   // Past the start step there is nothing to cancel: only Close
    assert.equal(await d.getByRole('button',{name:'Cancel'}).count(),0);
    await shot(page,'33-built-launch-progress',scheme);await layoutOk(page);
-   // Closing keeps it running
    await page.getByRole('button',{name:'Close',exact:true}).click();
    await page.locator('dialog[open]').waitFor({state:'detached'});
    assert.deepEqual(offOrigin,[]);
@@ -220,7 +205,6 @@ try{
    mock.noPorts=true;
    await openNew(page);await fillCompose(page);await toCheck(page);
    const d=dialog(page);
-   // The Compose file publishes no port: the owner enters the container port; Launch waits for it
    assert.equal(await d.getByRole('button',{name:'Launch',exact:true}).isDisabled(),true);
    await d.getByLabel('Web port').fill('3000');
    await d.getByRole('button',{name:'Launch',exact:true}).click();
@@ -252,15 +236,13 @@ try{
    await page.getByLabel('Domain').fill('shop2.example.com');
    assert.equal(await page.getByRole('button',{name:'Check',exact:true}).isDisabled(),true,'Check waits for the clean-shutdown confirmation');
    await tickShutdown(page);
-   // The same two included rows as on the Compose tab
    await d.getByText('Backups',{exact:true}).waitFor();await d.getByText('Daily',{exact:true}).waitFor();await d.getByText('Restore tests',{exact:true}).waitFor();
-   if(width>=768){ // board 06: two columns, two rows
+   if(width>=768){
     const box=async l=>(await d.getByLabel(l).boundingBox());
     const [b,k,c,m]=[await box('Branch or tag'),await box('Deploy key'),await box('Compose file'),await box('Domain')];
     assert.ok(Math.abs(b.y-k.y)<2&&Math.abs(c.y-m.y)<2&&c.y>b.y+40&&k.x>b.x+100&&m.x>c.x+100&&Math.abs(b.x-c.x)<2,'Branch | Deploy key over Compose file | Domain');
    }
    await shot(page,'34-built-launch-git',scheme);await layoutOk(page);
-   // An https address takes no deploy key
    await page.getByLabel('Repository URL').fill('https://git.example.com/shop/demo-shop.git');
    assert.equal(await page.getByLabel('Deploy key').isDisabled(),true);
    await page.getByLabel('Repository URL').fill('git@github.com:shop/demo-shop.git');
@@ -381,7 +363,6 @@ try{
    await d.getByText('Launched. Backups and restore tests are on.').waitFor();
    await shot(page,'51-built-launch-maintenance-failed',scheme);await layoutOk(page);
    await context.close();
-   // while it runs the step has its own row in the timeline
    const run=await open({width,height,scheme});
    mock.launch='running';
    await openNew(run.page);await fillCompose(run.page);await toCheck(run.page);
@@ -439,7 +420,6 @@ try{
    await sec.getByRole('button',{name:'Copy public key of Shop deploy key'}).click();
    await page.getByText('Public key of Shop deploy key copied.').waitFor();
    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),PUB);
-   // create: form, the server reads the host key (409 HOST_KEY_CONFIRM), confirm, public key
    await sec.getByRole('button',{name:'New key'}).click();
    const d=dialog(page);
    await d.getByRole('heading',{name:'New deploy key'}).waitFor();
@@ -464,7 +444,6 @@ try{
    await shot(page,'48-built-deploy-key-public',scheme);await layoutOk(page);
    await d.getByRole('button',{name:'Done'}).click();
    await sec.getByText('Admin repo key').waitFor();
-   // re-pin after a rotation: the pinned and the new fingerprint, confirm
    mock.hostFp=FP2;
    await sec.getByRole('button',{name:'Re-pin host key of Shop deploy key'}).click();
    await d.getByRole('heading',{name:'Re-pin github.com'}).waitFor();
@@ -475,7 +454,6 @@ try{
    await reauth(page);
    await page.getByText('github.com is pinned again.').waitFor();
    assert.equal(mock.pins[0][1].fingerprint,FP2);
-   // pinning from another server: the answer says the first server needs the key confirmed again
    mock.movedPin=true;
    await sec.getByRole('button',{name:'Re-pin host key of Docs repo key'}).click();
    await d.getByRole('heading',{name:'Re-pin gitlab.com'}).waitFor();
@@ -486,7 +464,6 @@ try{
    await reauth(page);
    await d.getByText('Launches on Content host with this key now need the Git host key confirmed from there again.').waitFor();
    await d.getByRole('button',{name:'Done'}).click();
-   // delete, then the empty state
    mock.keys=mock.keys.slice(0,1);
    await sec.getByRole('button',{name:/Delete /}).first().click();
    await dialog(page).getByRole('button',{name:'Delete',exact:true}).click();
@@ -501,7 +478,6 @@ try{
   await gotoMap(page);
   assert.equal(await page.locator('.map-plus').count(),2,'a + beside every server, also one with sites');
   await page.getByRole('button',{name:'New site on Content host'}).click();
-  // The add panel keeps the discovery path: found sites are listed under the New site row
   await page.getByText(/Found on this server/).waitFor();
   await page.locator('.map-row',{hasText:'New site'}).click();
   await page.getByRole('heading',{name:'New site'}).waitFor();

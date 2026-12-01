@@ -4,8 +4,6 @@ import {StatusLabel,AlertPanel} from '../system.jsx';
 import {formatDate} from '../date-format.js';
 import {kitDateOf} from './kit-date.js';
 
-// Self Backup: "Recovery kit check" (docs/emergency-kit.md, "Kit check"). The worker opens the newest kit with the passphrase
-// DockNest keeps after every Self Backup and on Check now. Reason codes only come from the server; the words are here.
 export const KIT_REASON={
  passphrase:'the passphrase DockNest keeps does not open it.',
  hashes:'its checksum differs.',

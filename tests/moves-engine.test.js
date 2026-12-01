@@ -1,6 +1,3 @@
-// Site move engine end to end against a fake helper: preview, start, every step through the worker, crash resume,
-// cancel, rollback, the API role and re-auth rules and the guards on other site work. Real servers are covered only
-// by the Linux integration test (scripts/integration-linux.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -18,7 +15,7 @@ const { digest } = await import('../src/crypto.js');
 const { claimJob, executeJob } = await import('../src/engine.js');
 const moves = await import('../src/moves/engine.js');
 const { dnsResolver, setProxyRanges } = await import('../src/moves/dns.js');
-setProxyRanges(['192.0.2.0/24']); // stands in for Cloudflare's proxy ranges (documentation addresses only)
+setProxyRanges(['192.0.2.0/24']);
 const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = () => new Date().toISOString();
@@ -38,7 +35,6 @@ function serverRow(name, host) {
   return serverId;
 }
 const oldServer = serverRow('old-srv', '203.0.113.7'), newServer = serverRow('new-srv', '198.51.100.9');
-// Each app has its own container: a move refuses one an app on the new server already backs up (moved apps stay there).
 function siteRow(name) {
   const siteId = randomUUID();
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, oldServer, name, JSON.stringify({ containers: [name + '-web'], domains: [name + '.example.com'], healthUrl: 'http://127.0.0.1:8080/health' }), at());
@@ -50,7 +46,6 @@ function backupRow(siteId, seconds = 20) {
   db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), siteId, jobId, new Date(Date.now() - 3600000).toISOString(), join(directory, 'x.enc'), 1024, 'a'.repeat(64), '{}', 0, 1, at());
 }
 
-// The fake helper keeps per-move target state like remote/helper/move.py does (deploy-status, idempotent deploys).
 const calls = [], deployed = new Map(), faults = {}, probe = { sourceMode: 'none' };
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => ({ plaintextChecksum: 'f'.repeat(64) });
@@ -79,7 +74,6 @@ moves.moveTransport.remote = async (server, request, options = {}) => {
 };
 dnsResolver.resolve = async () => [{ A: ['198.51.100.9'], AAAA: [] }];
 
-// Worker stand-in: ticks moves, runs claimed jobs, and completes backup jobs with a verified backup.
 async function drive(rounds = 60) {
   for (let round = 0; round < rounds; round++) {
     moves.tickMoves();
@@ -123,14 +117,12 @@ test('a site moves end to end: fresh backup, loopback test, final copy, DNS wait
   assert.equal(deploys[0].request.nginx, undefined, 'the test copy is never routed by nginx');
   assert.equal(deploys[1].request.nginx.upstreamPort, 8081); assert.equal(deploys[0].request.envRewrite, undefined, 'settings rewrite is off by default');
   assert.equal(calls.find(call => call.operation === 'move-test').request.http.port, 8081);
-  // Before the final copy only read-only facts were requested from the old server.
   const firstSourceChange = calls.findIndex(call => call.server === 'old-srv' && call.operation !== 'move-facts');
   assert.ok(calls.findIndex(call => call.mode === 'live') < firstSourceChange || firstSourceChange === -1 || calls[firstSourceChange].operation === 'move-retire-source');
   const finalJob = db.prepare("SELECT details FROM jobs WHERE type='backup' AND json_extract(details,'$.keepStopped')=1 AND site_id=?").get(siteId);
   assert.ok(finalJob, 'the final copy keeps the source stopped behind its maintenance page');
   assert.ok(db.prepare("SELECT 1 FROM jobs WHERE type='backup' AND json_extract(details,'$.moveId')=? AND json_extract(details,'$.keepStopped')=0").get(draft.id), 'the move takes its own fresh backup instead of reusing an older one');
   assert.equal(calls.filter(call => call.operation === 'deploy-teardown').length, 1, 'the rehearsal is removed before the live deploy');
-  // After the move: the site's own record and backups are on the new server; the move is listed until cleanup.
   assert.ok((await (await admin('/moves')).json()).moves.some(move => move.id === draft.id));
 });
 
@@ -138,7 +130,6 @@ test('a crash during the copy resumes from the journal: an unfinished deploy is 
   const siteId = siteRow('crash'); backupRow(siteId);
   const draft = await preview(siteId, { askBeforeSwitch: true });
   assert.equal((await start(draft)).status, 202);
-  // Run until the test copy is being deployed, then "kill" the worker: the step stays running, its job is failed.
   for (let round = 0; round < 20; round++) {
     moves.tickMoves();
     const job = claimJob();
@@ -147,8 +138,8 @@ test('a crash during the copy resumes from the journal: an unfinished deploy is 
     const step = db.prepare("SELECT step FROM site_move_steps WHERE move_id=? AND state='pending' ORDER BY rowid").all(draft.id).map(row => row.step)[0];
     if (step === 'deploy_test') {
       db.prepare("UPDATE site_move_steps SET state='running',attempt=1,started_at=? WHERE move_id=? AND step='deploy_test'").run(at(), draft.id);
-      deployed.set(draft.id, new Set()); // something was created, the deploy never finished
-      db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(job.id); // what src/worker.js does on restart
+      deployed.set(draft.id, new Set());
+      db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(job.id);
       break;
     }
     await executeJob(job);
@@ -160,7 +151,6 @@ test('a crash during the copy resumes from the journal: an unfinished deploy is 
   assert.equal(engineState(draft.id), 'waiting');
   const view = await (await admin('/moves/' + draft.id)).json();
   assert.equal(view.state, 'waiting_switch'); assert.equal(view.steps.find(step => step.step === 'deploy_test').state, 'done');
-  // Cancel before the switch: the copy is removed and the site stays where it was.
   const cancelled = await post(admin, `/moves/${draft.id}/cancel`); assert.equal(cancelled.status, 200);
   calls.length = 0; await drive(20);
   assert.equal(engineState(draft.id), 'cancelled');
@@ -348,7 +338,7 @@ test('a server step past its time limit stops waiting and asks the owner; Try ag
     stdinOpen = options.keepStdinOpen === true && request.watchStdin === true;
     return new Promise((_, reject) => options.signal.addEventListener('abort', () => { aborted = true; reject(Object.assign(new Error('stopped'), { aborted: true })); }));
   };
-  moves.moveLimits.scale = 0.0005; // 300 s test limit (at least 120 s) -> well under a second
+  moves.moveLimits.scale = 0.0005;
   try { await drive(30); } finally { moves.moveLimits.scale = 1; }
   assert.equal(engineState(draft.id), 'recovery_required');
   assert.ok(aborted, 'the server-side step is stopped, not just abandoned'); assert.ok(stdinOpen, 'the helper watches stdin to stop itself');
@@ -426,7 +416,6 @@ test('a failure after the DNS switch never undoes the move: no teardown, no rest
   assert.match(view.statusLine, /certbot crashed The app already runs on new-srv, so DockNest did not undo anything\. Press Try again, or Switch back\.$/);
   assert.deepEqual(view.actions.resolve, ['retry']); assert.equal(view.actions.switchBack, true);
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'undo' })).status, 409);
-  // Switch back before finalize: the old copy was only stopped, so it is resumed (not un-retired).
   calls.length = 0;
   assert.equal((await post(admin, `/moves/${draft.id}/switch-back`)).status, 202); await drive(20);
   assert.equal(engineState(draft.id), 'switched_back');
@@ -501,7 +490,6 @@ test('a release without moves never claims or recovers move jobs (rollback safet
   const statuses = db.prepare("SELECT DISTINCT status FROM jobs WHERE type='site-move'").all().map(row => row.status);
   assert.ok(statuses.length > 0);
   assert.ok(statuses.every(status => !['queued', 'running', 'recovery_required'].includes(status)), statuses.join());
-  // 2.5.0 claimed with status='queued' and recovered status='running' on start.
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE type='site-move' AND status IN ('queued','running')").get().n, 0);
 });
 

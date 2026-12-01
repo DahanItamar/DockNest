@@ -1,8 +1,6 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-// 2.16.4: SQLite files editor in the site form, the failed-backup fix view, and one Jobs row per restore test.
-// Every name here is invented; the API is mocked.
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const shots='data/jobs-sqlite-verification';await mkdir(shots,{recursive:true});
 const iso=(minutesAgo)=>new Date(Date.now()-minutesAgo*60000).toISOString();
@@ -48,7 +46,6 @@ try{
  const nav=name=>page.getByRole('navigation').getByRole('button',{name,exact:true}).click();
  const dialog=page.getByRole('dialog').first();
 
- // 1. Site form: one group per service, a shared group for identical lists.
  await nav('Apps & Schedules');
  await page.getByRole('button',{name:/^Edit configuration/}).click();
  await dialog.getByText('Advanced backup settings',{exact:true}).waitFor();
@@ -71,7 +68,6 @@ try{
  const first=saved.at(-1).config.services;
  assert.deepEqual(first.map(x=>x.sqliteFiles),[['/data/app.db','/data/extra.db'],['/data/app.db','/data/extra.db'],['/data/queue.db'],['/data/cache.db'],[]]);
  assert.equal(first[0].sqliteVersion,'3.45.1');assert.equal(first[0].sqliteSigtermConfirmed,true);assert.equal(first[4].sqliteVersion,undefined);assert.equal(first[0].engine,'generic');
- // Edit separately, and refuse an empty list under SIGTERM acceptance and relative paths.
  site.config.services=services();
  await page.getByRole('button',{name:/^Edit configuration/}).click();
  await dialog.getByRole('button',{name:'Edit separately',exact:true}).click();
@@ -86,7 +82,6 @@ try{
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
  site.config.services=services();await page.reload();
 
- // 2. Failed backup: names the file, the service, the actions.
  await nav('Jobs');
  const row=job=>page.locator('tr',{hasText:job});
  await page.locator('tbody tr').first().waitFor();
@@ -115,7 +110,6 @@ try{
  const heights=await alert.locator('.btn-row button').evaluateAll(b=>b.map(x=>x.getBoundingClientRect().height));assert.ok(heights.every(h=>h===heights[0]),'buttons share one height');
  await page.setViewportSize({width:1440,height:1000});
  await dialog.getByRole('button',{name:'Close dialog'}).first().click();
- // Back up now queues a backup; Open settings opens the site form.
  await page.getByRole('button',{name:'View job'}).nth(1).click();
  await alert.getByText('A declared database file is now a link.').waitFor();
  await alert.getByRole('button',{name:'Back up now'}).click();
@@ -128,7 +122,6 @@ try{
  await page.getByRole('heading',{name:'Edit app configuration'}).waitFor();
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
 
- // 3. Jobs list: one row per restore test, steps folded under it.
  await nav('Jobs');
  await page.locator('tbody tr').first().waitFor();
  assert.equal(await page.locator('tbody tr',{hasText:'restore test'}).count(),2,'two tests, five step jobs');
@@ -151,7 +144,6 @@ try{
  assert.equal(await page.locator('tr.test-step').count(),0);
  await page.locator('tbody tr',{hasText:'restore test'}).first().getByRole('button',{name:'View job'}).click();
  await page.getByText('Restore test failed').waitFor();
- // 4. Connections settings: exactly one line between the two switch rows, in both themes and widths.
  await page.keyboard.press('Escape');await nav('Connections');
  await page.getByRole('heading',{name:'Connections settings'}).waitFor();
  for(const theme of ['light','dark'])for(const width of [1280,390]){

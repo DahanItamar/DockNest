@@ -1,6 +1,3 @@
-// Unusual launch cases (docs/launch-site.md, "Real and unusual use cases") against a fake helper: refusals from the
-// repository (submodules, LFS, size, symlinks, name collisions, too old git) tear down with their own sentence, an
-// IPv6-only server gets an AAAA record only, wildcard nginx conflicts block, and a free loopback port is chosen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -28,7 +25,6 @@ async function drive() { for (let index = 0; index < 30; index++) { engine.tickL
 const git = domain => ({ source: 'git', domain, repo: { url: 'https://github.com/owner/app.git', ref: 'main' }, webService: 'web', webPort: 3000, trustConfirmed: true, cleanShutdownConfirmed: true });
 
 test('repository refusals at fetch tear down with the fixed sentence of the helper', async () => {
-  // Codes and sentences exactly as remote/helper/launch.py LAUNCH_REASONS.
   for (const [code, reason] of [['SUBMODULES_REFUSED', 'The repository uses Git submodules, which DockNest does not fetch.'], ['LFS_REFUSED', 'The repository uses Git LFS, which DockNest does not fetch.'], ['REPO_TOO_LARGE', 'The repository is larger than 2 GB.'], ['SYMLINK_ESCAPE', 'The repository has a symbolic link that points outside it.'], ['NAME_COLLISION', 'A container, volume or network with this name already exists on the server.'], ['DISK_FULL', 'The server is too low on disk space.'], ['FETCH_TIMEOUT', 'Fetching the repository took longer than 10 minutes.']]) {
     const server = serverRow(code); calls = [];
     script = { 'launch-fetch': { ok: false, code, reason } };
@@ -38,7 +34,6 @@ test('repository refusals at fetch tear down with the fixed sentence of the help
     assert.equal(view.state, 'failed', code); assert.equal(view.failedStep, 'fetch'); assert.equal(view.reason, reason, code);
     assert.equal(calls.at(-1), 'launch-teardown', code);
   }
-  // A gate refusal names the service and the setting.
   const server = serverRow('gated'); calls = [];
   script = { 'launch-fetch': { ok: false, code: 'GATE_REFUSED', reason: 'The Compose file gives the site access to the server.', commit: null, services: [{ name: 'web', ports: [80], build: false }], gate: { ok: false, refusals: [{ code: 'PRIVILEGED', service: 'web', field: 'privileged' }] } } };
   const { launch } = await engine.startLaunch(server, git('gate.example.com'), 'admin');

@@ -35,7 +35,6 @@ test('a backward link leaves right, drops 130 below the source and comes back in
   assert.equal(Math.max(...pts.map(p => p[1])), sy + EDGE.drop, 'drops to sourceY + 130');
   assert.equal(pts[1][0], sx + EDGE.side, 'first goes out to the right by the side offset');
   assert.ok(pts.slice(1).every(p => p[0] >= sx + EDGE.side || p[1] >= source.y + source.h || p[1] <= source.y || p[0] > source.x + source.w), 'stays out of the source box');
-  // no point of the path (sampled on the straight pieces) lies inside the source rectangle
   const inside = ([x, y]) => x > source.x && x < source.x + source.w && y > source.y && y < source.y + source.h;
   for (let i = 1; i < pts.length; i++) for (let t = 0; t <= 1; t += 0.05) assert.ok(!inside([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t]));
   assert.match(e.d, /Q/, 'corners are rounded');

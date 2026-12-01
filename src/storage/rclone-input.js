@@ -1,22 +1,15 @@
-// Strict parsing of everything an owner pastes into the cloud-drive sign-in: the address the browser could not open, and the
-// token JSON that `rclone authorize` prints. Nothing here logs or returns the pasted text in an error.
 import { timingSafeEqual } from 'node:crypto';
 
 export const AUTH_HOST = '127.0.0.1';
 export const AUTH_PORT = '53682';
-// Microsoft and Dropbox redirect to `localhost`; the same port. DockNest rebuilds the request itself and sends it to AUTH_HOST only.
 const ADDRESS_HOSTS = new Set([AUTH_HOST, 'localhost']);
 const fail = message => Object.assign(new Error(message), { status: 400, expose: true, publicCode: 'invalid_paste' });
 
-// Parameters a provider may add to the redirect next to `code` and `state`. They are read and ignored, never forwarded.
 const IGNORED_PARAMS = new Set(['scope', 'authuser', 'prompt', 'hd', 'session_state', 'iss']);
-// Personal Microsoft account codes also hold ! * $ and run to about 700 characters; the whole paste stays under 4096.
 const CODE = /^[A-Za-z0-9._~+/=%!*$-]{8,2048}$/;
 const STATE = /^[A-Za-z0-9_-]{8,128}$/;
 export const issuedState = value => typeof value === 'string' && STATE.test(value);
 
-// "http://127.0.0.1:53682/?state=...&code=..." -> { code, state }. Refuses any other host, port, scheme or path, a fragment,
-// credentials, repeated or unknown parameters, an error answer from the provider, and a state that is not the issued one.
 export function parsePastedAddress(text, expectedState) {
   const raw = String(text ?? '').trim();
   if (!raw || raw.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(raw)) throw fail('Paste the whole address from your browser bar, on one line.');
@@ -42,12 +35,8 @@ export function parsePastedAddress(text, expectedState) {
 const TOKEN_KEYS = new Set(['access_token', 'token_type', 'refresh_token', 'expiry', 'expires_in']);
 const EXPIRY = /^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/;
 const printable = (value, max) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
-// The JSON `rclone authorize` prints, alone or inside its "Paste the following ... --->" block. Only the four documented
-// fields (and numeric expires_in, which newer rclone adds) are accepted; anything else is refused, never kept.
 export function parseToken(text) {
   let raw = String(text ?? '').trim();
-  // The text between the first "--->" and the next "<---", found without a regular expression (one with \s* around a lazy
-  // group is cubic on a long run of spaces).
   const open = raw.indexOf('--->'), close = open < 0 ? -1 : raw.indexOf('<---', open + 4);
   if (close >= 0) raw = raw.slice(open + 4, close).trim();
   if (!raw.startsWith('{') || raw.length > 20000) throw fail('That is not the token JSON that rclone authorize prints.');
@@ -64,10 +53,8 @@ export function parseToken(text) {
   const { access_token, token_type = 'Bearer', refresh_token, expiry = '', expires_in } = data;
   return { access_token, token_type, refresh_token, expiry, ...(expires_in !== undefined ? { expires_in } : {}) };
 }
-// Pasted text that is a token rather than an address.
 export const looksLikeToken = text => /^\s*\{/.test(String(text ?? '')) || /--->/.test(String(text ?? ''));
 
-// Client ID and secret of the owner's own app (flow C): printable ASCII, no spaces, no quotes.
 export function parseClient({ clientId, clientSecret } = {}) {
   if (clientId === undefined && clientSecret === undefined) return { clientId: '', clientSecret: '' };
   const id = String(clientId ?? ''), secret = String(clientSecret ?? '');

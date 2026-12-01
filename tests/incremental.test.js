@@ -1,6 +1,3 @@
-// Incremental backups (docs/incremental-backups.md): chain selection, every reason a backup becomes full, recording what
-// the helper made, commit only after publication, link verification before any upload, chain-aware retention, pins,
-// deletion, scrub, copies and Object Lock. The helper is a mock that keeps snapshot state per site like PR A's helper.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
@@ -26,22 +23,17 @@ const server = id => db.prepare("INSERT INTO servers(id,name,host,port,username,
 const site = (id, serverId, config = {}) => { db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(id, serverId, id, JSON.stringify(config), at); db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,0,'0 0 * * *','UTC',30)").run(id); };
 server('srv'); server('srv-2');
 
-// ---- mock helper --------------------------------------------------------------------------------------------------
 const helper = { commits: [], state: new Map(), pending: new Map(), requests: [], calls: [], chainFingerprint: 'chain-a', clock: 0, failCommit: false, forge: null, prepared: [], uploads: [], restores: [], noMounts: new Set() };
 const mountKey = sha('/srv/data');
 transport.remote = async (_server, request, onStage) => {
   helper.calls.push(request.operation);
   switch (request.operation) {
-    // Like the real plan: `fingerprint` changes on every container restart (EndpointID, MacAddress); `chainFingerprint` does not.
     case 'plan': return { fingerprint: 'plan-' + randomUUID(), chainFingerprint: helper.chainFingerprint };
     case 'capture': {
       helper.requests.push(request);
-      // Like the real helper: the services are back and the package is being packed when the manifest is returned, so a
-      // failure after this point is an ordinary failed backup, not recovery work.
       onStage?.('packing');
       const manifest = { kind: 'docker', complete: true, capturedAt: Date.now() / 1000 + (++helper.clock), downtimeSeconds: 1, originalImages: [{ Id: 'sha256:base', RepoDigests: [] }], architecture: 'amd64', containers: [{ Id: 'c1', Name: '/app', Config: { Image: 'app' }, Mounts: [{ Type: 'bind', Source: '/srv/data', Destination: '/data' }] }], consistency: { status: 'passed' } };
       const wanted = request.incremental, noMounts = helper.noMounts.has(wanted?.siteKey);
-      // A site whose containers have no mounts: no mount archive and no snapshot file (the real helper's empty key set).
       if (noMounts) manifest.containers[0].Mounts = [];
       if (!wanted) return { remotePath: '/x/payload.tar.gz', root: '/var/lib/docknest/' + request.job, manifest: { ...manifest, formatVersion: 1 } };
       let mode = wanted.mode, chainId = wanted.chainId, fallback = null;
@@ -50,8 +42,6 @@ transport.remote = async (_server, request, onStage) => {
       const snapshot = sha(randomUUID());
       helper.pending.set(request.job, { siteKey: wanted.siteKey, snapshots: noMounts ? {} : { [mountKey]: snapshot } });
       Object.assign(manifest, { chainFingerprint: helper.chainFingerprint, formatVersion: 2, backupKind: mode, chain: { id: chainId, position: mode === 'full' ? 0 : wanted.position, parentBackupId: mode === 'full' ? null : wanted.parentBackupId, parentSha256: mode === 'full' ? null : wanted.parentSha256 }, ...(fallback ? { fallback } : {}), ...(mode === 'incremental' ? { chainImages: wanted.parentImageIds } : {}) });
-      // Like the real helper (2.12.0+): every mount says whether its archive holds folder renames, and the package says
-      // whether any does (renamesSeen).
       if (!noMounts) manifest.containers[0].Mounts[0].incremental = { snapshotKey: mountKey, level: mode === 'full' ? 0 : 1, snapshotSha256: snapshot, renames: false };
       manifest.renamesSeen = false;
       helper.forge?.(manifest);
@@ -109,12 +99,11 @@ test('a chain: full, then increments that name their parent; commit only after p
   assert.equal(lastRequest().mode, 'full'); assert.equal(details(fourth.row).incremental.fullReason, 'interval');
   assert.notEqual(link(fourth.backup.id).chain_id, link(first.backup.id).chain_id);
   const views = inc.chainViews([first.backup, second.backup, third.backup]);
-  assert.deepEqual(views.get(first.backup.id), { backupKind: 'full', chainId: link(first.backup.id).chain_id, parentId: null, chainPosition: 0, chainLength: 1, chainInterval: 2, dependents: 2, pinnedByChain: false }); // chainInterval: the app's increments per full backup (issue #314).
+  assert.deepEqual(views.get(first.backup.id), { backupKind: 'full', chainId: link(first.backup.id).chain_id, parentId: null, chainPosition: 0, chainLength: 1, chainInterval: 2, dependents: 2, pinnedByChain: false });
   assert.deepEqual(views.get(third.backup.id).chainLength, 3);
   assert.equal(inc.chainSize(third.backup.id), first.backup.size + second.backup.size + third.backup.size, 'restore space is the sum of the chain');
 });
 
-// One chain of length 1, then a check that the next backup is full for `reason` after `change`.
 async function becomesFull(siteId, change, reason, { restore } = {}) {
   site(siteId, 'srv'); enable(siteId);
   const first = await run(siteId);
@@ -159,7 +148,6 @@ test('full reasons: an increment with folder renames stays valid and ends its ch
   const fourth = await run('r-renamed');
   assert.equal(lastRequest().mode, 'incremental', 'the new chain continues');
   assert.equal(JSON.parse(fourth.backup.manifest).renamesSeen, undefined);
-  // A full package never carries the flag, even if a helper sent it: a full backup has no rename records.
   helper.forge = manifest => { manifest.renamesSeen = true; };
   enable('r-renamed', { fullNow: true });
   const fifth = await run('r-renamed');
@@ -170,7 +158,6 @@ test('full reasons: an increment with folder renames stays valid and ends its ch
 test('full reasons: chain fingerprint (containers, mounts, images), site moved, format changed', async () => {
   await becomesFull('r-plan', () => { helper.chainFingerprint = 'chain-b'; }, 'plan-changed');
   helper.chainFingerprint = 'chain-a';
-  // A parent recorded without a chainFingerprint (an older helper) starts a new chain.
   await becomesFull('r-plan-missing', ({ second }) => { const manifest = JSON.parse(second.backup.manifest); delete manifest.chainFingerprint; db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify(manifest), second.backup.id); }, 'plan-changed');
   await becomesFull('r-moved', () => db.prepare("UPDATE sites SET server_id='srv-2' WHERE id='r-moved'").run(), 'site-moved');
   await becomesFull('r-format', ({ second }) => { const manifest = JSON.parse(second.backup.manifest); manifest.incremental.format = 3; db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify(manifest), second.backup.id); }, 'format-changed');
@@ -182,7 +169,6 @@ test('the plan fingerprint changing on every restart does not break a chain; the
   assert.deepEqual(backups.map(backup => link(backup.id).chain_position), [0, 1, 2, 3]);
   assert.equal(new Set(backups.map(backup => JSON.parse(backup.manifest).backupPlan.fingerprint)).size, 4, 'every plan fingerprint differed');
   assert.ok(backups.every(backup => JSON.parse(backup.manifest).chainFingerprint === 'chain-a'));
-  // The plan approval fingerprint is still the one sent with the capture.
   assert.equal(helper.requests.at(-1).planFingerprint, JSON.parse(backups.at(-1).manifest).backupPlan.fingerprint);
 });
 test('full reasons: storage destination changed (the decision compares the main destination of the new backup)', async () => {
@@ -190,7 +176,6 @@ test('full reasons: storage destination changed (the decision compares the main 
   const siteRow = { id: 'r-storage', server_id: 'srv', config: {} };
   assert.equal(inc.decideCapture({ site: siteRow, plan: { fingerprint: 'plan-x', chainFingerprint: 'chain-a' }, directory: join(temporary, 'srv') }).mode, 'incremental');
   assert.equal(inc.decideCapture({ site: siteRow, plan: { fingerprint: 'plan-x', chainFingerprint: 'chain-a' }, directory: 's3:other-target:/backups/srv' }).reason, 'storage-changed');
-  // Never incremental: static sites and a site move's own backup.
   assert.equal(inc.decideCapture({ site: { ...siteRow, config: { kind: 'static' } }, plan: { fingerprint: 'plan-x', chainFingerprint: 'chain-a' }, directory: temporary }), null);
   assert.equal(inc.decideCapture({ site: siteRow, plan: { fingerprint: 'plan-x', chainFingerprint: 'chain-a' }, directory: temporary, jobDetails: { moveId: 'move' } }), null);
 });
@@ -247,9 +232,6 @@ test('a returned chain that does not match the request is refused and nothing is
   finally { helper.forge = null; }
 });
 
-// ---- checks when a backup is made (2.12.1, fail-closed) ------------------------------------------------------------------
-// The next backup asks for an increment; the helper returns `forge`d manifest. The job fails, nothing is published or
-// committed, the reason code is recorded and audited, and the next backup is full ('chain-inconsistent').
 async function refusedAtCapture(siteId, forge, check) {
   helper.forge = forge;
   let refused;
@@ -271,7 +253,6 @@ test('capture check: an increment from a helper without the rename marking (an o
   site('old-helper', 'srv'); enable('old-helper'); await run('old-helper');
   await refusedAtCapture('old-helper', manifest => { if (manifest.backupKind === 'incremental') delete manifest.renamesSeen; }, 'rename-marking-missing');
   assert.equal(inc.FULL_REASONS['chain-inconsistent'], 'The previous backup could not be confirmed as part of its chain and was not saved, so a new chain starts.');
-  // A full package needs no rename marking (it has no rename records): it is kept, and the chain continues after it.
   enable('old-helper', { fullNow: true });
   helper.forge = manifest => { delete manifest.renamesSeen; delete manifest.containers[0].Mounts[0].incremental.renames; };
   let full; try { full = await run('old-helper'); } finally { helper.forge = null; }
@@ -312,7 +293,6 @@ test('capture check: a healthy increment (rename marking present, consistent mou
 test('worker restart mid-increment: published by startup reconciliation, never committed, so the next backup is full', async () => {
   site('restart', 'srv'); enable('restart');
   const first = await run('restart');
-  // The worker stopped after authenticating an increment and before publishing it.
   const jobId = randomUUID(), backupId = randomUUID(), published = join(temporary, 'restart-' + backupId + '.enc'), partial = published + '.partial';
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at) VALUES(?,'restart','backup','running','verifying',?,?)").run(jobId, at, at);
   const manifest = { ...JSON.parse(first.backup.manifest), formatVersion: 2, backupKind: 'incremental', chain: { id: link(first.backup.id).chain_id, position: 1, parentBackupId: first.backup.id, parentSha256: first.backup.checksum } };
@@ -340,7 +320,6 @@ test('worker restart before authentication: nothing published or committed, the 
   assert.equal(lastRequest().mode, 'incremental'); assert.equal(lastRequest().parentBackupId, first.backup.id);
 });
 
-// ---- restore: load, verify every link and package before any upload --------------------------------------------------
 async function chainOf(siteId, length) {
   site(siteId, 'srv'); enable(siteId);
   const backups = [];
@@ -356,7 +335,6 @@ test('restore sends the whole chain, full first, after authenticating every pack
   assert.ok(helper.uploads.every(upload => upload.bytes.startsWith('payload ')), 'decrypted inside the authenticated stream');
   assert.deepEqual(result.chain.map(item => [item.backupId, item.sha256]), chain.map(backup => [backup.id, backup.checksum]));
   assert.equal(result.plaintextChecksum, result.chain.at(-1).plaintextChecksum);
-  // A full backup outside a chain keeps the single-package request.
   site('restore-plain', 'srv'); const plain = (await run('restore-plain')).backup;
   helper.prepared.length = 0;
   const single = await uploadBackupTo({ id: 'srv' }, plain.id, 'plain-job');
@@ -366,22 +344,18 @@ test('link verification: missing, reordered, swapped and tampered packages stop 
   const chain = await chainOf('links', 4);
   const attempt = async () => { helper.prepared.length = 0; helper.uploads.length = 0; try { await uploadBackupTo({ id: 'srv' }, chain[3].id, 'links-job'); return null; } catch (error) { assert.equal(helper.prepared.length, 0, 'nothing prepared'); assert.equal(helper.uploads.length, 0, 'nothing uploaded'); return error; } };
   const message = id => `This backup depends on backup ${id}, which is missing or damaged. Restore ${id}'s chain from an earlier point, or pick a full backup.`;
-  // Tampered: one byte of the middle package changes, so GCM and SHA-256 fail.
   const file = chain[1].path, original = await readFile(file), tampered = Buffer.from(original); tampered[20] ^= 1;
   await writeFile(file, tampered);
   assert.equal((await attempt()).message, message(chain[1].id));
   await writeFile(file, original);
-  // Swapped: the parent's recorded package is a different one (its SHA-256 no longer matches the child's link).
   db.prepare('UPDATE backups SET checksum=? WHERE id=?').run('0'.repeat(64), chain[1].id);
   assert.equal((await attempt()).message, message(chain[1].id));
   db.prepare('UPDATE backups SET checksum=? WHERE id=?').run(chain[1].checksum, chain[1].id);
-  // Reordered: positions out of order.
   db.prepare('UPDATE backup_chain_links SET chain_position=3 WHERE backup_id=?').run(chain[2].id);
   db.prepare('UPDATE backup_chain_links SET chain_position=2 WHERE backup_id=?').run(chain[3].id);
   assert.ok((await attempt()).code === 'chain_broken');
   db.prepare('UPDATE backup_chain_links SET chain_position=2 WHERE backup_id=?').run(chain[2].id);
   db.prepare('UPDATE backup_chain_links SET chain_position=3 WHERE backup_id=?').run(chain[3].id);
-  // Missing: a package the backup builds on is gone.
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run('gone', chain[2].id);
   assert.equal((await attempt()).message, message('gone'));
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run(chain[1].id, chain[2].id);
@@ -395,14 +369,12 @@ test('a restore test from a copy reads every chain package from that destination
     db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,'verified',?,?,?)").run(backup.id, target, copyPath(backup), at, at, at);
   }
   const attempt = async () => { helper.prepared.length = 0; helper.uploads.length = 0; try { return await uploadBackupTo({ id: 'srv' }, chain[2].id, 'copy-job', { sourceTargetId: target }); } catch (error) { assert.equal(helper.prepared.length, 0, 'nothing prepared'); assert.equal(helper.uploads.length, 0, 'nothing uploaded'); return error; } };
-  // The main packages are damaged: a strict copy read never touches them.
   const mains = await Promise.all(chain.map(backup => readFile(backup.path)));
   for (const [index, backup] of chain.entries()) { const bad = Buffer.from(mains[index]); bad[20] ^= 1; await writeFile(backup.path, bad); }
   const result = await attempt();
   assert.equal(result.source.targetId, target); assert.equal(result.source.role, 'copy');
   assert.deepEqual(result.chain.map(item => item.backupId), chain.map(backup => backup.id));
   assert.equal(helper.uploads.length, 3);
-  // The main packages are fine again, but the parent's copy is damaged, then not verified: no fallback to the main one.
   for (const [index, backup] of chain.entries()) await writeFile(backup.path, mains[index]);
   const parentCopy = await readFile(copyPath(chain[1])), damaged = Buffer.from(parentCopy); damaged[20] ^= 1;
   await writeFile(copyPath(chain[1]), damaged);
@@ -416,7 +388,6 @@ test('a restore test from a copy reads every chain package from that destination
   db.prepare("UPDATE backup_copies SET status='failed' WHERE backup_id=? AND target_id=?").run(chain[2].id, target);
   error = await attempt();
   assert.equal(error.code, 'copy_unavailable'); assert.equal(error.own, true);
-  // A main package on the chosen destination that is not verified is never read either (strict: verified sources only).
   db.prepare("UPDATE backup_copies SET status='verified' WHERE backup_id=? AND target_id=?").run(chain[2].id, target);
   const mainTarget = (await import('../src/site-storage.js')).targetIdOfPath(chain[0].path);
   assert.equal((await uploadBackupTo({ id: 'srv' }, chain[2].id, 'main-target', { sourceTargetId: mainTarget })).source.role, 'main', 'the main destination itself can be the strict source');
@@ -424,7 +395,6 @@ test('a restore test from a copy reads every chain package from that destination
   error = await uploadBackupTo({ id: 'srv' }, chain[2].id, 'unverified-main', { sourceTargetId: mainTarget }).catch(caught => caught);
   assert.equal(error.code, 'copy_unavailable'); assert.equal(error.backupId, chain[0].id, 'an unverified main package on the chosen target does not count');
   db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(chain[0].id);
-  // Without a source the same chain restores from its main packages, exactly as before.
   helper.uploads.length = 0;
   assert.equal((await uploadBackupTo({ id: 'srv' }, chain[2].id, 'main-job')).source.role, 'main');
 });
@@ -443,11 +413,9 @@ test('scrub chain check: a package that increments build on also checks their li
   const chain = await chainOf('scrub-links', 4);
   const scrub = async backupId => { const { id } = enqueueScrub(backupId, 'test'); await executeJob(claimJob()); return db.prepare('SELECT * FROM jobs WHERE id=?').get(id); };
   const verified = () => db.prepare('SELECT id,verified FROM backups WHERE site_id=? ORDER BY captured_at').all('scrub-links').map(row => row.verified);
-  // Healthy: the full package and every link built on it pass.
   const healthy = await scrub(chain[0].id);
   assert.equal(healthy.status, 'completed'); assert.equal(JSON.parse(healthy.details).chainBroken, undefined);
   assert.deepEqual(verified(), [1, 1, 1, 1]);
-  // The third package's manifest names the wrong parent: it and the package built on it cannot be restored.
   const original = db.prepare('SELECT manifest FROM backups WHERE id=?').get(chain[2].id).manifest, forged = JSON.parse(original);
   forged.chain.parentSha256 = 'f'.repeat(64);
   db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify(forged), chain[2].id);
@@ -462,7 +430,6 @@ test('scrub chain check: a package that increments build on also checks their li
   assert.equal(lastRequest().mode, 'full', 'the next backup does not build on a broken chain');
   assert.equal(next.row.status, 'completed');
   db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(original, chain[2].id);
-  // A full package that fails its own check takes the backups built on it with it.
   const bytes = await readFile(chain[0].path), damaged = Buffer.from(bytes); damaged[30] ^= 1; await writeFile(chain[0].path, damaged);
   db.prepare('UPDATE backups SET verified=1 WHERE site_id=?').run('scrub-links');
   const failed = await scrub(chain[0].id);
@@ -471,14 +438,12 @@ test('scrub chain check: a package that increments build on also checks their li
   await writeFile(chain[0].path, bytes);
 });
 
-// ---- retention, pins, deletion, Object Lock ---------------------------------------------------------------------------
 test('retention counts restore points and keeps a full package while its increments are kept ("kept for a chain")', async () => {
   const chain = await chainOf('keep', 4);
   db.prepare("UPDATE policies SET retention=2 WHERE site_id='keep'").run();
   await retain('keep');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backups WHERE site_id='keep'").get().n, 4, 'the two oldest stay for the chain');
   assert.deepEqual([...keptForChainIds()].filter(id => chain.some(b => b.id === id)).sort(), [chain[0].id, chain[1].id].sort());
-  // A new chain starts; once the old chain is all past the count, it goes, newest first.
   enable('keep', { fullNow: true }); await run('keep'); await run('keep');
   await retain('keep');
   assert.deepEqual(db.prepare("SELECT id FROM backups WHERE site_id='keep' ORDER BY captured_at").all().map(row => row.id).filter(id => chain.some(b => b.id === id)), []);
@@ -509,7 +474,6 @@ test('Object Lock on a chain member: the locked increment is deferred and keeps 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE id IN (?,?,?)').get(...chain.map(b => b.id)).n, 0, 'once the lock ends the whole chain goes');
 });
 
-// ---- copies, storage migration, storage report ----------------------------------------------------------------------
 test('copies: an increment is copied to a destination only after its parent is verified there', async () => {
   const chain = await chainOf('copies', 2);
   db.prepare("INSERT INTO site_storage_copies(site_id,target_id,retention,created_at) VALUES('copies','copy-target',NULL,?)").run(at);
@@ -518,7 +482,6 @@ test('copies: an increment is copied to a destination only after its parent is v
   assert.equal(claimCopy(), null, 'the increment waits for its parent (partial chain)');
   db.prepare("UPDATE backup_copies SET status='verified',next_attempt_at=NULL WHERE backup_id=?").run(chain[0].id);
   assert.equal(claimCopy().backup_id, chain[1].id);
-  // A parent copy that gave up is tried again when the owner retries the increment's copy.
   db.prepare("UPDATE backup_copies SET status='gave_up',next_attempt_at=NULL WHERE backup_id=?").run(chain[0].id);
   db.prepare("UPDATE backup_copies SET status='pending' WHERE backup_id=?").run(chain[1].id);
   assert.equal(retryCopy(chain[1].id, 'copy-target').found, true);

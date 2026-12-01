@@ -49,7 +49,6 @@ try {
   const { remote, connect } = await import('../src/ssh.js');
   const {testStorageTarget,openRead,openWrite,storageJoin,removeFile,statFile}=await import('../src/storage.js');
   ({ db } = await import('../src/db.js'));
-  // Operations check their domains in the background (docs/domains.md); the fixture network never asks public DNS.
   (await import('../src/moves/dns.js')).dnsResolver.resolve = async () => [];
   const servers = [];
   for (const host of hosts) {
@@ -86,13 +85,7 @@ try {
   db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(destinationId,'Remote QA Storage',storageServer.host,storageServer.port,'root',storageServer.host_key,'password',seal(storagePassword),storageOptions.root,1e12,'connected',storageNow,storageNow);
   db.prepare("INSERT INTO settings VALUES('backup_storage_target',?)").run(destinationId);
   record('Remote SFTP storage passes password and SSH-key write/read/rename probes; wrong host fingerprint fails closed');
-  // INTEGRATION_ONLY=self-heal or launch (test-only, for a quick re-run of one scenario through workflow_dispatch): the hosts and
-  // the remote storage above are what the self-heal scenario needs (it builds its own site image). Unset, the full run
-  // below is unchanged. Partial evidence is marked as such and never reads as a full pass. INTEGRATION_ONLY=mongo is the
-  // CI MongoDB matrix (one job per tested major, MONGO_IMAGE); aggregate-gate merges its evidence for the release gate.
   const only = process.env.INTEGRATION_ONLY || '';
-  // INTEGRATION_SHARD=N (CI only, scripts/ci-shards.js): the shared core below, then only shard N's scenarios. The
-  // evidence is marked partial with shardResult; scripts/merge-linux-evidence.js joins every shard into one full result.
   const shard = process.env.INTEGRATION_SHARD || '';
   if (shard) {
     if (only) throw new Error('INTEGRATION_SHARD and INTEGRATION_ONLY cannot be combined');
@@ -117,7 +110,6 @@ try {
     }
   } else {
   await run('cp','remote',hosts[0]+':/qa-helper');
-  // The tests import the built helper (one file, as servers receive it) from bundle/ (remote/helper_path.py).
   await run('exec',hosts[0],'mkdir','-p','/qa-helper/bundle');
   await run('cp',writeHelperBundle(),hosts[0]+':/qa-helper/bundle/helper.py');
   await run('exec',hosts[0],'python3','/qa-helper/test_helper.py');
@@ -214,15 +206,11 @@ try {
   assert.equal(await run('exec', hosts[1], 'docker', 'inspect', '--format', '{{.HostConfig.NetworkMode}}', result.containerId), 'none');
   assert.equal(await run('exec',hosts[1],'docker','exec',result.containerId,'python','-c',"from pathlib import Path;import os;assert not Path('/tmp/ephemeral.txt').exists();assert os.stat('/tmp').st_mode&0o7777==0o1777;assert ' /tmp tmpfs ' in Path('/proc/mounts').read_text();print('temporary-empty')"),'temporary-empty');
   record('Declared temporary RAM folders are recreated empty with original permissions, while persistent database data survives');
-  // Prepare (verify only), poll until ready, then stream the ZIP; nothing is staged on disk.
   const {exportBackupZip}=await import('./integration-zip.js');
   const fullZip=join(directory,'full-site.zip');await exportBackupZip(backup,fullZip);
   const {execFileSync}=await import('node:child_process');
   execFileSync(process.platform==='win32'?'python':'python3',['-c',"import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);bad=z.testzip();assert bad is None,repr(bad)",fullZip],{stdio:['ignore','ignore','pipe']});
   await run('cp',fullZip,hosts[1]+':/full-site.zip');
-  // asset.txt and asset-hardlink.txt are one inode. GNU tar stores whichever name the directory listing returns first as
-  // the file and the other as a hard link; that order depends on the filesystem (it changed with the runner image). The
-  // ZIP holds the content under the first name and a link note under the other, so both orders are checked exactly.
   const zipCheck=["import zipfile",
     "z=zipfile.ZipFile('/full-site.zip');bad=z.testzip();assert bad is None,repr(bad);names=z.namelist();p='site-files/site-a/site/'",
     "primary,linked=('asset.txt','asset-hardlink.txt') if p+'asset.txt' in names else ('asset-hardlink.txt','asset.txt')",
@@ -293,10 +281,6 @@ try {
   assert.equal(await run('exec',hosts[1],'stat','-c','%a',staticResult.documentRoot+'/assets/logo.txt'),'640');assert.equal(await run('exec',hosts[0],'cat',staticRoot+'/index.html'),'live-edit');
   await assert.rejects(remote(servers[0],{operation:'readiness',config:{...staticCfg,documentRoot:'/etc'}}).then(result=>{if(!result.ready)throw new Error('blocked')}));
   record('Native static discovery, real SFTP encrypted backup and second-host restore preserve original files and permissions; live nginx stays online, live edits survive and unsafe roots are blocked');
-  // The scenarios after the shared core, one entry each (scripts/ci-shards.js LINUX_SCENARIO_ORDER is their order and
-  // LINUX_SHARDS splits them over the parallel CI jobs). Unset INTEGRATION_SHARD runs every one, in order, as before;
-  // INTEGRATION_SHARD=N runs the shared core above and then only shard N's scenarios. tests/ci-shards.test.js keeps this
-  // table, the order and the shard map equal, so a new scenario cannot be left out of CI.
   const scenarios={
     'restore-check':async()=>{
       const {runRestoreCheckScenario}=await import('./integration-restore-check.js');
@@ -362,7 +346,6 @@ try {
       const {runEmergencyScenario}=await import('./integration-emergency.js');
       await runEmergencyScenario({run,hosts,db,record,directory});
     },
-    // Before the capture failure cases below, which leave the source server waiting for a recovery review.
     'runbook':async()=>{
       const {runRunbookScenario}=await import('./integration-runbook.js');
       await runRunbookScenario({run,until,hosts,servers,db,record,directory,storagePassword});
@@ -414,7 +397,6 @@ try {
       assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-b'),'true');
       record('Detached Linux watchdog terminates a stuck capture, restarts the original site and clears maintenance after health; central job remains locked until verified recovery');
     },
-    // Last: its Docker daemon restart case stops every container on the source host.
     'self-heal':async()=>{
       const {runSelfHealScenario}=await import('./integration-self-heal.js');
       await runSelfHealScenario({run,until,hosts,servers,db,directory,record,evidence});
@@ -438,10 +420,8 @@ try {
   if (!only && evidence.partial.length) console.log('PASSED (PARTIAL): ' + evidence.partial.join('; '));
 } catch (error) {
   evidence.status = 'failed';
-  // Do not print subprocess arguments/output: SSH/setup commands can contain credentials.
   evidence.failure = error.message.startsWith('Command failed:') ? 'Docker fixture command failed; inspect the isolated test environment' : error.message;
   console.error(evidence.failure); process.exitCode = 1;
-  // Code locations only (file:line from src/ and scripts/), never messages or arguments.
   for (const frame of String(error.stack || '').split('\n').filter(line => /^\s+at .*[\\/](src|scripts)[\\/][\w./-]+:\d+:\d+\)?$/.test(line)).slice(0, 8)) console.error(frame.replace(/^.*?[\\/]((?:src|scripts)[\\/][\w./-]+:\d+:\d+)\)?$/, '  at $1'));
 } finally {
   for (const host of hosts) await run('rm', '-f', '-v', host).catch(() => {});
@@ -450,6 +430,4 @@ try {
   await writeFile('data/qa/linux-integration.json', JSON.stringify(evidence, null, 2) + '\n');
   await rm(directory, { recursive: true, force: true });
 }
-// Exit explicitly once evidence is written: a failed scenario may leave SSH connections, timers or child processes
-// (self-heal streams reconnecting to removed hosts) that would otherwise keep the job running until its timeout.
 process.exit(process.exitCode ?? 0);

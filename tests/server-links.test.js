@@ -1,5 +1,3 @@
-// Linked apps per server (docs/linked-apps.md): the migration is one additive table, facts are cleaned on arrival and on
-// read, a scan replaces the row, and /api/state shows {checkedAt, partial, links, unowned} on every server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -55,9 +53,7 @@ test('the migration is 20, compatible, adds only server_app_links, keeps every r
     const after = objects(database);
     assert.deepEqual(migrate(database, { file, list: upTo, log: quiet }), { from: migration.version, to: migration.version, snapshot: null });
     migration.up(database); assert.deepEqual(objects(database), after);
-    // Older code accepts the newer, compatible schema.
     assert.deepEqual(migrate(database, { file, list: before, log: quiet }), { from: migration.version, to: migration.version, snapshot: null });
-    // Limits and the cascade from servers.
     const insert = database.prepare('INSERT OR REPLACE INTO server_app_links VALUES(?,?,1,?,?)');
     insert.run('srv', '[]', at, 0);
     assert.throws(() => insert.run('srv', '[]', at, 2), /CHECK/);
@@ -100,12 +96,10 @@ test('a scan replaces the row, a non-scan keeps the previous one, and the view c
   }, 'the engine chosen in the app makes pg a database although its image name does not say so');
   assert.equal(recordDiscoveredLinks('srv-a', { error: 'nope' }, '2026-11-20T00:00:00.000Z'), false);
   assert.equal(serverLinksView('srv-a').checkedAt, at, 'the last good scan stays with its time');
-  // Archiving an app drops its links at once: links are computed on read.
   db.prepare("INSERT INTO site_archives VALUES('data',?)").run(at);
   assert.deepEqual(serverLinksView('srv-a').links, []);
   assert.deepEqual(serverLinksView('srv-a').unowned.map(entry => entry.container), ['cache'], 'without the archived app, nothing says pg is a database');
   db.prepare("DELETE FROM site_archives WHERE site_id='data'").run();
-  // A partial scan says so; damaged or future stored facts read as not scanned.
   recordDiscoveredLinks('srv-a', { containers: [container('shop-web'), { name: 'broken', links: 'x' }] }, at);
   assert.equal(serverLinksView('srv-a').partial, true);
   for (const facts of ['not json', '{"a":1}']) {

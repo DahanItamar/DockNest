@@ -3,7 +3,6 @@ import {Layers,Link} from '../icons.jsx';
 import {inChain,isIncremental,kindLabel,dependentsLine} from './model.js';
 import './incremental.css';
 
-// One quiet line under a recovery point that belongs to a chain: Full / Increment 3 of 6, what it depends on, chain actions.
 export function ChainLine({backup,backups,date,onChain}){
  if(!inChain(backup))return null;
  const parent=backup.parentId?backups.find(item=>item.id===backup.parentId):null,incremental=isIncremental(backup);

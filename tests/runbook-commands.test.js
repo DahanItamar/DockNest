@@ -1,6 +1,3 @@
-// The Recovery Guide commands (src/runbook/commands.js): shell quoting and folding (run through a real POSIX shell),
-// placeholders for addresses and login details, and the commands for each kind of app (Compose project, single
-// container, static website, an incremental chain) and each database engine DockNest knows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +7,6 @@ import { ENGINE_IDS } from '../shared/database-engines.js';
 
 const shell = spawnSync('sh', ['-c', 'exit 0']).status === 0;
 const needsShell = { skip: !shell && 'needs a POSIX shell' };
-// Runs `script` with each listed command replaced by one that prints its arguments, one per line.
 const args = (script, names) => {
   const result = spawnSync('sh', ['-c', names.map(name => `${name}() { printf '%s\\n' "$@"; }`).join('\n') + '\n' + script], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
@@ -24,7 +20,6 @@ const longPath = `/srv/backups/BACKUP/web-1--${'1'.repeat(36)}/shop--${'2'.repea
 const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, ...extra });
 const compose = { folder: 'shop--abc', name: 'Shop', kind: 'compose', composeFiles: ['/srv/shop/compose.yaml', '/srv/shop/compose.prod.yaml'], configFiles: ['/srv/shop/.env'], containers: ['shop-web', 'shop-db'], domains: ['shop.example.com'], services: [{ container: 'shop-db', engine: 'postgres', sqliteFiles: [] }] };
 const composeBackup = backup([{ name: 'shop-web', image: 'nginx:1.27', mounts: [{ type: 'bind', destination: '/usr/share/nginx/html' }, { type: 'tmpfs', destination: '/tmp' }] }, { name: 'shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }]);
-// The commands as one logical line each: folds joined back, as the shell reads them.
 const unfold = text => text.replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
 const all = steps => unfold(steps.map(item => item.command).join('\n'));
 

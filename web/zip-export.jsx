@@ -3,7 +3,6 @@ import {X} from './icons.jsx';
 import {AlertPanel} from './system.jsx';
 import './zip-export.css';
 
-// "Download ZIP": DockNest first checks the whole backup (nothing is stored on the server), then streams the ZIP.
 async function call(path,{method='GET',csrf}={}){
  const response=await fetch('/api'+path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',...(csrf?{'x-csrf-token':csrf}:{})}});
  const data=await response.json().catch(()=>({error:'The server returned an unreadable response.'}));

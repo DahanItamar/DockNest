@@ -1,11 +1,9 @@
-/* Clients (3.0.0). Product tokens only; the layout reuses the storage card and the Connections dialog. */
 .cl-page{display:grid;gap:var(--edge)}
 .cl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:var(--edge);align-items:start}
 .cl-name{overflow-wrap:anywhere}
 .cl-card .def-row dd{overflow-wrap:anywhere;text-align:right}
 .cl-strong{font-weight:var(--dn-weight-semibold)}
 
-/* Editor */
 dialog.cl-dialog{width:min(640px,calc(100vw - 2 * var(--edge)))}
 .cl-group{border:0;margin:0;padding:0;display:grid;gap:var(--spacing);min-width:0}
 .cl-group>legend{padding:0;margin-bottom:var(--spacing);font-weight:var(--dn-weight-medium)}
@@ -27,7 +25,6 @@ dialog.cl-dialog{width:min(640px,calc(100vw - 2 * var(--edge)))}
 .cl-confirm{display:flex;gap:var(--spacing);align-items:center;flex-wrap:wrap}
 .cl-delete{margin-right:var(--spacing);color:var(--error)}
 
-/* Preview */
 .cl-back{display:inline-flex;align-items:center;gap:var(--dn-space-1)}
 .cl-report{padding:0}
 .cl-report-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--edge);padding:var(--edge) var(--edge) 0;flex-wrap:wrap}
@@ -46,5 +43,4 @@ dialog.cl-dialog{width:min(640px,calc(100vw - 2 * var(--edge)))}
 }
 .cl-card .card-footer.storage-card-actions{justify-content:flex-end;gap:var(--edge)}
 .cl-card .card-footer.storage-card-actions>button{flex:0 0 auto}
-/* The storage card stretches an odd last card; clients keep one column width. */
 .cl-grid>.cl-card:last-child:nth-child(odd){grid-column:auto}

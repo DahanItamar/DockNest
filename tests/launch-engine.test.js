@@ -1,7 +1,3 @@
-// Launch engine and API (docs/launch-site.md): status codes, input rules, the step machine against a fake helper (real
-// launches are covered only by the Linux integration test), teardown on failure, needs_attention with its alert, waiting
-// DNS with Check again, certificate failure on HTTP, worker restart, save with day-one backups and restore tests, the
-// first backup after the hold, Remove launch, cancel, and no secret in any answer, audit row, log line or stored row.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -38,7 +34,6 @@ function user(role, authenticatedAt = Date.now()) {
 const admin = user('admin'), stale = user('admin', Date.now() - 6 * 60_000), operator = user('operator');
 const serverRow = name => { const serverId = randomUUID(); db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, name, '198.51.100.20', 22, 'root', 'k', '0'.repeat(64), at()); return serverId; };
 
-// ---------- the fake helper ----------
 const SECRET = 'S3cr3t-Value-' + randomBytes(6).toString('hex');
 const COMPOSE = `services:\n  web:\n    image: nginx:1.27\n    environment:\n      DB_PASSWORD: \${DB_PASSWORD}\n  db:\n    image: mariadb:11\n`;
 let calls = [], script = {};
@@ -61,12 +56,10 @@ engine.launchTransport.remote = async (server, request) => {
     default: throw new Error('unexpected ' + request.operation);
   }
 };
-// The maintenance page setup (src/engine.js setupMaintenance, 2.13) is played here; its own tests cover the real path.
 let maintenanceCalls = [], maintenanceFault = null;
 engine.launchMaintenance.setup = async (siteId, actor) => { maintenanceCalls.push({ siteId, actor }); if (maintenanceFault) throw new Error(maintenanceFault); return { files: ['nginx'] }; };
 const logged = [];
 for (const method of ['log', 'warn', 'error']) { const original = console[method]; console[method] = (...args) => { logged.push(args.join(' ')); return original.apply(console, args); }; }
-// Drives the worker: tick, claim one step, run it, until nothing is left to claim.
 async function drive(limit = 40) {
   for (let index = 0; index < limit; index++) {
     engine.tickLaunches();
@@ -75,15 +68,12 @@ async function drive(limit = 40) {
     await engine.executeLaunchStep(claimed);
   }
 }
-// The first backup is a normal backup job: the test plays the worker finishing it.
 function finishBackups(siteId, ok = true) {
   for (const job of db.prepare("SELECT id FROM jobs WHERE site_id=? AND type='backup' AND status='queued'").all(siteId)) {
     db.prepare('UPDATE jobs SET status=?,stage=?,finished_at=? WHERE id=?').run(ok ? 'completed' : 'failed', ok ? 'completed' : 'failed', at(), job.id);
     if (ok) db.prepare("INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,verified,created_at) VALUES(?,?,?,?,'x.enc',1,?,'{}',1,?)").run(randomUUID(), siteId, job.id, at(), 'a'.repeat(64), at());
   }
 }
-// The configuration rules of the helper's backup preflight (remote/helper/backup.py preflight() and backup_plan()) that a
-// saved launch must pass before its first backup; the container and mount checks need Docker and run in the Linux suite.
 function backupPreflightProblems(config) {
   const problems = [];
   if (!['staged', 'direct'].includes(config.deliveryMode ?? 'staged')) problems.push('delivery mode');
@@ -91,8 +81,8 @@ function backupPreflightProblems(config) {
   if (!config.containers?.length || !config.containers.every(name => typeof name === 'string' && name && !name.startsWith('-'))) problems.push('containers');
   if (!config.exclusiveSourcesConfirmed) problems.push('exclusive sources');
   if (!['generic', 'postgres', 'mysql'].includes(config.shutdownProfile ?? 'generic')) problems.push('shutdown profile');
-  if (!config.cleanShutdownConfirmed) problems.push('clean shutdown'); // generic services always need it (backup_plan)
-  if (!config.composeFiles?.length) problems.push('compose files'); // the containers carry a Compose project label
+  if (!config.cleanShutdownConfirmed) problems.push('clean shutdown');
+  if (!config.composeFiles?.length) problems.push('compose files');
   if (!config.externalReferencesConfirmed) problems.push('external references');
   if (!config.maintenance?.required || !config.maintenance?.directory?.startsWith('/')) problems.push('maintenance');
   return problems;
@@ -236,7 +226,7 @@ test('one launch per server, the slug once, 3 launches per server per hour, gate
 
 test('a failure before save tears everything down; a teardown that fails needs you, alerts, holds the server and Try again finishes it', async () => {
   const server = serverRow('fail-srv'); calls = [];
-  detectJobsAndMoves(); // start the alert cursor now
+  detectJobsAndMoves();
   script = { 'launch-start': { ok: false, code: 'IMAGE_NO_ARCH', reason: "An image has no build for this server's processor." } };
   const { body } = await admin('POST', `/servers/${server}/launch`, pasted('arm.example.com'));
   await drive();
@@ -264,7 +254,6 @@ test('a failure before save tears everything down; a teardown that fails needs y
   await drive();
   launch = (await admin('GET', `/launches/${second}`)).body;
   assert.equal(launch.state, 'failed'); assert.equal(launch.reason, 'web keeps crashing and restarting.'); assert.equal(launchHeld(server), false);
-  // A check that fails creates nothing, so nothing is torn down.
   calls = []; script = { 'launch-facts': request => (calls.filter(call => call.request.operation === 'launch-facts').length > 1 ? facts({ checks: [{ id: 'docker', ok: false, code: 'DOCKER_MISSING', reason: 'Docker is not installed.' }] }) : facts()) };
   const third = (await admin('POST', `/servers/${server}/launch`, pasted('nodocker.example.com'))).body.launch.id;
   await drive();
@@ -312,7 +301,6 @@ test('a worker restart asks launch-status: a resumable step runs again, otherwis
   const launch = (await admin('GET', `/launches/${id}`)).body;
   assert.equal(launch.state, 'failed'); assert.equal(launch.failedStep, 'build');
   assert.deepEqual(calls.filter(call => call.request.launchId === id).slice(-2).map(call => call.request.operation), ['launch-status', 'launch-teardown']);
-  // Resumable: the interrupted health check simply runs again.
   script = { 'launch-poll': { ok: true, state: 'waiting', reason: 'NO_ANSWER' } };
   const other = (await admin('POST', `/servers/${server}/launch`, pasted('resume.example.com'))).body.launch.id;
   await drive();
@@ -331,7 +319,6 @@ test('build steps run only with build:, slow health checks wait without holding 
   assert.equal(calls.find(call => call.request.operation === 'launch-fetch').request.repo.composePath, 'apps/web/compose.yaml');
   assert.equal(steps(id).check_health, 'waiting', 'between looks no job is held');
   assert.equal(claimLaunch(), null, 'and nothing is claimable until the next look is due');
-  // The 10-minute limit passes.
   const row = db.prepare("SELECT result FROM site_launch_steps WHERE launch_id=? AND step='check_health'").get(id);
   db.prepare("UPDATE site_launch_steps SET result=? WHERE launch_id=? AND step='check_health'").run(JSON.stringify({ ...JSON.parse(row.result), deadline: new Date(Date.now() - 1000).toISOString() }), id);
   await drive();
@@ -351,7 +338,7 @@ test('a build that runs past its time limit is stopped and the launch is torn do
   })(engine.launchTransport.remote);
   const id = (await admin('POST', `/servers/${server}/launch`, { source: 'git', domain: 'hang.example.com', repo: { url: 'https://github.com/o/r.git', ref: 'main' }, webService: 'web', webPort: 3000, trustConfirmed: true, cleanShutdownConfirmed: true })).body.launch.id;
   for (let index = 0; index < 4 && steps(id).build !== 'launch_queued'; index++) { engine.tickLaunches(); const claimed = claimLaunch(); if (claimed) await engine.executeLaunchStep(claimed); }
-  engine.launchLimits.scale = 0.0001; // 30 minutes become 0.18 seconds for this one step
+  engine.launchLimits.scale = 0.0001;
   try { engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch()); } finally { engine.launchLimits.scale = 1; }
   assert.equal(aborted, true, 'the helper call was stopped (its stdin closes)');
   await drive();
@@ -368,8 +355,8 @@ test('cancel before start ends the launch; after start it is refused', async () 
   assert.equal(cancelled.status, 200); assert.equal(cancelled.body.state, 'cancelled');
   assert.equal(db.prepare("SELECT payload FROM site_launch_steps WHERE launch_id=? AND step='fetch'").get(queued).payload, null);
   const running = (await admin('POST', `/servers/${server}/launch`, pasted('c2.example.com'))).body.launch.id;
-  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch()); // check done
-  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch()); // fetch done
+  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch());
+  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch());
   assert.equal((await admin('POST', `/launches/${running}/cancel`, {})).status, 200);
   await drive();
   assert.equal(db.prepare('SELECT state FROM site_launches WHERE id=?').get(running).state, 'cancelled');
@@ -423,39 +410,33 @@ test('the deploy key goes to the helper only, from its sealed row, and only from
 
 test('review fixes: required Launch fields, save failure, first backup refusals, Remove launch refusals, cancel withdraws, alert again', async () => {
   const server = serverRow('review-srv'); script = {}; calls = [];
-  // B1 and S4: the clean shutdown confirmation and the web port are required; the web service when Check found several.
   assert.equal((await admin('POST', `/servers/${server}/launch`, pasted('r1.example.com', { cleanShutdownConfirmed: undefined }))).body.code, 'SHUTDOWN_CONFIRM_REQUIRED');
   assert.equal((await admin('POST', `/servers/${server}/launch`, pasted('r1.example.com', { cleanShutdownConfirmed: false }))).body.code, 'SHUTDOWN_CONFIRM_REQUIRED');
   assert.equal((await admin('POST', `/servers/${server}/launch`, pasted('r1.example.com', { webPort: undefined }))).body.code, 'INVALID_PORT');
   assert.equal((await admin('POST', `/servers/${server}/launch`, pasted('r1.example.com', { webService: undefined }))).body.code, 'INVALID_SERVICE');
-  // S1: a site record that cannot be saved fails the save step and tears the launch down.
   db.exec("CREATE TEMP TRIGGER launch_test_no_site BEFORE INSERT ON sites BEGIN SELECT RAISE(ABORT,'no site'); END");
   const unsaved = (await admin('POST', `/servers/${serverRow('unsaved-srv')}/launch`, pasted('unsaved.example.com'))).body.launch.id;
   try { await drive(); } finally { db.exec('DROP TRIGGER launch_test_no_site'); }
   let view = (await admin('GET', `/launches/${unsaved}`)).body;
   assert.equal(view.state, 'failed'); assert.equal(view.failedStep, 'save'); assert.equal(steps(unsaved).teardown, 'done');
-  // S2: a first backup that can never be queued (the site was removed meanwhile) fails its step; the launch still ends.
   const first = (await admin('POST', `/servers/${serverRow('first-srv')}/launch`, pasted('first.example.com'))).body.launch.id;
   engine.launchMaintenance.setup = async () => { db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(db.prepare('SELECT site_id FROM site_launches WHERE id=?').get(first).site_id, at()); };
   try { await drive(); } finally { engine.launchMaintenance.setup = async () => ({}); }
   view = (await admin('GET', `/launches/${first}`)).body;
   assert.equal(steps(first).first_backup, 'failed'); assert.equal(view.state, 'done');
   assert.match(view.steps.find(step => step.step === 'first_backup').detail, /could not be queued/);
-  // S3: Remove launch is refused for an archived or moved site.
   assert.equal((await admin('POST', `/launches/${first}/remove`, {})).body.code, 'REMOVE_NOT_ALLOWED');
   const moved = (await admin('POST', `/servers/${serverRow('moved-srv')}/launch`, pasted('moved.example.com'))).body.launch.id;
   await drive(); const movedSite = db.prepare('SELECT site_id FROM site_launches WHERE id=?').get(moved).site_id; finishBackups(movedSite); await drive();
   db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(serverRow('elsewhere'), movedSite);
   assert.equal((await admin('POST', `/launches/${moved}/remove`, {})).body.code, 'SITE_MOVED');
-  // S7: Cancel withdraws a queued step before start (here the fetch), so nothing is created.
   const withdrawn = (await admin('POST', `/servers/${serverRow('withdraw-srv')}/launch`, pasted('withdraw.example.com'))).body.launch.id;
-  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch()); // check done, fetch queued
+  engine.tickLaunches(); await engine.executeLaunchStep(claimLaunch());
   assert.equal(steps(withdrawn).fetch, 'launch_queued');
   assert.equal((await admin('POST', `/launches/${withdrawn}/cancel`, {})).status, 200);
   await drive();
   assert.equal(db.prepare('SELECT state FROM site_launches WHERE id=?').get(withdrawn).state, 'cancelled');
   assert.ok(!calls.some(call => call.request.launchId === withdrawn && ['launch-fetch', 'launch-teardown'].includes(call.request.operation)));
-  // S8: Try again that fails again alerts again.
   script = { 'launch-poll': { ok: true, state: 'failed', reason: 'UNHEALTHY', service: 'web' }, 'launch-teardown': { ok: true, removed: [], left: ['volume'], keepBackup: true } };
   const stuck = (await admin('POST', `/servers/${serverRow('stuck-srv')}/launch`, pasted('stuck.example.com'))).body.launch.id;
   await drive();
@@ -464,7 +445,6 @@ test('review fixes: required Launch fields, save failure, first backup refusals,
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='launch.needs_attention' AND target=?").get(stuck).n, 2, 'each failed teardown is a new alert');
   script = {}; await admin('POST', `/launches/${stuck}/retry`, {}); await drive();
   assert.equal(db.prepare('SELECT state FROM site_launches WHERE id=?').get(stuck).state, 'failed');
-  // S5: the certificate step gets the public addresses of the DNS record.
   const certCall = calls.find(call => call.request.operation === 'launch-certificate');
   assert.deepEqual(certCall.request.serverIps, ['8.8.8.8', '2a01:4f9:c010::20']);
 });
@@ -478,7 +458,6 @@ test('a loopback port taken after Launch fails the check step; certificate refus
   await drive();
   const view = (await admin('GET', `/launches/${id}`)).body;
   assert.equal(view.state, 'failed'); assert.equal(view.failedStep, 'check'); assert.match(view.reason, /taken meanwhile/);
-  // A refusal (here an existing lineage) and a missing certbot say nothing about DNS: no http:// health URL.
   for (const [code, reason] of [['CERT_LINEAGE_EXISTS', 'A certificate for this domain already exists on the server.'], ['CERTBOT_MISSING', 'The server needs certbot. Install it, then try again.']]) {
     script = { 'launch-certificate': code === 'CERTBOT_MISSING' ? { ok: true, state: 'failed', certName: 'x', code, reason } : { ok: false, code, reason } };
     const other = (await admin('POST', `/servers/${serverRow('cert-' + code)}/launch`, pasted(`${code.toLowerCase().replace(/_/g, '-')}.example.com`))).body.launch.id;
@@ -504,7 +483,6 @@ test('a certificate issued later re-runs the maintenance step (the helper clears
   const certCall = calls.filter(call => call.request.operation === 'launch-certificate').at(-1);
   assert.equal(certCall.request.maintenanceDirectory, `/var/lib/docknest/maintenance/${siteId}`);
   assert.equal(maintenanceCalls.length, 2, 'the maintenance step ran again (maintenanceReset)'); assert.equal(steps(id).maintenance, 'done');
-  // No reset reported: the step is not run again. A changed staging root: the field is left out.
   db.prepare("UPDATE site_launch_steps SET state='waiting' WHERE launch_id=? AND step='certificate'").run(id); db.prepare("UPDATE site_launches SET state='waiting_dns' WHERE id=?").run(id);
   script = { 'launch-certificate': { ok: true, state: 'issued', certName: 'x', maintenanceReset: false } };
   await admin('POST', `/launches/${id}/check-dns`, {}); await drive();
@@ -517,7 +495,6 @@ test('a certificate issued later re-runs the maintenance step (the helper clears
   assert.equal(calls.filter(call => call.request.operation === 'launch-certificate').at(-1).request.maintenanceDirectory, undefined);
   assert.equal(maintenanceCalls.length, 2);
   assert.equal(db.prepare('SELECT state FROM site_launches WHERE id=?').get(id).state, 'done');
-  // An interrupted maintenance step on a saved launch: not resumable, fails with its own sentence, no teardown.
   db.prepare("UPDATE site_launch_steps SET state='launch_running' WHERE launch_id=? AND step='maintenance'").run(id);
   interruptLaunchSteps();
   script = { 'launch-status': { ok: true, journal: true, phase: 'certificate', present: [], busy: false, killed: 0, resumable: false } };

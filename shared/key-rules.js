@@ -1,10 +1,3 @@
-// App encryption keys DockNest looks for (docs/keys-safe.md). Plain data: adding an app is one entry plus its test.
-// DockNest is the single source: the helper receives this list in each request and keeps no copy of its own.
-// - kind 'env': a container environment variable, an env file or an inline Compose `environment:` entry (`name`).
-// - kind 'ini': `name` in `[section]` of a file whose path ends with `file`.
-// - kind 'php-array': the `'name' => '...'` entry of a file whose path ends with `file`.
-// - kind 'file': the file whose path ends with `path` must exist; its bytes are the key.
-// - `image` (optional): words of the image name that narrow a generic name such as SECRET_KEY to known apps.
 export const KEY_KINDS = Object.freeze(['env', 'ini', 'php-array', 'file']);
 
 const DJANGO_IMAGES = ['django', 'netbox', 'healthchecks', 'baserow', 'tandoor', 'recipes', 'wger'];
@@ -28,8 +21,6 @@ const RULE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/, NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,
 const RELATIVE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/, IMAGE_WORD = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const FIELDS = { env: ['name'], ini: ['file', 'section', 'name'], 'php-array': ['file', 'name'], file: ['path'] };
 const relative = value => typeof value === 'string' && value.length <= 256 && RELATIVE.test(value) && !value.split('/').includes('..');
-// Problems with one rule, as short sentences; an empty list means the rule is valid. remote/helper/keys.py applies
-// the same checks to every rule it receives.
 export function keyRuleProblems(rule) {
   if (!rule || typeof rule !== 'object') return ['A rule must be an object.'];
   const problems = [], fields = FIELDS[rule.kind];

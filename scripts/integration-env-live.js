@@ -1,8 +1,3 @@
-// Environment-gated live checks (docs/live-checks-3.0.0.md): scenarios that need a real rootless engine or a real WebDAV
-// server, so they cannot join the required Linux integration run. Run by .github/workflows/env-live.yml (workflow_dispatch
-// only) on an Ubuntu runner, one scenario per job: LIVE_SCENARIO = rootless-docker | rootless-podman | webdav | no-delegation.
-// The runner itself is the "server": DockNest connects to it over SSH as root with a pinned host key, exactly as to any other
-// server, and drives the real helper. Fake data only; every credential is made at run time and never printed.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -15,13 +10,13 @@ const scenario = process.env.LIVE_SCENARIO || '';
 if (!['rootless-docker', 'rootless-docker-apt', 'rootless-podman', 'webdav', 'no-delegation', 'podman-extras', 'podman-only', 'smb'].includes(scenario)) throw new Error('LIVE_SCENARIO is not one of the known live checks');
 const sh = async (command, args = [], options = {}) => {
   try { return (await exec(command, args, { maxBuffer: 16 * 1024 * 1024, ...options })).stdout.trim(); }
-  catch (error) { error.message += ' | ' + String(error.stderr || '').replace(/\s+/g, ' ').slice(-1500); throw error; }  // a failed run must say why
+  catch (error) { error.message += ' | ' + String(error.stderr || '').replace(/\s+/g, ' ').slice(-1500); throw error; }
 };
 const sudo = (...args) => sh('sudo', args);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 async function until(check, message, seconds = 120) {
   const end = Date.now() + seconds * 1000;
-  while (Date.now() < end) { try { if (await check()) return; } catch { /* retried */ } await wait(1000); }
+  while (Date.now() < end) { try { if (await check()) return; } catch {  } await wait(1000); }
   throw new Error(message);
 }
 
@@ -37,7 +32,6 @@ const record = message => { evidence.checks.push(message); console.log('PASS ' +
 let db;
 const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 
-// ---- the runner as a server -----------------------------------------------------------------------------------------------
 async function connectRunner() {
   const { prepareServerKey } = await import('../src/server-onboarding.js');
   const { seal } = await import('../src/crypto.js');
@@ -60,15 +54,12 @@ async function connectRunner() {
   return { server, capabilities };
 }
 
-// ---- a rootless user ------------------------------------------------------------------------------------------------------
 const USER = 'dnlive';
 async function diagnostics(uid) {
   const tryRun = async (...args) => (await sudo(...args).catch(error => 'ERR ' + String(error.stderr || error.message).slice(0, 300))).slice(0, 700);
   return JSON.stringify({ run: await tryRun('ls', '-la', `/run/user/${uid}`), unit: await tryRun('systemctl', 'status', `user@${uid}.service`, '--no-pager', '-l'), pkg: await tryRun('dpkg', '-l', 'dbus-user-session'), sessions: await tryRun('loginctl', 'list-users') });
 }
 async function createUser({ delegated, name = USER, first = true }) {
-  // dbus-user-session starts the per-user bus with the user's systemd instance; uidmap provides newuidmap and newgidmap.
-  // Ubuntu 24.04 and later restrict unprivileged user namespaces with AppArmor; a rootless engine needs them. Disposable runner only.
   if (first) {
     await sudo('sysctl', '-w', 'kernel.apparmor_restrict_unprivileged_userns=0').catch(() => '');
     await sudo('apt-get', 'update');
@@ -76,7 +67,6 @@ async function createUser({ delegated, name = USER, first = true }) {
   }
   await sudo('useradd', '-m', '-s', '/bin/bash', name);
   const uid = Number(await sh('id', ['-u', name]));
-  // memory and cpu delegated to the user's systemd instance, or deliberately not (the no-delegation scenario).
   const folder = '/etc/systemd/system/user@.service.d';
   if (first) {
     await sudo('mkdir', '-p', folder);
@@ -85,9 +75,6 @@ async function createUser({ delegated, name = USER, first = true }) {
   }
   await sudo('loginctl', 'enable-linger', name);
   await sudo('systemctl', 'restart', `user@${uid}.service`);
-  // The user's own D-Bus socket comes from dbus.socket of the user's systemd instance; start it explicitly and keep what the
-  // system says if it does not appear (a failed run must say why).
-  // env -i: the runner's own XDG_RUNTIME_DIR must not become the environment of this user's session manager (it broke the user's dbus and docker units).
   await sudo('env', '-i', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'systemctl', '--user', '--machine', name + '@', 'start', 'dbus.socket').catch(() => '');
   await until(async () => (await sh('sudo', ['test', '-S', `/run/user/${uid}/bus`]).then(() => true, () => false)), 'The user session bus did not start: ' + await diagnostics(uid), 60).catch(async error => { throw new Error(String(error.message).replace(/did not start: .*/s, 'did not start: ') + await diagnostics(uid)); });
   const controllers = await sudo('cat', `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/cgroup.controllers`).catch(() => '');
@@ -96,10 +83,8 @@ async function createUser({ delegated, name = USER, first = true }) {
   assert.equal(has, delegated, `delegation is ${delegated ? '' : 'not '}in place: ${controllers}`);
   return uid;
 }
-// A clean environment, like the one DockNest gives the engine: the runner's XDG_*, HOME and working folder must not leak into the user's tools.
 const asUser = (uid, command, args, extraEnv = {}, name = USER) => sudo('-u', name, '-H', 'env', '-i', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', `HOME=/home/${name}`, `XDG_RUNTIME_DIR=/run/user/${uid}`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus`, ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), 'sh', '-c', 'cd "$HOME" && exec "$0" "$@"', command, ...args);
 
-// ---- the fake app ---------------------------------------------------------------------------------------------------------
 async function stageFixture() {
   const folder = '/tmp/dn-live-site';
   await rm(folder, { recursive: true, force: true });
@@ -110,7 +95,6 @@ async function stageFixture() {
 const siteConfig = (containers, extra = {}) => ({ containers, stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, externalReferencesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false, maintenance: { required: false }, ...extra });
 const MARKER = 'live-' + randomBytes(4).toString('hex');
 
-// ---- DockNest flows -------------------------------------------------------------------------------------------------------
 async function engineApi() {
   const engine = await import('../src/engine.js');
   const rt = await import('../src/restore-tests/engine.js');
@@ -150,7 +134,6 @@ async function driveTest(api, testId) {
   throw new Error('The restore test did not finish in time');
 }
 
-// ---- scenarios ------------------------------------------------------------------------------------------------------------
 async function rootlessEngine(engineName) {
   const delegated = scenario !== 'no-delegation';
   const uid = await createUser({ delegated });
@@ -158,7 +141,6 @@ async function rootlessEngine(engineName) {
   if (engineName === 'docker') {
     await sudo('apt-get', 'install', '-y', '--no-install-recommends', 'slirp4netns', 'curl', 'iptables', 'xz-utils', 'ca-certificates');
     if (scenario === 'rootless-docker-apt') {
-      // The packages from download.docker.com: its apt repository for this release if it has one, else the newest Ubuntu LTS it carries.
       await sudo('install', '-m', '0755', '-d', '/etc/apt/keyrings');
       await sh('sh', ['-c', 'curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo tee /etc/apt/keyrings/docker-live.asc > /dev/null']);
       const own = (await sh('sh', ['-c', '. /etc/os-release && echo $VERSION_CODENAME'])).trim();
@@ -171,8 +153,6 @@ async function rootlessEngine(engineName) {
       try { await asUser(uid, 'dockerd-rootless-setuptool.sh', ['install', '--skip-iptables']); }
       catch (error) { await dockerFailureEvidence(uid); throw error; }
     } else {
-      // The runner's Docker comes without the rootless extras, so the user gets Docker's own rootless bundle (docs.docker.com, get.docker.com/rootless).
-      // Not pinned: this is a manual live check on a disposable runner, and the engine version it installs is recorded in the evidence.
       try { await asUser(uid, 'sh', ['-c', 'curl -fsSL https://get.docker.com/rootless -o /tmp/dn-rootless-install.sh && FORCE_ROOTLESS_INSTALL=1 sh /tmp/dn-rootless-install.sh']); }
       catch (error) { await dockerFailureEvidence(uid); throw error; }
     }
@@ -303,7 +283,6 @@ async function webdav() {
   await sh('docker', ['rm', '-f', result.containerId]).catch(() => {});
 }
 
-// ==== The remaining Podman and rootless items of docs/live-checks-3.0.0.md =============================================================
 const BASE = '/var/lib/docker-backup-manager/rootless-restore';
 async function installPodman() {
   await sudo('apt-get', 'install', '-y', '--no-install-recommends', 'podman', 'uidmap', 'slirp4netns', 'passt', 'crun');
@@ -325,13 +304,11 @@ async function backupFails(api, siteId) {
 }
 const subuidOf = async name => (await sudo('grep', `^${name}:`, '/etc/subuid')).split(':').slice(1).map(Number);
 
-// One failing check does not hide the others: every step is recorded, and the run fails at the end if any step failed.
 const failures = [];
 async function step(name, work) {
   try { await work(); } catch (error) { failures.push({ name, error: String(error.stack || error.message).slice(0, 1500) }); evidence.failures = failures; console.error('FAIL ' + name + ': ' + String(error.message).slice(0, 600)); }
 }
 
-// What the helper does not print: its own traceback for a request, run on the runner as root (diagnostics only).
 async function helperTraceback(request) {
   const { writeHelperBundle } = await import('../src/helper-bundle.js');
   const file = writeHelperBundle(join(directory, 'diag-helper'));
@@ -341,7 +318,6 @@ async function helperTraceback(request) {
   return sh('sh', ['-c', `sudo python3 ${script} 2>&1 | tail -40`]).catch(error => String(error.message).slice(0, 1500));
 }
 
-// Why a rootless Docker would not start: the user's journal as root sees it, and the daemon run in the foreground for a few seconds.
 async function dockerFailureEvidence(uid) {
   evidence.dockerJournal = await sudo('journalctl', '--no-pager', '-n', '60', `_UID=${uid}`).catch(e => String(e.message).slice(0, 800));
   evidence.dockerForeground = await sh('sh', ['-c', `sudo -u ${USER} -H env -i PATH=/home/${USER}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/${USER} XDG_RUNTIME_DIR=/run/user/${uid} sh -c 'cd "$HOME" && timeout 15 dockerd-rootless.sh 2>&1 | tail -30' || true`]).catch(e => String(e.message).slice(0, 800));
@@ -378,7 +354,6 @@ async function podmanExtras() {
   assert.equal(JSON.parse(backup.manifest).formatVersion, 3);
 
   await step('Restore into a second user', async () => {
-    // Restore into a second user with a different subordinate ID range: every owner is translated.
     const plan = await api.planRestore(backup.id, { serverId: server.id, runtime: runtime2 });
     assert.equal(plan.executable, true, JSON.stringify(plan.blockers));
     assert.deepEqual(plan.runtime, runtime2);
@@ -400,7 +375,6 @@ async function podmanExtras() {
   });
 
   await step('Unmappable owner refuses the restore', async () => {
-    // A file owned by an ID the new user cannot map refuses the whole restore, and a failed restore leaves nothing.
     const mount = await cli('volume', 'inspect', 'live-data', '--format', '{{.Mountpoint}}');
     await sudo('sh', '-c', `echo planted > ${mount}/rootfile && chown 0:0 ${mount}/rootfile`);
     const second = await backupOf(api, siteId);
@@ -415,8 +389,6 @@ async function podmanExtras() {
   });
 
   await step('Server cleanup lists leftovers', async () => {
-    // Server cleanup lists a leftover rootless restore folder and removes it.
-    // Restore staging folders left by the earlier restores make the scan wait ("a restore ... was interrupted"); an operator removes them first.
     await sh('sh', ['-c', 'sudo rm -rf /var/lib/docker-backup-manager/restore/*']);
     const leftover = randomUUID();
     await sudo('mkdir', '-p', `${BASE}/${uid}/${leftover}`);
@@ -433,7 +405,6 @@ async function podmanExtras() {
   });
 
   await step('Refusals: quadlet, native database, split Compose', async () => {
-    // Refusals: a container managed by a systemd unit (quadlet), a native database engine, an app split over two engines.
     await cli('run', '-d', '--name', 'quad-app', '--label', 'PODMAN_SYSTEMD_UNIT=quad.service', 'dn-live-app:local');
     const quadSite = addSite(server, 'quad-app', siteConfig(['quad-app'], { runtime }));
     const quad = await backupFails(api, quadSite);
@@ -466,7 +437,6 @@ async function podmanExtras() {
   if (failures.length) throw new Error(`${failures.length} step(s) failed: ${failures.map(item => item.name).join('; ')}`);
 }
 
-// Releases before 3.0.0 refuse a format 3 package: the newest 2.16 helper is built from its tag and given a real one.
 async function formatThreeRefused(server, runtime, siteId) {
   const tag = (await sh('git', ['tag', '--list', 'v2.16.*', '--sort=-v:refname'])).split('\n').filter(Boolean)[0];
   assert.ok(tag, 'a v2.16 release tag exists (the checkout must fetch tags)');
@@ -493,10 +463,8 @@ async function formatThreeRefused(server, runtime, siteId) {
   record(`A format 3 backup of a Podman app is refused by the ${tag} helper ("Unsupported or incomplete backup")`);
 }
 
-// The move check judges ports below the system limit and a missing linger setting, and still blocks the move itself.
 async function movePreflight(api, server, cli, runtime) {
   const { previewFacts } = await import('../src/moves/engine.js');
-  // A preview to the same server reads no target facts, so the runner is registered a second time as the target.
   const { randomUUID: uuid } = await import('node:crypto');
   const row = db.prepare('SELECT * FROM servers WHERE id=?').get(server.id);
   const target = { ...row, id: uuid(), name: 'runner-target' };
@@ -506,20 +474,16 @@ async function movePreflight(api, server, cli, runtime) {
   await sudo('sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=0');
   await cli('run', '-d', '--name', 'live-ports', '-p', '127.0.0.1:8081:8080', 'dn-live-app:local');
   await until(async () => (await cli('inspect', '--format', '{{.State.Running}}', 'live-ports')) === 'true', 'The published-port container did not start');
-  // The container stops before the limit is raised: its published port is still in its record, and a running rootless port forwarder would lose its port.
   await cli('stop', '--time', '2', 'live-ports');
   await until(async () => (await cli('inspect', '--format', '{{.State.Status}}', 'live-ports')) === 'exited', 'The published-port container did not stop', 30);
   await sudo('sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=10000');
-  // The user's runtime folder must stay for the preview: linger on and the user manager running.
   await sudo('loginctl', 'enable-linger', USER);
   await sudo('systemctl', 'start', `user@${runtime.uid}.service`);
   const siteId = addSite(server, 'live-ports', siteConfig(['live-ports'], { runtime }));
   evidence.moveStepState = { bus: await sudo('stat', '-c', '%F %U', `/run/user/${runtime.uid}/bus`).catch(e => String(e.message).slice(0, 200)), containers: await cli('ps', '-a', '--format', '{{.Names}} {{.Status}}').catch(e => String(e.message).slice(0, 200)) };
   console.error('move step state: ' + JSON.stringify(evidence.moveStepState));
-  // The command the move preview ran, by hand: as the helper does (root, runuser, a clean environment, from /), with its error text.
   const byHand = await sh('sh', ['-c', `cd / && sudo runuser -u ${USER} -- env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin XDG_RUNTIME_DIR=/run/user/${runtime.uid} HOME=/home/${USER} podman inspect live-ports 2>&1 | head -c 600; echo; echo exit=$?`]).catch(e => String(e.message).slice(0, 600));
   console.error('podman inspect by hand: ' + byHand);
-  // One preview, no retry: a failure here is a finding. The failing command is run again by hand right away, with its error text, as the helper hides it.
   const checks = async () => {
     try { return (await previewFacts(siteId, target.id, { dnsMode: 'manual' })).result.details.checks; }
     catch (error) {
@@ -534,8 +498,6 @@ async function movePreflight(api, server, cli, runtime) {
   assert.match(ports.text, /8081/);
   assert.equal(blocked?.status, 'block'); assert.match(blocked.text, /not available yet/);
   evidence.movePorts = ports.text;
-  // With linger off systemd stops the user's manager and removes its runtime folder as soon as no session is left, which is correct: the engine
-  // goes away with it. A login session is held open here so the folder stays while the preview reads the linger setting.
   const session = spawn('sudo', ['runuser', '-l', USER, '-c', 'sleep 300'], { stdio: 'ignore' });
   try {
     await until(async () => (await sudo('loginctl', 'list-sessions', '--no-legend')).includes(USER), 'No login session for the rootless user', 30);
@@ -549,7 +511,6 @@ async function movePreflight(api, server, cli, runtime) {
   record('The move preflight blocks a port below the system limit, warns when linger is off, and blocks the move itself with the plain message');
 }
 
-// Podman and no Docker daemon: the server still connects, shows its engines, and a Podman app is backed up and restored.
 async function podmanOnly() {
   await sudo('apt-get', 'update');
   await installPodman();
@@ -575,7 +536,6 @@ async function podmanOnly() {
   record('A rootful Podman app is backed up (format 3, no ID map) and restored with matching data on a server without Docker');
 }
 
-// SMB through the pinned rclone: a Samba container on localhost, DockNest's rclone adapter probe, then a backup and a restore through it.
 async function smb() {
   ({ db } = await import('../src/db.js'));
   const rcloneBin = process.env.DOCKNEST_RCLONE_BIN;

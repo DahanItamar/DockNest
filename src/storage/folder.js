@@ -1,7 +1,3 @@
-// A folder mounted into the DockNest container (a USB disk, a NAS share) as a backup destination.
-// The folder must be inside a path listed in DOCKNEST_LOCAL_STORAGE, never inside DATA_DIR, and on a different disk than
-// DATA_DIR unless the owner accepts the warning. Every path is resolved against the real folder, so a symbolic link cannot
-// lead out of it. References are `folder:<targetId>:/path`, where the path is below the destination's root.
 import path from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, realpath, rename, rm, stat, statfs, open as openFile, access, constants } from 'node:fs/promises';
@@ -14,7 +10,6 @@ export const scheme = 'folder', label = 'Local folder';
 const fail = (message, extra = {}) => Object.assign(new Error(message), { status: 400, expose: true, ...extra });
 const inside = (parent, child) => { const relative = path.relative(parent, child); return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)); };
 
-// Validates a folder the owner typed. -> { path (real), sameDisk }. Throws a plain sentence.
 export async function checkFolder(value) {
   if (!config.localStorage.length) throw fail('Mount a folder into DockNest first, and list its parent in DOCKNEST_LOCAL_STORAGE. See the cloud drives page.', { publicCode: 'folder_not_enabled' });
   const text = String(value ?? '');
@@ -22,7 +17,7 @@ export async function checkFolder(value) {
   let real;
   try { real = await realpath(text); } catch { throw fail('That folder does not exist inside DockNest. Mount it in compose.yaml and restart DockNest.', { publicCode: 'folder_missing' }); }
   const allowed = [];
-  for (const entry of config.localStorage) { try { allowed.push(await realpath(entry)); } catch { /* not mounted */ } }
+  for (const entry of config.localStorage) { try { allowed.push(await realpath(entry)); } catch {  } }
   if (!allowed.some(entry => inside(entry, real))) throw fail('That folder is not inside a path listed in DOCKNEST_LOCAL_STORAGE.', { publicCode: 'folder_not_allowed' });
   const data = await realpath(config.dataDir);
   if (inside(data, real) || inside(real, data)) throw fail('Choose a folder outside the DockNest data folder.', { publicCode: 'folder_in_data' });
@@ -39,7 +34,6 @@ export function resolve(options, remote) {
   if (!normalized.startsWith(rootDir(options) + '/') || normalized === rootDir(options) + '/') throw new Error('Backup path is outside managed folder storage');
   return normalized;
 }
-// The real file name for a value, after checking that the deepest existing part is still inside the destination folder.
 async function place(options, value) {
   const base = await realpath(options.folder), target = path.join(base, ...value.split('/').filter(Boolean));
   let probe = target;

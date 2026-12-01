@@ -1,7 +1,3 @@
-// Site move between two real Linux Docker hosts (docs/moving-sites.md). Called by scripts/integration-linux.js.
-// Proves: port remap on a taken port, data and bind files arrive, nginx on the target serves the domain, the final copy
-// carries changes made after the test copy, the old copy is stopped with restart=no, and Cancel removes everything
-// the move created on the target while the source keeps running. DNS uses a stub resolver (no real DNS in CI).
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -10,12 +6,8 @@ import { HARDENED_FLAGS, buildHardenedImage, hardeningOf, assertReadOnlyRoot } f
 import { exportBackupZip } from './integration-zip.js';
 import { writeHelperBundle } from '../src/helper-bundle.js';
 
-// docker inspect fields a plain container's copy must keep (remote/helper/runspec.py); restart and ports differ per copy.
 const PLAIN_SETTINGS = '{{.Config.Hostname}} {{.Config.Tty}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}} {{json .HostConfig.Ulimits}} {{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}} {{json .HostConfig.DnsSearch}} {{.HostConfig.ShmSize}} {{json .HostConfig.Sysctls}} {{.Config.StopTimeout}} {{.Config.OpenStdin}} {{.HostConfig.PidsLimit}}';
-// -P on an exposed port without its own host port: Compose and a live copy publish it, a test copy only on loopback.
 const PLAIN_EXPOSURE = '{{.HostConfig.PublishAllPorts}} {{json (index .HostConfig.PortBindings "9000/tcp")}}';
-// fit_host on a real Docker engine: the limits a smaller server cannot take are refused by docker create, the fitted
-// ones are accepted, and a sysctl the kernel lacks is left out and named.
 const FIT_HOST_CHECK = ["import sys,subprocess;sys.path.insert(0,'/plain-helper');import helper",
   "n=helper.cpu_count();image=sys.argv[1]",
   "spec,notes=helper.fit_host({'cpus':str(n+1),'cpusetCpus':'0-%d'%n,'sysctls':{'net.core.somaxconn':'512','kernel.docknest_missing':'1'}},n)",
@@ -23,7 +15,7 @@ const FIT_HOST_CHECK = ["import sys,subprocess;sys.path.insert(0,'/plain-helper'
   "assert subprocess.run(['docker','create','--cpus',str(n+1),image],capture_output=True).returncode!=0,'docker refuses the original limit'",
   "cid=subprocess.check_output(['docker','create','--cpus',spec['cpus'],*[a for k,v in spec['sysctls'].items() for a in ['--sysctl',k+'='+v]],image]).decode().strip()",
   "subprocess.check_call(['docker','rm',cid],stdout=subprocess.DEVNULL);print('fitted')"].join('\n');
-const PLAIN_SECRET = 'PLAIN_SECRET=a$b\\c';  // a dollar sign and a backslash must arrive literally through the env file
+const PLAIN_SECRET = 'PLAIN_SECRET=a$b\\c';
 const UNPACK_RUN_DEFINITION = ["import zipfile,pathlib,shutil",
   "z=zipfile.ZipFile('/plain.zip');out=pathlib.Path('/plain');out.mkdir();prefix='recovery-originals/run-definition/'",
   "names=sorted(n for n in z.namelist() if n.startswith(prefix))",
@@ -39,7 +31,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   const [source, target] = hosts;
   const sql = "import sqlite3,sys;db=sqlite3.connect('/site/database.sqlite');db.execute('UPDATE records SET value=?',(sys.argv[1],));db.commit()";
 
-  // Source: a container site with a volume, a bind folder, a loopback port and an nginx route for its domain.
   await run('exec', source, 'sh', '-c', "mkdir -p /move-bind && printf 'move-config' > /move-bind/runtime.txt");
   for (const name of ['move-app', 'move-cancel']) {
     const port = name === 'move-app' ? '8090' : '8095';
@@ -47,7 +38,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
     await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', name)) === 'healthy', 'Move fixture is not healthy');
   }
   await run('exec', source, 'sh', '-c', "mkdir -p /etc/nginx/conf.d && printf 'server { listen 8096; server_name move.example.invalid; client_max_body_size 20m; location / { proxy_pass http://127.0.0.1:8090; } }\\n' > /etc/nginx/conf.d/move.conf");
-  // Target: nginx including conf.d, and port 8090 already taken so the move must remap it.
   await run('exec', target, 'sh', '-c', "mkdir -p /etc/nginx/conf.d && printf 'events {}\\nhttp {\\n include /etc/nginx/conf.d/*.conf;\\n}\\n' > /etc/nginx/nginx.conf && (pkill nginx || true) && sleep 1 && nginx");
   await run('exec', '-d', target, 'python3', '-m', 'http.server', '8090', '--bind', '127.0.0.1');
   await until(async () => (await run('exec', target, 'sh', '-c', 'cat /proc/net/tcp')).includes(':1F9A'), 'Port 8090 blocker did not start');
@@ -77,7 +67,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
     throw new Error('The move did not finish in time: ' + JSON.stringify(moves.moveView(moveId).steps.map(step => [step.step, step.state, step.result.error])));
   }
 
-  // Happy path.
   const preview = await moves.previewMove({ siteId: sites['move-app'], targetServerId: servers[1].id, options: {} }, 'qa');
   assert.equal(preview.ok, true, preview.sentence);
   assert.deepEqual(preview.advanced.ports.map(port => [port.from, port.to]), [[8090, 8091]]);
@@ -85,7 +74,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   dnsResolver.resolve = async () => [{ A: [preview.advanced.dns.record.value], AAAA: [] }];
   await moves.startMove(preview.id, { preflightHash: preview.preflightHash }, 'qa');
   await drive(preview.id, state => ['completed', 'rolled_back', 'failed', 'recovery_required', 'cancelled'].includes(state), {
-    // Written after the test copy: only the final copy can carry it to the new server.
     test: async () => {
       assert.equal(preview.mailBlocked, true, 'the fixture host has the Docker DOCKER-USER chain');
       assert.match(await run('exec', target, 'iptables', '-S', 'DOCKER-USER'), new RegExp('--dports 25,465,587 .*docknest-move-' + preview.id), 'SMTP from the test copy is rejected while it runs');
@@ -106,13 +94,11 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await run('exec', source, 'docker', 'volume', 'inspect', '--format', '{{.Name}}', 'move-app-data'), 'move-app-data', 'the old data is kept');
   assert.doesNotMatch(await run('exec', target, 'iptables', '-S', 'DOCKER-USER'), new RegExp('docknest-move-' + preview.id), 'the mail rule is removed with the test copy');
   record('Site move: fresh backup, loopback test copy on a remapped port, final copy behind a stopped source, nginx route on the new server, DNS wait, finalize; old copy kept stopped with restart=no');
-  // The moved site is an ordinary DockNest site on its new server.
   const after = enqueueBackup(sites['move-app'], 'qa'), afterJob = claimJob(); assert.equal(afterJob.id, after.id); await executeJob(afterJob);
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(afterJob.id).status, 'completed', db.prepare('SELECT error FROM jobs WHERE id=?').get(afterJob.id).error);
   assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'move-app'), 'true');
   record('A moved site backs up on its new server and keeps running');
 
-  // Switch back: the new copy stops (kept), the old copy starts with its original restart policy, the record returns.
   moves.switchBack(preview.id, 'qa');
   await drive(preview.id, state => ['switched_back', 'recovery_required'].includes(state));
   assert.equal(moves.moveView(preview.id).engineState, 'switched_back', moves.moveView(preview.id).statusLine);
@@ -122,7 +108,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(sites['move-app']).server_id, servers[0].id);
   record('Switch back stops and keeps the new copy, restarts the old copy with its restart policy and returns the site record');
 
-  // A Compose site moves through a generated override; afterwards the old copy is removed with its data on request.
   await run('exec', source, 'sh', '-c', "mkdir -p /srv/move-compose && printf 'services:\\n  web:\\n    image: docknest-fixture:local\\n    restart: unless-stopped\\n    ports: [\"127.0.0.1:8097:8080\"]\\n    volumes: [\"data:/site\"]\\nvolumes:\\n  data: {}\\n' > /srv/move-compose/compose.yaml && docker compose -p movecompose -f /srv/move-compose/compose.yaml up -d");
   await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'movecompose-web-1')) === 'healthy', 'Compose fixture is not healthy');
   await run('exec', target, 'sh', '-c', 'docker compose version --short');
@@ -147,7 +132,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'movecompose-web-1'), 'true');
   record('Remove old copy (asked, with data) deletes the stopped old containers and their volume only; the moved site keeps running');
 
-  // Cancel before the switch removes everything the move created on the target; the source never stopped.
   const cancel = await moves.previewMove({ siteId: sites['move-cancel'], targetServerId: servers[1].id, options: { askBeforeSwitch: true } }, 'qa');
   assert.equal(cancel.ok, true, cancel.sentence);
   await moves.startMove(cancel.id, { preflightHash: cancel.preflightHash }, 'qa');
@@ -161,8 +145,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(sites['move-cancel']).server_id, servers[0].id);
   record('Cancelling a move before the switch removes the copy, its volume and labels on the new server; the old site never stopped');
 
-  // A hardened site (issue 145): the copy on the new server keeps the read-only root, RAM folder, CapDrop ALL with
-  // default capabilities added back and no-new-privileges. Checked on the test copy, then cancelled.
   const hardenedImage = await buildHardenedImage(run, source, 'docknest-fixture:local');
   await run('exec', source, 'docker', 'run', '-d', '--name', 'move-hardened', '--restart', 'unless-stopped', '-p', '127.0.0.1:8098:8080', ...HARDENED_FLAGS, '-v', 'move-hardened-data:/site', hardenedImage);
   await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'move-hardened')) === 'healthy', 'Hardened move fixture is not healthy');
@@ -184,8 +166,6 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   await run('exec', source, 'docker', 'rm', '-f', 'move-hardened').catch(() => {});
   record('Site move, hardened site: the copy on the new server keeps the read-only root, RAM folder, CapDrop ALL plus default capabilities and no-new-privileges (docker inspect and /proc/1/status match the original)');
 
-  // A plain `docker run` app (2.16.5): its backup holds run-definition/compose.yaml, which `docker compose config`
-  // accepts and which recreates the same settings from the snapshot image, and a move's copy keeps them too.
   await run('exec', source, 'docker', 'network', 'create', 'plain-net');
   await run('exec', source, 'docker', 'run', '-d', '--name', 'move-plain', '--restart', 'unless-stopped', '-p', '127.0.0.1:8099:8080', '-e', PLAIN_SECRET, '-v', 'move-plain-data:/site',
     '--hostname', 'plain-host', '--network', 'plain-net', '--network-alias', 'plain-alias', '-t', '--memory', '256m', '--memory-reservation', '128m', '--cpus', '0.5', '--ulimit', 'nofile=1024:2048',

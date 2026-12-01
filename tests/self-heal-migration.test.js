@@ -1,7 +1,3 @@
-// Self-heal, upgrade safety (docs/self-heal.md "Upgrade safety"): migration 16 is additive; a real 2.14.0 database
-// (schema 14) upgrades through Safe Edit (15) and self-heal (16) with every row kept, the option off for every site, a
-// second start changes nothing, and 2.14 code keeps running on the newer schema. Pre-release 2.15 databases that ran the
-// removed placeholder 13 still end up with 2.14's tables.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -16,14 +12,11 @@ const quiet = () => {};
 const temporary = async fn => { const directory = await mkdtemp(join(tmpdir(), 'docknest-self-heal-migration-')); try { return await fn(directory); } finally { await rm(directory, { recursive: true, force: true }); } };
 const schema = db => db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all().map(row => ({ ...row }));
 const contents = (db, tables) => Object.fromEntries(tables.map(name => [name, db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all().map(row => ({ ...row }))]));
-// The released 2.14.0 schema: migrations 1 to 14 (13 site-certificates, 14 site-hardening).
 const before = migrations.filter(migration => migration.version <= 14);
-// 2.15.0's release: migrations 1 to 16. Migration 17 (launch, 2.16) has its own tests in launch-migration.test.js.
 const release215 = migrations.filter(migration => migration.version <= 16);
 const selfHeal = ['self_heal_events', 'self_heal_events_at', 'self_heal_events_keep_recent', 'self_heal_events_no_update', 'self_heal_events_site', 'self_heal_settings'];
 const safeEdits = ['site_compose_invocations', 'site_edit_steps', 'site_edit_steps_no_delete', 'site_edits', 'site_edits_no_delete', 'site_edits_result_once', 'site_edits_site_active', 'site_edits_site_created'];
 const added = [...selfHeal, ...safeEdits].sort();
-// 2.14.0's own migrations.js (main at the 2.14.0 merge, ab5122c), when the history holds it.
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const released214 = (() => { try { return execFileSync('git', ['show', 'ab5122c:src/migrations.js'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 }); } catch { return null; } })();
 
@@ -61,17 +54,14 @@ test('a 2.14.0 database (schema 14) upgrades with every row unchanged, self-heal
     for (const row of old) assert.deepEqual(schema(db).find(item => item.name === row.name), row, 'unchanged: ' + row.name);
     assert.deepEqual(schema(db).map(row => row.name).filter(name => !old.some(row => row.name === name)).sort(), added);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM self_heal_settings').get().n, 0, 'off for every site');
-    // Idempotent: a restart migrates nothing, and re-running the DDL changes nothing.
     const after = schema(db);
     assert.deepEqual(migrate(db, { file, list: release215, log: quiet }), { from: 16, to: 16, snapshot: null });
     migrations.find(item => item.version === 15).up(db); migrations.find(item => item.version === 16).up(db);
     assert.deepEqual(schema(db), after);
-    // Rolling back: older code accepts the newer, compatible schema without touching it.
     const messages = [];
     assert.deepEqual(migrate(db, { file, list: before, log: message => messages.push(message) }), { from: 16, to: 16, snapshot: null });
     assert.match(messages.join('\n'), /only adds compatible objects/);
     assert.deepEqual(schema(db), after);
-    // Older code's job queries still see their jobs; heal jobs use statuses older code never claims.
     db.exec("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES('heal','site','self-heal','heal_queued','queued','2026-10-30','{}')");
     assert.deepEqual(db.prepare("SELECT id FROM jobs WHERE status IN ('queued','move_queued','test_queued') ORDER BY created_at").all().map(row => row.id), ['queued']);
   } finally { db.close(); }
@@ -125,7 +115,6 @@ test('a pre-release 2.15 database (placeholder 13, Safe Edit 14, self-heal 15) g
     const prerelease = [...migrations.filter(item => item.version <= 12), { version: 13, name: 'reserved-2.14', compatible: true, up: () => {} },
       { version: 14, name: 'safe-edits', compatible: true, up: target => target.exec(safeEditsSchema) },
       { version: 15, name: 'self-heal', compatible: true, up: target => target.exec(selfHealSchema) }];
-    // A fresh database for each pass: exactly what that pre-release build left behind, nothing else.
     for (const upTo of [14, 15]) {
       const file = join(directory, `prerelease-${upTo}.sqlite`), db = new DatabaseSync(file);
       try {

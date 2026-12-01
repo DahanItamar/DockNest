@@ -1,9 +1,3 @@
-// Matrix (docs/alert-channels.md, "Providers"). The user's homeserver (a custom port is fine on a private server; a public
-// one is reached on 443 only), an access token (secret) and a room ID (never an alias, so no lookup request is ever made):
-// `!opaque:server`, or the room version 12 form `!opaque` with no server part. The transaction ID is the outbox item's
-// id plus a hash of what is sent, so a retry of the same message is the same event and never posts twice, while an item
-// whose text changed in place (the "N more alerts" count) or a message with no item (a test) is a new event: a homeserver
-// answers a reused transaction ID with the old event and posts nothing.
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parts, plainText, cut, htmlEscape, noMention, serverUrl, failure, field, freeze } from './common.js';
@@ -32,12 +26,9 @@ export default freeze({
     const txn = `${item}-${createHash('sha256').update(JSON.stringify([message?.at ?? '', body, formatted])).digest('hex').slice(0, 16)}`;
     return {
       method: 'PUT', path: `/_matrix/client/v3/rooms/${encodeURIComponent(values.room).replace(/!/g, '%21')}/send/m.room.message/${encodeURIComponent(txn)}`, headers: { Authorization: `Bearer ${values.token}` },
-      // `m.mentions` empty: this message mentions nobody; the zero-width space stops a legacy @room as well.
       json: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body: formatted, 'm.mentions': {} },
     };
   },
-  // M_UNKNOWN_TOKEN (401), M_FORBIDDEN (403: not in the room, or no right to post), M_NOT_FOUND (404). The wait for a 429 is
-  // `retry_after_ms` in the body, read by the core.
   explain: status => failure('Matrix', status, { login: [401], loginText: 'Matrix does not accept this access token.', gone: [403, 404, 410], goneText: 'Matrix could not post to this room. Check the room ID and that the account was invited and joined.', otherText: 'Matrix refused the message.' }),
   unreachable: 'The Matrix server could not be reached.',
 });

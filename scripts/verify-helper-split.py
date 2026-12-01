@@ -24,7 +24,6 @@ def bound(node):
 
 
 def load_time_names(node):
-    """Names a top-level statement reads while the module is being executed."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         a = node.args
         parts = node.decorator_list + a.defaults + [d for d in a.kw_defaults if d] + \
@@ -45,7 +44,7 @@ def load_time_names(node):
             if isinstance(x, ast.ExceptHandler) and x.name:
                 local.add(x.name)
             if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store) and part is not node:
-                local.add(x.id)  # bound inside the statement (loop, with, assignment in an entry point)
+                local.add(x.id)
         used |= {x.id for x in ast.walk(part) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load)} - local
     return used
 
@@ -63,7 +62,6 @@ def order_problems(tree):
 def split(tree):
     defs, rest, names = {}, collections.Counter(), set()
     for node in tree.body:
-        # Every top-level name is bound once, so moving a statement can never swap two bindings of one name.
         twice = bound(node) & names
         if twice and not isinstance(node, (ast.Import, ast.ImportFrom)):
             raise SystemExit('bound twice at top level: ' + ', '.join(sorted(twice)))

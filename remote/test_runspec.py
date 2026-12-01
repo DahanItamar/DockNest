@@ -1,17 +1,11 @@
-"""Run spec of plain containers (remote/helper/runspec.py): the spec, docker create flags, the Compose file and its
-YAML writer, env files, describe-containers, the backup run-definition/ files and discovery hints.
-Run: python3 remote/test_runspec.py"""
 import unittest, pathlib, json, io, sys, tempfile, importlib.util
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 SECRET='s3cret-value-never-shown'
 def shop(**changes):
-    """docker run -dit --name shop --hostname shop-host --network shopnet --network-alias store -m 256m --cpus 1.5
-    --ulimit nofile=1024:2048 --log-opt max-size=10m --dns 192.0.2.53 --sysctl net.core.somaxconn=1024 --group-add 101
-    -p 127.0.0.1:8080:80 -P --stop-timeout 30 --tmpfs /tmp:size=1m --init --cap-drop NET_RAW ... shop:1.2"""
     c={'Id':'0123456789abcdef','Name':'/shop','State':{'Running':True},
         'Config':{'Image':'shop:1.2','Hostname':'shop-host','Domainname':'','Tty':True,'OpenStdin':True,'StopTimeout':30,'ExposedPorts':{'80/tcp':{},'9000/tcp':{}},
             'Env':['PASSWORD='+SECRET,'PATH=/usr/bin','QUOTED=it\'s','MULTI=a\nb'],'Labels':{}},
@@ -28,7 +22,6 @@ def shop(**changes):
     return c
 
 def parse_yaml(text):
-    """Test-only reader for the writer's subset: block maps and lists, JSON-quoted keys and scalars, inline {} and []."""
     lines=[[len(l)-len(l.lstrip(' ')),l.strip()] for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
     decoder=json.JSONDecoder()
     def scalar(value):return {} if value=='{}' else [] if value=='[]' else json.loads(value)

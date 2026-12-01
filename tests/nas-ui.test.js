@@ -53,7 +53,6 @@ test('Recovery Guide digest: only an app with a measured time adds a part, so ol
   const measured = inventoryParts(inventory({ seconds: 700, provenAt: at, stale: false, mayBeLow: false }));
   assert.ok('recovery' in measured);
   assert.deepEqual(changesBetween(none, measured).map(change => change.code), ['recovery_changed']);
-  // Same minutes and day: the digest does not move because the second count did.
   assert.equal(digestOf(measured), digestOf(inventoryParts(inventory({ seconds: 701, provenAt: at, stale: true, mayBeLow: true }))));
   assert.notEqual(digestOf(measured), digestOf(inventoryParts(inventory({ seconds: 1500, provenAt: at }))));
   assert.deepEqual(changesBetween(measured, inventoryParts(inventory({ seconds: 1500, provenAt: at }))).map(change => change.code), ['recovery_changed']);
@@ -66,6 +65,5 @@ test('Discover prints a heading per manager only when two or more managers are p
   const two = [{ nasManager: 'unraid-template' }, { nasManager: 'unraid-template' }, { nasManager: 'unraid-compose-manager' }, { nasManager: null }];
   assert.equal(headingBefore(two, 0), 'Unraid templates'); assert.equal(headingBefore(two, 1), null);
   assert.equal(headingBefore(two, 2), 'Compose Manager'); assert.equal(headingBefore(two, 3), 'Other apps');
-  // A page of a longer list still follows the whole list: one manager on this page, two overall.
   assert.equal(headingBefore(one, 0, two), 'Unraid templates');
 });

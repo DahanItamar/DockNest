@@ -1,30 +1,8 @@
-// Linked apps (docs/linked-apps.md): which apps on one server depend on each other, computed from the container facts of
-// the last discovery scan. Pure and deterministic: the same facts, owners and database rule give the same answer, so
-// links are never stored and follow every app change at once. Read-only: links only feed the Map and warnings.
-//
-// Inputs:
-// - facts: [{name, image, project, service, networks, volumes, binds, links, dependsOn}], cleaned by the server
-//   (src/server-links.js).
-// - containerOwner(name): {siteId, name} of the app that backs the container up, or null.
-// - isDatabase(fact): whether the container is a database (shared/database-image.js).
-// Output: {links, unowned, hubs, partial}.
-// - links: one per pair of apps, labelled with the strongest kind; `warns` is false for a network-only link, which the
-//   Map shows but no warning uses.
-// - unowned: containers no app backs up that an app depends on (it links to them, shares data with them, or reaches them
-//   as its database).
-// - hubs: networks more than HUB_APPS apps share, such as a reverse proxy network, listed once instead of as pairs.
-// - partial: the work budget ran out, so some links may be missing.
-//
-// Work is per app, not per container pair: each shared volume, folder or network is split into its apps and its
-// unowned containers, so a server with many containers on one network stays cheap.
 
-// Strongest first.
 export const LINK_KINDS = Object.freeze(['volume', 'link', 'database', 'network']);
 export const HUB_APPS = 4, MAX_GROUP = 200, MAX_EVIDENCE = 5000;
 const rank = kind => LINK_KINDS.indexOf(kind);
 const DEFAULT_NETWORKS = new Set(['bridge', 'host', 'none']);
-// Bind sources that unrelated containers share without depending on each other: system files, logs, devices, Docker's
-// own data and the engine socket.
 const SYSTEM_BIND = /^\/(?:proc|sys|dev|run|var\/run|var\/lib\/docker|var\/log|lib\/modules|usr\/share\/zoneinfo)(?:\/|$)|^\/etc\/(?:localtime|timezone|hosts|resolv\.conf|machine-id|passwd|group|os-release|ssl|ca-certificates|pki)(?:\/|$)/;
 const trimSlash = path => path.replace(/\/+$/, '') || '/';
 const sharedBind = path => path !== '/' && !SYSTEM_BIND.test(path);
@@ -32,7 +10,6 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const pairs = list => list.flatMap((first, index) => list.slice(index + 1).map(second => [first, second]));
 const names = containers => containers.map(container => container.name);
 
-// The outermost bind folder of the scan that holds `path`, so /srv and /srv/media count as one shared folder, /srv.
 function bindRoot(path, all) {
   const parts = path.split('/');
   for (let length = 2; length < parts.length; length++) {
@@ -42,7 +19,6 @@ function bindRoot(path, all) {
   return path;
 }
 
-// Containers grouped by a key they share, in key order.
 function groupBy(containers, keysOf) {
   const groups = new Map();
   for (const container of containers) for (const key of new Set(keysOf(container))) {
@@ -52,8 +28,6 @@ function groupBy(containers, keysOf) {
   return [...groups].sort(([a], [b]) => byText(a, b));
 }
 
-// Collects reasons per pair of apps and per unowned container. `pair` and `free` return false once the work budget is
-// spent; the caller then stops and the result is partial.
 function collector() {
   const links = new Map(), unowned = new Map();
   let evidence = 0, partial = false;
@@ -95,8 +69,6 @@ function collector() {
   };
 }
 
-// One shared key's containers, split into [app id, its containers] in id order and the unowned ones. A group with more
-// members than MAX_GROUP is beyond the budget: the result is marked partial and null comes back.
 function members(group, ownerOf, collect) {
   const apps = new Map(), free = [];
   for (const container of group) {
@@ -109,7 +81,6 @@ function members(group, ownerOf, collect) {
   return { apps: [...apps].sort(([a], [b]) => byText(a, b)), free };
 }
 
-// Named volumes and bind folders: every two apps that mount one, and every unowned container that mounts it with an app.
 function volumes(containers, ownerOf, collect) {
   const shared = container => container.binds.map(trimSlash).filter(sharedBind);
   const binds = new Set(containers.flatMap(shared));
@@ -121,7 +92,6 @@ function volumes(containers, ownerOf, collect) {
   }
 }
 
-// Legacy links by container name (any project) and Compose depends_on by service (same project only).
 function dependencies(containers, ownerOf, collect) {
   const byContainer = new Map(containers.map(container => [container.name, container]));
   const byService = new Map(containers.filter(container => container.project && container.service).map(container => [container.project + '\n' + container.service, container]));
@@ -138,9 +108,6 @@ function dependencies(containers, ownerOf, collect) {
   }
 }
 
-// User-defined networks. A database link needs a database on one side and a container that is not one on the other;
-// otherwise two apps on a network share only the network. A network more than HUB_APPS apps share is a hub: it gives
-// no links, only one hub entry.
 function networks(containers, ownerOf, isDatabase, collect) {
   const hubs = [];
   const side = owned => ({ databases: owned.filter(isDatabase).map(container => container.name).sort(byText), clients: owned.some(container => !isDatabase(container)) });
@@ -171,9 +138,6 @@ export function computeAppLinks(facts, containerOwner, isDatabase) {
   return collect.result(networks(containers, ownerOf, container => databases.has(container), collect));
 }
 
-// The links of one app, strongest first, each with the other app's id and `warns`; the containers it depends on that no
-// app backs up (these always warn); and the hub networks it is on. For the Map and the Backup, Move and Restore test
-// warnings.
 export function linksOfApp(view, appId) {
   const links = (view?.links || []).filter(link => link.appIds.includes(appId)).map(link => ({ ...link, otherAppId: link.appIds.find(other => other !== appId) }))
     .sort((a, b) => rank(a.kind) - rank(b.kind) || byText(a.otherAppId, b.otherAppId));

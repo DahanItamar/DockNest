@@ -1,9 +1,5 @@
 import { isIP } from 'node:net';
 
-// Rate-limit identity of a client address, shared by the SQLite limiter (src/auth.js) and the in-memory progress
-// limiter (src/updates/lock.js). One subscriber normally holds a whole IPv6 /64, so IPv6 is keyed by its /64 prefix
-// (otherwise rotating addresses gives a fresh budget per request). An IPv4-mapped IPv6 address, written dotted
-// (::ffff:203.0.113.7) or in hex (::ffff:cb00:7107), is keyed as the plain IPv4 address. Dependency-free on purpose.
 export function clientKey(address) {
   let value = String(address ?? '').split('%')[0].toLowerCase();
   if (isIP(value) === 4) return value;

@@ -6,15 +6,12 @@ import {count} from '../plural.js';
 import {Note,useGuard} from '../map/MoveFlow.jsx';
 import './keys.css';
 
-// Keys safe (docs/keys-safe.md). The API gives names, places, statuses and the first 8 characters of a fingerprint, never a
-// key value. This file only shows what /api/state returns for an app: `keys: {state,keys,changed,knownGood}`.
 export const LOCK={
  green:{Icon:IconLockCheck,tone:'ok',label:'Every key was found in the last backup'},
  amber:{Icon:IconLockExclamation,tone:'changed',label:'A key or file changed since it was last known good'},
  red:{Icon:IconLockX,tone:'missing',label:'A key is missing from the last backup'}
 };
 const isStatic=site=>site?.config?.kind==='static';
-// 'none' and static sites have no padlock: no badge never suggests safety.
 export const keyState=site=>!isStatic(site)&&LOCK[site?.keys?.state]?site.keys.state:null;
 
 export function Padlock({state,className='map-lock'}){
@@ -31,7 +28,6 @@ export function ago(iso,now=Date.now()){
 }
 const place=location=>String(location||'').startsWith('file:')?location.slice(5):String(location||'').startsWith('env:')?'Environment of '+location.slice(4):'';
 
-// Plain words for the whole app: the card row and the panel agree.
 export function keysWords(site){
  const k=site?.keys,state=keyState(site);if(!state)return null;
  const missing=k.keys.filter(x=>x.status==='missing'),verified=k.keys.length>0&&k.keys.every(x=>x.status==='verified');
@@ -40,7 +36,6 @@ export function keysWords(site){
  return verified?`${k.keys.length} found, verified in a restore test`:`${k.keys.length} found, in last backup`;
 }
 
-// Apps page card row, after Schedule and before Retention.
 export function KeysRow({site}){
  const state=keyState(site),words=keysWords(site);if(!state)return null;
  const l=LOCK[state];
@@ -55,12 +50,10 @@ function keyStatus(k){
 }
 const changedName=c=>c.kind==='file'?c.item:'An app key';
 
-// Map panel, below the facts. `api` is the page's fetch helper; known-good needs an administrator and a fresh sign-in check.
 export function KeysSection({site,canEdit,api,onChanged}){
  const k=site?.keys;
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState(false);
  const guard=useGuard({reauth:(password,code)=>api('/auth/reauth',{password,code})}),askRef=useRef(null);
- // The sign-in check opens below the list in a scrolling panel: bring it into view.
  useEffect(()=>{if(guard.waiting)askRef.current?.scrollIntoView?.({block:'nearest'})},[guard.waiting]);
  if(!k||isStatic(site))return null;
  const none=!k.keys.length,changed=k.changed||[];

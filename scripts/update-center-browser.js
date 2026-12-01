@@ -4,8 +4,6 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 
-// Update Center UI against a mocked API (docs/update-center.md sections 4, 7 and 13). Only built assets are served, on
-// loopback; every /api response is a browser fixture. This proves the UI, never a real update, rollback or restart.
 const root=path.resolve('dist'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{
  const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname+(req.url==='/'?'index.html':''));
@@ -66,7 +64,6 @@ async function noWrap(page,scope){
 try{
  browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true}).catch(()=>chromium.launch({headless:true}));
 
- // 1. Overview, tabs, cards, switch, notes, history.
  {
   const mock=newMock(),{context,page}=await open(mock);
   const nav=page.getByRole('navigation').getByRole('button',{name:'Update Center, 1 update available'});
@@ -87,13 +84,11 @@ try{
   assert.equal(await heightOf(update),40);
   const cards=await page.locator('.uc-split>.card').evaluateAll(els=>els.map(el=>Math.round(el.getBoundingClientRect().height)));
   assert.equal(cards[0],cards[1],'Sibling cards mirror each other');
-  // 2.3.1: Automatic checks has only the switch (no footer row); the Host updater footer stays.
   assert.equal(await page.locator('.uc-split .card-footer').count(),1,'Only the Host updater card has a footer');
   assert.equal(await page.getByRole('button',{name:/^Turn (on|off)$/}).count(),0,'No Turn on/off link');
   await noWrap(page,'.uc-page');
   const toggle=page.getByRole('switch',{name:'Automatic checks'});
   assert.equal(await toggle.getAttribute('aria-checked'),'true');
-  // A pill switch (36x20 track, 16px thumb) inside a 44px hit area, untouched by the global button box styles.
   const sw=await toggle.evaluate(el=>{const r=el.getBoundingClientRect(),t=getComputedStyle(el,'::before'),k=getComputedStyle(el,'::after'),s=getComputedStyle(el);return {box:[Math.round(r.width),Math.round(r.height)],track:[t.width,t.height,t.borderTopLeftRadius],thumb:[k.width,k.height],fill:s.backgroundColor}});
   assert.deepEqual(sw.box,[44,44],'44px touch target');
   assert.deepEqual(sw.track,['36px','20px','9999px'],'pill track'); assert.deepEqual(sw.thumb,['16px','16px'],'16px thumb');
@@ -111,7 +106,6 @@ try{
   const hrefs=await rendered.locator('a').evaluateAll(els=>els.map(el=>el.href));
   assert.deepEqual(hrefs,['https://github.com/DahanItamar/DockNest/blob/v2.3.0/docs/upgrading.md','https://github.com/DahanItamar/DockNest/pull/1']);
   assert.ok(!(await rendered.textContent()).includes('highlights'),'Front matter is stripped');
-  // 2.3.1: History is a closed-by-default disclosure at the bottom of the Overview; old #/update-center/history links open the Overview.
   await page.getByRole('tab',{name:'Overview'}).click();
   const recent=page.getByRole('button',{name:'Recent updates',exact:true});
   assert.equal(await recent.getAttribute('aria-expanded'),'false');assert.equal(await page.locator('.uc-recent-list').count(),0);
@@ -120,10 +114,8 @@ try{
   await page.locator('.uc-recent-list li').first().waitFor();
   assert.equal(await page.locator('.uc-recent-list li').count(),4);assert.equal(await page.locator('table.hist').count(),0,'No history table');
   await page.getByText('Rolled back',{exact:true}).waitFor();
-  // A failed run the installed version (2.2.0) has already passed, for example after a manual upgrade, reads Superseded and has no report entry.
   assert.equal(await page.getByText('Superseded',{exact:true}).count(),1);assert.equal(await page.getByText('Rolled back',{exact:true}).count(),1);
   assert.equal(await page.getByRole('button',{name:'Open GitHub',exact:true}).count(),1,'Report entry on the rolled-back row only');
-  // 2.4.0: the row opens the update-failure review for that run (GET /api/updates/requests/r0), not Report a bug.
   await page.getByRole('button',{name:'Open GitHub',exact:true}).click();
   {const dialog=page.getByRole('dialog',{name:'Review what will be shared'});await dialog.waitFor();
    await dialog.getByText('Update failed: v2.1.0 to v2.1.5 (rolled back)').first().waitFor();
@@ -141,7 +133,6 @@ try{
   await context.close();
  }
 
- // 2. Setup card: live detection without a reload, and the not-responding state.
  {
   const mock=newMock({state:updateState({updater:{present:false,version:null,supported:false,selfUpdateFailed:false,blocked:false,status:'not-installed',lastHeartbeatAt:null},offer:{update:{version:'v2.3.0'},cli:null,blocked:null}})}),{context,page}=await open(mock,{hash:'#/update-center'});
   await page.getByRole('heading',{name:'Set up the host updater'}).waitFor();
@@ -161,7 +152,6 @@ try{
   await context.close();
  }
 
- // 3. Confirm dialog: re-authentication errors keep the values, then the lock view takes over.
  {
   const mock=newMock(),{context,page}=await open(mock,{hash:'#/update-center'});
   await page.getByRole('button',{name:'Update now'}).click();
@@ -182,7 +172,6 @@ try{
   mock.reauth=200;mock.request={status:409,body:{error:'raw',code:'UPDATER_LOW_DISK'}};await start.click();
   await dialog.getByRole('alert').getByText(/too little free disk space/).waitFor();
   assert.equal(await dialog.getByLabel('Password').getAttribute('aria-invalid'),null);
-  // 2.4.1: the updater names which limit applied and the earliest time a new run is allowed (red alert panel).
   const soon=new Date(Date.now()+40000).toISOString(),tomorrow=new Date(Date.now()+20*3600000).toISOString();
   mock.request={status:429,body:{error:'raw',code:'UPDATER_RATE_LIMITED',refusal:'rate-limited',limit:'cooldown',retryAt:soon}};await start.click();
   await dialog.getByRole('alert').getByText(/The updater waits 60 seconds between runs\. Try again at \d\d:\d\d\./).waitFor();
@@ -198,7 +187,6 @@ try{
   await context.close();
  }
 
- // Blocked hero: its Recent updates link opens the disclosure (no dead control), which also starts open.
  {
   const mock=newMock({state:updateState({state:'updater-blocked',offer:{update:null,cli:null,blocked:{code:'needs-host-ack',message:'Blocked fixture'}}})}),{context,page}=await open(mock,{hash:'#/update-center'});
   await page.getByRole('heading',{name:'Updates are blocked'}).waitFor();
@@ -210,7 +198,6 @@ try{
   await context.close();
  }
 
- // 4. Consent: asked once, Escape records nothing, ALREADY_DECIDED, no dialog afterwards.
  {
   const mock=newMock({state:updateState({state:'consent-pending',consent:{checkEnabled:null,decidedBy:null,decidedAt:null},check:null,offer:{update:null,cli:null,blocked:null}})}),{context,page}=await open(mock);
   const dialog=page.getByRole('dialog',{name:'Check GitHub daily for new versions?'});
@@ -242,7 +229,6 @@ try{
   await context.close();
  }
 
- // 5. The lock view replaces every route, for every role and signed out, on progress or on any 423.
  for(const auth of ['admin','operator',null]){
   for(const hash of ['','#/setup','#/update-center','#/enroll/'+'A'.repeat(43)]){
    const mock=newMock({auth,locked:true,progress:running}),{context,page}=await open(mock,{hash});
@@ -256,7 +242,6 @@ try{
   }
  }
  {
-  // Progress idle but an API call returns 423: the lock view appears and holds for two polls before it gives up.
   const mock=newMock({locked:true,progress:idle}),{context,page}=await open(mock);
   await page.getByRole('heading',{name:/Updating DockNest/,level:1}).waitFor();
   mock.locked=false;
@@ -264,7 +249,6 @@ try{
   await context.close();
  }
  {
-  // API unreachable on load (502 from the proxy during the restart): Reconnecting, then back to the running view.
   let down=true;
   const mock=newMock({locked:true,progress:running});
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage();
@@ -278,7 +262,6 @@ try{
   await context.close();
  }
 
- // 6. Result screens.
  {
   const mock=newMock({locked:true,progress:running}),{context,page}=await open(mock);
   await page.getByRole('heading',{name:'Updating DockNest to v2.3.0'}).waitFor();
@@ -298,7 +281,6 @@ try{
   await context.close();
  }
  {
-  // Retry stays disabled with a visible reason when the updater blocks the target.
   const mock=newMock({locked:true,progress:running,state:updateState({state:'updater-blocked',offer:{update:null,cli:null,blocked:{code:'needs-host-ack',message:'blocked'}}})}),{context,page}=await open(mock);
   await page.getByRole('heading',{name:'Updating DockNest to v2.3.0'}).waitFor();
   mock.locked=false;mock.progress={...running,state:'rolled_back',active:false,phase:'release'};
@@ -354,7 +336,6 @@ try{
   await context.close();
  }
 
- // 7. Report a bug: allow-listed fields only, new tab without opener or referrer, nothing sent to DockNest's server.
  for(const auth of ['admin','operator']){
   const mock=newMock({auth}),{context,page}=await open(mock);
   const github=[];
@@ -382,7 +363,6 @@ try{
   await context.close();
  }
 
- // 8. Mobile 390 px, light and dark: no horizontal scroll, stacked full-width actions, one row of tabs.
  for(const width of [390,320]){
   const mock=newMock(),{context,page}=await open(mock,{width,height:844,hash:'#/update-center'});
   await page.getByRole('heading',{name:'DockNest 2.3.0'}).waitFor();

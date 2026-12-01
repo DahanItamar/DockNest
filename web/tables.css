@@ -1,6 +1,4 @@
-/* 2.3.0 tables, pagination and backup library. Loaded after system.css; tokens only. */
 
-/* Jobs and Audit: fixed columns, 40px header, 56px rows, one line per row */
 .stable-table{--table-row-height:var(--row-height)}
 .stable-table .paged-content{min-height:var(--page-height,0px)}
 .stable-table tbody tr{height:var(--row-height)}
@@ -25,7 +23,6 @@
  .rebrand-page .data-table td .row-actions{flex-wrap:wrap}
 }
 
-/* Pagination: one control height, aligned columns */
 .rebrand-page .pagination{padding:12px 16px;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted)}
 .pagination-count,.pagination-page{font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .pagination-controls{grid-template-columns:112px minmax(96px,auto) 112px}
@@ -37,7 +34,6 @@
  .pagination-count,.pagination-page{font-size:var(--fs-caption)}
 }
 
-/* Backup library rows: aligned columns, frameless actions */
 .backup-group>summary{font-size:var(--fs-body);line-height:var(--lh-body)}
 .backup-site-name b{font-size:var(--fs-section);line-height:var(--lh-section)}
 .backup-group small{font-size:var(--fs-caption);line-height:var(--lh-caption);margin-top:0}
@@ -54,7 +50,6 @@
  .recovery-actions{justify-content:flex-end}
 }
 
-/* 2.3.1 phone pagination: compact, one row (Previous, Page X of Y, Next), 44px targets, count kept for screen readers. */
 @media(max-width:767px){
  .rebrand-page .pagination{padding:12px 0 0;border-top:0;background:transparent;gap:0}
  .rebrand-page .pagination .pagination-count{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -62,19 +57,15 @@
  .rebrand-page .pagination button{width:100%;height:44px;min-height:44px}
 }
 
-/* 2.4.1 pager gap: card pages keep one section gap between the last row of cards and the pager on every page, at every width. */
 .paginated-list.gapped>.paged-content{margin-bottom:var(--section-gap)}
 .rebrand-page .paginated-list.gapped>.pagination{border:1px solid var(--border-subtle);border-radius:var(--radius)}
 .rebrand-page .dash-site-history .paginated-list.gapped>.paged-content{margin-bottom:var(--edge)}
-/* Partial pages: the cards stretch to the reserved height so the pager keeps the same gap on every page. */
 .paginated-list.gapped.stable-page>.paged-content{display:flex;flex-direction:column}
 .paginated-list.gapped.stable-page>.paged-content>.paged-measure{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 .paginated-list.gapped.stable-page>.paged-content>.paged-measure>.card-grid,.paginated-list.gapped.stable-page>.paged-content>.paged-measure>.storage-grid{flex:1 1 auto}
 
-/* 2.4.1 audit: the details icon never widens its cell. */
 .data-table td .audit-actions{min-width:0;width:auto;justify-content:flex-end}
 
-/* 2.4.1 phones: the pager keeps the same 24px gap under the last card or row as on desktop; the audit details icon sits on its label row. */
 @media(max-width:767px){
  .paginated-list.gapped>.paged-content{margin-bottom:0}
  .rebrand-page .paginated-list>.pagination{margin-top:var(--section-gap);padding:0}
@@ -85,7 +76,6 @@
  .rebrand-page .data-table.mobile-table td.audit-details .audit-actions{width:auto;flex:none}
 }
 
-/* Access accounts: proportional columns, frameless right-aligned actions */
 .access-table .data-table td small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--text-muted);font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .access-table .data-table td.num:last-child .row-actions{justify-content:flex-end}
 .access-table .row-actions button{padding:0;min-height:0;height:auto;border:0;background:var(--transparent);color:var(--link);font-size:var(--fs-body);line-height:var(--lh-body);white-space:nowrap}
@@ -94,7 +84,6 @@
 .access-table .your-account{color:var(--text-muted);font-size:var(--fs-caption)}
 @media(max-width:767px){.access-table .data-table td.num:last-child .row-actions{justify-content:flex-start}.access-table .data-table td.num{text-align:left}}
 
-/* Jobs list: the steps of one restore test, folded under its row. */
 .rebrand-page .data-table tbody tr.test-step{height:auto}
 .rebrand-page .data-table tbody tr.test-step td{height:40px;background:var(--surface-muted)}
 .rebrand-page .data-table tbody tr.test-step td.step{padding-left:56px}

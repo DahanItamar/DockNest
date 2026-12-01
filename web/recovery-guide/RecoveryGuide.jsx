@@ -4,8 +4,6 @@ import {StatusLabel,AlertPanel} from '../system.jsx';
 import {ExportDialog} from './ExportDialog.jsx';
 import './recovery-guide.css';
 
-// The Recovery Guide page (docs/recovery-guide.md): the guide as plain numbered steps, made from what DockNest knows now.
-// The words "Verified" and "Not verified" follow the server's own status for each app; nothing is claimed here.
 const Steps=({items})=><ol className="rb-steps">{items.map((item,i)=><li key={i}><span>{item.text??item}{item.command&&<pre className="rg-cmd"><code>{item.command}</code></pre>}</span></li>)}</ol>;
 const Table=({head,rows})=><div className="data-table-wrap rg-table"><table className="data-table"><thead><tr>{head.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-label={head[j]}>{cell}</td>)}</tr>)}</tbody></table></div>;
 const testState=text=>/^Passed/.test(text)?'success':/^(Failed|Could not)/.test(text)?'failed':'queued';

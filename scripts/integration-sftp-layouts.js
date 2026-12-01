@@ -1,11 +1,3 @@
-// SFTP folder layouts users report (#306, src/storage/sftp.js makeRemoteDirectory) on the real OpenSSH storage host
-// (hosts[2]). Called by scripts/integration-linux.js. A non-root account in a ChrootDirectory whose share root is owned
-// by root and which can write only in its own subfolder (a NAS share, or a hosted storage-box account): the connection
-// test passes for /share/docknest, a real site backup publishes there and restores on the second host. A folder the
-// account cannot create and a folder it cannot write to fail the test with the fixed messages, which hold no path.
-// Real OpenSSH answers mkdir of an existing folder with SSH_FX_FAILURE, so the branch for servers that answer
-// PERMISSION_DENIED for an existing share root (UGOS Pro, #306) stays covered by the in-process fixture in
-// tests/append-only-sftp.test.js. The password is a throwaway value and is never printed.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -26,8 +18,6 @@ export async function runSftpLayoutsScenario({ run, until, hosts, servers, db, r
     child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('Fixture password provisioning failed')));
     child.stdin.end(USER + ':' + password + '\n');
   });
-  // The chroot and the share root belong to root (OpenSSH requires it for the chroot); the account owns only docknest/.
-  // readonly/ and its probe folder exist but belong to root, so the account can enter them and write nothing.
   await sh(`mkdir -p ${CHROOT}/share/docknest ${CHROOT}/share/readonly/.docknest-probe && chown root:root ${CHROOT} ${CHROOT}/share && chmod 755 ${CHROOT} ${CHROOT}/share ${CHROOT}/share/readonly ${CHROOT}/share/readonly/.docknest-probe && chown ${USER}:${USER} ${CHROOT}/share/docknest && chmod 700 ${CHROOT}/share/docknest`);
   await sh(`printf '\\nMatch User ${USER}\\n  ChrootDirectory ${CHROOT}\\n  ForceCommand internal-sftp\\n  AllowTcpForwarding no\\n' >> /etc/ssh/sshd_config`);
   await run('kill', '--signal', 'HUP', storageHost);
@@ -75,7 +65,6 @@ export async function runSftpLayoutsScenario({ run, until, hosts, servers, db, r
   } finally {
     if (copyId) await run('exec', hosts[1], 'docker', 'rm', '-f', copyId).catch(() => {});
     await run('exec', hosts[0], 'docker', 'rm', '-f', 'nas-site').catch(() => {});
-    // Later scenarios must not pick this destination up (recovery kits go to every main destination).
     db.prepare('DELETE FROM site_storage WHERE site_id=?').run(siteId);
   }
 }

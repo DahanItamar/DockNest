@@ -1,9 +1,7 @@
 import {engineTestedVersions,releaseEvidenceIds} from '../shared/database-engines.js';
-// Each engine declares its release evidence in shared/database-engines.js: shared native records, Redis or MongoDB.
 const requiredEngines=releaseEvidenceIds('engines');
 const MONGO_CHECKS=['native version','clean shutdown consistency','network-none document-count recovery','restore test document count','source live-change preserved','real SIGKILL rejection and source recovery','credential-less auth refused','missing mongosh refused'];
 const imageEvidence=item=>/^sha256:[a-f0-9]{64}$/.test(item?.imageId)&&Array.isArray(item.digests)&&item.digests.some(digest=>/@sha256:[a-f0-9]{64}$/.test(digest));
-// One passed record per tested MongoDB major (the CI matrix), each with its exact version, image and every check.
 function mongoBlockers(records){
  return releaseEvidenceIds('mongo').flatMap(id=>engineTestedVersions(id).filter(major=>!(Array.isArray(records)&&records.some(item=>item?.status==='passed'&&item.engine===id&&typeof item.version==='string'&&item.version.startsWith(major+'.')&&/^\d+\.\d+\.\d+$/.test(item.version)&&imageEvidence(item)&&MONGO_CHECKS.every(check=>item.checks?.includes(check))))).map(major=>'Missing native MongoDB '+major+' capture/restore and forced-kill evidence'));
 }

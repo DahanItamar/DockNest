@@ -2,10 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Keys safe UI (docs/keys-safe.md) against a mocked API: the padlock on Map nodes, the Keys section of the Map panel, the
-// Keys row on app cards, "Mark as known-good" behind the sign-in re-check, the Recovery kit check card on Self Backup and the
-// ownership notes of the move review. 1280 and 390 px, light and dark, no horizontal scroll, and no key material anywhere in
-// the page. Fictional names only. Run against a server: TEST_BASE_URL=http://127.0.0.1:3000. SHOTS_DIR also writes screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',shots=process.env.SHOTS_DIR,now=Date.now(),past=ms=>new Date(now-ms).toISOString();
 if(shots)await mkdir(shots,{recursive:true});
 const DAY=86400000,HOUR=3600000;
@@ -27,7 +23,6 @@ const state=list=>({servers:[{id:'s1',name:'Server 1',host:'srv.example.invalid'
  sites:list,policies:list.map(s=>({siteId:s.id,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})),backups:[],jobs:[],restores:[],audit:[],storage:{used:0,total:1e12}});
 const kitState=kitCheck=>({settings:{enabled:true,schedule:'0 3 * * *',timezone:'UTC',hasPassphrase:true},destination:{available:true,name:'Backup Box',recoveryDirectory:'docknest'},latest:{id:'sb1',finishedAt:past(6*HOUR),size:2048,checksum:'0'.repeat(64),storage:{mode:'remote',name:'Backup Box'}},active:null,kitCheck,emergency:{split:false}});
 const mock={known:[],needReauth:true,busy:false,reauths:0,kit:{last:{checkedAt:past(3*HOUR),result:'passed',reason:null},active:false},kitPosts:[],runs:[],writes:[],list:sites,previews:0,requests:[]};
-// A move preview with the three ownership findings of the ADR (the shape the helper adds to the move checks).
 const preview=({siteId,targetServerId})=>({id:'m1',siteId,targetServerId,ok:false,verdict:'blocked',sentence:'Cannot move.',needsMoveAnyway:false,estimateSeconds:180,downtimeSeconds:30,undoDays:7,preflightHash:'h',
  blockers:['/srv/shop/uploads already exists on Server 2 and is not empty.'],warnings:[{id:'owner-map',text:'Server 2 runs Docker with user namespace remapping, so files owned by UID 1000 will show as a different owner inside the containers.',advanced:false},{id:'noexec',text:'x',advanced:true}],
  advanced:{ports:[],checks:[
@@ -74,7 +69,6 @@ async function open(theme,width,{role='admin',route='Map',self=kitState(mock.kit
 }
 const shot=async(page,name,theme,width)=>{if(shots)await page.screenshot({path:`${shots}/${name}-${width}-${theme}.png`,animations:'disabled'})};
 const noOverflow=async page=>{try{await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth,null,{timeout:5000})}catch(e){const w=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,6).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right)));throw new Error('horizontal scroll: '+JSON.stringify(w))}};
-// Key material: a base64 or hex run of 24 or more characters, a "base64:" prefix or a PEM header would mean a value leaked into the page.
 const noKeyMaterial=async(page,why)=>{const text=await page.evaluate(()=>document.body.innerText+' '+[...document.querySelectorAll('[title],[aria-label],input')].map(e=>[e.title,e.getAttribute('aria-label'),e.value].filter(Boolean).join(' ')).join(' '));
  const long=text.replace(/\/[\w./-]+/g,'').match(/[A-Za-z0-9+/=_-]{24,}/);
  assert.equal(long,null,'no long token in the page: '+why+' '+long);
@@ -84,7 +78,6 @@ const fresh=()=>{Object.assign(mock,{previews:0,known:[],needReauth:true,busy:fa
 
 for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',390]]){
  const phone=width<500;fresh();
- // Apps page: one Keys line per app with keys, in the status colour and plain words; none for Media and Landing.
  let page=await open(theme,width,{route:'Apps & Schedules'});
  await page.waitForFunction(()=>document.querySelectorAll('.site-card').length>=4);
  const row=name=>page.locator('.site-card',{hasText:name}).locator('.def-row',{hasText:'Keys'});
@@ -96,7 +89,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await shot(page,'keys-card',theme,width);
  await page.close();
 
- // Map: padlock on each node with keys and none otherwise; the panel lists names, places, fingerprints and states.
  page=await open(theme,width);
  if(!phone){
   await page.waitForSelector('[data-node="site:'+SHOP+'"]');
@@ -127,7 +119,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
   await keys.scrollIntoViewIfNeeded();await shot(page,'keys-panel-none',theme,width);
   await openSite(page,LAND);
   assert.equal(await panel.locator('.keys-section').count(),0,'static websites have no keys section');
-  // Changed: mark as known-good needs the sign-in check, then the call goes through once.
   await openSite(page,WIKI);
   await keys.getByText('/srv/wiki/compose.yaml',{exact:true}).waitFor();
   await keys.getByText(/Changed 2 days ago, newer than the last backup/).waitFor();
@@ -154,7 +145,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  }
  await page.close();
 
- // Self Backup: Recovery kit check in its three states.
  for(const [name,kit,assertions] of [
   ['ok',{last:{checkedAt:past(3*HOUR),result:'passed',reason:null,kitDate:past(4*HOUR)},active:false},async p=>{await p.getByText(/Opened on .* with the saved passphrase/).waitFor();await p.getByText('Kit checked',{exact:true}).waitFor();await p.getByText(/^Kit from /).waitFor();await p.getByText('It cannot prove your own copy of the passphrase is right.',{exact:false}).waitFor()}],
   ['failed',{last:{checkedAt:past(3*HOUR),result:'failed',reason:'hashes',kitDate:past(4*HOUR)},active:false},async p=>{await p.getByText(/^Kit from /).waitFor();await p.getByText(/Did not open on/).waitFor();await p.getByRole('alert').getByText('The newest kit did not open: its checksum differs.',{exact:false}).waitFor();await p.getByRole('button',{name:'Make a new kit'}).waitFor()}],
@@ -177,7 +167,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  }
 }
 
-// Failure and role paths (one pass, light 1280).
 {
  fresh();mock.busy=true;
  let page=await open('light',1280);
@@ -195,7 +184,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.locator('.map-panel .keys-section').getByText('/srv/wiki/compose.yaml',{exact:true}).waitFor();
  assert.equal(await page.locator('.map-panel .keys-section button').count(),0,'a viewer sees the state and no action');
  await page.close();
- // Move review: the three ownership findings are their own notes, the block stays a block, nothing is joined into one note.
  fresh();
  page=await open('light',1280);
  await page.locator('[data-node="site:'+SHOP+'"]').focus();await page.keyboard.press('Enter');

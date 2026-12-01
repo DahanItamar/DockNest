@@ -6,10 +6,6 @@ import { useReauth } from '../connections/ConnectionDialog.jsx';
 import { timeZoneOptions } from '../time-zones.js';
 import { ACCENTS, MAX_RECIPIENTS, accentVar, parseRecipients } from './model.js';
 
-// New or edit client (docs/client-reports.md "Clients"). Name, apps, branding text, two privacy ticks (both off), the monthly
-// email (Connection, time zone, up to 3 recipients) and Save as the one main button. Saved recipients are shown masked and
-// replaced as a whole; changing them asks for a fresh sign-in check, which the shared re-verify step handles. A modal dialog
-// on desktop, a bottom sheet on phones.
 export function ClientDialog({ client, item, sites, onClose, onSaved, onDeleted, onOpenConnections }) {
   const edit = !!item, ref = useRef(null), nameRef = useRef(null), guard = useReauth(client);
   const [name, setName] = useState(item?.name || ''), [apps, setApps] = useState(() => new Set(item?.apps || [])), [filter, setFilter] = useState('');
@@ -44,7 +40,6 @@ export function ClientDialog({ client, item, sites, onClose, onSaved, onDeleted,
     if (issues.length || busy) return;
     setBusy(true); setError(null);
     await guard.run(async () => {
-      // Apps that were removed from DockNest stay out of the list; recipients go only when typed (saved ones are never sent back).
       const body = { name: name.trim(), agency: agency.trim() || null, contact: contact.trim() || null, accent, include: { serverNames, findingTitles }, apps: [...apps].filter(id => sites.some(site => site.id === id)), timezone, scheduleEnabled: enabled, connectionId: connectionId || null, ...(typed ? { recipients: recipients.list } : {}) };
       const result = edit ? await client.update(item.id, body) : await client.create(body);
       await onSaved(result, !edit);

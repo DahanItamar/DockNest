@@ -1,8 +1,3 @@
-// The 2.8 alert routes (/api/alerts/credentials, /api/alerts/channels) were removed when the Map moved to the
-// Connections routes (docs/alert-channels.md, "API"). Their store functions stay as the 2.8 view of the Connections store,
-// so the upgrade tests keep proving that a 2.8 setup reads and behaves the same after the upgrade. This calls those store
-// functions the way the old routes did and answers like them: { status, body }, 201 on create, the store's status and
-// sentence on an error. Test-only; no route reaches it.
 export function legacyCalls({ store, delivery, actor = 'test', record = () => {} }) {
   const answer = (status, body) => { record(JSON.stringify(body)); return { status, body }; };
   const routes = {
@@ -23,7 +18,7 @@ export function legacyCalls({ store, delivery, actor = 'test', record = () => {}
     'DELETE rules/:id': (_body, id) => store.deleteRule(id, actor),
   };
   return async (method, route, body) => {
-    const parts = route.split('?')[0].split('/').filter(Boolean).slice(1); // drop "alerts"
+    const parts = route.split('?')[0].split('/').filter(Boolean).slice(1);
     const key = `${method} ${parts.length ? [parts[0], ...(parts[1] ? [':id'] : []), ...parts.slice(2)].join('/') : 'alerts'}`;
     const handler = routes[key]; if (!handler) throw new Error(`No 2.8 route ${key}`);
     try {

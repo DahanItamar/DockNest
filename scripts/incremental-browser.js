@@ -1,6 +1,3 @@
-// Incremental backups (2.12.0 UI) on the real app with the incremental API mocked from the contract.
-// Real server and database for the shell; /api/state is patched with `incremental` on sites and chain fields on backups.
-// Synthetic data only. SHOTS_DIR=<folder> saves the design-board screenshots (light, dark, 390px).
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -19,10 +16,9 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 db.prepare("INSERT INTO settings VALUES('worker_heartbeat',?)").run(JSON.stringify({ running: true, lastSeen: now }));
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run('server-1', 'Production', 'localhost', 22, 'root', 'synthetic', '0'.repeat(64), now);
 const GB = 1e9, MB = 1e6, SITE = 'cinderbean.example.com';
-// site-1 history, oldest first: chain A (full + 6 increments), then chain B (full + 1 increment).
 const PLAN = [['A', 0, 3.2 * GB], ['A', 1, 410 * MB], ['A', 2, 380 * MB], ['A', 3, 520 * MB], ['A', 4, 290 * MB], ['A', 5, 640 * MB], ['A', 6, 350 * MB], ['B', 0, 3.3 * GB], ['B', 1, 420 * MB]];
 const CHAIN_IDS = { A: randomUUID(), B: randomUUID() };
-const meta = {}; // backup id -> chain fields
+const meta = {};
 const ids = [];
 db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run('site-1', 'server-1', SITE, '{}', now);
 db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run('site-2', 'server-1', 'pawmeadow.com', '{}', now);
@@ -97,7 +93,6 @@ const oneLine = async (locator, label) => { for (const button of await locator.a
 const noScrollbar = async (dialog, label) => assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), label + ': dialog has no sideways scroll');
 
 const next = page => page.getByRole('button', { name: /^Recovery points for .* next page$/ });
-// Walk the pager from the first page until the control for a backup is on screen, then click it.
 async function reveal(page, name) {
   const first = page.getByRole('button', { name: /^Recovery points for .* previous page$/ });
   while (await first.isEnabled()) await first.click();
@@ -109,7 +104,6 @@ async function reveal(page, name) {
   throw new Error('not found: ' + name);
 }
 const wide = { width: 1280, height: 900 }, phone = { width: 390, height: 844 };
-// The app's Backup schedule dialog, with its settings expanded.
 const openSiteDialog = async (page, site, name) => { await page.locator('.site-card', { hasText: site }).getByRole('button', { name: /^Change backup type for/ }).click(); const dialog = page.getByRole('dialog', { name }); await dialog.locator('.choice-disclose').click(); return dialog; };
 const openGroup = async page => { await page.locator('details.backup-group', { hasText: SITE }).locator('summary').click(); };
 
@@ -117,7 +111,7 @@ try {
   browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
   for (const [viewport, scheme] of [[wide, 'light'], [wide, 'dark'], [phone, 'light'], [phone, 'dark']]) {
     const tag = (viewport.width === 1280 ? '1280' : '390') + '-' + scheme, label = tag;
-    { // Sites page and the settings dialog: on, off, full fallback.
+    {
       const fallback = { ...SETTINGS, 'site-1': settingsOf('site-1', { fullNext: true, fullNextReason: 'snapshot-mismatch', fullNextMessage: 'The saved file list on the server no longer matched the last backup, so the next backup is full and starts a new chain.' }) };
       const { context, page, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Apps & Schedules');
@@ -144,11 +138,11 @@ try {
       const second = await open(viewport, scheme, { settings: fallback });
       await go(second.page, viewport, 'Apps & Schedules');
       dialog = await openSiteDialog(second.page, SITE, 'Backup schedule');
-      await dialog.locator('.choice-facts dd', { hasText: 'Full (starts this plan)' }).waitFor(); // A fact, not a warning (issue #314).
+      await dialog.locator('.choice-facts dd', { hasText: 'Full (starts this plan)' }).waitFor();
       await shot(second.page, 'setting-fallback-' + tag);
       await second.context.close();
     }
-    { // Settings errors: out-of-range interval stays on the field; a server refusal is a red alert panel.
+    {
       const { context, page, calls } = await open(viewport, scheme, { onApi: ({ path, method, route }) => { if (method === 'PUT' && /incremental$/.test(path) && refuse.length) return route.fulfill({ status: 409, json: { error: 'x', code: refuse.shift() } }); } });
       await go(page, viewport, 'Apps & Schedules');
       const dialog = await openSiteDialog(page, SITE, 'Backup schedule');
@@ -163,11 +157,10 @@ try {
       assert.match(await alert.evaluate(el => el.className), /alert-error/, label + ': red alert panel');
       await shot(page, 'setting-error-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
-      // No separate full-backup action (issue #314): Back up now makes the next backup of the plan.
       assert.equal(await page.getByRole('button', { name: /full now/i }).count(), 0, label + ': no full-backup button');
       await context.close();
     }
-    { // Backup list and chain dialog.
+    {
       const { context, page, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Backups');
       await openGroup(page);
@@ -199,7 +192,7 @@ try {
       assert.deepEqual(errors, [], label);
       await context.close();
     }
-    { // Storage report: real measured saving; and an older server without the field.
+    {
       const { context, page, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Storage');
       const tile = page.locator('.dash-metric', { hasText: 'Space saved' });

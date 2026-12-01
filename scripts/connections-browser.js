@@ -4,10 +4,6 @@ import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {providerList} from '../src/alerts/providers/index.js';
 
-// Administration, Connections against a mocked API that behaves like the real one (docs/alert-channels.md, "API"):
-// write-only secrets (`<key>Set` flags), REAUTH_REQUIRED on Connection writes, 409 CONNECTION_IN_USE, the operator
-// setting, and one fixed sentence for a failed operator test. Fictional names, tokens and addresses only.
-// Run against a server that serves the built app: TEST_BASE_URL=http://127.0.0.1:3000. SHOTS_DIR also writes pictures.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 const providers=providerList(),errors=[];
@@ -86,7 +82,6 @@ const dialog=page=>page.locator('dialog.cx-dialog[open]');
 async function fits(page,label){const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow '+o.sw+'>'+o.cw)}
 async function shot(page,name){if(shots){await page.waitForTimeout(80);await page.screenshot({path:path.join(shots,name+'.png')})}}
 async function pickProvider(d,label){await d.locator('.cx-combo').first().click();const pop=d.page().locator('.cx-pop');await pop.getByRole('searchbox').fill(label.slice(0,4));await pop.getByRole('option',{name:label,exact:true}).click();await pop.waitFor({state:'detached'})}
-// Fictional values that pass each provider's own validation.
 const FILL={
  telegram:{token:'123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x',chatId:'-1001234567890'},
  email:{host:'smtp.fastmail.com',port:'587',username:'alerts@harborpaws.com',password:'fixture-pass',from:'alerts@harborpaws.com',to:'ops@harborpaws.com, dana@harborpaws.com'},
@@ -123,7 +118,6 @@ async function emptyAndList(scheme){
  await row('Phone alerts').getByText('Failed · yesterday').waitFor();
  await row('Old Slack').getByText('Not used').waitFor();await row('Old Slack').getByText('Not tested').waitFor();
  await row(RTL).getByText('Add the chat ID').waitFor();
- // Straight columns: every cell of a column starts at the same x; the long name and the long "Used by" are cut, not wrapped
  const xs=await table.locator('tbody tr').evaluateAll(rows=>rows.map(r=>[...r.children].map(td=>Math.round(td.getBoundingClientRect().left))));
  for(const r of xs)assert.deepEqual(r,xs[0],'aligned columns');
  const heights=await table.locator('tbody tr').evaluateAll(rows=>rows.map(r=>Math.round(r.getBoundingClientRect().height)));
@@ -131,11 +125,9 @@ async function emptyAndList(scheme){
  assert.equal(await row(LONG).locator('b').getAttribute('title'),LONG);
  assert.ok(await row(LONG).locator('b').evaluate(e=>e.scrollWidth>e.clientWidth),'a long name is cut with an ellipsis');
  assert.equal(await row(RTL).locator('b').textContent(),RTL,'right-to-left name intact');
- // No icon boxes: provider icons have no background or border
  assert.ok(await table.locator('.cx-prov svg').first().evaluate(e=>{const s=getComputedStyle(e.parentElement);return s.borderStyle==='none'||s.borderWidth==='0px'}),'no icon border');
  await fits(page,'list '+scheme);
  await shot(page,`connections-1440-${scheme}`);
- // Send test from a row: success updates the row; every error class shows its own sentence
  await row('Team Discord').getByRole('button',{name:'Send test with Team Discord'}).click();
  await page.getByText('Team Discord: Delivered.').waitFor();await row('Team Discord').getByText('Delivered · just now').waitFor();
  for(const sentence of ['Discord does not accept this webhook. Create a new one and paste it again.','Discord could not find the destination. Check the address.','Discord refused the message.','Discord is not answering right now.','Discord could not be reached.','The server answered with a redirect. Paste the final URL.','Discord asked DockNest to slow down.']){
@@ -143,7 +135,6 @@ async function emptyAndList(scheme){
   await page.getByRole('alert').getByText('Team Discord: '+sentence).waitFor();
  }
  db.testError=null;await row('Team Discord').getByText('Failed · just now').waitFor();
- // Delete while in use: the nodes are named and Delete stays off; an unused one goes after a re-verification
  await row('My WhatsApp').getByRole('button',{name:'Delete My WhatsApp'}).click();
  const del=page.locator('dialog.cx-confirm[open]');await del.getByText('Ops WhatsApp, Weekend alerts').waitFor();
  assert.equal(await del.getByRole('button',{name:'Delete'}).isDisabled(),true);
@@ -153,14 +144,12 @@ async function emptyAndList(scheme){
  await del.getByRole('button',{name:'Delete'}).click();await del.getByText('Please confirm it is you').waitFor();
  await del.getByLabel('Password').fill('pw');await del.getByLabel('Authenticator code').fill('123456');await del.getByRole('button',{name:'Verify and continue'}).click();
  await page.getByText('Old Slack is deleted.').waitFor();assert.ok(db.calls.some(c=>c[0]==='delete'));
- // Settings: two slim switches, each asks for a re-verification
  const sw=page.getByRole('switch',{name:'Operators can manage alerts'});assert.equal(await sw.getAttribute('aria-checked'),'true');
  const box=await sw.evaluate(e=>{const s=getComputedStyle(e,'::before');return {w:s.width,h:s.height,r:s.borderRadius}});assert.deepEqual([box.w,box.h],['36px','20px'],'slim pill switch');
  db.needReauth=true;await sw.click();await page.locator('.cx-settings').getByText('Please confirm it is you').waitFor();
  await page.locator('.cx-settings').getByLabel('Password').fill('pw');await page.locator('.cx-settings').getByLabel('Authenticator code').fill('123456');await page.locator('.cx-settings').getByRole('button',{name:'Verify and continue'}).click();
  await page.waitForFunction(()=>document.querySelector('[role=switch][aria-labelledby="cx-operators"]').getAttribute('aria-checked')==='false');
  assert.ok(db.calls.some(c=>c[0]==='settings'&&c[1]==='{"operatorsManage":false}'));
- // Certificate warning (2.14): 1 to 90 days; Save is off until a valid change, then sends only that setting
  const days=page.getByLabel('Certificate warning'),save=page.locator('.cx-days-row').getByRole('button',{name:'Save'});
  assert.equal(await days.inputValue(),'14');assert.equal(await save.isDisabled(),true);
  await days.fill('0');await page.locator('.cx-settings').getByText('Enter 1 to 90.').waitFor();assert.equal(await save.isDisabled(),true);assert.equal(await days.getAttribute('aria-invalid'),'true');
@@ -217,12 +206,10 @@ async function editAndReauth(scheme){
  await d.getByLabel('Password').fill('pw');await d.getByLabel('Authenticator code').fill('123456');await d.getByRole('button',{name:'Verify and continue'}).click();
  await d.waitFor({state:'detached'});
  assert.deepEqual(JSON.parse(db.calls.find(c=>c[0]==='update')[1]),{values:{token:'987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_y'}},'only the replaced secret is sent');
- // Changing a server asks for the saved secret again (the API rule, shown before it refuses)
  await page.getByRole('button',{name:'Edit Mail account'}).click();await d.waitFor();
  await d.locator('input[data-key="host"]').fill('smtp.other.example');
  await d.getByText('Enter it again: it goes to the new mail server.').waitFor();assert.equal(await d.getByRole('button',{name:'Save'}).isDisabled(),true);
  await d.getByRole('button',{name:'Cancel'}).click();await d.waitFor({state:'detached'});
- // A server error names its field, which is marked and focused
  await page.getByRole('button',{name:'New connection'}).first().click();await d.waitFor();await pickProvider(d,'Telegram');
  await d.locator('input[data-key="token"]').fill('not-a-token');await d.locator('input[data-key="chatId"]').fill('-1001');
  await d.getByRole('button',{name:'Save'}).click();await d.getByText('Paste the bot token exactly as BotFather shows it.').waitFor();
@@ -231,7 +218,6 @@ async function editAndReauth(scheme){
  await context.close();
 }
 
-// The header's New connection is clickable before the list has loaded; that click must not be lost (it used to be, which made the keyboard test time out on a slow runner).
 async function clickBeforeListLoads(){
  let release;const {context,page}=await open({kind:'empty',nav:false});
  db.hold=new Promise(r=>{release=r});
@@ -252,7 +238,6 @@ async function keyboardOnly(){
  assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('cx-combo')),true,'focus starts on Provider');
  await page.keyboard.press('ArrowDown');await page.locator('.cx-pop').waitFor();
  assert.equal(await page.evaluate(()=>document.activeElement.type),'search','search has focus');
- // The list opens downward, below its button, and has no scrollbar unless it must
  const b=await d.locator('.cx-combo').first().boundingBox(),pop=await page.locator('.cx-pop').boundingBox();assert.ok(pop.y>=b.y+b.height,'opens downward');
  await page.keyboard.type('ntf');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
  await page.locator('.cx-pop').waitFor({state:'detached'});
@@ -272,7 +257,6 @@ async function phone(scheme){
  const cells=await page.locator('tbody tr').first().locator('td').evaluateAll(t=>t.map(td=>getComputedStyle(td,'::before').content));
  assert.deepEqual(cells,['"Name"','"Provider"','"Used by"','"Last test"','"Actions"'],'each value keeps its label on a phone');
  await shot(page,`connections-390-${scheme}`);
- // The certificate warning row stacks on a phone and still fits
  const row=await page.locator('.cx-days-row').boundingBox(),control=await page.locator('.cx-days-control').boundingBox();
  assert.ok(control.y>=row.y+20&&control.x+control.width<=390,'days and Save sit under the label on a phone');
  await page.locator('.cx-days-row').scrollIntoViewIfNeeded();await shot(page,`connections-settings-390-${scheme}`);
@@ -288,7 +272,6 @@ async function manyAndRoles(){
  {const {context,page}=await open({kind:'many'});
   await page.getByText('1-10 of 55').waitFor();await page.getByRole('button',{name:'Connections next page'}).click();await page.getByText('11-20 of 55').waitFor();
   assert.equal(await page.locator('tbody tr').count(),10);await context.close();}
- // An operator with the setting on: Other is shown, not editable; no settings; a failed test is one sentence
  {const {context,page}=await open({role:'operator'});
   assert.equal(await page.locator('.cx-settings').count(),0,'settings are for administrators');
   await page.getByRole('button',{name:'View Home automation hook'}).click();const d=dialog(page);
@@ -296,14 +279,11 @@ async function manyAndRoles(){
   await d.getByRole('button',{name:'Close',exact:true}).click();await d.waitFor({state:'detached'});
   db.testError='Telegram does not accept this bot token.';await page.getByRole('button',{name:'Send test with Ops bot'}).click();
   await page.getByText('Ops bot: DockNest could not deliver to this address.').waitFor();db.testError=null;
-  // Losing permission mid-session: the next state hides the page; the API refuses
   db.access=false;await page.waitForFunction(()=>![...document.querySelectorAll('.berry-sidebar nav button')].some(b=>b.textContent==='Connections'),null,{timeout:12000});
   await page.getByText('Alerts are managed by an administrator').waitFor();
   await context.close();}
- // Legacy changes made in 2.9 after the upgrade
  {const {context,page}=await open({nav:false});db.legacyChanged=true;await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Connections',exact:true}).click();
   await page.getByText('Alert changes made in an older DockNest version are not shown here. Enter them again.').waitFor();await context.close();}
- // The job link in an alert opens that job after sign-in, then the address is plain again
  {const {context,page}=await open({nav:false,path:'/?job=job-0001-aaaa'});
   await page.locator('dialog.job-dialog[open]').waitFor();assert.equal(await page.evaluate(()=>location.search),'');
   await page.getByRole('heading',{level:1,name:'Job Activity'}).waitFor();await context.close();}

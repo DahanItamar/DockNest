@@ -15,7 +15,6 @@ const { db, id } = await import('../src/db.js');
 const { digest, seal } = await import('../src/crypto.js');
 const { imageNotes, whatsNewFor } = await import('../src/updates/routes.js');
 const running = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
-// 0: admin from before the release first started; 1: admin created after it; 2: operator.
 const users = [id(), id(), id()], created = ['2020-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z'], csrf = 'fixture-csrf', tokens = users.map(() => randomBytes(32).toString('base64url'));
 for (const [index, user] of users.entries()) {
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, `${user}@example.invalid`, 'fixture', seal('JBSWY3DPEHPK3PXP'), '[]', created[index], `User ${index}`, index === 2 ? 'operator' : 'admin');

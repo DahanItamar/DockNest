@@ -34,7 +34,6 @@ test('a failure after the switch never rolls back: the owner decides, the new co
   assert.deepEqual(nextAction(move({ options }), steps(options, ['preflight', 'backup', 'deploy_test'], { test: { state: 'failed', attempt: 1 } })), { type: 'transition', to: 'rolling_back' }, 'before the switch a failure still undoes the copy');
   assert.ok(canTransition('waiting', 'switching_back'), 'Cancel and go back while waiting for DNS');
 });
-// Steps with the first `done` steps finished (resources recorded) and the rest pending.
 function steps(options, doneNames = [], extra = {}) {
   return initialSteps('move', options).map(step => doneNames.includes(step.step) ? { ...step, state: 'done', attempt: 1, resources: { created: step.step } } : step).map(step => extra[step.step] ? { ...step, ...extra[step.step] } : step);
 }
@@ -136,7 +135,6 @@ test('cancel is allowed only before the switch, and undoes what was changed', ()
     assert.equal(decision.allowed, false); assert.match(decision.reason, /Switch back/);
   }
   for (const state of ['completed', 'retention_expired', 'switching_back', 'rolled_back', 'cancelled', 'rolling_back']) assert.equal(cancelDecision(move({ state }), steps(manual)).allowed, false, state);
-  // A requested cancel is honoured at the next step boundary.
   assert.deepEqual(nextAction(move({ cancel_requested: 1 }), steps(manual, ['preflight', 'backup', 'deploy_test'])), { type: 'transition', to: 'rolling_back' });
   assert.deepEqual(nextAction(move({ cancel_requested: 1 }), steps(manual, ['preflight'])), { type: 'transition', to: 'cancelled' });
   assert.deepEqual(nextAction(move({ cancel_requested: 1, options: cloudflare }), steps(cloudflare, ['preflight', 'backup', 'deploy_test', 'test', 'final_sync', 'deploy_final', 'switch_dns'])), { type: 'transition', to: 'waiting', waiting_for: 'dns' }, 'after the switch a late cancel request is ignored');
@@ -148,18 +146,15 @@ test('rollback undoes in reverse order, resumes after a crash and ends in cancel
   assert.deepEqual(nextAction(failing, list), { type: 'transition', to: 'rolling_back' });
   const rolling = applyTransition(failing, 'rolling_back', now);
   assert.deepEqual(rollbackPlan(rolling, list).map(item => [item.step, item.undo]), [['deploy_final', 'move-undo'], ['final_sync', 'resume-source'], ['deploy_test', 'move-undo']]);
-  // After one undo the remaining work is exactly the rest, so a crash mid-rollback resumes cleanly.
   const partly = list.map(step => step.step === 'deploy_final' ? undoneStep(step, {}, now) : step);
   assert.deepEqual(nextAction(rolling, partly), { type: 'undo', step: 'final_sync', undo: 'resume-source', resources: { created: 'final_sync' } });
   const all = partly.map(step => ['final_sync', 'deploy_test'].includes(step.step) ? undoneStep(step, {}, now) : step);
   assert.deepEqual(nextAction(rolling, all), { type: 'transition', to: 'rolled_back' });
   assert.deepEqual(nextAction({ ...rolling, cancel_requested: 1 }, all), { type: 'transition', to: 'cancelled' });
-  // A failed undo stops and asks the owner; retrying the undo picks it up again.
   const stuck = partly.map(step => step.step === 'final_sync' ? undoFailedStep(step, { error: 'The old site is stopped. Press Resume old site.' }, now) : step);
   assert.deepEqual(nextAction(rolling, stuck), { type: 'transition', to: 'recovery_required' });
   const retry = stuck.map(step => step.state === 'undo_failed' ? retryUndo(step) : step);
   assert.equal(nextAction(rolling, retry).step, 'final_sync');
-  // A failure before any change ends the move without a rollback.
   assert.deepEqual(nextAction(move(), steps(manual, [], { preflight: { state: 'failed', attempt: 1 } })), { type: 'transition', to: 'failed' });
 });
 
@@ -176,9 +171,7 @@ test('crash recovery: every running step resolves to done, rerun, undo, wait or 
   assert.deepEqual(at(manual, 'finalize', 'absent'), { action: 'rerun' }, 'finalize is one transaction: absent means it never committed');
   assert.equal(at(manual, 'mystery', 'done').action, 'recovery_required', 'an unknown journal entry is never guessed at');
   assert.deepEqual(recoverStep(move(), { step: 'test', state: 'done' }, 'done'), { action: 'none' });
-  // Every step of both plans has a defined recovery for every observation: nothing is ever lost track of.
   for (const options of [manual, cloudflare]) for (const step of planSteps(options)) for (const observed of ['done', 'absent', 'unknown']) assert.ok(['rerun', 'mark_done', 'undo_then_rerun', 'retry_later', 'recovery_required'].includes(at(options, step.name, observed).action));
-  // nextAction sends a crashed running step to recovery first, in normal and rollback states.
   const crashed = steps(manual, ['preflight'], { backup: { state: 'running', attempt: 1 } });
   assert.deepEqual(nextAction(move(), crashed), { type: 'recover', step: 'backup' });
   assert.deepEqual(nextAction(move({ state: 'rolling_back' }), crashed), { type: 'recover', step: 'backup' });

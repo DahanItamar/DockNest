@@ -1,4 +1,3 @@
-/* "Restore on a new server" section of the Check readiness dialog. Rows are compact: one quiet link plus an overflow menu. */
 .rg{display:flex;flex-direction:column;gap:12px;margin-top:24px;padding-top:24px;border-top:1px solid var(--border-subtle)}
 .rg h3{margin:0;font-size:var(--fs-section);line-height:var(--lh-section)}
 .rg p{margin:0}

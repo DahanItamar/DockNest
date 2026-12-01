@@ -19,7 +19,6 @@ function Restarts({events,narrow,more,onMore,moreBusy}){
  return <>{table}{more&&<div className="sh-more"><button type="button" disabled={moreBusy} onClick={onMore}>Show more</button></div>}</>;
 }
 
-// Site panel, Self-heal: restart unhealthy containers up to N times in a window (docs/self-heal.md). Administrators edit, operators read.
 export function SelfHealSheet({client,site,narrow,onClose,onSaved,onSessionExpired}){
  const [data,setData]=useState(null),[loadError,setLoadError]=useState(''),[tries,setTries]=useState(0);
  const [enabled,setEnabled]=useState(false),[count,setCount]=useState(String(DEFAULT_RESTARTS)),[windowMinutes,setWindow]=useState(DEFAULT_WINDOW);
@@ -36,7 +35,6 @@ export function SelfHealSheet({client,site,narrow,onClose,onSaved,onSessionExpir
  const title='Self-heal',label='map-selfheal-title',cls='dialog-edge sh-sheet';
  if(loadError)return <Sheet title={title} labelId={label} className={cls} fixedHead onClose={onClose} actions={<><button className="link-action" type="button" onClick={onClose}>Close</button><button type="button" className="primary" onClick={()=>{setLoadError('');setData(null);setTries(x=>x+1)}}>Try again</button></>}><AlertPanel variant="error" title="Could not load">{loadError}</AlertPanel></Sheet>;
  if(!data)return <Sheet title={title} labelId={label} className={cls} fixedHead onClose={onClose} actions={<button className="link-action" type="button" onClick={onClose}>Cancel</button>}><div className="sh-load" role="status" aria-live="polite"><StatusLabel state="running">Loading…</StatusLabel></div></Sheet>;
- // A site that was never switched on has no watched list yet, so "no health check" is known from the server's answer: the stream reason, a static site, or a 422 on save.
  const canEdit=data.canEdit===true,noHc=data.available===false||data.stream?.reason==='no_healthcheck'||noHcSeen,locked=!canEdit||noHc;
  const found=(Array.isArray(data.watched)?data.watched:[]).filter(w=>w.found===true);
  const options=WINDOWS.some(([m])=>m===windowMinutes)?WINDOWS:[...WINDOWS,[windowMinutes,windowLabel(windowMinutes)]].sort((a,b)=>a[0]-b[0]);

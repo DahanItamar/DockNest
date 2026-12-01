@@ -1,5 +1,3 @@
-// Certificate alerts (docs/alerts.md, "Certificates"): facts that ride on existing helper answers are stored per site and
-// become "certificate.expiring" / "certificate.renewal_failed" events, once per certificate, stage and expiry date.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -46,7 +44,6 @@ test('a certbot certificate inside the warning days alerts once, names the site 
   assert.equal(message.title, 'Certificate expires soon'); assert.equal(message.site, 'Shop'); assert.equal(message.server, 'Web-1');
   assert.match(message.reason, /expires in 10 days/);
   assert.equal(row(shop).source, 'certbot'); assert.equal(row(shop).alerted_stage, 'expiring');
-  // The same facts again (next backup, next tick, a day later): nothing new.
   assert.equal(certs.recordCertificates({ serverId: srv }, [certbot('shop.example.test', NOW + 10 * DAY + 3600_000, ['shop.example.test'])], { at: NOW + DAY }), 0);
   assert.equal(certs.detectCertificates(NOW + 2 * DAY), 0);
   assert.equal(outbox().length, 1);
@@ -57,7 +54,6 @@ test('a certificate outside the warning days is stored without an alert, and ale
   store.createRule({ channelId: ch.id, sourceKind: 'server', sourceId: srv, events: CERT_EVENTS }, 'test');
   assert.equal(certs.recordCertificates({ serverId: srv }, [certbot('blog', NOW + 40 * DAY, ['blog.example.test'])], { at: NOW }), 0);
   assert.ok(row(blog)); assert.equal(row(blog).alerted_stage, null);
-  // The worker's existing alert tick judges the stored facts; no server is contacted.
   assert.equal(certs.detectCertificates(NOW + 20 * DAY), 0);
   assert.equal(certs.detectCertificates(NOW + 27 * DAY), 1);
   assert.match(outbox()[0].message, /Blog in 13 days/);
@@ -68,7 +64,6 @@ test('a non-certbot certificate seen by the site\'s own HTTPS probe alerts the s
   store.createRule({ channelId: ch.id, sourceKind: 'docknest', events: CERT_EVENTS }, 'test');
   assert.equal(certs.recordCertificates({ serverId: srv, siteId: app }, [tls('app.example.test', NOW + 5 * DAY, ['app.example.test'], { serial: 'C0FFEE' })], { at: NOW }), 1);
   assert.equal(row(app).source, 'tls'); assert.equal(row(app).serial, 'C0FFEE');
-  // A probe fact from another site's backup never lands on this site.
   const other = site(srv, 'Other', ['other.example.test']);
   certs.recordCertificates({ serverId: srv, siteId: other }, [tls('app.example.test', NOW + 5 * DAY)], { at: NOW });
   assert.equal(row(other).name, 'app.example.test', 'the probe ran for Other, so it is Other\'s own certificate');
@@ -87,7 +82,6 @@ test('a wildcard certificate covering several sites tells each channel once, and
   assert.equal(certs.covers('*.example.test', 'example.test'), false);
   assert.equal(certs.covers('*.example.test', 'a.b.example.test'), false);
   assert.equal(certs.covers('*.example.test', 'badexample.test'), false);
-  // A second channel that only follows Beta still hears about it once.
   const second = channel('-1009876543210', 'Second');
   store.createRule({ channelId: second.id, sourceKind: 'site', sourceId: b, events: CERT_EVENTS }, 'test');
   db.prepare("UPDATE site_certificates SET alerted_stage=NULL,alerted_not_after=NULL").run();
@@ -103,12 +97,10 @@ test('a site with no TLS gets no row, no alert and no error, and a site that dro
   assert.equal(row(plain), undefined);
   certs.recordCertificates({ serverId: srv, siteId: plain }, [tls('plain.example.test', NOW + 60 * DAY)], { at: NOW });
   assert.ok(row(plain));
-  // One backup that saw no certificate (the site was down) keeps the facts; a week without any drops them.
   certs.recordCertificates({ serverId: srv, siteId: plain }, [], { at: NOW + DAY });
   assert.ok(row(plain));
   certs.recordCertificates({ serverId: srv, siteId: plain }, [], { at: NOW + 8 * DAY });
   assert.equal(row(plain), undefined);
-  // Junk facts are dropped, never stored.
   assert.equal(certs.recordCertificates({ serverId: srv, siteId: plain }, [{ source: 'tls', name: '<script>', notAfter: 1 }, { source: 'ftp', name: 'x' }, null, 'text'], { at: NOW }), 0);
   assert.equal(row(plain), undefined); assert.equal(outbox().length, 0);
 });
@@ -116,7 +108,6 @@ test('a site with no TLS gets no row, no alert and no error, and a site that dro
 test('an expired certificate alerts as expired, and an expiring alert is followed by one expired alert', () => {
   reset(); const ch = channel(); const srv = server('Web-6'), old = site(srv, 'Old', ['old.example.test']), late = site(srv, 'Late', ['late.example.test']);
   store.createRule({ channelId: ch.id, sourceKind: 'docknest', events: CERT_EVENTS }, 'test');
-  // The probe could only learn that the certificate has expired (the handshake was refused).
   assert.equal(certs.recordCertificates({ serverId: srv, siteId: old }, [{ source: 'tls', name: 'old.example.test', expired: true }], { at: NOW }), 1);
   const [first] = outbox(); assert.equal(JSON.parse(first.payload).title, 'Certificate expired'); assert.match(first.message, /^Certificate expired: Old\./);
   certs.recordCertificates({ serverId: srv }, [certbot('late', NOW + 2 * DAY, ['late.example.test'])], { at: NOW });
@@ -133,14 +124,11 @@ test('renewal failed alerts once; a later success and a new expiry reset it, and
   assert.equal(certs.recordCertificates({ serverId: srv }, [failing], { at: NOW }), 1);
   assert.equal(outbox()[0].event, 'certificate.renewal_failed'); assert.match(outbox()[0].message, /^Certificate renewal failed: Shop on Web-7\./);
   assert.equal(certs.recordCertificates({ serverId: srv }, [failing], { at: NOW + DAY }), 0, 'the same failure is not repeated');
-  // certbot renewed it: a new certificate with a later expiry.
   certs.recordCertificates({ serverId: srv }, [certbot('shop', NOW + 90 * DAY, ['shop.example.test'], { renewal: 'ok', serial: 'AA02' })], { at: NOW + 2 * DAY });
   assert.equal(row(shop).renewal, 'ok'); assert.equal(row(shop).renewal_alerted, 0);
-  // The renewed certificate fails to renew later, and later still nears expiry: both alert again.
   certs.recordCertificates({ serverId: srv }, [certbot('shop', NOW + 90 * DAY, ['shop.example.test'], { renewal: 'failed', serial: 'AA02' })], { at: NOW + 70 * DAY });
   assert.equal(certs.detectCertificates(NOW + 80 * DAY), 1);
   assert.deepEqual(outbox().map(item => item.event), ['certificate.renewal_failed', 'certificate.renewal_failed', 'certificate.expiring']);
-  // A later expiry with no renewal outcome in the logs also counts as renewed.
   certs.recordCertificates({ serverId: srv }, [certbot('shop', NOW + 180 * DAY, ['shop.example.test'], { serial: 'AA03' })], { at: NOW + 85 * DAY });
   assert.equal(row(shop).renewal, 'ok');
 });
@@ -151,11 +139,9 @@ test('a second renewal failure of the same certificate alerts again; the same fa
   const fact = (renewal, run) => certbot('shop', NOW + 25 * DAY, ['shop.example.test'], { serial: 'CC01', renewal, ...(run ? { renewalAt: seconds(run) } : {}) });
   assert.equal(certs.recordCertificates({ serverId: srv }, [fact('failed', NOW - 3600_000)], { at: NOW }), 1);
   assert.equal(certs.recordCertificates({ serverId: srv }, [fact('failed', NOW - 3600_000)], { at: NOW + 3600_000 }), 0, 'the same run again');
-  // A later run worked without issuing a new certificate (same expiry), then another run failed.
   certs.recordCertificates({ serverId: srv }, [fact('ok')], { at: NOW + 12 * 3600_000 });
   assert.equal(row(shop).renewal, 'ok'); assert.equal(row(shop).renewal_failed_at, null);
   assert.equal(certs.recordCertificates({ serverId: srv }, [fact('failed', NOW + DAY)], { at: NOW + DAY + 60_000 }), 1);
-  // A newer failed run straight after another (no success in between) is also a new failure.
   assert.equal(certs.recordCertificates({ serverId: srv }, [fact('failed', NOW + 2 * DAY)], { at: NOW + 2 * DAY + 60_000 }), 1);
   assert.deepEqual(outbox().map(item => item.event), ['certificate.renewal_failed', 'certificate.renewal_failed', 'certificate.renewal_failed']);
 });
@@ -166,11 +152,9 @@ test('an expired certbot certificate that nothing renews is an orphan: no row, n
   const orphan = name => certbot(name, NOW - 30 * DAY, [name], { renews: false, serial: 'DEAD01' });
   assert.equal(certs.recordCertificates({ serverId: srv }, [orphan('old.example.test')], { at: NOW }), 0);
   assert.equal(row(old), undefined);
-  // The site's probe sees a valid certificate; a stale orphan lineage for the same name never replaces it.
   certs.recordCertificates({ serverId: srv, siteId: shop }, [tls('shop.example.test', NOW + 80 * DAY, ['shop.example.test'], { serial: 'FEED01' })], { at: NOW });
   assert.equal(certs.recordCertificates({ serverId: srv }, [orphan('shop.example.test')], { at: NOW + DAY }), 0);
   assert.equal(row(shop).source, 'tls'); assert.equal(row(shop).serial, 'FEED01');
-  // An expired certificate that certbot does renew still alerts.
   assert.equal(certs.recordCertificates({ serverId: srv }, [certbot('old.example.test', NOW - DAY, ['old.example.test'], { serial: 'DEAD02' })], { at: NOW }), 1);
   assert.equal(outbox().length, 1);
 });

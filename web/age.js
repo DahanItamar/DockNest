@@ -1,5 +1,3 @@
-// One age formatter for the whole app: "Passed 3 days ago", "proven 3 days ago", "1 week ago".
-// Ages for the overview: "just now", "5 minutes ago", "yesterday", "2 days ago", "1 week ago".
 export function age(iso,now=Date.now()){
  const t=Date.parse(iso);if(!Number.isFinite(t))return '';
  const s=Math.max(0,(now-t)/1000),m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);

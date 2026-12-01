@@ -1,8 +1,3 @@
-// Safe Edit API and engine (docs/safe-edit.md): roles and re-verification, the gate verdicts and their fixed reasons,
-// redaction (environment values never in a response, SQLite, steps, audit or alerts), the review token (expiry, one
-// use, binding), the per-site rate limit, the step machine with rollback, data rollback and needs-attention actions,
-// restart and unreachable-server recovery, site locks and the claim predicates.
-// The helper (remote/helper/edit.py) is faked here; real Docker runs in scripts/integration-safe-edit.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -35,7 +30,6 @@ const SECRET = 'hunter2-SuperSecret-Value';
 const sha = text => createHash('sha256').update(text).digest('hex');
 const COMPOSE = 'services:\n  web:\n    image: shop:1.0\n    ports:\n      - "8080:80"\n  db:\n    image: postgres:16\n';
 
-// ---------- the fake helper ----------
 let answers = {}, calls = [];
 const loadAnswer = (text = COMPOSE) => ({ files: [{ path: '/srv/shop/compose.yaml', inode: 11, sha256: sha(text), text }], env: [{ file: '/srv/shop/.env', keys: ['DB_PASSWORD', 'TAG'] }], services: [{ name: 'web', image: 'shop:1.0', ports: [{ host: 8080, container: 80, protocol: 'tcp', hostIp: '' }], frozen: false, healthcheck: true }, { name: 'db', image: 'postgres:16', ports: [], frozen: false, healthcheck: false }], composeVersion: '2.29.1', usable: { compose: true, env: true, ports: true, image: true }, reasons: {} });
 const verdict = (extra = {}) => ({ ok: true, verdict: { changed: ['services.web.image'], envChanged: { added: [], replaced: [], removed: [] }, imageChanged: true, newPorts: [], hashes: [{ path: '/srv/shop/compose.yaml', before: sha(COMPOSE), after: 'b'.repeat(64) }], reviewedModelSha256: 'c'.repeat(64), ...extra } });
@@ -66,7 +60,6 @@ se.editTransport.enqueueRestore = async (backupId, plan, actor) => {
   return { id: jobId };
 };
 
-// ---------- users and fixtures ----------
 function user(role, authenticatedAt = Date.now(), csrfHeader = true) {
   const userId = randomUUID(), token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(userId, userId + '@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), role, role);
@@ -93,7 +86,6 @@ async function apply(siteId, extra = {}, who = admin) {
   assert.equal(applied.status, 202, JSON.stringify(applied.body));
   return applied.body.edit.id;
 }
-// The worker: tick, claim and run. A claimed backup is completed as the real backup would (package + backups row).
 async function drive(rounds = 12, { onBackup = null } = {}) {
   for (let round = 0; round < rounds; round++) {
     se.tickSiteEdits();
@@ -113,15 +105,13 @@ const edit = editId => se.loadEdit(editId);
 const steps = editId => Object.fromEntries(se.loadSteps(editId).map(row => [row.step, row.state]));
 const ops = () => calls.map(call => call.operation);
 const everything = () => JSON.stringify(['site_edits', 'site_edit_steps', 'jobs', 'audit_events', 'alert_outbox', 'settings', 'site_compose_invocations'].map(table => db.prepare(`SELECT * FROM ${table}`).all()));
-// Each test starts with no unfinished work from the one before (edits of every site are ticked together).
 test.beforeEach(() => {
   answers = {}; calls = []; restores = []; now += 3600_000 * 2;
-  db.prepare("DELETE FROM rate_limits WHERE key LIKE 'site-edit-review:%'").run(); // the per-client review limit is tested by its own case
+  db.prepare("DELETE FROM rate_limits WHERE key LIKE 'site-edit-review:%'").run();
   db.prepare("UPDATE site_edits SET result='cancelled',state='cancelled' WHERE result IS NULL").run();
   db.prepare("UPDATE jobs SET status='completed' WHERE status IN ('queued','running','edit_queued','edit_running','edit_waiting')").run();
 });
 
-// ---------- roles, re-verification, CSRF ----------
 test('load is administrators only, needs a recent re-verification and CSRF on writes; reading an edit is open to operators', async () => {
   const { siteId } = site();
   assert.deepEqual((await json(await operator('GET', `/sites/${siteId}/edit`))).body.code, 'ADMIN_REQUIRED');
@@ -136,7 +126,6 @@ test('load is administrators only, needs a recent re-verification and CSRF on wr
   assert.deepEqual(loaded.body.env, [{ file: '/srv/shop/.env', keys: [{ key: 'DB_PASSWORD', set: true }, { key: 'TAG', set: true }] }]);
   assert.equal(loaded.body.files[0].sha256, sha(COMPOSE));
   assert.deepEqual(loaded.body.timeLimit, { min: 60, max: 600, default: 120 });
-  // The invocation was derived once from the Compose labels and recorded with the site; every op uses it.
   const recorded = db.prepare('SELECT kind,invocation,source FROM site_compose_invocations WHERE site_id=?').get(siteId);
   assert.deepEqual({ ...recorded, invocation: JSON.parse(recorded.invocation) }, { kind: 'compose', source: 'labels', invocation: { project: 'shop', files: ['/srv/shop/compose.yaml'], projectDirectory: '/srv/shop', envFiles: ['/srv/shop/.env'] } });
   const load = calls.find(call => call.operation === 'edit-load');
@@ -164,7 +153,6 @@ test('a static site and a site whose containers were not started together cannot
   assert.equal((await json(await admin('GET', `/sites/${third.siteId}/edit`))).body.code, 'SERVER_UNREACHABLE');
 });
 
-// ---------- the gate and redaction ----------
 test('gate verdicts come back as one fixed reason and code; helper text, values and paths never do', async () => {
   const { siteId } = site();
   for (const code of ['PRIVILEGE_ADDED', 'PATH_REFUSED', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'COMPOSE_TOO_OLD', 'COMPOSE_INVALID', 'FILE_TOO_LARGE']) {
@@ -174,11 +162,9 @@ test('gate verdicts come back as one fixed reason and code; helper text, values 
     assert.equal(refused.body.field, 'services.web.privileged');
     assert.doesNotMatch(JSON.stringify(refused.body), /shadow|secret|\$6\$/, code);
   }
-  // A field that is not a plain path is dropped; an unknown code is a plain "cannot read".
   answers['edit-check'] = () => ({ ok: false, code: 'SOMETHING_NEW', field: '/etc/shadow ../x' });
   const unknown = await review(siteId);
   assert.equal(unknown.body.code, 'COMPOSE_INVALID'); assert.equal(unknown.body.field, undefined);
-  // A helper error (not a result) with a code: same fixed reason, never the helper's message.
   answers['edit-check'] = () => { throw remoteError('PATH_REFUSED'); };
   const thrown = await review(siteId);
   assert.equal(thrown.body.code, 'PATH_REFUSED'); assert.doesNotMatch(JSON.stringify(thrown.body), /shadow|Docker said/);
@@ -199,7 +185,6 @@ test('environment keys and values that could steer Compose are refused before an
   assert.equal((await review(siteId, { env: [{ file: '/etc/environment', key: 'GOOD', value: 'x' }] })).body.code, 'PATH_REFUSED');
   assert.equal((await review(siteId, { files: [{ path: '/srv/shop/.env', sha256: sha(COMPOSE), text: 'A=1' }] })).body.code, 'PATH_REFUSED');
   assert.equal((await review(siteId, { files: [{ path: '/srv/shop/compose.yaml', sha256: sha(COMPOSE), text: COMPOSE }] })).body.code, 'NO_CHANGES');
-  // A Compose file of more than 256 KB is refused by size (bytes, not characters).
   assert.equal((await review(siteId, { files: [{ path: '/srv/shop/compose.yaml', sha256: sha(COMPOSE), text: 'é'.repeat(140 * 1024) }] })).body.code, 'FILE_TOO_LARGE');
 });
 
@@ -216,7 +201,7 @@ test('review: diff with environment values masked, summary, warnings and a token
   const { siteId } = site();
   answers['edit-check'] = () => verdict({ changed: ['services.web.image', 'services.web.ports'], newPorts: [{ host: 8081, allAddresses: true }], envUse: { TAG: { required: false, services: ['web'] } } });
   const text = COMPOSE.replace('shop:1.0', 'shop:1.1').replace('8080:80', '8081:80') + '    environment:\n      API_TOKEN: abc123\n';
-  await admin('GET', `/sites/${siteId}/edit`); // records the invocation once
+  await admin('GET', `/sites/${siteId}/edit`);
   const before = everything();
   const reviewed = await review(siteId, { ...candidate(text), env: [{ file: '/srv/shop/.env', key: 'DB_PASSWORD', value: SECRET }, { file: '/srv/shop/.env', key: 'NEW_KEY', value: SECRET + '2' }, { file: '/srv/shop/.env', key: 'TAG', remove: true }] });
   assert.equal(reviewed.status, 200, JSON.stringify(reviewed.body));
@@ -233,11 +218,9 @@ test('review: diff with environment values masked, summary, warnings and a token
   assert.deepEqual(reviewed.body.warnings[2].keys, ['API_TOKEN']);
   assert.match(reviewed.body.token, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(everything(), before, 'review writes nothing to SQLite');
-  // The values went only to the helper, over stdin.
   const check = calls.find(call => call.operation === 'edit-check');
   assert.deepEqual(check.env.map(entry => entry.key), ['DB_PASSWORD', 'NEW_KEY', 'TAG']);
   assert.equal(check.env[0].value, SECRET);
-  // No health check and no health URL: Review says only "running and stable" counts. An env-only change keeps dataRollback off.
   answers['edit-load'] = () => ({ ...loadAnswer(), services: [{ name: 'web', image: 'shop:1.0', ports: [], frozen: false, healthcheck: false }] });
   answers['edit-check'] = () => verdict({ changed: [], imageChanged: false });
   const envOnly = await review(siteId, { env: [{ file: '/srv/shop/.env', key: 'DB_PASSWORD', value: SECRET }] });
@@ -245,7 +228,6 @@ test('review: diff with environment values masked, summary, warnings and a token
   assert.equal(envOnly.body.summary.dataRollback, false); assert.equal(envOnly.body.summary.health, 'running');
 });
 
-// ---------- the token ----------
 test('the review token is one-use, expires after 15 minutes and is bound to user, session and site', async () => {
   const { siteId } = site(), other = site('other');
   let reviewed = await review(siteId);
@@ -260,7 +242,6 @@ test('the review token is one-use, expires after 15 minutes and is bound to user
   const first = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
   assert.equal(first.status, 202);
   assert.equal((await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }))).body.code, 'REVIEW_EXPIRED', 'one use');
-  // The second edit is refused while the first runs, and its token survives for a retry later.
   const second = await review(siteId);
   const busy = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: second.body.token }));
   assert.equal(busy.status, 409); assert.equal(busy.body.code, 'EDIT_RUNNING');
@@ -279,7 +260,6 @@ test('10 edits per site per hour; the 11th is refused with 429', async () => {
   assert.equal((await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token })).status, 202, 'the token survived the refusal');
 });
 
-// ---------- the step machine ----------
 test('a change that comes up: backup, prepare, apply, check health (polls), finish; no value is ever stored', async () => {
   const { siteId } = site();
   let polls = 0;
@@ -295,14 +275,11 @@ test('a change that comes up: backup, prepare, apply, check health (polls), fini
   assert.equal(done.result, 'applied', JSON.stringify(done)); assert.equal(done.state, 'done'); assert.equal(done.health_seconds, 64); assert.ok(done.backup_id);
   assert.deepEqual(steps(editId), { backup: 'done', prepare: 'done', apply: 'done', check_health: 'done', roll_back: 'skipped', finish: 'done' });
   assert.deepEqual(ops().filter(op => op.startsWith('edit-')), ['edit-load', 'edit-check', 'edit-prepare', 'edit-apply', 'edit-poll', 'edit-poll', 'edit-poll', 'edit-finish']);
-  // prepare and apply got the candidate (and its reviewed model) over stdin; later steps never did.
   const prepare = calls.find(item => item.operation === 'edit-prepare'), applyCall = calls.find(item => item.operation === 'edit-apply');
   assert.equal(prepare.env[0].value, SECRET); assert.equal(prepare.reviewedModelSha256, 'c'.repeat(64));
-  // apply takes the candidate from the server's journal: only the reviewed model's hash travels.
   assert.equal(applyCall.reviewedModelSha256, 'c'.repeat(64)); assert.equal(applyCall.sshPort, 22);
   for (const call of calls.filter(item => ['edit-apply', 'edit-poll', 'edit-finish'].includes(item.operation))) { assert.equal(call.env, undefined); assert.equal(call.files, undefined); }
   assert.deepEqual(calls.find(item => item.operation === 'edit-poll').services, ['web', 'db']);
-  // The backup was a normal backup by `edit:<id>`; every payload is wiped and no value is anywhere in SQLite.
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='backup.enqueue' AND actor=?").get('edit:' + editId));
   for (const job of db.prepare("SELECT details FROM jobs WHERE type='site-edit' AND json_extract(details,'$.editId')=?").all(editId)) assert.deepEqual(JSON.parse(job.details).payload ?? {}, {});
   assert.doesNotMatch(everything(), new RegExp(SECRET));
@@ -343,7 +320,7 @@ test('health check fails after an image change: files and data rolled back in pl
   answers['edit-poll'] = request => (calls.filter(call => call.operation === 'edit-rollback').length ? { state: 'healthy', healthSeconds: 61 } : request.final ? (window++, { state: 'waiting' }) : { state: 'waiting' });
   const editId = await apply(siteId);
   await drive(8);
-  now += 121_000; // past the 2-minute window
+  now += 121_000;
   await drive(30);
   const done = edit(editId);
   assert.equal(done.result, 'rolled_back', JSON.stringify(done)); assert.equal(done.failed_step, 'check_health');
@@ -387,9 +364,7 @@ test('a rollback that fails: needs attention, maintenance stays on, then Try aga
   let detail = (await json(await admin('GET', `/site-edits/${editId}`))).body;
   assert.deepEqual(detail.actions, { cancel: false, retry: true, restoreBackup: true, undo: false }); assert.equal(detail.maintenance, 'on');
   assert.equal(detail.dataCopyKept, true); assert.equal(detail.dataCopyNote, 'A safety copy of the data is kept on the server.');
-  // The site stays locked: no backup, restore or second edit.
   assert.equal((await json(await admin('POST', `/sites/${siteId}/backup`))).body.code, 'SITE_EDITING');
-  // Try again: the rollback works this time.
   answers['edit-rollback'] = () => ({ ok: true });
   answers['edit-poll'] = () => ({ state: 'healthy' });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
@@ -398,7 +373,6 @@ test('a rollback that fails: needs attention, maintenance stays on, then Try aga
   assert.equal(row.result, 'rolled_back', JSON.stringify(row));
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='site.edit.retry' AND target=?").get(siteId));
 
-  // Another one: Restore backup instead.
   calls = [];
   answers['edit-poll'] = () => ({ state: 'unhealthy' });
   answers['edit-rollback'] = () => { throw remoteError('ROLLBACK_FAILED'); };
@@ -416,14 +390,12 @@ test('a rollback that fails: needs attention, maintenance stays on, then Try aga
   await drive(10);
   row = edit(second);
   assert.equal(row.result, 'failed'); assert.equal(row.reason, 'The backup from before the change was restored through the normal restore. Check the app, then turn off its maintenance page.');
-  // Once the restore succeeded, finish cleaned up the journal, copy, holders and tags but left the maintenance page on.
   const cleanup = calls.filter(call => call.operation === 'edit-finish').at(-1);
   assert.equal(cleanup.keepMaintenance, true);
   const after = (await json(await admin('GET', `/site-edits/${second}`))).body;
   assert.equal(after.maintenance, 'on'); assert.equal(after.dataCopyKept, false, 'the copy was removed after the restore succeeded');
 });
 
-// What a worker killed inside edit-apply leaves: the apply job edit_running, applyStarted journalled, the step running.
 async function killInsideApply(editId) {
   for (let round = 0; round < 10; round++) {
     se.tickSiteEdits();
@@ -454,7 +426,6 @@ test('DockNest restarts mid-apply: edit-status decides (candidate written -> rol
   assert.equal(steps(editId).apply, 'failed');
   assert.ok(!ops().includes('edit-apply'), 'apply is never re-run blind');
 
-  // Same, but the journal says nothing was written: the edit fails and finish takes the maintenance page down.
   calls = []; now += 3600_000;
   answers['edit-status'] = () => ({ journal: true, files: 'original', maintenance: true });
   const second = await apply(siteId);
@@ -489,7 +460,6 @@ test('the files change during the backup: refused at apply, nothing rolled back 
   const row = edit(editId);
   assert.equal(row.result, 'failed'); assert.equal(row.failed_step, 'apply'); assert.equal(row.reason, 'The files changed during the backup.');
   assert.ok(!ops().includes('edit-rollback')); assert.ok(ops().includes('edit-finish'));
-  // Same at prepare (the hand edit happened while the backup ran): nothing written, no maintenance page.
   calls = []; now += 3600_000;
   answers['edit-prepare'] = () => ({ ok: false, code: 'FILE_CHANGED' });
   const second = await apply(siteId);
@@ -534,7 +504,6 @@ test('load: guided-tab locations, ports as numbers, IMAGE_FROM_ENV with its vari
 
 test('apply failures: an unknown write state goes through edit-status; pre-write refusals end as failed; APPLY_FAILED rolls back', async () => {
   const { siteId } = site();
-  // FAILED (for example out of space after the candidate was written): never straight to finish, the journal decides.
   answers['edit-apply'] = () => ({ ok: false, code: 'FAILED', dataCopy: true });
   answers['edit-status'] = () => ({ ok: true, journal: true, files: 'candidate', maintenance: true, dataCopy: true });
   answers['edit-poll'] = () => ({ state: 'healthy' });
@@ -543,7 +512,6 @@ test('apply failures: an unknown write state goes through edit-status; pre-write
   let row = edit(editId);
   assert.equal(row.result, 'rolled_back', JSON.stringify(row)); assert.equal(row.reason, 'The change could not be applied, so it was undone.');
   assert.deepEqual(ops().filter(op => ['edit-apply', 'edit-status', 'edit-rollback', 'edit-finish'].includes(op)), ['edit-apply', 'edit-status', 'edit-rollback', 'edit-finish']);
-  // The same with nothing written: finish only.
   calls = []; now += 3600_000;
   answers['edit-status'] = () => ({ ok: true, journal: true, files: 'original', maintenance: true, dataCopy: false });
   editId = await apply(siteId);
@@ -568,7 +536,6 @@ test('apply failures: an unknown write state goes through edit-status; pre-write
 
 test('the data copy kept flag follows the journal: apply failed after the copy, then the rollback failed', async () => {
   const { siteId } = site();
-  // The helper reports the size it journalled at apply; the larger one sets the rollback's call limit.
   answers['edit-apply'] = () => ({ ok: false, code: 'APPLY_FAILED', dataCopy: true, dataBytes: 9 * 1024 ** 3 });
   answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_FAILED', dataCopy: true, dataBytes: 1024 });
   const editId = await apply(siteId);
@@ -598,7 +565,7 @@ test('a failed pull ends the edit before anything is written; the pre-change bac
 test('cancel works before apply only', async () => {
   const { siteId } = site();
   const editId = await apply(siteId);
-  se.tickSiteEdits(); // the backup is queued
+  se.tickSiteEdits();
   assert.equal((await json(await admin('POST', `/site-edits/${editId}/cancel`, {}))).body.cancelRequested, true);
   assert.equal(edit(editId).result, 'cancelled'); assert.equal(edit(editId).state, 'cancelled');
   now += 3600_000;
@@ -610,7 +577,6 @@ test('cancel works before apply only', async () => {
   assert.equal(refused.status, 409); assert.equal(refused.body.code, 'CANCEL_TOO_LATE');
 });
 
-// ---------- locks and claims ----------
 test('site locks: a queued backup refuses Apply; an unfinished edit refuses backups, schedules, restores and moves of the site', async () => {
   const { siteId } = site();
   const reviewed = await review(siteId);
@@ -668,19 +634,16 @@ test('deployment preflight: the hold waits for edit_* and heal_* jobs', () => {
   for (const row of others) db.prepare('UPDATE jobs SET status=? WHERE id=?').run(row.status, row.id);
 });
 
-// ---------- alerts ----------
 test('alert events: edit.rolled_back and edit.needs_you name the site only; existing lines do not gain them', () => {
   assert.ok(EVENTS.includes('edit.rolled_back') && EVENTS.includes('edit.needs_you'));
   const event = { type: 'edit.rolled_back', siteName: 'shop', serverName: 'main', at: '2026-11-02T08:00:00.000Z' };
   assert.match(messageFor(event), /^Change undone: shop on main/);
   assert.equal(templateFor(event).title, 'Change undone');
   assert.match(templateFor({ ...event, type: 'edit.needs_you' }).reason, /maintenance page/);
-  // A line stores its own event list, so lines saved before 2.15 keep exactly the events they had.
   const web = new URL('../web/map/alerts-client.js', import.meta.url);
   assert.ok(web);
 });
 
-// ---------- the helper's own answers (remote/helper/edit.py: every refusal is a result with ok: false) ----------
 test('helper results with ok: false: load refusals are 422, a busy site lock is 409 at review and a retry in steps', async () => {
   const { siteId } = site();
   answers['edit-load'] = () => ({ ok: false, code: 'NOT_COMPOSE', reason: 'helper text /etc/x' });
@@ -694,13 +657,11 @@ test('helper results with ok: false: load refusals are 422, a busy site lock is 
   answers['edit-check'] = () => ({ ok: false, code: 'SYMLINK_REFUSED', field: 'services.web.volumes' });
   assert.equal((await review(siteId)).body.code, 'SYMLINK_REFUSED');
   delete answers['edit-check'];
-  // A file the helper could not read comes with text null: it shows, but cannot be reviewed.
   answers['edit-load'] = () => ({ ...loadAnswer(), files: [{ path: '/srv/shop/compose.yaml', inode: null, sha256: null, text: null }], reasons: { compose: 'FILE_TOO_LARGE' }, usable: { compose: false, env: true, ports: false, image: false } });
   const big = await json(await admin('GET', `/sites/${siteId}/edit`));
   assert.equal(big.body.files[0].text, null); assert.deepEqual(big.body.reasons.compose, { code: 'FILE_TOO_LARGE', message: 'This file is larger than 256 KB.' });
   assert.equal((await review(siteId)).body.code, 'FILE_CHANGED');
   delete answers['edit-load'];
-  // Steps: a busy lock waits and runs again; it never rolls back or fails the edit.
   let busy = 2;
   answers['edit-apply'] = () => (busy-- > 0 ? { ok: false, code: 'SITE_BUSY' } : { ok: true, startedAt: now / 1000 });
   const editId = await apply(siteId);
@@ -729,7 +690,6 @@ test('a single-container site: environment file "container" and containerChanges
   await drive(30);
   assert.equal(edit(applied.body.edit.id).result, 'applied');
   assert.deepEqual(calls.find(call => call.operation === 'edit-prepare').containerChanges, { image: 'shop:1.1', ports: [{ host: 8090, container: 80 }] });
-  // containerChanges on a Compose site are refused: its ports and image change in the Compose file.
   const compose = site('compose');
   assert.equal((await review(compose.siteId, { containerChanges: { image: 'x:1' } })).body.code, 'NOT_EDITABLE');
 });

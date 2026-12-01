@@ -1,9 +1,3 @@
-// Prints docknest-release.json for a tagged release: what an updater needs to decide whether it may move to it. The
-// release workflow signs the printed file with cosign sign-blob, so every field here is covered by the signature.
-// Usage: node scripts/release-manifest.js --version X.Y.Z --commit <40 hex> --repository OWNER/NAME [--tag vX.Y.Z]
-//          [--image NAME --digest sha256:...]                  print the manifest
-//        node scripts/release-manifest.js --check FILE <same options>   refuse a written manifest that does not match
-//        node scripts/release-manifest.js --notes-body FILE             print release notes without their front matter
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -11,31 +5,19 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { schemaVersion } from '../src/migrations.js';
 
-// The host verifier caps the manifest and the notes it shows at 64 KiB (threat model section 5 and D20).
 const MAX_BYTES = 65536;
-// Highlights front matter: every key is required, in any order (docs/releases/TEMPLATE.md).
 const HIGHLIGHTS = ['security', 'features', 'improvements', 'fixes'];
-// Every key a manifest carries; highlights is the only optional one (absent when the notes have no front matter).
 const KEYS = ['version', 'tag', 'commit', 'repository', 'prerelease', 'schemaVersion', 'minUpgradeFrom', 'image', 'notes', 'highlights', 'updater'];
-// Files of the host updater whose SHA-256 the signed manifest carries for its self-update. The list is absent until
-// the updater ships; then it is { "version": "X.Y.Z", "files": [paths], "units": [paths], "cosign"?: { "version":
-// "vX.Y.Z", "sha256": { "linux-amd64": hex, "linux-arm64": hex } } } with repository-relative paths. Its version is the
-// host updater's own version and is deliberately independent of the DockNest release version: the updater changes far
-// less often, and a host compares it with the updater it runs to decide whether to self-update, never with the release.
 export const UPDATER_LIST = 'updater/release-files.json';
 
-// Notes convention: docs/releases/YYYY-MM-DD-vX.Y.Z.md; a vX.Y.md file covers the X.Y.0 release.
 export function releaseNotes(version, files) {
   const [major, minor, patch] = version.split(/[.-]/);
-  // A release candidate (X.Y.0-rc.N) ships the notes of the X.Y release it previews.
   const names = [`v${version}.md`, ...(patch === '0' ? [`v${major}.${minor}.md`] : [])];
   for (const name of names) { const match = files.filter(file => /^\d{4}-\d{2}-\d{2}-/.test(file) && file.slice(11) === name).sort().at(-1); if (match) return 'docs/releases/' + match; }
   return null;
 }
 
-// Strict front matter: absent (the file does not start with ---) gives no highlights; anything malformed throws.
 export function frontMatter(text) {
-  // A BOM would hide the opening --- and silently drop the highlights, so it is refused rather than skipped.
   if (text.startsWith('\uFEFF')) throw new Error('front matter: the notes must not start with a UTF-8 byte order mark');
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[0].trim() !== '---') return { highlights: null, body: lines.join('\n') };
@@ -56,8 +38,6 @@ export function frontMatter(text) {
   return { highlights: Object.fromEntries(HIGHLIGHTS.map(key => [key, highlights[key]])), body: lines.slice(end + 1).join('\n').replace(/^\n+/, '') };
 }
 
-// A repository file the release reads: a regular file (not a symlink) whose real path, every directory included, stays
-// inside the repository root.
 export function repositoryFile(root, relative) {
   const url = new URL(relative, root); let stat, real;
   try { stat = lstatSync(url); real = realpathSync(url); } catch (error) { if (error.code === 'ENOENT') throw new Error(`${relative} is listed but does not exist`); throw error; }
@@ -67,8 +47,6 @@ export function repositoryFile(root, relative) {
   return url;
 }
 
-// SHA-256 of each listed updater file. An absent list gives an empty block (no updater yet, so no self-update); a list
-// that names a missing, non-regular or repeated file fails the release.
 export function updaterBlock(root) {
   let list;
   try { list = JSON.parse(readFileSync(new URL(UPDATER_LIST, root), 'utf8')); }
@@ -98,7 +76,6 @@ export function updaterBlock(root) {
 
 export function manifest({ version, tag, commit, repository, image = '', digest = '' }, root = new URL('..', import.meta.url)) {
   const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
-  // There are no public release candidates, so the manifest is only ever made for a final version.
   if (!/^\d+\.\d+\.\d+$/.test(version || '')) throw new Error('--version must be a final X.Y.Z; release candidates are not published');
   if (pkg.version !== version) throw new Error(`package.json is ${pkg.version} but the release is ${version}; bump it before tagging`);
   if ((tag ?? `v${version}`) !== `v${version}`) throw new Error(`--tag must be v${version}`);
@@ -121,7 +98,6 @@ export function manifest({ version, tag, commit, repository, image = '', digest 
   return result;
 }
 
-// What the host verifier checks after the signature (threat model section 5, step 4), run on the published copy.
 export function checkManifest(text, { version, commit, repository, digest = '' }) {
   const value = JSON.parse(text), problems = [];
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('manifest refused: not a JSON object');

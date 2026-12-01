@@ -1,11 +1,3 @@
-// Minimal SMTP submission client on node:net / node:tls (docs/alerts.md). One message, one recipient list, text only.
-// - Encryption is mandatory: implicit TLS (security 'tls', usually port 465) or STARTTLS (usually 587). Certificates are
-//   verified against the configured host name. There is no plaintext mode, so the password never crosses the network clear.
-// - The host name is resolved once, the address is checked (never loopback, link-local or metadata; private only for a
-//   relay host an administrator set, see addressAllowed) and the connection goes to that address, so a name cannot
-//   change between check and connect.
-// - Bounded everywhere: connect and total time, reply size, line length, message size. Server replies are never returned
-//   to callers or logged; failures are reported as short fixed sentences.
 import net, { BlockList, isIP } from 'node:net';
 import tls from 'node:tls';
 import dns from 'node:dns/promises';
@@ -17,21 +9,15 @@ export class SmtpError extends Error { constructor(message, code = 'smtp') { sup
 
 const blocked = new BlockList();
 for (const [address, prefix] of [['0.0.0.0', 8], ['169.254.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]]) blocked.addSubnet(address, prefix, 'ipv4');
-// fd00:ec2::254 is the AWS IPv6 metadata address. Loopback is refused too: the mail relay is never DockNest's own host.
 for (const [address, prefix] of [['::', 128], ['::1', 128], ['fe80::', 10], ['ff00::', 8], ['fd00:ec2::254', 128]]) blocked.addSubnet(address, prefix, 'ipv6');
 blocked.addSubnet('127.0.0.0', 8, 'ipv4');
-// Only the test suite sets this, to reach a fake server on 127.0.0.1. There is no setting or API for it.
 export const smtpPolicy = { allowLoopback: false };
 const isLoopback = (address, family) => family === 4 ? address.startsWith('127.') : address === '::1';
-// IPv4-mapped IPv6 in dotted or hex form (::ffff:127.0.0.1, ::ffff:7f00:1) is judged as the IPv4 it carries.
 const mappedIpv4 = address => {
   const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address); if (dotted) return dotted[1];
   const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address); if (!hex) return null;
   const [high, low] = [parseInt(hex[1], 16), parseInt(hex[2], 16)]; return [high >> 8, high & 255, low >> 8, low & 255].join('.');
 };
-// privateOk (docs/alert-channels.md, "Outbound safety", Email): true for a relay host set by an administrator or migrated
-// from 2.8, which keeps the 2.8 rule word for word (private relays allowed). False for a host set by anyone else: the
-// address must be public by the outbound policy (addresses.js), so it can never reach the LAN or a refused range.
 export const addressAllowed = (address, { privateOk = false } = {}) => {
   const family = isIP(address); if (!family) return false;
   const mapped = mappedIpv4(address); if (mapped) return addressAllowed(mapped, { privateOk });
@@ -41,7 +27,6 @@ export const addressAllowed = (address, { privateOk = false } = {}) => {
 };
 const unreachable = 'The mail server could not be reached.';
 
-// Tests replace these to talk to a local server.
 export const smtpIo = {
   resolve: async host => { if (isIP(host)) return host; const found = await dns.lookup(host, { all: false }); return found.address; },
   connect: ({ address, port, host, implicitTls, tlsOptions = {} }) => new Promise((resolve, reject) => {
@@ -81,26 +66,21 @@ class Connection {
   }
 }
 
-// Header values: one line, no control characters, so a name or address can never add a header or a command.
 const oneLine = value => String(value).replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
 export const mailbox = value => { const match = /^[^\s<>"',;:\\()[\]@]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.exec(String(value).trim()); return match && match[0].length <= 254 ? match[0] : null; };
 const encodeHeader = value => /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
 
 const wrap = base64 => base64.replace(/(.{76})/g, '$1\r\n');
-// attachment: { filename, type, data: Buffer }. The file name is reduced to plain ASCII, so it can never add a header.
 export function buildMessage({ from, to, subject, text, date = new Date(), id, attachment = null }) {
   const body = String(text).replace(/\r\n?|\n/g, '\r\n').slice(0, smtpLimits.bodyBytes).split('\r\n').map(line => line.length > smtpLimits.lineBytes ? line.slice(0, smtpLimits.lineBytes) : line).join('\r\n');
   const headers = [`From: ${oneLine(from)}`, `To: ${to.map(oneLine).join(', ')}`, `Subject: ${encodeHeader(oneLine(subject).slice(0, 200))}`, `Date: ${date.toUTCString()}`, `Message-ID: <${id}@docknest.invalid>`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', 'X-Auto-Response-Suppress: All'];
   const encoded = wrap(Buffer.from(body, 'utf8').toString('base64'));
   if (!attachment) return headers.join('\r\n') + '\r\n\r\n' + encoded + '\r\n';
-  // multipart/mixed: the fixed text, then one base64 attachment (docs/client-reports.md). The boundary is random, so no body can contain it.
   const boundary = `docknest-${randomBytes(18).toString('hex')}`, filename = String(attachment.filename).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'attachment', type = /^[a-z]+\/[a-z0-9.+-]+$/.test(attachment.type) ? attachment.type : 'application/octet-stream';
   const mixed = headers.map(line => line.startsWith('Content-Type:') ? `Content-Type: multipart/mixed; boundary="${boundary}"` : line).filter(line => !line.startsWith('Content-Transfer-Encoding:'));
   return mixed.join('\r\n') + '\r\n\r\n' + [`--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', encoded, `--${boundary}`, `Content-Type: ${type}; name="${filename}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${filename}"`, '', wrap(Buffer.from(attachment.data).toString('base64')), `--${boundary}--`, ''].join('\r\n');
 }
 
-// config: { host, port, security: 'starttls' | 'tls', username, password, from, to: [address] }
-// With `message` null it only connects, encrypts and signs in (to check a credential), then quits without sending.
 export async function sendMail(config, message, { id = String(Date.now()), tlsOptions = {}, privateOk = false } = {}) {
   const { subject, text, attachment = null } = message ?? {};
   if (attachment && attachment.data.length > smtpLimits.attachmentBytes) throw new SmtpError('Report too large to email, download it instead.', 'too-large');
@@ -118,7 +98,6 @@ export async function sendMail(config, message, { id = String(Date.now()), tlsOp
     if (!implicitTls) {
       if (!features.some(line => line === 'STARTTLS')) throw new SmtpError('The mail server does not offer encryption (STARTTLS). DockNest never sends mail unencrypted.', 'no-tls');
       await connection.command('STARTTLS', [220]);
-      // Bytes queued behind the 220 would be read as if they came from the encrypted server: refuse.
       if (connection.buffer.length || connection.replies.length) throw new SmtpError(unreachable, 'protocol');
       const plain = connection.socket; plain.removeAllListeners('data'); plain.removeAllListeners('close'); plain.removeAllListeners('error'); plain.on('error', () => {});
       const secure = await smtpIo.upgrade(plain, { host: config.host, tlsOptions });
@@ -134,12 +113,12 @@ export async function sendMail(config, message, { id = String(Date.now()), tlsOp
         await connection.command(Buffer.from(config.password).toString('base64'), [235]);
       } else throw new SmtpError('The mail server does not offer a sign-in method DockNest supports (PLAIN or LOGIN).', 'auth');
     }
-    if (!message) { try { connection.socket.write('QUIT\r\n'); } catch { /* Checked; nothing was sent. */ } return; }
+    if (!message) { try { connection.socket.write('QUIT\r\n'); } catch {  } return; }
     await connection.command(`MAIL FROM:<${from}>`, [250]);
     for (const recipient of recipients) await connection.command(`RCPT TO:<${recipient}>`, [250, 251]);
     await connection.command('DATA', [354]);
     await connection.command(buildMessage({ from, to: recipients, subject, text, id, attachment }) + '.', [250]);
-    try { connection.socket.write('QUIT\r\n'); } catch { /* The message is already accepted. */ }
+    try { connection.socket.write('QUIT\r\n'); } catch {  }
   };
   try {
     await Promise.race([run(), new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new SmtpError(unreachable, 'timeout')), attachment ? smtpLimits.attachmentMs : smtpLimits.totalMs); })]);
@@ -147,5 +126,5 @@ export async function sendMail(config, message, { id = String(Date.now()), tlsOp
     if (error instanceof SmtpError) throw error;
     const tlsProblem = /certificate|self.signed|hostname|altnames|ssl|tls/i.test(`${error?.code} ${error?.message}`);
     throw new SmtpError(tlsProblem ? 'The mail server certificate could not be verified.' : unreachable, tlsProblem ? 'tls' : 'network');
-  } finally { clearTimeout(timer); try { connection?.socket.destroy(); } catch { /* Already closed. */ } }
+  } finally { clearTimeout(timer); try { connection?.socket.destroy(); } catch {  } }
 }

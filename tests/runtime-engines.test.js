@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { runtimeSchema, cleanEngines, runtimeRefusal, appRuntime, isRootfulDocker, cleanDiscovered, cleanEngineErrors, hasForeignRuntime, manifestRuntime, restoreRuntimeProblem } from '../src/runtime.js';
-// The container engine of an app (docs/podman-rootless.md): saved only when the server reported it, never changed by an edit.
 const alice = { engine: 'podman', rootless: true, user: 'alice', uid: 1001 };
 const reported = [{ engine: 'docker', rootless: false, version: '28.0.1', cgroupDelegated: true }, { ...alice, version: '5.2.1', cgroupDelegated: false }];
 
@@ -189,7 +188,6 @@ test('a restore into another user keeps the requested runtime when it is enqueue
   assert.deepEqual(freshPlanOptions(plan), { serverId: 's', mode: 'new-copy', mappings: {}, sourceTargetId: null, runtime: bob }, 'the requested user is kept; nothing else of the client plan is');
   assert.deepEqual(freshPlanOptions({ serverId: 's', mode: 'new-copy' }), { serverId: 's', mode: 'new-copy', mappings: undefined, sourceTargetId: null }, 'no runtime asked, none added');
   assert.equal('runtime' in freshPlanOptions({ serverId: 's', runtime: undefined }), false);
-  // The fresh plan checks what was kept: only a user the server reported is accepted, whatever the client plan said.
   const caps = { engines: [{ ...alice, version: '5.2.1', cgroupDelegated: true }, { ...bob, version: '5.2.1', cgroupDelegated: true }] };
   assert.equal(restoreRuntimeProblem(alice, freshPlanOptions(plan).runtime, caps), '');
   for (const unknown of [{ ...bob, user: 'mallory', uid: 1500 }, { ...bob, uid: 1003 }, { engine: 'podman', rootless: false }, { engine: 'docker', rootless: true, user: 'bob', uid: 1002 }, 'junk', { ...bob, extra: 1 }])

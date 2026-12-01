@@ -4,16 +4,11 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { previewRuns } from '../src/backup-defaults.js';
 
-// Settings > Backup defaults (issue #304) against a mocked API (fake data only): the way in from the top bar, every
-// frequency, the live next-runs preview, Discard and Save. Run against a Vite dev server: TEST_BASE_URL=http://127.0.0.1:5299.
-// SHOTS_DIR writes screenshots (light and dark, 1280 and 390).
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5173', shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
 const state = { servers: [], sites: [], policies: [], jobs: [], backups: [], audit: [], storage: { used: 0, total: 1e12 } };
 const errors = [];
-// Automatic backups off (issue #314): everything under the checkbox is inert. A real mouse click on the type or the
-// chevron changes nothing, Tab skips it, and checking the box again restores the same values and the controls.
 async function pausedPlanIsInert(page, scope) {
   const auto = scope.getByRole('checkbox', { name: 'Automatic backups' }), plan = scope.locator('.choice-plan');
   const checkedType = async () => (await scope.locator('.choice-plan input[type=radio]:checked').first().getAttribute('value'));
@@ -36,7 +31,7 @@ async function pausedPlanIsInert(page, scope) {
   await scope.locator('.choice-disclose').click();
 }
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
-  const legacy = { schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7 }; // Nothing saved: the 3.0.3 defaults.
+  const legacy = { schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7 };
   let defaults = { startAs: 'full', enabled: false, full: legacy, incremental: { ...legacy, interval: 6 }, saved: false }, put = null;
   const context = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, reducedMotion: 'reduce', colorScheme: scheme, timezoneId: 'America/Chicago' });
   const page = await context.newPage();
@@ -59,26 +54,23 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await page.goto(base + '/');
   const profile = page.getByRole('button', { name: 'Open account preferences' });
   await profile.waitFor();
-  // Step 1: the profile button in the top bar opens Settings.
   await profile.evaluate(el => { el.style.outline = '3px solid #f59e0b'; el.style.outlineOffset = '3px'; });
   await shot(page, 'path-1-topbar');
   await profile.evaluate(el => { el.style.outline = ''; });
   await profile.click();
   const row = page.locator('.bd-row').first();
   await row.getByText('Full · Every day at 02:00 · Jerusalem · keep 7').waitFor();
-  // Step 2: the Settings drawer, a one-line summary under Appearance with Edit.
   await row.scrollIntoViewIfNeeded();
   await row.getByRole('button', { name: 'Edit' }).evaluate(el => { el.style.outline = '3px solid #f59e0b'; el.style.outlineOffset = '3px'; });
   await shot(page, 'path-2-drawer');
   await row.getByRole('button', { name: 'Edit' }).evaluate(el => { el.style.outline = ''; });
   await row.getByRole('button', { name: 'Edit' }).click();
   const card = page.getByRole('dialog', { name: 'Backup defaults' }), section = card.getByRole('tabpanel');
-  assert.equal(await card.getByRole('tab', { name: 'Full' }).getAttribute('aria-selected'), 'true'); // The tab of the type new apps use.
+  assert.equal(await card.getByRole('tab', { name: 'Full' }).getAttribute('aria-selected'), 'true');
   await section.getByText('Every day at 02:00').waitFor();
   await section.getByRole('list', { name: 'Next runs' }).waitFor();
   assert.equal(await card.getByRole('button', { name: 'Save defaults' }).isDisabled(), true, 'Save waits for a change');
   await shot(card, 'section-start');
-  // Every frequency builds the expected cron and preview text.
   await section.getByRole('radio', { name: 'Hourly' }).check();
   await section.getByLabel('Every', { exact: true }).selectOption('6');
   await section.getByText('Every 6 hours, on the hour').waitFor();
@@ -94,12 +86,10 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await section.getByLabel('Cron expression').fill('15 1 * * 1-5');
   await section.getByText('Custom: 15 1 * * 1-5').waitFor();
   await shot(card, 'section-cron');
-  // Cancel drops the changes; Edit opens the saved values again.
   await card.getByRole('button', { name: 'Cancel' }).click();
   await card.waitFor({ state: 'detached' });
   await row.getByRole('button', { name: 'Edit' }).click();
   await section.getByText('Every day at 02:00').waitFor();
-  // The issue author's example: weekly on Sunday 03:30 in Chicago, keep 14, schedule on.
   await section.getByRole('radio', { name: 'Weekly' }).check();
   await section.getByRole('button', { name: 'Mon' }).click();
   await section.getByText('Choose at least one day.').waitFor();
@@ -108,13 +98,12 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await section.getByRole('button', { name: /^Use Chicago/ }).click();
   await section.getByLabel('Backups to keep').fill('14');
   await section.getByText('Every Sunday at 03:30').waitFor();
-  await section.getByRole('list', { name: 'Next runs' }).getByText('Sun 29 Nov, 03:30').waitFor(); // 2026-11-28 is a Saturday.
+  await section.getByRole('list', { name: 'Next runs' }).getByText('Sun 29 Nov, 03:30').waitFor();
   await shot(card, 'section-weekly');
-  // Incremental tab (issue #314): its own set. The tabs move with arrow keys and keep each tab's unsaved edits.
   const tabs = card.getByRole('tablist', { name: 'Backup type' }), panel = card.getByRole('tabpanel');
   await tabs.getByRole('tab', { name: 'Incremental' }).click();
   const every = panel.getByLabel('Full backup every');
-  assert.equal(await every.inputValue(), '7'); // A copy of the 3.0.3 values with the per-app length.
+  assert.equal(await every.inputValue(), '7');
   await panel.getByRole('radio', { name: 'Hourly' }).check();
   await panel.getByLabel('Every', { exact: true }).selectOption('6');
   await panel.getByLabel('Backups to keep').fill('30');
@@ -123,12 +112,11 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await tabs.getByRole('tab', { name: 'Incremental' }).focus();
   await page.keyboard.press('ArrowLeft');
   assert.equal(await tabs.getByRole('tab', { name: 'Full' }).getAttribute('aria-selected'), 'true');
-  await panel.getByText('Every Sunday at 03:30', { exact: true }).waitFor(); // Full kept its edits.
+  await panel.getByText('Every Sunday at 03:30', { exact: true }).waitFor();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await every.inputValue(), '3'); // So did Incremental.
+  assert.equal(await every.inputValue(), '3');
   await every.scrollIntoViewIfNeeded();
   await shot(card, 'section-incremental');
-  // A bad value on the hidden tab: Save shows that tab and says so.
   await every.fill('1');
   await panel.getByText('Enter 2 to 31.').waitFor();
   await tabs.getByRole('tab', { name: 'Full' }).click();
@@ -137,7 +125,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   assert.equal(await tabs.getByRole('tab', { name: /^Incremental/ }).getAttribute('aria-selected'), 'true');
   assert.equal(put, null, 'nothing saved');
   await every.fill('3');
-  // New apps use: separate from the tabs, so viewing a tab never changes it.
   const use = card.getByRole('radiogroup', { name: 'New apps use' });
   assert.equal(await use.getByRole('radio', { name: 'Full' }).isChecked(), true);
   await use.getByRole('radio', { name: 'Incremental' }).check();
@@ -148,7 +135,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   assert.deepEqual(put, { startAs: 'incremental', full: { schedule: '30 3 * * 0', timezone: 'America/Chicago', retention: 14 }, incremental: { schedule: '0 */6 * * *', timezone: 'Asia/Jerusalem', retention: 30, interval: 2 } });
   await row.getByText('Incremental · Every 6 hours, on the hour · Jerusalem · keep 30 · full every 3 backups').waitFor();
   await shot(page.locator('dialog.berry-customizer section').filter({ has: row }), 'row-saved');
-  // Apps & Schedules: the same editor from the page header.
   await page.getByRole('button', { name: 'Close preferences' }).click();
   if (width < 900 && await page.getByRole('button', { name: 'Open navigation' }).count()) await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Apps & Schedules', exact: true }).click();
@@ -166,8 +152,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await card.getByRole('button', { name: 'Cancel' }).click();
   await context.close();
 }
-// Add app: the last step shows the schedule the app will get, and Change edits it for this app only. Then the app's own
-// Schedule dialog uses the same editor.
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   const appState = { servers: [{ id: 'host', name: 'Server 1', status: 'connected' }], sites: [], policies: [], jobs: [], backups: [], audit: [], storage: { used: 0, total: 1e12 } };
   const staticSite = { name: 'example.org', kind: 'static', domains: ['example.org'], documentRoot: '/var/www/example.org', healthUrl: 'https://example.org', configFiles: ['/etc/nginx/sites-available/example'] };
@@ -202,7 +186,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   const schedule = dialog.locator('.schedule-choice');
-  // New apps start as Incremental (issue #314), but a static website is always Full, with the Full defaults.
   const fact = value => schedule.locator('.choice-facts dd', { hasText: value }).first().waitFor();
   await fact(/^Every Sunday at 03:30$/); await fact(/^14 backups$/);
   await schedule.scrollIntoViewIfNeeded();
@@ -214,19 +197,18 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await schedule.getByRole('radio', { name: 'Hourly' }).check();
   await schedule.getByLabel('Every', { exact: true }).selectOption('6');
   await schedule.getByLabel('Backups to keep').fill('5');
-  await schedule.getByRole('list', { name: 'Next runs' }).getByText('Sat 28 Nov, 12:30').waitFor(); // 12:00 UTC is 06:00 in Chicago; Hourly keeps the :30 minute.
+  await schedule.getByRole('list', { name: 'Next runs' }).getByText('Sat 28 Nov, 12:30').waitFor();
   await fact(/^Every 6 hours, at 30 past$/); await fact(/^5 backups$/);
   await schedule.locator('.set-editor').scrollIntoViewIfNeeded();
   await shot('wizard-change');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click(); // Backup plan, then Review & add (issue #314).
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.locator('.wizard-plan').waitFor();
   for (const box of await dialog.getByRole('checkbox').all()) if (await box.isVisible() && !(await box.isChecked())) await box.check();
   await dialog.getByRole('button', { name: 'Add app', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await page.getByText('App added. Backups run every 6 hours, at 30 past, Chicago time.', { exact: true }).waitFor();
   assert.deepEqual(created.policy, { type: 'full', schedule: '30 */6 * * *', timezone: 'America/Chicago', retention: 5, enabled: true });
-  // The app's own Schedule dialog opens on what Add app saved, in the same editor.
-  for (const close of await page.getByRole('region', { name: 'Notifications' }).getByRole('button').all()) await close.click(); // The toast can cover the card on a phone.
+  for (const close of await page.getByRole('region', { name: 'Notifications' }).getByRole('button').all()) await close.click();
   await page.getByRole('button', { name: 'More actions for example.org' }).click();
   await page.getByRole('menuitem', { name: 'Schedule' }).click();
   await dialog.locator('.choice-disclose').click();
@@ -247,9 +229,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   assert.equal(policyPost.timezone, 'America/Chicago');
   await context.close();
 }
-// Add app for a Docker app (issue #314): Backup type fills in that type's defaults, and changes apply to this app only.
-// Afterwards the app's own Schedule dialog shows its type and values, and switching type there saves the app only.
-// An operator sees the type but cannot change it.
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (const role of width === 1280 && scheme === 'light' ? ['admin', 'operator'] : ['admin']) {
   const appState = { servers: [{ id: 'host', name: 'Server 1', status: 'connected' }], sites: [], policies: [], jobs: [], backups: [], audit: [], storage: { used: 0, total: 1e12 } };
   const container = name => ({ id: name.padEnd(12, '0'), name, image: 'registry.example.invalid/' + name + ':1', state: 'running', running: true, labels: { 'com.docker.compose.project': 'notes', 'com.docker.compose.service': name }, mounts: [], ports: {}, runtime: { engine: 'docker', rootless: false } });
@@ -298,7 +277,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await pausedPlanIsInert(page, schedule);
   await schedule.evaluate(element => element.scrollIntoView({ block: 'center' }));
   await shot('wizard-type-review');
-  // Change defaults: Backup defaults opens over Add app; saving updates the sets this app has not changed.
   if (role === 'admin') {
     await schedule.getByRole('button', { name: 'Change defaults' }).click();
     const over = page.getByRole('dialog', { name: 'Backup defaults' });
@@ -316,7 +294,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     assert.equal(await every.inputValue(), '3');
     await type.evaluate(element => element.scrollIntoView({ block: 'start' }));
     await shot('wizard-type-incremental');
-    // Full fills in the Full defaults; Incremental fills its own back in.
     await type.getByRole('radio', { name: 'Full' }).check();
     await summary('Every day at 02:00', 'Chicago.*', '7 backups');
     assert.equal(await schedule.locator('.choice-facts dt', { hasText: 'Full backup' }).count(), 0, 'Full has no full-backup length');
@@ -329,28 +306,26 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     await every.fill('5');
     await schedule.getByLabel('Backups to keep').fill('12');
     await summary('12 backups', 'every 5 backups');
-    await schedule.getByText("This app's settings").waitFor(); // Changed for this app only.
+    await schedule.getByText("This app's settings").waitFor();
   } else assert.equal(await type.getByRole('radio', { name: 'Full' }).isDisabled(), true, 'only an administrator changes the backup type');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click(); // Backup plan, then Review & add (issue #314).
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.locator('.wizard-plan').waitFor();
   for (const box of await dialog.getByRole('checkbox').all()) if (await box.isVisible() && !(await box.isChecked())) await box.check();
   await dialog.getByRole('button', { name: 'Add app', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(created.policy, role === 'admin'
     ? { type: 'incremental', schedule: '0 */6 * * *', timezone: 'Europe/London', retention: 12, enabled: true, interval: 4 }
-    : { type: 'incremental', schedule: '0 */6 * * *', timezone: 'Europe/London', retention: 30, enabled: true, interval: 2 }); // The server keeps the default type for an operator.
-  // The app's Schedule dialog, from the card's Backup type row: its own type and values.
+    : { type: 'incremental', schedule: '0 */6 * * *', timezone: 'Europe/London', retention: 30, enabled: true, interval: 2 });
   await page.getByRole('button', { name: /^Change backup type for / }).click();
   const app = page.getByRole('dialog', { name: 'Backup schedule' }), appType = app.getByRole('radiogroup', { name: 'Backup type' });
   await appType.waitFor();
   assert.equal(await appType.getByRole('radio', { name: 'Incremental' }).isChecked(), true);
-  await app.getByText(role === 'admin' ? "This app's settings" : 'From your Incremental defaults').waitFor(); // Its values match the defaults until changed.
+  await app.getByText(role === 'admin' ? "This app's settings" : 'From your Incremental defaults').waitFor();
   await pausedPlanIsInert(page, app);
   await app.locator('.choice-disclose').click();
   if (role === 'admin') {
     assert.equal(await app.getByLabel('Full backup every').inputValue(), '5');
     await shot('app-schedule-incremental');
-    // Switching to Full shows the Full defaults for this app and saves this app only.
     await appType.getByRole('radio', { name: 'Full' }).check();
     await app.getByText('Existing chains stay').waitFor();
     await app.locator('.bd-preview b', { hasText: 'Every day at 02:00' }).waitFor();

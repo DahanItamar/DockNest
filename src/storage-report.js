@@ -1,6 +1,3 @@
-// Storage report (docs/restore-tests.md, "Storage report"). Computed on request from backup metadata only: it reads no
-// backup data and calls no site server. The only outside call is the existing capacity call to each destination,
-// cached for 10 minutes. Nothing is stored. The savings number is a labelled best-case estimate, never a promise.
 import express from 'express';
 import { db } from './db.js';
 import { requireAdmin } from './auth.js';
@@ -9,20 +6,16 @@ import { keptSummary } from './storage/write-mode.js';
 import * as local from './storage/local.js';
 
 export const reportMethod = 'A rough best-case estimate from package sizes. DockNest cannot see inside encrypted backups.';
-// Incremental backups (docs/incremental-backups.md): measured, not estimated. Each increment stored now is compared with
-// the full package of its own chain (what a full backup at that point would have cost, at the chain's start).
 export const incrementalMethod = 'Measured from stored package sizes: each increment is compared with the full backup that starts its chain.';
 const DAY = 86400000, CAPACITY_CACHE_MS = 10 * 60 * 1000;
 const number = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
 
-// "sftp:<id>:/path", "s3:<id>:key", legacy "sftp:/path" (environment destination) or a plain local path.
 export function storageIdOf(path) {
   const match = /^(sftp|s3|rclone|folder):([^:]*):/.exec(String(path ?? ''));
   if (match) return match[2] === '' ? 'env' : match[2];
   return /^(sftp|s3|rclone|folder):/.test(String(path ?? '')) ? 'env' : 'local';
 }
 
-// needed = max(largest package, first package + every increase between consecutive packages); upTo = stored - needed.
 export function siteEstimate(sizes) {
   const stored = sizes.reduce((sum, size) => sum + size, 0);
   if (sizes.length < 2) return { stored, needed: stored, upToBytes: 0, upToPercent: 0, growthPerBackupBytes: 0 };
@@ -33,7 +26,6 @@ export function siteEstimate(sizes) {
   return { stored, needed, upToBytes, upToPercent: stored ? Math.min(100, Math.round(upToBytes / stored * 100)) : 0, growthPerBackupBytes: Math.round(increases / (sizes.length - 1)) };
 }
 
-// Cumulative stored bytes of today's packages at the end of each of the last `days` days (oldest first).
 export function growthSeries(rows, nowMs, days = 30) {
   const times = rows.map(row => ({ at: Date.parse(row.capturedAt), size: number(row.size) })).filter(row => Number.isFinite(row.at));
   const points = [];
@@ -44,10 +36,6 @@ export function growthSeries(rows, nowMs, days = 30) {
   return { points, fromBytes: points[0], toBytes: points.at(-1), changeBytes: points.at(-1) - points[0] };
 }
 
-// copies: verified backup copies [{ targetId, size }] (docs/backup-copies.md). mainRemoved: ids of backups whose main package
-// aged out while a copy keeps them; they count once, as a copy. Destination bytes include the copies held there.
-// chains: [{ backupId, kind, chainId, position }] of backups in incremental chains. keptForChain: ids of backups past
-// their site's retention count that stay only because a kept increment builds on them.
 export function incrementalSaving(backups, chains = [], keptForChain = new Set()) {
   const sizes = new Map(backups.map(row => [row.id, number(row.size)]));
   const fulls = new Map(chains.filter(link => link.kind === 'full').map(link => [link.chainId, link.backupId]));
@@ -63,8 +51,6 @@ export function incrementalSaving(backups, chains = [], keptForChain = new Set()
   return { bytesSaved: Math.max(0, fullEquivalentBytes - storedBytes), fullEquivalentBytes, storedBytes, increments, chains: withIncrements.size, keptForChain: kept.length, keptForChainBytes: kept.reduce((sum, id) => sum + sizes.get(id), 0), method: incrementalMethod };
 }
 
-// keptByStorage: { [targetId]: { backups, bytes } } that an append-only destination keeps past retention (already inside its
-// mainBytes and copyBytes, shown apart so the owner sees why they stay).
 export function buildReport({ backups, sites, targets, capacities = {}, nowMs = Date.now(), copies = [], mainRemoved = new Set(), chains = [], keptForChain = new Set(), keptByStorage = {} }) {
   const names = new Map(sites.map(site => [site.id, site.name]));
   const storageNames = new Map([['local', 'Local disk'], ['env', 'Configured storage'], ...targets.map(target => [target.id, target.name])]);
@@ -79,8 +65,6 @@ export function buildReport({ backups, sites, targets, capacities = {}, nowMs = 
     entry.packages++; entry.bytes += size; entry.mainBytes += size;
     if (keptForChain.has(row.id)) entry.chainBytes += size;
   }
-  // Copies are listed apart from main packages; "kept for a chain" (chainBytes) is the part of mainBytes held past the
-  // retention count because a kept increment builds on it.
   for (const copy of copies) { const size = number(copy.size), entry = storageOf(copy.targetId); entry.packages++; entry.bytes += size; entry.copyBytes += size; entry.copyCount++; }
   const siteRows = [...bySite].map(([siteId, rows]) => {
     rows.sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt) || String(a.id).localeCompare(String(b.id)));
@@ -124,7 +108,6 @@ export async function storageReport() {
   const keptByStorage = Object.fromEntries(targets.filter(target => target.mode === 'sftp').map(target => [target.id, keptSummary(target.id, 'sftp:' + target.id + ':')]));
   return buildReport({ backups, sites, targets, capacities, copies, mainRemoved, chains, keptForChain: keptForChainIds(), keptByStorage });
 }
-// The same rule as retention (src/engine.js retain): past the count, unpinned, still kept because something builds on it.
 export function keptForChainIds() {
   const kept = new Set();
   for (const site of db.prepare('SELECT DISTINCT b.site_id AS siteId,COALESCE(p.retention,7) AS retention FROM backup_chain_links l JOIN backups b ON b.id=l.backup_id LEFT JOIN policies p ON p.site_id=b.site_id').all()) {

@@ -1,12 +1,3 @@
-// Recovery Guide API (docs/recovery-guide.md "API"), administrators only:
-// - GET /api/runbook: the page data (the guide for every app, without addresses or login details), whether it is out of
-//   date and what changed, and the owner's note.
-// - POST /api/runbook/notes { notes }: the "who to ask" note, at most 4,000 characters.
-// - POST /api/runbook/apps/:id/login-note { note }: the app's sealed login note (empty clears it), with re-verification;
-//   it is never sent back, only whether an app has one.
-// - POST /api/runbook/pdf { apps[], include{} }: the PDF, built in memory and sent as a download that is never cached.
-//   Login details need a re-verification in the last 5 minutes, checked here. The audit entry records who, when, the
-//   app ids and the option flags, never the content; nothing of the PDF is written, kept or logged.
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAdmin, requireRecentAuth, recentlyVerified, rateLimit } from '../auth.js';
@@ -31,7 +22,6 @@ export const runbookRoutes = Router();
 runbookRoutes.use(requireAdmin);
 runbookRoutes.get('/', async (_req, res) => res.json({ ...(await runbookStatus()), guide: buildGuide(await loadInventory(), { version: VERSION }) }));
 runbookRoutes.post('/notes', rateLimit('runbook-notes', 30), (req, res) => { saveNotes(notesSchema.parse(req.body).notes, req.user.id); res.json({ saved: true }); });
-// The app's login note: written only, never read back; re-verification checked here.
 runbookRoutes.post('/apps/:id/login-note', requireRecentAuth, rateLimit('runbook-login-note', 30), (req, res) => {
   const { note } = loginNoteSchema.parse(req.body);
   if (!db.prepare('SELECT 1 FROM sites WHERE id=? AND id NOT IN (SELECT site_id FROM site_archives)').get(req.params.id)) return res.status(404).json({ error: 'App not found.' });

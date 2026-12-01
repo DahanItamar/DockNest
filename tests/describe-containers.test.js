@@ -1,5 +1,3 @@
-// Back up any container (docs/coverage-and-restore-check.md A2/A3): the read-only describe-containers route and the
-// additive discovery fields. The helper is stubbed; remote/test_runspec.py covers what it returns.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';

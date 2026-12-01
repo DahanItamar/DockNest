@@ -23,8 +23,6 @@ export function authenticatePublication(backupId,checksum,size){
  const row=db.prepare("UPDATE artifact_operations SET state='authenticated',checksum=?,size=?,updated_at=? WHERE backup_id=? AND state='prepared'").run(checksum,size,now(),backupId);
  if(!row.changes)throw new Error('Publication journal does not match capture');
 }
-// Completes the job only while it is still 'running' and says whether it did. ownedDetails: the live worker's final
-// job details. Reconciliation never downgrades a recovery_required job: the package is published, review stays.
 export function finalizePublication(backupId,{ownedDetails}={}){
  return transaction(()=>{
   const operation=db.prepare('SELECT * FROM artifact_operations WHERE backup_id=?').get(backupId);
@@ -33,35 +31,25 @@ export function finalizePublication(backupId,{ownedDetails}={}){
   const metadata=JSON.parse(operation.metadata);
   if(metadata.manifest?.deliveryMode==='direct'&&!metadata.manifest.complete)throw new Error('Incomplete direct capture cannot be published');
   db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,0,1,?)').run(backupId,operation.site_id,operation.job_id,metadata.capturedAt,operation.published,operation.size,operation.checksum,JSON.stringify(metadata.manifest),now());
-  // The chain a package belongs to (incremental backups, 2.12) is recorded with it, from its own manifest.
   recordChainLink(backupId,metadata.manifest);
   recordVerification(backupId,'integrity',{status:'passed',method:'full AES-256-GCM authentication and SHA256'},operation.job_id);
   recordVerification(backupId,'consistency',metadata.manifest.consistency||{status:'not-tested'},operation.job_id);
   db.prepare("UPDATE artifact_operations SET state='completed',updated_at=? WHERE backup_id=?").run(now(),backupId);
-  // Copies are queued in the same transaction that publishes the main copy, so a published backup never misses them.
   scheduleCopies(backupId,operation.site_id,operation.published);
   return db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=?,error=NULL,details=? WHERE id=? AND status='running'").run(now(),JSON.stringify(ownedDetails||{backupId,downtimeSeconds:metadata.manifest.downtimeSeconds}),operation.job_id).changes===1;
  });
 }
 export function deletionBlocked(backupId){
  return Boolean(db.prepare('SELECT id FROM backups WHERE id=? AND pinned=1').get(backupId)
-  // An incremental chain (2.12): a package stays while any backup that builds on it is still kept (its main package or a
-  // copy). Dependents go first, so a pinned or Object-Locked increment keeps its whole chain.
   ||hasDependents(backupId)
   ||db.prepare("SELECT id FROM restores WHERE backup_id=? AND status IN ('queued','running','recovery_required')").get(backupId)
   ||db.prepare('SELECT id FROM downloads WHERE backup_id=? AND expires_at>?').get(backupId,Date.now())
   ||db.prepare("SELECT id FROM jobs WHERE type='scrub' AND status IN ('queued','running','recovery_required') AND json_extract(details,'$.backupId')=?").get(backupId)
-  // A copy step reads the package (its lease): nothing of this backup is deleted until the step ends.
   ||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='copying'").get(backupId)
-  // A restore test's lease on its package: an unfinished test or clean-up keeps the backup (docs/restore-tests.md).
   ||db.prepare("SELECT id FROM restore_tests WHERE backup_id=? AND (result IS NULL OR cleanup IN ('pending','failed'))").get(backupId)
   ||db.prepare("SELECT b.id FROM backups b WHERE b.verified=1 AND b.site_id=(SELECT site_id FROM backups WHERE id=?) AND EXISTS(SELECT 1 FROM backup_verification_history v WHERE v.backup_id=b.id AND v.kind='application' AND v.status='passed') ORDER BY b.captured_at DESC,b.id DESC LIMIT 1").get(backupId)?.id===backupId
-  // Preserve the older currently passing point when the newest historical pass
-  // has a later failed recovery attempt. Attempt history remains conservative.
   ||db.prepare("SELECT b.id FROM backups b WHERE b.verified=1 AND b.site_id=(SELECT site_id FROM backups WHERE id=?) AND EXISTS(SELECT 1 FROM backup_verifications v WHERE v.backup_id=b.id AND v.kind='application' AND v.status='passed') ORDER BY b.captured_at DESC,b.id DESC LIMIT 1").get(backupId)?.id===backupId);
 }
-// Something is reading the backup right now (restore, download, scrub, restore test, copy step). The owner's own
-// "delete these copies" waits for these leases but not for pins or the newest-tested rule they confirmed past.
 export function readLeaseHeld(backupId){
  return Boolean(db.prepare("SELECT id FROM restores WHERE backup_id=? AND status IN ('queued','running','recovery_required')").get(backupId)
   ||db.prepare('SELECT id FROM downloads WHERE backup_id=? AND expires_at>?').get(backupId,Date.now())
@@ -72,8 +60,6 @@ export function readLeaseHeld(backupId){
 export function claimDeletion(backupId){
  return transaction(()=>{if(deletionBlocked(backupId))return false;db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId,now());return true;});
 }
-// Object Lock: drop the blocking retention row (the backup stays usable) and retry at
-// retainUntil, or in 24 h when the provider gives no date. Audit only on change.
 export function deferDeletion(backupId,retainUntil=null,at=Date.now()){
  const until=Date.parse(retainUntil),retryAfter=Number.isFinite(until)&&until>at?until:at+86400000;
  transaction(()=>{
@@ -83,8 +69,6 @@ export function deferDeletion(backupId,retainUntil=null,at=Date.now()){
   if(!previous||previous.retain_until!==(retainUntil||null))audit('worker','retention.deferred',backupId,{retainUntil:retainUntil||null});
  });
 }
-// An append-only destination keeps the main package (src/storage/write-mode.js): the backup stays listed and usable, its
-// bytes stay counted, and retention leaves it alone until a test finds the destination normal again. Audited once.
 export function keepForStorage(backupId,at=Date.now()){
  transaction(()=>{
   db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backupId);
@@ -93,10 +77,6 @@ export function keepForStorage(backupId,at=Date.now()){
  });
 }
 export const deletionDeferred=(backupId,at=Date.now())=>Boolean(db.prepare('SELECT 1 FROM retention_deferrals WHERE backup_id=? AND retry_after>?').get(backupId,at));
-// The main package ages out (site retention). Copies that their own destination still keeps survive it: the main file is
-// removed first (Object Lock on it defers everything, as before), then the copies no destination keeps. backups.path keeps
-// naming the main package (docs/backup-copies.md); backup_main_removed marks it gone and packagePath() then reads the
-// newest verified copy. An Object-Locked copy is kept, still usable, until its lock ends.
 export async function finishDeletion(backupId){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);if(!backup)return;
  if(deletionBlocked(backupId)){db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backupId);return;}
@@ -106,7 +86,6 @@ export async function finishDeletion(backupId){
   if(keptByStorage(error)){keepForStorage(backupId);return {deferred:true,kept:true};}
   if(error?.code!=='EOBJECTLOCKED')throw error;deferDeletion(backupId,error.retainUntil);return {deferred:true};
  }
- // Recorded at once: if a copy deletion below throws, startup checks read the copy, not the gone main package.
  const verified=db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY delete_state IS NOT NULL,verified_at DESC,target_id LIMIT 1").get(backupId);
  if(verified)markMainRemoved(backup,verified.target_id);
  for(const copy of liveCopies(backupId)){
@@ -132,21 +111,13 @@ function markMainRemoved(backup,keptOn){
  });
 }
 export const mainRemoved=backupId=>Boolean(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(backupId));
-// The package to read for a backup: its main copy, or once that aged out, its newest verified copy (one not being
-// deleted first). Download, ZIP export, scrub, restore, restore tests and startup checks all read through this.
 export function packagePath(backup){
  if(!mainRemoved(backup.id))return backup.path;
  const copy=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY delete_state IS NOT NULL,verified_at DESC,target_id LIMIT 1").get(backup.id);
  return copy?.path??backup.path;
 }
 
-// ---- Backup copies (docs/backup-copies.md) ----------------------------------------------------------------------------
-// A backup_copies row is the copy's publication journal, and status 'copying' is the lease that keeps the backup from
-// being deleted while it is read. The bytes are copied as they are (no re-encryption), written to `<path>.partial`,
-// synced, authenticated in full (AES-256-GCM tag and SHA-256 equal to the main copy's), and only then renamed and
-// recorded. A file already at the copy path is adopted only when it authenticates; a different one is never overwritten.
 export const COPY_RETRY_MS=Object.freeze([5*60_000,30*60_000,2*3600_000]),COPY_RETRY_EVERY_MS=6*3600_000,COPY_GIVE_UP_MS=7*86400_000;
-// Fixed, owner-facing sentences: a raw storage error can carry hosts, paths or provider text, so it is never stored.
 export const COPY_ERRORS=Object.freeze({
  unreachable:'Could not reach the copy destination or write to it.',
  space:'Not enough free space on the copy destination.',
@@ -156,14 +127,11 @@ export const COPY_ERRORS=Object.freeze({
  destination_missing:'The copy destination was removed.',
  same_destination:'The copy destination is the same place as the main copy.',
 });
-// attempts: failed attempts so far, this one included. Retries after 5 min, 30 min, 2 h, then every 6 h; the last try is
-// when 7 days have passed since the first failure, and a failure after that gives up.
 export function copyRetryPlan(attempts,firstFailedAt,at=Date.now()){
  if(at-firstFailedAt>=COPY_GIVE_UP_MS)return {status:'gave_up',nextAttemptAt:null};
  const delay=COPY_RETRY_MS[attempts-1]??COPY_RETRY_EVERY_MS;
  return {status:'failed',nextAttemptAt:Math.min(at+delay,firstFailedAt+COPY_GIVE_UP_MS)};
 }
-// Inside finalizePublication's transaction. A destination that is (or overlaps) the main one is never written twice.
 export function scheduleCopies(backupId,siteId,mainPath){
  const site=db.prepare('SELECT id,name,server_id FROM sites WHERE id=?').get(siteId),server=site&&db.prepare('SELECT id,name FROM servers WHERE id=?').get(site.server_id);
  if(!server)return 0;
@@ -178,9 +146,6 @@ export function scheduleCopies(backupId,siteId,mainPath){
  }
  return count;
 }
-// An increment is only useful on a destination that also holds every package it builds on (docs/incremental-backups.md):
-// its ancestors get a copy there too (a destination added after the chain began), and a copy the owner deleted or that
-// gave up is tried again.
 function scheduleAncestorCopies(backupId,targetId,server,site){
  let count=0;
  for(let link=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?').get(backupId),steps=0;link?.parent_id&&steps<31;steps++){
@@ -192,8 +157,6 @@ function scheduleAncestorCopies(backupId,targetId,server,site){
  }
  return count;
 }
-// Oldest backup first, so a parent is always copied before what builds on it (incremental chains, 2.12). An increment is
-// copied to a destination only once its parent's copy there is verified.
 export function claimCopy(at=Date.now()){
  return transaction(()=>{
   if(deploymentHeld(db))return null;
@@ -216,7 +179,6 @@ export function completeCopy(copy,{adopted=false}={}){
   db.prepare("UPDATE backup_copies SET status='verified',verified_at=?,last_error=NULL,next_attempt_at=NULL,alerted=0,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id)};
   audit('worker','backup.copy_verified',copy.backup_id,{...detail,...(adopted?{adopted:true}:{})});
-  // Read by the alert detector (src/alerts/detect.js): a copy that failed before is saved now.
   if(row.alerted)audit('worker','backup.copy_recovered',copy.backup_id,detail);
   return true;
  });
@@ -229,27 +191,22 @@ export function failCopy(copy,code,at=Date.now()){
   const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at);
   db.prepare('UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,updated_at=? WHERE backup_id=? AND target_id=?').run(plan.status,attempts,first,plan.nextAttemptAt,COPY_ERRORS[reason],now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id),reason,attempts};
-  // Only the first failure of this copy alerts (backup.copy_failed); later failures reschedule quietly.
   if(!row.alerted)audit('worker','backup.copy_failed',copy.backup_id,detail);
   if(plan.status==='gave_up')audit('worker','backup.copy_gave_up',copy.backup_id,detail);
   return plan;
  });
 }
-// A copy step that stepped aside for a queued site job: due again at `at` (the next worker tick), no attempt counted,
-// no alert.
 export function yieldCopy(copy,at=Date.now()){
  const changed=db.prepare("UPDATE backup_copies SET status=CASE WHEN attempts>0 THEN 'failed' ELSE 'pending' END,next_attempt_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND status='copying'").run(at,now(),copy.backup_id,copy.target_id).changes;
  if(changed)audit('worker','backup.copy_yielded',copy.backup_id,{targetId:copy.target_id});
  return changed===1;
 }
-// The owner's retry: a fresh 7-day window, due at once.
 export function retryCopy(backupId,targetId,at=Date.now()){
  return transaction(()=>{
   const row=db.prepare('SELECT status,delete_state FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId,targetId);
   if(!row||row.status==='deleted')return {found:false};
   if(['verified','copying'].includes(row.status)||row.delete_state)return {found:true,refused:row.delete_state?'deleting':row.status};
   db.prepare("UPDATE backup_copies SET status='pending',attempts=0,first_failed_at=NULL,next_attempt_at=?,updated_at=? WHERE backup_id=? AND target_id=?").run(at,now(),backupId,targetId);
-  // An increment's copy waits for its parent's copy there: a parent copy that failed or gave up is tried again too.
   for(let link=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?').get(backupId),steps=0;link?.parent_id&&steps<31;steps++){
    db.prepare("UPDATE backup_copies SET status='pending',attempts=0,first_failed_at=NULL,next_attempt_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND status IN ('failed','gave_up') AND delete_state IS NULL").run(at,now(),link.parent_id,targetId);
    link=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?').get(link.parent_id);
@@ -262,9 +219,6 @@ export async function authenticateCopyFile(file,copy,verify){
  if((await statFile(file)).size!==copy.size)return false;
  try{return await verify(file)===copy.checksum;}catch{return false;}
 }
-// Worker start: a copy step the previous worker did not finish. A published file is adopted only after full
-// authentication, an authenticated .partial is published, and anything else is removed and the copy tried again.
-// Under the deployment hold nothing is touched; the worker's maintenance step tries again once the hold is released.
 export async function recoverInterruptedCopies(verify){
  const result={adopted:0,retried:0,failed:0};
  if(deploymentHeld(db))return {...result,held:true};
@@ -278,7 +232,6 @@ export async function recoverInterruptedCopies(verify){
    }
    if(await fileExists(temporary)){
     if(await authenticateCopyFile(temporary,copy,verify)){await renameFile(temporary,copy.path);await syncFile(copy.path);completeCopy(copy,{adopted:true});result.adopted++;continue;}
-    // Kept by an append-only destination: the next attempt writes under a fresh name (src/backup-copies.js).
     await removeFile(temporary).catch(error=>{if(!keptByStorage(error))throw error;});
    }
    db.prepare("UPDATE backup_copies SET status='pending',next_attempt_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND status='copying'").run(Date.now(),now(),copy.backup_id,copy.target_id);
@@ -287,8 +240,6 @@ export async function recoverInterruptedCopies(verify){
  }
  return result;
 }
-// Copies a destination still keeps once the main package goes: verified and among that destination's newest `retention`
-// unpinned copies of the site. A destination the site no longer copies to keeps the site's own count. Newest verified first.
 export function keptCopies(backupId){
  const backup=db.prepare('SELECT id,site_id,captured_at FROM backups WHERE id=?').get(backupId);if(!backup)return [];
  const counts=new Map(siteCopyTargets(backup.site_id).map(row=>[row.target_id,effectiveRetention(backup.site_id,row.retention)]));
@@ -300,14 +251,10 @@ export function keptCopies(backupId){
 }
 export const liveCopies=backupId=>db.prepare("SELECT * FROM backup_copies WHERE backup_id=? AND status<>'deleted' ORDER BY target_id").all(backupId);
 async function removeIfPresent(file){try{await removeFile(file);}catch(error){if(!missing(error))throw error;}}
-// A leftover .partial is never a package: it is removed when present, and failing to remove it changes nothing.
 export async function removeCopyFiles(copy,{partialOnly=false}={}){
  await removeIfPresent(copy.path+'.partial').catch(()=>{});
  if(!partialOnly)await removeIfPresent(copy.path);
 }
-// Removes one copy's package. Object Lock defers it, for this copy only, until the lock ends (24 h when no date is given).
-// An append-only copy destination keeps it (src/storage/write-mode.js): the copy stays verified and usable, out of its
-// destination's count, until a test finds the destination normal again. Audited once.
 export async function deleteCopyFiles(copy,at=Date.now()){
  try{await removeCopyFiles(copy);return {deleted:true};}
  catch(error){
@@ -326,7 +273,6 @@ export async function deleteCopyFiles(copy,at=Date.now()){
 export function markCopyDeleted(copy){
  db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,delete_after=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),copy.backup_id,copy.target_id);
 }
-// After a copy's package is gone: a backup whose main package already aged out is removed once no verified copy is left.
 export function settleAfterCopyRemoval(copy){
  return transaction(()=>{
   markCopyDeleted(copy);
@@ -339,7 +285,6 @@ export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompl
  const result={published:0,deleted:0,pending:0};
  if(checkCompleted){
   for(const operation of db.prepare("SELECT a.* FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed'").all()){
-   // A main package that aged out under retention is checked where it now lives (its newest verified copy).
    const file=mainRemoved(operation.backup_id)?packagePath({id:operation.backup_id,path:operation.published}):operation.published;
    try{if((await statFile(file)).size!==operation.size)throw new Error('Published package size changed');}
    catch{
@@ -351,9 +296,7 @@ export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompl
  for(const operation of db.prepare("SELECT * FROM artifact_operations WHERE state IN ('prepared','authenticated')").all()){
   try{
    if(operation.state==='prepared'){
-    // No durable authentication record: never publish a partial package, even if it looks complete.
     if(await fileExists(operation.published))throw new Error('Unexpected published package requires review');
-    // An append-only destination keeps the .partial (listed as a leftover); it is never a package either way.
     if(await fileExists(operation.temporary))await removeFile(operation.temporary).catch(error=>{if(!keptByStorage(error))throw error;});
     db.prepare("UPDATE artifact_operations SET state='aborted',updated_at=? WHERE backup_id=?").run(now(),operation.backup_id);continue;
    }
@@ -368,7 +311,6 @@ export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompl
  for(const operation of db.prepare('SELECT * FROM retention_operations').all()){
   try{if(!(await finishDeletion(operation.backup_id))?.deferred)result.deleted++;}catch{result.pending++;audit('worker','retention.reconciliation_pending',operation.backup_id,{});}
  }
- // Deferred (Object Lock) deletions are retried once their retry date has passed.
  for(const deferral of db.prepare('SELECT backup_id FROM retention_deferrals WHERE retry_after<=?').all(Date.now())){
   try{
    if(!claimDeletion(deferral.backup_id)){db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(deferral.backup_id);continue;}

@@ -1,8 +1,6 @@
-"""Linked apps facts (docs/linked-apps.md): what discovery reads from `docker inspect` to show how apps depend on each
-other, and what never leaves the server. Run: python3 remote/test_app_links.py"""
 import io, json, pathlib, unittest
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 from helper import container_link_facts, link_report, depends_on_services, image_looks_like_database
 

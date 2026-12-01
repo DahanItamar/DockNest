@@ -4,7 +4,6 @@ import {createServer} from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-// Serve only built assets (or set TEST_BASE_URL, e.g. a Vite dev server) on loopback; every API response is a browser fixture.
 const root=path.resolve('dist'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{
  const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname+(req.url==='/'?'index.html':''));
@@ -53,7 +52,6 @@ try{
   });
   assert.deepEqual(problems,[],label);
  }
- // 2.3.1: header lockup, controls and drawer at iPhone widths (402x874 is the iPhone 17 Pro).
  const rects=sel=>page.evaluate(selector=>[...document.querySelectorAll(selector)].filter(el=>el.getClientRects().length).map(el=>{const b=el.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom,w:b.width,h:b.height,label:el.getAttribute('aria-label')||el.className}}),sel);
  const hit=(a,b)=>a.left<b.right-.5&&a.right>b.left+.5&&a.top<b.bottom-.5&&a.bottom>b.top+.5;
  for(const width of [320,360,390,402,430,480]){
@@ -72,7 +70,6 @@ try{
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   await page.locator('.berry-shell.mobile-open').waitFor({state:'detached'});
  }
- // Card footers on phones: buttons never overlap the content above them.
  for(const width of [320,402,480]){
   await page.setViewportSize({width,height:874});
   for(const name of ['Servers','Apps & Schedules','Storage','Self Backup','Update Center']){
@@ -87,7 +84,6 @@ try{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,name+' no horizontal scroll at '+width);
   }
  }
- // 2.3.1 Backups on phones: 6 groups per page, no reserved empty height, one compact 44px pager row.
  for(const width of [320,402]){
   await page.setViewportSize({width,height:874});await navigate('Backups');
   const pager=page.getByRole('group',{name:'Backup apps pagination',exact:true});await pager.waitFor();

@@ -1,19 +1,16 @@
-// Release notes: a text-only renderer model (docs/update-center.md section 8). Builds plain nodes from a fixed subset:
-// headings 1-3, paragraphs, "-" lists, **bold**, `code`, fenced code and links. No HTML is ever produced or interpreted.
 export const NOTES_LIMIT = 64 * 1024;
 const REPO = 'https://github.com/DahanItamar/DockNest';
 export function stripFrontMatter(text) {
   const m = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   return m ? text.slice(m[0].length) : text;
 }
-// Only links into the DockNest repository become anchors. A relative link points at the same file at the release tag.
 export function safeHref(raw, tag) {
   const url = String(raw ?? '');
   if (/^https:\/\//i.test(url)) {
     try {
       const u = new URL(url);
       if (u.protocol === 'https:' && u.hostname === 'github.com' && !u.username && !u.password && !u.port && (u.pathname === '/DahanItamar/DockNest' || u.pathname.startsWith('/DahanItamar/DockNest/'))) return u.href;
-    } catch { /* not a URL */ }
+    } catch {  }
     return null;
   }
   if (!/^[A-Za-z0-9._\-/#]+$/.test(url) || url.startsWith('//') || url.startsWith('/') || url.split('/').some(part => part === '..') || !/^v\d+\.\d+\.\d+$/.test(tag || '')) return null;

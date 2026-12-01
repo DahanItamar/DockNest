@@ -1,14 +1,10 @@
-"""Container engine runtime (docs/podman-rootless.md). Run: python3 remote/test_runtime.py
-Proves: rootful Docker keeps the exact argv it always had; rootless Docker and Podman build fixed argv with no shell;
-bad users, units, volume answers and ID maps are refused; subuid parsing and ID translation hold their edges and never
-produce host root. No real engine is called."""
 import pathlib, subprocess, sys, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 REAL_RUNTIME_DIR_CHECK = helper.Runtime.check_runtime_dir
-helper.Runtime.check_runtime_dir = lambda self, lstat=None: None  # no /run/user in these fakes; the real check has its own tests in test_runtime.py
+helper.Runtime.check_runtime_dir = lambda self, lstat=None: None
 
 R = helper.RuntimeRefused
 SOURCE = {'uid': 1001, 'gid': 1001, 'subuid': [100000, 65536], 'subgid': [100000, 65536]}
@@ -33,8 +29,8 @@ class ArgvTests(unittest.TestCase):
             self.assertNotEqual(argv[0], engine); self.assertNotIn('--host', argv)
             self.assertEqual(argv[argv.index(engine) + 1:argv.index(engine) + 4], ['create', '--pull', 'never'])
             self.assertNotIn('--pull', runtime.argv('ps'))
-        self.assertEqual(helper.Runtime('podman').argv('create', 'x'), ['podman', 'create', '--pull', 'never', 'x'])  # a copy never pulls, rootful Podman too
-        self.assertEqual(helper.Runtime().argv('create', 'x'), ['docker', 'create', 'x'])  # rootful Docker unchanged
+        self.assertEqual(helper.Runtime('podman').argv('create', 'x'), ['podman', 'create', '--pull', 'never', 'x'])
+        self.assertEqual(helper.Runtime().argv('create', 'x'), ['docker', 'create', 'x'])
     def test_rootless_docker_runs_through_runuser_not_the_root_cli(self):
         runtime = helper.Runtime('docker', True, 'app', 1001, '/home/app')
         with patch.object(helper, 'run', return_value=b'') as run, patch.object(runtime, 'check_socket'):

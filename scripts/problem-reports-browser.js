@@ -2,10 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Problem reports against a mocked API (docs/update-center.md sections 7.1 and 13): the review dialog content, the
-// environment section, the update excerpt, role gating, the app error boundary, the 402 px bottom sheet and light and
-// dark themes. Opening GitHub is intercepted: the browser must make no request to DockNest's server for it, send no
-// referrer and leave no opener. Run against a dev server: TEST_BASE_URL=http://127.0.0.1:5197.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 const directory='data/screenshots/problem-reports';
 await mkdir(directory,{recursive:true});
@@ -50,7 +46,6 @@ async function open({role='admin',width=1440,height=1000,scheme='light',appState
 const paramsOf=href=>new URL(href).searchParams;
 function noCanary(text,where){for(const c of CANARIES)assert.ok(!text.includes(c),where+' leaks '+c);}
 async function reviewDialog(page){const dialog=page.getByRole('dialog',{name:'Review what will be shared'});await dialog.waitFor();return dialog;}
-// Opens GitHub from the dialog and proves: new tab, no opener, no referrer, nothing sent to DockNest's server.
 async function openGitHub(context,page,dialog,local,github){
  const link=dialog.getByRole('link',{name:/Open GitHub/});
  assert.equal(await link.getAttribute('target'),'_blank');assert.equal(await link.getAttribute('rel'),'noopener noreferrer');assert.equal(await link.getAttribute('referrerpolicy'),'no-referrer');
@@ -74,7 +69,6 @@ async function openJob(page){
 try{
  browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true}).catch(()=>chromium.launch({headless:true}));
 
- // 1. Job details, admin: the exact title and values, environment on by default and untickable, GitHub opens safely.
  {
   const {context,page,local,github}=await open();
   const job=await openJob(page);
@@ -94,7 +88,6 @@ try{
   const p=paramsOf(href);
   assert.equal(p.get('template'),'job-failure.yml');assert.equal(p.get('title'),'Backup failed: send step');assert.equal(p.get('docker'),'27.3');assert.equal(p.get('os'),'ubuntu-26');
   noCanary(decodeURIComponent(href),'job report URL');
-  // Identical, non-wrapping footer buttons.
   const sizes=await dialog.locator('.rp-foot>*').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height),el.scrollWidth<=el.clientWidth+1,Math.round(r.y)]}));
   assert.equal(sizes[0][1],40);assert.deepEqual(sizes[0],sizes[1],'Cancel and Open GitHub are identical');
   await page.screenshot({path:directory+'/review-light.png'});
@@ -105,7 +98,6 @@ try{
   await context.close();
  }
 
- // 2. Operators: no report buttons (admin-only), but Report a bug in About.
  {
   const {context,page,local,github}=await open({role:'operator'});
   const job=await openJob(page);
@@ -121,7 +113,6 @@ try{
   await context.close();
  }
 
- // 3. Server connection test failure: check and class only, never the address or message.
  {
   const {context,page,local,github}=await open({serverTest:{status:422,body:{error:'All configured authentication methods failed for canaryuser@203.0.113.77',check:'ssh',errorClass:'auth-failed'}}});
   await page.getByRole('navigation').getByRole('button',{name:'Servers',exact:true}).click();
@@ -139,10 +130,8 @@ try{
   await context.close();
  }
 
- // 4. App error boundary: route, area and error name only. The message and stack never appear in the report.
  {
   const {context,page,local,github}=await open({appState:state({servers:[null]})});
-  // The error screen covers the whole page, so the failing area here is the overview.
   const screen=page.getByRole('alert').filter({hasText:'This page stopped working'});
   await screen.waitFor();
   await screen.getByText('Your backups and settings are safe. Reload the page, or tell us what happened.').waitFor();
@@ -154,8 +143,7 @@ try{
   assert.equal(p.get('title'),'App error: TypeError on overview');
   for(const key of p.keys())assert.ok(['template','title','version','install_mode','route','area','error_name','docker','compose','git','cosign','os','kernel','arch','free_disk'].includes(key),'unexpected field '+key);
   assert.ok(!/Cannot read|null|reading|\.jsx|at /.test(decoded.replace('App error','')),'no message or stack: '+decoded);
-  errors.length=0; // The deliberate render error is reported by React as a page error.
-  // Operators see the same screen without the report button.
+  errors.length=0;
   await context.close();
   const op=await open({role:'operator',appState:state({servers:[null]})});
   await op.page.getByRole('heading',{name:'This page stopped working'}).waitFor();
@@ -163,7 +151,6 @@ try{
   await op.context.close();errors.length=0;
  }
 
- // 5. Update failure on the lock view result: section 7.1 fields, timeline, excerpt off by default and redacted.
  {
   const {context,page,local,github}=await open({lock:true});
   await page.getByRole('heading',{name:'The update did not complete',level:1}).waitFor({timeout:10000});
@@ -191,7 +178,6 @@ try{
   await context.close();
  }
 
- // 6. Phone 402 px: bottom sheet, 44 px full-width buttons with Open GitHub first, no horizontal scroll; light and dark.
  for(const scheme of ['light','dark']){
   const {context,page}=await open({width:402,height:874,scheme});
   const job=await openJob(page);

@@ -1,7 +1,4 @@
-# helper/staging.py: Boot recovery installation and the staging folder (list, cleanup).
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     VERSION, atomic_json, emit, private_staging_base, run)
@@ -18,7 +15,7 @@ def install_boot_recovery(req):
         if directory.stat().st_uid!=0 or directory.stat().st_mode&0o077:raise ValueError('Recovery installation directory must be private and root-owned')
     for name,key_name in [('helper.py','helper'),('boot_recovery.py','bootHelper')]:
         content=__import__('base64').b64decode(req[key_name],validate=True)
-        if len(content)>1024*1024:raise ValueError('Recovery helper exceeds size limit')  # same limit as the restore test reaper
+        if len(content)>1024*1024:raise ValueError('Recovery helper exceeds size limit')
         temporary=library/(name+'.new')
         fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,'wb') as output:output.write(content);output.flush();os.fsync(output.fileno())
@@ -40,7 +37,6 @@ def staging_base(cfg):
     return base
 RAM_FILESYSTEMS={'tmpfs','ramfs','rootfs'}
 def filesystem_type(path):
-    """Filesystem type of the longest /proc/mounts entry that holds the path. '' when it cannot be told (callers refuse)."""
     best,kind='',''
     try:
         with open('/proc/mounts',encoding='utf8',errors='replace') as table:
@@ -52,8 +48,6 @@ def filesystem_type(path):
     except OSError:return ''
     return kind
 def nas_staging_facts(base):
-    """NAS only: the persistent working folder DockNest chose at connect. Free space is read there, never from '/'
-    (Unraid keeps '/' in RAM). Refuses a link, a folder that is not ours alone, a RAM filesystem or an unknown one."""
     path=staging_base({'stagingRoot':base})
     if str(path.parent) in ('/','/mnt','/var','/tmp'):raise ValueError('The NAS staging folder must be inside a storage pool or volume')
     path.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -72,12 +66,10 @@ def is_regular(path):
     try:return stat.S_ISREG(os.lstat(path).st_mode)
     except OSError:return False
 def job_folder_finished(path):
-    """A real job directory (never a link) whose recovery completed and whose watchdog acknowledged it."""
     try:folder=os.lstat(path)
     except OSError:return False
     return stat.S_ISDIR(folder.st_mode) and is_regular(path/'disarmed') and is_regular(path/'watchdog.done')
 def list_staging(cfg,now=None,limit=200):
-    """Report job folders in the staging root for DockNest to decide on. Never deletes and never follows links."""
     now=time.time() if now is None else now
     base=staging_base(cfg);jobs=[]
     try:info=os.lstat(base)
@@ -97,6 +89,5 @@ def cleanup_staging(req):
     root=pathlib.Path(req['root'])
     if not JOB_DIRECTORY.fullmatch(root.name) or str(root.parent)!=str(staging_base({'stagingRoot':str(root.parent)})):raise ValueError('Cleanup requires a job folder in the staging directory')
     if not job_folder_finished(root):raise ValueError('Recovery watchdog has not acknowledged disarm')
-    # fd-based removal never follows a link planted inside the folder.
     if not getattr(shutil.rmtree,'avoids_symlink_attacks',False):raise ValueError('Safe directory removal is unavailable on this host')
     shutil.rmtree(root)

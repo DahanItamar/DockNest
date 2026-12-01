@@ -5,8 +5,6 @@ import { useToasts, toasts } from './toast-store.js';
 import { visibleToasts, ttlFor } from './model.js';
 import './notifications.css';
 
-// One toast. It clears itself after its time (none for errors) and the clock stops while the pointer or the keyboard is
-// on the stack, then continues with the time that was left.
 function Toast({ toast, paused, onClose }) {
   const ttl = ttlFor(toast.severity), left = useRef(ttl), started = useRef(0);
   useEffect(() => {
@@ -23,7 +21,6 @@ function Toast({ toast, paused, onClose }) {
   </div>;
 }
 
-// Max three toasts, the newest at the bottom; older ones are counted in "+N more", which opens the notification centre.
 export function ToastStack({ onOpenCenter }) {
   const list = useToasts(), [paused, setPaused] = useState(false), { shown, hidden } = visibleToasts(list);
   if (!list.length) return null;

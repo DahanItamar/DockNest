@@ -1,5 +1,3 @@
-// Google Chat (docs/alert-channels.md, "Slack, Discord and Google Chat"). The webhook URL carries a `key` and a `token` query
-// value; both are part of the secret URL. 400 means the payload was refused; 403 or 404 means the webhook or app was removed.
 import { z } from 'zod';
 import { parts, cut, urlField, failure, field, freeze } from './common.js';
 
@@ -12,8 +10,6 @@ const webhook = urlField({
     return null;
   },
 });
-// Google Chat text: *bold*, _italic_, ~strike~, `code`. A name cannot be escaped, so a zero-width space breaks each markup
-// character; < > would make a <users/all> mention.
 const plain = text => String(text).replace(/[<>]/g, ' ').replace(/([*_~`])/g, '​$1');
 
 export default freeze({

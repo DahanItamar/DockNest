@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 
-// The link rule for footers (dialog footers, Map sheets, card footers): one filled button at most, and every other
-// action is a quiet text link, never an outlined or boxed button. A footer with a single button is left alone.
 export async function assertQuietFooters(scope, label) {
   const footers = await scope.evaluate(root => [...root.querySelectorAll('.modal-foot,.map-dialog-foot,.map-panel-foot,.card-footer')].map(foot => {
     const buttons = [...foot.querySelectorAll('button,a.button')].filter(b => b.getClientRects().length && !b.classList.contains('icon') && !b.classList.contains('icon-button'));

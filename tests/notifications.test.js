@@ -1,6 +1,3 @@
-// Notification centre (docs/notifications.md): migration 28 on an existing database, feeding from the alert events for every
-// administrator, dedupe, per-user isolation, the API (auth, CSRF, roles, filters, paging), redaction, retention and the
-// extra events (restores, recovery time). All data is fake (example.com, documentation addresses).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -182,7 +179,7 @@ test('restores, restore tests that passed and stale recovery times are noticed f
   const server = id(), site = id(), t0 = '2026-11-20T09:00:00.000Z';
   db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,'Main','host.example.invalid',22,'root','sealed','SHA256:x',?)").run(server, t0);
   db.prepare("INSERT INTO sites VALUES(?,?,'Shop','{}',?)").run(site, server, t0);
-  detect.detectJobsAndMoves(t0); // first run only sets the cursors
+  detect.detectJobsAndMoves(t0);
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,finished_at) VALUES('job-restore-ok1',?,'restore','completed','done',?,?)").run(site, t0, '2026-11-20T09:30:00.000Z');
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,finished_at,error) VALUES('job-restore-bad1',?,'restore','failed','done',?,?,'/srv/secret/path failed')").run(site, t0, '2026-11-20T09:31:00.000Z');
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,finished_at) VALUES('job-testrun-0001',?,'restore-test','completed','done',?,?)").run(site, t0, '2026-11-20T09:32:00.000Z');

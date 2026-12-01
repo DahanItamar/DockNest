@@ -1,9 +1,3 @@
-// Deploy keys (docs/launch-site.md, "Deploy key" and "Security review changes" items 10 and 17). DockNest generates an
-// ed25519 key pair here, shows the public key for the owner to add to the Git host as a read-only deploy key and seals
-// the private key with the master key. The private key is never returned, logged or audited; it leaves this module only
-// as the request body of a launch helper call (over SSH stdin). The Git host's SSH key is read from the server's
-// network view (helper `launch-host-key`) and pinned only after the administrator confirmed its SHA-256 fingerprint.
-// Deploy keys are always for administrators, with a re-verification within 5 minutes for every change.
 import express from 'express';
 import { z } from 'zod';
 import { generateKeyPairSync, createHash, randomBytes } from 'node:crypto';
@@ -16,11 +10,8 @@ import { trimTrailing } from '../../shared/trim.js';
 
 const httpError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const now = () => new Date().toISOString();
-// SSH and the helper; tests replace `remote`.
 export const deployKeyTransport = { remote: (server, request) => transport.remote(server, request, () => {}, () => {}, {}) };
 
-// ---------- the key pair (OpenSSH format, built here so no ssh-keygen is needed) ----------
-// The PEM armour is built from parts so no file holds a literal private-key header (repository privacy scan).
 const pemLine = edge => `${'-'.repeat(5)}${edge} OPENSSH ${['PRIVATE', 'KEY'].join(' ')}${'-'.repeat(5)}`;
 const sshString = value => { const body = Buffer.isBuffer(value) ? value : Buffer.from(value); const length = Buffer.alloc(4); length.writeUInt32BE(body.length); return Buffer.concat([length, body]); };
 const uint32 = value => { const buffer = Buffer.alloc(4); buffer.writeUInt32BE(value >>> 0); return buffer; };
@@ -37,8 +28,6 @@ export function generateDeployKey(comment) {
   return { publicKey: `ssh-ed25519 ${blob.toString('base64')} ${comment}`, fingerprint: sha256Fingerprint(blob), privateKey: pem };
 }
 
-// ---------- the Git host key ----------
-// A known_hosts line as the helper returns it: `[host]:port type base64` or `host type base64` (no options, no markers).
 const KEY_TYPES = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-rsa', 'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com'];
 export function parseHostKeyLine(line, expectedHost) {
   const parts = String(line ?? '').trim().split(/\s+/);
@@ -54,15 +43,12 @@ export function parseHostKeyLine(line, expectedHost) {
 const knownHostsName = ({ host, port }) => (port === 22 ? host : `[${host}]:${port}`);
 const normaliseSha = text => { const value = trimTrailing(String(text ?? '').trim().replace(/^SHA256:/i, ''), '='); return /^[A-Za-z0-9+/]{43}$/.test(value) ? 'SHA256:' + value : null; };
 
-// Reads the Git host key from `server`'s network view. The helper connects and returns the key; trust comes only from
-// the administrator comparing the fingerprint with the one the Git host publishes.
 export async function readHostKey(serverRow, gitHost, allowPrivate) {
   let answer;
   try { answer = await deployKeyTransport.remote(serverRow, { operation: 'launch-host-key', gitHost: gitHost.text, allowPrivate: !!allowPrivate }); }
   catch (error) { throw httpError(409, 'SERVER_UNREACHABLE', error?.hostKeyRejected ? `The saved host key for ${serverRow.name} no longer matches. Check the server on the Servers page.` : `DockNest could not read the Git host key from ${serverRow.name}. Check the host name and that the server can reach it.`); }
   if (answer?.ok === false) throw httpError(409, /^[A-Z_]{2,40}$/.test(String(answer.code)) ? answer.code : 'HOST_KEY_UNAVAILABLE', hostKeyReason(answer.code, gitHost.text, serverRow.name));
   const parsed = parseHostKeyLine(answer?.hostKeyLine, knownHostsName(gitHost));
-  // Our own hash of the key decides; a helper answer whose fingerprint does not match its key is refused.
   if (!parsed || (answer.sha256 && normaliseSha(answer.sha256) !== parsed.sha256)) throw httpError(409, 'HOST_KEY_UNAVAILABLE', `DockNest could not read a usable SSH key from ${gitHost.text}.`);
   return parsed;
 }
@@ -70,7 +56,6 @@ function hostKeyReason(code, host, serverName) {
   return ({ PRIVATE_ADDRESS: `${host} resolves to a private address from ${serverName}. Tick "Allow private address" for a Git server on your own network.`, REFUSED_ADDRESS: `DockNest does not connect to the address ${host} resolves to.`, DNS_FAILED: `${serverName} could not resolve ${host}.`, CONNECT_FAILED: `${serverName} could not connect to ${host}.` })[code] ?? `DockNest could not read the SSH key of ${host} from ${serverName}.`;
 }
 
-// ---------- store ----------
 const serverRow = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId);
 export function deployKeyView(row) {
   if (!row) return null;
@@ -79,8 +64,6 @@ export function deployKeyView(row) {
 export const listDeployKeys = () => db.prepare('SELECT * FROM deploy_keys ORDER BY created_at,id').all().map(deployKeyView);
 const activeUse = keyId => db.prepare("SELECT 1 FROM site_launches WHERE deploy_key_id=? AND state IN ('queued','running','needs_attention')").get(keyId);
 
-// POST /api/deploy-keys/host-key: reads the Git host key from the server's network view and answers its SHA-256 for the
-// administrator to compare with the one the Git host publishes. Stores nothing.
 export async function previewHostKey({ gitHost: rawHost, serverId, allowPrivate = false }) {
   const gitHost = parseGitHost(rawHost, { allowPrivate });
   const server = serverRow(serverId);
@@ -88,8 +71,6 @@ export async function previewHostKey({ gitHost: rawHost, serverId, allowPrivate 
   const hostKey = await readHostKey(server, gitHost, allowPrivate);
   return { gitHost: gitHost.text, fingerprint: hostKey.sha256, type: hostKey.type };
 }
-// POST /api/deploy-keys { ..., fingerprint }: the host key is read again and must still be the one the administrator
-// confirmed (`fingerprint`, from /host-key); only then is the pair generated and stored.
 export async function createDeployKey({ name, gitHost: rawHost, serverId, allowPrivate = false, fingerprint }, actor) {
   const gitHost = parseGitHost(rawHost, { allowPrivate });
   const server = serverRow(serverId);
@@ -106,16 +87,12 @@ function confirmHostKey(hostKey, confirmed, host) {
   if (normaliseSha(confirmed) !== hostKey.sha256) throw httpError(409, 'HOST_KEY_CHANGED', `The SSH key of ${host} is not the one you confirmed. Check the fingerprint again.`, { hostKey: { fingerprint: hostKey.sha256, type: hostKey.type } });
 }
 const keyRow = keyId => { const row = db.prepare('SELECT * FROM deploy_keys WHERE id=?').get(keyId); if (!row) throw httpError(404, 'NOT_FOUND', 'Deploy key not found.'); return row; };
-// POST /api/deploy-keys/:id/host-key { serverId }: the Git host key as `serverId` sees it now, and the pinned one.
 export async function keyHostKey(keyId, { serverId, allowPrivate = false }) {
   const row = keyRow(keyId), server = serverRow(serverId);
   if (!server) throw httpError(404, 'NOT_FOUND', 'Server not found.');
   const hostKey = await readHostKey(server, parseGitHost(row.git_host, { allowPrivate }), allowPrivate);
   return { fingerprint: hostKey.sha256, type: hostKey.type, changed: hostKey.sha256 !== row.host_key_sha256, previous: { fingerprint: row.host_key_sha256, serverId: row.pinned_from_server_id, serverName: row.pinned_from_server_id ? serverRow(row.pinned_from_server_id)?.name ?? null : null, pinnedAt: row.pinned_at } };
 }
-// POST /api/deploy-keys/:id/repin { serverId, fingerprint }: read the Git host key again (from the same or another server)
-// and pin it when it is the one the administrator confirmed. Used after the Git host rotated its key and before using
-// the key from another server (item 17).
 export async function repinDeployKey(keyId, { serverId, allowPrivate = false, fingerprint }, actor) {
   const row = keyRow(keyId);
   const server = serverRow(serverId);
@@ -129,7 +106,6 @@ export async function repinDeployKey(keyId, { serverId, allowPrivate = false, fi
     db.prepare('UPDATE deploy_keys SET host_key_line=?,host_key_sha256=?,pinned_from_server_id=?,pinned_at=? WHERE id=?').run(hostKey.line, hostKey.sha256, server.id, now(), keyId);
   });
   audit(actor, 'deploy_key.pinned', keyId, { hostKey: hostKey.sha256, previous: row.host_key_sha256, server: server.id, previousServer: row.pinned_from_server_id });
-  // A key is pinned from one server at a time (item 17): moving the pin means the previous server must confirm again.
   const previous = row.pinned_from_server_id && row.pinned_from_server_id !== server.id ? { serverId: row.pinned_from_server_id, serverName: serverRow(row.pinned_from_server_id)?.name ?? null } : null;
   return { key: deployKeyView(db.prepare('SELECT * FROM deploy_keys WHERE id=?').get(keyId)), ...(previous ? { replacedPin: { ...previous, text: `Launches on ${previous.serverName ?? 'the previous server'} with this key now need the Git host key confirmed from there again.` } } : {}) };
 }
@@ -146,8 +122,6 @@ export function deleteDeployKey(keyId, actor) {
   return { deleted: true };
 }
 
-// For a launch helper request only (never an API answer): the private key and the pinned host key line. Using a key from
-// a server other than the one its host key was read from needs the host key confirmed from that server first (item 17).
 export function deployKeyForLaunch(keyId, serverId) {
   const row = db.prepare('SELECT * FROM deploy_keys WHERE id=?').get(keyId);
   if (!row) throw httpError(409, 'DEPLOY_KEY_MISSING', 'The deploy key for this launch was deleted. Choose another deploy key.');
@@ -156,7 +130,6 @@ export function deployKeyForLaunch(keyId, serverId) {
 }
 export const deployKeyRow = keyId => db.prepare('SELECT id,name,git_host,pinned_from_server_id FROM deploy_keys WHERE id=?').get(keyId) ?? null;
 
-// ---------- API: /api/deploy-keys ----------
 const uuid = z.uuid();
 const fingerprint = z.string().min(1).max(80);
 const createBody = z.object({ name: z.string().trim().min(1).max(80), gitHost: z.string().min(1).max(262), serverId: uuid, allowPrivate: z.boolean().default(false), fingerprint }).strict();
@@ -179,7 +152,6 @@ deployKeyRoutes.get('/:id', handle(async (req, res) => {
   if (!key) throw httpError(404, 'NOT_FOUND', 'Deploy key not found.');
   res.json({ key });
 }));
-// Reading a host key changes nothing, so it needs no re-verification; it is rate limited with the key changes.
 deployKeyRoutes.post('/host-key', rateLimit('deploy-key', 30, 10 * 60_000), handle(async (req, res) => res.json(await previewHostKey(hostKeyBody.parse(req.body)))));
 deployKeyRoutes.post('/', requireRecentAuth, rateLimit('deploy-key', 30, 10 * 60_000), handle(async (req, res) => res.status(201).json(await createDeployKey(createBody.parse(req.body), req.user.id))));
 deployKeyRoutes.post('/:id/host-key', rateLimit('deploy-key', 30, 10 * 60_000), handle(async (req, res) => res.json(await keyHostKey(uuid.parse(req.params.id), keyHostBody.parse(req.body)))));

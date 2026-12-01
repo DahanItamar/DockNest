@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import './notifications.css';
 
-// A small bottom sheet for narrow screens: closes on Escape and on a tap outside, focus moves in and goes back.
 export function Sheet({ title, onClose, children }) {
   const box = useRef(null);
   useEffect(() => {
@@ -19,7 +18,6 @@ export function Sheet({ title, onClose, children }) {
   </div>;
 }
 
-// One choice per row, with a check on the chosen one. Plain rows, no boxes.
 export function Choices({ label, value, options, onChange }) {
   return <div role="radiogroup" aria-label={label} className="nc-choices">
     {options.map(([id, text, extra]) => <button key={id} type="button" role="radio" aria-checked={value === id} className="nc-choice" onClick={() => onChange(id)}>

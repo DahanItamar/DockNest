@@ -1,11 +1,7 @@
-"""Automatic restore test operations (docs/restore-tests.md): journal before create, limits and isolation flags,
-defensive tag restore, mail blocking and its re-check, teardown that is idempotent, label-gated and root-bound,
-the reaper, the probe's limits and status output. Docker is faked; real Docker runs in scripts/integration-restore-test.js.
-Run: python3 remote/test_restore_tests.py"""
 import unittest, tempfile, pathlib, json, io, os, sys, tarfile, subprocess, hashlib
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 TID='3f2b8a6e-4c1d-4e5f-9a7b-0c1d2e3f4a5b'
@@ -23,7 +19,6 @@ def manifest(grouped=False):
         'originalImages':[{'Id':'sha256:orig'}],'backupPlan':{'services':[],'restartOrder':[c['Id'] for c in reversed(cs)]},'configurationFiles':[],'temporaryMemoryFolders':[]}
 
 class FakeDocker:
-    """Containers, networks, images and tags with labels. Every create first asserts the journal already lists it."""
     def __init__(self,journal,archive_tags=(),existing_images=(),existing_tags=None):
         self.journal=journal;self.calls=[];self.containers={};self.networks={};self.images=set(existing_images);self.tags=dict(existing_tags or {})
         self.archive_tags=list(archive_tags);self.loaded=['sha256:snap0','sha256:snap1','sha256:snap2','sha256:orig'];self.in_use=set();self.counter=0;self.events=[]
@@ -68,7 +63,6 @@ class FakeDocker:
                 image=self.tags.pop(ref)
                 if image not in self.tags.values() and image not in self.in_use:self.images.discard(image)
                 return b''
-            # Like Docker without -f: refused while a container uses it or when more than one tag names it.
             if ref in self.in_use or ref not in self.images or list(self.tags.values()).count(ref)>1:fail()
             self.images.discard(ref);self.tags={tag:value for tag,value in self.tags.items() if value!=ref};return b''
         if args[:2]==['network','create']:
@@ -101,7 +95,6 @@ class FakeDocker:
         raise AssertionError('unexpected docker call %r'%args)
 
 class Sandbox:
-    """Temporary restore and journal roots; unpack_verified returns a fake unpacked package with a real images.tar."""
     def __init__(self,temporary,m=None,tags=()):
         self.base=pathlib.Path(temporary);self.manifest=m or manifest()
         self.restore_root=self.base/'restore';self.tests_root=self.base/'restore-tests'
@@ -199,7 +192,6 @@ class RestoreTests(unittest.TestCase):
         web['HostConfig']['NetworkMode']='app_default'
         side['HostConfig']['NetworkMode']='container:'+web['Id'];side['NetworkSettings']['Networks']={}
         web['Mounts'][0]['Destination']=destination;side['Mounts'][0]['Destination']=destination
-        # The sidecar is listed first: the peer must still be created and started first.
         m['containers']=[side,web];m['snapshotImages']=['sha256:snap0','sha256:snap1']
         m['backupPlan']={'services':[],'restartOrder':[side['Id'],web['Id']]}
         return m
@@ -283,7 +275,7 @@ class RestoreTests(unittest.TestCase):
                 self.assertLess(started,last_rule);self.assertLess(last_rule,joined,'egress only after every rule is in place')
             stopped=[c for c in box.docker.containers if c not in running]
             self.assertFalse(any(e[0]=='connect' and e[2] in stopped for e in box.docker.events),'a service stopped at capture never joins the egress network')
-            box.iptables.clear()  # a host firewall reload or `iptables -F` on the host
+            box.iptables.clear()
             _,state=helper.test_state(TID);ids=state['restored']['running']
             self.assertTrue(helper.egress_intact(TID,ids),'a host firewall flush does not touch the copy namespace rules')
             box.netns[box.key(ids[0])].pop(0);self.assertFalse(helper.egress_intact(TID,ids))

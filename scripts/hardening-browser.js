@@ -2,10 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Hardening score UI (docs/hardening-score.md) against a mocked API: the Hardening row on every Sites card, the Findings
-// dialog (alert by grade, 5 per page, Fix under the finding on a phone) and the Map details section. Read-only for every
-// role. Light and dark, 1440 and 390 px. Run against a dev server: TEST_BASE_URL=http://127.0.0.1:5173
-// Set SHOTS_DIR to also write screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',shots=process.env.SHOTS_DIR,now=Date.now(),past=ms=>new Date(now-ms).toISOString();
 if(shots)await mkdir(shots,{recursive:true});
 const finding=(id,severity,title,container,fix)=>({id,severity,title,container,fix});
@@ -50,7 +46,6 @@ const noOverflow=page=>page.waitForFunction(()=>document.documentElement.scrollW
 
 for(const [theme,width] of [['light',1440],['dark',1440],['light',390],['dark',390]]){
  const phone=width<500;
- // Sites page: every card has a Hardening row.
  let page=await open(theme,width);
  await page.waitForFunction(()=>document.querySelectorAll('.site-card').length===4);
  await page.waitForFunction(()=>[...document.querySelectorAll('.site-card')].every(c=>[...c.querySelectorAll('dt')].some(t=>t.textContent==='Hardening')));
@@ -64,7 +59,6 @@ for(const [theme,width] of [['light',1440],['dark',1440],['light',390],['dark',3
  await row('Landing').getByText('Static site, nothing to check.',{exact:true}).waitFor();
  assert.equal(await page.getByText('Checking…').count(),0,'Checking only while a backup runs');
  await noOverflow(page);await shot(page,'sites',theme,width);
- // Findings dialog: error alert for F, 5 per page, severity on the Finding cell.
  await row('Shop').getByRole('button',{name:'Findings for Shop',exact:true}).click();
  let dialog=page.locator('dialog.hd-dialog');await dialog.waitFor();
  await dialog.getByRole('alert').getByText('2 serious risks to fix first.').waitFor();
@@ -85,7 +79,6 @@ for(const [theme,width] of [['light',1440],['dark',1440],['light',390],['dark',3
  await page.close();
 }
 
-// Alert by grade: warning for D, none for C, B and A.
 for(const [grade,list,variant] of [['D',findings.slice(2,4),'alert-warning'],['C',findings.slice(2,3),null],['B',findings.slice(4,6),null]]){
  const data=state({sites:[site('x','Grade'+grade,graded(grade,list,6))]});
  const page=await open('light',1440,{data});
@@ -97,7 +90,6 @@ for(const [grade,list,variant] of [['D',findings.slice(2,4),'alert-warning'],['C
  await page.close();
 }
 
-// A backup of an ungraded site is running: only that site says Checking.
 {
  const data=state({jobs:[{id:'j1',siteId:'n',type:'backup',status:'running',createdAt:past(60000)}]});
  const page=await open('light',1440,{data});
@@ -108,7 +100,6 @@ for(const [grade,list,variant] of [['D',findings.slice(2,4),'alert-warning'],['C
  await page.close();
 }
 
-// Viewers see it, and nothing changes a site.
 {
  const page=await open('light',1440,{role:'viewer'});
  await page.waitForFunction(()=>document.querySelectorAll('.site-card').length===4);
@@ -118,7 +109,6 @@ for(const [grade,list,variant] of [['D',findings.slice(2,4),'alert-warning'],['C
  await page.close();
 }
 
-// Map details panel: def-list first, then Hardening with 3 findings and See all; the panel scrolls inside itself.
 for(const theme of ['light','dark']){
  const page=await open(theme,1440,{route:'Map'});
  await page.waitForSelector('[data-node="site:f"]');

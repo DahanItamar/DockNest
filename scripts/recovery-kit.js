@@ -1,7 +1,5 @@
 import { readFile,lstat } from 'node:fs/promises';
 import { exportRecoveryKit,restoreRecoveryKit,updateRunningMessage } from '../src/recovery-kit.js';
-// --ignore-updater (restore only) skips the running-update guard, for disaster recovery when the updater status is
-// known to be wrong. DOCKNEST_UPDATER_STATUS points the guard at another status directory, such as the volume's host path.
 const args=process.argv.slice(2).filter(arg=>arg!=='--ignore-updater'),ignoreUpdater=args.length!==process.argv.length-2;
 const [operation,path,passphraseFile]=args;
 try{

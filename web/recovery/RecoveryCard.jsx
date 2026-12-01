@@ -5,8 +5,6 @@ import {RecoveryBar,MayBeLow,RecoveryLine} from './parts.jsx';
 import {aboutTime,clock,RESULT_TEXT,shortDay} from './model.js';
 
 const RESULT_ICON={passed:[CheckCircle2,'success'],failed:[CircleX,'failed']};
-// Top of the Restore tests dialog: how long a restore took in the newest passed test, split in three phases, then the
-// recent tests with their times. `card` is the API card ({last, items}); with no passed test it says how to get a number.
 export function RecoveryCard({card}){
  const recovery=card?.last?.recovery,items=(card?.items||[]).slice(0,5);
  const time=recovery&&aboutTime(recovery.seconds);

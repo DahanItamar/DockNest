@@ -1,4 +1,3 @@
-/* Job, backup and record details: one calm layout used across dialogs. */
 .rebrand-page dialog.job-dialog,dialog.job-dialog{width:min(880px,calc(100vw - 32px));max-width:min(880px,calc(100vw - 32px));isolation:isolate;scrollbar-width:none;overscroll-behavior:contain}
 dialog.job-dialog::-webkit-scrollbar{display:none}
 .job-details.dn-jd{padding:20px 24px 24px;min-width:0}
@@ -46,7 +45,6 @@ dialog.job-dialog::-webkit-scrollbar{display:none}
 .dn-xfer-stats dt{font-size:var(--fs-caption);color:var(--text-muted)}
 .dn-xfer-stats dd{margin:0;font-size:var(--fs-body);font-weight:500;color:var(--text-primary);font-variant-numeric:tabular-nums}
 
-/* Steps: one fixed grid so every row lines up. */
 .dn-tl{display:grid;gap:12px}
 .dn-tl-legend{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--fs-caption);color:var(--text-muted)}
 .dn-tl-legend span{width:3px;height:14px;border-radius:2px;background:var(--error);opacity:.7}
@@ -71,7 +69,6 @@ dialog.job-dialog::-webkit-scrollbar{display:none}
 .dn-tl-raw li{display:grid;grid-template-columns:96px minmax(0,1fr) 88px 72px;gap:12px;padding:3px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .dn-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text-primary);overflow-wrap:anywhere}
 
-/* Readable records (results, audit, restore plans, backup details). */
 .dn-record{display:grid;gap:12px;min-width:0}
 .modal-body>.dn-record{padding-top:4px}
 .dn-record-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px}
@@ -92,7 +89,6 @@ dialog.job-dialog::-webkit-scrollbar{display:none}
 .dn-refs summary{cursor:pointer;font-size:var(--fs-body);color:var(--text-secondary);list-style:none}
 .dn-refs summary::-webkit-details-marker{display:none}
 
-/* Verification levels: status is spelled out in text; the mark and tone only reinforce it. */
 .dn-levels{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 .dn-level{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--border-subtle);border-radius:var(--radius);min-width:0}
 .dn-level-mark{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:var(--fs-caption);font-weight:600;background:var(--surface-muted);color:var(--text-secondary)}
@@ -119,7 +115,6 @@ dialog.job-dialog::-webkit-scrollbar{display:none}
  .dn-levels{grid-template-columns:1fr;grid-auto-rows:auto}
 }
 
-/* 2.3.0: status label, def-list rows and error alert */
 .dn-hero-title h3{font-size:var(--fs-card);line-height:var(--lh-card)}
 .dn-hero-text p{font-size:var(--fs-body);line-height:var(--lh-body)}
 .dn-facts,.dn-refs-list{border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
@@ -131,7 +126,6 @@ dialog.job-dialog::-webkit-scrollbar{display:none}
 .dn-fail-meta{font-size:var(--fs-caption);line-height:var(--lh-caption);overflow-wrap:anywhere}
 .dn-next{font-size:var(--fs-body)}.dn-next b{font-size:var(--fs-body);margin-right:4px}
 
-/* Failed backup caused by a declared SQLite file (sqlite-fix.jsx). */
 .path-box{display:grid;gap:4px;padding:12px;border:1px solid var(--alert-error-border);border-radius:var(--radius);background:var(--surface);color:var(--text-primary)}
 .path-box code{font-size:var(--fs-body);line-height:var(--lh-body);color:var(--heading);font-weight:500;overflow-wrap:anywhere}
 .path-box small{color:var(--text-muted);display:block}

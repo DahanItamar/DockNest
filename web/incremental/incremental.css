@@ -1,10 +1,7 @@
-/* 2.12 incremental backups. Tokens only; switch rows, alert panels, status labels, data tables and buttons come from the system. */
 dialog.inc-dialog{scrollbar-width:none}
 dialog.inc-dialog::-webkit-scrollbar{display:none}
 
-/* Setting rows: label and a short description left, the control right. */
 .inc-form{display:flex;flex-direction:column;gap:0}
-/* Backup type row: the schedule editor's segmented control (.bd-segment) on the right. */
 .inc-type .bd-segment{flex:0 1 240px;grid-template-columns:repeat(2,1fr)}.inc-type .inc-segment-one{grid-template-columns:1fr}
 .inc-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border-subtle)}
 .inc-row-text{display:flex;flex-direction:column;min-width:0}
@@ -27,7 +24,6 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
  .inc-row-add button{width:100%}
 }
 
-/* Backup row: kind, parent and chain actions on one quiet line under the recovery point. */
 .inc-line{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;min-width:0;font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .inc-kind{display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
 .inc-kind .status-icon{flex:none}
@@ -37,7 +33,6 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
 .inc-link:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .inc-spacer{flex:1}
 
-/* Chain dialog: a compact table at every width. 40px header on the muted surface, 56px rows, numbers right-aligned. */
 .inc-chain-sum{margin:0 0 16px}
 .inc-chain .alert-panel{margin-bottom:16px}
 .inc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -54,4 +49,3 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
 .inc-chain .modal-foot{display:flex;justify-content:flex-end}
 @media(max-width:599px){.inc-chain .inc-table th,.inc-chain .inc-table td{padding:0 6px}.inc-chain .inc-table td b{font-size:var(--fs-caption);line-height:var(--lh-caption)}.inc-table th:nth-child(2),.inc-table td:nth-child(2){width:104px}.inc-table .num{width:68px}.inc-table .inc-status{width:36px}.inc-table td,.inc-chain .inc-table td b{font-size:var(--fs-caption)}}
 
-/* Storage report: kept-for-chain note in the saving tile. */

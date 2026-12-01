@@ -26,8 +26,6 @@ function Details({statuses,to,from}){
  return <details className="more"><summary><IconChevronDown size={16} aria-hidden="true"/>Show details</summary>{STAGES.map(stage=>{const phases=stage.phases.filter(p=>PHASES.includes(p));return <div key={stage.id}><h3 className="stage-h">{stage.name}</h3><ul className="phases">{phases.map(ph=>{const st=statuses[ph]||'pending';return <li key={ph} className={st}><span className="pi" aria-hidden="true">{st==='complete'?<IconCheck size={16}/>:st==='failed'?<IconX size={16}/>:st==='current'?<IconRefresh size={16} className="dn-spin"/>:<IconMinus size={16}/>}</span><span className="label">{PHASE_LABEL[ph](to,from)}</span><span className="state">{PHASE_STATE[st]}</span></li>})}</ul></div>})}</details>;
 }
 
-// The lock view: replaces every route while an update runs (docs/update-center.md section 7). It reads only the public
-// progress endpoint, plus the session status to learn whether this browser belongs to an administrator.
 export function LockView({api,reason,onExit,onRetry}){
  const client=useMemo(()=>createUpdatesClient(api),[api]);
  const [p,setP]=useState(null),[final,setFinal]=useState(null),[offline,setOffline]=useState(false),[answered,setAnswered]=useState(null),[admin,setAdmin]=useState(false);
@@ -44,7 +42,6 @@ export function LockView({api,reason,onExit,onRetry}){
    if(next.state==='running'&&PHASES.includes(next.phase)&&next.phase!=='rollback')lastPhase.current=next.phase;
    if(isLocking(next)){sawRunning.current=true;setP(next);timer=setTimeout(tick,2000);return}
    if(FINAL_STATES.includes(next.state)&&(sawRunning.current||reason==='locked')){finishedAt.current=Date.now();setP(next);setFinal(next);return}
-   // A 423 says the lock is on: trust it for one more poll before giving up on an idle answer.
    if(reason==='locked'&&idle++<1){timer=setTimeout(tick,2000);return}
    onExit();
   }
@@ -60,7 +57,6 @@ export function LockView({api,reason,onExit,onRetry}){
  useEffect(()=>{if(final?.state!=='succeeded')return;client.version().then(v=>setSchema(s=>({...s,to:v.schemaVersion})),()=>{})},[final?.state,client]);
  useEffect(()=>{if(final)return;const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t)},[final]);
  const view=final?final.state:p?(p.state==='needs_action'?'needs_action':p.stale?'stale':'running'):'running';
- // An administrator can close a stale record, and retry a rolled back update, once the request id is known.
  useEffect(()=>{if(!admin||!(view==='stale'||view==='rolled_back'))return;let off=false;client.status().then(r=>{if(!off)setReqId(r?.requestId||null)},()=>{});if(view==='rolled_back')client.state().then(r=>{if(!off)setRetry({can:!!r.offer?.update&&r.state!=='updater-blocked'})},()=>{if(!off)setRetry({can:false})});return()=>{off=true}},[admin,view,client]);
  const to=safeVersion(vv(p?.to))||null,toText=to||'the new version',fromText=from&&from!==to?from:'the previous version';
  const t0=Date.parse(p?.events?.[0]?.at)||startedAt.current,elapsed=(finishedAt.current??now)-t0,running=view==='running'||view==='stale';

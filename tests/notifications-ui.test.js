@@ -1,4 +1,3 @@
-// Notification centre, UI logic (web/notifications/model.js, toast-store.js) and the design rules for its sources.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';

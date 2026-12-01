@@ -10,8 +10,6 @@ export function useNarrow(){
  return narrow;
 }
 
-// A table on a wide screen (the product DataTable); on a phone the same rows as a list in the same bordered box.
-// rows: [{key, cells:[node], label, value, wrap}]
 export function Rows({headers,columns,numeric,rows,narrow}){
  if(!narrow)return <DataTable headers={headers} columns={columns} numeric={numeric}>{rows.map(r=><tr key={r.key}>{r.cells.map((c,i)=><td key={i}>{c}</td>)}</tr>)}</DataTable>;
  return <div className="data-table-wrap se-list"><dl className="def-list">{rows.map(r=><div key={r.key} className={'def-row'+(r.wrap?' wrap':'')}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl></div>;

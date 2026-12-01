@@ -1,7 +1,7 @@
 import collections, io, json, os, pathlib, subprocess, tarfile, tempfile, time, unittest
 from unittest.mock import ANY, Mock
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 from helper import (ENGINES, MYSQL_CLIENT_SCRIPT, POSTGRES_DATA_ENTRIES, artifact_inventory, dump_artifacts, dump_candidates,
                     dump_failure, read_dump, shutdown_evidence, take_dump, verify_artifacts)
@@ -22,7 +22,6 @@ def database(cid, engine='postgres', data='/var/lib/postgresql/data'):
 
 
 class Candidates(unittest.TestCase):
-    """Which databases take an online dump: opt-in, fail closed, a reason for every other one."""
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup)
@@ -109,7 +108,6 @@ class Candidates(unittest.TestCase):
 
 
 class Dump(unittest.TestCase):
-    """The dump artifact: only after a whole, checked dump; nothing left behind on failure; settings files carried."""
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup)
@@ -165,7 +163,6 @@ class Dump(unittest.TestCase):
             (self.root / 'all-databases.sql').unlink()
             with patch('helper.dump_command', side_effect=writes('CREATE TABLE t (id int);\nINSERT INTO t VALUES')), self.assertRaisesRegex(ValueError, 'did not finish'):
                 engine.dump('db', {}, self.root, deadline)
-        # A MyISAM table created after planning: checked again right before the dump, which then never runs.
         with patch('helper.database_query', return_value='1'), patch('helper.dump_command', side_effect=AssertionError('no dump')), self.assertRaisesRegex(ValueError, 'not InnoDB'):
             engine.dump('db', {}, self.root, deadline)
 
@@ -206,7 +203,6 @@ class Dump(unittest.TestCase):
 
 
 class Package(unittest.TestCase):
-    """A package with a dump verifies only with its dump; restores refuse anything unexpected."""
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup)
@@ -246,7 +242,6 @@ class Package(unittest.TestCase):
 
 
 class Capture(unittest.TestCase):
-    """capture() with one PostgreSQL service: a dump keeps it running; a failed dump stops it for the file copy."""
 
     def run_capture(self, dump):
         with tempfile.TemporaryDirectory() as d:
@@ -261,7 +256,7 @@ class Capture(unittest.TestCase):
                 return b'0\tx' if args[0] == 'du' else b''
             def docker(*args):
                 calls.append(args)
-                if args[0] == 'stop': time.sleep(0.05)  # a stop takes time; coarse clocks would read it as zero
+                if args[0] == 'stop': time.sleep(0.05)
                 return b'[]' if args[:2] == ('image', 'inspect') else b'snapshot' if args[0] == 'commit' else b''
             shutdown = Mock(side_effect=lambda services, *_: [{'container': s['container']} for s in services])
             mocks = dict(preflight=Mock(return_value=[c]), backup_plan=Mock(return_value=plan), online_sqlite_checks=Mock(),

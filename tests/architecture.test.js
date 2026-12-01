@@ -1,6 +1,3 @@
-// Architecture boundaries (AGENTS.md): the browser UI, the API/worker and the remote helper stay separate, so a change in
-// one cannot quietly pull code across. Each rule reads the import statements of the real files; an exception is allowed
-// only when it is listed here by exact file and target.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -11,14 +8,12 @@ const root = resolve(import.meta.dirname, '..');
 const files = (dir, pattern) => readdirSync(join(root, dir), { recursive: true }).map(name => join(dir, String(name)))
   .filter(name => pattern.test(name) && statSync(join(root, name)).isFile() && !name.split(sep).includes('node_modules'));
 const posix = path => path.split(sep).join('/');
-// Relative JavaScript imports of a file, resolved to repository paths (static and dynamic import, export ... from).
 function imports(file) {
   const text = readFileSync(join(root, file), 'utf8'), found = [];
   for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) found.push(posix(relative(root, resolve(root, dirname(file), match[1]))));
   return found;
 }
 const top = path => path.split('/')[0];
-// The Update Center shows release notes with the same parser the release scripts use.
 const ALLOWED = new Set(['src/updates/routes.js -> scripts/release-manifest.js']);
 
 function check(dir, pattern, forbidden) {
@@ -50,7 +45,6 @@ test('every listed exception still exists, so the list cannot hide a removed or 
 });
 
 test('the remote helper uses only the Python standard library and its own modules', () => {
-  // Python's own parser lists the real import statements (text in docstrings is not code).
   const script = [
     'import ast,json,pathlib,sys',
     'files=sorted(pathlib.Path(sys.argv[1]).glob("*.py"))',

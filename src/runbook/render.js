@@ -1,5 +1,3 @@
-// One Recovery Guide PDF from the inventory: the download (src/runbook/routes.js) and the copy next to the kit
-// (src/runbook/copy.js) are made the same way.
 import { readFileSync } from 'node:fs';
 import { buildGuide, guideBlocks, formatDate } from './guide.js';
 import { renderPdf } from './pdf.js';

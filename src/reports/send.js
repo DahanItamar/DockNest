@@ -1,10 +1,3 @@
-// Sending and scheduling client reports (docs/client-reports.md, decisions 7 and 8).
-// - The schedule runs inside the worker's existing tick (no timer or loop of its own). It reads one indexed query for
-//   clients whose next_due_at has come, makes the previous month's report once (a report row per client and period is
-//   the guard), and sends it through the client's email Connection to the sealed recipients.
-// - A failed send retries after 1, 2 and 3 hours (three retries over 6 hours), then the row is `failed` and a
-//   `report.failed` alert goes to the owner's normal alert lines. A success is recorded, never alerted.
-// - The PDF is built in memory for each attempt and never stored. The email body is fixed text with the client and period.
 import { createHash } from 'node:crypto';
 import { db, id, audit } from '../db.js';
 import { emit } from '../alerts/delivery.js';
@@ -22,8 +15,6 @@ export const reportFileName = period => `docknest-report-${period.from.slice(0, 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const mailBody = report => `Hello,\n\nThe backup report for ${report.client}, ${report.period.label}, is attached as a PDF.\n\nMade with DockNest.`;
 
-// Builds the report for a stored client and period and e-mails it. Throws an Error whose message is a short fixed
-// sentence (never a server reply); `final` marks a failure that a retry cannot fix.
 export async function emailReport(client, period, { now = Date.now() } = {}) {
   const recipients = openRecipients(client), connection = client.connection_id ? getConnection(client.connection_id) : null;
   if (!recipients.length || connection?.provider !== 'email') throw failure(NO_ROUTE);
@@ -47,11 +38,9 @@ function giveUp(row, client, message, now) {
 }
 const resolvedLabel = (row, client) => { try { return resolvePeriod(row.period_start.slice(0, 10), row.period_end.slice(0, 10), { timeZone: client?.timezone, now: Date.parse(row.created_at) + 1 }).label; } catch { return ''; } };
 
-// One send attempt for one `client_reports` row in status 'sending'.
 export async function attempt(row, { now = Date.now() } = {}) {
   const client = db.prepare('SELECT * FROM clients WHERE id=?').get(row.client_id);
   if (!client) { db.prepare("UPDATE client_reports SET status='failed',next_attempt_at=NULL,error='The client was deleted.' WHERE id=?").run(row.id); return 'failed'; }
-  // A queued scheduled report is not sent after the owner turned the schedule off.
   if (row.trigger === 'schedule' && client.schedule_enabled !== 1) { db.prepare("UPDATE client_reports SET status='failed',next_attempt_at=NULL,error='The schedule was turned off.' WHERE id=?").run(row.id); return 'failed'; }
   const attempts = row.attempts + 1;
   try {
@@ -69,8 +58,6 @@ export async function attempt(row, { now = Date.now() } = {}) {
   }
 }
 
-// Queues the report of the month before `now` for every client that is due, and moves its next_due_at on to the first
-// day-1 08:00 after now (an outage never causes a burst of catch-up reports).
 export function queueDueReports(now = Date.now()) {
   let queued = 0;
   for (const client of db.prepare("SELECT * FROM clients WHERE schedule_enabled=1 AND next_due_at IS NOT NULL AND next_due_at<=? ORDER BY next_due_at,id LIMIT 50").all(iso(now))) {
@@ -85,7 +72,6 @@ export function queueDueReports(now = Date.now()) {
 }
 
 let running = false;
-// The worker's tick. Starts at most one pass at a time; the pass sends the due rows one after another.
 export function tickClientReports(now = Date.now()) {
   if (running) return null;
   running = true;
@@ -93,6 +79,6 @@ export function tickClientReports(now = Date.now()) {
     try {
       queueDueReports(now);
       for (const row of db.prepare("SELECT * FROM client_reports WHERE status='sending' AND next_attempt_at<=? ORDER BY next_attempt_at,id LIMIT 5").all(iso(now))) await attempt(row, { now: Date.now() });
-    } catch { /* The next tick tries again; nothing here is secret enough to log, and nothing useful to add. */ } finally { running = false; }
+    } catch {  } finally { running = false; }
   })();
 }

@@ -1,9 +1,3 @@
-// Kit check (docs/emergency-kit.md, "Kit check"): proof that the newest Self Backup recovery kit opens. After every
-// completed Self Backup, and on "Check now", the worker reads the newest kit (as a download would, size capped and
-// checksum verified), decrypts it in memory with the passphrase DockNest keeps, checks the kit's own hashes, compares
-// its master key with the live one by SHA-256 and runs SQLite integrity_check on its state.sqlite in a 0700 folder under
-// the worker's private kit folder, removed in every case. The result (time, result, reason code) goes in kit_checks; a
-// failure raises selfbackup.kit_check_failed. This proves DockNest's copy of the passphrase, never the owner's own copy.
 import { db, id, audit, transaction } from './db.js';
 import { key, open } from './crypto.js';
 import { checkRecoveryKit } from './recovery-kit.js';
@@ -16,7 +10,6 @@ const active = () => db.prepare("SELECT * FROM kit_checks WHERE result IN ('queu
 
 export function kitCheckStatus() {
   const last = db.prepare("SELECT k.*,b.created_at AS kit_created_at FROM kit_checks k LEFT JOIN manager_backups b ON b.id=k.backup_id WHERE k.result IN ('passed','failed') ORDER BY k.checked_at DESC,k.rowid DESC LIMIT 1").get();
-  // kitDate: when the checked kit (its Self Backup) was made; null when the check never reached a kit.
   return { last: last ? { checkedAt: last.checked_at, result: last.result, reason: last.reason, kitDate: last.kit_created_at ?? null } : null, active: Boolean(active()) };
 }
 export function queueKitCheck(actor) {
@@ -29,7 +22,6 @@ export function queueKitCheck(actor) {
     return { id: checkId, result: 'queued' };
   });
 }
-// The worker queues one after each completed Self Backup; a check already waiting covers that kit too.
 export function queueKitCheckAfterBackup() {
   try { queueKitCheck('worker'); } catch (error) { if (error.status !== 409) throw error; }
 }
@@ -38,7 +30,6 @@ export const claimKitCheck = () => transaction(() => {
   if (check) db.prepare("UPDATE kit_checks SET result='running' WHERE id=?").run(check.id);
   return check ?? null;
 });
-// A check interrupted with its worker runs again.
 export const requeueInterruptedKitChecks = () => db.prepare("UPDATE kit_checks SET result='queued' WHERE result='running'").run();
 
 async function outcome() {

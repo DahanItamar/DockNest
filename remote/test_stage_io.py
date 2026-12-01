@@ -1,6 +1,6 @@
 import unittest, tempfile, pathlib, os, io, sys, hashlib, base64
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 from helper import stage_io_path, stage_read, stage_write
 
 class FakeOut:
@@ -35,7 +35,6 @@ class StageIoTests(unittest.TestCase):
         linked_folder=self.root+'/job/folder-link';os.symlink(self.root+'/job',linked_folder)
         for bad in (None,5,'relative/file',self.root,self.root+'/',self.root+'/../elsewhere/file',self.root+'/./job/x',outside,'/etc/passwd',link+'/file',linked_folder+'/payload.tar.gz',inside+'\0','/'+'a'*1100,self.root+'//job/x'):
             with self.assertRaises(ValueError,msg=repr(bad)[:60]):stage_io_path(bad)
-        # A staging folder given by the request must be a real folder inside a pool, never a system folder.
         for bad in ('/','/etc','/etc/docknest','/usr/lib/x','/var','relative','/mnt/tank/data','/mnt/tank/apps/app','/mnt/user/system'):
             with self.assertRaises(ValueError,msg=bad):stage_io_path(inside,bad)
         self.assertEqual(stage_io_path(inside,self.root),inside)
@@ -61,7 +60,6 @@ class StageIoTests(unittest.TestCase):
         self.assertEqual(pathlib.Path(path).read_bytes(),one+two)
         self.assertEqual(os.stat(path).st_mode&0o777,0o600)
         self.assertEqual(events,[{'result':{'size':6000,'sha256':sha(one+two)}}])
-        # A repeat of the same upload (a retried job) replaces the file.
         self.run_write(path,lines(b'second'));self.assertEqual(pathlib.Path(path).read_bytes(),b'second')
     def test_write_removes_a_package_that_did_not_arrive_intact(self):
         for name,text in (('hash',lines(b'abc',end='END 3 '+sha(b'other'))),('size',lines(b'abc',end='END 4 '+sha(b'abc'))),('no end','D '+base64.b64encode(b'abc').decode()+'\n'),
@@ -75,11 +73,9 @@ class StageIoTests(unittest.TestCase):
             with self.assertRaises(Exception):self.run_write(path,text)
             self.assertEqual(pathlib.Path(path).read_bytes(),b'first','an existing package survives a refused rewrite')
             self.assertEqual([name for name in os.listdir(self.root) if name.endswith('.part')],[],'no partial file is left')
-        # A stale .part from an interrupted upload is replaced, and the package appears only when complete.
         pathlib.Path(path+'.part').write_bytes(b'stale')
         self.run_write(path,lines(b'second'))
         self.assertEqual(pathlib.Path(path).read_bytes(),b'second');self.assertFalse(os.path.exists(path+'.part'))
-        # A link where the package goes is refused and its target is untouched.
         target=self.root+'/real';pathlib.Path(target).write_bytes(b'keep');os.symlink(target,self.root+'/alias')
         with self.assertRaises(ValueError):self.run_write(self.root+'/alias',lines(b'new'))
         self.assertEqual(pathlib.Path(target).read_bytes(),b'keep')
@@ -93,7 +89,6 @@ class StageIoTests(unittest.TestCase):
         for bad in (folder_link+'/file',outside+'/file','/etc/cron.d/docknest',self.root+'/../outside/file'):
             with self.assertRaises(ValueError,msg=bad):self.run_write(bad,lines(b'x'))
         self.assertEqual(os.listdir(outside),[])
-        # A name that is a hard link of another file is replaced as a name; the other file's data is never touched.
         hard=self.root+'/hard';os.link(target,hard)
         self.run_write(hard,lines(b'x'))
         self.assertEqual(pathlib.Path(hard).read_bytes(),b'x');self.assertEqual(pathlib.Path(target).read_bytes(),b'keep')

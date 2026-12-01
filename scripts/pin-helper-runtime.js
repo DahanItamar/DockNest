@@ -1,8 +1,3 @@
-// Release build only (scripts/build-helper-runtime.sh): writes the helper runtime image ID and the SHA-256 of its tar
-// into shared/helper-runtime.js, in the working copy that goes into the DockNest image. Both values are validated first;
-// anything else is refused and nothing is written. The committed file keeps null, so a source build fails closed.
-//   node scripts/pin-helper-runtime.js --image-id sha256:<64 hex> --tar-sha256 <64 hex> [--file path]
-//   node scripts/pin-helper-runtime.js --id-from-tar helper-runtime.tar     (prints the image ID of a docker save tar)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +20,6 @@ export function pinText(text, imageId, tarSha256, layers, manifestDigest) {
   return out;
 }
 
-// The image ID of `docker save` output is the SHA-256 of the image configuration, named by manifest.json. This reads
-// only that name (tar -xOf, fixed argv) and refuses anything that is not exactly one image.
 export function imageIdFromTar(tarPath) {
   const out = spawnSync('tar', ['-xOf', basename(tarPath), 'manifest.json'], { cwd: dirname(tarPath), encoding: 'utf8', maxBuffer: 1024 * 1024 });
   if (out.status !== 0) throw new Error('The tar has no manifest.json.');
@@ -37,8 +30,6 @@ export function imageIdFromTar(tarPath) {
   return 'sha256:' + match[1];
 }
 
-// The manifest digest of the one image in a docker save tar (OCI layout): its ID on the containerd image store. Exactly one
-// manifest is accepted, so an attestation or a second image cannot hide beside it.
 export function manifestDigestFromTar(tarPath) {
   const out = spawnSync('tar', ['-xOf', basename(tarPath), 'index.json'], { cwd: dirname(tarPath), encoding: 'utf8', maxBuffer: 1024 * 1024 });
   if (out.status !== 0) throw new Error('The tar has no index.json.');
@@ -47,7 +38,6 @@ export function manifestDigestFromTar(tarPath) {
   return manifests[0].digest;
 }
 
-// The layer IDs (rootfs diff IDs) of the one image in a docker save tar: read from its configuration blob.
 export function layersFromTar(tarPath) {
   const run = member => spawnSync('tar', ['-xOf', basename(tarPath), member], { cwd: dirname(tarPath), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const manifest = run('manifest.json');

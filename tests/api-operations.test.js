@@ -41,7 +41,6 @@ test('native Redis checks persist while ambiguous or mismatched check definition
  }
 });
 test('native MongoDB collection checks persist while table, key or misplaced database checks are rejected',async()=>{
- // Older API callers may still send a stray database on a table or key check: it is dropped, not refused.
  const sql={container:'fixture-db',engine:'postgres',checks:[{name:'Rows',table:'orders',database:'shop'}]};
  const legacy=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'SQL check fixture',config:{containers:['fixture-db'],services:[sql]}})});assert.equal(legacy.status,201);
  assert.deepEqual((await legacy.json()).config.services[0].checks,[{name:'Rows',table:'orders'}]);

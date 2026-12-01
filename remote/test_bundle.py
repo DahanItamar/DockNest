@@ -6,7 +6,7 @@
 - The built helper starts like the original: shebang, the same docstring, VERSION=1 (also the backup formatVersion).
 """
 import ast, importlib.util, pathlib, unittest
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -39,7 +39,6 @@ class Bundle(unittest.TestCase):
                 self.assertFalse(top_assigned(tree) & state, name + '.py must not define shared state')
 
     def test_no_top_level_name_is_defined_in_two_modules(self):
-        # The modules share one namespace in the built helper, so a second definition would silently replace the first.
         owners={}
         for name,tree in sorted(MODULES.items()):
             for node in tree.body:
@@ -47,7 +46,7 @@ class Bundle(unittest.TestCase):
                 for bound in verify.bound(node):owners.setdefault(bound,[]).append(name)
         twice={bound:mods for bound,mods in owners.items() if len(mods)>1}
         self.assertEqual(twice,{},'defined more than once across remote/helper modules')
-        verify.split(ast.parse(pathlib.Path(helper.__file__).read_text(encoding='utf8')))  # exits on a name bound twice
+        verify.split(ast.parse(pathlib.Path(helper.__file__).read_text(encoding='utf8')))
 
     def test_built_helper_loads_in_a_safe_order(self):
         source = pathlib.Path(helper.__file__).read_text(encoding='utf8')

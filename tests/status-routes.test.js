@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-// Unknown non-API paths answer with the app and a 404 status (the app renders its own 404 page); API 404s stay JSON.
 const directory = await mkdtemp(join(tmpdir(), 'docknest-status-'));
 const page = '<!doctype html><title>DockNest fixture app</title><div id="root"></div>';
 await mkdir(join(directory, 'dist'));
@@ -13,7 +12,7 @@ await writeFile(join(directory, 'dist', 'index.html'), page);
 Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
 const original = process.cwd();
-process.chdir(directory); // the server resolves ./dist when it loads
+process.chdir(directory);
 const { app } = await import('../src/server.js');
 process.chdir(original);
 const { db, id } = await import('../src/db.js');

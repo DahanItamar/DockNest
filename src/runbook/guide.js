@@ -1,7 +1,3 @@
-// The Recovery Guide itself (docs/recovery-guide.md): plain steps for someone who did not set DockNest up, made from
-// the inventory when it is asked for. Sections, in order: Start here, Restore everything in this order, Fleet overview
-// and one page per app. Short sentences, one action per step, each starting with a verb; expert detail is in the
-// command boxes and the linked docs. Addresses and login details appear only when `include` says so.
 import { formatRecoveryTime } from '../../shared/recovery-time.js';
 import { installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
 
@@ -21,18 +17,15 @@ export function statusText(app) {
   if (app.backup?.verified) return `Verified: a restore test passed on ${formatDate(app.backup.verified.at)}, from the ${app.backup.verified.source === 'copy' ? 'off-site copy' : 'main backup'}.`;
   return app.backup ? 'Backed up, not tested yet.' : 'Not backed up yet.';
 }
-// "Expected time to recover" (docs/recovery-time-adr.md): measured by a passed restore test, never guessed.
 export const recoveryText = time => {
   if (!time) return 'Not measured yet. Run a restore test to measure it.';
   const length = formatRecoveryTime(time.seconds);
   return `${length === 'under 2 min' ? 'Under 2 min' : 'About ' + length} (proven on ${formatDate(time.provenAt)}).${time.stale ? ' This test is old: run a new one.' : ''}${time.mayBeLow ? ' The app has grown since: it may take longer.' : ''}`;
 };
 const testText = test => (!test ? 'No restore test yet.' : test.result === 'passed' ? `Passed on ${formatDate(test.finishedAt)}.` : test.result === 'failed' ? `Failed on ${formatDate(test.finishedAt)}.` : `Could not run on ${formatDate(test.finishedAt)}.`);
-// Keys safe: how many of the app's keys the newest backup holds (docs/keys-safe.md).
 const keysText = keys => (keys.total ? `App keys: ${keys.inBackup} of ${keys.total} in the newest backup${keys.verified ? `, ${keys.verified} verified in a restore test` : ''}.` : null);
 const scheduleText = schedule => (schedule?.enabled ? `Backed up on a schedule: ${schedule.schedule} (${schedule.timezone}).` : 'Backed up only when someone starts a backup.');
 
-// Linked apps that own a shared database come first, then the apps that use them, then the rest.
 export function restoreOrder(apps, links) {
   const byId = new Map(apps.map(app => [app.id, app])), owners = new Map(), users = new Map();
   for (const link of links) {
@@ -53,7 +46,6 @@ export function restoreOrder(apps, links) {
   ];
 }
 
-// With the split on: the newest emergency kit on the storage that holds the recovery kit, if one was written there.
 function emergencyOn(inventory, kitStorage) {
   if (!inventory.emergency.split || !kitStorage) return null;
   const kit = inventory.selfBackup.emergencyKits.find(location => location.targetId === kitStorage.id);
@@ -99,7 +91,6 @@ function appPage(app, inventory, { include, version, reveal }) {
   };
 }
 
-// inventory: from loadInventory(); appIds: the apps to include, in any order (all when omitted).
 export function buildGuide(inventory, { appIds, include: chosen = {}, version, madeAt = new Date().toISOString() }) {
   const include = { ...INCLUDE_DEFAULTS, ...chosen }, reveal = revealer(include), selected = new Set(appIds ?? inventory.apps.map(app => app.id));
   const apps = inventory.apps.filter(app => selected.has(app.id)), mainStorage = inventory.storage.find(item => item.id === inventory.defaultTarget) ?? inventory.storage[0] ?? null;
@@ -138,7 +129,6 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
   };
 }
 
-// The guide as blocks for the PDF writer (src/runbook/pdf.js).
 export function guideBlocks(guide) {
   const list = items => ({ type: 'list', items: items.map(item => (typeof item === 'string' ? item : item.command ? item : item.text)) });
   const blocks = [

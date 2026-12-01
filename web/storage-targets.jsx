@@ -24,8 +24,6 @@ import {useReauth} from './connections/ConnectionDialog.jsx';
 import {waitForTest} from './storage-drives/test-poll.js';
 import './storage-drives/drives.css';
 
-// Append-only SFTP (docs/storage-backends.md): what the last test found, what the storage keeps past retention, and a
-// request to test again when a normal destination refused a delete.
 const APPEND_ONLY_CONNECTED='Storage connected as append-only. The storage refused every delete and overwrite DockNest tried. Files already in this folder stay changeable until you make them read-only on the server.';
 const OLDER_FILES='Files DockNest stored here before it became append-only can still be changed. Make them read-only on the storage server (chmod -R a-w on the DockNest folder).';
 export function WriteMode({target}){
@@ -73,7 +71,6 @@ function StorageTree({api,target,refreshKey,onSessionExpired}) {
 
 
 const fmt=formatBytes;
-// Backup space used on one destination; with a configured capacity it also shows a slim bar.
 function Usage({used,capacity}) {
  if(used==null)return null;
  const percent=capacity>0?Math.min(100,Math.max(used?1:0,Math.round(used/capacity*100))):null;
@@ -120,8 +117,6 @@ export function StorageTargets({api,Field,onChanged,onSessionExpired,sites=[],po
  async function load(){try{setData(await api('/storage-targets'));}catch(error){if(error.status===401)onSessionExpired();else setError(error.message);}}
  useEffect(()=>{load();},[]);
  useEffect(()=>{if(formError&&errorRef.current){errorRef.current.scrollIntoView?.({block:'center'});errorRef.current.focus();}},[formError]);
- // Busy buttons use aria-disabled so keyboard focus stays on them; this guard ignores repeat activation.
- // `busy` is state and only changes on the next render; the ref closes the gap between two fast submits.
  const inFlight=useRef(false);
  async function run(path,body,message,scope,busyText='Working…'){
   if(busy||inFlight.current)return null;
@@ -134,12 +129,10 @@ export function StorageTargets({api,Field,onChanged,onSessionExpired,sites=[],po
    return null;
   }finally{inFlight.current=false;setBusy(false);}
  }
- // Asks the server what the storage reports once the connection details are filled in. Never blocks adding; the typed value wins.
  function checkCapacity(event){
   if(kind!=='sftp'||capacity.touched)return;
   const form=event.currentTarget.closest('form'),probe=capacityProbe.current;
   clearTimeout(probe.timer);
-  // Debounced: moving between fields does not probe; only a settled, complete and distinct connection does.
   probe.timer=setTimeout(async()=>{
    if(!form.isConnected)return;
    const fields=Object.fromEntries(new FormData(form));
@@ -164,7 +157,6 @@ export function StorageTargets({api,Field,onChanged,onSessionExpired,sites=[],po
   if(result){form.reset();resetForm();setAdding(false);if(result.writeMode==='append-only')setNotice({message:APPEND_ONLY_CONNECTED});}
  }
 
- // Cloud drives, shares and local folders: the fields check themselves and finish the sign-in, then one API call connects.
  async function connectDrive(form,name){
   if(busy||inFlight.current)return;
   inFlight.current=true;setBusy(true);setError('');setNotice(null);setFormError(null);setStatus('Testing storage connection…');
@@ -211,7 +203,6 @@ export function StorageTargets({api,Field,onChanged,onSessionExpired,sites=[],po
  </>;
 }
 
-// Connect storage as a modal dialog, like New connection. Escape and the close button cancel unless a test is running.
 function StorageDialog({busy,onClose,children}){
  const ref=useRef(null);
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();setTimeout(()=>d?.querySelector('input[name="name"]')?.focus(),0);return()=>{if(d?.open)d.close()}},[]);

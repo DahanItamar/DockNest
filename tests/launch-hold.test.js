@@ -1,7 +1,3 @@
-// Launch hold and claim (docs/launch-site.md, "Locks" and "Security review changes" items 11, 12 and 15): every claim
-// (CLAIMABLE_JOB_SQL, claimInstall, the restore test start) treats a launch as a hold on its server; scheduled backups
-// of other sites queue behind it and run once it is released (before the first backup); claimLaunch waits for other
-// work on the server and starts the hold in the same transaction.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -46,7 +42,6 @@ test('a running launch step holds its server for site jobs, the install claim an
   const backup = job(siteA), other = job(siteB);
   assert.equal(claimJob()?.id, other, 'only the job on the other server starts'); finish(other);
   assert.equal(claimJob() ?? null, null, 'the backup on the launch server waits');
-  // A restore test step on the held server (as its test server) waits too, and a site move job that targets it.
   const moveJob = job(siteB, 'move_queued', 'site-move', { moveId: 'm', sourceServerId: free, targetServerId: server });
   assert.equal(claimJob() ?? null, null);
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(moveJob);
@@ -55,13 +50,10 @@ test('a running launch step holds its server for site jobs, the install claim an
   const testId = randomUUID();
   db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,limits,created_by,created_at) VALUES(?,?,?,?,'manual',?,'admin',?)").run(testId, siteB, at(), server, JSON.stringify({ timeLimitMinutes: 30, memoryMb: 1024, cpus: 1 }), at());
   assert.equal(advanceRestoreTest(testId), null, 'the restore test does not start');
-  // Between steps (the step finished, the next is queued) the launch still holds until its site is saved.
   setStep(launchId, 'fetch', 'done'); setStep(launchId, 'build', 'launch_queued');
   assert.equal(launchHeld(server), true); assert.equal(claimJob() ?? null, null);
-  // Waiting between health checks (nothing running) still holds.
   setStep(launchId, 'build', 'done'); setStep(launchId, 'start', 'done'); setStep(launchId, 'check_health', 'waiting');
   assert.equal(claimJob() ?? null, null);
-  // Saved: the hold is released before the first backup, so the waiting backup (and the first backup) can run.
   for (const step of ['check_health', 'web', 'certificate', 'save']) setStep(launchId, step, 'done');
   assert.equal(launchHeld(server), false);
   assert.equal(claimJob()?.id, backup); finish(backup);
@@ -134,14 +126,12 @@ test('claimLaunch waits for other work on the server, starts the hold atomically
   assert.equal(row.state, 'running'); assert.ok(row.started_at);
   assert.equal(db.prepare("SELECT state FROM site_launch_steps WHERE launch_id=? AND step='check'").get(first).state, 'launch_running');
   assert.equal(claimLaunch(), null, 'nothing else queued');
-  // A saved launch's certificate retry on the same server waits for the running step of another launch there.
   const saved = launch(server, { state: 'waiting_dns', steps: { certificate: 'launch_queued', save: 'done' } });
   const elsewhere = launch(other);
   assert.equal(claimLaunch()?.launchId, elsewhere, 'another server is free');
   assert.equal(claimLaunch(), null, 'one launch step per server at a time');
   setStep(first, 'check', 'done');
   assert.equal(claimLaunch()?.launchId, saved);
-  // Worker restart: running steps are marked failed (the engine then reads launch-status); the hold stays.
   assert.equal(interruptLaunchSteps(), 2);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_launch_steps WHERE state='launch_running'").get().n, 0);
   assert.equal(JSON.parse(db.prepare("SELECT result FROM site_launch_steps WHERE launch_id=? AND step='check'").get(elsewhere).result).interrupted, 1);
@@ -163,9 +153,6 @@ test('a started restore test or an active move keeps claimLaunch away from that 
   assert.ok(claimLaunch());
 });
 
-// Rollback safety (docs/upgrading.md, "Launching sites in 2.16"): the install readers of 2.14 and 2.15 are the ones in
-// src/installs.js minus the launch hold clauses, so this is what an older release does with git rows: it lists them and,
-// for one still queued, its helper answers UNKNOWN_PACKAGE and the job fails with a fixed sentence. Nothing is installed.
 test('git install rows are read like any install, and a queued one fails plainly on a helper without git', async () => {
   reset();
   const { transport } = await import('../src/engine.js');

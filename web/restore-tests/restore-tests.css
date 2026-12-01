@@ -1,7 +1,4 @@
-/* Restore tests (2.9.0). Layout glue and the approved app-wide tweaks. Every colour, size, radius and motion value is a
-   product token. */
 
-/* Restore tests dialog */
 .rt-why{margin-right:auto;align-self:center}
 .rt-form .alert-panel{margin:var(--edge) 0}.rt-form .check{margin:var(--spacing) 0 0}
 .rt-form .sb-switch-row{border-top:0}
@@ -12,14 +9,12 @@
 .rt-why.rt-done{color:var(--success)}
 dialog.rt-dialog{scrollbar-width:none}dialog.rt-dialog::-webkit-scrollbar{display:none}
 
-/* Overview and jobs */
 .rt-links{display:flex;gap:var(--edge)}
 .rt-meta .status{font-size:inherit;line-height:inherit;font-weight:400}
 .rt-main{display:flex;align-items:center;gap:var(--spacing);color:var(--text-secondary)}.rt-main .status{font-weight:500}
 .rt-tl-ic{display:flex;justify-content:center}.rt-tl-ic.ok{color:var(--success)}.rt-tl-ic.bad{color:var(--error)}.rt-tl-ic.run{color:var(--link)}
 .dn-tl-item:not(.is-bad) .dn-tl-name small{color:var(--text-muted)}
 
-/* Approved hover motion: arrow 2px right, restore icons rotate, closed-row and Advanced chevrons dip 2px. */
 .dash-link svg,.dash-icon svg,.rt-adv summary .rt-chev{transition:transform var(--dur-base) var(--ease)}
 .rt-adv[open] .rt-chev{transform:rotate(180deg)}
 @media(hover:hover){
@@ -35,7 +30,6 @@ dialog.rt-dialog{scrollbar-width:none}dialog.rt-dialog::-webkit-scrollbar{displa
 }
 
 
-/* Approved select pickers: open downward first, hidden picker scrollbar. */
 @supports (appearance:base-select){select::picker(select){position-area:block-end span-inline-end;position-try-order:normal;position-try-fallbacks:flip-block;scrollbar-width:none}}
 .rt-last{display:grid;gap:var(--dn-space-1);min-width:0}
 .rt-recovery{font-size:var(--fs-caption)}

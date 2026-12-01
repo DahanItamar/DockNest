@@ -8,7 +8,6 @@ import './copies.css';
 let seed=0;
 const row=(targetId,retention)=>({key:'c'+(++seed),targetId,retention:retention==null?'':String(retention)});
 
-// Site settings, Storage: the main destination and up to three extra copies, each with its own retention.
 export function SiteStorageDialog({client,site,siteRetention,onClose,onSaved,onSessionExpired}){
  const [data,setData]=useState(null),[targets,setTargets]=useState([]),[loadError,setLoadError]=useState('');
  const [main,setMain]=useState(''),[copies,setCopies]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(null);

@@ -1,9 +1,3 @@
-// Read-only worker status: lease holder/age, heartbeat and recovery_required jobs. Avoids db.js/config.js so it never
-// migrates, creates directories or writes rows. Prints no credentials or configuration.
-// Exit 0: status printed. Exit 1: no state database, or the database has no DockNest schema yet.
-// Files: with no -wal/-shm present (no live connection, fully checkpointed) the database is opened immutable, which
-// creates nothing. Otherwise it is opened read-only and reuses the existing WAL index; SQLite creates a -shm file only
-// if a crashed process left a -wal without one.
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -21,7 +15,7 @@ try{
  const lease=table('worker_lease')?db.prepare("SELECT holder,acquired_at,renewed_at,expires_at FROM worker_lease WHERE name='worker'").get():null;
  if(!lease)console.log('Lease: free (no worker holds it)');
  else console.log(`Lease: ${lease.expires_at>now?'held':'EXPIRED (next worker may take over)'} by ${lease.holder}; acquired ${lease.acquired_at} (${age(lease.acquired_at)}); renewed ${age(lease.renewed_at)}; expires ${age(lease.expires_at)}`);
- let beat=null;try{beat=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='worker_heartbeat'").get()?.value||'null');}catch{/* Unreadable heartbeat is reported as missing. */}
+ let beat=null;try{beat=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='worker_heartbeat'").get()?.value||'null');}catch{ }
  console.log(beat?`Heartbeat: ${beat.running?'running':'stopped'}; last seen ${beat.lastSeen} (${age(beat.lastSeen)})`:'Heartbeat: none recorded');
  const jobs=db.prepare("SELECT j.id,j.type,j.started_at,j.finished_at,j.error,s.name site FROM jobs j LEFT JOIN sites s ON s.id=j.site_id WHERE j.status='recovery_required' ORDER BY j.created_at").all();
  console.log(`Recovery required jobs: ${jobs.length}`);

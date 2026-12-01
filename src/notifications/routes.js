@@ -1,5 +1,3 @@
-// Notification API (docs/notifications.md). Mounted under /api, which already requires a session and the CSRF header.
-// Every query is scoped to the signed-in user's id, so one user can never see or change another user's rows.
 import express from 'express';
 import { z } from 'zod';
 import { requireAdmin } from '../auth.js';

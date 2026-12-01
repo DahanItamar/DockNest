@@ -1,10 +1,7 @@
-"""Server cleanup (docs/server-cleanup.md): what is protected, what may go, and that a clean removes only previewed,
-still-eligible items one by one by ID. Docker is faked; real Docker runs in scripts/integration-cleanup.js.
-Run: python3 remote/test_cleanup.py"""
 import unittest, tempfile, pathlib, json, io, sys, subprocess
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 NOW=1_800_000_000
@@ -29,13 +26,11 @@ def split(f,p):
 
 class Protection(unittest.TestCase):
     def test_volume_shared_by_two_sites_is_never_offered(self):
-        # Both sites' containers mount the same named volume; one site is stopped. The volume is in use, so it is not even dangling.
         f=facts([container('c1','shop',status='running',mounts=['shared']),container('c2','blog',mounts=['shared'])],volumes=[volume('shared')])
         eligible,kept=split(f,protect(['shop','blog']))
         self.assertNotIn(('volumes','shared'),eligible);self.assertEqual(kept[('volumes','shared')],'inUse')
         self.assertEqual(kept[('containers','c2')],'site')
     def test_anonymous_volume_of_a_site_project_is_kept_when_its_containers_are_gone(self):
-        # `compose down` removed every container of the site; its backups name the project, so its anonymous volume stays.
         f=facts(volumes=[volume(ANON,{'com.docker.compose.project':'shop'}),volume(ANON2,{'com.docker.compose.project':'other'})])
         eligible,kept=split(f,protect(projects=['shop']))
         self.assertEqual(kept[('volumes',ANON)],'site');self.assertIn(('volumes',ANON2),eligible)
@@ -45,7 +40,6 @@ class Protection(unittest.TestCase):
             self.assertEqual(helper.volume_bytes(folder),10)
             self.assertIsNone(helper.volume_bytes(folder,helper.time.monotonic()-1),'after the overall deadline the size is unknown')
     def test_stopped_site_keeps_container_and_its_named_data_volume(self):
-        # The site's container was removed by `compose down`; its named volume is now dangling but the site lists it.
         f=facts([container('c1','shop-db',labels={'com.docker.compose.project':'shop'})],volumes=[volume('shop_data',{'com.docker.compose.project':'shop'}),volume('orphan_data')])
         eligible,kept=split(f,protect(['shop-db'],['shop_data']))
         self.assertEqual(kept[('containers','c1')],'site')
@@ -76,7 +70,6 @@ class Protection(unittest.TestCase):
         self.assertEqual(kept[('containers','m1')],'move');self.assertEqual(kept[('volumes',ANON)],'move');self.assertEqual(kept[('images','sha256:moved')],'move')
         self.assertEqual(eligible,set())
     def test_kept_old_copy_after_a_move_is_protected(self):
-        # After the switch the site row points at the new server; the old containers are listed only in retired.json.
         full='f'*64
         f=facts([container(full,'shop')],journals={'oldCopy':{full}})
         _,kept=split(f,protect())
@@ -129,7 +122,6 @@ class Protection(unittest.TestCase):
         self.assertEqual(helper.cleanup_protect({})['minAge'],3600,'an hour unless the integration test says otherwise')
 
 class FakeDocker:
-    """A server whose state can change between the scan and the clean."""
     def __init__(self,containers=(),images=(),volumes=(),build_cache=None,store='[["Backing Filesystem","extfs"],["Supports d_type","true"]]'):
         self.containers={c['Id']:c for c in containers};self.images={i['Id']:i for i in images};self.volumes={v['Name']:v for v in volumes};self.calls=[]
         self.build_cache=build_cache;self.store=store
@@ -195,7 +187,6 @@ class Clean(unittest.TestCase):
     def test_stale_preview_item_that_became_used_is_skipped(self):
         fake=FakeDocker([container('c1','tmp')],[image('sha256:junk')],[volume(ANON)])
         items={(i['kind'],i['id']):i for i in self.scan(fake)['items']}
-        # Meanwhile a new container starts using the image and the volume, and c1 was started and stopped again.
         fake.containers['c3']=container('c3','new',status='running',image='sha256:junk',mounts=[ANON])
         fake.containers['c1']['State']['StartedAt']='2021-01-01T00:00:00Z'
         done=self.run_op(helper.cleanup_apply,{'items':list(items.values())},fake)
@@ -219,13 +210,11 @@ class Clean(unittest.TestCase):
     def test_containerd_image_store_or_an_unknown_store_offers_no_build_cache(self):
         old=helper.time.strftime('%Y-%m-%d %H:%M:%S +0000 UTC',helper.time.gmtime(NOW-2*86400))
         cache=[{'InUse':'false','Shared':'false','Size':'9GB','LastUsedAt':old}]
-        # Docker 29 default: cache and image layers are the same snapshots, so the 9 GB is mostly not freeable junk.
         for store in ['[["driver-type","io.containerd.snapshotter.v1"]]',None,'"odd"']:
             fake=FakeDocker([container('c1','tmp')],build_cache=cache,store=store)
             kinds={i['kind'] for i in self.scan(fake)['items']}
             self.assertNotIn('buildCache',kinds,store);self.assertIn('containers',kinds)
         self.assertEqual(self.scan(FakeDocker(build_cache=cache,store='null'))['items'][0]['bytes'],9_000_000_000,'no driver status at all: classic store')
-        # A clean asked for build cache anyway (a preview from before the update) skips it instead of pruning.
         fake=FakeDocker(build_cache=cache,store='[["driver-type","io.containerd.snapshotter.v1"]]')
         done=self.run_op(helper.cleanup_apply,{'items':[{'kind':'buildCache','id':'build-cache','fingerprint':'build-cache'}]},fake)
         self.assertEqual(done['results'][0]['status'],'skipped');self.assertEqual(self.run_calls,[],'nothing pruned')
@@ -253,7 +242,7 @@ class Clean(unittest.TestCase):
         items=self.scan(fake)['items']
         clock=[0.0];removing=fake.__call__
         def slow(*args):
-            if args[0]=='rm':clock[0]+=helper.CLEANUP_APPLY_SECONDS+1  # the first removal uses up the time
+            if args[0]=='rm':clock[0]+=helper.CLEANUP_APPLY_SECONDS+1
             return removing(*args)
         with patch('helper.time.monotonic',side_effect=lambda:clock[0]):done=self.run_op(helper.cleanup_apply,{'items':items},slow)
         by={r['id']:r for r in done['results']}
@@ -280,7 +269,7 @@ class Clean(unittest.TestCase):
         def journals():
             calls.append(1)
             found={'move':set(),'oldCopy':set(),'restoreTest':set()}
-            if len(calls)>1:found['restoreTest'].add('c1')  # appears after the up-front scan, before the removal
+            if len(calls)>1:found['restoreTest'].add('c1')
             return found
         with patch('helper.cleanup_journals',side_effect=journals):done=self.run_op(helper.cleanup_apply,{'items':items},fake)
         self.assertEqual(done['results'][0]['status'],'skipped');self.assertIn('c1',fake.containers)

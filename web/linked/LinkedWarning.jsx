@@ -3,9 +3,6 @@ import {AlertPanel} from '../system.jsx';
 import './linked.css';
 
 const SHOWN=2;
-// Warn only: one plain sentence per linked app or unbacked container, the first two shown and "and N more" for the rest,
-// which "Show fewer" hides again. The toggle keeps focus, so a keyboard user is not dropped when it is pressed.
-// items come from warningsFor(); onOpenApp(appId) opens that app's page.
 export function LinkedLines({items,onOpenApp}){
  const [all,setAll]=useState(false);
  const shown=all?items:items.slice(0,SHOWN),rest=items.length-SHOWN;

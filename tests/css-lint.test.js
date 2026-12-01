@@ -4,7 +4,6 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Design system v2 lint gate (docs/design-system-v2.md section 8).
 const root = fileURLToPath(new URL('../web', import.meta.url));
 const walk = (dir) => readdirSync(dir).flatMap((name) => {
   const path = join(dir, name);
@@ -19,9 +18,7 @@ const load = (ext, clean) => files.filter((f) => f.endsWith(ext)).map((f) => {
 const css = load('.css', true);
 const jsx = load('.jsx', false);
 
-// Spinner, progress and skeleton motion only. Add here deliberately, never to silence the gate.
 const ALLOWED_KEYFRAMES = new Set(['dn-spin', 'map-spin', 'dn-orbit', 'dn-skeleton', 'dn-progress', 'pw-pop', 'pw-autofill', 'otp-in', 'otp-blink', 'lg-rot']);
-// Never raise this number. Lower it when you remove an !important.
 const IMPORTANT_BASELINE = 41;
 
 const hits = (re, list = css) => list.flatMap(({ name, text }) => [...text.matchAll(re)].map((m) => `${name}: ${m[0].trim().slice(0, 100)}`));
@@ -52,7 +49,6 @@ test('keyframes are on the allowlist', () => {
   assert.deepEqual(bad, []);
 });
 
-// The one allowed Beta tag is the Synology and Unraid support switches in Settings (owner decision for 3.0.0).
 test('no Beta label in the UI', () => {
   assert.deepEqual(hits(/\bBeta\b/g, jsx.filter(({ name }) => !/NasSupportSettings[.]jsx$/.test(name))), []);
 });

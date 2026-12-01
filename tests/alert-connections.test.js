@@ -1,6 +1,3 @@
-// The Connections store under the 2.8 views (the 2.8 routes themselves are gone) (docs/alert-channels.md, "API" adapter rules, "Rollback", "Sealed storage",
-// "Delivery"). The database starts as a 2.9.0 one with 2.8 alerts sealed by the real master key, so the upgrade copy runs
-// when the API starts. Fake tokens and passwords only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +14,6 @@ await mkdir(process.env.BACKUP_DIR, { recursive: true });
 
 const TOKEN = '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35), NEW_TOKEN = '987654321:' + 'ZyXwVu_-98'.repeat(4).slice(0, 35), PASSWORD = 'fixture-password-not-real';
 const LEGACY = { bot: randomUUID(), mail: randomUUID(), family: randomUUID(), work: randomUUID(), inbox: randomUUID() };
-// A 2.9.0 database (schema 9) with one bot shared by two chats and one SMTP account, sealed with this master key.
 const { migrate, migrations } = await import('../src/migrations.js');
 const { seal, open, digest } = await import('../src/crypto.js');
 const sealedBot = seal(JSON.stringify({ token: TOKEN })), sealedMail = seal(JSON.stringify({ host: 'smtp.example.com', port: 587, security: 'starttls', username: 'bot', password: PASSWORD, from: 'docknest@example.com' }));
@@ -50,8 +46,6 @@ function user(role) {
   return (route, options = {}) => fetch(base + route, { ...options, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'csrf', 'Content-Type': 'application/json' } });
 }
 const admin = user('admin');
-// The 2.8 routes are gone (the Map uses /api/connections and /api/alerts/nodes); their store functions are the 2.8 view
-// these upgrade tests check, called the way the old routes did (tests/fixtures/legacy-alert-calls.js).
 const responses = [];
 const call = legacyCalls({ store, delivery, actor: 'admin-test', record: text => responses.push(text) });
 const http = async (method, route, body) => { const response = await admin(route, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); const text = await response.text(); responses.push(text); return { status: response.status, body: text ? JSON.parse(text) : null }; };
@@ -84,14 +78,11 @@ test('adapter: a new chat gets a new Connection with the sealed login copied as 
   assert.equal(ops.secret, sealedBot, 'copied byte for byte, never opened and resealed'); assert.equal(ops.name, 'Bot (Ops)');
   const again = await call('POST', '/alerts/channels', tgNode('Family too', '-1001'));
   assert.equal(again.status, 201); assert.equal(group(LEGACY.bot).length, 3, 'same chat, same Connection');
-  // Moving a node that is alone on its Connection to a new chat changes that Connection in place.
   const moved = await call('PATCH', `/alerts/channels/${created.body.id}`, { config: { chatId: '-1005' } });
   assert.deepEqual(moved.body.config, { chatId: '-1005' }); assert.equal(group(LEGACY.bot).length, 3);
-  // Moving a shared node away leaves its old Connection to the others and needs a new one.
   const split = await call('PATCH', `/alerts/channels/${again.body.id}`, { config: { chatId: '-1006' } });
   assert.deepEqual(split.body.config, { chatId: '-1006' }); assert.equal(group(LEGACY.bot).length, 4);
   assert.deepEqual((await call('GET', '/alerts/credentials')).body.credentials.find(item => item.id === LEGACY.bot).usedBy.map(item => item.name), ['Family', 'Family too', 'Ops', 'Work']);
-  // Deleting a node frees its Connection; the next new chat reuses it instead of piling up Connections.
   await call('DELETE', `/alerts/channels/${again.body.id}`);
   await call('POST', '/alerts/channels', tgNode('Reuse', '-1007'));
   assert.equal(group(LEGACY.bot).length, 4);
@@ -198,14 +189,13 @@ test('dedup per Connection: two nodes on one chat get one message; other chats a
   db.prepare('UPDATE alert_lines SET enabled=0 WHERE node_id IN (?,?,?)').run(one.id, two.id, other.id);
   assert.equal(delivery.emit(event('site:b'), { at: t0 }), 0, 'disabled lines send nothing');
   db.prepare('UPDATE alert_lines SET enabled=1 WHERE node_id IN (?,?,?)').run(one.id, two.id, other.id);
-  // Lines to sites or servers that no longer exist never match and never fail.
   store.updateRule(db.prepare('SELECT id FROM alert_lines WHERE node_id=?').get(one.id).id, { events: ['backup.succeeded', 'backup.failed'] }, 'test');
   db.prepare("INSERT INTO alert_lines(id,node_id,source_kind,source_id,events,enabled,created_at,updated_at) VALUES(?,?,'site',?,'[\"backup.failed\"]',1,'x','x')").run(randomUUID(), other.id, randomUUID());
   assert.equal(delivery.emit({ type: 'backup.failed', key: 'site:gone', siteId: randomUUID(), siteName: 'gone', serverName: 'v' }, { at: t0 }), 1);
 });
 
 test('cap: 50 pending per Connection, then one "N more alerts" item updated in place; maximum age 24 hours', async () => {
-  db.exec('DELETE FROM alert_outbox;UPDATE alert_lines SET enabled=0'); // only this test’s lines speak
+  db.exec('DELETE FROM alert_outbox;UPDATE alert_lines SET enabled=0');
   const bot = (await call('POST', '/alerts/credentials', { kind: 'telegram', name: 'Cap', config: { token: TOKEN } })).body;
   const node = (await call('POST', '/alerts/channels', tgNode('Cap', '-5001', bot.id))).body;
   store.createRule({ channelId: node.id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
@@ -219,7 +209,6 @@ test('cap: 50 pending per Connection, then one "N more alerts" item updated in p
   assert.equal(collapsed().message, '1 more alert. Open DockNest to see it.');
   emit(51); emit(52); assert.equal(pending(), 51, 'folded, not stored one by one');
   assert.equal(collapsed().message, '3 more alerts. Open DockNest to see them.'); assert.deepEqual(JSON.parse(collapsed().payload), { collapsed: 3 });
-  // Maximum age: one millisecond before it the item is sent; at it, it is failed without sending.
   db.exec('DELETE FROM alert_outbox');
   emit('young'); emit('old');
   db.prepare("UPDATE alert_outbox SET expires_at=? WHERE dedupe_key='backup.failed:site:old'").run(t0 + 1000);
@@ -268,11 +257,9 @@ test('a new destination starts with no dedup history: a real alert to the new ch
   assert.equal(delivery.emit(failed, { at: t0 + 120_000 }), 1, 'the new chat gets it');
   await delivery.deliverDue({ at: t0 + 120_000 });
   assert.deepEqual(calls.map(item => JSON.parse(item.init.body).chat_id), ['-7001', '-7002']);
-  // Pending items are kept and go to the new destination; only finished history is cleared.
   delivery.emit({ ...failed, key: 'site:p' }, { at: t0 + 180_000 });
   await call('PATCH', `/alerts/channels/${node.id}`, { config: { chatId: '-7003' } });
   assert.deepEqual(db.prepare('SELECT status,dedupe_key FROM alert_outbox WHERE connection_id=?').all(connectionId).map(row => `${row.status}:${row.dedupe_key}`), ['pending:backup.failed:site:p']);
-  // Email: changing the recipients clears the history the same way.
   const mail = (await call('POST', '/alerts/credentials', { kind: 'smtp', name: 'Moving mail', config: { host: 'smtp.example.com', port: 587, security: 'starttls', username: '', password: '', from: 'a@example.com' } })).body;
   const inbox = (await call('POST', '/alerts/channels', { kind: 'email', name: 'Moving inbox', credentialId: mail.id, config: { to: ['old@example.com'] } })).body;
   store.createRule({ channelId: inbox.id, sourceKind: 'docknest', events: ['backup.succeeded'] }, 'test');
@@ -291,19 +278,16 @@ test('a node moved to another Connection takes its pending items along; an unuse
   store.createRule({ channelId: node.id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
   const t0 = Date.parse('2026-11-02T00:00:00Z'), failed = key => ({ type: 'backup.failed', key, siteName: 's', serverName: 'v' });
   assert.equal(delivery.emit(failed('site:w'), { at: t0 }), 1);
-  // The bot is replaced by another credential before the retry: the waiting alert goes out with the new bot, once.
   assert.equal((await call('PATCH', `/alerts/channels/${node.id}`, { credentialId: second.id })).status, 200);
   const calls = mockFetch(ok);
   assert.equal(await delivery.deliverDue({ at: t0 }), 1, 'the pending alert is not lost');
   assert.equal(calls.length, 1); assert.ok(calls[0].url.includes(NEW_TOKEN)); assert.equal(JSON.parse(calls[0].init.body).chat_id, '-8001');
-  // Moving into a destination that already has the same event pending sends it once, not twice.
   const other = (await call('POST', '/alerts/channels', tgNode('Other', '-8002', second.id))).body;
   store.createRule({ channelId: other.id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
   assert.equal(delivery.emit(failed('site:dup'), { at: t0 + 1000 }), 2);
   await call('PATCH', `/alerts/channels/${node.id}`, { config: { chatId: '-8002' } });
   calls.length = 0; await delivery.deliverDue({ at: t0 + 1000 });
   assert.deepEqual(calls.map(item => JSON.parse(item.init.body).chat_id), ['-8002'], 'one message to the shared chat');
-  // A deleted node's waiting item never reaches the next destination of its Connection.
   await call('DELETE', `/alerts/channels/${other.id}`); await call('DELETE', `/alerts/channels/${node.id}`);
   const gone = (await call('POST', '/alerts/channels', tgNode('Gone soon', '-8003', first.id))).body;
   store.createRule({ channelId: gone.id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
@@ -326,8 +310,6 @@ test('cap: events folded into "N more alerts" keep their dedup entry, so a repea
   assert.equal(emit('site:x', t0 + 10 * 60_000), 0, 'a repeat at exactly the 10-minute boundary is dropped'); assert.equal(collapsed(), 1);
   assert.equal(emit('site:x', t0 + 10 * 60_000 + 1), 1, 'one millisecond later it counts again'); assert.equal(collapsed(), 2);
   assert.equal(emit('occ:release:9'), 1); assert.equal(emit('occ:release:9', t0 + 86400_000), 0, 'a folded occurrence is never counted twice'); assert.equal(collapsed(), 3);
-  // The entries are never delivered on their own: one send per stored item plus one for the folded count. Each round
-  // starts a new rate window (20 messages per Connection per 10 minutes).
   const calls = mockFetch(ok);
   for (let round = 0; round < 4; round++) await delivery.deliverDue({ at: t0 + round * delivery.deliveryPolicy.rateWindowMs });
   assert.equal(calls.length, 51); assert.equal(JSON.parse(calls.at(-1).init.body).text, '3 more alerts. Open DockNest to see them.');

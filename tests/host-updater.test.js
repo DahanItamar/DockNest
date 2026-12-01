@@ -15,7 +15,6 @@ test('host updater broker: request parsing, allow-lists, path handling and state
 test('compose mounts the docknest_updater volume read-only, without copy, into api only (D1)', () => {
  const compose = read('compose.yaml'), services = compose.slice(compose.indexOf('\nservices:'), compose.indexOf('\nsecrets:'));
  const block = name => { const rest = services.slice(services.indexOf(`\n  ${name}:\n`) + 1), end = rest.search(/\n  [a-z]+:\n/); return end < 0 ? rest : rest.slice(0, end + 1); };
- // api's own volumes list replaces the x-runtime anchor's, so it must repeat every anchor mount.
  const anchor = compose.slice(compose.indexOf('x-runtime:'), compose.indexOf('\nservices:')).match(/\n  volumes: \[([^\]]*)\]/)[1].split(',').map(item => item.trim().replace(/^"|"$/g, ''));
  assert.ok(anchor.length >= 1 && anchor.includes('state:/data'));
  for (const mount of anchor) assert.match(block('api'), new RegExp(`\\n      - ${mount.replace(/[/.]/g, '\\$&')}\\n`), `api must repeat the anchor mount ${mount}`);
@@ -53,7 +52,6 @@ test('installer pins cosign to the release workflow version and refuses unsuppor
  assert.doesNotMatch(installer, /usermod|gpasswd|adduser [^\n]*docker|chown -R|chmod -R/, 'never adds group members or changes checkout ownership');
  assert.doesNotMatch(installer, /setpriv[^\n]*--bounding-set/);
  assert.doesNotMatch(installer, /node scripts\/deployment-preflight\.js check/, '--ack reads the hold on its own, not the queue check');
- // SocketGroup names a real group for the api GID (systemd 259 refuses an unknown group, status=216/GROUP).
  assert.match(installer, /API_GROUP=\$\(getent group "\$API_GID" \| cut -d: -f1\)/);
  assert.match(installer, /groupadd --system --gid "\$API_GID" "\$API_GROUP_NAME" \|\| die "Could not create/);
  assert.match(installer, /^API_GROUP_NAME=docknest-api API_GROUP_MARK=\/var\/lib\/docknest-updater\/api-group-created$/m, 'creation is recorded in the kept state');
@@ -65,8 +63,6 @@ test('installer pins cosign to the release workflow version and refuses unsuppor
  if (syntax.error?.code !== 'ENOENT') assert.equal(syntax.status, 0, syntax.stderr);
 });
 
-// 2.11.1: --repair, once the installed release is pinned, stops earlier state-mismatch refusals on that version from
-// blocking the Update Center. Runs the installer's own script (as the api container would) against a scratch database.
 test('installer repair marks earlier state-mismatch refusals on the installed version as repaired, nothing else', async () => {
  const { DatabaseSync } = await import('node:sqlite'), { mkdtempSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
  const installer = read('scripts/install-updater.sh'), start = installer.indexOf('clear_mismatch() {'), body = installer.slice(start, installer.indexOf('\n}\n', start));

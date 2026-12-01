@@ -1,7 +1,4 @@
-// Pure helpers for the Clients page (docs/client-reports.md). Nothing here reads a secret: recipients arrive masked.
 export const MAX_RECIPIENTS = 3, MAX_APPS = 200;
-// The accent is stored and sent as a token NAME. The server keeps the allow-list (src/reports/client.js, ACCENTS) and maps the
-// name to a colour itself; the page only shows a swatch from a design token and never sends a colour.
 export const ACCENTS = [['default', 'Default', '--dn-brand-solid'], ['blue', 'Blue', '--dn-info-solid'], ['green', 'Green', '--dn-green-solid'], ['amber', 'Amber', '--dn-amber-solid'], ['red', 'Red', '--dn-red-solid'], ['violet', 'Violet', '--dn-viz-2'], ['teal', 'Teal', '--dn-teal']];
 export const accentVar = name => (ACCENTS.find(item => item[0] === name) || ACCENTS[0])[2];
 
@@ -10,8 +7,6 @@ const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'A
 export const dayText = iso => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`; };
 const shortDate = iso => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : `${date.getDate()} ${MONTHS[date.getMonth()]}`; };
 
-// What the card says about the monthly email: Monthly email on, No email, or Email failed (the newest report failed to send).
-// A viewer's client has no schedule, so there is nothing to say.
 export function emailState(client) {
   if (!client.schedule) return null;
   if (client.lastReport?.status === 'failed' && client.schedule.enabled) return { state: 'failed', label: 'Email failed' };
@@ -32,7 +27,6 @@ export function appNames(client, sites) {
   return { names, gone, text: names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '') : client.apps.length ? 'Apps no longer available' : 'No apps yet' };
 }
 
-// Recipients typed one per line (commas and semicolons also split). Returns { list, error }; the server checks each address again.
 export function parseRecipients(text) {
   const list = [...new Set(String(text || '').split(/[\n,;]+/).map(item => item.trim()).filter(Boolean))];
   if (list.length > MAX_RECIPIENTS) return { list, error: `Up to ${MAX_RECIPIENTS} addresses, one per line.` };
@@ -40,7 +34,6 @@ export function parseRecipients(text) {
   return { list, error: bad ? 'Enter plain email addresses, for example client@example.com.' : '' };
 }
 
-// Period choices: the last 12 calendar months in the client's time zone, newest first.
 export function monthChoices(timeZone = 'UTC', now = Date.now(), count = 12) {
   let year, month;
   try {
@@ -67,7 +60,6 @@ export function attentionNote(app) {
   if (!parts.length) return '';
   return `${app.name}: ${parts.map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('. ')}.`;
 }
-// One preview row from the API's app facts.
 export function previewRow(app) {
   const taken = app.backups?.taken ?? 0, due = app.backups?.due ?? 0, tests = app.restoreTests || [], last = tests.at(-1);
   const recovery = /^Back in (about [^,]+|under [^,]+)/.exec(app.recovery || '');

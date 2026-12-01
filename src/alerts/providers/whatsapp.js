@@ -1,13 +1,7 @@
-// WhatsApp, Meta WhatsApp Cloud API only (docs/alert-channels.md, "WhatsApp"). No unofficial libraries, no WhatsApp Web.
-// A template message is the default: the user creates one Utility template named `docknest_alert` once, body
-// "DockNest alert: {{1}}. {{2}}. {{3}} Open DockNest for details." (title, site and server, reason). Clearing the template
-// name falls back to free-form text, which Meta delivers only within 24 hours of a message from the recipient.
-// The send answers 200 with a message id when Meta accepts it; later delivery errors arrive through a webhook DockNest
-// does not have, so a test says "Accepted by WhatsApp." and never "Delivered".
 import { z } from 'zod';
 import { parts, plainText, cut, ok, failure, field, freeze } from './common.js';
 
-export const GRAPH_VERSION = 'v23.0'; // pinned, bumped on purpose
+export const GRAPH_VERSION = 'v23.0';
 export const DEFAULT_TEMPLATE = 'docknest_alert';
 const token = z.string().trim().regex(/^[A-Za-z0-9_-]{20,1024}$/, 'Paste the access token exactly as Meta shows it.');
 const phoneNumberId = z.string().trim().regex(/^\d{5,20}$/, 'Enter the phone number ID (digits only) from the WhatsApp Cloud API setup page.');
@@ -15,8 +9,6 @@ const to = z.string().trim().transform(value => value.replace(/^\+/, '').replace
 const template = z.string().trim().refine(value => value === '' || /^[a-z0-9_]{1,512}$/.test(value), 'Template names use lowercase letters, digits and _ only. Leave it empty to send plain messages.').default(DEFAULT_TEMPLATE);
 const language = z.string().trim().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/, 'Enter a language code such as en, en_US or he.').default('en');
 
-// Template parameter rules: no newlines or tabs, never more than 4 spaces in a row (Meta error 132018, so any run is
-// one space), trimmed, at most 200 characters, never empty.
 export const parameter = value => cut(String(value ?? '').replace(/\s+/g, ' ').trim(), 200) || '-';
 
 export default freeze({
@@ -52,6 +44,5 @@ export default freeze({
     return failure('WhatsApp', status, { login: [401, 403], loginText: 'WhatsApp does not accept this access token.', gone: [404], goneText: 'WhatsApp could not find this phone number ID.', otherText: 'WhatsApp refused the message.' });
   },
   unreachable: 'WhatsApp could not be reached.',
-  // Shown after a test. A 200 only means Meta took the message.
   testNote: 'Accepted by WhatsApp. If it does not arrive, check the template name. Plain messages arrive only within 24 hours of a message from you.',
 });

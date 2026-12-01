@@ -1,5 +1,3 @@
-// Hardening score per site (docs/hardening-score.md): grading, the stored facts, discovery matching, never-scanned and
-// pre-upgrade sites, and migration 14 being purely additive.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -15,7 +13,6 @@ const { db } = await import('../src/db.js');
 const { gradeHardening, cleanFacts, recordHardening, recordDiscoveredHardening, hardeningView, CHECKS } = await import('../src/hardening.js');
 const { migrations, migrate } = await import('../src/migrations.js');
 
-// A container that passes every check; each test changes only what it is about.
 const safe = (overrides = {}) => ({ format: 1, name: 'web', image: 'nginx:1.27', privileged: false, dockerSocket: false, rootUser: false, rootless: false, hostNetwork: false, publishAll: false,
   publicPorts: [], memoryLimit: true, imagePin: 'tag', healthcheck: true, noNewPrivileges: true, extraCapabilities: [], ...overrides });
 const ids = view => view.findings.map(item => item.id);

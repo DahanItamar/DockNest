@@ -4,8 +4,6 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-// Security regression: sign-in limits keyed by the full IPv6 address let one client with an ordinary /64 allocation
-// rotate addresses and get a fresh budget on every request. The bundled proxy is simulated with TRUST_PROXY.
 const temp = await mkdtemp(path.join(tmpdir(), 'dbm-ratekey-'));
 Object.assign(process.env, { DATA_DIR: temp, BACKUP_DIR: path.join(temp, 'backups'), MASTER_KEY_FILE: path.join(temp, 'master.key'), SETUP_TOKEN_FILE: path.join(temp, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000', TRUST_PROXY: '127.0.0.1' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));

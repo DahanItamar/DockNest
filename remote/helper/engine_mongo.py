@@ -1,7 +1,4 @@
-# helper/engine_mongo.py: MongoDB 6.0/7.0/8.0 contract, WiredTiger clean-stop proof, ping readiness and document counts.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     run)
@@ -10,16 +7,7 @@ from .engine_base import (
 from .backup import (
     image_looks_like_database)
 # </build:header>
-# Static shell, never interpolated. It reads the official image's root credentials inside the container and hands
-# them to mongosh as environment variables only: never Docker arguments, evidence, logs or job text. mongosh runs with
-# a private temporary HOME that is removed afterwards, so it leaves nothing in the container's writable layer.
-# Telemetry and the update check are off before mongosh starts: its per-user config ($HOME/.mongodb/mongosh/config,
-# EJSON) is read at startup before analytics are set up (mongosh cli-repl _start: generateOrReadConfig, then
-# setupTelemetrySink). DO_NOT_TRACK and disableTelemetry() are further layers; the eval script refuses to run if
-# telemetry still reads as on.
 MONGO_SHELL_SCRIPT='set -eu; command -v mongosh >/dev/null 2>&1 || exit 69; user="${MONGO_INITDB_ROOT_USERNAME:-}"; password="${MONGO_INITDB_ROOT_PASSWORD:-}"; if [ -n "${MONGO_INITDB_ROOT_USERNAME_FILE:-}" ]; then user=$(cat -- "$MONGO_INITDB_ROOT_USERNAME_FILE") || exit 70; fi; if [ -n "${MONGO_INITDB_ROOT_PASSWORD_FILE:-}" ]; then password=$(cat -- "$MONGO_INITDB_ROOT_PASSWORD_FILE") || exit 70; fi; if [ -n "$user" ] && [ -z "$password" ]; then exit 70; fi; home=$(mktemp -d) || exit 71; trap \'rm -rf -- "$home"\' EXIT; mkdir -p "$home/.mongodb/mongosh" && printf \'%s\\n\' \'{"enableTelemetry":false,"updateURL":""}\' > "$home/.mongodb/mongosh/config" || exit 71; export HOME="$home" DO_NOT_TRACK=1 DOCKNEST_MONGO_USER="$user" DOCKNEST_MONGO_PASSWORD="$password" DOCKNEST_MONGO_OPERATION="$1" DOCKNEST_MONGO_DATABASE="$2" DOCKNEST_MONGO_COLLECTION="$3"; mongosh --quiet --nodb --norc --eval "$4"'
-# Static mongosh script: connects over the loopback, authenticates from process.env, runs one fixed read-only
-# operation and prints one EJSON line. Exit codes name the refusal (MONGO_REFUSALS); error text never leaves mongosh.
 MONGO_EVAL_SCRIPT='''try { disableTelemetry(); } catch (error) {}
 if (config.get('enableTelemetry') !== false) quit(72);
 const env = process.env;
@@ -52,12 +40,10 @@ MONGO_REFUSALS={
 }
 
 def mongo_document(value):
-    """A reply part that must be a document; anything else fails closed."""
     if not isinstance(value,dict):raise ValueError('MongoDB local native reply is incomplete')
     return value
 
 def mongo_query(container,operation,database='',collection=''):
-    """One fixed read-only mongosh operation inside the container; returns its decoded reply."""
     try:output=run(['docker','exec',container,'sh','-c',MONGO_SHELL_SCRIPT,'docknest',operation,database,collection,MONGO_EVAL_SCRIPT],timeout=60)
     except subprocess.CalledProcessError as error:raise ValueError(MONGO_REFUSALS.get(error.returncode,'MongoDB local native query failed; review the server configuration')) from None
     except subprocess.TimeoutExpired:raise ValueError('MongoDB local native query timed out') from None
@@ -66,7 +52,6 @@ def mongo_query(container,operation,database='',collection=''):
     except (IndexError,ValueError):raise ValueError('MongoDB local native reply is incomplete') from None
 
 def mongo_log_entries(logs):
-    """mongod 4.4+ writes one JSON document per log line; anything else on the stream is ignored."""
     entries=[]
     for line in logs.splitlines():
         try:entry=json.loads(line)
@@ -74,7 +59,6 @@ def mongo_log_entries(logs):
         if isinstance(entry,dict):entries.append(entry)
     return entries
 
-# mongod's stable log ids (component, id, message) for the end of a clean shutdown.
 MONGO_WIREDTIGER_CLOSED=('STORAGE',4795901,'WiredTiger closed')
 MONGO_SHUTTING_DOWN=('CONTROL',23138,'Shutting down')
 
@@ -82,7 +66,6 @@ def mongo_log_is(entry,expected):
     return (entry.get('c'),entry.get('id'),entry.get('msg'))==expected
 
 def mongo_stop_gap(logs):
-    """What this stop's log window still lacks: WiredTiger closed, then Shutting down with exit code 0."""
     entries=mongo_log_entries(logs)
     if any(entry.get('s')=='F' for entry in entries):raise ValueError('MongoDB current stop reported a fatal error')
     closed=next((index for index,entry in enumerate(entries) if mongo_log_is(entry,MONGO_WIREDTIGER_CLOSED)),None)
@@ -94,7 +77,6 @@ def mongo_stop_gap(logs):
     return None
 
 def mongo_lock_empty(service,c):
-    """mongod empties mongod.lock in dbPath on a clean shutdown. Read from the host mount, never through a link."""
     directory=writable_mount_source(service['dataDirectory'],c)
     if directory is None or directory.resolve()!=directory:raise ValueError('MongoDB dbPath must be a captured writable directory without symbolic links')
     try:fd=os.open(directory/'mongod.lock',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -106,8 +88,6 @@ def mongo_lock_empty(service,c):
     if metadata.st_size:raise ValueError('MongoDB mongod.lock is not empty; mongod did not stop cleanly')
 
 def mongo_require_standalone(hello):
-    """Only a standalone server's files are a whole copy. Any replica set member (primary, secondary, arbiter, hidden
-    or delayed) is refused for now."""
     if 'setName' in hello or hello.get('arbiterOnly') or hello.get('secondary'):raise ValueError('MongoDB replica set members are not supported yet; back up a standalone server')
     if hello.get('isWritablePrimary') is not True:raise ValueError('MongoDB server is not a writable standalone server; capture blocked')
 
@@ -124,8 +104,6 @@ class MongoEngine(DatabaseEngine):
     check_field='collection'
 
     def detectable(self,image,declared):
-        # Vendor images (network controllers and the like) bundle their own mongod; they stay generic writers
-        # unless the image is named as a database or the service is declared as MongoDB.
         return declared=='mongo' or image_looks_like_database(image)
 
     def check_version(self,version):

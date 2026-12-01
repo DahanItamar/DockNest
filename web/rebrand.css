@@ -1,4 +1,3 @@
-﻿/* Shared presentation for every route; operations and form handlers remain in their owners. */
 .rebrand-page .panel{border:0;border-radius:var(--radius);min-width:0;max-width:100%;background:var(--surface);box-shadow:none}
 .rebrand-page .panel.padded{padding:24px}
 .rebrand-page .panel-head{padding:24px;min-height:80px}
@@ -138,7 +137,6 @@
 @media(prefers-reduced-motion:reduce){.backup-group>summary>svg{transition:none}}
 
 
-/* One clear paging control per collection; natural page flow, horizontal table scrolling only. */
 .paginated-list,.paged-content{min-width:0;max-width:100%}
 .rebrand-page .table-wrap{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--border-control) var(--surface-muted)}
 .rebrand-page .pagination{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 20px;border-top:1px solid var(--border-subtle);background:var(--surface);color:var(--text-secondary);font-size:var(--fs-caption);border-radius:0 0 8px 8px}
@@ -157,11 +155,9 @@
  .pagination-count{font-size:var(--fs-caption)}
 }
 
-/* Stable page controls: preserve real rows and leave unused capacity as whitespace. */
 .stable-page>.paged-content{min-height:var(--page-height,0px)}
 .viewport-page{position:relative}.rebrand-page .pagination-probe{position:absolute;left:0;right:0;visibility:hidden;pointer-events:none}
 .setup-review{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px 20px;margin:20px 0 24px;font-size:var(--fs-body);line-height:1.6}.setup-review dt{color:var(--text-secondary)}.setup-review dd{margin:0;min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 .stable-table{--table-row-height:76px}.stable-table .paged-content{min-height:max(var(--page-height,0px),calc(100dvh - 360px))}.stable-table tbody tr{height:var(--table-row-height)}.stable-table .paged-measure{min-width:0;max-width:100%}
-/* Storage page: busy buttons keep focus (aria-disabled), stacked S3 rows keep 24px rhythm. */
 .storage-form .form-grid{align-items:start}.storage-form .form-grid+.form-grid{margin-top:24px}.storage-card h3 .badge{margin-left:8px;flex:none}
 @media(max-width:599px){.storage-form .form-grid+.form-grid{margin-top:0}}

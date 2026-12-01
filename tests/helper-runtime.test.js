@@ -14,7 +14,6 @@ import { helperArgv } from '../src/nas/command.js';
 import { MountRefused } from '../src/nas/mounts.js';
 import { HELPER_RUNTIME_IMAGE_ID, HELPER_RUNTIME_TAR_SHA256, HELPER_RUNTIME_LAYERS, HELPER_RUNTIME_TAG, HELPER_RUNTIME_MANIFEST_DIGEST } from '../shared/helper-runtime.js';
 
-// Fake values built at runtime: no hash literals in the repository.
 const hex = seed => createHash('sha256').update(seed).digest('hex');
 const sha = seed => 'sha256:' + hex(seed);
 const imageId = sha('image'), runId = sha('manifest'), otherId = sha('other'), oldId = sha('old');
@@ -56,7 +55,6 @@ test('the image ID and layers come from the saved tar and exactly one image is a
   assert.throws(() => layersFromTar(bad), /layers/);
 });
 
-// A fake server: images by tag, a client whose `docker load` reads the tar and then makes the image appear under the tag.
 function fakeServer({ held = null, loadsAs = { id: runId, layers }, loadCode = 0, labelled = [] } = {}) {
   const tags = new Map(held ? [[HELPER_RUNTIME_TAG, held]] : []), removed = [], calls = [];
   const run = async argv => {
@@ -116,16 +114,13 @@ test('old runtime removal only touches labelled image IDs other than the current
 
 test('the helper is run by the server-reported ID; a source build or an unpinned ID is refused', () => {
   const server = { id: 's1', username: 'admin', capabilities: JSON.stringify({ nas: { kind: 'truenas' }, helperRuntime: 'container' }) };
-  // prepareHelper has no way to widen the pinned set: in a source build nothing is pinned, so every ID is refused.
   assert.throws(() => prepareHelper(server, { operation: 'test' }, { runtimeMounts: ['/mnt/tank/.docknest'], runtimeImageId: runId }), /not pinned/);
   assert.throws(() => prepareHelper(server, { operation: 'test' }, { runtimeMounts: [], runtimeImageId: 'docknest-helper-runtime:release' }), /not pinned/);
   assert.throws(() => prepareHelper(server, { operation: 'test' }, { runtimeMounts: [], runtimeImageId: runId, allowedIds: [runId] }), /not pinned/, 'an allowedIds option is ignored');
-  // helperArgv itself checks the pinned set (tests pass one directly).
   assert.ok(helperArgv({ runtime: 'container', operation: 'test', mounts: ['/mnt/tank/.docknest'], imageId: runId, allowedIds: [runId] }).includes(runId));
   assert.throws(() => helperArgv({ runtime: 'container', operation: 'test', mounts: [], imageId: sha('swapped-config'), allowedIds: [imageId, runId] }), /not pinned/);
 });
 
-// Mounts: computed from DockNest's own facts, the config and Docker's bind sources; never from anything else.
 function mountRunner(binds, containers = []) {
   return async argv => {
     const a = argv[0] === 'sudo' ? argv.slice(3) : argv;
@@ -174,9 +169,7 @@ test('the manifest digest comes from the tar index and exactly one manifest is a
 });
 
 test('both image stores are accepted when the ID is pinned, and a swapped-config image with the same layers is refused', async () => {
-  // Classic store: the server reports the config digest. Containerd store: the manifest digest.
   for (const id of [imageId, runId]) assert.deepEqual(await ensureRuntimeImage({ ...fakeServer({ held: { id, layers } }), ...pinnedArgs }), { runId: id, loaded: false });
-  // Same layers, different config (another Entrypoint or User) means a different ID: never trusted, held or freshly loaded.
   const swappedHeld = fakeServer({ held: { id: sha('swapped-config'), layers }, loadsAs: { id: sha('swapped-config'), layers } });
   await assert.rejects(ensureRuntimeImage({ ...swappedHeld, ...pinnedArgs }), /pinned ID and layers/);
   assert.ok(swappedHeld.calls.some(call => call[0] === 'exec'), 'a held image that is not genuine is replaced by loading the checked tar');
@@ -185,7 +178,6 @@ test('both image stores are accepted when the ID is pinned, and a swapped-config
 });
 
 
-// Mount paths are checked where they really point, and known-safe binds never make a backup refuse.
 function pathRunner(links, binds = [], missing = []) {
   const calls = [];
   const run = async argv => {
@@ -235,11 +227,9 @@ test('a folder reached through a link is mounted from where it points, at the pa
   const argv = helperArgv({ runtime: 'container', operation: 'capture', mounts, imageId: runId, allowedIds: [runId] });
   assert.ok(argv.includes('type=bind,src=/mnt/tank/real/app,dst=/mnt/tank/apps/app,bind-propagation=rslave'), 'src is the resolved path, dst the original');
   assert.ok(argv.includes('type=bind,src=/mnt/tank/.docknest,dst=/mnt/tank/.docknest,bind-propagation=rslave'));
-  // A nested folder is dropped only when it is the same place inside its parent's source.
   const { computeMounts } = await import('../src/nas/mounts.js');
   assert.deepEqual(computeMounts([{ src: '/a/real', dst: '/a/link' }, { src: '/a/real/sub', dst: '/a/link/sub' }]), [{ src: '/a/real', dst: '/a/link' }]);
   assert.equal(computeMounts([{ src: '/a/real', dst: '/a/link' }, { src: '/b/other', dst: '/a/link/sub' }]).length, 2);
-  // Both halves go through the deny-list.
   assert.throws(() => computeMounts([{ src: '/etc/ssh', dst: '/mnt/tank/x' }]), MountRefused);
   assert.throws(() => computeMounts([{ src: '/mnt/tank/x', dst: '/etc/ssh' }]), MountRefused);
 });

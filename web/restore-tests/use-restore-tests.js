@@ -1,8 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRestoreTestsClient} from './restore-tests-client.js';
 
-// One card per site, loaded from the restore-test API and refreshed while a test is active. A site whose card cannot
-// be loaded simply has no card, so the overview shows "Not tested" and nothing else breaks.
 export function useRestoreTests(api,siteIds,enabled=true){
  const client=useMemo(()=>createRestoreTestsClient(api),[api]);
  const [cards,setCards]=useState({}),cardsRef=useRef(cards),key=siteIds.join('|');

@@ -1,8 +1,3 @@
-// Clients and their sealed recipients (docs/client-reports.md, decisions 1 and 8).
-// - Recipients are one sealed JSON list (master key, `seal`), at most 3 addresses. The API only ever shows them masked
-//   (a***@example.com); the full list is opened only to send a report, and never reaches a log, a job text or an audit row
-//   (the audit row holds a SHA-256 of each address).
-// - A viewer sees the client, its apps and the report settings that shape the PDF, but no recipients and no schedule.
 import { createHmac } from 'node:crypto';
 import { db, id, audit, transaction } from '../db.js';
 import { seal, open, key } from '../crypto.js';
@@ -13,10 +8,7 @@ import { nextDueAt, validZone } from './period.js';
 export const MAX_RECIPIENTS = 3, MAX_CLIENTS = 200;
 const httpError = (status, message, code) => Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 export const maskAddress = address => { const [local, domain] = String(address).split('@'); return `${local.slice(0, 1)}***@${domain}`; };
-// Audit digest: HMAC-SHA256 under a key derived from the master key (domain-separated), so a leaked audit log cannot be
-// checked against a list of guessed addresses without the master key.
 export const digest = address => createHmac('sha256', createHmac('sha256', key()).update('client-report-audit').digest()).update(String(address).toLowerCase()).digest('hex').slice(0, 16);
-// Normal form of a list the owner typed: valid, unique (case-insensitive), at most 3.
 export function cleanRecipients(list) {
   const seen = new Set(), clean = [];
   for (const raw of Array.isArray(list) ? list : []) {
@@ -39,7 +31,6 @@ export const recipientsView = row => openRecipients(row).map(maskAddress);
 
 export const appIdsOf = clientId => db.prepare('SELECT site_id FROM client_apps WHERE client_id=? ORDER BY site_id').all(clientId).map(row => row.site_id);
 export const getClient = clientId => db.prepare('SELECT * FROM clients WHERE id=?').get(clientId) ?? null;
-// role 'admin' (and 'operator') see everything; a viewer never sees recipients, the schedule or the email Connection.
 export function clientView(row, role = 'admin') {
   const base = { id: row.id, name: row.name, agency: row.agency, contact: row.contact, accent: row.accent ?? 'default', include: includeOf(row.include), apps: appIdsOf(row.id), timezone: row.timezone, createdAt: row.created_at, updatedAt: row.updated_at };
   if (role === 'viewer') return base;
@@ -62,7 +53,6 @@ function checkConnection(connectionId) {
 }
 const clip = (value, max) => { const text = String(value ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim(); return text ? text.slice(0, max) : null; };
 
-// input: validated by the route. `recipients` (array) is present only when the caller was re-verified for it.
 export function saveClient(input, { actor, existing = null, now = Date.now() }) {
   const timezone = input.timezone ?? existing?.timezone ?? 'UTC';
   if (!validZone(timezone)) throw httpError(400, 'Choose a valid time zone.');

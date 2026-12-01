@@ -10,7 +10,6 @@ export function key() {
   }
   return cachedKey;
 }
-// `aad`: optional additional authenticated data, so a sealed value only opens where it was meant to (never stored).
 export function seal(text, aad = null) {
   const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key(), iv);
   if (aad !== null) cipher.setAAD(Buffer.from(String(aad), 'utf8'));

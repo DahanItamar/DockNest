@@ -1,5 +1,5 @@
 import unittest, tempfile, pathlib, tarfile, os, io
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 from helper import parse_template, unraid_templates, nas_version_facts, truenas_supported, nas_app, attach_nas, put_back_template, TRUENAS_TOO_OLD, TEMPLATE_LIMIT
 
 def template(name='fakeapp',icon='https://example.invalid/icon.png',web='http://[IP]:[PORT:8080]/'):

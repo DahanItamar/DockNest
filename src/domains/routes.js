@@ -1,7 +1,3 @@
-// Domain path API (docs/domains.md, "API"). Mounted under /api after session, CSRF and the API rate limit. Reading and
-// "Check again" are open to operators and administrators. A check of a domain that belongs to an app runs through the job
-// queue (src/domains/jobs.js); a domain only a stored check knows is looked up again at once (DNS only). Errors are plain
-// sentences; nothing here echoes request bodies or remote output.
 import express from 'express';
 import { z } from 'zod';
 import { db, audit } from '../db.js';

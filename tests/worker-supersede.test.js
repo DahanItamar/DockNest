@@ -4,7 +4,6 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// A worker that lost its lease must not overwrite the recovery_required status written by the new lease holder.
 const root=await mkdtemp(join(tmpdir(),'dbm-supersede-'));
 Object.assign(process.env,{DATA_DIR:join(root,'data'),BACKUP_DIR:join(root,'backups'),MASTER_KEY_FILE:join(root,'master.key'),BACKUP_STORAGE:'local',NODE_ENV:'test'});
 await writeFile(process.env.MASTER_KEY_FILE,randomBytes(32).toString('base64'));

@@ -1,7 +1,3 @@
-// Server cleanup on the Storage page (docs/server-cleanup.md), on the real app with only the two cleanup endpoints
-// mocked: Scan, the grouped preview with sizes, kept items with reasons, leaving a group out, the confirm dialog, the
-// result with skipped items, a busy server, a scan error, an empty server and an expired preview. Light, dark and a
-// 390 px phone. Synthetic data only; no real server or Docker is used.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -40,7 +36,6 @@ async function openStorage(viewport, colorScheme, { scan = () => ({ json: previe
   const page = await context.newPage(), errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(scheme => { try { localStorage.setItem('docknest-theme', scheme); } catch {} }, colorScheme);
-  // The account is older than this release, so What's new would open first; it has its own suite.
   await page.route('**/api/updates/whats-new', route => route.fulfill({ json: { show: false } }));
   await page.route('**/api/servers/*/cleanup/scan', route => { requests.push({ url: route.request().url(), body: route.request().postDataJSON() }); return route.fulfill(scan()); });
   await page.route('**/api/servers/*/cleanup', route => { const body = route.request().postDataJSON(); requests.push({ url: route.request().url(), body }); return route.fulfill(clean ? clean(body) : { json: { result: 'partial', removed: body.items.length - 1, skipped: 1, failed: 0, bytes: 1_200_000_000, results: body.items.map((item, i) => i === 0 ? { ...item, name: 'job-0', status: 'skipped', reason: 'inUse' } : { ...item, name: item.id.slice(0, 12), status: 'removed' }) } }); });
@@ -75,14 +70,11 @@ try {
     } else assert.equal(await card.locator('.sc-items .sc-id-inline').first().isVisible(), false, label + ': the ID has its own column');
     const longName = card.locator('.sc-group').first().locator('tbody td').first();
     assert.match(await longName.getAttribute('title'), /^a-very-long-one-off/, label + ': long names keep their full text in the title');
-    // Kept items with plain reasons, behind a disclosure.
     await card.locator('.sc-kept summary').click();
     assert.deepEqual(await card.locator('.sc-kept tbody td:nth-child(3)').allInnerTexts(), ['Used by an app', 'Kept old copy', 'DockNest'], label);
-    // Controls: equal heights, no wrapping.
     const select = await box(card.getByRole('combobox', { name: 'Server to clean' })), scanButton = await box(card.getByRole('button', { name: 'Scan', exact: true }));
     if (viewport.width > 480) assert.ok(Math.abs(select.height - scanButton.height) <= 4 && Math.abs(select.y + select.height - scanButton.y - scanButton.height) <= 1, label + ': select and Scan line up');
     for (const name of ['Scan', 'Clean up']) assert.equal(await card.getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap', label + ': ' + name);
-    // Leave the images out, then confirm.
     await card.locator('.sc-group').nth(1).getByRole('checkbox').uncheck();
     await card.getByRole('button', { name: 'Clean up', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Clean up Production?' });
@@ -107,7 +99,7 @@ try {
     await context.close();
   }
   const wide = { width: 1440, height: 1000 };
-  { // A busy server: red panel with the action, and Clean up stays off.
+  {
     const { context, page, card } = await openStorage(wide, 'light', { scan: () => ({ json: preview({ busy: 'A backup is running on this server.' }) }) });
     await card.getByRole('button', { name: 'Scan', exact: true }).click();
     const panel = card.locator('.alert-panel.alert-error'); await panel.waitFor();
@@ -116,7 +108,7 @@ try {
     assert.equal(await card.getByRole('button', { name: 'Clean up', exact: true }).isDisabled(), true);
     await context.close();
   }
-  { // The server cannot be reached: the message and Scan again.
+  {
     const { context, card } = await openStorage(wide, 'dark', { scan: () => ({ status: 502, json: { error: 'DockNest could not reach Production. Test the connection on the Servers page.', code: 'SERVER_UNREACHABLE' } }) });
     await card.getByRole('button', { name: 'Scan', exact: true }).click();
     const panel = card.locator('.alert-panel.alert-error'); await panel.waitFor();
@@ -124,7 +116,7 @@ try {
     assert.equal(await panel.getByRole('button', { name: 'Scan again' }).count(), 1);
     await context.close();
   }
-  { // On a phone the alert action is full width and 44 px high.
+  {
     const { context, page, card } = await openStorage({ width: 390, height: 844 }, 'light', { scan: () => ({ status: 502, json: { error: 'DockNest could not reach Production.', code: 'SERVER_UNREACHABLE' } }) });
     await card.getByRole('button', { name: 'Scan', exact: true }).click();
     const action = card.locator('.alert-panel.alert-error').getByRole('button', { name: 'Scan again' }); await action.waitFor();
@@ -133,7 +125,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'phone: no horizontal scroll');
     await context.close();
   }
-  { // Nothing to clean, on the second server.
+  {
     const { context, page, card, requests } = await openStorage(wide, 'light', { scan: () => ({ json: preview({ items: [], totalBytes: 0 }) }) });
     await card.getByRole('combobox', { name: 'Server to clean' }).selectOption('server-2');
     await card.getByRole('button', { name: 'Scan', exact: true }).click();
@@ -144,7 +136,7 @@ try {
     assert.equal(await page.locator('.sc-kept').count(), 1, 'kept items still explain what stays');
     await context.close();
   }
-  { // The preview expired between Scan and Clean up: a red panel says so and the preview is gone.
+  {
     const { context, page, card } = await openStorage(wide, 'light', { clean: () => ({ status: 409, json: { error: 'This preview has expired. Scan again.', code: 'PREVIEW_EXPIRED' } }) });
     await card.getByRole('button', { name: 'Scan', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.sc-group').length === 4);

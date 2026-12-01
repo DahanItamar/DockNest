@@ -3,12 +3,8 @@ import {AlertPanel,StatusLabel} from '../system.jsx';
 import {count} from '../plural.js';
 import './backup-coverage.css';
 
-// A helper that predates describe-containers answers "unsupported operation".
 const oldHelper=error=>error.code==='helper_too_old'||/unsupported helper operation|unknown operation/i.test(error.message||'');
 
-// Add app, step "How DockNest will recreate it": the read-only Compose a plain `docker run` container maps to.
-// GET /servers/:id/describe-containers?containers=a,b -> {compose, containers:[{name, environment:[names], unsupported:[text]}]}.
-// Environment values never reach this screen; only the variable names do.
 export function RunDefinition({api,serverId,containers,onSessionExpired}){
  const [state,setState]=useState({status:'loading'}),key=containers.join(',');
  useEffect(()=>{

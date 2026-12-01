@@ -41,7 +41,6 @@ export function saveSelfBackupSettings(input,actor){
   audit(actor,'manager-backup.settings',null,{enabled:data.enabled,passphraseChanged:!!data.passphrase});return {saved:true};
  });
 }
-// Every caller runs this inside one BEGIN IMMEDIATE transaction, so the hold cannot be set between the check and the insert.
 function queue(actor){
  requireNoDeploymentHold(db);
  if(!selfBackupConfig()?.passphrase)throw Object.assign(new Error('Set up Self Backup first.'),{status:409});
@@ -51,10 +50,6 @@ function queue(actor){
  audit(actor,'manager-backup.queued',runId,{targetId:selected.id});return {id:runId,status:'queued'};
 }
 export const enqueueSelfBackup=actor=>transaction(()=>queue(actor));
-// A new recovery passphrase for "Split again" and "Go back to one passphrase" (docs/emergency-kit.md): every emergency kit
-// holds the passphrase, so holders of an earlier split must not be able to open the plain kits made from now on. The
-// caller holds the transaction. A Self Backup is queued at once, when one can run, so the stored kit is remade with the
-// new passphrase and the one an earlier split could open is replaced. Returns whether that backup was queued.
 export function replaceRecoveryPassphrase(passphrase,actor){
  const saved=selfBackupConfig();
  if(!saved?.passphrase)return false;
@@ -67,7 +62,6 @@ export function replaceRecoveryPassphrase(passphrase,actor){
 }
 export function tickSelfBackup(currentDate=new Date()){
  transaction(()=>{
-  // Under the hold a due run stays due (nextRun unchanged) and is queued after the release, like site schedules.
   const saved=selfBackupConfig();if(!saved?.enabled||active()||deploymentHeld(db))return;
   if(saved.nextRun&&new Date(saved.nextRun)>currentDate)return;
   if(!destination().available)return;
@@ -76,10 +70,8 @@ export function tickSelfBackup(currentDate=new Date()){
  });
 }
 export function claimSelfBackup(){
- // A run queued before the hold (an older release did not check it) stays queued until the hold is released.
  return transaction(()=>{if(deploymentHeld(db))return null;const run=db.prepare("SELECT * FROM manager_backups WHERE status='queued'").get();if(!run)return null;db.prepare("UPDATE manager_backups SET status='running' WHERE id=?").run(run.id);return run;});
 }
-// The worker's private folder for kits (0700, never a symlink): staging, local kits and kit checks.
 export async function selfBackupDirectory(){
  const root=join(config.dataDir,'manager-backups');await mkdir(root,{recursive:true,mode:0o700});
  if(await realpath(root)!==join(await realpath(config.dataDir),'manager-backups'))throw new Error('Manager backup directory cannot be a symlink');
@@ -91,13 +83,12 @@ export async function pruneSelfBackups(){
  const latest=db.prepare("SELECT id FROM manager_backups WHERE status='completed' ORDER BY rowid DESC LIMIT 1").get();
  const lastAttempt=db.prepare('SELECT id FROM manager_backups ORDER BY rowid DESC LIMIT 1').get();
  for(const row of db.prepare("SELECT * FROM manager_backups WHERE status IN ('completed','failed') AND id<>? AND NOT EXISTS(SELECT 1 FROM manager_backup_downloads d WHERE d.backup_id=manager_backups.id)").all(latest?.id||'')){
-  // An append-only destination keeps older kits (docs/storage-backends.md): the row stays as their record, never retried.
   if(row.path&&storageKeepsFiles(row.path))continue;
   try{
    if(row.path){validateRemotePath(row);for(const file of [row.path+'.partial',row.path])try{await removeFile(file);}catch(error){if(error.code!==2&&error.code!=='ENOENT')throw error;}}
    else await rm(filename(await selfBackupDirectory(),row.id),{force:true});
    if(row.id!==lastAttempt?.id)db.prepare('DELETE FROM manager_backups WHERE id=?').run(row.id);
-  }catch{/* Keep the previous copy and retry cleanup later. */}
+  }catch{ }
  }
  await pruneKitCopies();
 }
@@ -108,7 +99,6 @@ function validateRemotePath(row){
  const previous=row.path.startsWith(legacy)&&new RegExp('^[a-f0-9]{16}/'+runId+'\\.dkit$').test(row.path.slice(legacy.length));
  if(!remoteModes.includes(selected.mode)||!(current||previous))throw new Error('Invalid manager backup path');
 }
-// Returns true when the run completed, so the worker queues its kit check (src/kit-check.js).
 export async function executeSelfBackup(run){
  let temporary,completed=false;
  try{
@@ -121,31 +111,23 @@ export async function executeSelfBackup(run){
   const remoteDirectory=managerBackupDirectory(targetId,evidence.keyId),published=storageJoin(remoteDirectory,managerBackupFilename(evidence.keyId,run.id,new Date(run.created_at)));
   db.prepare('UPDATE manager_backups SET target_id=?,path=? WHERE id=?').run(targetId,published,run.id);
   await makeDirectory(remoteDirectory);await publishVerified(file,published,evidence.sha256);
-  // Terminal writes require status 'running': a worker that lost its lease must not overwrite the new holder's outcome.
   completed=transaction(()=>{if(db.prepare("UPDATE manager_backups SET status='completed',finished_at=?,checksum=?,size=?,error=NULL WHERE id=? AND status='running'").run(now(),evidence.sha256,bytes.length,run.id).changes){audit('worker','manager-backup.completed',run.id,{size:bytes.length,release});return true;}console.error(`Self Backup ${run.id} is no longer running (another worker took over); its result was not recorded.`);return false;});
   if(completed){
    const copied=await copyKitToCopyDestinations(run,file,evidence,targetId);
-   // With the optional split on, the same kit is also sealed to the emergency key (src/emergency/kits.js). Never fails the kit.
    await writeEmergencyKit({run,kit:bytes,passphrase,keyId:evidence.keyId,targetIds:[targetId,...kitCopyDestinations(targetId)],temporary,release});
-   // A redacted Recovery Guide PDF next to each kit (src/runbook/copy.js). Never fails the kit.
    await writeGuideCopies({run,targetIds:[targetId,...copied],keyId:evidence.keyId,temporary});
   }
  }catch(error){
-  // Exception text may contain credential or archive contents; never persist it. Only the fixed hold message (a hold
-  // set under a running backup, as by a forced upgrade) is recorded as it is.
   const held=error?.message===deploymentHoldMessage;
   if(db.prepare("UPDATE manager_backups SET status='failed',finished_at=?,error=? WHERE id=? AND status='running'").run(now(),held?deploymentHoldMessage+' Your previous successful copy is kept.':'Self Backup failed. Check storage access, free space and the recovery configuration. Your previous successful copy is kept.',run.id).changes)audit('worker','manager-backup.failed',run.id,held?{reason:'deployment-hold'}:{});
- }finally{if(temporary)try{await rm(temporary,{recursive:true,force:true});}catch{/* Retry interrupted staging cleanup at worker startup. */}}
- try{await pruneSelfBackups();}catch{/* Cleanup failure must not prevent ordinary site jobs. */}
+ }finally{if(temporary)try{await rm(temporary,{recursive:true,force:true});}catch{ }}
+ try{await pruneSelfBackups();}catch{ }
  return completed;
 }
-// Every other destination that holds backup copies, or that a site uses as its main destination, also gets the newest
-// recovery kit, so each one can be recovered on its own (docs/backup-copies.md). A failure here never fails the kit.
 export function kitCopyDestinations(mainTargetId){
  const ids=db.prepare("SELECT target_id AS id FROM backup_copies WHERE status<>'deleted' UNION SELECT target_id FROM site_storage_copies UNION SELECT main_target_id FROM site_storage WHERE main_target_id IS NOT NULL").all().map(row=>row.id);
  return [...new Set(ids)].filter(targetId=>targetId!==mainTargetId&&(()=>{try{return remoteModes.includes(targetOptions(targetId).mode);}catch{return false;}})());
 }
-// Returns the destinations that got the kit.
 async function copyKitToCopyDestinations(run,file,evidence,mainTargetId){
  const copied=[];
  for(const targetId of kitCopyDestinations(mainTargetId)){
@@ -158,8 +140,6 @@ async function copyKitToCopyDestinations(run,file,evidence,mainTargetId){
  }
  return copied;
 }
-// Per destination: a kit copy is removed only once a newer kit was written there successfully (a row exists only after
-// its upload was verified), so a failed upload never leaves a destination without a kit.
 export async function pruneKitCopies(){
  for(const row of db.prepare('SELECT * FROM manager_backup_copies m WHERE EXISTS(SELECT 1 FROM manager_backup_copies n WHERE n.target_id=m.target_id AND n.rowid>m.rowid)').all()){
   if(storageKeepsFiles(row.path))continue;
@@ -168,7 +148,7 @@ export async function pruneKitCopies(){
    if(!row.path.startsWith(recovery)||!/^docknest_[a-f0-9]{16}_[0-9TZ_-]+--[0-9a-f-]{36}\.dkit$/.test(row.path.slice(recovery.length)))throw new Error('Invalid manager backup copy path');
    for(const file of [row.path+'.partial',row.path])try{await removeFile(file);}catch(error){if(error.code!==2&&error.code!=='ENOENT')throw error;}
    db.prepare('DELETE FROM manager_backup_copies WHERE backup_id=? AND target_id=?').run(row.backup_id,row.target_id);
-  }catch{/* Kept; retried at the next clean-up. */}
+  }catch{ }
  }
 }
 export async function recoverInterruptedSelfBackups(){
@@ -177,7 +157,7 @@ export async function recoverInterruptedSelfBackups(){
  try{const root=await selfBackupDirectory();
   for(const name of await readdir(root))if(/^\.(pending|kit-check)-[a-zA-Z0-9]+$/.test(name))await rm(join(root,name),{recursive:true,force:true});
   await pruneSelfBackups();
- }catch{/* Optional kit cleanup must not prevent ordinary site jobs. */}
+ }catch{ }
 }
 export async function readLatestSelfBackup(){
  const lease=id(),row=transaction(()=>{

@@ -3,7 +3,6 @@ import {AlertPanel} from '../system.jsx';
 import {sourceText,sourceUsable} from './model.js';
 import './copies.css';
 
-// Restore dialog: choose which copy to restore from. Main is the default; a fallback is explained.
 export function RestoreSource({sources,source,busy,onChange}){
  if(!Array.isArray(sources)||sources.length<2)return null;
  const chosen=source?.targetId||sources[0].targetId,main=sources.find(item=>item.role==='main');

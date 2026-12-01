@@ -4,8 +4,6 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// Security regression: operators could set any host path as a site's configuration file (captured as root and
-// downloadable as a decrypted ZIP) or as its maintenance directory (written as root).
 const directory = await mkdtemp(join(tmpdir(), 'docknest-paths-'));
 Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -17,7 +15,6 @@ const base = `http://127.0.0.1:${server.address().port}/api`;
 const token = randomBytes(32).toString('base64url'), csrf = 'fixture-csrf', user = id(), host = id(), other = id();
 db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user, 'paths@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), 'Paths', 'admin');
 db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), user, csrf, Date.now() + 3600000, Date.now(), Date.now(), Date.now());
-// The private key is not a sealed value, so discovery fails without contacting anything: no path is confirmed.
 for (const server of [host, other]) db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(server, 'Fixture', '127.0.0.1', 1, 'root', 'fixture', '0'.repeat(64), new Date().toISOString());
 const role = value => db.prepare('UPDATE users SET role=? WHERE id=?').run(value, user);
 const call = (route, method, body) => fetch(base + route, { method, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -49,7 +46,6 @@ test('operators get 403 for each path field they add or change; administrators m
   created.documentRoot = await savedStatic.json();
   role('operator');
   try {
-    // Saved values set by an administrator stay usable: an operator can edit other fields, or remove paths.
     for (const [field, site] of Object.entries(created)) {
       const response = await call('/sites/' + site.id, 'PATCH', { serverId: host, name: 'Renamed by operator', config: site.config });
       assert.equal(response.status, 200, field);
@@ -80,7 +76,6 @@ test('paths reported by discovery are accepted for operators; stagingRoot and th
 });
 
 test('an operator may save paths that discovery reports for the server, and nothing else', async () => {
-  // Loopback SSH server that answers the helper's discover operation with a fixed result.
   const { default: ssh2 } = await import('ssh2'), { generateHostKey } = await import('./sftp-fixture.js'), { createHash } = await import('node:crypto'), { seal } = await import('../src/crypto.js');
   const hostKey = generateHostKey(), clientKey = generateHostKey();
   const discovery = { staticSites: [{ kind: 'static', documentRoot: '/var/www/example.org', configFiles: ['/etc/nginx/sites-enabled/example.org'] }], containers: [{ name: 'fixture-app', backupConfiguration: { composeFiles: ['/opt/app/compose.yaml'], configFiles: ['/opt/app/.env'], directory: '/opt/app' } }] };

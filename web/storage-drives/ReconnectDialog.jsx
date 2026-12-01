@@ -5,8 +5,6 @@ import { useReauth } from '../connections/ConnectionDialog.jsx';
 import { OAuthSignIn } from './OAuthSignIn.jsx';
 import { labelOf } from './drive-model.js';
 
-// Reconnect (docs/cloud-drives.md, "Reconnect"): the same sign-in as connecting, but it replaces only the token. The folder,
-// the history and the settings stay, and backups resume after the test passes. Escape and Close cancel unless it is working.
 export function ReconnectDialog({ api, target, onClose, onDone, onSessionExpired }) {
   const ref = useRef(null), sign = useRef(null), guard = useReauth({ reauth: (password, code) => api('/auth/reauth', { password, code }) });
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [hidden, setHidden] = useState(''), [sure, setSure] = useState(false), kept = useRef(null);
@@ -23,7 +21,7 @@ export function ReconnectDialog({ api, target, onClose, onDone, onSessionExpired
     } catch (e) {
       if (e.code === 'client_changed') setHidden(e.message);
       else kept.current = null;
-      if (e.code === 'client_changed') { /* the owner confirms below; the sign-in stays open */ }
+      if (e.code === 'client_changed') {  }
       else if (e.status === 401) onSessionExpired?.();
       else if (!e.handled) setError(e.message || 'The sign-in did not work. Try again.');
     }

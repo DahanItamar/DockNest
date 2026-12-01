@@ -1,11 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Stack managers (docs/site-setup.md) on a real Linux host: a Portainer-style manager keeps its stacks in its data
-// volume and a Dockge-style manager in a stacks folder mounted at another path; each stack's Compose labels name the
-// folder as the manager container sees it. Discovery maps both to the host, marks the manager, and browsing stays
-// inside the stack folder. The managers are the fixture image under the managers' image names: discovery recognises
-// them by image and mounts only, and never runs or changes them. Receives only the disposable nested hosts created by
-// integration-linux; everything it creates is removed again.
 export async function runStackManagersScenario({ run, hosts, servers, record }) {
   const { remote } = await import('../src/ssh.js');
   const source = hosts[0], on = (...args) => run('exec', source, ...args);

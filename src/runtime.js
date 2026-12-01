@@ -1,5 +1,3 @@
-// Container engine of an app (docs/podman-rootless.md): which engine runs its containers. A missing runtime means rootful
-// Docker, exactly as before. Everything here fails closed: an engine DockNest did not probe on that server is refused.
 import { z } from 'zod';
 
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -7,7 +5,6 @@ const VERSION = /^[0-9][0-9A-Za-z.+~_-]{0,31}$/;
 const MIN_UID = 1000;
 const MAX_ENGINES = 32;
 
-// The saved `config.runtime`. Strict: unknown keys are errors, never silently dropped.
 export const runtimeSchema = z.object({
   engine: z.enum(['docker', 'podman']),
   rootless: z.boolean(),
@@ -24,8 +21,6 @@ export const isRootfulDocker = runtime => !runtime || (runtime.engine === 'docke
 const sameEngine = (a, b) => (a?.engine ?? 'docker') === (b?.engine ?? 'docker') && Boolean(a?.rootless) === Boolean(b?.rootless)
   && (a?.user ?? null) === (b?.user ?? null) && (a?.uid ?? null) === (b?.uid ?? null);
 
-// Engines a server reported (capabilities.engines), checked again here because rootless users control parts of that
-// answer. Anything not exactly in shape is dropped.
 export function cleanEngines(list) {
   if (!Array.isArray(list)) return [];
   const clean = [];
@@ -38,7 +33,6 @@ export function cleanEngines(list) {
   return clean;
 }
 
-// Why a saved runtime cannot be used on a server, or '' when it can. Rootful Docker (or none) is always fine.
 export function runtimeRefusal(runtime, capabilities) {
   if (isRootfulDocker(runtime)) return '';
   const engines = cleanEngines(capabilities?.engines);
@@ -47,7 +41,6 @@ export function runtimeRefusal(runtime, capabilities) {
   return '';
 }
 
-// One app, one engine: containers found in two engines cannot be one app. `containers` are discovery entries.
 export function appRuntime(containers) {
   const runtimes = [];
   for (const container of containers) {
@@ -59,8 +52,6 @@ export function appRuntime(containers) {
   return { runtime: runtimes[0] ?? { engine: 'docker', rootless: false } };
 }
 
-// Until backup, restore and the other operations understand other engines (docs/podman-rootless.md), every Node path that
-// would act on an app's containers through rootful Docker refuses an app whose saved runtime is anything else.
 export const FOREIGN_REFUSAL = 'This app runs in Podman or a rootless engine, which this release cannot do that for yet.';
 export const hasForeignRuntime = config => {
   let value = config;
@@ -73,9 +64,6 @@ const text = (value, max) => (typeof value === 'string' && value.length <= max ?
 const small = (object, keys, max = 4096) => Object.fromEntries(keys.flatMap(key => text(object?.[key], max) !== null ? [[key, object[key]]] : []));
 const FOREIGN_LIMIT = 200;
 const isPlainRootful = runtime => runtime === undefined || (runtimeSchema.safeParse(runtime).success && isRootfulDocker(runtime));
-// Containers of Podman and rootless engines, from a helper answer rootless users can influence: only entries whose
-// runtime this server reported are kept, and every field is rebuilt with a type and a length limit.
-// Rootful Docker entries pass through untouched (they are what discovery always returned).
 export function cleanDiscovered(containers, capabilities) {
   if (!Array.isArray(containers)) return containers;
   const engines = cleanEngines(capabilities?.engines), kept = [];
@@ -100,8 +88,6 @@ export function cleanDiscovered(containers, capabilities) {
   return kept;
 }
 
-// Format 3 backups (Podman and rootless apps). The helper wrote `runtime` (and `idMap` for rootless) from the app's saved
-// runtime; the metadata manifest keeps them so a restore can pick a matching target. Fails closed on any mismatch.
 const idRange = value => Array.isArray(value) && value.length === 2 && value.every(Number.isInteger) && value[0] >= 1 && value[1] >= 1 && value[0] + value[1] <= 2 ** 32 - 1;
 export function manifestRuntime(helperManifest, savedRuntime) {
   const runtime = helperManifest?.runtime;
@@ -114,8 +100,6 @@ export function manifestRuntime(helperManifest, savedRuntime) {
   return { formatVersion: 3, runtime: parsed.data, idMap: { uid: map.uid, gid: map.gid, subuid: map.subuid, subgid: map.subgid } };
 }
 
-// Why a backup cannot restore into a target engine, or ''. Same engine kind, same rootless-ness, one container, no chain
-// (docs/podman-rootless.md). Docker to Podman and rootful to rootless need a later release.
 export function restoreRuntimeProblem(source, target, capabilities, { containers = 1, chainLength = 1 } = {}) {
   if (!source) return isRootfulDocker(target) ? '' : 'This backup was made from rootful Docker. Restoring it into another engine is not available yet.';
   const parsed = runtimeSchema.safeParse(target ?? source);
@@ -128,14 +112,11 @@ export function restoreRuntimeProblem(source, target, capabilities, { containers
 }
 
 const ENGINE_ERROR_REASONS = new Set(['timeout', 'failed', 'too-large', 'unreadable']);
-// Engines of other users whose container list could not be read, from a helper answer: only a reported engine and one of the fixed
-// reasons survive, so a failing engine shows as an error and never as an empty one. No engine text is ever kept.
 export function cleanEngineErrors(list, capabilities) {
   if (!Array.isArray(list)) return [];
   const engines = cleanEngines(capabilities?.engines), clean = [];
   for (const item of list.slice(0, MAX_ENGINES)) {
     const parsed = runtimeSchema.safeParse(item?.runtime);
-    // Rootful Docker that is installed but stopped is not in the probed list (it answered nothing): it is reported as 'failed' only.
     if (!parsed.success || !ENGINE_ERROR_REASONS.has(item?.reason)) continue;
     if (isRootfulDocker(parsed.data) ? item.reason !== 'failed' : !engines.some(engine => sameEngine(engine, parsed.data))) continue;
     if (!clean.some(known => sameEngine(known.runtime, parsed.data))) clean.push({ runtime: parsed.data, reason: item.reason });

@@ -1,12 +1,8 @@
-/* Notification centre: bell, page and toast stack (docs/notifications.md). Semantic tokens only, so a palette change adapts.
-   Design rules: no bordered boxes round icon buttons, no bordered pill badges, no tinted chips behind icons. Severity is a
-   clean coloured icon plus plain coloured text. Selectors are doubled (.x.x) to win over the global button styles. */
 .nc-sev-error{color:var(--dn-danger-text)}.nc-sev-warning{color:var(--dn-warning-text)}.nc-sev-info{color:var(--dn-info-text)}.nc-sev-success{color:var(--dn-success-text)}
 svg.nc-sev{flex:none}
 .nc-sev-label{display:inline-flex;align-items:center;gap:var(--dn-space-1);font-size:var(--dn-text-xs);line-height:var(--dn-leading-xs);font-weight:500}
 .nc-sev-label svg{display:none}
 
-/* Plain buttons: text with an optional icon, no box. */
 button.nc-link.nc-link{display:inline-flex;align-items:center;gap:var(--dn-space-1);height:auto;min-height:var(--dn-control-h-sm);padding:0 var(--dn-space-2);border:0;border-radius:var(--dn-radius-md);background:transparent;color:var(--dn-text-link);font-size:var(--dn-text-sm);font-weight:500;line-height:var(--dn-leading-sm);white-space:nowrap;box-shadow:none}
 button.nc-link.nc-link.strong{color:var(--dn-brand-text)}
 button.nc-link.nc-link:hover:not(:disabled){background:var(--dn-bg-hover);color:var(--dn-text-link-hover)}
@@ -16,7 +12,6 @@ button.nc-iconbtn.nc-iconbtn:hover{background:var(--dn-bg-hover);color:var(--dn-
 .nc-link:focus-visible,.nc-iconbtn:focus-visible,.nc-bell-item:focus-visible,.nc-pinned:focus-visible,.nc-more:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .nc-dot{flex:none;width:8px;height:8px;border-radius:var(--dn-radius-full);background:var(--dn-brand-solid)}
 
-/* Bell. The unread number sits on the bell as plain text on a solid dot, no outline. */
 .nc-bell .berry-bell{position:relative}
 .nc-count{position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:var(--dn-radius-full);background:var(--dn-danger-solid);color:var(--dn-text-on-solid);font-size:11px;font-weight:600;line-height:18px;text-align:center}
 .berry-popover.nc-popover{width:380px;max-width:calc(100vw - 32px);padding:0;overflow:hidden;background:var(--dn-bg-raised);border:1px solid var(--dn-border-subtle);box-shadow:var(--dn-shadow-3)}
@@ -38,7 +33,6 @@ button.nc-bell-item.nc-bell-item:hover{background:var(--dn-bg-hover)}
 .nc-bell-item .nc-dot{margin-top:6px}
 .nc-bell-empty{margin:0;padding:var(--dn-space-6) var(--dn-space-4);text-align:center;color:var(--dn-text-secondary);font-size:var(--dn-text-sm)}
 
-/* Page. */
 .nc-page{padding:0}
 .nc-page .nc-tabs{margin:0;padding-inline:var(--dn-space-4)}
 .nc-tab-count{margin-left:var(--dn-space-2);color:var(--dn-brand-text);font-size:var(--dn-text-xs);font-weight:600}
@@ -65,7 +59,6 @@ button.nc-bell-item.nc-bell-item:hover{background:var(--dn-bg-hover)}
 .nc-more-row{display:flex;justify-content:center;padding:var(--dn-space-3);border-top:1px solid var(--dn-border-subtle)}
 @media(max-width:767px){.nc-row{position:relative;padding-bottom:var(--dn-space-2)}.nc-row-meta{min-height:var(--dn-control-h-sm)}.nc-row-actions{position:absolute;right:var(--dn-space-1);bottom:var(--dn-space-1);flex-wrap:nowrap;gap:0;max-width:none}.nc-row-actions .nc-label{display:none}.nc-row-actions button.nc-link.nc-link{width:var(--dn-control-h-sm);min-width:var(--dn-control-h-sm);min-height:var(--dn-control-h-sm);padding:0;justify-content:center}.nc-toolbar{gap:var(--dn-space-2)}}
 
-/* Toast stack: newest at the bottom, at most three, "+N more" above them. */
 .toast-wrap.nc-toasts{display:flex;flex-direction:column;align-items:flex-end;gap:var(--dn-space-2)}
 .nc-toast{display:flex;align-items:center;gap:var(--dn-space-3);width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:var(--dn-space-3) var(--dn-space-2) var(--dn-space-3) var(--dn-space-4);border:1px solid var(--dn-border-subtle);border-radius:var(--dn-radius-lg);background:var(--dn-bg-raised);color:var(--dn-text-primary);box-shadow:var(--dn-shadow-3)}
 .nc-toast-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
@@ -77,7 +70,6 @@ button.nc-more.nc-more{height:auto;min-height:var(--dn-control-h-sm);padding:0 v
 @media(prefers-reduced-motion:reduce){.nc-toast{transition:none}.nc-spinner{animation:none}@starting-style{.nc-toast{opacity:1;translate:none}}}
 @media(max-width:600px){.toast-wrap.nc-toasts{align-items:stretch}.nc-toast{width:auto;flex-wrap:wrap}.nc-toast-text{flex:1 1 calc(100% - 80px)}}
 
-/* Toolbar v2: one row, 40px controls on the 8px grid. Counts are plain muted text. */
 .nc-tab-count{color:var(--dn-text-tertiary);font-weight:400}
 .nc-muted{color:var(--dn-text-tertiary);font-weight:400}
 .nc-toolbar{min-height:calc(var(--dn-control-h) + var(--dn-space-2) * 2);box-sizing:border-box;flex-wrap:nowrap;gap:var(--dn-space-4);padding:var(--dn-space-2) var(--dn-space-4)}
@@ -94,7 +86,6 @@ button.nc-iconbtn.nc-iconbtn:disabled{background:transparent;color:var(--dn-text
 button.nc-iconbtn.nc-iconbtn{width:var(--dn-control-h);min-width:var(--dn-control-h);height:var(--dn-control-h);min-height:var(--dn-control-h)}
 .nc-folder:focus-visible,.nc-choice:focus-visible{outline:var(--dn-focus-ring);outline-offset:-2px}
 
-/* Bottom sheet (narrow screens). */
 .nc-sheet-wrap{position:fixed;inset:0;z-index:var(--dn-z-dialog);display:flex;align-items:flex-end;justify-content:center;background:var(--dn-bg-overlay)}
 .nc-sheet{width:100%;max-width:480px;box-sizing:border-box;max-height:80dvh;overflow-y:auto;padding:var(--dn-space-2) 0 max(var(--dn-space-4),env(safe-area-inset-bottom));border-radius:var(--dn-radius-lg) var(--dn-radius-lg) 0 0;background:var(--dn-bg-raised);color:var(--dn-text-primary);box-shadow:var(--dn-shadow-3)}
 .nc-sheet h2{margin:0;padding:var(--dn-space-3) var(--dn-space-4);font-size:var(--dn-text-md);line-height:var(--dn-leading-md);font-weight:600}

@@ -6,13 +6,9 @@ import {createFactsLoader,reportAllowed} from './access.js';
 import {AlertPanel} from '../system.jsx';
 import './report.css';
 
-// Who is signed in and the coarse install facts every report adds (docs/update-center.md section 13). The values are
-// read when a review dialog opens: /api/version for everyone, the Update Center state (install mode, coarse
-// environment) for administrators. Nothing about a report itself is ever sent to DockNest's server.
 const ReportContext=createContext({role:null,load:async()=>({})});
 export function ReportProvider({api,user,children}){
  const role=user?.role||null,userId=user?.id??null;
- // A new cache per signed-in user and role: facts loaded for one session are never reused by another.
  const value=useMemo(()=>({role,load:createFactsLoader({api,role})}),[api,role,userId]);
  return <ReportContext.Provider value={value}>{children}</ReportContext.Provider>;
 }
@@ -21,7 +17,6 @@ export const useReportContext=()=>useContext(ReportContext);
 const NEVER=['Server and app names','Addresses, domains and ports','Paths, buckets and file names','User names and emails','Error text from your servers, logs and keys','Backup contents'];
 export const PUBLIC_WARNING='Issues on the DockNest repository are public and linked to your GitHub account. Anyone can read what you share.';
 
-// The review dialog: the exact title and values that will be sent, then GitHub in a new tab (no opener, no referrer).
 export function ReviewDialog({build,facts,summary,excerptSource,excerptLabel='Include the last error lines',onClose}){
  const ref=useRef(null),opener=useRef(null),titleId=useRef('rp-'+Math.random().toString(36).slice(2,8)).current;
  const [includeEnvironment,setIncludeEnvironment]=useState(true),[withExcerpt,setWithExcerpt]=useState(false);
@@ -63,7 +58,6 @@ export function ReviewDialog({build,facts,summary,excerptSource,excerptLabel='In
  </dialog>;
 }
 
-// The report button. audience "all" is only for Report a bug in About; every other report is admin-only.
 export function ReportProblem({build,label='Open GitHub',summary,audience='admin',role,excerptSource,excerptLabel,className=''}){
  const ctx=useReportContext();
  const [open,setOpen]=useState(false),[facts,setFacts]=useState(null);

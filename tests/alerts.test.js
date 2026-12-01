@@ -1,5 +1,3 @@
-// Alert engine: sealed write-only secrets, roles and re-verification, rule matching, dedupe, retry with backoff, the
-// Telegram request shape (mocked fetch), the detector over the real tables and the SMTP client against local fake servers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -23,7 +21,7 @@ const detect = await import('../src/alerts/detect.js');
 const store = await import('../src/alerts/store.js');
 const events = await import('../src/alerts/events.js');
 const smtp = await import('../src/alerts/smtp.js');
-smtp.smtpPolicy.allowLoopback = true; // the fake servers listen on 127.0.0.1; production code never sets this
+smtp.smtpPolicy.allowLoopback = true;
 const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = () => new Date().toISOString();
@@ -35,8 +33,6 @@ function user(role, authenticatedAt = Date.now(), csrfHeader = true) {
   return (route, options = {}) => fetch(base + route, { ...options, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, ...(csrfHeader ? { 'x-csrf-token': 'csrf' } : {}), 'Content-Type': 'application/json' } });
 }
 const admin = user('admin'), staleAdmin = user('admin', Date.now() - 3600000), operator = user('operator'), noCsrf = user('admin', Date.now(), false);
-// The 2.8 credential and channel routes are gone; their store functions stay as the 2.8 view that these tests check,
-// called the way the old routes did (tests/fixtures/legacy-alert-calls.js). Everything else goes over HTTP.
 const legacy = legacyCalls({ store, delivery, actor: 'admin' }), legacyRoute = /^[/]alerts[/](credentials|channels)([/]|$)/;
 const send = async (as, method, route, body) => {
   if ((as === admin || as === staleAdmin) && legacyRoute.test(route)) { const answer = await legacy(method, route, body); return { status: answer.status, json: async () => answer.body, text: async () => JSON.stringify(answer.body) }; }
@@ -50,7 +46,6 @@ const tgCredential = () => (store.listCredentials().find(item => item.kind === '
 const tgNode = (extra = {}) => ({ kind: 'telegram', name: 'Phone', credentialId: tgCredential().id, config: { chatId: '-1001234567890' }, ...extra });
 const mockFetch = handler => { const calls = []; delivery.alertHttp.fetch = async (url, init) => { calls.push({ url, init }); return handler(url, init, calls.length); }; return calls; };
 const ok = () => new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
-// Alerts live in the Connections tables (docs/alert-channels.md); the 2.8 tables stay frozen and unused.
 const reset = () => { db.exec('DELETE FROM alert_outbox;DELETE FROM alert_lines;DELETE FROM alert_nodes;DELETE FROM connections;'); };
 
 const credBody = { kind: 'telegram', name: 'Bot', config: { token: TOKEN } };
@@ -121,7 +116,6 @@ test('nodes need a matching credential, share one credential, and a credential i
   assert.equal((await send(admin, 'DELETE', `/alerts/channels/${one.id}`)).status, 200);
   assert.equal((await send(admin, 'DELETE', `/alerts/channels/${two.id}`)).status, 200);
   assert.equal((await send(admin, 'DELETE', `/alerts/credentials/${bot.id}`)).status, 200);
-  // A node whose credential is gone (for example changed directly in the database) is flagged and sends nothing.
   db.prepare('UPDATE alert_nodes SET connection_id=NULL WHERE id=?').run(email.id);
   const orphan = (await (await send(admin, 'GET', '/alerts/channels')).json()).channels.find(item => item.id === email.id);
   assert.equal(orphan.needsCredential, true);
@@ -216,7 +210,7 @@ test('messages are short, plain and carry only the names the owner typed', () =>
 
 test('dedupe: one message per channel and event+source inside 10 minutes, occurrences never twice, other sources unaffected', async () => {
   reset();
-  const channel = store.createChannel(tgNode(), 'test'), other = store.createChannel(tgNode({ name: 'Second', config: { chatId: '-1009876543210' } }), 'test'); // another chat: dedup is per Connection
+  const channel = store.createChannel(tgNode(), 'test'), other = store.createChannel(tgNode({ name: 'Second', config: { chatId: '-1009876543210' } }), 'test');
   store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: ['backup.failed', 'move.needs_you'] }, 'test');
   store.createRule({ channelId: other.id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
   store.createRule({ channelId: other.id, sourceKind: 'site', sourceId: site(server('d-srv'), 'd-site'), events: ['backup.failed'] }, 'test');
@@ -280,7 +274,6 @@ test('the detector reads backups, moves, updates and disk without replaying hist
   assert.deepEqual(texts, ['move.finished|Move finished: shop.example.com now runs on new-srv.', 'move.needs_you|Move waiting for you: change the DNS record for shop.example.com to new-srv. Open DockNest for the record.']);
   db.prepare("UPDATE site_moves SET updated_at='2026-01-01T12:00:00.000Z' WHERE id=?").run(waiting);
   assert.equal(detect.detectJobsAndMoves('2026-01-01T13:00:00.000Z'), 0, 'a touched row in the same state does not alert again');
-  // Disk.
   db.exec('DELETE FROM alert_outbox');
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 2 * 1024 ** 3 }), srv);
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 500 * 1024 ** 3 }), target);
@@ -297,7 +290,6 @@ test('incremental chains: a backup not saved for its chain and a scrub that foun
   detect.detectJobsAndMoves('2026-02-01T00:00:00.000Z');
   job('backup', 'failed', '2026-02-01T01:00:00.000Z', { failure: { code: 'chain_inconsistent', chainCheck: 'rename-marking-missing' } });
   job('scrub', 'failed', '2026-02-01T02:00:00.000Z', { backupId: 'b1', chainBroken: true, brokenDependents: 2 });
-  // A scrub that failed for a plain package (no chain) and a completed scrub stay as before: no alert.
   job('scrub', 'failed', '2026-02-01T03:00:00.000Z', { backupId: 'b2' });
   job('scrub', 'completed', '2026-02-01T04:00:00.000Z', { backupId: 'b3' });
   assert.equal(detect.detectJobsAndMoves('2026-02-01T05:00:00.000Z'), 2);
@@ -318,38 +310,31 @@ test('missed scheduled backup: one alert per miss after its grace, cleared by th
   const policy = (id, schedule, nextRun) => db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,7,?)').run(id, schedule, 'UTC', nextRun);
   const misses = id => db.prepare("SELECT detail FROM audit_events WHERE action='backup.missed' AND target=? ORDER BY created_at,id").all(id).map(row => JSON.parse(row.detail).scheduledFor);
   const finishAll = (id, finished = new Date(Date.now() + 1000).toISOString()) => db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE site_id=? AND status IN ('queued','running')").run(finished, id);
-  // The grace is the schedule's interval, 15 minutes to one hour.
   assert.equal(missedGraceMs({ schedule: '*/5 * * * *', timezone: 'UTC' }, new Date('2026-02-01T03:00:00Z')), 15 * 60_000);
   assert.equal(missedGraceMs({ schedule: '*/30 * * * *', timezone: 'UTC' }, new Date('2026-02-01T03:30:00Z')), 30 * 60_000);
   assert.equal(missedGraceMs({ schedule: '0 3 * * *', timezone: 'UTC' }, new Date('2026-02-01T03:00:00Z')), 60 * 60_000);
-  // Started late but within the grace (DockNest restarted after a short stop): runs, no alert.
   policy(siteId, '0 3 * * *', '2026-02-01T03:00:00.000Z');
   tickScheduler(new Date('2026-02-01T03:40:00Z'));
   assert.deepEqual(misses(siteId), []);
   assert.equal(db.prepare("SELECT count(*) AS n FROM jobs WHERE site_id=? AND status='queued'").get(siteId).n, 1, 'the run still starts');
   finishAll(siteId, '2026-01-01T00:00:00.000Z');
-  // DockNest was down at 03:00 and came back at 07:00: the backup is queued now and the miss is written once.
   db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run('2026-02-02T03:00:00.000Z', siteId);
   tickScheduler(new Date('2026-02-02T07:00:00Z'));
   assert.deepEqual(misses(siteId), ['2026-02-02T03:00:00.000Z']);
   assert.equal(db.prepare("SELECT count(*) AS n FROM jobs WHERE site_id=? AND status='queued'").get(siteId).n, 1);
-  // The next day is missed too before any backup completed: still the same miss, no second row.
   db.prepare("UPDATE jobs SET status='failed',stage='failed',finished_at=? WHERE site_id=? AND status='queued'").run('2026-01-01T00:00:00.000Z', siteId);
   db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run('2026-02-03T03:00:00.000Z', siteId);
   tickScheduler(new Date('2026-02-03T08:00:00Z'));
   assert.equal(misses(siteId).length, 1, 'a failed backup does not clear a miss');
-  // A completed backup clears it; the next miss is a new one.
   finishAll(siteId);
   db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run('2026-02-04T03:00:00.000Z', siteId);
   tickScheduler(new Date('2026-02-04T09:00:00Z'));
   assert.deepEqual(misses(siteId), ['2026-02-02T03:00:00.000Z', '2026-02-04T03:00:00.000Z']);
-  // A site that stays busy (a backup that never finished) past the grace: the due run waits, and is reported once.
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','running','copying',?)").run(randomUUID(), busySite, '2026-02-01T02:00:00.000Z');
   policy(busySite, '0 * * * *', '2026-02-01T03:00:00.000Z');
   tickScheduler(new Date('2026-02-01T03:30:00Z')); tickScheduler(new Date('2026-02-01T04:30:00Z')); tickScheduler(new Date('2026-02-01T05:30:00Z'));
   assert.deepEqual(misses(busySite), ['2026-02-01T03:00:00.000Z']);
   assert.equal(db.prepare("SELECT next_run FROM policies WHERE site_id=?").get(busySite).next_run, '2026-02-01T03:00:00.000Z', 'still due, not skipped');
-  // The detector sends each miss once, titled "Backup missed", at the time the run was due.
   assert.equal(detect.detectJobsAndMoves(), 3);
   assert.equal(detect.detectJobsAndMoves(), 0, 'never twice');
   const rows = db.prepare("SELECT event,dedupe_key,message,payload FROM alert_outbox WHERE dedupe_key LIKE 'backup.failed:occ:missed:%' ORDER BY created_at").all().map(row => ({ ...row, payload: JSON.parse(row.payload) }));
@@ -357,7 +342,6 @@ test('missed scheduled backup: one alert per miss after its grace, cleared by th
   assert.ok(rows.every(row => row.event === 'backup.failed' && row.payload.title === 'Backup missed' && /did not start on time/.test(row.payload.reason)), JSON.stringify(rows));
   assert.ok(rows.some(row => row.message === 'Backup missed: missed.example.com on miss-srv did not run when it was due at 03:00 UTC. Open DockNest to check it.'), JSON.stringify(rows.map(row => row.message)));
   assert.ok(!rows.some(row => /203\.0\.113/.test(row.message + JSON.stringify(row.payload))), 'no addresses');
-  // Not a miss: a site that needs recovery (it has its own alert), a disabled schedule, an update's deployment hold.
   const recovering = site(srv, 'recovering.example.com'), disabled = site(srv, 'disabled.example.com'), held = site(srv, 'held.example.com');
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(randomUUID(), recovering, '2026-02-01T02:00:00.000Z');
   policy(recovering, '0 3 * * *', '2026-02-01T03:00:00.000Z'); policy(disabled, '0 3 * * *', '2026-02-01T03:00:00.000Z'); policy(held, '0 3 * * *', '2026-02-01T03:00:00.000Z');
@@ -371,7 +355,6 @@ test('missed scheduled backup: one alert per miss after its grace, cleared by th
   tickScheduler(new Date('2026-02-02T09:00:00Z'));
   assert.deepEqual(misses(held), [], 'nothing is checked during an update hold');
   db.exec("DELETE FROM settings WHERE key='deployment_hold'");
-  // Leave no rows that later tests' detector cursors would read.
   for (const table of ['policies', 'jobs']) db.prepare(`DELETE FROM ${table} WHERE site_id IN (?,?,?,?,?)`).run(siteId, busySite, recovering, disabled, held);
   db.exec("DELETE FROM audit_events WHERE action='backup.missed'");
 });
@@ -420,16 +403,14 @@ test('reachability needs two misses in a row, then alerts once per window', asyn
   } finally { detect.probe.connect = original; db.prepare('DELETE FROM servers WHERE id=?').run(srv); }
 });
 
-// ---- SMTP client against local fake servers --------------------------------------------------------------------------
 const certDir = await mkdtemp(join(tmpdir(), 'docknest-alerts-tls-'));
 let material = null;
 try {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certDir, 'k.pem'), '-out', join(certDir, 'c.pem'), '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'], { stdio: 'ignore' });
   material = { key: await readFile(join(certDir, 'k.pem')), cert: await readFile(join(certDir, 'c.pem')) };
-} catch { /* openssl missing: the TLS tests are skipped */ }
+} catch {  }
 const noTls = material ? false : 'openssl is not available';
 
-// A tiny SMTP server. mode: 'starttls' | 'implicit' | 'no-starttls'. Records what a client sent.
 function fakeSmtp({ mode, password = PASSWORD, reply535 = false }) {
   const log = { lines: [], data: '', secure: false, authBeforeTls: false };
   const handle = (socket) => {
@@ -550,7 +531,6 @@ test('message times use the site schedule zone, then the self-backup zone, then 
 
 test('migration versions are contiguous from 1 once version 7 exists', async () => {
   const { migrations } = await import('../src/migrations.js'), versions = migrations.map(item => item.version);
-  // TODO(merge of #67 + #69): this branch has no migration 7 yet, so the gap at 7 is expected here. Delete the skip then.
   if (!versions.includes(7)) return void console.log('skipped: migration 7 (server_installs, PR #67) is not on this branch yet');
   assert.deepEqual(versions, versions.map((_, index) => index + 1));
 });

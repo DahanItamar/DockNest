@@ -1,7 +1,3 @@
-// Backup copies and upgrades (docs/backup-copies.md, "Data model"): a 2.10.1 database with backups migrates with
-// nothing changed and no copies, 2.10 code keeps running on the new schema (downgrade), copies an older release left
-// behind are cleaned up, and storage migration leaves copies alone. Main copy on a synthetic SFTP server, copies on a
-// synthetic S3 bucket.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -31,7 +27,6 @@ const at = '2026-10-03T12:13:14.000Z', quiet = () => {};
 const schema = database => database.prepare('SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name').all().map(row => ({ ...row }));
 const rowsOf = (database, table) => database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }));
 
-// ---- Live database: SFTP main destination (the default), S3 copy destination --------------------------------------------
 const main = 'storage', copyTarget = randomUUID();
 db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(main, 'Offsite SFTP', sftp.options.host, sftp.options.port, sftp.options.username, sftp.options.hostKey, 'password', seal(sftp.options.password), '/backups', 1e12, 'connected', at, at);
 {
@@ -45,7 +40,6 @@ db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run('site', 'server', 'Shop', 
 db.prepare("INSERT INTO policies VALUES('site',0,'0 2 * * *','UTC',7,NULL)").run();
 await storage.makeDirectory('sftp:storage:/backups/old');
 async function encrypted() { const chunks = []; const sink = new (await import('node:stream')).Writable({ write(chunk, _e, cb) { chunks.push(chunk); cb(); } }); await engine.encryptStream(Readable.from([randomBytes(4000)]), sink); return Buffer.concat(chunks); }
-// A backup published by an older release under the pre-2.4 folder layout, so storage migration has work to do.
 async function legacyBackup(backupId) {
   const bytes = await encrypted(), source = '/backups/old/' + backupId + '.enc';
   sftp.files.set(source, bytes);
@@ -75,8 +69,6 @@ test('a 2.10.1 database with backups: nothing changes, no copies, and the defaul
     const before = schema(old), tables = before.filter(row => row.type === 'table').map(row => row.name), contents = Object.fromEntries(tables.map(name => [name, rowsOf(old, name).filter(row => name !== 'settings' || row.key !== 'schema_compat_floor')]));
     const result = migrate(old, { file, now: () => new Date('2026-10-28T08:00:00.000Z'), log: quiet });
     assert.deepEqual([result.from, result.to], [10, schemaVersion]); assert.match(result.snapshot, new RegExp(`state-v10-to-v${schemaVersion}-`));
-    // Migration 17 (docs/launch-site.md) widens server_installs to allow 'git'; that is its only change.
-    // Migration 26 (docs/restore-tests.md, "Testing a copy") adds one nullable column to restore_test_settings; that is its only change.
     const asBefore = row => (row?.name === 'server_installs' ? { ...row, sql: row.sql.replace('CREATE TABLE "server_installs"', 'CREATE TABLE server_installs').replace(",'certbot','git')", ",'certbot')") }
       : row?.name === 'restore_test_settings' ? { ...row, sql: row.sql.replace(', source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64))', ')') } : row);
     for (const row of before) assert.deepEqual(asBefore(schema(old).find(item => item.name === row.name)), row, 'existing objects keep their definition');
@@ -103,7 +95,6 @@ test('downgrade: 2.10 code starts on the new schema and its retention can still 
     const messages = [];
     assert.deepEqual(migrate(database, { file, list: migrations.slice(0, 10), log: message => messages.push(message) }), { from: schemaVersion, to: schemaVersion, snapshot: null });
     assert.match(messages[0], /only adds compatible objects/);
-    // The exact statements 2.10 retention and publication run: no foreign key on the new tables blocks or cascades.
     database.prepare("INSERT INTO retention_operations VALUES('backup','pending',?)").run(at);
     database.prepare('DELETE FROM downloads WHERE backup_id=? AND expires_at<=?').run('backup', Date.now());
     database.prepare('DELETE FROM backups WHERE id=?').run('backup');
@@ -125,7 +116,6 @@ test('existing backups after the upgrade: the default destination, an empty copy
 test('SFTP main and S3 copy; storage migration moves the main copy and leaves the copy alone, and waits for a copy step', async () => {
   siteStorage.updateSiteStorage('site', { mainTargetId: null, copies: [{ targetId: copyTarget, retention: null }] }, 'test');
   const { bytes, path } = await legacyBackup('legacy');
-  // Copies are scheduled at publication; an older backup gets one when the owner asks (here: directly in the journal).
   db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,created_at,updated_at) VALUES('legacy',?,?,'pending',0,?,?)").run(copyTarget, siteStorage.copyPathFor(copyTarget, { id: 'server', name: 'Production' }, { id: 'site', name: 'Shop' }, path), at, at);
   const claimed = journal.claimCopy();
   assert.equal(claimed.backup_id, 'legacy');
@@ -188,7 +178,6 @@ test('recovery kit copies are pruned per destination, only once a newer kit was 
   const rows = [[copyTarget, '/docknest', 1], [main, '/backups', 1], [copyTarget, '/docknest', 2]].map(([target, root, run]) => ({ target, file: kit(target, root, run), run: randomUUID() }));
   await storage.makeDirectory('sftp:storage:/backups/BACKUP/docknest-recovery');
   for (const row of rows) { await pipeline(Readable.from([randomBytes(64)]), await storage.openWrite(row.file)); db.prepare('INSERT INTO manager_backup_copies VALUES(?,?,?,?)').run(row.run, row.target, row.file, at); }
-  // Run 2's upload to the SFTP destination failed (no row): its run-1 kit stays.
   await pruneKitCopies();
   await assert.rejects(storage.statFile(rows[0].file), 'the older kit on the bucket is removed');
   assert.ok(await storage.statFile(rows[1].file)); assert.ok(await storage.statFile(rows[2].file));

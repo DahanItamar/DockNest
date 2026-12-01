@@ -1,15 +1,9 @@
-"""The restore check (docs/restore-check.md): host schedules, Docker objects and files outside the app's folder that a
-restore on a new server would miss. Run: python3 remote/test_restore_gaps.py
-Proves that findings carry a path, line, schedule and what matched but never a command or line text, that reads skip
-links out of the scanned folder and protected paths, that bounds mark the result incomplete, and that a failure never
-changes readiness."""
 import io, json, os, pathlib, secrets, sys, tempfile, unittest
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
-# Built at run time, so no token-shaped literal lives in the repository.
 SECRET = 'tok-' + secrets.token_hex(8)
 
 
@@ -27,7 +21,6 @@ def can_link():
 
 
 class Host:
-    """A fake /etc (crontab, cron.d, users' crontabs, cron.daily, systemd, letsencrypt, nginx) in a temporary folder."""
     def __init__(self):
         self.directory = tempfile.TemporaryDirectory(); self.base = pathlib.Path(self.directory.name)
         self.roots = {'crontab': str(self.base / 'crontab'), 'cron': str(self.base / 'cron.d'), 'spool': (str(self.base / 'crontabs'),),

@@ -1,6 +1,3 @@
-// Pushover (docs/alert-channels.md, "Providers"). Fixed host api.pushover.net; the application token and the user key are
-// both secret. Priority 1 (high) for failures, 0 otherwise; never 2, which needs retry and expire handling. Pushover
-// answers a refused login with 400 and the offending field, so those are read from the body but never echoed.
 import { z } from 'zod';
 import { parts, plainText, cut, urgent, failure, ok, field, freeze } from './common.js';
 

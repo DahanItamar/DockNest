@@ -6,10 +6,6 @@ import { DataTable } from '../data-table.jsx';
 import { dayText, monthChoices, previewRow, summaryText } from './model.js';
 import { saveBlob } from './client.js';
 
-// Report preview (docs/client-reports.md "What a report holds"): the period, one row per app with backups, restore test,
-// recovery time and state, then Download PDF as the main button and Send test email as a quiet link. The numbers come from
-// the API; nothing here is computed from other data. Sending is administrators only and asks first, because it goes to the
-// client's own recipients.
 export function ReportPreview({ client, item, admin, onBack, onSessionExpired }) {
   const choices = useMemo(() => monthChoices(item.timezone), [item.timezone]);
   const [period, setPeriod] = useState(choices[1]?.value || choices[0].value), [report, setReport] = useState(null), [error, setError] = useState(''), [run, setRun] = useState(0);

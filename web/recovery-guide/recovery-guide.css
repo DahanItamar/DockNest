@@ -1,4 +1,3 @@
-/* Recovery Guide page and export dialog. Tokens only; type scale only; 8 px geometry. */
 .rb{display:flex;flex-direction:column;gap:var(--edge)}
 .rb-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border-subtle)}
 .rb-tabs button{height:var(--control-height);padding:0 16px;border:0;border-bottom:2px solid transparent;border-radius:0;background:var(--transparent);color:var(--text-secondary)}
@@ -41,7 +40,6 @@
 .rg-field input,.rg-field textarea{box-sizing:border-box;width:100%}
 .rg-actions{display:flex;gap:8px;justify-content:flex-end}
 
-/* Export dialog: reuses the report dialog shell (.rp-dialog). */
 .rg-dialog[open]{display:flex;flex-direction:column}
 .rg-form-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .rg-body{flex:1 1 auto;min-height:0;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:16px}
@@ -64,7 +62,6 @@
  .rb-paper{padding:16px;gap:24px}
  .rb-two{grid-template-columns:minmax(0,1fr)}
  .rb-paper .rb-title{font-size:var(--fs-card);line-height:var(--lh-card)}
- /* Tables stack on a phone: one block per row, each cell labelled by its column. */
  .rg-table table,.rg-table tbody,.rg-table tr,.rg-table td{display:block;width:100%;box-sizing:border-box}
  .rg-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
  .rg-table tr{padding:8px 0;border-bottom:1px solid var(--border-subtle)}

@@ -1,8 +1,3 @@
-// The offline emergency kit tool as ONE file, for the recovery kit (recovery/emergency-open.js): a holder may have only
-// that file and Node 24. Built from the checked-in sources on every export, so it can never be stale:
-// src/emergency/wordlist.js, slip39.js and envelope.js each become a namespace object, and scripts/emergency-open.js
-// runs on them. Sources may import only node: built-ins and each other, one import per line and one name per export
-// line; anything else stops the build, so the bundled tool can never reach the network or a missing file.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

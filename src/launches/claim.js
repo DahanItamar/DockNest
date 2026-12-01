@@ -1,9 +1,3 @@
-// Launch step claim (docs/launch-site.md, "Security review changes" item 11). A launch's server steps are its jobs: rows
-// in site_launch_steps with the statuses launch_queued/launch_running (releases without launches never read them, and
-// their startup never turns them into backup recovery). The worker claims one like an install: only while nothing else
-// uses the server (site jobs, moves, installs, a started restore test, a cleanup) and no deployment hold is on. The claim
-// and the start of the hold (the launch becomes `running`) commit together under BEGIN IMMEDIATE, the same lock every
-// other claim takes, so a backup and a launch step can never both start on one server.
 import { db } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { HELD as TEST_HELD } from '../restore-tests/hold.js';
@@ -33,13 +27,6 @@ export function claimLaunch(at = new Date().toISOString()) {
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
-// A launch stays `running` from its first claimed step until it is done, waiting for DNS, or its teardown has finished
-// (then failed or cancelled); a teardown that fails leaves it in needs_attention. The engine never ends a launch while
-// its teardown is queued or running, so the hold (src/launches/hold.js) covers the whole teardown. Remove launch tears
-// down a done launch; its running teardown step holds the server the same way.
-// Worker start: a step that was running belonged to a worker that stopped. It is marked failed (never resumed blindly);
-// the launch engine then asks the server (`launch-status`) what is left and resumes or tears down (src/launches/engine.js).
-// The launch keeps holding its server meanwhile.
 export function interruptLaunchSteps(at = new Date().toISOString()) {
   return db.prepare("UPDATE site_launch_steps SET state='failed',finished_at=?,detail='DockNest stopped while this step ran.',result=json_set(result,'$.interrupted',1) WHERE state='launch_running'").run(at).changes;
 }

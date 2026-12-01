@@ -5,8 +5,6 @@ import {useTheme} from './brand.jsx';
 import {bucketActivity} from './chart-data.js';
 import {DataTable} from './data-table.jsx';
 export {bucketActivity} from './chart-data.js';
-// These are the existing bar and line charts' complete feature set. Avoid
-// shipping unused pie, doughnut, radar and polar chart implementations.
 const palette=['--dn-viz-1','--dn-viz-3','--dn-viz-2','--dn-viz-4'];
 Chart.register(BarController,BarElement,LineController,LineElement,PointElement,CategoryScale,LinearScale,Tooltip,Legend,Filler);
 export function ActivityChart({s,period}){
@@ -25,7 +23,6 @@ export function ActivityChart({s,period}){
  }
  return <div className="berry-chart"><div className="chart-export"><button className="icon" aria-label="Export activity chart" aria-expanded={menu} onClick={()=>setMenu(!menu)}><IconDownload size={18}/></button>{menu&&<div className="chart-export-menu"><button onClick={()=>exportData('png')}>Download PNG</button><button onClick={()=>exportData('csv')}>Download CSV</button></div>}</div><div className="activity-chart-canvas"><canvas ref={ref} role="img" aria-label={'Stacked activity chart: '+data.labels.map((label,i)=>label+': '+data.series.map(x=>x.label+' '+x.values[i]).join(', ')).join('; ')} /></div><div className="chart-legend" role="group" aria-label="Chart series">{data.series.map((series,i)=><button key={series.label} aria-pressed={!hidden.includes(i)} onClick={()=>setHidden(old=>old.includes(i)?old.filter(x=>x!==i):[...old,i])}><span style={{background:`var(${palette[i]})`}}/>{series.label}</button>)}</div><details className="chart-data"><summary>View chart data</summary><DataTable caption="Activity totals for the selected period" headers={['Period',...data.series.map(series=>series.label)]}>{data.labels.map((label,i)=><tr key={label}><td>{label}</td>{data.series.map(x=><td key={x.label}>{x.values[i]}</td>)}</tr>)}</DataTable></details></div>;
 }
-// `color` is a design-token name (default the accent line colour), never a literal colour, so the chart follows the accent.
 export function Sparkline({values,labels=[],color='--dn-viz-2',area=false,label='Capture history'}){
  const ref=useRef(),{theme,accent}=useTheme(),key=JSON.stringify(values);
  useEffect(()=>{const styles=getComputedStyle(document.documentElement),resolvedColor=styles.getPropertyValue(color).trim()||styles.getPropertyValue('--dn-viz-2').trim();const instance=new Chart(ref.current,{type:'line',data:{labels:labels.length?labels:values.map((_,i)=>String(i+1)),datasets:[{label,data:values,borderColor:resolvedColor,borderWidth:area?1:3,pointRadius:0,pointHitRadius:12,tension:.4,fill:area,backgroundColor:context=>{if(!area)return'transparent';const gradient=context.chart.ctx.createLinearGradient(0,0,0,95),base=styles.getPropertyValue('--dn-viz-area').trim().slice(0,7);gradient.addColorStop(0,base+'66');gradient.addColorStop(1,base+'0D');return gradient}}]},options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{x:{display:false},y:{display:false,beginAtZero:true}},interaction:{mode:'index',intersect:false}}});return()=>instance.destroy()},[key,theme,accent,color,area,label]);

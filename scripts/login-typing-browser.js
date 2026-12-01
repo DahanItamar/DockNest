@@ -1,7 +1,6 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-// Login typing animation: password dots follow the real input, OTP digits animate, no focus border, reduced motion is still.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 const shots=process.env.TEST_SCREENSHOT_DIR||'data/auth-verification';
 await mkdir(shots,{recursive:true});
@@ -33,7 +32,6 @@ const wait=(page,fn,arg)=>page.waitForFunction(fn,arg);
 async function until(cond){for(let i=0;i<200&&!cond();i++)await new Promise(r=>setTimeout(r,25));assert.ok(cond(),'condition was not met in time')}
 const signIn=async page=>{await page.goto(base);await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor()};
 
-// Typing animation: password dots follow the real input, OTP digits animate, no focus border, reduced motion is still.
 for(const reduced of [false,true]){
  const {context,page}=await open({reduced});
  await signIn(page);
@@ -48,7 +46,6 @@ for(const reduced of [false,true]){
  await pw.fill("pasted-secret");assert.equal(await dots.count(),13,"paste or fill draws every dot");
  assert.equal(await dots.first().evaluate(e=>getComputedStyle(e).animationName),reduced?"none":"pw-pop",reduced?"reduced motion: dots do not animate":"each dot pops in");
  assert.equal(await pw.evaluate(e=>getComputedStyle(e).color),"rgba(0, 0, 0, 0)","the native glyphs are transparent, the overlay draws the mask");
- // no focus border or ring, but a visible caret
  await page.mouse.move(2,2);
  const look=()=>pw.evaluate(e=>{const c=getComputedStyle(e);return {border:c.borderTopColor,outline:c.outlineStyle,caret:c.caretColor}});
  const on=await look();await pw.evaluate(e=>e.blur());const off=await look();
@@ -61,7 +58,6 @@ for(const reduced of [false,true]){
  assert.equal(await pw.inputValue(),"pasted-secret");
  await page.getByRole("button",{name:"Hide password"}).click();assert.equal(await dots.count(),13,"hidden again: dots return");
  await pw.fill("");assert.equal(await dots.count(),0,"an empty field has no dots");
- // 2FA
  await pw.fill("secret1");await page.getByRole("button",{name:"Continue",exact:true}).click();await codeInput(page).waitFor();
  const code=codeInput(page),boxes=page.locator(".otp-box");
  await code.pressSequentially("48");

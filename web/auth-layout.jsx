@@ -3,7 +3,6 @@ import {PasswordInput} from "./password-input.jsx";
 import {Eye,EyeOff,CircleX} from './icons.jsx';
 import {Brand,ThemeToggle} from './brand.jsx';
 
-// Sign-in, first-run setup and enrollment share this split screen. Styles live in auth.css and are scoped to .auth-page.
 export function authErrorMessage(e){
  if(e?.status===401)return 'Invalid password or code.';
  if(e?.status===429)return 'Too many attempts. Try again later.';
@@ -18,8 +17,6 @@ function FloatingPaths(){
  return <svg className="lg-paths" viewBox="-380 -190 1076 1060" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">{sets.map((set,s)=><g key={s} className={`lg-pg lg-pg${s+1}`}>{set.map((p,i)=><path key={i} className="lg-path" d={p.d} pathLength="100" style={{strokeWidth:p.width,strokeOpacity:p.opacity}}/>)}</g>)}</svg>;
 }
 
-// Feature highlights for the brand panel. Pure CSS rotation (no timer): one line at a time cross-fades every 4 s; hover or
-// keyboard focus pauses it, reduced motion shows the first line still. Screen readers get the whole list once.
 export const HIGHLIGHTS=Object.freeze(['Restore tests run on their own, so you know backups work.','Measured recovery time for every app.','Back up to Google Drive, OneDrive, Dropbox or WebDAV.','Docker, Podman and rootless engines.','Client reports as a PDF, ready to send.','TrueNAS SCALE support built in.']);
 function Highlights(){
  return <div className="lg-bp-bottom"><ul className="sr-only" aria-label="Highlights">{HIGHLIGHTS.map(line=><li key={line}>{line}</li>)}</ul><div className="lg-rotator" aria-hidden="true">{HIGHLIGHTS.map((line,i)=><p key={line} className="lg-rot-line" style={{'--i':i}}>{line}</p>)}</div></div>;
