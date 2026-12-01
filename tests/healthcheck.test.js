@@ -32,8 +32,9 @@ test('the script exits 0 for a healthy API and 1 when nothing answers', { skip: 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const script = new URL('../src/healthcheck.js', import.meta.url).pathname;
   const run = port => new Promise(resolve => spawn(process.execPath, [script], { env: { ...process.env, PORT: String(port), HOST: '' }, stdio: 'ignore' }).on('exit', resolve));
+  const { port } = server.address();
   try {
-    assert.equal(await run(server.address().port), 0);
-  } finally { server.close(); }
-  assert.equal(await run(server.address().port), 1);
+    assert.equal(await run(port), 0);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+  assert.equal(await run(port), 1);
 });
