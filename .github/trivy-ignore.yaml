@@ -1,0 +1,10 @@
+# Dockerfile findings reviewed on 2026-12-01 and accepted, each with its reason.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - helper-runtime/Dockerfile
+    statement: The helper runtime runs the backup helper on a NAS, which needs root to read Docker data. No ports, no network.
+  - id: DS-0026
+    paths:
+      - helper-runtime/Dockerfile
+    statement: The helper runtime runs one command and exits; it is not a long-running service, so a healthcheck has nothing to check.

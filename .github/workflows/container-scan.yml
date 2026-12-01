@@ -1,8 +1,9 @@
 name: Container scan
-# Trivy scans the DockNest image and the helper runtime image as they are built from this commit, plus both
-# Dockerfiles. A critical vulnerability that already has a fix fails the run; everything else (high, unfixed, Dockerfile
-# findings) goes to the Security tab, so the base images can be updated deliberately. The Trivy binary is downloaded at
-# a fixed version and checked by SHA-256, like gitleaks and actionlint.
+# Trivy scans the DockNest image and the helper runtime image as they are built from this commit, plus the shipped
+# Dockerfiles (tests/ is left out). A critical vulnerability that already has a fix fails the run. The Security tab gets
+# high and critical vulnerabilities that have a fix (unfixed ones reappear once a fix ships) and Dockerfile findings,
+# minus the reviewed exceptions in .github/trivy-ignore.yaml.
+# The Trivy binary is downloaded at a fixed version and checked by SHA-256, like gitleaks and actionlint.
 on:
   pull_request:
     branches: [main]
@@ -41,9 +42,9 @@ jobs:
       - name: Report for the Security tab
         if: always()
         run: |
-          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format sarif --output trivy-docknest.sarif docknest-scan:local
-          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format sarif --output trivy-helper-runtime.sarif docknest-helper-runtime-scan:local
-          /tmp/trivy config --quiet --format sarif --output trivy-dockerfiles.sarif .
+          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output trivy-docknest.sarif docknest-scan:local
+          /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output trivy-helper-runtime.sarif docknest-helper-runtime-scan:local
+          /tmp/trivy config --quiet --skip-dirs tests --ignorefile .github/trivy-ignore.yaml --format sarif --output trivy-dockerfiles.sarif .
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:

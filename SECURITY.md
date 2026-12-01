@@ -6,7 +6,7 @@ DockNest handles server access and encrypted backups, so security reports get pr
 
 Please **do not open a public issue** for security problems.
 
-Report them privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Only the maintainer can see the report.
+Report them privately through GitHub: [report a vulnerability](https://github.com/DahanItamar/DockNest/security/advisories/new) (the **Security** tab, **Report a vulnerability**). Only the maintainer can see the report.
 
 Include:
 
