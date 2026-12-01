@@ -1,14 +1,9 @@
-// The signed-in account's name or e-mail, for the masked line on a destination card. `rclone config userinfo` does not
-// exist for these backends, so the provider is asked directly with the access token the destination already holds:
-// fixed hosts, no redirects, a timeout and a size cap, and neither the token nor the answer is ever logged. Best effort:
-// null on any failure, silently, because a missing account name must never fail a connect, a test or a backup.
 const TIMEOUT_MS = 10_000, MAX_BYTES = 64 * 1024;
 const HOSTS = Object.freeze({
   drive: { url: 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)', test: 'DOCKNEST_TEST_GOOGLE_URL', testPath: '/drive/v3/about?fields=user(emailAddress,displayName)' },
   onedrive: { url: 'https://graph.microsoft.com/v1.0/me/drive?$select=owner', test: 'DOCKNEST_TEST_GRAPH_URL', testPath: '/v1.0/me/drive?$select=owner' },
   dropbox: { url: 'https://api.dropboxapi.com/2/users/get_current_account', test: 'DOCKNEST_TEST_DROPBOX_URL', testPath: '/2/users/get_current_account', method: 'POST' },
 });
-// Tests only: a fake provider on a local address. Production always uses the real hosts over HTTPS.
 function target(backend) {
   const host = HOSTS[backend];
   if (!host) return null;

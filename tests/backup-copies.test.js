@@ -1,7 +1,3 @@
-// Storage per site and backup copies (docs/backup-copies.md): destination resolution, the copy step and its journal,
-// the retry schedule, per-copy retention, pins and Object Lock, restore fallback, the API and the alerts. The main copy
-// is on local disk or a synthetic S3 bucket; copies go to synthetic S3 buckets (tests/s3-fixture.js) and to an SFTP
-// address nothing answers on. Real SFTP and S3 copies and restores are validated only by the Linux integration suite.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm, readFile } from 'node:fs/promises';
@@ -39,7 +35,6 @@ function s3Target(fixture, { name = 'R2 bucket', prefix = 'docknest', objectLock
   db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(targetId, JSON.stringify({ endpoint: fixture.options.endpoint, region: fixture.options.region, bucket: fixture.options.bucket, pathStyle: true, objectLock }));
   return targetId;
 }
-// An SFTP destination on a port nothing listens on: every connection is refused at once.
 function deadSftpTarget(name = 'Offsite SFTP') {
   const targetId = randomUUID();
   db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, '127.0.0.1', 1, 'docknest', 'a'.repeat(64), 'password', seal('fixture-password'), '/home/docknest', 1e12, 'connected', stamp(), stamp());
@@ -53,7 +48,6 @@ function site(name, { retention = 7 } = {}) {
   return { siteId, serverId };
 }
 const setCopies = (siteId, list, mainTargetId = null) => siteStorage.updateSiteStorage(siteId, { mainTargetId, copies: list }, 'test');
-// Publishes a backup exactly like the engine: to the site's main destination, through the publication journal.
 async function publish(siteId, capturedAt = stamp(), body = randomBytes(3000)) {
   const backupId = randomUUID(), jobId = randomUUID(), siteRow = db.prepare('SELECT * FROM sites WHERE id=?').get(siteId), server = db.prepare('SELECT id,name FROM servers WHERE id=?').get(siteRow.server_id);
   const directory = storage.backupDirectory(server, { id: siteId, name: siteRow.name }, siteStorage.siteMainStorage(siteId));
@@ -122,7 +116,6 @@ test('a copy is the same encrypted package, byte for byte, published through the
   assert.equal(await engine.verifyEncrypted(row.path), backup.checksum, 'same SHA-256, same master key');
   assert.ok(![...r2.objects.keys()].some(key => key.endsWith('.partial')), 'no .partial left behind');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.copy_verified' AND target=?").get(backupId).n, 1);
-  // A second copy step of the same row is never claimed again, and a retry of a verified copy is refused.
   assert.equal(journal.claimCopy(), null);
   assert.deepEqual(journal.retryCopy(backupId, bucket), { found: true, refused: 'verified' });
 });
@@ -155,7 +148,6 @@ test('destination unreachable for days: retries on schedule, one alert, then gav
   assert.equal(row.last_error, journal.COPY_ERRORS.unreachable);
   assert.doesNotMatch(row.last_error, /127\.0\.0\.1|password|ECONNREFUSED/);
   assert.ok(row.next_attempt_at > start + 60_000, 'not before its time');
-  // Days of failures, driven through the journal with a moving clock (each round is one claimed copy step).
   let at = row.next_attempt_at, rounds = 0;
   const claim = () => db.prepare("UPDATE backup_copies SET status='copying' WHERE backup_id=? AND target_id=? AND status='failed' AND next_attempt_at<=?").run(backupId, dead, at).changes;
   for (; claim(); rounds++) { const plan = journal.failCopy({ backup_id: backupId, target_id: dead }, 'unreachable', at); if (plan.status === 'gave_up') break; at = plan.nextAttemptAt; }
@@ -166,7 +158,6 @@ test('destination unreachable for days: retries on schedule, one alert, then gav
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.copy_gave_up' AND target=?").get(backupId).n, 1);
   assert.equal(db.prepare('SELECT verified FROM backups WHERE id=?').get(backupId).verified, 1, 'a failed copy never fails the backup');
   assert.equal(siteStorage.copyMissing(siteId), true, 'the site shows Copy missing');
-  // The next backup tries again; the owner can also retry this one with a fresh window.
   const next = await publish(siteId);
   assert.equal(copyRow(next, dead).status, 'pending');
   assert.equal(journal.retryCopy(backupId, dead).found, true);
@@ -197,7 +188,6 @@ test('alerts: backup.copy_failed once and backup.copy_recovered, with the destin
   assert.equal(JSON.parse(rows[1].payload).reason, 'The copy to Backblaze B2 is saved now.');
   assert.doesNotMatch(JSON.stringify(rows), /127\.0\.0\.1|AKIA|docknest-r2|BACKUP\//, 'no host, key, bucket or path');
   assert.ok(events.EVENTS.includes('backup.copy_failed') && events.EVENTS.includes('backup.copy_recovered') && events.EVENTS.includes('backup.copy_gave_up'));
-  // 7 days of failures end in backup.copy_gave_up, once.
   db.prepare("UPDATE backup_copies SET status='copying',attempts=30,first_failed_at=? WHERE backup_id=?").run(Date.now() - 8 * 86400000, backupId);
   assert.equal(journal.failCopy({ backup_id: backupId, target_id: bucket }, 'unreachable').status, 'gave_up');
   assert.equal(detect.detectJobsAndMoves(), 2, 'a new failure after the recovery, then gave_up');
@@ -217,7 +207,6 @@ test('copy target == main is refused, also through the default and through a sec
   db.prepare("INSERT INTO settings VALUES('backup_storage_target',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(main);
   try {
     assert.equal(code(() => setCopies(siteId, [{ targetId: twin }], null)), 'copy_equals_main', 'through the default destination');
-    // The default changes after copies were configured: the backup lands on the copy's place, so no copy is made there.
     db.prepare('DELETE FROM site_storage_copies WHERE site_id=?').run(siteId); db.prepare('INSERT INTO site_storage_copies VALUES(?,?,NULL,?)').run(siteId, twin, stamp());
     db.prepare('UPDATE site_storage SET main_target_id=NULL WHERE site_id=?').run(siteId);
     const backupId = await publish(siteId);
@@ -235,7 +224,6 @@ test('per-copy retention and pins: 1 copy on one destination, 3 on another, 30 m
   const fast = s3Target(r2, { name: 'Fast copy', prefix: 'fast' }), cheap = s3Target(r2, { name: 'Cheap copy', prefix: 'cheap' });
   setCopies(siteId, [{ targetId: fast, retention: 1 }, { targetId: cheap, retention: 3 }]);
   const ids = [];
-  // Retention runs after every copy step, as in the worker. The first backup is pinned before later copies arrive.
   for (let n = 0; n < 5; n++) { ids.push(await publish(siteId, day(n))); if (n === 0) db.prepare('UPDATE backups SET pinned=1 WHERE id=?').run(ids[0]); await runCopies(); }
   await engine.retain(siteId);
   const status = targetId => ids.map(backupId => copyRow(backupId, targetId).status);
@@ -263,19 +251,16 @@ test('the main copy ages out while a copy keeps the backup: restore falls back t
   const sources = engine.restoreSources(backup);
   assert.deepEqual(sources.map(source => [source.role, source.status]), [['main', 'missing'], ['copy', 'verified'], ['copy', 'verified']]);
   assert.ok(sources[1].verifiedAt >= sources[2].verifiedAt, 'newest verified first');
-  // Restore (here the restore-test upload, the same authenticated source choice) reads the copy.
   const received = [];
   const saved = engine.transport.uploadStream;
   engine.transport.uploadStream = async (_server, stream) => { await pipeline(stream, new Writable({ write(chunk, _e, cb) { received.push(chunk); cb(); } })); };
   try {
     const result = await engine.uploadBackupTo({ id: serverId }, old, randomUUID(), { prepare: async () => ({ remotePath: '/tmp/x' }) });
     assert.equal(result.source.role, 'copy'); assert.ok(received.length);
-    // The owner can pick a copy directly.
     const views = copies.backupCopyViews([backup]).get(old);
     assert.equal(views.mainRemoved, true); assert.equal(views.mainTarget.id, 'env');
     assert.deepEqual(views.copies.map(copy => copy.status), ['verified', 'verified']);
   } finally { engine.transport.uploadStream = saved; }
-  // A damaged first copy: the next verified copy is used.
   const firstCopy = sources[1];
   const damaged = copyRow(old, firstCopy.targetId).path;
   await storage.removeFile(damaged);
@@ -321,7 +306,6 @@ test('Object Lock on the copy only: the copy deletion is deferred per copy, the 
   assert.equal(db.prepare('SELECT path FROM backups WHERE id=?').get(first).path, mainPath, 'backups.path keeps the main path');
   assert.equal(journal.packagePath(db.prepare('SELECT * FROM backups WHERE id=?').get(first)), copy.path, 'the backup stays usable on its locked copy');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM retention_deferrals WHERE backup_id=?').get(first).n, 0, 'no backup-wide deferral');
-  // When the lock ends the copy goes, and with it the backup.
   locked.objects.get(key).retainUntil = new Date(Date.now() - 1000).toISOString();
   db.prepare('UPDATE backup_copies SET delete_after=0 WHERE backup_id=?').run(first);
   await copies.maintainCopies();
@@ -335,7 +319,6 @@ test('worker restart mid-copy: the journal adopts an authenticated file and retr
   setCopies(siteId, [{ targetId: bucket, retention: null }]);
   const ids = [await publish(siteId), await publish(siteId), await publish(siteId)];
   const source = backupId => db.prepare('SELECT path FROM backups WHERE id=?').get(backupId).path;
-  // 1: authenticated .partial, not renamed. 2: a truncated .partial. 3: nothing written yet.
   await pipeline(await storage.openRead(source(ids[0])), await storage.openWrite(copyRow(ids[0], bucket).path + '.partial'));
   await pipeline(Readable.from([randomBytes(100)]), await storage.openWrite(copyRow(ids[1], bucket).path + '.partial'));
   db.prepare("UPDATE backup_copies SET status='copying' WHERE backup_id IN (?,?,?)").run(...ids);
@@ -393,25 +376,20 @@ test('API: site storage, copies in /api/state and history, retry, restore source
   const old = (await admin('GET', '/state')).body.backups.find(item => item.copies.length === 0);
   assert.ok(old, 'backups without copies carry an empty list');
   assert.doesNotMatch(JSON.stringify(state), /fixture-password|AKIAFIXTURE|BACKUP\/server-/, 'names only: no credential or storage path');
-  // Retry.
   response = await admin('POST', `/backups/${backupId}/copies/${dead}/retry`);
   assert.equal(response.status, 202); assert.equal(response.body.status, 'pending'); assert.ok(Date.parse(response.body.nextAttemptAt));
   assert.equal((await admin('POST', `/backups/${backupId}/copies/${bucket}/retry`)).status, 409);
   assert.equal((await admin('POST', `/backups/${backupId}/copies/nowhere/retry`)).status, 404);
-  // Restore from a chosen source: only a verified copy (checked before any server is contacted).
   response = await admin('POST', `/backups/${backupId}/restore-plan`, { serverId: randomUUID(), sourceTargetId: dead });
   assert.equal(response.status, 409); assert.equal(response.body.code, 'source_unavailable');
   assert.deepEqual(engine.restoreSources(db.prepare('SELECT * FROM backups WHERE id=?').get(backupId)).map(source => [source.name, source.role, source.status]), [['Local disk', 'main', 'verified'], ['API copies', 'copy', 'verified'], ['API dead box', 'copy', 'pending']]);
-  // A destination holding copies or used by a site cannot be removed.
   response = await admin('DELETE', `/storage-targets/${bucket}`);
   assert.equal(response.status, 409); assert.equal(response.body.code, 'destination_in_use');
   assert.equal(response.body.copies, 1); assert.equal(response.body.copyBackups, 1); assert.ok(response.body.bytes > 0);
   assert.deepEqual(response.body.copyForSites, [{ id: siteId, name: 'api.example' }]); assert.deepEqual(response.body.mainForSites, []);
   assert.match(response.body.error, /delete these copies first/);
   assert.deepEqual((await admin('GET', `/storage-targets/${bucket}/usage`)).body.copies, 1);
-  // "Delete these copies": pinned copies need a confirmation; then the worker removes them and the destination is free.
   db.prepare('UPDATE backups SET pinned=1 WHERE id=?').run(backupId);
-  // A backup whose main package aged out and that exists only here: deleting the copies needs its own confirmation.
   db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(backupId, db.prepare('SELECT path FROM backups WHERE id=?').get(backupId).path, stamp());
   assert.equal((await admin('GET', `/storage-targets/${bucket}/usage`)).body.onlyPackageBackups, 1);
   response = await admin('POST', `/storage-targets/${bucket}/copies/delete`, { includePinned: true });
@@ -431,7 +409,6 @@ test('API: site storage, copies in /api/state and history, retry, restore source
   response = await admin('DELETE', `/storage-targets/${bucket}`);
   assert.equal(response.status, 200); assert.equal(response.body.removed, true);
   assert.equal((await admin('GET', `/storage-targets/${bucket}/usage`)).status, 404);
-  // A destination that is a site's main destination is refused too.
   const mainOnly = s3Target(r2, { name: 'Main only', prefix: 'mainonly' });
   db.prepare('INSERT INTO site_storage VALUES(?,?,?) ON CONFLICT(site_id) DO UPDATE SET main_target_id=excluded.main_target_id').run(siteId, mainOnly, stamp());
   response = await admin('DELETE', `/storage-targets/${mainOnly}`);
@@ -459,7 +436,6 @@ test('2.10 retention on a backup whose main package aged out removes the row but
   const old = await publish(siteId, day(1)); await runCopies(); await publish(siteId, day(2)); await runCopies();
   await engine.retain(siteId);
   assert.ok(journal.mainRemoved(old));
-  // Exactly what 2.10 finishDeletion does with backups.path (the main path, already gone) and the row.
   const backup = db.prepare('SELECT * FROM backups WHERE id=?').get(old);
   if (await journal.fileExists(backup.path)) await storage.removeFile(backup.path);
   db.prepare('DELETE FROM backups WHERE id=?').run(old);
@@ -535,7 +511,6 @@ test('a copy never steps aside for a queued job that cannot start, and steps asi
   setCopies(siteId, [{ targetId: bucket, retention: null }]);
   const backupId = await publish(siteId);
   db.prepare("UPDATE backup_copies SET next_attempt_at=? WHERE status IN ('pending','failed') AND backup_id<>?").run(Date.now() + 86400000, backupId);
-  // A queued backup on a server whose previous job needs recovery: claimJob would not start it.
   const stuck = randomUUID(), queued = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(stuck, siteId, stamp());
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','queued','queued',?)").run(queued, siteId, stamp());
@@ -544,7 +519,6 @@ test('a copy never steps aside for a queued job that cannot start, and steps asi
     assert.equal((await import('../src/job-claim.js')).claimableJobExists(), false, 'the queued job is blocked');
     const copy = journal.claimCopy(); assert.equal(copy.backup_id, backupId);
     assert.equal((await copies.executeCopy(copy, engine.verifyEncrypted)).status, 'verified', 'the copy completes instead of looping');
-    // A claimable job: the copy steps aside, waits for the next tick, and after maxYields finishes regardless.
     db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(stuck);
     const other = await publish(siteId);
     db.prepare("UPDATE backup_copies SET next_attempt_at=? WHERE status IN ('pending','failed') AND backup_id<>?").run(Date.now() + 86400000, other);

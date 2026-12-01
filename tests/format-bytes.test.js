@@ -1,4 +1,3 @@
-// One decimal byte formatter for the whole app (shared/format-bytes.js): 1 KB = 1,000 bytes, 1 TB = 10^12.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatBytes } from '../shared/format-bytes.js';

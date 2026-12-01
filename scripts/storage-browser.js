@@ -1,6 +1,3 @@
-// Synthetic Storage page checks: S3 form validation, focus, errors, region derivation,
-// Object Lock confirmation/warnings, live status, reset, layout and SFTP regressions.
-// Uses a loopback fake S3 endpoint only; no real provider or Linux restore is exercised.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp,writeFile,rm } from 'node:fs/promises';
@@ -33,23 +30,19 @@ try{
  page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>consoleMessages.push(message.text()));
  page.on('request',request=>{if(request.method()==='POST'&&request.url().includes('/api/storage-targets'))posts.push(new URL(request.url()).pathname);});
  await page.goto(base);
- // A first administrator sign-in asks about update checks before anything else; answer it as a user would.
  await page.getByRole('dialog',{name:'Check GitHub daily for new versions?'}).getByRole('button',{name:'No, keep checks off'}).click();
  await page.getByRole('dialog').waitFor({state:'detached'});
  await page.getByRole('button',{name:'Storage',exact:true}).first().click();
- // S5: the live region exists before any action.
  assert.equal(await page.locator('p.sr-only[role="status"]').count(),1);
  await page.getByRole('button',{name:'Add storage destination',exact:true}).click();
  const form=page.locator('form.storage-form');
  await form.getByLabel('Destination name').fill('Fixture bucket');
  await choose('Other S3 service');
  await form.locator('input[name="bucket"]').waitFor();
- // B6: region follows the endpoint until edited.
  const region=form.locator('input[name="region"]'),endpoint=form.locator('input[name="endpoint"]');
  await endpoint.fill('https://s3.us-west-004.backblazeb2.com');assert.equal(await region.inputValue(),'us-west-004');
  await endpoint.fill('https://0123abcd.r2.cloudflarestorage.com');assert.equal(await region.inputValue(),'auto');
  await region.fill('eu-central-1');await endpoint.fill('https://s3.us-west-004.backblazeb2.com');assert.equal(await region.inputValue(),'eu-central-1');
- // B3: patterns are valid in Chrome and block malformed values before any request.
  await region.fill('NOT VALID REGION');await form.locator('input[name="bucket"]').fill('Bad_Bucket!!');
  await form.locator('input[name="accessKeyId"]').fill(fixture.credentials.accessKeyId);await form.locator('input[name="secretAccessKey"]').fill('wrong-secret');
  await form.getByRole('button',{name:'Test & connect'}).click();
@@ -57,7 +50,6 @@ try{
  assert.equal(await form.locator('input[name="bucket"]').evaluate(element=>element.validity.patternMismatch),true);
  assert.equal(posts.length,0,'Invalid values must not be posted');
  assert.ok(!consoleMessages.some(message=>/pattern attribute value/i.test(message)),consoleMessages.join('\n'));
- // B7: Compliance requires confirmation; warning compares lock days with retention.
  await form.getByLabel('Keep immutable copies with S3 Object Lock').check();
  await form.getByLabel('Object Lock mode').selectOption('COMPLIANCE');
  await form.getByText('Nobody can remove locked backups early, not even the account owner.',{exact:false}).waitFor();
@@ -72,7 +64,6 @@ try{
  await form.getByLabel('I understand locked backups cannot be deleted before the date, by anyone.').check();
  assert.equal(await submit.getAttribute('aria-disabled'),null);
  await form.getByLabel('Keep immutable copies with S3 Object Lock').uncheck();
- // B2 + B4 + B5: an upstream 401 keeps the session and form, focus stays on the button while busy, and the error is focused in the form.
  fixture.faults.status={status:401,code:''};fixture.faults.delayMs=1500;
  await submit.focus();await page.keyboard.press('Enter');
  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Testing…');
@@ -84,7 +75,6 @@ try{
  assert.equal(posts.filter(path=>path.endsWith('/s3/connect')).length,1,'Second Enter while busy is ignored');
  assert.equal(await form.locator('input[name="secretAccessKey"]').inputValue(),'wrong-secret');fixture.faults.delayMs=0;
  fixture.faults.status=null;
- // Successful connect: live status announced, form resets to SFTP without Object Lock (S6).
  await form.locator('input[name="secretAccessKey"]').fill(fixture.credentials.secretAccessKey);
  await submit.click();
  await page.locator('p.sr-only[role="status"]',{hasText:'Storage connected.'}).waitFor();
@@ -92,7 +82,6 @@ try{
  await page.getByRole('button',{name:'Add storage destination',exact:true}).click();
  assert.equal(await page.locator('.storage-dialog .cx-combo').innerText(),'Own server or NAS');
  assert.equal(await page.locator('form.storage-form input[name="endpoint"]').count(),0);
- // S2: 24px between stacked S3 rows and 44px selects at desktop and phone widths.
  await choose('Other S3 service');
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:900});
@@ -101,7 +90,6 @@ try{
   for(const height of await page.locator('form.storage-form select').evaluateAll(selects=>selects.map(select=>select.getBoundingClientRect().height)))assert.ok(Math.abs(height-(width<768?44:40))<1,'Select height '+height+' at '+width);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  }
- // Provider presets: defaults, endpoints built from region or account ID, hand-edited endpoints kept, footer in view, no focus style on pre-filled fields.
  await page.setViewportSize({width:1440,height:1000});
  await choose('Hetzner Storage Box');
  assert.equal(await form.locator('input[name="port"]').inputValue(),'23');
@@ -109,13 +97,11 @@ try{
  await choose('Own server or NAS');
  assert.equal(await form.locator('input[name="port"]').inputValue(),'22');
  await form.locator('summary').click();await form.getByText('ssh-keyscan -t ed25519',{exact:false}).waitFor();
- // A typed port and hostname survive a switch between SFTP providers; defaults only fill untouched fields.
  await form.locator('input[name="host"]').fill('my.nas.lan');await form.locator('input[name="port"]').fill('2222');
  await choose('Other SFTP server');
  assert.equal(await form.locator('input[name="port"]').inputValue(),'2222');assert.equal(await form.locator('input[name="host"]').inputValue(),'my.nas.lan');
  await form.locator('input[name="port"]').fill('22');await choose('Hetzner Storage Box');
  assert.equal(await form.locator('input[name="port"]').inputValue(),'22','A port the user typed is kept even when it equals another default');
- // Secrets never survive a type switch (SFTP <-> S3).
  await form.locator('input[name="password"]').fill('typed-sftp-secret');
  await choose('Amazon S3');
  await choose('Own server or NAS');
@@ -124,7 +110,6 @@ try{
  await choose('Cloudflare R2');await form.locator('input[name="secretAccessKey"]').fill('typed-s3-secret');await form.locator('input[name="accessKeyId"]').fill('typed-key');
  await choose('Own server or NAS');await choose('Cloudflare R2');
  assert.equal(await form.locator('input[name="secretAccessKey"]').inputValue(),'');assert.equal(await form.locator('input[name="accessKeyId"]').inputValue(),'');
- // A hand-edited AWS endpoint is not overwritten by a region change; emptying it lets the region build it again.
  await choose('Amazon S3');
  await form.locator('input[name="endpoint"]').fill('https://s3.custom.example.com');await form.locator('input[name="region"]').fill('eu-west-1');
  assert.equal(await form.locator('input[name="endpoint"]').inputValue(),'https://s3.custom.example.com');
@@ -156,21 +141,18 @@ try{
  assert.ok(await page.getByRole('dialog',{name:'Connect storage'}).getByRole('button',{name:'Test & connect',exact:true}).evaluate(button=>{const box=button.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;}),'Footer stays visible at 390 px');
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('dialog',{name:'Connect storage'}).getByRole('button',{name:'Cancel',exact:true}).click();await page.getByRole('dialog',{name:'Connect storage'}).waitFor({state:'detached'});
- // B4 + B5 on cards: keyboard focus stays on Test connection and failures appear in the card.
  fixture.faults.status={status:500,code:'InternalError'};
  const test=page.locator('.storage-card').getByRole('button',{name:'Test connection'});
  await test.focus();await page.keyboard.press('Enter');
  await page.locator('.storage-card [role="alert"]').waitFor({timeout:15000});
  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Test connection');
  fixture.faults.status=null;
- // SFTP regression: errors render in the same form alert, a double Enter posts once, session survives.
  await page.getByRole('button',{name:'Add storage destination',exact:true}).click();
  const sftp=page.locator('form.storage-form');
  await sftp.getByLabel('Destination name').fill('Closed SFTP');await sftp.locator('input[name="host"]').fill('127.0.0.1');await sftp.locator('input[name="port"]').fill('1');
  await sftp.locator('input[name="username"]').fill('fixture');await sftp.locator('input[name="password"]').fill('fixture-not-a-real-credential');
  await sftp.locator('input[name="hostKey"]').fill('SHA256:'+'A+/b'.repeat(10)+'abc');
  const before=posts.filter(path=>path.endsWith('/storage-targets/connect')).length;
- // Hold the request so both presses land while it is in flight; a closed port fails fast enough to finish in between.
  const hold=async route=>{await new Promise(resolve=>setTimeout(resolve,750));await route.continue();};
  await page.route('**/api/storage-targets/connect',hold);
  await sftp.getByRole('button',{name:'Test & connect'}).focus();await page.keyboard.press('Enter');await page.keyboard.press('Enter');

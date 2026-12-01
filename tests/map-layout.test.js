@@ -31,7 +31,6 @@ test('no overlaps (labels included) and sites sit beside their own server group'
  assert.ok(l.storage.every(t=>l.sites.every(s=>t.x>s.x+s.w)));
 });
 
-// Every line is a list of horizontal and vertical segments.
 const segments=p=>p.points.slice(1).map((q,i)=>[p.points[i],q]);
 const inside=(pt,r)=>pt[0]>r.x+0.5&&pt[0]<r.x+r.w-0.5&&pt[1]>r.y+0.5&&pt[1]<r.y+r.h-0.5;
 const hitsRect=(seg,r)=>{const [[x1,y1],[x2,y2]]=seg,minx=Math.min(x1,x2),maxx=Math.max(x1,x2),miny=Math.min(y1,y2),maxy=Math.max(y1,y2);return minx<r.x+r.w-0.5&&maxx>r.x+0.5&&miny<r.y+r.h-0.5&&maxy>r.y+0.5};
@@ -66,7 +65,6 @@ test('databases and domains come from existing site data and are never invented'
  assert.deepEqual(domainsOf(site),['a.example.com']);
  assert.deepEqual(databasesOf({id:'2'}),[]);assert.deepEqual(domainsOf({id:'2'}),[]);
 });
-// Alert nodes and lines (2.8.0): purely additive; nothing changes until a channel exists.
 test('without channels the layout has no alert nodes and is unchanged',()=>{
  const {servers,sites}=make(4,4),a=layoutMap(servers,sites,storageFor(sites)),b=layoutMap(servers,sites,{...storageFor(sites),alerts:{channels:[],rules:[{id:'r',channelId:'x',sourceKind:'docknest',sourceId:null,events:['backup.failed']}]}});
  assert.deepEqual(a,b);assert.equal(a.docknest,null);assert.deepEqual(a.alerts,[]);assert.deepEqual(a.rulePaths,[]);
@@ -85,7 +83,6 @@ test('alert lines reach their alert node',()=>{
  for(const p of l.rulePaths){
   const from=p.sourceKind==='docknest'?'docknest':p.sourceId,to=p.channelId,end=p.points.at(-1),node=l.alerts.find(a=>a.id===to);
   assert.ok(end[0]<node.x&&end[1]===node.in.y,'ends at the alert input');
-  // Curves run straight from port to port like a workflow canvas, so they may pass behind a card; they leave and enter on a card edge
   assert.ok(p.points[0][0]>=0&&p.d.startsWith('M'));
  }
  const top=Math.min(...[...l.servers,...l.sites,...l.storage].map(n=>n.y));

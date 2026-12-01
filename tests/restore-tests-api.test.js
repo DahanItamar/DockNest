@@ -1,7 +1,3 @@
-// Restore test API, scheduler and alerts (docs/restore-tests.md, "API contract", "Which backup and when", "Alerts"):
-// roles, CSRF, re-verification, validation codes, the manual rate limit, the card and detail shapes the UI builds on
-// (web/restore-tests/restore-tests-client.js), per-backup state, the schedule's due times and skips, and alert events.
-// The helper is faked; real Docker is covered by scripts/integration-restore-test.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -127,7 +123,6 @@ test('settings validation returns the contract codes', async () => {
   assert.equal(await code(good(null)), 'TEST_SERVER_REQUIRED');
   assert.equal(await code(good(live)), 'LIVE_SERVER_NOT_ALLOWED');
   assert.equal((await put(admin, siteId, good(null, { enabled: false }))).status, 200, 'off without a server is fine');
-  // Presets and custom values at the edges are accepted.
   for (const limits of [{ timeLimitMinutes: 10, memoryMb: 256, cpus: 0.5 }, { timeLimitMinutes: 120, memoryMb: 16384, cpus: 1.75 }]) assert.equal((await put(admin, siteId, good(testServer, limits))).status, 200);
   const cores = serverRow('two-cores', { cpus: 2 });
   const above = await put(admin, siteId, good(cores, { cpus: 2.25 }));
@@ -146,7 +141,6 @@ test('turning on the live server or internet needs a re-verification within 5 mi
     assert.equal(stale.status, 403); assert.equal(stale.body.code, 'REVERIFY_REQUIRED');
   }
   assert.equal((await put(admin, siteId, good(live, { allowLiveServer: true, allowInternet: true }))).status, 200);
-  // Already on: saving again (or turning them off) needs no new re-verification.
   assert.equal((await put(staleAdmin, siteId, good(live, { allowLiveServer: true, allowInternet: true, memoryMb: 2048 }))).status, 200);
   assert.equal((await put(staleAdmin, siteId, good(testServer))).status, 200);
   const detail = JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='restore_test.settings' AND target=? ORDER BY created_at DESC LIMIT 1").get(siteId).detail);
@@ -221,7 +215,6 @@ test('detail matches the contract; cancel, clean-up retry and acknowledge follow
   assert.equal(card.active, null);
   assert.deepEqual({ ...card.last, finishedAt: !!card.last.finishedAt }, { id: testId, result: 'failed', finishedAt: true, restoreSeconds: null, recovery: null, internet: false, failedStep: 'start_containers', reason: detail.reason, serverName: 'detail-test', source: null });
   assert.equal((await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}))).body.code, 'TEST_ACTIVE', 'a failed clean-up still holds the site’s one unfinished test');
-  // Acknowledge through the job's recovery route: administrators only, with the site name, and only when nothing is left.
   const jobId = rt.loadTest(testId).job_id;
   const ack = body => admin('POST', `/jobs/${jobId}/recovery`, body).then(json);
   assert.equal((await operator('POST', `/jobs/${jobId}/recovery`, { confirmation: 'detail', reviewedRemoteRecovery: true })).status, 403);
@@ -232,7 +225,6 @@ test('detail matches the contract; cancel, clean-up retry and acknowledge follow
   const unreachable = await ack({ confirmation: 'detail', reviewedRemoteRecovery: true });
   assert.equal(unreachable.status, 502); assert.doesNotMatch(unreachable.body.error, /192\.0\.2|ssh:/, 'remote output never reaches the browser');
   answers = {};
-  // Retry clean-up instead: administrators only.
   assert.equal((await operator('POST', `/restore-tests/${testId}/cleanup`, {})).status, 403);
   assert.equal((await json(await admin('POST', `/restore-tests/${testId}/cleanup`, {}))).status, 202);
   assert.equal((await drive(testId)).cleanup, 'done');
@@ -276,13 +268,11 @@ test('the card pages its history with a cursor', async () => {
 test('schedule: due 30 minutes after the next backup, waits while busy, skips plainly and never piles up', async () => {
   const nextBackup = new Date(now + 3 * 3600_000).toISOString();
   const { siteId, testServer } = fixture('sched', { policy: nextBackup });
-  db.prepare('UPDATE restore_test_settings SET enabled=0').run(); // only this site is scheduled here
+  db.prepare('UPDATE restore_test_settings SET enabled=0').run();
   const saved = (await put(admin, siteId, good(testServer, { cadence: 'daily' }))).body;
   assert.equal(saved.nextDueAt, new Date(Date.parse(nextBackup) + 30 * 60_000).toISOString());
-  // Changing a limit keeps the due time; changing the cadence sets a new one.
   assert.equal((await put(admin, siteId, good(testServer, { cadence: 'daily', memoryMb: 2048 }))).body.nextDueAt, saved.nextDueAt);
   assert.equal(scheduler.tickRestoreTestSchedule(), 0, 'not due yet');
-  // A ten-day outage: one test, and the next due time is in the future, one day step at a time.
   now = Date.parse(saved.nextDueAt) + 10 * 86_400_000 + 60_000;
   const busyJob = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','running','running',?)").run(busyJob, siteId, at());
@@ -297,7 +287,6 @@ test('schedule: due 30 minutes after the next backup, waits while busy, skips pl
   const scheduled = db.prepare("SELECT * FROM restore_tests WHERE site_id=? AND trigger='schedule'").all(siteId);
   assert.equal(scheduled.length, 1);
   assert.equal((await drive(scheduled[0].id)).result, 'passed');
-  // No verified backup: skipped with the plain reason, audited, and the due time moves on.
   db.prepare('UPDATE backups SET verified=0 WHERE site_id=?').run(siteId);
   now = next + 1000;
   assert.equal(scheduler.tickRestoreTestSchedule(), 0);
@@ -306,7 +295,6 @@ test('schedule: due 30 minutes after the next backup, waits while busy, skips pl
   assert.ok(Date.parse(skipped.next_due_at) > now);
   assert.equal(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='restore_test.skipped' AND target=? ORDER BY created_at DESC LIMIT 1").get(siteId).detail).reason, 'no_verified_backup');
   assert.equal((await json(await operator('GET', `/sites/${siteId}/restore-tests`))).body.settings.skipReason, 'Not tested: no verified backup yet.');
-  // Turning tests off clears the due time; the schedule then ignores the site.
   assert.equal((await put(admin, siteId, good(testServer, { enabled: false }))).body.nextDueAt, null);
 });
 
@@ -340,7 +328,6 @@ test('alerts: failed, couldn’t run, passed again and clean-up needs you, once 
   const credential = store.createCredential({ kind: 'telegram', name: 'Bot', config: { token: '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35) } }, 'test');
   const channel = store.createChannel({ kind: 'telegram', name: 'Phone', credentialId: credential.id, config: { chatId: '-1001234567890' } }, 'test');
   store.createRule({ channelId: channel.id, sourceKind: 'server', sourceId: testServer, events: ['restore_test.failed', 'restore_test.couldnt_run', 'restore_test.recovered', 'restore_test.needs_you'] }, 'test');
-  // A cursor from before 2.9.0 has no tests field: old tests are not replayed.
   const insert = (result, finishedAt, cleanup = 'done') => { const testId = randomUUID(); db.prepare("INSERT INTO restore_tests(id,site_id,backup_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at,finished_at,result,cleanup) VALUES(?,?,?,?,?,'schedule','{}','scheduler',?,?,?,?,?)").run(testId, siteId, backupId, finishedAt, testServer, finishedAt, finishedAt, finishedAt, result, cleanup); return testId; };
   insert('failed', '2026-01-01T01:00:00.000Z');
   db.prepare("INSERT INTO settings VALUES('alerts_cursor',?)").run(JSON.stringify({ jobs: '2026-01-01T02:00:00.000Z', moves: '2026-01-01T02:00:00.000Z' }));
@@ -357,7 +344,6 @@ test('alerts: failed, couldn’t run, passed again and clean-up needs you, once 
     'restore_test.needs_you|Restore test could not clean up on Ashburn-1. Open DockNest to check it.',
     'restore_test.recovered|Restore test passed again: alert.example.com on Ashburn-1 at 05:00 UTC.',
   ]);
-  // A site line (the live site) matches too, and the new events are part of the catalogue.
   assert.ok(events.EVENTS.includes('restore_test.needs_you'));
   assert.ok(store.ruleCreate.safeParse({ channelId: channel.id, sourceKind: 'site', sourceId: siteId, events: ['restore_test.failed'] }).success);
   assert.ok(events.ruleMatches({ enabled: true, events: ['restore_test.failed'], source_kind: 'server', source_id: live }, { type: 'restore_test.failed', serverId: live, targetServerId: testServer }));
@@ -374,11 +360,9 @@ test('no secrets in errors: a refused setting never echoes the request', async (
 test('review fixes: claimed-then-cancelled steps, one step job, nproc range, double acknowledge', async () => {
   const { siteId, testServer } = fixture('review');
   await put(admin, siteId, good(testServer));
-  // One active step job, however often the test is advanced.
   const { body: { id: testId, jobId } } = await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}));
   assert.equal(rt.advanceRestoreTest(testId), jobId); rt.tickRestoreTests();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE type='restore-test' AND json_extract(details,'$.testId')=?").get(testId).n, 1);
-  // Cancel after a worker claimed the first step: the step's own guard ends it cancelled.
   const claimed = claimJob();
   assert.equal(JSON.parse(claimed.details).testId, testId); assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status, 'test_running');
   assert.equal((await operator('POST', `/restore-tests/${testId}/cancel`, {})).status, 202);
@@ -386,13 +370,11 @@ test('review fixes: claimed-then-cancelled steps, one step job, nproc range, dou
   await executeJob(claimed);
   const ended = await drive(testId);
   assert.equal(ended.result, 'cancelled', 'the next tick ends it'); assert.equal(ended.cleanup, 'done');
-  // A withdrawn test_queued job is never claimed.
   now += 1000;
   const second = (await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}))).body;
   await operator('POST', `/restore-tests/${second.id}/cancel`, {});
   assert.equal(db.prepare('SELECT status,stage FROM jobs WHERE id=?').get(second.jobId).stage, 'cancelled');
   assert.notEqual(claimJob()?.id, second.jobId);
-  // Check space keeps a sane CPU count only.
   for (const [nproc, expected] of [[8, 8], [99999, 8], [0, 8]]) {
     answers = { 'restore-test-check': () => ({ ok: true, problems: [], facts: { nproc } }) };
     now += 1000;
@@ -401,7 +383,6 @@ test('review fixes: claimed-then-cancelled steps, one step job, nproc range, dou
     assert.equal(JSON.parse(db.prepare('SELECT capabilities FROM servers WHERE id=?').get(testServer).capabilities).cpus, expected, 'nproc ' + nproc);
   }
   answers = {};
-  // Two acknowledges at once: one wins, the other is NOT_NEEDED and writes no audit row.
   const failed = randomUUID();
   db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at,finished_at,result,cleanup) VALUES(?,?,?,?,'manual','{}','x',?,?,?,'failed','failed')").run(failed, fixture('ack').siteId, at(), testServer, at(), at(), at());
   const results = await Promise.allSettled([rt.acknowledgeRestoreTestCleanup(failed, 'a'), rt.acknowledgeRestoreTestCleanup(failed, 'b')]);
@@ -416,7 +397,6 @@ test('review fixes: re-verify whenever tests would run on the live server', asyn
   assert.equal((await put(staleAdmin, siteId, good(testServer))).status, 200, 'moving off the live server needs nothing');
   const back = await put(staleAdmin, siteId, good(live, { allowLiveServer: true }));
   assert.equal(back.status, 403); assert.equal(back.body.code, 'REVERIFY_REQUIRED', 'back onto the live server re-verifies');
-  // The site moves onto the test server: the opt-in was never given for it, so testing there needs it and a re-verify.
   db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(testServer, siteId);
   assert.equal((await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}))).body.code, 'LIVE_SERVER_NOT_ALLOWED');
   assert.equal((await put(staleAdmin, siteId, good(testServer, { allowLiveServer: true }))).body.code, 'REVERIFY_REQUIRED');
@@ -450,18 +430,15 @@ test('testing a copy: settings accept only the app copy destinations, old client
   assert.equal(saved.status, 200); assert.equal(saved.body.sourceTargetId, copyTarget);
   assert.ok(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='restore_test.settings' AND target=? ORDER BY created_at DESC LIMIT 1").get(siteId).detail).changed.includes('sourceTargetId'));
   assert.equal((await put(admin, siteId, good(testServer, { enabled: false }))).body.sourceTargetId, copyTarget, 'a client that does not know the field keeps the choice');
-  // Run test now uses the saved copy; before Copy backup records it, the detail names the copy asked for.
   db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,'verified',?,?,?)").run(backupId, copyTarget, `sftp:${copyTarget}:/home/docknest/${backupId}.enc`, at(), at(), at());
   const started = await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}));
   assert.equal(started.status, 202);
   assert.equal(rt.loadTest(started.body.id).limits.sourceTargetId, copyTarget);
   assert.deepEqual((await json(await operator('GET', `/restore-tests/${started.body.id}`))).body.source, { role: 'copy', name: 'Offsite SFTP', chosen: true });
   assert.equal((await drive(started.body.id)).result, 'passed');
-  // The app stops copying there: the saved choice stays valid and listed until the owner changes it.
   db.prepare('DELETE FROM site_storage_copies WHERE site_id=?').run(siteId);
   assert.equal((await put(admin, siteId, good(testServer, { enabled: false, sourceTargetId: copyTarget }))).status, 200);
   assert.deepEqual((await json(await operator('GET', `/sites/${siteId}/restore-tests`))).body.copyTargets.map(item => item.targetId), [copyTarget]);
-  // A due scheduled test with no verified copy there is skipped with a plain reason, never run on the main package.
   db.prepare("UPDATE backup_copies SET status='failed' WHERE backup_id=?").run(backupId);
   db.prepare('UPDATE restore_test_settings SET enabled=0').run();
   const due = (await put(admin, siteId, good(testServer, { cadence: 'daily', sourceTargetId: copyTarget }))).body;
@@ -480,10 +457,8 @@ test('testing a copy: after its destination is removed, saving clears the choice
   assert.equal((await put(admin, siteId, good(testServer, { sourceTargetId: targetId }))).body.sourceTargetId, targetId);
   db.prepare('DELETE FROM site_storage_copies WHERE target_id=?').run(targetId);
   db.prepare('DELETE FROM storage_targets WHERE id=?').run(targetId);
-  // Asking for it again while tests stay on is refused: tests never switch to the main storage on their own.
   const refused = await put(admin, siteId, good(testServer, { sourceTargetId: targetId }));
   assert.equal(refused.status, 400); assert.equal(refused.body.field, 'sourceTargetId');
-  // Turning tests off with the stale value, or a client that leaves the field out, saves main storage.
   const off = await put(admin, siteId, good(testServer, { enabled: false, sourceTargetId: targetId }));
   assert.equal(off.status, 200); assert.equal(off.body.sourceTargetId, null);
   db.prepare('UPDATE restore_test_settings SET source_target_id=? WHERE site_id=?').run(targetId, siteId);

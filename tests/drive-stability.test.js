@@ -5,7 +5,6 @@ import { buildConfig } from '../src/storage/rclone.js';
 import { fetchRootFolderId } from '../src/storage/drive-root.js';
 import { STILL_CHECKING, waitForTest } from '../web/storage-drives/test-poll.js';
 
-// A fake Google API on a local port: no network, no accounts.
 let mode = 'ok';
 const requests = [];
 const server = http.createServer((request, response) => {

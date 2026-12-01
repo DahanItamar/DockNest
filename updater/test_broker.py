@@ -1,13 +1,11 @@
-"""Unit tests of the host updater broker's request parsing, allow-lists, path handling and state machine.
-systemd, setpriv, Docker and root behaviour are proven only on Linux (docs/updater-threat-model.md P1 to P10)."""
 import base64, json, os, socket, stat, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also under python -I
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import broker as b  # noqa: E402
 
 RID = '4b0c9c1e-7d0f-4c55-9a0e-2a3c7b0d9f11'
-NOW = 1792663200.0  # 2026-10-22T10:00:00Z
+NOW = 1792663200.0
 SHA = 'a' * 40
 DIGEST = 'sha256:' + 'b' * 64
 
@@ -34,7 +32,7 @@ class RequestTests(unittest.TestCase):
             error = refused(request(action=action, version='not a version', extra=1))
             self.assertEqual((error.code, error.detail), ('invalid', 'action'), action)
         self.assertEqual(refused(request(action=...)).detail, 'action')
-        self.assertEqual(b.ACTIONS, ('upgrade',))  # no read-only check action and no self-update in 2.2.0
+        self.assertEqual(b.ACTIONS, ('upgrade',))
 
     def test_fields_types_and_shapes_are_strict(self):
         cases = [request(allowDataRollback=False), request(extra='x'), request(requestedBy=...), request(schema=2), request(schema=True),
@@ -50,7 +48,7 @@ class RequestTests(unittest.TestCase):
                  request(schema=10 ** 30), request()[:-1] + b',"n":NaN}', request()[:-1] + b',"f":1.5}', b'[]', b'"upgrade"', b'', b'{',
                  b' ' * 5000, request() + b'x']
         for raw in cases: self.assertEqual(refused(raw).code, 'invalid', raw[:40])
-        self.assertEqual(refused(b'{"action":"upgrade"' + b',"x":1' * 1000 + b'}').code, 'invalid')  # over 4 KiB
+        self.assertEqual(refused(b'{"action":"upgrade"' + b',"x":1' * 1000 + b'}').code, 'invalid')
 
     def test_parser_turns_memory_and_recursion_errors_into_invalid(self):
         for error in (MemoryError, RecursionError, KeyError):
@@ -69,7 +67,7 @@ class RequestTests(unittest.TestCase):
         finally: left.close(); right.close()
         left, right = socket.socketpair()
         try:
-            left.sendall(b'{"slow":')  # no half-close: the 2 s deadline ends it
+            left.sendall(b'{"slow":')
             with patch.object(b, 'READ_SECONDS', 0.2): self.assertEqual(self._read(right).detail, 'read deadline')
         finally: left.close(); right.close()
 
@@ -89,15 +87,12 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(b.cgroup_container('0::/custom/parent/%s' % cid, 'custom/parent'), cid)
         self.assertIsNone(b.cgroup_container('0::/custom/parent/%s' % cid))
         self.assertIsNone(b.cgroup_container('0::/user.slice/user-1000.slice/session-2.scope'))
-        self.assertIsNone(b.cgroup_container('0::/docker/%s\n1::/docker/%s' % (cid, 'd' * 64)))  # two containers: refuse
+        self.assertIsNone(b.cgroup_container('0::/docker/%s\n1::/docker/%s' % (cid, 'd' * 64)))
         self.assertIsNone(b.cgroup_container('0::/docker/%s/nested' % cid))
-        # The systemd form is anchored at the host's top-level system.slice: a same-uid host user cannot pass by
-        # nesting a cgroup with the api container's name inside its own delegated subtree.
         nested = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/system.slice/docker-%s.scope' % cid
         self.assertIsNone(b.cgroup_container(nested))
         self.assertIsNone(b.cgroup_container('1:name=systemd:/x/system.slice/docker-%s.scope' % cid))
         self.assertEqual(b.cgroup_container('1:name=systemd:/system.slice/docker-%s.scope\n0::/system.slice/docker-%s.scope' % (cid, cid)), cid)
-        # A refusal logs the peer's cgroup paths (not secret), bounded and printable, to diagnose cgroup_parent or LXC.
         self.assertEqual(b.cgroup_paths(nested + '\n1:name=systemd:/x\x1b\n'), nested[3:] + ',/x?')
         self.assertEqual(len(b.cgroup_paths('0::/' + 'a' * 1000)), 300)
         self.assertEqual(b.cgroup_paths(''), 'unknown')
@@ -113,13 +108,12 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(b.admit({**state, 'blocked': True}, self.req(), NOW, '2.2.0'), 'needs-host-ack')
         self.assertEqual(b.admit({**state, 'active': {'id': 'x'}}, self.req(), NOW, '2.2.0'), 'busy')
         self.assertEqual(b.admit({**state, 'ids': [RID]}, self.req(), NOW, '2.2.0'), 'duplicate')
-        # an id trimmed from the list but with a history record can never overwrite that audit record
         self.assertEqual(b.admit(state, self.req(), NOW, '2.2.0', lambda rid: rid == RID), 'duplicate')
         self.assertEqual(b.admit(state, self.req(at=NOW - 301), NOW, '2.2.0'), 'stale')
         self.assertEqual(b.admit(state, self.req(at=NOW + 301), NOW, '2.2.0'), 'stale')
         self.assertEqual(b.admit({**state, 'lastAccepted': {'id': 'y', 'at': NOW}}, self.req(), NOW, '2.2.0'), 'stale')
         for current in ('2.3.0', '2.3.1', '3.0.0'): self.assertEqual(b.admit(state, self.req(), NOW, current), 'version-refused', current)
-        self.assertIsNone(b.admit(state, self.req(), NOW, '2.3.0-rc.1'))  # a final release is newer than its own pre-release
+        self.assertIsNone(b.admit(state, self.req(), NOW, '2.3.0-rc.1'))
         self.assertEqual(b.admit(state, self.req(), NOW, 'garbage'), 'state-mismatch')
         self.assertEqual(b.admit({**state, 'exit4': {'v2.3.0': 2}}, self.req(), NOW, '2.2.0'), 'needs-host-ack')
         self.assertEqual(b.admit({**state, 'lastRunEnd': NOW - 59}, self.req(), NOW, '2.2.0'), 'rate-limited')
@@ -131,15 +125,13 @@ class PolicyTests(unittest.TestCase):
         state = b.new_state()
         self.assertIsNone(b.rate_limit_detail(state, NOW))
         self.assertEqual(b.rate_limit_detail({**state, 'lastRunEnd': NOW - 20}, NOW), {'limit': 'cooldown', 'retryAt': b.iso(NOW + 40)})
-        runs = [NOW - 3600 * i for i in range(1, 7)]  # six runs in the window, the oldest 6 h ago
+        runs = [NOW - 3600 * i for i in range(1, 7)]
         self.assertEqual(b.rate_limit_detail({**state, 'runs': runs, 'lastRunEnd': NOW - 3600}, NOW), {'limit': 'daily', 'retryAt': b.iso(NOW - 6 * 3600 + 86400)})
-        # when both apply the later time wins; a daily limit that ends sooner than the cooldown reports the cooldown
         late = [NOW - 86400 + 10 - i for i in range(6)]
         self.assertEqual(b.rate_limit_detail({**state, 'runs': late, 'lastRunEnd': NOW - 1}, NOW)['limit'], 'cooldown')
         self.assertEqual(b.response(False, 'rate-limited', {'limit': 'daily', 'retryAt': b.iso(NOW)}),
                          json.dumps({'accepted': False, 'code': 'rate-limited', 'limit': 'daily', 'retryAt': b.iso(NOW)}, separators=(',', ':')).encode())
         self.assertEqual(b.response(False, 'busy'), b'{"accepted":false,"code":"busy"}')
-        # a fractional end time rounds up to the next second, so the reported time is never early
         self.assertEqual(b.rate_limit_detail({**state, 'lastRunEnd': NOW - 20.4}, NOW), {'limit': 'cooldown', 'retryAt': b.iso(NOW + 40)})
         self.assertEqual(b.rate_limit_detail({**state, 'lastRunEnd': NOW - 20.0}, NOW)['retryAt'], b.iso(NOW + 40))
 
@@ -147,7 +139,6 @@ class PolicyTests(unittest.TestCase):
         for code, kept in ((2, []), (3, []), (0, [NOW]), (4, [NOW]), (5, [NOW]), (None, [NOW])):
             state = b.new_state(); b.accept(state, self.req(), NOW, {'pid': 1}); b.finish(state, code, NOW + 30)
             self.assertEqual((state['runs'], state['attempts']), (kept, [NOW]), code)
-        # Six refused runs no longer use up the day; the wider attempts cap still bounds them
         state = {**b.new_state(), 'attempts': [NOW - 600 * i for i in range(1, 7)]}
         self.assertIsNone(b.admit(state, self.req(), NOW, '2.2.0'))
         full = {**b.new_state(), 'attempts': [NOW - 600 * i for i in range(1, b.ATTEMPTS_PER_DAY + 1)]}
@@ -167,7 +158,7 @@ class PolicyTests(unittest.TestCase):
     def test_two_consecutive_rollbacks_for_one_target_block(self):
         state = b.new_state()
         self.run_once(state, 4); self.assertFalse(state['blocked']); self.assertEqual(state['exit4'], {'v2.3.0': 1})
-        self.run_once(state, 2, reason='jobs-active')  # a refusal in between does not reset the count
+        self.run_once(state, 2, reason='jobs-active')
         self.run_once(state, 4, reason='health-timeout')
         self.assertEqual((state['blocked'], state['blockedReason'], state['exit4']), (True, 'repeated-rollback', {'v2.3.0': 2}))
         self.assertEqual(b.admit(state, self.req(id='x'), NOW + 999, '2.2.0'), 'needs-host-ack')
@@ -186,10 +177,10 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(result['exitCode'], code); self.assertEqual(result['reason'], 'revert-failed')
         for code in (0, 2, 3):
             state = b.new_state(); self.run_once(state, code); self.assertFalse(state['blocked'], code)
-        for code in (1, 7, 130, 255):  # once the run step started, anything unexpected fails closed
+        for code in (1, 7, 130, 255):
             state = b.new_state(); self.run_once(state, code); self.assertEqual((state['blocked'], state['blockedReason']), (True, 'unexpected-exit'), code)
         state = b.new_state(); state['active'] = {'id': RID, 'target': 'v2.3.0', 'acceptedAt': NOW, 'runStepStarted': False}
-        b.finish(state, None, NOW, 'interrupted'); self.assertFalse(state['blocked'])  # nothing ran: no block
+        b.finish(state, None, NOW, 'interrupted'); self.assertFalse(state['blocked'])
         state = b.new_state(); self.assertEqual(self.run_once(state, 2, reason='made-up')['reason'], 'unknown')
 
     def test_ack_refused_while_a_run_is_active(self):
@@ -199,7 +190,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_reconcile_after_a_broker_crash(self):
         state = b.new_state(); state['active'] = {'id': RID, 'target': 'v2.3.0', 'acceptedAt': NOW, 'runStepStarted': False}
-        self.assertEqual(b.reconcile(state, None, NOW)['exitCode'], 2); self.assertFalse(state['blocked'])  # died in verify
+        self.assertEqual(b.reconcile(state, None, NOW)['exitCode'], 2); self.assertFalse(state['blocked'])
         for last, blocked in (({'requestId': RID, 'phase': 'cleanup', 'ok': True}, False), ({'requestId': RID, 'phase': 'done', 'ok': True}, False),
                               ({'requestId': RID, 'phase': 'build', 'ok': None}, True), ({'requestId': 'other', 'phase': 'done', 'ok': True}, True), (None, True)):
             state = b.new_state(); state['active'] = {'id': RID, 'target': 'v2.3.0', 'acceptedAt': NOW, 'runStepStarted': True}
@@ -248,7 +239,7 @@ class StatusTests(unittest.TestCase):
         current = b.new_current(RID, 'v2.3.0', NOW)
         self.assertEqual(set(current), {'requestId', 'target', 'acceptedAt', 'events', 'truncated'})
         b.add_event(current, 'verify', NOW); b.add_event(current, 'verify', NOW + 1); b.add_event(current, 'not-a-phase', NOW + 2)
-        b.add_event(current, 'build', NOW - 50)  # the broker's clock never goes backwards in the list
+        b.add_event(current, 'build', NOW - 50)
         self.assertEqual(current['events'], [{'phase': 'verify', 'at': b.iso(NOW)}, {'phase': 'build', 'at': b.iso(NOW)}])
         for i in range(40): b.add_event(current, ('start', 'health')[i % 2], NOW + i)
         self.assertEqual((len(current['events']), current['truncated']), (32, True))
@@ -281,27 +272,27 @@ class PathTests(unittest.TestCase):
     def test_status_file_checks(self):
         self.assertIsNone(b.read_work_status(self.fd, self.uid))
         self.write(b'{"phase":"build"}'); self.assertEqual(b.read_work_status(self.fd, self.uid), b'{"phase":"build"}')
-        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid + 1)  # not the checkout owner
+        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid + 1)
         os.link(os.path.join(self.dir, 'status.json'), os.path.join(self.dir, 'hard'))
-        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid)  # st_nlink 2
+        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid)
         os.unlink(os.path.join(self.dir, 'hard')); os.unlink(os.path.join(self.dir, 'status.json'))
         self.write(b'x', 'target'); os.symlink('target', os.path.join(self.dir, 'status.json'))
-        with self.assertRaises(OSError): b.read_work_status(self.fd, self.uid)  # O_NOFOLLOW
+        with self.assertRaises(OSError): b.read_work_status(self.fd, self.uid)
         os.unlink(os.path.join(self.dir, 'status.json')); os.mkfifo(os.path.join(self.dir, 'status.json'))
-        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid)  # a FIFO neither blocks nor is read
+        with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid)
         os.unlink(os.path.join(self.dir, 'status.json')); self.write(b'x' * (b.STATUS_CAP + 1))
         with self.assertRaises(ValueError): b.read_work_status(self.fd, self.uid)
 
     def test_published_status_is_read_back_without_following_links(self):
         self.assertIsNone(b.read_published(self.fd, 'status.json', self.uid))
         self.write(b'{"phase":"done"}'); self.assertEqual(b.read_published(self.fd, 'status.json', self.uid), b'{"phase":"done"}')
-        with self.assertRaises(ValueError): b.read_published(self.fd, 'status.json', self.uid + 1)  # not root's
+        with self.assertRaises(ValueError): b.read_published(self.fd, 'status.json', self.uid + 1)
         with self.assertRaises(ValueError): b.read_published(self.fd, '../status.json', self.uid)
         os.unlink(os.path.join(self.dir, 'status.json'))
         self.write(b'{"phase":"done","ok":true}', 'forged'); os.symlink('forged', os.path.join(self.dir, 'status.json'))
-        with self.assertRaises(OSError): b.read_published(self.fd, 'status.json', self.uid)  # O_NOFOLLOW
+        with self.assertRaises(OSError): b.read_published(self.fd, 'status.json', self.uid)
         os.unlink(os.path.join(self.dir, 'status.json')); os.mkfifo(os.path.join(self.dir, 'status.json'))
-        with self.assertRaises(ValueError): b.read_published(self.fd, 'status.json', self.uid)  # never blocks on a FIFO
+        with self.assertRaises(ValueError): b.read_published(self.fd, 'status.json', self.uid)
 
     def test_publish_is_atomic_0644_and_allow_listed(self):
         old = os.umask(0o077)
@@ -366,15 +357,14 @@ class HostCheckTests(unittest.TestCase):
         self.assertIn('digest', b.host_state_refusal('image', '2.2.0', 'v2.2.0', SHA, {'commit': SHA}, '2.2.0', digests))
 
     def test_missing_pin_carries_the_fixed_repair_marker_and_nothing_else_does(self):
-        # 2.11.1: a CLI upgrade before 2.11.1 left no pin; only that case tells the API to show --repair.
         pin = {'commit': SHA, 'digest': DIGEST}
         missing = b.host_state_refusal('source', '2.10.1', 'v2.10.1', SHA, None)
         self.assertIsInstance(missing, b.PinMissing); self.assertIn('HEAD', missing)
         self.assertEqual(b.mismatch_extra(missing), {'detail': 'pin-missing'})
         self.assertIsInstance(b.host_state_refusal('image', '2.10.1', 'v2.10.1', SHA, None, '2.10.1', [b.IMAGE + '@' + DIGEST]), b.PinMissing)
         self.assertEqual(b.response(False, 'state-mismatch', b.mismatch_extra(missing)), b'{"accepted":false,"code":"state-mismatch","detail":"pin-missing"}')
-        others = [b.host_state_refusal('source', '2.10.1', 'v2.10.1', 'c' * 40, pin),            # pinned to another commit
-                  b.host_state_refusal('source', '2.10.1', 'v2.10.0', SHA, None),                # tag disagrees (checked first)
+        others = [b.host_state_refusal('source', '2.10.1', 'v2.10.1', 'c' * 40, pin),
+                  b.host_state_refusal('source', '2.10.1', 'v2.10.0', SHA, None),
                   b.host_state_refusal('image', '2.2.0', 'v2.2.0', SHA, pin, '2.3.0', [b.IMAGE + '@' + DIGEST]),
                   b.host_state_refusal('image', '2.2.0', 'v2.2.0', SHA, {'commit': SHA}, '2.2.0', [b.IMAGE + '@' + DIGEST]),
                   'host check failed: OSError', '.git/shallow exists', 'free space 1 GiB is below 3 GiB']
@@ -401,7 +391,7 @@ class HostCheckTests(unittest.TestCase):
         self.assertIn('--expect-image-digest', b.capabilities_refusal(text, 'image'))
         self.assertIsNone(b.capabilities_refusal(json.dumps({'flags': list(b.REQUIRED_FLAGS) + ['--expect-image-digest'], 'statusProtocol': 1}), 'image'))
         self.assertIn('--upgrade-only', b.capabilities_refusal(text.replace('--upgrade-only', ''), 'source'))
-        self.assertIsNotNone(b.capabilities_refusal('', 'source'))  # an older upgrade.sh without --capabilities
+        self.assertIsNotNone(b.capabilities_refusal('', 'source'))
 
     def test_run_step_argv_and_privilege_drop(self):
         argv = b.run_argv('v2.3.0', SHA, RID)
@@ -450,7 +440,6 @@ def tlv(tag, content):
 
 def certificate(repo='1426164448', owner='125464728'):
     ext = lambda oid, value: tlv(0x30, tlv(0x06, b.oid_der(oid)) + tlv(0x04, tlv(0x0c, value.encode())))
-    # '2.5.29.' + '15' is split because the privacy audit reads 4-part OIDs as IP addresses.
     extensions = tlv(0xa3, tlv(0x30, ext('2.5.29.' + '15', 'x') + ext('1.3.6.1.4.1.57264.1.15', repo) + ext('1.3.6.1.4.1.57264.1.17', owner)
                                + tlv(0x30, tlv(0x06, b.oid_der('1.3.6.1.4.1.57264.1.12')) + tlv(0x04, tlv(0x0c, b'https://github.com/x')))))
     return tlv(0x30, tlv(0x30, tlv(0xa0, tlv(0x02, b'\x02')) + tlv(0x02, b'\x01' * 20) + extensions) + tlv(0x30, b'') + tlv(0x03, b'\0sig'))

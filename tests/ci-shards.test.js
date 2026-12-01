@@ -16,7 +16,6 @@ test('every Linux integration scenario is in exactly one shard, in the full run 
     assert.ok(LINUX_SHARDS[shard].length > 0, `shard ${shard} runs something`);
     assert.deepEqual(LINUX_SHARDS[shard], LINUX_SCENARIO_ORDER.filter(id => LINUX_SHARDS[shard].includes(id)), `shard ${shard} lists its scenarios in the full run order`);
   }
-  // Order rules the full run relies on, kept inside each shard.
   const shardWith = id => shardNumbers(LINUX_SHARDS).find(shard => LINUX_SHARDS[shard].includes(id));
   assert.equal(LINUX_SCENARIO_ORDER.at(-1), 'self-heal', 'self-heal (Docker daemon restart) runs last');
   assert.equal(LINUX_SHARDS[shardWith('self-heal')].at(-1), 'self-heal');
@@ -32,26 +31,22 @@ test('integration-linux.js runs every scenario through its table, and nothing ou
   const start = text.indexOf('\n  const scenarios={\n'), end = text.indexOf('\n  };\n', start);
   assert.ok(start > 0 && end > start, 'the scenario table exists');
   const table = text.slice(start + '\n  const scenarios={\n'.length, end), ids = [];
-  // One entry per scenario: an `'id':async()=>{` line and a `},` line at four spaces, comments, and a body deeper in.
   for (const line of table.split('\n')) {
     const entry = line.match(/^ {4}'([a-z0-9-]+)':async\(\)=>\{$/);
     if (entry) { ids.push(entry[1]); continue; }
     assert.ok(/^ {4}\},$/.test(line) || /^ {4}\/\/ /.test(line) || /^ {6}\S/.test(line), `unexpected line in the scenario table: ${line.slice(0, 80)}`);
   }
   assert.deepEqual(ids, [...LINUX_SCENARIO_ORDER], 'the table lists exactly LINUX_SCENARIO_ORDER, in that order');
-  // Outside the table and the INTEGRATION_ONLY branch, no scenario module is imported or called.
   const onlyStart = text.indexOf('\n  if (only) {\n'), onlyEnd = text.indexOf('\n  } else {\n', onlyStart);
   assert.ok(onlyStart > 0 && onlyEnd > onlyStart && onlyEnd < start, 'the INTEGRATION_ONLY branch comes before the table');
   const rest = text.slice(0, onlyStart) + text.slice(onlyEnd, start) + text.slice(end);
   assert.doesNotMatch(rest, /await run[A-Z]\w*\(/, 'every scenario call sits inside the scenario table');
   assert.deepEqual([...rest.matchAll(/import\('\.\/(integration-[\w-]+)\.js'\)/g)].map(match => match[1]), ['integration-zip'], 'the shared core imports only the ZIP helper');
-  // Every scenario module in scripts/ is wired into the run (or is a helper or a separate workflow's entry point).
   const modules = (await readdir(new URL('../scripts/', import.meta.url))).filter(name => /^integration-[\w-]+\.js$/.test(name)).map(name => name.slice(0, -3));
   for (const name of modules) {
     if (['integration-linux', 'integration-zip', 'integration-env-live'].includes(name)) continue;
     assert.ok(text.includes(`import('./${name}.js')`), `${name}.js is run by integration-linux.js`);
   }
-  // The selection: the full run without INTEGRATION_SHARD, a shard's own list with it.
   assert.match(text, /const selected=shard\?shardOf\(LINUX_SHARDS,shard\):LINUX_SCENARIO_ORDER;/);
   assert.match(text, /if \(shard\) evidence\.shardResult = 'passed';/);
   assert.match(text, /evidence\.status = only \|\| shard \? 'partial' :/);
@@ -66,7 +61,6 @@ test('every browser suite the single browser job ran is in exactly one browser s
   for (const id of BEFORE_SPLIT) assert.ok(all.includes(id), `test:${id} still runs in CI`);
   const scripts = JSON.parse(await read('package.json')).scripts;
   for (const id of all) assert.ok(scripts[`test:${id}`], `test:${id} exists in package.json`);
-  // A package.json script that runs a browser suite must be in a shard or explicitly outside CI.
   const browserSuites = Object.entries(scripts).filter(([name, command]) => name.startsWith('test:') && /scripts\/[\w-]*browser[\w-]*\.js/.test(command)).map(([name]) => name.slice(5));
   for (const id of browserSuites) assert.equal(all.filter(item => item === id).length + BROWSER_NOT_IN_CI.filter(item => item === id).length, 1, `test:${id} is in one browser shard or in BROWSER_NOT_IN_CI`);
   for (const id of BROWSER_NOT_IN_CI) assert.ok(browserSuites.includes(id), `BROWSER_NOT_IN_CI names a real browser suite: ${id}`);
@@ -110,7 +104,6 @@ test('shard evidence merges into one full-run evidence file', () => {
   assert.deepEqual(merged.shards.map(item => item.shard), [1, 2]);
   for (const key of ['shard', 'shardResult', 'coreChecks', 'scenarioChecks', 'only']) assert.ok(!(key in merged), key);
   assert.equal(merge([shardRun(1), shardRun(2)]).status, 'passed');
-  // A field the shared core sets reaches every shard with the same value and is kept once.
   assert.equal(merge([shardRun(1, { coreFact: 1 }), shardRun(2, { coreFact: 1 })]).coreFact, 1);
 });
 
@@ -125,13 +118,10 @@ test('the evidence merge fails closed', () => {
   assert.throws(() => merge([shardRun(1), shardRun(2, { status: 'passed' })]), /Shard 2 did not pass/);
   assert.throws(() => merge([shardRun(1), shardRun(2, { only: 'launch' })]), /single-scenario run/);
   assert.throws(() => merge([shardRun(1), shardRun(2, { formatVersion: 1 })]), /unsupported format/);
-  // A shard that ran a scenario its map entry does not hold (or skipped one).
   assert.throws(() => merge([shardRun(1, { scenarios: ['one'], scenarioChecks: { one: 1 }, checks: ['core A', 'core B', 'one check'] }), shardRun(2)]), /other scenarios/);
-  // The same scenario in two shards.
   const twice = { 1: ['one', 'two'], 2: ['two'] };
   const run = (shard, scenarios) => ({ ...shardRun(1), shard, scenarios, scenarioChecks: Object.fromEntries(scenarios.map(id => [id, 1])), checks: ['core A', 'core B', ...scenarios.map(id => id)] });
   assert.throws(() => mergeLinuxShardEvidence([run(1, ['one', 'two']), run(2, ['two'])], { release: SHA, map: twice, order: ['one', 'two'] }), /ran in two shards/);
-  // Every scenario of the full run, no fewer.
   assert.throws(() => merge([shardRun(1), shardRun(2)], { order: [...ORDER, 'four'] }), /did not run every scenario/);
   assert.throws(() => merge([shardRun(1), shardRun(2, { checks: ['core A', 'other', 'three check'] })]), /shared core checks differ/);
   assert.throws(() => merge([shardRun(1), shardRun(2, { checks: ['core A', 'core B', 'three check', 'extra'] })]), /do not add up/);

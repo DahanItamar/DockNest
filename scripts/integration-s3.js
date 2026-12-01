@@ -1,13 +1,8 @@
-// Real backup and restore through S3-compatible storage (a MinIO-compatible server on the runner).
-// The site is captured to S3 on the source host and restored on the second host; the SFTP destination is selected
-// again afterwards so later scenarios are unchanged. Credentials are throwaway values and are never printed.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const image=process.env.S3_SERVER_IMAGE||'pgsty/minio:RELEASE.2026-06-18T00-00-00Z@sha256:dacff8306a6e0a734518533992dbdcca26bc1ca47f77cf47cb9945725f92b29b';
 
-// Starts a throwaway MinIO-compatible server and registers it as a storage destination.
-// Returns {targetId, stop}; `stop` removes the server. Shared by the S3 and backup-copies scenarios.
 export async function startS3Fixture({run,until,db,label='QA S3'}){
  const name='docknest-qa-s3-'+randomBytes(4).toString('hex'),accessKeyId='qa'+randomBytes(10).toString('hex'),secretAccessKey=randomBytes(24).toString('hex');
  const {seal}=await import('../src/crypto.js');

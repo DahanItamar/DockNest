@@ -6,7 +6,6 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// Every outbound attempt is recorded from before the server loads: fetch, DNS lookups and socket connects.
 const realFetch = globalThis.fetch, fetches = [], outbound = [];
 globalThis.fetch = async url => { fetches.push(String(url)); return String(url).startsWith('https://api.github.com/') ? new Response(JSON.stringify([{ tag_name: 'v99.0.0', draft: false, prerelease: false, published_at: '2026-10-22T08:00:00Z', name: 'Future' }]), { headers: { 'content-type': 'application/json' } }) : new Response('', { status: 404 }); };
 const connect = net.Socket.prototype.connect, lookup = dns.lookup;

@@ -1,5 +1,3 @@
-// Linked apps (docs/linked-apps.md): links between apps computed from discovery facts, strongest kind per pair, the
-// containers no app backs up, and the database rule shared with the remote helper.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +6,6 @@ import { imageLooksLikeDatabase, containerIsDatabase } from '../shared/database-
 
 const fact = (name, fields = {}) => ({ name, image: 'demo/app:1', project: null, service: null, networks: [], volumes: [], binds: [], links: [], dependsOn: [], ...fields });
 const on = (...names) => names;
-// Owners by container name, as the server's lookup returns them.
 const owners = map => name => (map[name] ? { siteId: map[name], name: map[name] } : null);
 const byImage = container => imageLooksLikeDatabase(container.image);
 const compute = (facts, map) => computeAppLinks(facts, owners(map), byImage);
@@ -143,7 +140,6 @@ test('1000 containers sharing 32 networks and 32 volumes finish in well under 20
   const started = performance.now(), view = compute(facts, map), elapsed = performance.now() - started;
   assert.ok(elapsed < 200, `took ${elapsed} ms`);
   assert.equal(view.hubs.length, 32); assert.equal(view.links.length, 4950, 'every pair of the 100 apps shares volumes');
-  // 4950 pairs times 32 volumes is beyond the evidence budget: every pair is found, some details are left out.
   assert.equal(view.links[0].kind, 'volume'); assert.equal(view.partial, true);
 });
 

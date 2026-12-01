@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// A fake broker socket and fake status files drive the real server; nothing here touches GitHub, Docker or a host.
 const realFetch = globalThis.fetch, fetches = [];
 globalThis.fetch = async url => { fetches.push(String(url)); throw new Error('no outbound calls in this test'); };
 const root = await mkdtemp(join(tmpdir(), 'docknest-update-requests-')), updaterDir = join(root, 'updater'), statusDir = join(updaterDir, 'status');
@@ -19,7 +18,6 @@ const { db, id } = await import('../src/db.js');
 const { digest, seal } = await import('../src/crypto.js');
 const current = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, TARGET = 'v99.0.0';
 
-// Fake broker: records each request and answers as `answer` says (an object, a raw string, or null to drop the connection).
 const received = [];
 let answer = request => ({ accepted: true, id: request.id });
 const broker = net.createServer({ allowHalfOpen: true }, connection => {
@@ -141,7 +139,6 @@ test('the public progress shows only the allowed fields and never the request id
   assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before, 'serving progress writes nothing');
   const admin = await (await upd('/status')).json();
   assert.equal(admin.requestId, requestId); assert.equal(admin.state, 'running'); assert.equal(admin.warning, 'SECRET-WARNING'); assert.equal(admin.error, null);
-  // Additive report fields (docs/update-center.md section 7.1): typed values only, events as {phase, at}.
   assert.deepEqual(admin.events.map(event => Object.keys(event).sort()), admin.events.map(() => ['at', 'phase']));
   for (const key of ['reason', 'refusal', 'installMode', 'updaterVersion', 'env', 'fromSchema', 'toSchema', 'acceptedAt']) assert.ok(key in admin, key);
   assert.equal(admin.secret, undefined);
@@ -252,16 +249,13 @@ const ago = ms => new Date(Date.now() - ms).toISOString();
 test('a submitted request the broker never ran: lost after 10 minutes while the broker is alive, after the hard stop plus 5 minutes when it is not', async () => {
   const submitted = async (publish) => { await reset(); await put('service.json', service()); const requestId = await start(); if (publish) await publish(requestId); else await rm(join(statusDir, 'service.json')); return requestId; };
   const age = async (requestId, ms) => { db.prepare('UPDATE update_requests SET requested_at=? WHERE id=?').run(ago(ms), requestId); await updates.sync(); return row(requestId).state; };
-  // (a) idle broker (no run, so no heartbeat by design) or a fresh heartbeat on another run: it never carried this id.
   for (const publish of [async () => put('service.json', service()), async () => put('service.json', service({ requestId: id(), heartbeatAt: stamp(Date.now()) }))]) {
     const requestId = await submitted(publish);
     assert.equal(await age(requestId, 9 * 60000), 'submitted', 'inside 10 minutes'); assert.equal((await call('/api/state')).status, 423);
     assert.equal(await age(requestId, 11 * 60000), 'lost'); assert.equal((await call('/api/state')).status, 200);
   }
-  // A trace of the id (status or current) means it ran: never the never-ran rule.
   let requestId = await submitted(async () => put('service.json', service()));
   await put('status.json', status(requestId, { phase: 'fetch' })); assert.equal(await age(requestId, 11 * 60000), 'running');
-  // (b) no service.json, or a heartbeat that stopped: nothing can still run past the hard stop plus 5 minutes.
   for (const publish of [null, async () => put('service.json', service({ requestId: id(), heartbeatAt: stamp(Date.now() - 600000) }))]) {
     requestId = await submitted(publish);
     assert.equal(await age(requestId, 11 * 60000), 'submitted', 'a dead broker is not given up on after 10 minutes');
@@ -322,14 +316,12 @@ test('broker refusals map to their codes, finish the row as refused and release 
     const saved = db.prepare('SELECT state,refusal FROM update_requests').get(); assert.deepEqual({ ...saved }, { state: 'refused', refusal });
     assert.equal((await call('/api/state')).status, 200);
   }
-  // 2.4.1: a rate-limited refusal passes its limit and retry time through; garbage detail is dropped.
   const retryAt = '2026-10-23T14:05:00Z';
   for (const [detail, want] of [[{ limit: 'daily', retryAt }, { limit: 'daily', retryAt }], [{ limit: 'cooldown', retryAt }, { limit: 'cooldown', retryAt }], [{ limit: 'weekly', retryAt }, {}], [{ limit: 'daily', retryAt: 'soon' }, {}]]) {
     await reset(); await put('service.json', service()); answer = () => ({ accepted: false, code: 'rate-limited', ...detail });
     const response = await upd('/requests', { method: 'POST', body: { version: TARGET } }), body = await response.json();
     assert.equal(response.status, 429); assert.equal(body.code, 'UPDATER_RATE_LIMITED'); assert.equal(body.limit, want.limit); assert.equal(body.retryAt, want.retryAt);
   }
-  // 2.11.1: a pin-missing state-mismatch is kept on the row, passed to the browser and leaves the offer startable.
   await reset(); await put('service.json', service()); answer = () => ({ accepted: false, code: 'state-mismatch', detail: 'pin-missing' });
   let response = await upd('/requests', { method: 'POST', body: { version: TARGET } }), body = await response.json();
   assert.deepEqual([response.status, body.code, body.refusal, body.detail], [409, 'UPDATER_STATE_MISMATCH', 'state-mismatch', 'pin-missing']);
@@ -338,7 +330,6 @@ test('broker refusals map to their codes, finish the row as refused and release 
   assert.deepEqual([state.state, state.offer.blocked, state.offer.notice.code], ['update-available', null, 'UPDATER_PIN_MISSING']);
   answer = request => ({ accepted: true, id: request.id }); response = await upd('/requests', { method: 'POST', body: { version: TARGET } });
   assert.equal(response.status, 202, 'after --repair on the host the next request reaches the broker again');
-  // An older broker sends no detail: the generic, sticky state-mismatch as before.
   await reset(); await put('service.json', service()); answer = () => ({ accepted: false, code: 'state-mismatch' });
   body = await (await upd('/requests', { method: 'POST', body: { version: TARGET } })).json(); assert.equal(body.detail, undefined);
   assert.equal(db.prepare('SELECT reason FROM update_requests').get().reason, null);
@@ -402,7 +393,6 @@ test('history lists in-app runs and command-line versions, newest first, with a 
   const second = await (await upd('/history?limit=1&cursor=' + first.next)).json();
   assert.equal(second.items[0].id, a);
   assert.equal((await upd('/history?cursor=garbage')).status, 400); assert.equal((await upd('/history', { as: 2 })).status, 403);
-  // One past request's admin status, for its Recent updates report: same fields as /status, admin only.
   const one = await (await upd('/requests/' + a)).json(), latest = await (await upd('/status')).json();
   assert.equal(one.requestId, a); assert.equal(one.state, 'rolled_back'); assert.equal(one.to, 'v2.5.0');
   assert.deepEqual(Object.keys(one).sort(), Object.keys(latest).sort());

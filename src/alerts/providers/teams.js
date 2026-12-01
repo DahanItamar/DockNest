@@ -1,6 +1,3 @@
-// Microsoft Teams, Workflows only (docs/alert-channels.md, "Microsoft Teams (Workflows)"). The old Office 365 connector
-// ("Incoming Webhook") is being retired by Microsoft and is not supported. The help names no date: Microsoft has moved it
-// more than once. The workflow answers 202 when it accepts the request, before it posts, so a test never says "Delivered".
 import { z } from 'zod';
 import { parts, cut, urlField, failure, field, freeze } from './common.js';
 
@@ -28,8 +25,6 @@ export default freeze({
   target: () => ({ hosts: TEAMS_HOSTS }),
   format: (message, values) => {
     const { title, where, reason, url } = parts(message);
-    // TextBlocks read a Markdown subset, so "[text](url)" in a site name would become a link. A zero-width space between
-    // "]" and "(" keeps the text as typed and never makes a link.
     const block = (value, extra = {}) => ({ type: 'TextBlock', text: cut(noLink(value), 1000), wrap: true, ...extra });
     const body = [block(title, { weight: 'Bolder', size: 'Medium' }), where && block(where), reason && block(reason)].filter(Boolean);
     const card = { type: 'AdaptiveCard', version: '1.4', body, ...(url ? { actions: [{ type: 'Action.OpenUrl', title: 'Open job', url }] } : {}) };
@@ -37,6 +32,5 @@ export default freeze({
   },
   explain: status => failure('Teams', status, { login: [401, 403, 404, 410], loginText: 'Teams does not accept this workflow URL. Copy the URL from the workflow again and paste it.', otherText: 'Teams refused the message. Check that the workflow accepts a message request.' }),
   unreachable: 'Teams could not be reached.',
-  // Shown after a test: a 202 only means the workflow took the request.
   testNote: 'Sent to Teams. If it does not appear, open the workflow’s run history.',
 });

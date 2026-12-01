@@ -1,6 +1,6 @@
 import hashlib, json, os, pathlib, secrets, shutil, subprocess, tempfile, unittest
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 from helper import service_contracts, validate_database_contracts, data_checks, shutdown_evidence, restart_services, mongo_query, MONGO_SHELL_SCRIPT, MONGO_EVAL_SCRIPT
 
 PASSWORD = secrets.token_urlsafe(24)
@@ -19,7 +19,6 @@ def fixture():
 
 
 def mongod(version):
-    """`docker exec <id> <binary> --version`: only mongod exists in the container."""
     def binary(args, **_):
         if args[-2] == 'mongod': return ('db version v' + version + '\nBuild Info: {\n    "version": "' + version + '"\n}').encode()
         raise subprocess.CalledProcessError(127, args)
@@ -37,7 +36,6 @@ CLEAN_STOP = log({'s': 'I', 'c': 'CONTROL', 'id': 23377, 'msg': 'Received signal
 
 class MongoContracts(unittest.TestCase):
     def setUp(self):
-        # The contract probes `docker logs --tail 0` before any stop; tests have no Docker daemon.
         real = subprocess.run
         def readable_logs(args, *rest, **kwargs):
             if list(args[:4]) == ['docker', 'logs', '--tail', '0']: return subprocess.CompletedProcess(args, 0, b'', b'')

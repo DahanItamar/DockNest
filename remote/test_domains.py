@@ -1,11 +1,7 @@
-"""Proxy routes for the domain path (docs/domains.md). Run: python3 remote/test_domains.py
-Proves each adapter (nginx, Nginx Proxy Manager, Caddy JSON and Caddyfile, Traefik labels) returns only hosts, ports,
-upstreams and certificate file names, that the shared matcher finds the right container, that the Caddy admin call is a
-loopback GET with a 1 MB limit, and that a secret written in any configuration never reaches the output."""
 import json, os, pathlib, shutil, sys, tempfile, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'domains'
@@ -142,7 +138,6 @@ def can_link():
 
 
 class ConfigFileTests(unittest.TestCase):
-    """A container that controls a config folder cannot make the root helper follow a link or hang on a FIFO."""
     @unittest.skipUnless(can_link(), 'symbolic links need privileges on this system')
     def test_a_symbolic_link_is_refused_in_container_folders_and_followed_on_the_host(self):
         with tempfile.TemporaryDirectory() as data:

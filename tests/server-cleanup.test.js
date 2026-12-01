@@ -1,6 +1,3 @@
-// Server cleanup API (docs/server-cleanup.md): admin only with CSRF, what DockNest sends as protected, the busy rules,
-// one-use previews that cannot be widened, the audit record and the result summary. The helper is faked; its own
-// protection rules are in remote/test_cleanup.py and real Docker runs in scripts/integration-cleanup.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -77,7 +74,6 @@ test('protection lists: every site container, the volumes recent backups list, a
   backupRow(shop, { containers: [{ Config: { Labels: { 'com.docker.compose.project': 'shop' } }, Mounts: [{ Type: 'volume', Name: 'shop_data' }, { Type: 'bind', Source: '/srv/shop' }] }] });
   const archived = siteRow(server, 'old blog', { containers: ['blog'] });
   db.prepare('INSERT INTO site_archives VALUES(?,?)').run(archived, at());
-  // Moved to `other`: the site row points there now, its stopped old copy stays here until the move ends.
   const moved = siteRow(other, 'moved', { containers: ['moved-app'] });
   backupRow(moved, { containers: [{ Mounts: [{ Type: 'volume', Name: 'moved_data' }] }] });
   db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at,retain_until) VALUES(?,?,?,?,'completed','{}','{}','h','qa',?,?,?)").run(randomUUID(), moved, server, other, at(), at(), new Date(Date.now() + 6 * 86400000).toISOString());
@@ -109,11 +105,9 @@ test('scan sends protection, returns a preview with sizes and plain reasons, and
   assert.ok(scan.body.items.every(item => !('fingerprint' in item)), 'fingerprints stay on the server side');
   assert.deepEqual(scan.body.protected.map(item => item.reason), ['site', 'unknown'], 'a reason this release does not know reads as unknown, and the item stays kept');
 
-  // Not in the preview: refused before anything runs.
   const before = calls.length;
   const widened = await json(await admin(`/servers/${server}/cleanup`, { token: scan.body.token, items: [{ kind: 'volumes', id: 'shop_data' }] }));
   assert.equal(widened.status, 400); assert.equal(widened.body.code, 'NOT_IN_PREVIEW'); assert.equal(calls.length, before);
-  // Another admin cannot use this admin's preview.
   assert.equal((await json(await otherAdmin(`/servers/${server}/cleanup`, { token: scan.body.token, items: [{ kind: 'images', id: scan.body.items[1].id }] }))).body.code, 'PREVIEW_EXPIRED');
 
   const chosen = scan.body.items.filter(item => item.kind !== 'containers').map(({ kind, id }) => ({ kind, id }));
@@ -128,7 +122,6 @@ test('scan sends protection, returns a preview with sizes and plain reasons, and
   const [entry] = audits(server);
   assert.equal(entry.actor, admin.id);
   assert.deepEqual({ ...entry.detail, items: entry.detail.items.length }, { result: 'partial', requested: 3, removed: 2, skipped: 1, failed: 0, bytes: 6200, items: 2 });
-  // A preview is used once.
   assert.equal((await json(await admin(`/servers/${server}/cleanup`, { token: scan.body.token, items: chosen }))).body.code, 'PREVIEW_EXPIRED');
   applyReply = null;
 });
@@ -142,12 +135,10 @@ test('clean refuses while a backup, restore, restore test or running move uses t
   assert.equal(scan.busy, 'A backup is running on this server.');
   assert.equal(clean.status, 409); assert.equal(clean.body.code, 'SERVER_BUSY');
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(job);
-  // A restore onto this server from a site that lives elsewhere.
   const elsewhere = siteRow(other, 'elsewhere', { containers: ['x'] }), restore = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(restore, elsewhere, at(), JSON.stringify({ targetServerId: server }));
   ({ clean } = await attempt()); assert.equal(clean.body.error, 'A restore is running on this server. Clean up after it finishes.');
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(restore);
-  // A restore test that started on this server holds it until its clean-up is done.
   const testRow = randomUUID();
   db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at) VALUES(?,?,?,?,'manual','{}','qa',?,?)").run(testRow, elsewhere, at(), server, at(), at());
   ({ clean } = await attempt()); assert.equal(clean.body.error, 'A restore test is running on this server. Clean up after it finishes.');
@@ -189,7 +180,6 @@ test('a scheduled backup cannot be claimed while a clean runs, and runs right af
   const scan = await json(await admin(`/servers/${server}/cleanup/scan`));
   let claimedDuring = 'not tried', queued = null;
   applyReply = request => {
-    // The worker's scheduler queues a backup mid-clean; the claim must defer it, not fail it.
     assert.equal(cleanupHeld(server), true, 'the hold is in the database, visible to the worker process');
     queued = enqueueBackup(site, 'scheduler');
     claimedDuring = claimJob();

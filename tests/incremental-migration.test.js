@@ -1,5 +1,3 @@
-// Incremental backups, upgrade safety (docs/incremental-backups.md "Upgrade safety"): migration 12 is additive, a
-// 2.11.1 database keeps working unchanged until the owner turns the option on, and 2.11.1 code keeps running on it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,7 +35,6 @@ test('migration 12 adds only its two tables and indexes, and the 2.11 positional
     const added = schema(db).filter(row => !before.some(item => item.name === row.name)).map(row => row.name).sort();
     assert.deepEqual(added, ['backup_chain_links', 'backup_chain_links_chain', 'backup_chain_links_parent', 'site_incremental']);
     for (const row of before) assert.deepEqual(schema(db).find(item => item.name === row.name), row, 'unchanged: ' + row.name);
-    // 2.11 (src/server.js, scripts and tests) inserts positionally into these tables.
     db.exec("INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES('server','Server','host.invalid',22,'root','sealed','" + 'a'.repeat(64) + "','2026-10-28')");
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run('site', 'server', 'Site', '{}', '2026-10-28');
     db.prepare('INSERT INTO policies VALUES (?,0,?,?,7,NULL)').run('site', '0 2 * * *', 'UTC');
@@ -45,12 +42,10 @@ test('migration 12 adds only its two tables and indexes, and the 2.11 positional
     db.exec("INSERT INTO backups VALUES('full','site','job','2026-10-28','fixture/full.enc',10,'" + 'b'.repeat(64) + "','{}',0,1,'2026-10-28')");
     db.exec("INSERT INTO backups VALUES('increment','site','job','2026-10-29','fixture/increment.enc',10,'" + 'c'.repeat(64) + "','{}',0,1,'2026-10-29')");
     db.exec("INSERT INTO backup_chain_links VALUES('full','full','chain',NULL,0),('increment','incremental','chain','full',1)");
-    // 2.11 retention deletes a row as it always did: the link row follows, and deleting a parent never fails.
     db.exec("DELETE FROM backups WHERE id='full'");
     assert.deepEqual(db.prepare('SELECT backup_id FROM backup_chain_links').all().map(row => row.backup_id), ['increment']);
     db.exec("DELETE FROM backups WHERE id='increment'");
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backup_chain_links').get().n, 0);
-    // The constraints of the new tables.
     assert.throws(() => db.exec("INSERT INTO site_incremental(site_id,enabled,interval) VALUES('site',1,31)"), /CHECK/);
     assert.throws(() => db.exec("INSERT INTO site_incremental(site_id,enabled,interval) VALUES('site',1,0)"), /CHECK/);
     db.exec("INSERT INTO site_incremental(site_id) VALUES('site')");
@@ -74,7 +69,6 @@ test('a real 2.11.1 database upgrades with every row unchanged and no chain, and
     assert.deepEqual(contents(db, tables.filter(name => name !== 'settings')), Object.fromEntries(Object.entries(rows).filter(([name]) => name !== 'settings')), 'no existing row changes');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM site_incremental').get().n, 0, 'the option stays off for every site');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backup_chain_links').get().n, 0, 'existing backups are full packages outside any chain');
-    // Rolling back to 2.11.1: its migrate() accepts the newer, compatible schema and changes nothing.
     const after = schema(db), messages = [];
     assert.deepEqual(old.migrate(db, { file, log: message => messages.push(message) }), { from: schemaVersion, to: schemaVersion, snapshot: null });
     assert.match(messages.join('\n'), /only adds compatible objects/);

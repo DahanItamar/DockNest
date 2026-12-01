@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 
-// Node 24 loads .env without adding a runtime dependency.
 try { process.loadEnvFile(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const dataDir = path.resolve(process.env.DATA_DIR || 'data');
 const origin = process.env.APP_ORIGIN || 'http://127.0.0.1:3000';
@@ -21,9 +20,6 @@ export function allowedOrigins(appOrigin, production = process.env.NODE_ENV === 
   return origins;
 }
 export const trustedOrigins = allowedOrigins(origin);
-// TRUST_PROXY (opt-in): comma-separated exact IPs or CIDRs of the reverse proxy in front of the API, for example the
-// bundled Caddy's address on the Compose network. Presets, hostnames, "true" and hop counts are refused, so no peer is
-// trusted by accident. Unset means no proxy is trusted and X-Forwarded-For is ignored.
 export function parseTrustProxy(value) {
   if (value === undefined || String(value).trim() === '') return false;
   const entries = String(value).split(',').map(entry => entry.trim());
@@ -35,9 +31,7 @@ export function parseTrustProxy(value) {
 }
 export const config = {
   dataDir,
-  // rclone transport for cloud-drive destinations (src/storage/rclone.js). A path ending in .js runs under this Node (tests).
   rcloneBin: process.env.DOCKNEST_RCLONE_BIN || 'rclone',
-  // Parents of the folders an owner may use as a local-folder destination (a USB disk or NAS share bind-mounted into the container).
   localStorage: (process.env.DOCKNEST_LOCAL_STORAGE || '').split(',').map(value => value.trim()).filter(Boolean).map(value => path.resolve(value)),
   backupDir: path.resolve(process.env.BACKUP_DIR || path.join(dataDir, 'backups')),
   masterKey: process.env.MASTER_KEY_FILE || path.join(dataDir, 'master.key'),

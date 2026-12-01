@@ -1,4 +1,3 @@
-﻿/* Servers page: layout comes from .card-grid, .card and .def-list in system.css; only server specifics live here. */
 .server-grid{grid-auto-rows:1fr}
 .servers-page .search{margin-bottom:var(--edge)}
 .server-card-head{display:flex;align-items:center;gap:12px}

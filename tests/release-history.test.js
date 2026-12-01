@@ -21,7 +21,6 @@ test('recording the running release is idempotent: restarts only move last_start
   recordRelease(db, { version: '2.2.0', schemaVersion: 5 }, first);
   recordRelease(db, { version: '2.2.0', schemaVersion: 5 }, later);
   assert.deepEqual(rows(db), [{ version: '2.2.0', schema_version: 5, first_started_at: first.toISOString(), last_started_at: later.toISOString() }]);
-  // A command-line rollback to 2.1.0 and an upgrade again keep 2.2.0's first start, which What's new compares with users.created_at.
   recordRelease(db, { version: '2.1.0', schemaVersion: 4 }, later);
   recordRelease(db, { version: '2.2.0', schemaVersion: 5 }, new Date('2026-10-24T00:00:00.000Z'));
   assert.deepEqual(rows(db).map(row => [row.version, row.schema_version, row.first_started_at]), [['2.1.0', 4, later.toISOString()], ['2.2.0', 5, first.toISOString()]]);

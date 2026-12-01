@@ -1,5 +1,3 @@
-// Size of the built UI for the CI run summary: every JS and CSS file under dist/assets, raw and gzip, largest first,
-// with the total, so a pull request that makes the download noticeably bigger is visible. Reads only the build output.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';

@@ -4,9 +4,6 @@ import {AlertPanel,OverflowMenu,StatusLabel} from '../system.jsx';
 import {count} from '../plural.js';
 import './restore-gaps.css';
 
-// "Restore on a new server": the read-only scan that comes with Check readiness (docs/restore-check.md).
-// gaps is the readiness answer's restoreGaps: {findings, complete, limits} or {error}; absent from an older helper.
-// A finding names a file, line and what matched. It never carries a command or line text, which can hold tokens.
 const KINDS={
  'host-schedule':{Icon:IconClockHour4,title:f=>'Scheduled task'+(f.schedule?' ('+f.schedule+')':'')},
  'external-network':{Icon:IconNetwork,title:f=>'Docker network '+f.path},
@@ -70,7 +67,6 @@ export function RestoreGaps({gaps,isAdmin,api,siteId,onSessionExpired,onIncluded
   patch(x=>x.key===f.key,{decision:answer?.decision||null,note:answer?.note||null});setEditing('');
  });
  const include=f=>run(async()=>{
-  // Add to the app's configuration files through the normal app update, from the saved copy so nothing is lost.
   const site=await api('/sites/'+siteId),config=typeof site.config==='string'?JSON.parse(site.config):site.config;
   const files=[...new Set([...(config.configFiles||[]),...f.includePaths])];
   await api('/sites/'+siteId,{serverId:site.serverId||site.server_id,name:site.name,config:{...config,configFiles:files}},'PATCH');

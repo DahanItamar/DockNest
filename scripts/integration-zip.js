@@ -1,5 +1,3 @@
-// Full ZIP export of a stored backup to a local file, driven like the browser does: prepare (verify only), poll until
-// ready, then stream. Shared by the Linux integration scenarios that read a decrypted package.
 import assert from 'node:assert/strict';
 import { createWriteStream } from 'node:fs';
 

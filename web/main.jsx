@@ -156,7 +156,6 @@ function Access({user,onSignedOut,onSessionExpired}) {
  {dialog&&<Modal title={dialog.type==='reset'?'Reset authenticator for '+dialog.item.name:dialog.type==='user'?'Revoke '+dialog.item.name:'Revoke invitation'} onClose={()=>setDialog(null)}><form className="modal-body" onSubmit={confirm}><p>{dialog.type==='reset'?'This signs out every session for '+dialog.item.name+' and invalidates their current authenticator and recovery codes. The person must enroll again using a new 15-minute invitation.':dialog.type==='user'?'This removes login access and immediately invalidates all sessions for '+dialog.item.name+'.':'This invalidates the invitation link before it expires.'}</p>{['user','reset'].includes(dialog.type)&&<Field label={'Type the person’s name: '+dialog.item.name} name="confirmation" required/>}{error&&<AlertPanel variant="error">{error}</AlertPanel>}<div className="modal-foot"><button type="button" className="link-action" onClick={()=>setDialog(null)}>Cancel</button><button className="primary" disabled={busy}>{dialog.type==='reset'?'Confirm reset':'Confirm revocation'}</button></div></form></Modal>}</>;
 }
 
-// Hash routes the app answers to; any other pathname or '#/...' shows the 404 page.
 const KNOWN_HASH=/^(#\/?|#\/update-center.*|#\/setup|#\/enroll\/[A-Za-z0-9_-]+|#[^/].*)$/;
 const unknownLocation=()=>!['/','/index.html'].includes(location.pathname)||(location.hash!==''&&!KNOWN_HASH.test(location.hash));
 function NotFound({onHome}){
@@ -164,11 +163,8 @@ function NotFound({onHome}){
 }
 function App(){const [serverFailure,setServerFailure]=useState(null),[auth,setAuth]=useState(null),[state,setState]=useState(null),[route,setRoute]=useState(()=>/^#\/update-center/.test(location.hash)?'Update Center':'Overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[modal,setModal]=useState(null),[safeEdit,setSafeEdit]=useState(null),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[selectedServer,setSelectedServer]=useState(''),[sitePick,setSitePick]=useState(''),[plan,setPlan]=useState(null),[planSources,setPlanSources]=useState(null),[planSource,setPlanSource]=useState(null),[planInput,setPlanInput]=useState(null),[sourceChoice,setSourceChoice]=useState(null),[retrying,setRetrying]=useState(''),[enrollToken,setEnrollToken]=useState(()=>location.hash.match(/^#\/enroll\/([A-Za-z0-9_-]{43})$/)?.[1]||null),[idleRemaining,setIdleRemaining]=useState(null);
 const [setupPageOpen,setSetupPageOpen]=useState(()=>location.hash==='#/setup'),[,setLoc]=useState(0),[signIn,setSignIn]=useState(false),[newConnection,setNewConnection]=useState(0),[newClient,setNewClient]=useState(0),[clientPreview,setClientPreview]=useState(false);
-// The job deep link in alerts (`/?job=<id>`, docs/alert-channels.md "Message template"): kept through sign-in, then the
-// job's details open once and the address goes back to the plain one.
 const [jobLink,setJobLink]=useState(()=>{const v=new URLSearchParams(location.search).get('job');return v&&/^[A-Za-z0-9-]{8,64}$/.test(v)?v:null});
 function toDashboard(){history.replaceState(null,'','/');setLoc(n=>n+1);setRoute('Overview');setQuery('')}
-// Update lock: null until the public progress endpoint answered; then false or {reason}. Any 423 raises LOCKED_EVENT.
 const [lock,setLock]=useState(null),[retry,setRetry]=useState(null),locked=!!lock;
 useEffect(()=>{let off=false;(async()=>{try{const r=await fetch('/api/updates/progress',{credentials:'same-origin',signal:AbortSignal.timeout(4000)});if(off)return;if(r.status===502||r.status===503||r.status===504){setLock({reason:'unreachable'});return}const d=r.ok?await r.json().catch(()=>null):null;setLock(d&&isLocking(d)?{reason:'running'}:false)}catch(e){if(!off)setLock(e?.name==='TimeoutError'||e?.name==='AbortError'?false:{reason:'unreachable'})}})();const on=()=>setLock(l=>l||{reason:'locked'});addEventListener(LOCKED_EVENT,on);return()=>{off=true;removeEventListener(LOCKED_EVENT,on)}},[]);
 useEffect(()=>{const h=()=>{if(/^#\/update-center/.test(location.hash))setRoute('Update Center')};addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h)},[]);
@@ -181,12 +177,10 @@ useEffect(()=>{
  (known?Promise.resolve(known):api('/jobs/'+encodeURIComponent(id))).then(job=>{setRoute('Jobs');setError('');setModal({type:'job',item:job})}).catch(e=>{if(e.status===401)clearSession('Your session ended. Sign in again.');else{setRoute('Jobs');setError('This job is not in DockNest any more. It may have been removed with its app.')}});
 },[jobLink,auth?.authenticated,!!state]);
 const tests=useRestoreTests(api,(state?.sites||[]).map(x=>x.id),!!auth?.authenticated&&!locked);
-// The Jobs list shows one row per restore test; its steps are read once per change of its step jobs.
 const [testInfo,setTestInfo]=useState({}),[openTests,setOpenTests]=useState([]),testSeen=useRef({});
 useEffect(()=>{
  if(!auth?.authenticated||locked||!state?.jobs)return;
  const queue=groupTestJobs(state.jobs).filter(x=>x.kind==='test').slice(0,40).filter(entry=>{const signature=testSignature(entry);if(testSeen.current[entry.testId]===signature)return false;testSeen.current[entry.testId]=signature;return true;});
- // At most four reads at a time; each test is read again only when its step jobs change.
  const worker=async()=>{for(let entry=queue.shift();entry;entry=queue.shift()){const signature=testSignature(entry);try{const detail=await tests.client.detail(entry.testId);if(testSeen.current[entry.testId]===signature)setTestInfo(previous=>({...previous,[entry.testId]:detail}))}catch{if(testSeen.current[entry.testId]===signature)testSeen.current[entry.testId]=undefined}}};
  const workers=Math.min(4,queue.length);for(let i=0;i<workers;i++)worker();
 },[state?.jobs,auth?.authenticated,locked]);
@@ -198,10 +192,8 @@ const loadAuth=()=>api('/auth/status').then(r=>{csrf=r.csrfToken||'';setAuth({..
 useEffect(()=>{loadAuth();},[]);
 async function refresh(){try{const r=await api('/state');setState(r);setError('');}catch(e){if(e.status===401){clearSession('Your session ended or access was revoked. Sign in again.');}else setError(e.message);}}
 useEffect(()=>{if(!auth?.authenticated||locked)return;refresh();const id=setInterval(refresh,5000);return()=>clearInterval(id);},[auth?.authenticated,locked]);
-// Notification centre: new items ride on the state the app already polls (no loop of their own). The first load of a session only seeds what was seen; later new or repeated items raise a toast.
 const seenNotes=useRef(null);
 useEffect(()=>{const summary=state?.notifications;if(!summary)return;const {fresh,seen}=freshSince(seenNotes.current,summary.recent||[]);seenNotes.current=seen;for(const item of fresh)toasts.push(toastOf(item))},[state?.notifications]);
-// One-sentence success notices are toasts now: they clear themselves and never push the page down.
 useEffect(()=>{if(notice){toasts.push({key:'notice:'+notice,severity:'success',title:notice});setNotice('')}},[notice]);
 useEffect(()=>{
  if(!auth?.authenticated)return;

@@ -1,7 +1,3 @@
-// Other (webhook URL), under Advanced (docs/alert-channels.md, "Providers"). Any URL that takes a fixed JSON body:
-// { title, site, server, message, url, event, at }. The URL and the optional header are the login, so both are secret.
-// The header is one line `Name: value`: `Authorization` or an `X-` name, printable ASCII, 1 KB at most, and never one that
-// would change how the request is framed or routed.
 import { z } from 'zod';
 import { parts, line, plainLine, urlField, failure, field, freeze } from './common.js';
 
@@ -19,7 +15,6 @@ export function readHeader(text) {
 const webhook = urlField({ label: 'webhook URL', allowHttp: true });
 const header = z.string().max(1024, 'The header must be one line of plain characters, up to 1 KB.').default('').superRefine((value, ctx) => { const read = readHeader(value); if (read.problem) ctx.addIssue({ code: 'custom', message: read.problem }); });
 
-// The exact body, also shown to the user in the dialog (PR 4).
 export const body = message => { const { title, event, at, url } = parts(message); return { title, site: line(message?.site), server: line(message?.server), message: plainLine(message), url: url || null, event, at }; };
 
 export default freeze({

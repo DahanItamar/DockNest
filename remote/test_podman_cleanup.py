@@ -1,13 +1,8 @@
-"""Cleanup and move facts for Podman and rootless engines (docs/podman-rootless.md, decision 10). Run: python3 remote/test_podman_cleanup.py
-Proves, with fake engines and folders only: DockNest's copies in other engines are listed as kept (never removed here); a
-rootless restore folder is offered for removal only when it is a real root-owned folder, old enough, with no copy left in
-its engine, no running test and no protected job; removal looks again (same fingerprint, same engine, still eligible); and
-the move facts carry the port floor, linger and the engine's own ID mode. No real engine runs."""
 import json, pathlib, stat, sys, time, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 
 JOB = '3f2b8a6e-4c1d-4e5f-9a7b-0c1d2e3f4a5b'

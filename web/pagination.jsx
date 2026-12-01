@@ -1,7 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight} from './icons.jsx';
 
-// Phones scroll naturally: no reserved empty height and more groups per page (2.3.1).
 const PHONE='(max-width:767px)',PHONE_GROUPS=6;
 function usePhone(){
  const [phone,setPhone]=useState(()=>typeof matchMedia==='function'&&matchMedia(PHONE).matches);
@@ -13,22 +12,18 @@ export function Paginated({rows,label,pageSize=5,resetKey='',children,className=
  const [page,setPage]=useState(1),[reservedHeight,setReservedHeight]=useState(0),measure=useRef(null),last=useRef({width:0,height:0});
  const pager=useRef(null),[viewport,setViewport]=useState({size:1,height:0});
  const size=fitViewport?viewport.size:(fitRequested&&phone&&!table?PHONE_GROUPS:pageSize);
- // Measure collapsed site summaries and the actual surrounding chrome, rather than
- // assigning a desktop row count. Open histories retain their normal document flow.
  useLayoutEffect(()=>{
   if(!fitViewport)return;
   const element=measure.current,main=element.closest('main'),footer=main?.parentElement.querySelector(':scope > footer');
   const update=()=>{
    const top=element.getBoundingClientRect().top+window.scrollY;
    const bottom=Number.parseFloat(getComputedStyle(main||element).paddingBottom)||0;
-   // The pager sits one section gap below card content, or inside the panel for tables; both are subtracted here.
    const panel=table?element.closest('.panel'):null,panelStyle=panel&&getComputedStyle(panel);
    const inside=panelStyle?['paddingBottom','borderBottomWidth','paddingTop','borderTopWidth'].reduce((sum,key)=>sum+(Number.parseFloat(panelStyle[key])||0),0):0;
    const spacing=table?0:Number.parseFloat(getComputedStyle(element.parentElement).marginBottom)||0;
    const available=window.innerHeight-top-bottom-inside-spacing-(footer?.getBoundingClientRect().height||0)-(pager.current?.getBoundingClientRect().height||0);
    let next;
    if(table){
-    // Tables fill the viewport with whole rows, never fewer than the page size.
     const rowHeight=Number.parseFloat(getComputedStyle(element).getPropertyValue('--table-row-height'))||56,head=element.querySelector('thead')?.getBoundingClientRect().height||40,frame=2;
     const fitted=Math.max(pageSize,Math.floor((available-head-frame)/rowHeight));
     next={size:fitted,height:head+frame+fitted*rowHeight};
@@ -47,17 +42,15 @@ export function Paginated({rows,label,pageSize=5,resetKey='',children,className=
   window.addEventListener('resize',update);update();
   return()=>{observer.disconnect();window.removeEventListener('resize',update);};
  },[fitViewport,table,pageSize,label,resetKey,rows.length]);
- // On resize, keep the first visible site within the newly sized page.
  const previousSize=useRef(size);
  useLayoutEffect(()=>{if(previousSize.current!==size){const oldSize=previousSize.current;setPage(current=>Math.floor((current-1)*oldSize/size)+1);previousSize.current=size;}},[size]);
- // Reserve real collection geometry so partial pages cannot pull the controls upward.
  useLayoutEffect(()=>{
   if(!stableHeight||fitViewport)return;
   last.current={width:0,height:0};
   const update=()=>{
    const element=measure.current;if(!element)return;
    const rect=element.getBoundingClientRect(),table=element.querySelector('table');
-   if(!rect.width||!rect.height)return; // A closed backup history is measured when opened.
+   if(!rect.width||!rect.height)return;
    let capacity=rect.height;
    if(table){
     const rowHeight=Number.parseFloat(getComputedStyle(element).getPropertyValue('--table-row-height'))||76;
@@ -73,7 +66,6 @@ export function Paginated({rows,label,pageSize=5,resetKey='',children,className=
       const rowCount=Math.ceil(pageSize/columns);
       capacity=Math.max(...heights)*rowCount+gap*(rowCount-1);
      }else{
-      // Open groups keep their actual height; missing groups reserve only a summary slot.
       const slot=Math.max(...items.map((item,index)=>item.tagName==='DETAILS'?item.querySelector('summary').getBoundingClientRect().height:heights[index]));
       capacity=heights.reduce((sum,height)=>sum+height,0)+(pageSize-items.length)*slot+gap*(pageSize-1);
      }

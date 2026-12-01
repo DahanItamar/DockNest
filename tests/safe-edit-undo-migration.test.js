@@ -1,5 +1,3 @@
-// Migration 18 (Undo of a Safe Edit Replace): one additive, compatible table and index; a 2.16 database upgrades with every
-// row and object kept, restarting is a no-op, and the table follows the rules of the undo copy (docs/safe-edit.md).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -41,7 +39,6 @@ test('a 2.16 database (schema 17) gains only the undo table and index, keeps eve
   assert.deepEqual(schema(db).map(row => row.name).filter(name => !before.some(row => row.name === name)).sort(), ['site_edit_undo', 'site_edit_undo_site']);
   assert.deepEqual({ settings: rows('settings').filter(row => row.key !== 'schema_compat_floor'), sites: rows('sites'), site_edits: rows('site_edits') }, kept, 'every row exactly as before');
   assert.deepEqual(migrate(db, { file, list: migrations.slice(0, 18), log: quiet }), { from: 18, to: 18, snapshot: null });
-  // The undo copy belongs to an edit and a site; a payload is bounded; no row is needed for old edits.
   db.prepare("INSERT INTO site_edit_undo VALUES('e','site','sealed','2026-11-09')").run();
   db.prepare("UPDATE site_edit_undo SET payload=NULL WHERE edit_id='e'").run();
   assert.throws(() => db.prepare("INSERT INTO site_edit_undo VALUES('nope','site',NULL,'x')").run(), /FOREIGN KEY/);

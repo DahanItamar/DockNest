@@ -6,8 +6,6 @@ import {containerName,containerGroups} from '../container-groups.js';
 import {coverageIndex,availableChoices,coveredCaption,hiddenCaption} from '../../shared/backup-coverage.js';
 import {Sheet,Note} from './MoveFlow.jsx';
 
-// One panel at a time, on the right. Same size every time, footer pinned, content scrolls. Escape or Close closes it and
-// focus goes back to what opened it (the page does that). On a phone the same panel is a full-screen sheet.
 export function SidePanel({title,labelId,narrow,onClose,footer,children,icon,sub}){
  const head=useRef(null);
  useEffect(()=>{if(!narrow)head.current?.focus()},[narrow,title]);
@@ -24,7 +22,6 @@ export function SidePanel({title,labelId,narrow,onClose,footer,children,icon,sub
 export const Search=({value,onChange,label='Search'})=><label className="map-search"><IconSearch size={18} stroke={1.75} aria-hidden="true"/><input type="search" aria-label={label} placeholder="Search" value={value} onChange={e=>onChange(e.target.value)}/></label>;
 const Row=({icon:Icon,title,caption,onClick,onDrag})=><li><button type="button" className="map-row" onClick={onClick} draggable={onDrag?true:undefined} onDragStart={onDrag?e=>{e.dataTransfer.setData('text/plain',title);e.dataTransfer.effectAllowed='copy';onDrag()}:undefined}><Icon size={24} stroke={1.5} aria-hidden="true"/><span><b className="map-name">{title}</b><span className="map-caption">{caption}</span></span><IconChevronRight size={18} stroke={1.75} aria-hidden="true"/></button></li>;
 
-// "+" at the top right: adds a server or backup storage with the existing screens.
 export function AddToMap({onAddServer,onAddStorage,onAddAlert,onConnections,onDragItem}){
  const [q,setQ]=useState('');
  const rows=[...(onAddServer?[{id:'server',icon:IconServer,title:'Server',caption:'Connect another server by SSH',go:onAddServer,item:{kind:'server'}},{id:'storage',icon:IconDatabaseExport,title:'Backup storage',caption:'A place to keep backups',go:onAddStorage,item:{kind:'storage'}}]:[]),
@@ -36,7 +33,6 @@ export function AddToMap({onAddServer,onAddStorage,onAddAlert,onConnections,onDr
  </>;
 }
 
-// Apps found on a server by the existing discovery, minus what apps there already back up (shared/backup-coverage.js).
 export function useDiscovery(api,server,sites){
  const [state,setState]=useState({loading:true,error:'',containers:[],statics:[]}),[run,setRun]=useState(0);
  useEffect(()=>{

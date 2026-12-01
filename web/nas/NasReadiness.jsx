@@ -4,7 +4,6 @@ import {IconCircleCheck,IconAlertTriangle,IconCircleX,IconCopy,IconRefresh} from
 import {formatBytes} from '../../shared/format-bytes.js';
 import {nasName,sortChecks,runtimeTitle,identityText} from './nas.js';
 
-// The NAS label next to a server's status. Text and an icon, never colour alone.
 export function NasLabel({kind}){
  const name=nasName(kind);
  return name?<span className="nas-label">{name}</span>:null;
@@ -14,8 +13,6 @@ const ICON={ok:IconCircleCheck,warn:IconAlertTriangle,fail:IconCircleX};
 const WORD={ok:'Ready',warn:'Needs attention',fail:'Not ready'};
 const FIX_COMMAND={'key-persistence':"cp /root/.ssh/authorized_keys /boot/config/ssh/root/authorized_keys"};
 
-// Readiness of one NAS server: what DockNest checks on the system itself (identity, helper runtime, staging folder, Docker, key
-// persistence), each with its one fix. Loaded when the panel opens; "Check again" reads it again. Nothing is changed.
 export function NasReadiness({api,server,onSessionExpired}){
  const [state,setState]=useState({loading:true,error:'',result:null}),[run,setRun]=useState(0),[copied,setCopied]=useState('');
  useEffect(()=>{

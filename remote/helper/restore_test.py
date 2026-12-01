@@ -1,7 +1,4 @@
-# helper/restore_test.py: Automatic restore tests: prepare, run, probe, teardown, reaper.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     NOFOLLOW, atomic_json, docker, emit, hardening, hardening_args, inspect, mount_field, run, verify_hardening)
@@ -24,14 +21,7 @@ from .install import (
     systemd_present)
 from .runtime import (
     RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_tree)
-# Mutable state lives in common and is never copied by import: STOPPING, RUNTIME
 # </build:header>
-# ---- Automatic restore tests (docs/restore-tests.md) ----
-# A test restores a verified backup onto a test server with resource limits, checks it, and removes everything it
-# created. Rules: every network, container, image, tag change, firewall rule and path is journalled in resources.json
-# BEFORE it is created; teardown removes only what the journal lists and Docker still labels docknest.restore-test=<id>;
-# it never uses `docker image rm -f`; plaintext staging lives only below the restore root and teardown removes it.
-# Results say whether the backup came back ('failed' is the backup's fault) or the test could not finish ('couldnt_run').
 RESTORE_TESTS_ROOT=pathlib.Path('/var/lib/docknest/restore-tests')
 RESTORE_ROOT=pathlib.Path('/var/lib/docker-backup-manager/restore')
 TEST_LABEL='docknest.restore-test'
@@ -43,8 +33,6 @@ TEST_PROBE_LIMIT=64*1024
 TEST_PATH=re.compile(r'/[\x21-\x7e]{0,255}')
 IMAGE_TAG=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}')
 class TestOutcome(Exception):
-    """A verdict, not a crash: 'failed' when the backup did not come back, 'couldnt_run' when the test server or a
-    test limit stopped it. `stop` stops the copy's containers at once (watchdogs)."""
     def __init__(self,outcome,reason,checks=None,stop=False):
         super().__init__(reason);self.outcome=outcome;self.reason=reason;self.checks=checks or [];self.stop=stop
 def test_id(req):
@@ -58,10 +46,7 @@ def test_limits(req):
     if not isinstance(cpus,(int,float)) or isinstance(cpus,bool) or not 0.5<=cpus<=16 or cpus*4!=int(cpus*4):raise ValueError('The CPU limit must be 0.5 to 16 in steps of 0.25')
     return memory,float(cpus),limits.get('internet') is True
 def limit_args(memory,cpus):
-    # Swap equal to memory means no swap on top. Restart 'no' makes a crash loop visible to the stability check.
     limits=['--memory','%dm'%memory,'--memory-swap','%dm'%memory,'--cpus','%g'%cpus,'--pids-limit','1024','--restart','no']
-    # Podman has no `local` log driver (its create fails with exit 125). Its k8s-file driver takes the same size cap (max-size; it has no
-    # file count), so a test copy's logs stay bounded. Docker: exactly as before.
     if current_runtime().engine=='podman':return [*limits,'--log-driver','k8s-file','--log-opt','max-size=10m']
     return [*limits,'--log-driver','local','--log-opt','max-size=10m','--log-opt','max-file=3']
 def test_dir(tid):return RESTORE_TESTS_ROOT/tid
@@ -76,7 +61,6 @@ def test_state(tid,create=False):
     for kind in TEST_KINDS:state['created'].setdefault(kind,[])
     return d,state
 def test_journal(d,state,kind,value):
-    """Written before the effect: a crash after this line leaves a record teardown can act on."""
     if value not in state['created'][kind]:state['created'][kind].append(value)
     atomic_json(d/'resources.json',state)
 def test_check(name,kind,target,status,detail=None):
@@ -109,7 +93,6 @@ def docker_major():
     except (ValueError,IndexError):return 0
 TEST_CHAINS=('DOCKER-USER','INPUT')
 def test_mail_rules(tid=None):
-    """Every firewall rule a restore test added (comment docknest-restore-test-<id>), in both chains and families."""
     marker='docknest-restore-test-'+(tid or '')
     rules=[]
     for tool in ['iptables','ip6tables']:
@@ -123,7 +106,6 @@ def test_leftovers(tid=None):
     selector='label='+TEST_LABEL+('='+tid if tid else '')
     return {'containers':len(docker('ps','-aq','--filter',selector).decode().split()),'networks':len(docker('network','ls','-q','--filter',selector).decode().split()),'firewall':len(test_mail_rules(tid))}
 def restore_test_check(req):
-    """Read-only preflight ("Check space"). Each miss is one plain sentence; the manager ends the test couldnt_run."""
     tid=test_id(req);need=req.get('need') or {};problems=[];facts={}
     memory,cpus,internet=test_limits(req)
     facts['uid']=os.geteuid() if hasattr(os,'geteuid') else 0
@@ -161,8 +143,6 @@ def write_private(path,content):
     with os.fdopen(fd,'wb') as output:output.write(content);output.flush();os.fsync(output.fileno())
     os.replace(temporary,path)
 def start_reaper(d,tid,source):
-    """The backstop for a manager that is down or rolled back: a detached copy of this reviewed helper, sent by the
-    manager, runs teardown once at the deadline plus the clean-up time and exits early when the journal is gone."""
     content=__import__('base64').b64decode(source,validate=True)
     if len(content)>1024*1024:raise ValueError('The reaper exceeds its size limit')
     write_private(d/'reaper.py',content)
@@ -171,8 +151,6 @@ def start_reaper(d,tid,source):
     def spawn(command):
         with open(d/'reaper.json','rb') as request:
             return subprocess.Popen(command,stdin=request,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=str(d),close_fds=True,start_new_session=True)
-    # A new session survives the SSH channel closing. Under systemd, logind with KillUserProcesses=yes would still end
-    # it with the SSH session, so it runs in its own transient scope; if systemd-run refuses, the plain session is used.
     if systemd_present() and shutil.which('systemd-run'):
         process=spawn([shutil.which('systemd-run'),'--scope','--quiet','--description=DockNest restore test reaper',*argv])
         time.sleep(0.5)
@@ -180,10 +158,8 @@ def start_reaper(d,tid,source):
     else:process=spawn(argv)
     return process.pid
 def restore_test_prepare(req):
-    """Copy backup, first half: the journal, the private staging root and the reaper. The package follows over SFTP."""
     if hasattr(os,'geteuid') and os.geteuid()!=0:raise ValueError('Restore tests need root SSH on the test server.')
     tid=test_id(req);deadline=float(req['deadline']);chain_length(req)
-    # The reaper waits the manager's own clean-up time after the deadline (default 10 minutes).
     grace=req.get('grace',REAPER_GRACE)
     if not isinstance(grace,int) or isinstance(grace,bool) or not 60<=grace<=3600:raise ValueError('The clean-up time must be 60 to 3600 seconds')
     d,state=test_state(tid,create=True)
@@ -194,21 +170,18 @@ def restore_test_prepare(req):
     if root.exists() or root.is_symlink():raise ValueError('Restore test staging already exists')
     RESTORE_ROOT.mkdir(parents=True,exist_ok=True,mode=0o700);root.mkdir(mode=0o700)
     state['deadline']=deadline;state['grace']=grace;state['prepared']=time.time()
-    # The engine of a Podman or rootless backup, written by this helper and read back by every later step and the reaper.
     if not runtime_is_default(current_runtime()):state['runtime']=current_runtime().describe()
     save_state(d,state)
     pid=start_reaper(d,tid,req['reaper']) if req.get('reaper') else None
     if isinstance(pid,int) and not isinstance(pid,bool):state['reaperPid']=pid;state['reaperStart']=process_start(pid);save_state(d,state)
     emit(result={'root':str(root),'remotePath':str(root/'payload.tar.gz'),'reaper':pid is not None,**chain_paths(req,root)})
 def backup_side(error):
-    """Errors from checking and unpacking the package: the backup did not come back, unless the server ran out of room."""
     if STOPPING:return error
     text=str(error)
     if re.search(r'capacity|space',text,re.I):return TestOutcome('couldnt_run','The test server ran low on disk.')
     if 'checksum mismatch' in text:return TestOutcome('couldnt_run','The copy on the test server did not match the backup; the transfer was damaged. Try again.')
     return TestOutcome('failed',text)
 def image_archive_tags(archive):
-    """repo:tag names a `docker save` archive would set on load (manifest.json, legacy `repositories`)."""
     tags=[]
     with tarfile.open(archive,'r:') as tar:
         for name in ['manifest.json','repositories']:
@@ -222,14 +195,11 @@ def image_archive_tags(archive):
     if len(tags)>200:raise ValueError('The image archive names too many tags')
     return tags
 def image_archive_names(archive):
-    """Every image name an archive would set on load: docker save's manifest.json and repositories, and OCI index.json
-    annotations (containerd image store). A DockNest backup saves images by ID, so this is empty for a real package."""
     names=[]
     with tarfile.open(archive,'r:') as tar:
         for name in ['manifest.json','repositories','index.json']:
             try:member=tar.getmember(name)
             except KeyError:continue
-            # Raw content counts, before any name filter: a record this check cannot read is refused too.
             if not member.isfile() or member.size>4*1024*1024:raise ValueError('Unreadable image archive record')
             data=json.loads(tar.extractfile(member).read())
             if name=='manifest.json':names+=[str(tag) for item in (data if isinstance(data,list) else [data]) for tag in ((item.get('RepoTags') if isinstance(item,dict) else item) or [])]
@@ -240,12 +210,9 @@ def image_archive_names(archive):
                     annotations=item.get('annotations') if isinstance(item,dict) else None
                     if isinstance(annotations,dict):names+=[str(annotations[key]) for key in ['io.containerd.image.name','org.opencontainers.image.ref.name'] if annotations.get(key)]
     return list(dict.fromkeys(names))
-# Podman's `save` of an image that has no name writes one made from its ID: localhost/<id>:latest. Only that exact form, and only when
-# the ID in it is the ID of the image the archive's own manifest holds, is not a name: it can never collide with a real image.
-IMAGE_CONFIG_LIMIT=1024*1024  # an image config is a few kilobytes; more is not an image DockNest made
+IMAGE_CONFIG_LIMIT=1024*1024
 ID_DERIVED_NAME=re.compile(r'(?:localhost/)?([0-9a-f]{64})(?::latest)?')
 def image_archive_id_names(archive):
-    """The names in manifest.json that are only the ID of their own image (see ID_DERIVED_NAME). Anything else is not listed."""
     allowed=set()
     with tarfile.open(archive,'r:') as tar:
         try:member=tar.getmember('manifest.json')
@@ -256,7 +223,6 @@ def image_archive_id_names(archive):
             if not isinstance(item,dict) or not isinstance(item.get('Config'),str):continue
             config=re.fullmatch(r'(?:blobs/sha256/)?([0-9a-f]{64})(?:\.json)?',item['Config'])
             if not config:continue
-            # The ID of an image is the SHA-256 of its config file: the file itself must hash to the ID the name carries, not just be called that.
             try:held=tar.getmember(item['Config'])
             except KeyError:continue
             if not held.isfile() or held.size>IMAGE_CONFIG_LIMIT:continue
@@ -274,8 +240,6 @@ def image_tags(reference):
     try:return [tag for tag in json.loads(docker('image','inspect','--format','{{json .RepoTags}}',reference)) or [] if isinstance(tag,str)]
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError,TypeError):return []
 def load_images_keeping_tags(archive):
-    """docker load for a restore or move. A DockNest backup saves images by ID, so an archive that names any image is not
-    one DockNest made and is refused before loading; the tag restore after the load stays as a second guard."""
     try:names=image_archive_names(archive)
     except (tarfile.TarError,ValueError,OSError,AttributeError,TypeError):raise ValueError('The image archive in the backup cannot be read')
     try:names=[name for name in names if name not in image_archive_id_names(archive)]
@@ -285,8 +249,6 @@ def load_images_keeping_tags(archive):
     try:engine_load(archive)
     finally:restore_test_tags(state)
 def restore_test_tags(state):
-    """Point every tag the load moved back at the image it named before, so a later `docker compose up` on this server
-    runs exactly what it ran before the test."""
     changed=[]
     for record in state['created']['tags']:
         previous=record.get('previous')
@@ -296,8 +258,6 @@ TEST_METADATA={'iptables':'169.254.169.254/32','ip6tables':'fd00:ec2::254/128'}
 TEST_EGRESS_REFUSED={'NET_ADMIN','NET_RAW','SYS_ADMIN','ALL'}
 SANDBOX_KEY=re.compile(r'/(?:var/)?run/docker/netns/[0-9a-zA-Z]{1,64}')
 def internet_problem(containers):
-    """Allow internet relies on rules inside each copy's own network namespace, which a copy that can change its
-    firewall (NET_ADMIN and friends) or shares another namespace could undo. Such sites are tested without internet."""
     for c in containers:
         hc=c.get('HostConfig',{});mode=hc.get('NetworkMode') or ''
         caps={str(cap).upper().removeprefix('CAP_') for cap in hc.get('CapAdd') or []}&TEST_EGRESS_REFUSED
@@ -306,13 +266,10 @@ def internet_problem(containers):
         if hc.get('Privileged') or mode=='host' or mode.startswith('container:'):return 'Allow internet is refused: %s shares the host or another container\'s network. Test this site without internet.'%name
     return None
 def sandbox_key(cid):
-    """The network namespace of a running container, by Docker's own sandbox path (never by PID)."""
     info=docker('inspect','--format','{{.State.Running}} {{.NetworkSettings.SandboxKey}}',cid).decode().split()
     if len(info)!=2 or info[0]!='true' or not SANDBOX_KEY.fullmatch(info[1]):return None
     return info[1]
 def host_reject_addresses(extra=()):
-    """Every address of this server (all interfaces, Docker bridges included, so also the Docker gateway), without
-    loopback or link-local, which the copy needs for itself."""
     found=list(extra)
     try:
         for line in run(['ip','-o','addr','show'],timeout=10).decode().splitlines():
@@ -324,7 +281,6 @@ def host_reject_addresses(extra=()):
     except Exception:raise TestOutcome('couldnt_run','The test server did not list its own addresses, so the copy cannot be kept away from it. The test does not run with internet.',stop=True)
     return list(dict.fromkeys(found))
 def egress_rules(addresses):
-    """OUTPUT rules for one copy: outbound mail, the cloud metadata service and this server itself, both families."""
     rules=[]
     for tool in ['iptables','ip6tables']:
         family=6 if tool=='ip6tables' else 4
@@ -333,9 +289,6 @@ def egress_rules(addresses):
         rules+=[(tool,['-d',address,'-j','REJECT']) for address in addresses if ipaddress.ip_address(address).version==family]
     return rules
 def isolate_egress(tid,ids,egress):
-    """Event, once per container after `docker start`: the copy runs only on its internal isolated networks (no route
-    out), its OUTPUT rules go into its own network namespace and are verified, and only then does it join the egress
-    network. A host firewall reload or flush cannot remove these rules; any failure stops the test before egress."""
     gateways=[c.get('Gateway') for c in (json.loads(docker('network','inspect',egress))[0].get('IPAM') or {}).get('Config') or [] if c.get('Gateway')]
     rules=egress_rules(host_reject_addresses(gateways))
     nsenter=shutil.which('nsenter')
@@ -351,7 +304,6 @@ def isolate_egress(tid,ids,egress):
             except Exception:raise TestOutcome('couldnt_run','Outgoing mail could not be blocked inside the copy (%s), so the test stopped before it reached the internet.'%tool,stop=True)
         docker('network','connect',egress,cid)
 def egress_intact(tid,ids):
-    """On demand (restore-test-mail-check): every OUTPUT rule is still in each running copy's namespace."""
     nsenter=shutil.which('nsenter');rules=egress_rules([]);result=bool(ids)
     for cid in ids:
         key=sandbox_key(cid)
@@ -367,7 +319,6 @@ def test_disk_low(tid):
     return min(shutil.disk_usage(existing_ancestor(root)).free for root in roots)<TEST_MIN_FREE
 DISK_LOW='The test server ran low on disk.'
 def test_unblock_mail(tid):
-    """Belt and braces: restore tests add no host rules, but teardown removes any rule carrying their comment."""
     removed=0
     for tool,rule in test_mail_rules(tid):
         try:run([tool,'-D',*shlex.split(rule)[1:]],timeout=10);removed+=1
@@ -402,7 +353,6 @@ def restore_test_restore(req):
         emit(result={'outcome':'ok','kind':'static','checks':checks});return
     data_root=root;translation=None
     if manifest.get('runtime') is not None:
-        # Podman and rootless backups test in their own engine kind, as one container, isolated, on a server that can limit it.
         try:target,translation=restore_target(manifest,req.get('runtime'))
         except RuntimeRefused as error:raise TestOutcome('couldnt_run',str(error),checks)
         if state.get('runtime')!=target.describe():raise TestOutcome('couldnt_run','The test was prepared for a different container engine.',checks)
@@ -421,7 +371,7 @@ def restore_test_restore(req):
     if internet and not (shutil.which('nsenter') and shutil.which('iptables') and shutil.which('ip6tables')):raise TestOutcome('couldnt_run','The test server needs nsenter, iptables and ip6tables to block outgoing mail inside the copy, so the test does not run with internet.',checks)
     try:plans=restore_network_plan(containers,isolated=True)
     except ValueError as error:raise TestOutcome('couldnt_run',str(error),checks)
-    if manifest.get('runtime') is not None:plans=[{} for _ in containers]  # isolated by `--network none`; no engine networks are created
+    if manifest.get('runtime') is not None:plans=[{} for _ in containers]
     if len(manifest.get('snapshotImages',[]))!=len(containers):raise TestOutcome('failed','The backup is missing snapshot images.',checks)
     multi=len(containers)>1
     if multi and docker_major()<28:raise TestOutcome('couldnt_run','Sites with more than one container need Docker 28 or newer on the test server.',checks)
@@ -438,7 +388,7 @@ def restore_test_restore(req):
             for destination,options in temporary_mounts(c):args+=['--tmpfs',tmpfs_argument(destination,options)]
             problem=rootless_hardening_problem(current_runtime(),hardening(c))
             if problem:raise ValueError(problem)
-            args+=hardening_args(c,root)  # the original's read-only root, capabilities and security options
+            args+=hardening_args(c,root)
         except ValueError as error:raise TestOutcome('couldnt_run',str(error),checks)
         for j,m in enumerate(c['Mounts']):
             try:source=extract_mount(unpacked,i,j,m,sources,data_root)
@@ -469,7 +419,6 @@ def restore_test_restore(req):
             checks.append(test_check('Database checks','sqlite',target,'failed','SQLite checks differ from capture.'))
             raise TestOutcome('failed','SQLite checks differ from the values recorded at capture.',checks)
         checks.extend(test_check('Database checks','sqlite',target,'passed',check.get('method')) for check in actual)
-    # Images: containers use snapshot image IDs, never tags. Only IDs this server did not have are test-only.
     before=set(docker('images','-aq','--no-trunc').decode().split())
     wanted=list(dict.fromkeys(manifest['snapshotImages']+[item.get('Id') for item in manifest.get('originalImages') or [] if isinstance(item,dict) and isinstance(item.get('Id'),str)]))
     try:tags=[tag for archive in image_archives(unpacked) for tag in image_archive_names(archive)]
@@ -481,17 +430,13 @@ def restore_test_restore(req):
     try:
         for archive in image_archives(unpacked):engine_load(archive)
     finally:restore_test_tags(state)
-    # Online logical dumps: loaded into the restored data folders (network none) before the copy's containers exist.
     if dumped_services(manifest):
         try:load_dumps(manifest,unpacked,root,definitions,sources,journal=lambda name:test_journal(d,state,'containers',name))
         except Exception as error:
-            # A ValueError names the step; anything else gets a fixed reason (never raw tool or Docker output).
             checks.append(test_check('Database dump','dump',None,'failed',str(error)[:200] if isinstance(error,ValueError) else 'The database dump could not be loaded into the copy.'))
             raise TestOutcome('failed','The database dump in the backup could not be loaded.',checks)
         checks.append(test_check('Database dump','dump',None,'passed','%d loaded'%len(dumped_services(manifest))))
     networks={};created=[]
-    # Every copy starts on fresh internal isolated networks only. With internet, a single container gets one such
-    # network too (a `none` container cannot join the egress network later).
     originals=list(dict.fromkeys(name for plan in plans for name in plan))
     if internet and not any(plans):originals=['']
     for index,original in enumerate(originals):
@@ -505,8 +450,6 @@ def restore_test_restore(req):
     if internet:
         egress=prefix+'-egress';test_journal(d,state,'networks',egress)
         docker('network','create','--driver','bridge','--label',TEST_LABEL+'='+tid,egress)
-    # A container that shares a peer's network (`container:<peer>`, only in this group, never with internet) joins the
-    # peer's copy; the peer is created first.
     peers=network_peers(containers);order=[]
     def place(i,seen=()):
         if i in order:return
@@ -537,9 +480,6 @@ def restore_test_restore(req):
     save_state(d,state)
     emit(result={'outcome':'ok','kind':'docker','containers':len(created),'running':len(running),'networkMode':'internet' if internet else 'isolated-internal' if networks else 'none','mailBlocked':internet,'checks':checks,**({'keys':keys} if keys is not None else {})})
 def restored_test_keys(req,manifest,unpacked,sources,created):
-    """Fingerprints of the app keys DockNest expects (docs/keys-safe.md) in the restored copy: each container's env as
-    created from its snapshot image, configuration files from their restored archives, key files from the restored
-    mounts. None when the request has no keys or they cannot be read; DockNest compares the fingerprints."""
     context=key_context(req);expected=(req.get('keys') or {}).get('expect')
     if context is None or not isinstance(expected,list):return None
     containers=manifest['containers'];names=[(c.get('Name') or '').lstrip('/') for c in containers];files=manifest.get('configurationFiles',[]);envs={}
@@ -559,9 +499,9 @@ def restored_test_keys(req,manifest,unpacked,sources,created):
                     return read_small(str(restored) if path==source else os.path.join(str(restored),posixpath.relpath(path,source)),str(restored))
         return None
     try:return restored_keys(context,expected,env_of,file_of)
-    except Exception:return None  # no comparison means no "verified"; the test itself goes on
+    except Exception:return None
 def cgroup_counter(cid,filename,key):
-    if not runtime_is_default(current_runtime()):return 0  # cgroup paths are Docker's; State.OOMKilled still says it for these engines
+    if not runtime_is_default(current_runtime()):return 0
     for base in ['/sys/fs/cgroup/system.slice/docker-%s.scope'%cid,'/sys/fs/cgroup/docker/%s'%cid]:
         try:
             for line in pathlib.Path(base,filename).read_text().splitlines():
@@ -570,7 +510,6 @@ def cgroup_counter(cid,filename,key):
         except (OSError,ValueError):continue
     return 0
 def limit_problem(states):
-    """A container a test limit stopped: the test could not finish, which says nothing about the backup."""
     for c in states:
         if c['State'].get('OOMKilled') or cgroup_counter(c['Id'],'memory.events','oom_kill'):return 'memory'
         if cgroup_counter(c['Id'],'pids.events','max'):return 'process'
@@ -580,7 +519,6 @@ def limit_outcome(kind,checks=None):
 def test_manifest(tid):
     return json.loads((test_staging(tid)/'unpacked'/'manifest.json').read_text())
 def adopt_test_runtime(state):
-    """Later steps, teardown and the reaper use the engine this helper recorded at prepare, never one a request names."""
     global RUNTIME
     RUNTIME=resolve_runtime(state['runtime']) if state.get('runtime') is not None else None
 def restored_state(tid):
@@ -597,15 +535,12 @@ def test_contracts(manifest,restored):
     contracts=[{**s,'container':mapping[s['container']],'dependsOn':[mapping[x] for x in s.get('dependsOn',[]) if x in mapping]} for s in manifest.get('backupPlan',{}).get('services',[]) if s.get('container') in mapping]
     return mapping,contracts
 def peer_contracts(manifest,restored,contracts):
-    """A container that shares a peer's network starts only after that peer is running: add the peer as a dependency
-    (as a generic service when the container has no contract of its own)."""
     ids=[item['id'] for item in restored['containers']];result={c['container']:{**c,'dependsOn':list(c.get('dependsOn',[]))} for c in contracts}
     for i,j in network_peers(manifest['containers']).items():
         item=result.setdefault(ids[i],{'container':ids[i],'engine':'generic','dependsOn':[]})
         if ids[j] not in item['dependsOn']:item['dependsOn'].append(ids[j])
     return list(result.values())
 def restore_test_start(req):
-    """Start containers in the captured restart order; a level starts once the level before it is healthy."""
     tid=test_id(req);d,state,restored=restored_state(tid)
     if test_disk_low(tid):raise TestOutcome('couldnt_run',DISK_LOW)
     manifest=test_manifest(tid);_,contracts=test_contracts(manifest,restored)
@@ -631,8 +566,6 @@ except Exception:pass
 print(json.dumps({'status':status,'ms':round((time.monotonic()-started)*1000)}))
 '''
 def restore_test_probe(cid,probe,target):
-    """GET on loopback inside the container's network namespace, as the nobody user with no new privileges, using the
-    host's isolated Python: no tool in the image and no port opened. Only the status code and time are kept."""
     if not runtime_is_default(current_runtime()):return test_check('Internal web check','http',target,'skipped','The internal web check is available for rootful Docker only in this release.')
     port=probe.get('port');path=probe.get('path') or '/'
     if not isinstance(port,int) or isinstance(port,bool) or not 1<=port<=65535 or not isinstance(path,str) or not TEST_PATH.fullmatch(path):return test_check('Internal web check','http',target,'skipped','The web check settings are not valid.')
@@ -648,8 +581,6 @@ def restore_test_probe(cid,probe,target):
     if isinstance(status,int) and 200<=status<=399:return test_check('Internal web check','http',target,'passed','HTTP %d in %d ms'%(status,ms))
     return test_check('Internal web check','http',target,'failed','HTTP %d'%status if isinstance(status,int) else 'No answer within 10 seconds')
 def restore_test_poll(req):
-    """One health poll across ticks: container state. The final poll, 60 seconds after start, is the end of the step:
-    it re-checks free space and runs the configured database checks and the internal web check."""
     tid=test_id(req);d,state,restored=restored_state(tid);final=req.get('final') is True
     if final and test_disk_low(tid):raise TestOutcome('couldnt_run',DISK_LOW,stop=True)
     items={item['id']:item for item in restored['containers']}
@@ -702,12 +633,10 @@ def restore_test_run(req):
         emit(result={'outcome':outcome.outcome,'reason':outcome.reason[:300],'checks':outcome.checks})
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
         if STOPPING:raise
-        # Docker's arguments hold data paths, so only the command name and exit code are reported.
         command=error.cmd[:2] if isinstance(error.cmd,list) else ['a command']
         label=' '.join(pathlib.Path(str(part)).name for part in command)
         emit(result={'outcome':'couldnt_run','reason':('The test server timed out running %s.'%label if isinstance(error,subprocess.TimeoutExpired) else 'The test server could not run %s (exit code %s).'%(label,error.returncode))[:300],'checks':[]})
 def remove_test_path(value,tid):
-    """Only the test's own staging folder directly below the restore root, never through a link."""
     p=pathlib.Path(value)
     if p.name!=tid or p.parent!=RESTORE_ROOT or RESTORE_ROOT.is_symlink():raise ValueError('Restore test clean-up refused a path outside the restore root')
     if os.path.realpath(p.parent)!=os.path.realpath(RESTORE_ROOT):raise ValueError('Restore test clean-up refused a linked restore root')
@@ -716,24 +645,19 @@ def remove_test_path(value,tid):
     if os.name=='posix' and not getattr(shutil.rmtree,'avoids_symlink_attacks',False):raise ValueError('Safe directory removal is unavailable on this host')
     shutil.rmtree(p)
 def process_start(pid):
-    """The kernel's start time of a process (field 22 of /proc/<pid>/stat), which a reused PID does not share."""
     try:return int(pathlib.Path('/proc/%d/stat'%pid).read_text().rsplit(')',1)[1].split()[19])
     except (OSError,ValueError,IndexError):return None
 def process_cmdline(pid):
     try:return pathlib.Path('/proc/%d/cmdline'%pid).read_bytes()
     except OSError:return b''
 def stop_reaper(tid,state):
-    """Event, at teardown: the manager finished, so this test's reaper has nothing left to do. Only a process whose
-    command line is this test's reaper is signalled, never a reused PID."""
     pid=state.get('reaperPid')
     if not isinstance(pid,int) or isinstance(pid,bool) or pid<=1 or pid==os.getpid():return False
-    if ('restore-tests/%s/reaper.py'%tid).encode() not in process_cmdline(pid):return False  # already gone
-    if state.get('reaperStart') is not None and process_start(pid)!=state['reaperStart']:return False  # a reused PID
+    if ('restore-tests/%s/reaper.py'%tid).encode() not in process_cmdline(pid):return False
+    if state.get('reaperStart') is not None and process_start(pid)!=state['reaperStart']:return False
     try:os.kill(pid,signal.SIGTERM);return True
-    except OSError:return False  # exited meanwhile; teardown stays idempotent
+    except OSError:return False
 def restore_test_teardown(req):
-    """Idempotent. Containers by label, firewall rules by comment, then journalled networks that still carry the label,
-    test-only tags and images (never -f), the staging folder and last the journal, once nothing is left."""
     tid=test_id(req);d=test_dir(tid)
     if d.is_symlink():raise ValueError('The restore test folder cannot be a symbolic link')
     state=test_state(tid)[1] if d.is_dir() else {'created':{kind:[] for kind in TEST_KINDS}}
@@ -746,17 +670,15 @@ def restore_test_teardown(req):
         if found:docker('network','rm',*found);counts['networks']+=1
     test_images=set(state['created']['images']);kept=0
     try:restore_test_tags(state)
-    except Exception:pass  # the earlier image is gone; nothing to point the tag back at
+    except Exception:pass
     for record in state['created']['tags']:
-        # A tag the load added is untagged only when its image has other tags too; otherwise removing the image by
-        # ID below takes the tag with it, and an image another container uses keeps its only name.
         if record.get('previous') is None and image_id_of(record['tag']) in test_images and len(image_tags(record['tag']))>1:
             try:docker('image','rm',record['tag']);counts['tags']+=1
             except Exception:pass
     for image in state['created']['images']:
         if image_id_of(image) is None:continue
         try:docker('image','rm',image);counts['images']+=1
-        except Exception:kept+=1  # a non-test container uses it now; kept and reported
+        except Exception:kept+=1
     if state.get('runtimeData') is not None:
         if current_runtime().rootless and remove_rootless_data_root(current_runtime(),tid):counts['paths']+=1
     for value in dict.fromkeys(state['created']['paths']+[str(test_staging(tid))]):
@@ -776,16 +698,13 @@ def restore_test_status(req):
     result['present']=bool(any(left.values()) or result['staging'] or result['journal'])
     emit(result=result)
 def restore_test_reap(req,sleep=time.sleep,clock=time.time):
-    """The detached reaper: one timer until the deadline plus the clean-up time, no periodic work. Then, only if the
-    manager did not finish (the journal is still there), it runs teardown once and exits."""
     tid=test_id(req);file=test_dir(tid)/'resources.json'
-    # The manager's teardown sends SIGTERM when it finished first: exit at once without acting.
     signal.signal(signal.SIGTERM,lambda *_:os._exit(0))
     try:
         state=json.loads(file.read_text());deadline=float(state.get('deadline'))
         grace=state.get('grace') if isinstance(state.get('grace'),int) and 60<=state.get('grace')<=3600 else REAPER_GRACE
     except (OSError,ValueError,TypeError):return
-    while (remaining:=deadline+grace-clock())>0:sleep(remaining)  # re-arms only if the sleep ended early
+    while (remaining:=deadline+grace-clock())>0:sleep(remaining)
     if not file.is_file():return
     lock=None
     try:

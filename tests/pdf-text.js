@@ -1,6 +1,3 @@
-// Test helper: reads back the PDFs src/runbook/pdf.js writes (its own fixed layout only, not PDF in general). Objects
-// by number, inflated streams, each font's ToUnicode map, and the text of every page in drawing order, decoded from the
-// glyph ids. Used to check what a Recovery Guide PDF says, and that a secret never appears in it.
 import { inflateSync } from 'node:zlib';
 
 export function readObjects(pdf) {
@@ -26,7 +23,6 @@ export function unicodeMaps(objects) {
   return maps;
 }
 
-// Every drawn line of every page: { page, text (as shown, left to right), actual (ActualText, if any) }.
 export function readLines(pdf) {
   const objects = readObjects(pdf), maps = unicodeMaps(objects), lines = [];
   const pageObjects = [...objects.values()].filter(object => /\/Type \/Page /.test(object.dictionary));
@@ -46,5 +42,4 @@ export function readLines(pdf) {
   });
   return lines;
 }
-// The whole text a reader would find: the logical text of each line (ActualText when present).
 export const readText = pdf => readLines(pdf).map(line => line.actual ?? line.text).join('\n');

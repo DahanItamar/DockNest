@@ -3,12 +3,6 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-// Self-heal sheet (docs/self-heal.md, issue #150) against a mocked API: the approved boards 05, 16 and 17 at 1280 and
-// 390, light and dark; fixed header and footer with a scrolling body; the switch focus ring only on keyboard focus;
-// buttons that never wrap; saving; operators read-only; existing dialogs unchanged. Run against a dev server serving
-// this worktree: TEST_BASE_URL=http://127.0.0.1:5311 npm run test:self-heal. SHOTS_DIR also writes screenshots.
-// REAL_API=1 runs the main states against the real routes (src/self-heal/routes.js) on a throwaway database, serving the built app
-// (run npm run build first); only the helper call that finds health-checked containers is faked. REAL_PORT picks the port (default 5398).
 const REAL=process.env.REAL_API==='1',realPort=Number(process.env.REAL_PORT||5398);
 const base=REAL?'http://127.0.0.1:'+realPort:process.env.TEST_BASE_URL||'http://127.0.0.1:5173',shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
@@ -84,7 +78,6 @@ async function board(name,over,{scheme,width}){
  const {context,page}=await open({scheme,width,height:width<600?844:800});
  const dlg=await openSheet(page,width),tag=`${name}-${width===1280?'desktop':'phone'}-${scheme}`;
  await noOverflow(page,tag);await footerButtons(dlg,tag);
- // v2: both themes carry the 1px dialog edge (the border token)
  const edge=await dlg.evaluate(d=>{const c=getComputedStyle(d);return {w:c.borderTopWidth,color:c.borderTopColor}});
  assert.equal(edge.w,'1px',tag+': dialog-edge width');
  if(scheme==='light')assert.equal(edge.color,'rgb(217, 217, 224)',tag+': light edge is the v2 border token');
@@ -112,14 +105,12 @@ async function behaviour(scheme){
  const {context,page}=await open({scheme});
  const dlg=await openSheet(page,1280),sw=dlg.getByRole('switch',{name:'Restart unhealthy containers'});
  const ring=()=>sw.evaluate(e=>{const c=getComputedStyle(e,'::before');return c.outlineStyle==='none'||c.outlineWidth==='0px'?'none':c.outlineStyle});
- // Opening focuses the title, so the switch starts without a ring, and a mouse click leaves none
  assert.equal(await ring(),'none','no ring on open');
  await sw.click();
  await expect(sw).toHaveAttribute('aria-checked','false');
  assert.equal(await sw.evaluate(e=>e.matches(':focus-visible')),false,'no focus-visible after click');
  assert.equal(await ring(),'none','no ring after mouse click');
  assert.equal(await sw.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)','switch hit area stays transparent');
- // Keyboard focus shows exactly one ring
  await page.keyboard.press('Tab');
  await page.keyboard.press('Shift+Tab');
  for(let i=0;i<6&&!(await sw.evaluate(e=>document.activeElement===e));i++)await page.keyboard.press('Tab');
@@ -127,7 +118,6 @@ async function behaviour(scheme){
  assert.notEqual(await ring(),'none','ring on keyboard focus');
  await page.keyboard.press('Space');
  await expect(sw).toHaveAttribute('aria-checked','true');
- // Off disables the fields, on enables them; limit 1..10
  await sw.click();
  assert.equal(await dlg.locator('.sh-count').isDisabled(),true);assert.equal(await dlg.locator('select.sh-window').isDisabled(),true);
  await sw.click();
@@ -147,7 +137,6 @@ async function behaviour(scheme){
 }
 
 async function failures(){
- // 422 NO_HEALTHCHECK (never switched on, nothing known yet) turns the sheet into the no-health-check state
  fresh({enabled:false,watched:[],stream:{state:'off',reason:null,notWatching:null},events:{items:[],nextCursor:null}});mock.putError='NO_HEALTHCHECK';
  let {context,page}=await open({});
  let dlg=await openSheet(page,1280);
@@ -158,14 +147,12 @@ async function failures(){
  assert.equal(await sw.isDisabled(),true);await expect(sw).toHaveAttribute('aria-checked','false');
  assert.equal(await dlg.count(),1,'sheet stays open');
  await context.close();
- // Not watching: a short amber sentence, and the watched names under it
  fresh({stream:{state:'connecting',reason:'unreachable',notWatching:'Not watching: the server cannot be reached; DockNest keeps trying'}});
  ({context,page}=await open({}));
  dlg=await openSheet(page,1280);
  assert.equal((await dlg.locator('.alert-warning').innerText()).trim(),'Not watching: server unreachable. Retrying.');
  assert.equal(await dlg.locator('.sh-watched').count(),0,'the watched caption is hidden while not watching');
  await context.close();
- // Too many containers: the server's own sentence in the red panel
  fresh();mock.putError='TOO_MANY_CONTAINERS';
  ({context,page}=await open({}));
  dlg=await openSheet(page,1280);
@@ -178,7 +165,6 @@ async function failures(){
  dlg=await openSheet(page,1280);
  assert.equal((await dlg.locator('.alert-warning').innerText()).trim(),'Not watching: this server already watches 50 containers.');
  await context.close();
- // Every real status keeps the sheet open with the right panel
  for(const [code,text] of [['SITE_REMOVED',/App removed/],['FORBIDDEN',/Not allowed/],['INVALID',/Could not save/],['NOT_FOUND',/Could not save/]]){
   fresh();mock.putError=code;
   ({context,page}=await open({}));
@@ -189,7 +175,6 @@ async function failures(){
   assert.equal(await dlg.count(),1,code+': sheet stays open');
   await context.close();
  }
- // 401 on load ends the session instead of leaving "Loading…"
  fresh();
  ({context,page}=await open({}));
  mock.loadStatus=401;
@@ -197,14 +182,12 @@ async function failures(){
  await page.getByRole('button',{name:'Self-heal',exact:true}).click();
  await page.locator('dialog.sh-sheet').waitFor({state:'detached'});
  await context.close();
- // Unknown reason code: the fallback sentence, and no watched caption while not watching
  fresh({stream:{state:'off',reason:'something_new',notWatching:'raw backend text'}});
  ({context,page}=await open({}));
  dlg=await openSheet(page,1280);
  assert.equal((await dlg.locator('.alert-warning').innerText()).trim(),'Not watching: see Servers.');
  assert.equal(await dlg.locator('.sh-watched').count(),0,'no caption while not watching');
  await context.close();
- // Unlisted window is added; unfound containers are not listed; reasons show; Show more appends
  fresh({windowMinutes:45,watched:[{name:'demo-0-web',found:true},{name:'gone-1',found:false}],events:{items:EVENTS,nextCursor:'c1'}});
  ({context,page}=await open({}));
  dlg=await openSheet(page,1280);
@@ -221,14 +204,12 @@ async function failures(){
  await page.waitForFunction(()=>!document.querySelector('dialog.sh-sheet'));
  assert.equal(mock.puts[0].windowMinutes,45,'the unlisted window is saved as it was');
  await context.close();
- // Another save error keeps the sheet open with a red panel
  fresh();mock.putError='UNREACHABLE';
  ({context,page}=await open({}));
  dlg=await openSheet(page,1280);
  await dlg.getByRole('button',{name:'Save'}).click();
  await dlg.locator('.alert-error').waitFor();
  await context.close();
- // Load failure with Try again
  fresh();mock.loadStatus=500;
  ({context,page}=await open({}));
  await page.locator('.map-site',{hasText:'Demo Shop'}).first().click();
@@ -238,7 +219,6 @@ async function failures(){
  mock.loadStatus=200;await dlg.getByRole('button',{name:'Try again'}).click();
  await dlg.getByRole('switch').waitFor();
  await context.close();
- // Operators: read-only, no Save
  fresh();
  ({context,page}=await open({role:'operator'}));
  dlg=await openSheet(page,1280);
@@ -260,7 +240,6 @@ async function existingDialogsUnchanged(scheme){
  await context.close();
 }
 
-// ---------- REAL_API=1: the real routes, a throwaway database, a fake helper ----------
 async function realApi(){
  const {existsSync}=await import('node:fs');
  const {mkdtemp,writeFile:write}=await import('node:fs/promises');
@@ -275,7 +254,6 @@ async function realApi(){
  const {db}=await import(new URL('db.js',root));
  const {digest}=await import(new URL('crypto.js',root));
  const {healApi}=await import(new URL('self-heal/routes.js',root));
- // The server answers: only demo-web has a health check; the second site has none.
  healApi.resolve=async(_server,names)=>({containers:names.map(name=>({name,healthcheck:name==='demo-web',project:'demo',service:name.replace('demo-','')}))});
  const listener=app.listen(realPort,'127.0.0.1');await new Promise((resolve,reject)=>{listener.once('listening',resolve);listener.once('error',reject)});
  const now=()=>new Date().toISOString();
@@ -292,7 +270,6 @@ async function realApi(){
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();return {context,page}};
  const openFor=async(page,name)=>{const panel=page.locator('.map-panel');if(await panel.count()){await panel.getByRole('button',{name:'Close'}).first().click();await panel.waitFor({state:'detached'})}await page.locator('.map-site',{hasText:name}).first().click();await page.getByRole('button',{name:'Self-heal',exact:true}).click();const d=page.locator('dialog.sh-sheet');await d.getByRole('switch').waitFor();return d};
  try{
-  // Administrator: off on a fresh site, then on through the real PUT (the fake helper finds demo-web)
   const adminToken=session('admin');
  db.prepare("INSERT INTO update_preferences(id,check_enabled,decided_by,decided_at) VALUES(1,0,(SELECT id FROM users LIMIT 1),?)").run(now());
   let {context,page}=await signedIn(adminToken);
@@ -304,26 +281,22 @@ async function realApi(){
   await page.getByText('Self-heal saved.').waitFor();
   const row=db.prepare('SELECT * FROM self_heal_settings WHERE site_id=?').get(healthy);
   assert.deepEqual([row.enabled,row.max_restarts,row.window_minutes],[1,4,360]);assert.deepEqual(JSON.parse(row.watched).map(x=>x.name),['demo-web']);
-  // History: real rows come back newest first through the real GET
   for(const [i,kind] of ['restarted','limit_reached','restart_failed'].entries())db.prepare('INSERT INTO self_heal_events(id,site_id,server_id,container,kind,reason,at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(),healthy,serverId,'demo-web',kind,null,new Date(Date.now()-(i+1)*3600000).toISOString());
   d=await openFor(page,'Demo Shop');
   await expect(d.getByRole('switch')).toHaveAttribute('aria-checked','true');assert.equal(await d.locator('.sh-count').inputValue(),'4');assert.equal(await d.locator('select.sh-window').inputValue(),'360');
   assert.deepEqual(await d.locator('tbody tr td:last-child').allInnerTexts(),['Restarted','Limit reached','Restart failed']);
   await noOverflow(page,'real');await shot(page,'real-on-desktop');
   await d.getByRole('button',{name:'Cancel'}).click();
-  // A site without a health check: the real 422 turns the sheet into the no-health-check state
   d=await openFor(page,'Plain Site');
   await d.getByRole('switch').click();await d.getByRole('button',{name:'Save'}).click();
   await d.getByText('No container has a health check. Add one in Compose.').waitFor();
   assert.equal(await d.getByRole('switch').isDisabled(),true);assert.equal(db.prepare('SELECT enabled FROM self_heal_settings WHERE site_id=?').get(plain)?.enabled??0,0);
   await shot(page,'real-no-healthcheck-desktop');
   await context.close();
-  // Operator: the real canEdit=false makes it read-only
   ({context,page}=await signedIn(session('operator')));
   d=await openFor(page,'Demo Shop');
   assert.equal(await d.getByRole('switch').isDisabled(),true);assert.equal(await d.getByRole('button',{name:'Save'}).count(),0);
   await context.close();
-  // Phone
   ({context,page}=await signedIn(session('admin'),390));
   await page.locator('.map-list li',{hasText:'Demo Shop'}).getByRole('button',{name:'Details'}).click();await page.getByRole('button',{name:'Self-heal',exact:true}).click();
   d=page.locator('dialog.sh-sheet');await d.getByRole('switch').waitFor();await noOverflow(page,'real phone');await shot(page,'real-on-phone');

@@ -1,7 +1,7 @@
 import hashlib, json, secrets, subprocess, time, unittest, tempfile, pathlib, os
 from types import SimpleNamespace
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 from helper import service_contracts, validate_database_contracts, redis_query, redis_info, data_checks, shutdown_evidence, restart_services, redis_aof_check, ENGINES
 
 
@@ -23,7 +23,6 @@ def fixture():
 
 class RedisContracts(unittest.TestCase):
     def setUp(self):
-        # The contract probes `docker logs --tail 0` before any stop; tests have no Docker daemon.
         real=subprocess.run
         def readable_logs(args,*rest,**kwargs):
             if list(args[:4])==['docker','logs','--tail','0']:return subprocess.CompletedProcess(args,0,b'',b'')
@@ -171,7 +170,6 @@ class RedisContracts(unittest.TestCase):
                 self.assertNotEqual(copy,aof)
                 self.assertEqual(args[-1],'/check/appendonly.aof.manifest')
                 self.assertEqual({p.name:p.read_bytes() for p in copy.iterdir()},originals)
-                # Models Redis 7.4 fopen(r+) and proves that it receives writable files.
                 with (copy/'appendonly.aof.1.incr.aof').open('r+b') as stream:self.assertEqual(stream.read(),originals['appendonly.aof.1.incr.aof'])
                 if failure=='source-change':(aof/'appendonly.aof.1.incr.aof').write_bytes(b'changed-source')
                 if failure=='copy-change':(copy/'appendonly.aof.1.incr.aof').write_bytes(b'changed-copy')
@@ -201,7 +199,6 @@ class RedisContracts(unittest.TestCase):
                 if pathlib.Path(path)==member:
                     opens+=1
                     if opens==2:
-                        # Initial source inventory passed; race occurs at the copy open.
                         member.unlink();member.symlink_to(victim)
                         self.assertTrue(flags&os.O_NOFOLLOW);self.assertTrue(flags&os.O_NONBLOCK)
                 return real_open(path,flags,*args,**kwargs)
@@ -250,7 +247,6 @@ class RedisContracts(unittest.TestCase):
 
 
 def online_fixture(**changes):
-    """An RDB-only server for the online snapshot."""
     service={'container':'redis-id','engine':'redis','version':'7.4.7','flavor':'redis','persistence':'disk','rdbEnabled':True,'aofEnabled':False,'rdbFilename':'dump.rdb','dataDirectory':'/data','database':'0','user':None}
     service.update(changes)
     return service
@@ -260,7 +256,6 @@ IDLE={'rdb_bgsave_in_progress':'0','rdb_saves':'4','rdb_last_bgsave_status':'ok'
 
 
 class RedisFlavors(unittest.TestCase):
-    """Valkey is detected like Redis, cache-only servers are accepted, and the online snapshot fails closed."""
 
     def setUp(self):
         self.engine=ENGINES['redis']
@@ -366,7 +361,6 @@ class RedisFlavors(unittest.TestCase):
         self.assertEqual((record['databases'],record['listing']),(['dump.rdb'],{'keys':3}))
         self.assertEqual(self.copied[0][:2],['docker','exec'])
         patch.stopall()
-        # LASTSAVE (whole seconds) moving on counts when rdb_saves is not reported.
         old={'rdb_bgsave_in_progress':'0','rdb_last_bgsave_status':'ok'}
         record,=self.run_dump([old,old,old])
         self.assertEqual(record['listing']['keys'],3)
@@ -379,7 +373,6 @@ class RedisFlavors(unittest.TestCase):
                 patch.stopall()
                 with self.assertRaisesRegex(ValueError,message):self.run_dump(persistence,**kwargs)
         patch.stopall()
-        # A save that never counts runs into the shared deadline.
         with self.assertRaises(subprocess.TimeoutExpired):self.run_dump([IDLE]*50,deadline=-1)
 
     def test_password_never_reaches_a_command_line_or_the_listing(self):

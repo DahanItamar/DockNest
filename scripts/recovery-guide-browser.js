@@ -2,11 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Recovery Guide page and export dialog (docs/recovery-guide.md) against a mocked API, with fake names only: the fleet
-// overview and an app page, the never-made, out-of-date and partial states, the export dialog (default, login details
-// with the fresh sign-in check, creating, failing), and no sideways scrolling or a sticky dialog footer on a phone.
-// Light and dark, 1280 and 390 px. Run against a server: TEST_BASE_URL=http://127.0.0.1:3000
-// Set SHOTS_DIR to also write screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',shots=process.env.SHOTS_DIR,now=Date.now();
 if(shots)await mkdir(shots,{recursive:true});
 const app=(id,name,status,extra={})=>({id,name,server:'Server 1',kind:'compose',about:name+' runs on the server Server 1. It is a Compose project.',status,statusText:status==='verified'?'Verified: a restore test passed on 12 November 2026, from the main backup.':status==='untested'?'Backed up, not tested yet.':'Not backed up yet.',lastBackup:status==='none'?null:'18 November 2026, 03:10 UTC',lastTest:status==='verified'?'Passed on 12 November 2026.':'No restore test yet.',schedule:'Backed up on a schedule: 0 3 * * * (UTC).',keys:null,keyGaps:[],hasLoginNote:false,
@@ -51,7 +46,6 @@ const openDialog=async page=>{await page.getByRole('button',{name:'Download Reco
 
 for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',390]]){
  const phone=width<500;
- // Fleet overview: Start here, the restore order, then the tables; the PDF is a text link, not a button.
  let page=await open(theme,width);
  await page.getByRole('heading',{name:'If something happens to me'}).waitFor();
  for(const h of ['Start here','Restore everything in this order','Who to ask','Your servers','Your apps','Where the backups are','The emergency kit'])await page.getByRole('heading',{name:h,exact:true}).waitFor();
@@ -63,12 +57,11 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.equal(await page.locator('.rb-start .rb-note').count(),3,'new server, install DockNest, connect storage');
  assert.equal(await page.locator('.rg-cmd').count()>0,true,'commands sit in monospaced boxes');
  await noOverflow(page,'fleet');
- if(phone){ // tables stack, with the column name on each value
+ if(phone){
   assert.equal(await page.locator('.rg-table tbody tr').first().locator('td').first().evaluate(td=>getComputedStyle(td).display),'block');
   assert.equal(await page.locator('.rg-table td').first().evaluate(td=>getComputedStyle(td,'::before').content),'"Server"');
  }
  await shot(page,'fleet',theme,width);
- // One app: Shop is verified, Ledger is not and says so.
  await page.getByRole('button',{name:'Shop',exact:true}).click();
  await page.getByRole('heading',{name:'Shop: what to do'}).waitFor();
  await page.getByText('Verified',{exact:true}).waitFor();
@@ -78,7 +71,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByText('Verified',{exact:true}).waitFor();
  await page.close();
 
- // Never made: one empty state with a primary action that opens the dialog.
  page=await open(theme,width,{kind:'never'});
  await page.getByRole('heading',{name:'No Recovery Guide yet'}).waitFor();
  assert.equal(await page.locator('.rb-paper').count(),0);
@@ -86,7 +78,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByRole('button',{name:'Make the Recovery Guide',exact:true}).click();await dialogOf(page).waitFor();
  await page.close();
 
- // Out of date: amber panel names what changed; "Make it again" opens the dialog.
  page=await open(theme,width,{kind:'outdated'});
  await page.getByText('This Recovery Guide is out of date',{exact:true}).waitFor();
  await page.getByText('An app was added. A server address changed.').waitFor();
@@ -95,7 +86,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByRole('button',{name:'Make it again',exact:true}).click();await dialogOf(page).waitFor();
  await page.close();
 
- // Partial: Ledger has no restore test, and the panel says its steps are not verified.
  page=await open(theme,width,{kind:'partial'});
  await page.getByText('Some steps are not verified',{exact:true}).waitFor();
  await page.getByText('Ledger: no restore test has passed on its newest backup yet. Its steps are not verified.').waitFor();
@@ -106,7 +96,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await noOverflow(page,'partial');await shot(page,'partial',theme,width);
  await page.close();
 
- // Export dialog, default: every app ticked, addresses and logins off, commands on.
  page=await open(theme,width);
  await openDialog(page);
  const dialog=dialogOf(page);
@@ -117,25 +106,22 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  for(const n of ['Restore test history','Schedules','Your notes'])assert.equal(await on(n),true);
  assert.equal(await dialog.locator('.alert-panel').count(),0);
  await noOverflow(page,'dialog');await shot(page,'export-dialog',theme,width,false);
- if(phone){ // the footer stays at the bottom of the sheet while the form scrolls
+ if(phone){
   await dialog.locator('.rg-body').evaluate(el=>{el.scrollTop=0});
   const [foot,sheet]=await Promise.all([dialog.locator('.rg-foot').boundingBox(),dialog.boundingBox()]);
   assert.ok(Math.abs(foot.y+foot.height-(sheet.y+sheet.height))<=1,'the footer sits at the bottom of the sheet');
   assert.equal(await dialog.locator('.rg-foot').evaluate(el=>getComputedStyle(el).position),'sticky');
  }
- // Select none disables nothing silently: it says what to do and refuses to create.
  await dialog.getByRole('button',{name:'Select none'}).click();
  await dialog.getByText('Choose at least one app.').waitFor();
  await dialog.getByRole('button',{name:'Create PDF'}).click({force:true});
  assert.equal(page.calls.pdf.length,0,'no request without an app');
  await dialog.getByRole('button',{name:'Select all'}).click();
- // Login details: a warning, and "audit" is named.
  await dialog.getByRole('checkbox',{name:/^Login details/}).check();
  await dialog.getByText(/Keep it like a password\. Creating it is recorded in the audit log\./).waitFor();
  await shot(page,'export-credentials',theme,width,false);
  await page.close();
 
- // Creating: the server is slow; the dialog says so and locks its inputs.
  let release;const gate=new Promise(r=>{release=r});
  page=await open(theme,width,{pdf:async(r)=>{await gate;await r.fulfill({status:200,contentType:'application/pdf',body:Buffer.from('%PDF-1.7 fixture')})}});
  await openDialog(page);
@@ -152,7 +138,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.equal(page.calls.pdf[0].apps.length,4);
  await page.close();
 
- // Failure: the plain message stays in the dialog and Create PDF stays available.
  page=await open(theme,width,{pdf:r=>r.fulfill({status:500,json:{error:'The PDF could not be created. Nothing was saved. Try again.'}})});
  await openDialog(page);
  await dialogOf(page).getByRole('button',{name:'Create PDF'}).click();
@@ -162,7 +147,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.close();
 }
 
-// Login details need the fresh sign-in check: the server answers REAUTH_REQUIRED, the dialog asks inside itself, then retries once.
 {
  const reauthNeeded=(r,body,calls)=>calls.reauth.length?r.fulfill({status:200,contentType:'application/pdf',body:Buffer.from('%PDF-1.7 fixture')}):r.fulfill({status:403,json:{error:'Verify your own authenticator or recovery code before this change.',code:'REAUTH_REQUIRED'}});
  const page=await open('light',1280,{pdf:reauthNeeded});
@@ -180,7 +164,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.deepEqual(page.calls.reauth,[{password:'fixture-password',code:'123456'}]);
  assert.equal(page.calls.pdf.length,2,'the PDF is requested again once verified');
  await page.close();
- // A wrong code says so and creates nothing.
  const bad=await open('light',1280,{pdf:reauthNeeded,reauthFails:true});
  await openDialog(bad);
  await dialogOf(bad).getByRole('checkbox',{name:/^Login details/}).check();
@@ -192,7 +175,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await bad.close();
 }
 
-// Who to ask: edit and save, nothing else changes.
 {
  const page=await open('light',1280);
  await page.getByRole('button',{name:'Edit note',exact:true}).click();
@@ -203,7 +185,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.close();
 }
 
-// The page fails to load: a plain message with a retry, never a blank page.
 {
  const page=await open('light',1280,{loadFails:true});
  await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
@@ -211,7 +192,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.close();
 }
 
-// Only administrators see the page or its navigation entry.
 {
  const page=await browser.newPage({viewport:{width:1280,height:900}});
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{name:'Viewer',role:'viewer'},serverTime:now,idleExpiresAt:now+1800000,absoluteExpiresAt:now+28800000}}));

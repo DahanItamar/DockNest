@@ -1,9 +1,3 @@
-// Server cleanup (docs/server-cleanup.md) on a real Linux Docker host. Called by scripts/integration-linux.js.
-// Runs on the storage host (a registered server no site job uses), with images made by `docker import` so it needs no
-// network. Proves: a registered site's stopped container, its named volume and a volume only its backup lists, a
-// restore test copy, a move volume, a kept old copy, DockNest's own container, a running backup's snapshot image and a
-// named volume of unknown owner all survive; the chosen eligible container, dangling image and anonymous volume are
-// removed by ID; and an item that came into use after the scan is skipped.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
@@ -16,26 +10,23 @@ export async function runCleanupScenario({ run, hosts, servers, db, record }) {
   const now = new Date(Date.now() - 60000).toISOString();
   const siteId = randomUUID(), jobId = randomUUID(), backupId = randomUUID(), moveId = randomUUID(), testId = randomUUID(), stagingJob = randomUUID();
   const created = { containers: [], volumes: [], images: [] };
-  setCleanupTestMinAge(0);  // fixtures are seconds old; DockNest itself keeps anything under an hour
+  setCleanupTestMinAge(0);
   try {
     await run('exec', host, 'sh', '-c', 'tar -cf /tmp/empty.tar --files-from /dev/null && docker import /tmp/empty.tar cl-base:1 >/dev/null');
     created.images.push('cl-base:1');
     const make = async (name, ...extra) => { await docker('create', '--name', name, ...extra, 'cl-base:1', '/none'); created.containers.push(name); return docker('inspect', '--format', '{{.Id}}', name); };
     const volume = async (...args) => { const name = await docker('volume', 'create', ...args); created.volumes.push(name); return name; };
-    // Protected fixtures.
     await volume('cl-site-data'); await volume('cl-gone-data'); await volume('cl-orphan');
     await make('cl-site', '-v', 'cl-site-data:/site');
     await make('cl-rt', '--label', 'docknest.restore-test=' + testId);
     const oldCopy = await make('cl-old');
     await make('cl-self', '--label', 'io.github.dahanitamar.docknest=app');
     const moveVolume = await volume('--label', 'docknest.move=' + moveId);
-    // An anonymous volume of the site's Compose project, whose containers are all gone (`compose down`).
     const projectVolume = await volume('--label', 'com.docker.compose.project=clqa');
     await run('exec', host, 'sh', '-c', `mkdir -p /var/lib/docknest/moves/${moveId} && printf '%s' '{"containers":[{"id":"${oldCopy}","name":"cl-old","restartPolicy":"no"}]}' > /var/lib/docknest/moves/${moveId}/retired.json`);
     db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, server.id, 'Cleanup QA site', JSON.stringify({ kind: 'docker', containers: ['cl-site'], composeFiles: [], stagingRoot: '/var/lib/docknest' }), now);
     db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','completed',?)").run(jobId, siteId, now);
     db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId, siteId, jobId, now, '/data/cleanup-qa.enc', 1, 'a'.repeat(64), JSON.stringify({ containers: [{ Config: { Labels: { 'com.docker.compose.project': 'clqa' } }, Mounts: [{ Type: 'volume', Name: 'cl-gone-data' }] }] }), 0, 1, now);
-    // Eligible fixtures, and one dangling image a backup job folder still lists as its snapshot.
     const junk = await make('cl-junk');
     const commit = async tag => docker('commit', '--change', 'LABEL cl.n=' + randomUUID(), 'cl-junk', tag);
     const dangling = await commit('cl-dangle:1'); await commit('cl-dangle:1'); created.images.push('cl-dangle:1', dangling);
@@ -51,7 +42,6 @@ export async function runCleanupScenario({ run, hosts, servers, db, record }) {
     assert.deepEqual(Object.fromEntries(['containers:cl-site', 'containers:cl-rt', 'containers:cl-old', 'containers:cl-self', 'volumes:cl-gone-data', 'volumes:cl-orphan', 'volumes:' + moveVolume, 'volumes:' + projectVolume, 'images:' + snapshot].map(key => [key, kept.get(key)])),
       { 'containers:cl-site': 'site', 'containers:cl-rt': 'restoreTest', 'containers:cl-old': 'oldCopy', 'containers:cl-self': 'docknest', 'volumes:cl-gone-data': 'site', 'volumes:cl-orphan': 'named', ['volumes:' + moveVolume]: 'move', ['volumes:' + projectVolume]: 'site', ['images:' + snapshot]: 'backup' });
     assert.ok(!scan.items.some(item => item.kind === 'volumes' && item.id === 'cl-site-data'), 'a volume a site container mounts is never offered');
-    // After the scan, something starts using one of the offered volumes: the clean must skip it.
     await make('cl-late', '-v', late + ':/late');
     const result = await cleanServer(server.id, { token: scan.token, items: [['containers', junk], ['images', dangling], ['volumes', anonymous], ['volumes', late]].map(([kind, id]) => ({ kind, id })) }, 'qa');
     const status = Object.fromEntries(result.results.map(row => [row.kind + ':' + row.id, row.status]));

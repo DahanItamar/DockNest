@@ -7,13 +7,11 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 
-// Drives scripts/upgrade.sh against a throwaway git history and a `docker compose` test double.
-// Real containers, volumes and migrations are covered by the CI upgrade job and the Linux server checklist.
 const shell = spawnSync('sh', ['-c', 'exit 0']).status === 0;
 const script = new URL('../scripts/upgrade.sh', import.meta.url), fake = new URL('./fixtures/fake-docker.sh', import.meta.url);
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' }).trim();
 const pkg = (version, min) => JSON.stringify({ name: 'docknest', version, private: true, ...(min ? { docknest: { minUpgradeFrom: min } } : {}) }, null, 2) + '\n';
-const fakeId = version => 'sha256:' + createHash('sha256').update(version).digest('hex'); // the test double's image IDs
+const fakeId = version => 'sha256:' + createHash('sha256').update(version).digest('hex');
 const migrations = versions => 'export const migrations = [\n' + versions.map(version => `  { version: ${Math.abs(version)}, name: 'm${Math.abs(version)}',${version < 0 ? ' compatible: true,' : ''} up: () => {} },\n`).join('') + '];\n';
 
 async function fixture(t) {
@@ -31,7 +29,7 @@ async function fixture(t) {
     git(origin, 'add', '-A'); git(origin, 'commit', '-q', '-m', tag); git(origin, 'tag', tag);
   };
   await release('v2.0.0', '2.0.0');
-  await release('v2.1.0', '2.1.0', '2.0.0', [1, -2]); // negative = compatible (additive) migration
+  await release('v2.1.0', '2.1.0', '2.0.0', [1, -2]);
   await release('v2.2.0-rc.1', '2.2.0-rc.1', '2.1.0', [1, -2, 3]);
   git(root, 'clone', '-q', origin, work); git(work, 'checkout', '-q', 'v2.0.0');
   await mkdir(join(work, 'data'));
@@ -49,7 +47,6 @@ async function fixture(t) {
   const backups = async () => (await readdir(join(work, 'data/upgrade-backups')).catch(() => [])).sort();
   return { root, work, state, run, exec, start, bin, read, status, backups, head: () => git(work, 'describe', '--tags', '--always') };
 }
-// An upgrade backup as earlier runs leave it: previous-release with an image ID, and a result marker unless legacy.
 async function seed(f, name, { result, imageId = '' } = {}) {
   const dir = join(f.work, 'data/upgrade-backups', name);
   await mkdir(dir, { recursive: true });
@@ -57,7 +54,6 @@ async function seed(f, name, { result, imageId = '' } = {}) {
   if (result !== undefined) await writeFile(join(dir, 'result'), result);
   return dir;
 }
-// Images the test double already holds: [version, ...tags].
 const images = (f, list) => Promise.all([
   writeFile(join(f.state, 'store'), list.map(([version]) => `${fakeId(version)} ${version}\n`).join('')),
   writeFile(join(f.state, 'tags'), list.flatMap(([version, ...tags]) => tags.map(tag => `${tag} ${fakeId(version)}\n`)).join(''))
@@ -85,7 +81,6 @@ test('upgrades to the newest final release, keeps a rollback copy and releases t
   const calls = await f.read('calls');
   assert.ok(calls.indexOf('deployment-preflight.js hold') < calls.indexOf('compose stop worker'));
   assert.ok(calls.indexOf('compose build') < calls.indexOf('compose stop worker'), 'the old release keeps serving while the new image builds');
-  // The previous image is pinned before the build moves docknest:local, then kept as docknest:previous for the hint.
   const pin = calls.indexOf(`tag ${fakeId('2.0.0')} docknest:pre-upgrade`);
   assert.ok(pin > -1 && pin < calls.indexOf('compose build'), 'pinned before the build');
   const tags = await f.read('tags');
@@ -146,13 +141,12 @@ test('an unhealthy start after an incompatible migration stops with exact rollba
 
 test('A10: an unhealthy start after a compatible-only migration returns to the previous release with exit 4', { skip: !shell }, async t => {
   const f = await fixture(t);
-  await writeFile(join(f.state, 'unhealthy'), '2.1.0'); // v2.0.0 runs on schema 2: migration 1 is its own schema, 2 is compatible
+  await writeFile(join(f.state, 'unhealthy'), '2.1.0');
   const result = f.run('--version', 'v2.1.0');
   assert.equal(result.status, 4, result.stderr + result.stdout);
   assert.match(result.stderr, /2\.0\.0 was restored automatically and runs on the migrated metadata/);
   assert.equal(f.head(), 'v2.0.0'); assert.equal(await f.read('version'), '2.0.0'); assert.equal(await f.read('hold'), 'false');
   assert.equal(await f.read('schema'), '2', 'the migrated metadata is kept, nothing is restored'); assert.equal(await f.read('restores'), '');
-  // Source mode: back to the recorded image by re-tagging it, without a rebuild; then the failed build is removed.
   const calls = await f.read('calls');
   assert.match(calls, new RegExp(`^tag ${fakeId('2.0.0')} docknest:local `, 'm')); assert.match(calls, /^compose up -d --no-build api worker /m);
   assert.equal(calls.match(/^compose build /gm).length, 1, 'no rebuild of the previous release');
@@ -196,7 +190,6 @@ test('any unexpected failure after the hold releases it, restores the checkout a
   result = f.run('--version', 'v2.1.0');
   assert.equal(result.status, 2); assert.equal(await f.read('hold'), 'false'); assert.equal(f.head(), 'v2.0.0');
   status = await f.status(); assert.equal(status.ok, false); assert.notEqual(status.ok, null);
-  // Migrated metadata plus a failing stop must not be reverted automatically.
   await rm(join(f.work, 'data/upgrade-backups'));
   await writeFile(join(f.state, 'fail-stop'), ''); await writeFile(join(f.state, 'migrate-on-stop'), '');
   result = f.run('--version', 'v2.1.0');
@@ -207,11 +200,11 @@ test('dry run is read-only; offline and spaced paths work; the environment canno
   const f = await fixture(t);
   git(f.work, 'remote', 'set-url', 'origin', join(f.root, 'gone'));
   const known = git(f.work, 'rev-parse', 'v2.1.0^{commit}');
-  git(f.work, 'tag', '-d', 'v2.1.0'); // only known to the unreachable origin now
+  git(f.work, 'tag', '-d', 'v2.1.0');
   const dry = f.run('--version', 'v2.1.0', '--dry-run');
   assert.equal(dry.status, 2); assert.match(dry.stderr, /does not exist locally/);
   assert.ok(!existsSync(join(f.root, 'status.json')), 'dry run writes no status'); assert.equal(await f.read('hold'), '');
-  git(f.work, 'tag', 'v2.1.0', known); // already local: offline is fine
+  git(f.work, 'tag', 'v2.1.0', known);
   const offline = f.run('--version', 'v2.1.0');
   assert.equal(offline.status, 0, offline.stderr + offline.stdout); assert.match(offline.stderr, /git fetch failed; continuing/);
   const victim = join(f.root, 'victim.txt'); await writeFile(victim, 'keep');
@@ -243,7 +236,6 @@ test('image mode switches only the tag per command, rolls back to the recorded i
   const f = await fixture(t), env = join(f.work, '.env');
   await writeFile(join(f.state, 'image-mode'), '');
   await writeFile(env, 'APP_ORIGIN=https://docknest.example.invalid\nDOCKNEST_IMAGE=ghcr.io/example/docknest:2.0.0\n');
-  // The new image never becomes healthy and the metadata is untouched: roll back by image id, not by the .env tag.
   await writeFile(join(f.state, 'unhealthy'), '2.1.0'); await writeFile(join(f.state, 'no-migrate'), '');
   let result = f.run('--version', 'v2.1.0');
   assert.equal(result.status, 4, result.stderr + result.stdout);
@@ -267,29 +259,26 @@ test('image mode switches only the tag per command, rolls back to the recorded i
   assert.equal(result.status, 2); assert.match(result.stderr, /pinned by digest/);
 });
 
-const forbidden = /image prune|system prune|builder prune|image rm (-f|--force)/; // the build cache command is only printed
+const forbidden = /image prune|system prune|builder prune|image rm (-f|--force)/;
 const win32 = process.platform === 'win32';
 
 test('retention after a success keeps the newest 5 backups, every run that needs manual action, the running and previous image, and removes older DockNest images', { skip: !shell }, async t => {
   const f = await fixture(t), dir = join(f.work, 'data/upgrade-backups');
   await writeFile(join(f.state, 'has-prune'), '');
-  // 1.4.0: legacy tags of this repository, never recorded; 1.9.0: the last run's docknest:previous (now two releases
-  // back); 9.8.0: an untagged, labelled build stage; 9.7.0: labelled but tagged in another repository.
   await images(f, [['1.0.0'], ['1.1.0', 'docknest:old'], ['1.2.0'], ['1.3.0'], ['busybox', 'busybox:latest'], ['9.9.9'], ['1.4.0', 'docknest:sqlite-online', 'docknest:direct-abc123'], ['1.9.0', 'docknest:previous'], ['9.8.0'], ['9.7.0', 'other/app:1']]);
   await writeFile(join(f.state, 'labelled'), [fakeId('9.8.0'), fakeId('9.7.0')].join('\n') + '\n');
-  await writeFile(join(f.state, 'in-use'), fakeId('1.3.0') + '\n'); // a stopped container still uses it
+  await writeFile(join(f.state, 'in-use'), fakeId('1.3.0') + '\n');
   const old = {
-    '20200101T000000Z-1.0.0-to-1.1.0': { imageId: fakeId('1.0.0') }, // written before 2.2.0: no result marker
+    '20200101T000000Z-1.0.0-to-1.1.0': { imageId: fakeId('1.0.0') },
     '20200102T000000Z-1.1.0-to-1.2.0': { result: 'format=1\nexit=0\n', imageId: fakeId('busybox') },
     '20200103T000000Z-1.2.0-to-1.3.0': { result: 'format=1\nexit=5\n', imageId: fakeId('1.2.0') },
     '20200104T000000Z-1.3.0-to-1.4.0': { result: 'format=1\nexit=6\n', imageId: fakeId('1.2.0') },
-    '20200105T000000Z-1.4.0-to-1.5.0': { result: 'format=1\n', imageId: fakeId('1.2.0') }, // interrupted: no exit code
+    '20200105T000000Z-1.4.0-to-1.5.0': { result: 'format=1\n', imageId: fakeId('1.2.0') },
     '20200106T000000Z-1.5.0-to-1.6.0': { result: 'format=1\nexit=4\n', imageId: fakeId('1.3.0') },
     '20200107T000000Z-1.6.0-to-1.7.0': { result: 'format=1\nexit=0\n', imageId: fakeId('1.1.0') },
     '20200108T000000Z-1.7.0-to-2.0.0': { result: 'format=1\nexit=2\n', imageId: fakeId('2.0.0') }
   };
   for (const [name, options] of Object.entries(old)) await seed(f, name, options);
-  // Canaries: names that do not match exactly, a plain file and (where links work) a link to a folder elsewhere.
   const canaries = ['notes', '20190101T000000Z-x-from-y', '20190101T000000Z-file-to-x', '.20190101T000000Z-a-to-b', ...(win32 ? [] : ['20190101T000000Z-link-to-x'])];
   const outside = join(f.root, 'outside'); await mkdir(outside); await writeFile(join(outside, 'canary'), 'keep');
   await mkdir(join(dir, 'notes')); await mkdir(join(dir, '20190101T000000Z-x-from-y')); await mkdir(join(dir, '.20190101T000000Z-a-to-b'));
@@ -303,10 +292,6 @@ test('retention after a success keeps the newest 5 backups, every run that needs
   for (const name of canaries) assert.ok(kept.includes(name), name);
   assert.equal(await readFile(join(outside, 'canary'), 'utf8'), 'keep'); assert.equal(await readFile(join(dir, '20190101T000000Z-file-to-x'), 'utf8'), 'keep');
   assert.match(result.stdout, /Removed data\/upgrade-backups\/20200101T000000Z-1\.0\.0-to-1\.1\.0/); assert.match(result.stdout, /Keeping data\/upgrade-backups\/20200103T000000Z/);
-  // Removed: the recorded untagged 1.0.0, docknest:old (1.1.0), both legacy tags of 1.4.0, the old docknest:previous
-  // (1.9.0) and the labelled build stage 9.8.0. Kept: busybox and 9.7.0 (other repositories), 1.2.0 (a run that needs
-  // manual action), 1.3.0 (a stopped container uses it), 9.9.9 (untagged, unrecorded, unlabelled), 2.0.0 (the
-  // previous image, now docknest:previous) and 2.1.0 (running).
   assert.deepEqual((await f.read('removed')).split('\n').sort(), [fakeId('1.0.0'), fakeId('1.1.0'), fakeId('1.4.0'), fakeId('1.9.0'), fakeId('9.8.0')].sort());
   const store = await f.read('store');
   for (const version of ['busybox', '9.7.0', '1.2.0', '1.3.0', '9.9.9', '2.0.0', '2.1.0']) assert.ok(store.includes(fakeId(version)), version);
@@ -338,14 +323,13 @@ test('failed and refused runs, --dry-run and --no-prune remove nothing; the dry 
   assert.equal(await f.read('removed'), fakeId('2.1.0'), 'exit 4 removes only the image that run built');
   const dry = f.run('--version', 'v2.1.0', '--dry-run');
   assert.equal(dry.status, 0, dry.stderr);
-  // Seven folders; a real run adds one and keeps five, so the three oldest would go, and the recorded 1.0.0 image.
   for (const day of [1, 2, 3]) assert.match(dry.stdout, new RegExp(`Would remove data/upgrade-backups/2020010${day}T`));
   assert.doesNotMatch(dry.stdout, /Would remove data\/upgrade-backups\/20200104T/); assert.ok(dry.stdout.includes(`Would remove image ${fakeId('1.0.0')}`));
   assert.deepEqual(await f.backups(), after); assert.match(await f.read('calls'), /prune-upgrade-artifacts\.js --dry-run/);
   let result = f.run('--version', 'v2.1.0', '--no-prune');
   assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /Retention skipped \(--no-prune\)/);
   assert.equal((await f.backups()).length, 8); assert.equal(await f.read('removed'), fakeId('2.1.0'));
-  await writeFile(join(f.state, 'unhealthy'), '2.2.0-rc.1'); // incompatible migration, then unhealthy: exit 5
+  await writeFile(join(f.state, 'unhealthy'), '2.2.0-rc.1');
   result = f.run('--version', 'v2.2.0-rc.1');
   assert.equal(result.status, 5, result.stderr);
   assert.equal((await f.backups()).length, 9); assert.equal(await f.read('removed'), fakeId('2.1.0'));
@@ -371,7 +355,6 @@ test("this run's backup is kept by identity; names dated in the future are order
   const names = [1, 2, 3, 4, 5, 6, 7].map(day => `2099010${day}T000000Z-a-to-b`);
   for (const [index, name] of names.entries()) {
     const dir = await seed(f, name, { result: 'format=1\nexit=0\n' });
-    // 1 to 5 look newer than this run (a clock that went back); 6 and 7 are old despite their later names.
     const time = index < 5 ? future : Date.UTC(2014 + index, 0, 1) / 1000;
     await utimes(dir, time, time);
   }
@@ -446,7 +429,6 @@ test('a run never reuses an existing backup folder; a kept run without an image 
   const f = await fixture(t), stamp = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z'), taken = [];
   await images(f, [['1.0.0']]);
   await seed(f, '20200101T000000Z-1.0.0-to-2.0.0', { result: 'format=1\nexit=0\n', imageId: fakeId('1.0.0') });
-  // Every name this run could pick in the next minute already exists, as the backup of a run that needs manual action.
   for (let second = 0; second < 60; second++) taken.push(await seed(f, `${stamp(Date.now() + second * 1000)}-2.0.0-to-2.1.0`, { result: 'format=1\nexit=5\n' }));
   const result = f.run('--version', 'v2.1.0');
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -459,15 +441,13 @@ test('a run never reuses an existing backup folder; a kept run without an image 
 
 test('exit 4 never removes an image that existed before the run', { skip: !shell }, async t => {
   const f = await fixture(t);
-  await images(f, [['2.1.0']]); // built earlier, for example by a previous attempt
+  await images(f, [['2.1.0']]);
   await writeFile(join(f.state, 'unhealthy'), '2.1.0'); await writeFile(join(f.state, 'no-migrate'), '');
   const result = f.run('--version', 'v2.1.0');
   assert.equal(result.status, 4, result.stderr);
   assert.equal(await f.read('removed'), ''); assert.doesNotMatch(await f.read('calls'), /^image rm /m);
 });
 
-// Test doubles for the manual-run signature check: curl serves state/release/<file>; cosign accepts a bundle that holds
-// the SHA-256 of the manifest (a fixture trust root) and logs its identity flags.
 async function signer(f) {
   await mkdir(join(f.state, 'release'), { recursive: true });
   await writeFile(join(f.bin, 'curl'), '#!/bin/sh\nout=; prev=; for a; do [ "$prev" = -o ] && out=$a; prev=$a; done; eval url=\\${$#}\necho "curl $url" >> "$FAKE_STATE/calls"\nsrc="$FAKE_STATE/release/${url##*/}"; [ -f "$src" ] || { printf "404 "; exit 0; }; cp "$src" "$out"; printf "200 "\n', { mode: 0o755 });
@@ -488,17 +468,14 @@ test('manual runs refuse a tag off main and a tampered signed manifest; --no-ver
   assert.equal((await f.status()).reason, 'verify-not-on-main'); assert.equal(f.head(), 'v2.0.0'); assert.ok(!existsSync(join(f.work, 'data/upgrade-backups')));
   result = f.run('--version', 'v2.1.1', '--no-verify');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.match(result.stderr, /--no-verify/); assert.equal(f.head(), 'v2.1.1');
-  // The tag name decides whether a signature is needed, so it must be v plus the version it contains.
   git(origin, 'tag', 'v9.9.9', 'v2.1.0');
   result = f.run('--version', 'v9.9.9');
   assert.equal(result.status, 2, result.stderr); assert.equal((await f.status()).reason, 'verify-manifest-mismatch'); assert.equal(f.head(), 'v2.1.1');
   git(f.work, 'tag', '-d', 'v9.9.9'); git(origin, 'tag', '-d', 'v9.9.9');
-  // A local branch named like the tag never wins over the tag.
   git(f.work, 'branch', 'v2.0.0', 'HEAD');
   result = f.run('--version', 'v2.0.0');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.equal(f.head(), 'v2.0.0', 'a downgrade to an older released tag still passes');
   assert.equal(git(f.work, 'rev-parse', 'HEAD'), git(f.work, 'rev-parse', 'refs/tags/v2.0.0^{commit}'));
-  // A 2.2.0 release on main: with cosign present its signed manifest must verify and name the tag's commit.
   await writeFile(join(origin, 'package.json'), pkg('2.2.0')); git(origin, 'commit', '-q', '-am', 'v2.2.0'); git(origin, 'tag', 'v2.2.0');
   const commit = git(origin, 'rev-parse', 'v2.2.0^{commit}'), publish = await signer(f);
   await publish({ commit }, { tamper: true });
@@ -532,7 +509,6 @@ test('updater flags: capabilities, a pinned commit built from git archive, upgra
   assert.equal(result.status, 2); assert.match(result.stderr, /refs\/replace/);
   git(f.work, 'replace', '-d', sha('v2.0.0'));
   assert.equal(f.run('--version', 'v2.0.0', '--upgrade-only').status, 2, 'never the installed release or an older one');
-  // A local branch named like the tag cannot win, and git-ignored files never reach the build context (F10).
   git(f.work, 'branch', 'v2.1.0', 'v2.0.0'); await writeFile(join(f.work, 'compose.override.yaml'), 'secret: true\n'); await writeFile(join(f.work, 'data/key.pem'), 'x');
   result = f.run('--version', 'v2.1.0', '--expect-commit', sha('v2.1.0'), '--no-fetch', '--upgrade-only', '--request-id', 'req-1.a_b');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.match(result.stdout, /--no-fetch/);
@@ -544,12 +520,10 @@ test('updater flags: capabilities, a pinned commit built from git archive, upgra
   assert.match(calls, /^compose up -d --no-build api worker /m); assert.doesNotMatch(calls, /^compose up -d api worker /m);
   const status = await f.status();
   assert.deepEqual([status.ok, status.reason, status.schemaFrom, status.schemaTo, status.requestId], [true, null, 0, 2, 'req-1.a_b']);
-  // The installed version must be the exact tag at HEAD.
   git(f.work, 'tag', '-d', 'v2.1.0');
   result = f.run('--version', 'v2.2.0-rc.1', '--upgrade-only', '--no-fetch');
   assert.equal(result.status, 2); assert.equal((await f.status()).reason, 'state-mismatch'); assert.equal(await f.read('version'), '2.1.0');
   git(f.work, 'tag', 'v2.1.0', sha('HEAD'));
-  // One run at a time; a lock left by a process that is gone is taken over.
   const holder = spawn('sh', ['-c', 'mkdir data/.upgrade.lock && echo $$ > data/.upgrade.lock/pid && exec sleep 30'], { cwd: f.work });
   for (const deadline = Date.now() + 10000; !existsSync(join(f.work, 'data/.upgrade.lock/pid')) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 50));
   await writeFile(join(f.root, 'status.json'), '{"phase":"health"}');
@@ -558,7 +532,6 @@ test('updater flags: capabilities, a pinned commit built from git archive, upgra
   assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
   assert.equal(await readFile(join(f.root, 'status.json'), 'utf8'), '{"phase":"health"}', "the other run's status is left alone");
   await writeFile(join(f.work, 'data/.upgrade.lock/pid'), '999999\n');
-  // Another run is taking the stale lock over right now (its mutex exists): refuse rather than race it.
   await mkdir(join(f.work, 'data/.upgrade.lock.takeover'));
   result = f.run('--version', 'v2.2.0-rc.1');
   assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
@@ -579,13 +552,11 @@ test('reason codes: busy, build failure and an unhealthy start report fixed code
   assert.deepEqual([status.reason, status.schemaFrom, status.schemaTo], ['health-timeout-api', 0, 2]);
 });
 
-// Safe Edit (docs/safe-edit.md, security review item 9): a release before migration 15 cannot see an unfinished edit.
-// 2.14.0 (schema 14: site-certificates 13, site-hardening 14) is such a release.
 test('a downgrade to a release before Safe Edit is refused while an edit is unfinished or cannot be checked; upgrades never ask', { skip: !shell }, async t => {
   const f = await fixture(t), origin = join(f.root, 'origin');
   await writeFile(join(origin, 'package.json'), pkg('2.3.0', '2.0.0')); await writeFile(join(origin, 'src/migrations.js'), migrations([1, -2, -15]));
   git(origin, 'add', '-A'); git(origin, 'commit', '-q', '-m', 'v2.3.0'); git(origin, 'tag', 'v2.3.0');
-  await writeFile(join(f.state, 'open-edits'), '1\n'); // an upgrade does not look at edits at all
+  await writeFile(join(f.state, 'open-edits'), '1\n');
   let result = f.run('--version', 'v2.3.0');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.equal(await f.read('schema'), '15');
   result = f.run('--version', 'v2.1.0');
@@ -601,15 +572,13 @@ test('a downgrade to a release before Safe Edit is refused while an edit is unfi
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.equal(f.head(), 'v2.1.0');
 });
 
-// Launching sites (docs/launch-site.md): a release before migration 17 never resumes or tears down a launch.
-// 2.15.0 (schema 16) and 2.14.0 (schema 14) are such releases; unfinished means queued, running or needs_attention.
 test('a downgrade to a release before Launch is refused while a launch is unfinished or cannot be checked; upgrades never ask', { skip: !shell }, async t => {
   const f = await fixture(t), origin = join(f.root, 'origin');
   await writeFile(join(origin, 'package.json'), pkg('2.3.0', '2.0.0')); await writeFile(join(origin, 'src/migrations.js'), migrations([1, -2, -15, -16]));
   git(origin, 'add', '-A'); git(origin, 'commit', '-q', '-m', 'v2.3.0'); git(origin, 'tag', 'v2.3.0');
   await writeFile(join(origin, 'package.json'), pkg('2.4.0', '2.0.0')); await writeFile(join(origin, 'src/migrations.js'), migrations([1, -2, -15, -16, -17]));
   git(origin, 'add', '-A'); git(origin, 'commit', '-q', '-m', 'v2.4.0'); git(origin, 'tag', 'v2.4.0');
-  await writeFile(join(f.state, 'open-launches'), '1\n'); // an upgrade does not look at launches at all
+  await writeFile(join(f.state, 'open-launches'), '1\n');
   let result = f.run('--version', 'v2.4.0');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.equal(await f.read('schema'), '17');
   result = f.run('--version', 'v2.3.0');
@@ -640,7 +609,7 @@ test('image mode: --expect-image-digest pulls and persists name:X.Y.Z@sha256, re
   await writeFile(join(f.state, 'label'), '9.9.9');
   result = f.run('--version', 'v2.2.0-rc.1', '--upgrade-only');
   assert.equal(result.status, 2); assert.equal((await f.status()).reason, 'state-mismatch');
-  await writeFile(join(f.state, 'label'), ''); // no label: the digest recorded in .env must be the running image's
+  await writeFile(join(f.state, 'label'), '');
   result = f.run('--version', 'v2.2.0-rc.1', '--upgrade-only');
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(await readFile(env, 'utf8'), /^DOCKNEST_IMAGE=ghcr\.io\/example\/docknest:2\.2\.0-rc\.1$/m, 'a tag plus digest in .env is accepted and switched');
@@ -650,7 +619,6 @@ test('image mode: --expect-image-digest pulls and persists name:X.Y.Z@sha256, re
 test('an updater run (--expect-commit) in image mode without a verified digest is refused before anything is pulled', { skip: !shell }, async t => {
   const f = await fixture(t), env = join(f.work, '.env'), sha = git(f.work, 'rev-parse', 'v2.1.0^{commit}');
   await writeFile(join(f.state, 'image-mode'), '');
-  // An image name the broker does not recognise as the published one (a mirror) makes it send source-mode flags only.
   await writeFile(env, 'APP_ORIGIN=https://docknest.example.invalid\nDOCKNEST_IMAGE=registry.example.invalid/docknest:2.0.0\n');
   const result = f.run('--version', 'v2.1.0', '--expect-commit', sha, '--no-fetch', '--upgrade-only', '--request-id', 'req-2');
   assert.equal(result.status, 2, result.stderr + result.stdout); assert.match(result.stderr, /pulled unverified/);
@@ -678,9 +646,6 @@ test('manual image mode pulls the digest from the verified manifest, pins it in 
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.match(result.stderr, /pulled by its tag, unverified/);
 });
 
-// 2.11.1: a healthy manual run on a root-owned checkout records the new release for an installed host updater through
-// the broker's own record-current (which still verifies it). The updater's paths sit under --updater-root (only with
-// DOCKNEST_UPGRADE_TEST=1); `id` and `python3` are doubles: uid, record-current's exit code and the config come from files.
 async function updaterHost(f) {
   const prefix = join(f.root, 'host'), etc = join(prefix, 'etc/docknest-updater'), state = join(prefix, 'var/lib/docknest-updater');
   const lib = join(prefix, 'usr/local/lib/docknest-updater/current');
@@ -689,7 +654,6 @@ async function updaterHost(f) {
   const config = (over = {}) => writeFile(join(etc, 'config.json'), JSON.stringify({ checkout: real, ownerUid: 0, ownerGid: 0, ...over }, null, 2) + '\n');
   await config(); await writeFile(join(lib, 'broker.py'), '# test double\n');
   await writeFile(join(f.bin, 'id'), '#!/bin/sh\nif [ "$1" = -u ]; then cat "$FAKE_STATE/uid" 2>/dev/null || echo 0; else exec /usr/bin/id "$@"; fi\n', { mode: 0o755 });
-  // -I -c CODE FILE: the config read (ownerUid, then checkout); otherwise record-current.
   await writeFile(join(f.bin, 'python3'), `#!/bin/sh
 if [ "$2" = -c ]; then
   [ ! -e "$FAKE_STATE/config-unreadable" ] || exit 1
@@ -710,15 +674,12 @@ test('updater pin: a healthy root run on a root-owned checkout records the new r
   assert.match(result.stdout, /Recording DockNest 2\.1\.0 for the host updater: verifying it .*this can take a few minutes/);
   assert.match(await host.calls(), /^-I -B \S*usr\/local\/lib\/docknest-updater\/current\/broker\.py record-current$/);
   assert.equal((await f.status()).phase, 'done');
-  // Repeat run: already current and still unpinned (the owner's 2.10.1 case) pins it; once pinned, nothing is called.
   assert.equal(host.run('--version', 'v2.1.0').status, 0); assert.match(await host.calls(), /record-current/);
   await host.pins({ 'v2.1.0': { commit: 'x', digest: null } });
   const again = host.run('--version', 'v2.1.0');
   assert.equal(again.status, 0); assert.equal(await host.calls(), ''); assert.doesNotMatch(again.stdout, /Recording/);
 });
 
-// 2.12.1: anything the host updater still needs is printed as the run's last lines, with the exact command for this
-// checkout, and kept in the status file's warning; the run itself stays a success (exit 0).
 const repairBlock = /ACTION NEEDED \(host updater\): ([^\n]*)\nIn-app updates are refused until this release is recorded\. Run once on this host, as a user who can use sudo:\n\n {2}cd '([^\n]*)' && sudo scripts\/install-updater\.sh --repair\n\n$/;
 test('updater pin: a failed, busy or slow verification keeps the healthy upgrade and ends with the --repair command', { skip: !shell }, async t => {
   const f = await fixture(t), host = await updaterHost(f); await host.set('pin-exit', 2);
@@ -744,15 +705,12 @@ test('updater pin: no updater, non-root, root on a non-root checkout, another ch
   assert.equal(result.status, 0, result.stderr); assert.doesNotMatch(result.stdout + result.stderr, /host updater|--repair/); assert.equal(await f.read('record-current'), '');
   assert.equal(f.run('--version', 'v2.1.0', '--updater-root', f.root).status, 1, '--updater-root is refused outside the tests');
   f = await fixture(t); const host = await updaterHost(f);
-  // A non-root run to a new release cannot record it: it ends with the command, and the status file keeps it.
   await host.set('uid', 1000); result = host.run();
   assert.equal(result.status, 0, result.stderr); assert.equal(await host.calls(), '');
   assert.match(result.stderr.match(repairBlock)?.[1] || '', /^DockNest 2\.1\.0 is running\. Recording a new release for the host updater needs root, so this run \(as .+\) could not do it\.$/);
   assert.match((await f.status()).warning, /needs root.*sudo scripts\/install-updater\.sh --repair/);
-  // Re-running the current release as non-root only reminds (whether it was repaired since cannot be read without root).
   result = host.run('--version', 'v2.1.0');
   assert.equal(result.status, 0); assert.match(result.stdout, /NOTE: if in-app updates are refused, run on this host: sudo scripts\/install-updater\.sh --repair/); assert.doesNotMatch(result.stderr, /ACTION NEEDED/);
-  // The rest use the already-current path of the same checkout.
   await host.set('uid', null); await host.config({ ownerUid: 1000 }); result = host.run('--version', 'v2.1.0');
   assert.equal(result.status, 0); assert.match(result.stderr.match(repairBlock)?.[1] || '', /ran as root, but the checkout belongs to uid 1000\. Run scripts\/upgrade\.sh as that user \(without sudo\) next time\./); assert.equal(await host.calls(), '');
   await host.config({ checkout: '/srv/other-docknest' }); result = host.run('--version', 'v2.1.0');

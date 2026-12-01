@@ -12,7 +12,6 @@ process.env.DATA_DIR=join(root,'manager');process.env.NODE_ENV='test';
 const {db}=await import('../src/db.js');
 const hold=value=>db.prepare("INSERT INTO settings VALUES('deployment_hold',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(value);
 const holdKey=join(root,'hold.key'),holdPassphrase=randomBytes(32).toString('base64url');await writeFile(holdKey,randomBytes(32).toString('base64'));
-// Rewrites the snapshot inside a kit, as a kit exported by a release without the hold check (2.1.x) would contain it.
 async function reseal(file,mutate){
  const envelope=await readFile(file),header=envelope.subarray(0,32),secret=scryptSync(holdPassphrase,header.subarray(4,20),32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
  const decipher=createDecipheriv('aes-256-gcm',secret,header.subarray(20));decipher.setAAD(header);decipher.setAuthTag(envelope.subarray(-16));
@@ -27,7 +26,6 @@ test('kit creation refuses under the deployment hold, also when the hold lands w
  const output=join(root,'held.dkit');hold('true');
  await assert.rejects(exportRecoveryKit({database:db,masterKey:holdKey,output,passphrase:holdPassphrase}),error=>error.status===409&&/Deployment verification is in progress/.test(error.message));
  await assert.rejects(stat(output));
- // The first check passes (the hold is not seen yet); the consistent snapshot then shows it and nothing is written.
  const prepare=db.prepare;let hidden=false;
  db.prepare=function(sql){if(!hidden&&sql.includes("key='deployment_hold'")){hidden=true;return {get:()=>undefined};}return prepare.call(this,sql);};
  try{await assert.rejects(exportRecoveryKit({database:db,masterKey:holdKey,output,passphrase:holdPassphrase}),/Deployment verification is in progress/);}finally{delete db.prepare;}
@@ -37,7 +35,6 @@ test('kit creation refuses under the deployment hold, also when the hold lands w
 test('a kit taken during a hold restores with the hold cleared and its active update requests lost',async()=>{
  const at=new Date().toISOString(),dropRequests=state=>state.exec('DROP TABLE IF EXISTS update_events; DROP TABLE IF EXISTS update_requests;');
  const requests=state=>{
-  // Same table and index as migration 5 (docs/update-center.md section 3); IF NOT EXISTS once that migration has run.
   state.exec(`CREATE TABLE IF NOT EXISTS update_requests (id TEXT PRIMARY KEY, from_version TEXT NOT NULL, to_version TEXT NOT NULL, from_schema INTEGER NOT NULL, to_schema INTEGER, requested_by TEXT NOT NULL REFERENCES users(id), requested_at TEXT NOT NULL, accepted_at TEXT, finished_at TEXT, state TEXT NOT NULL CHECK (state IN ('submitted','running','succeeded','refused','busy','rolled_back','needs_action','resolved','lost')), refusal TEXT CHECK (length(refusal) <= 64), exit_code INTEGER, retry_of TEXT REFERENCES update_requests(id), warning TEXT CHECK (length(warning) <= 1024), error TEXT CHECK (length(error) <= 2048), rollback_hint TEXT CHECK (length(rollback_hint) <= 4096));
    CREATE UNIQUE INDEX IF NOT EXISTS update_requests_active ON update_requests((1)) WHERE state IN ('submitted','running','needs_action');`);
   state.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at) VALUES('admin','admin@example.invalid','fixture','','[]',1,?)").run(at);
@@ -91,13 +88,11 @@ test('kit restore refuses while the updater status mount shows an active run, an
  await write('status.json',{requestId:run.requestId,ok:false});assert.equal(await updaterRunActive(mount),false);
  await write('status.json',{requestId:run.requestId,ok:true});assert.equal(await updaterRunActive(mount),false);
  await rm(join(mount,'status.json'));
- // Bounded: a current.json untouched for longer than the broker's hard stop plus 5 minutes never blocks recovery.
  assert.equal(await updaterRunActive(mount,Date.now()+updaterRunLimitMs+60000),false);
  const old=new Date(Date.now()-3*3600000);await utimes(join(mount,'current.json'),old,old);assert.equal(await updaterRunActive(mount),false);
  const stale=join(root,'stale-run-restored');await restoreRecoveryKit({input,directory:stale,passphrase:holdPassphrase,updaterStatus:mount});assert.ok((await stat(join(stale,'state.sqlite'))).isFile());
  await write('current.json',run);assert.equal(await updaterRunActive(mount),true);
  const ignored=join(root,'ignored-run-restored');await restoreRecoveryKit({input,directory:ignored,passphrase:holdPassphrase,updaterStatus:mount,ignoreUpdater:true});assert.ok((await stat(join(ignored,'state.sqlite'))).isFile());
- // A symlinked current.json is not the broker's file: fail closed.
  await write('real.json',{...run,events:[...run.events,{phase:'done',at:'2026-10-22T10:05:00Z'}]});await rm(join(mount,'current.json'));
  let linked=true;try{await symlink(join(mount,'real.json'),join(mount,'current.json'),'file');}catch(error){if(error.code!=='EPERM')throw error;linked=false;}
  if(linked){assert.equal(await updaterRunActive(mount),true);await rm(join(mount,'current.json'));}

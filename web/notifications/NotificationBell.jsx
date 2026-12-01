@@ -5,8 +5,6 @@ import { age } from '../age.js';
 import { badgeText } from './model.js';
 import './notifications.css';
 
-// The bell: the unread count, the running jobs as one pinned row, the newest four notifications, Mark all read and the
-// link to the notification centre. It closes on a click outside and on Escape (focus goes back to the bell).
 export function NotificationBell({ summary, active = [], onOpenItem, onMarkAllRead, onOpenCenter, onOpenJobs }) {
   const [open, setOpen] = useState(false), root = useRef(null), button = useRef(null);
   const unread = summary?.unread ?? 0, recent = summary?.recent ?? [];

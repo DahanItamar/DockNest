@@ -1,6 +1,3 @@
-// Email (docs/alert-channels.md, "Email keeps its sealed shape"). The whole SMTP account (server, port, encryption, user
-// name, password, from) stays one sealed value, exactly the 2.8 credential shape, so the 2.8 copy needs no decryption.
-// Recipients and the subject prefix are plain settings. Email is the one non-HTTP provider: smtp.js does the sending.
 import { z } from 'zod';
 import { mailbox } from '../smtp.js';
 
@@ -27,10 +24,8 @@ export default Object.freeze({
   }).strict().refine(value => !value.username === !value.password, { message: 'Enter both the user name and the password, or leave both empty.', path: ['password'] }),
   settingsSchema: z.object({ to: z.array(address).min(1).max(5), subjectPrefix: prefix.default('') }).strict(),
   destination: Object.freeze(['to', 'host', 'port']),
-  // Changing where the password goes needs it typed again, so a saved password can never be redirected.
   host: Object.freeze(['host', 'port', 'security', 'username']),
   target: values => ({ hosts: [values.host] }),
-  // The sealed members a view may show (everything but the password), as the 2.8 credential view did.
   view: secret => ({ host: secret.host, port: secret.port, security: secret.security, username: secret.username, passwordSet: Boolean(secret.password), from: secret.from }),
   unreachable: 'The mail server could not be reached.',
 });

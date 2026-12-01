@@ -1,8 +1,3 @@
-// Append-only SFTP destinations (docs/storage-backends.md, "Append-only SFTP"): write-mode detection with probe files,
-// read-only publication, retention and copy retention that keep instead of delete, a normal destination that starts
-// refusing deletes, a new test releasing what was kept, and the API. The server is the synthetic SFTP fixture with
-// OpenSSH-style PERMISSION_DENIED answers (tests/sftp-fixture.js). Real OpenSSH -P accounts, backup, retention and restore
-// are validated by the Linux integration suite (scripts/integration-append-only.js).
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -52,7 +47,6 @@ function site(name, retention = 1) {
   db.prepare("INSERT INTO policies VALUES(?,0,'0 2 * * *','UTC',?,NULL)").run(siteId, retention);
   return siteId;
 }
-// Publishes a backup exactly like the engine: to the site's main destination, through the publication journal.
 async function publish(siteId, capturedAt) {
   const backupId = randomUUID(), jobId = randomUUID(), siteRow = db.prepare('SELECT * FROM sites WHERE id=?').get(siteId), server = db.prepare('SELECT id,name FROM servers WHERE id=?').get(siteRow.server_id);
   const directory = storage.backupDirectory(server, { id: siteId, name: siteRow.name }, siteStorage.siteMainStorage(siteId));
@@ -97,7 +91,6 @@ test('a server that refuses mkdir of an existing folder (NAS share root) still p
   fixture.denied.mkdir.add('/share-root').add('/locked');
   try {
     assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
-    // Nothing there: the owner is told the folder was refused and what to do, with no path in the text.
     await assert.rejects(storage.testStorageTarget(connection('/locked/docknest')), error => error.status === 400 && /refused to create the backup folder/.test(error.message) && !error.message.includes('/locked'));
   } finally { fixture.denied.mkdir.clear(); }
 });
@@ -109,10 +102,8 @@ test('a NAS volume folder the account may pass through but not inspect is accept
   fixture.denied.mkdir.add('/volume9').add('/volume9/share'); fixture.denied.lstat.add('/volume9');
   try {
     assert.equal((await storage.testStorageTarget(connection(folder))).writeMode, 'normal');
-    // The uninspected folder hides a symlink: realpath tells, so the destination is refused.
     fixture.links.set(folder, '/elsewhere/docknest');
     await assert.rejects(storage.testStorageTarget(connection(folder)), /without symlinks/);
-    // The backup folder itself must always be inspectable.
     fixture.links.clear(); fixture.denied.mkdir.add(folder); fixture.denied.lstat.add(folder);
     await assert.rejects(storage.testStorageTarget(connection(folder)), /refused to create the backup folder/);
   } finally { fixture.denied.mkdir.clear(); fixture.denied.lstat.clear(); fixture.links.clear(); }
@@ -188,7 +179,6 @@ test('append-only destination: files are created read-only and deletes never rea
   await assert.rejects(storage.removeFile(file), error => storage.keptByStorage(error));
   await assert.rejects(storage.removeFile(file + '.missing'), error => error.code === 2, 'a missing file still reads as missing');
   assert.deepEqual(removals(), [], 'no delete request was sent');
-  // A kept .partial is listed once as a leftover.
   fixture.files.set(folder + '/sub/stale.partial', Buffer.from('half'));
   for (let i = 0; i < 2; i++) await assert.rejects(storage.removeFile(`sftp:${targetId}:${folder}/sub/stale.partial`), error => storage.keptByStorage(error));
   assert.deepEqual(writeModes.leftovers(targetId).map(item => item.path), [`sftp:${targetId}:${folder}/sub/stale.partial`]);
@@ -213,19 +203,15 @@ test('retention: an append-only main destination keeps aged-out backups, usable 
   assert.deepEqual(removals(), []);
   assert.equal((await storage.storageCapacity({ options: storage.targetOptions(targetId) })).managedBytes, before, 'nothing is reported as freed');
   assert.equal(writeModes.keptSummary(targetId, `sftp:${targetId}:`).backups, 1);
-  // Again: skipped at once, nothing new is audited or sent; reconciliation does not pick it up either.
   await engine.retain(siteId);
   const reconciled = await journal.reconcileArtifacts(engine.verifyEncrypted);
   assert.equal(reconciled.deleted, 0); assert.equal(audits('retention.kept_by_storage', first), 1); assert.deepEqual(removals(), []);
-  // Still restorable: the package reads and authenticates.
   const row = db.prepare('SELECT * FROM backups WHERE id=?').get(first);
   assert.equal(await engine.verifyEncrypted(row.path), row.checksum);
   assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(second));
-  // The storage report shows it apart.
   const built = (await report.storageReport()).storages.find(entry => entry.id === targetId);
   assert.equal(built.keptByStorageCount, 1); assert.equal(built.keptByStorageBytes, row.size);
 
-  // A new test that finds the destination normal again releases it; the next retention deletes it.
   normal();
   const api = session();
   const tested = await api('POST', `/storage-targets/${targetId}/test`, {});
@@ -292,7 +278,6 @@ test('a normal destination that starts refusing deletes is marked for a new test
   const api = session();
   const listed = (await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId);
   assert.equal(listed.writeMode, 'normal'); assert.ok(listed.deletesRefusedAt);
-  // No further delete is sent; a new test that finds it append-only records that and clears the warning.
   await engine.retain(siteId); assert.equal(fixture.events.filter(event => event.operation === 'remove').length, 0);
   appendOnly();
   const tested = await api('POST', `/storage-targets/${targetId}/test`, {});
@@ -301,7 +286,6 @@ test('a normal destination that starts refusing deletes is marked for a new test
   const after = (await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId);
   assert.equal(after.writeMode, 'append-only'); assert.equal(after.deletesRefusedAt, null); assert.equal(after.keptByStorage.leftovers, 2); assert.ok(after.unprotectedBefore);
   assert.equal(deferral(first).retry_after, storage.KEPT_UNTIL_RETEST, 'still kept: the destination is append-only now');
-  // A test that fails as broken changes nothing it detected before and lists its probe files.
   Object.assign(fixture.denied, { setstat: false });
   const broken = await api('POST', `/storage-targets/${targetId}/test`, {});
   assert.equal(broken.status, 400); assert.match(broken.body.error, /not safely append-only/);
@@ -310,7 +294,6 @@ test('a normal destination that starts refusing deletes is marked for a new test
   const unverified = (await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId);
   assert.ok(unverified.writeModeUnverifiedAt, 'a broken re-test leaves it unverified'); assert.equal(storage.targetOptions(targetId).keepsFiles, true);
   assert.equal(audits('storage.write_mode_unverified', targetId), 1);
-  // A passing test clears it again.
   appendOnly();
   assert.equal((await api('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
   assert.equal((await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId).writeModeUnverifiedAt, null);
@@ -368,7 +351,6 @@ test('emergency kits on an append-only destination: older kits stay listed and a
   const write = async () => { const temporary = await mkdtemp(join(root, 'kit-')); try { return await kits.writeEmergencyKit({ run: { id: randomUUID() }, kit: randomBytes(64), passphrase: 'fixture', keyId: managerKey, targetIds: [targetId], temporary, release: 'test' }); } finally { await rm(temporary, { recursive: true, force: true }); } };
   try {
     assert.equal(await write(), 1);
-    // An older release's tool is already there and the storage will not let it be replaced.
     fixture.files.set(toolPath, Buffer.from('// older tool'));
     fixture.events.length = 0;
     assert.equal(await write(), 1, 'the kit still counts as written');
@@ -380,7 +362,6 @@ test('emergency kits on an append-only destination: older kits stay listed and a
     const { createHash } = await import('node:crypto'), toolHash = createHash('sha256').update(emergencyToolSource()).digest('hex');
     const newest = kits.emergencyKits().filter(item => item.targetId === targetId).sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
     assert.deepEqual(newest.tool, { path: `sftp:${targetId}:${versioned}`, sha256: toolHash }, 'the kit record names the exact tool and its hash');
-    // A kept .partial at the versioned name (an interrupted attempt) gets a fresh name instead of failing every Self Backup.
     const second = sftpTarget('Emergency vault 2');
     writeModes.recordWriteMode(second.targetId, 'append-only', 'test');
     const directory = `${backupRoot(second.folder)}/docknest-recovery/emergency`;
@@ -426,14 +407,12 @@ test('Recovery Guide: the emergency tool is fetched from the recorded path and c
   const { revealer } = await import('../src/runbook/commands.js');
   const sftp = { mode: 'sftp', auth: 'password', host: 'backup.example.com', port: 22, username: 'docknest', password: 'x', hostKey: 'a'.repeat(64) };
   const sha256 = 'c'.repeat(64), toolPath = '/srv/BACKUP/docknest-recovery/emergency/emergency-open-cccccccccccc.js';
-  // Long words wrap across lines in the guide; join them back before matching.
   const unwrap = value => value.replace(/'\\\n'/g, '').replace(/ \\\n\s*/g, ' ');
   const text = unwrap(installCommands({ version: '3.0.0', kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/k.dkit' }, storage: sftp, reveal: revealer(), emergency: { kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/emergency/emergency_0123456789abcdef_x--y.dkem', tool: { path: toolPath, sha256 } } } }).map(step => step.command).join('\n'));
   assert.match(text, /--output emergency-open\.js '?sftp:\/\/[^\n]*emergency-open-cccccccccccc\.js/);
   const check = text.indexOf(`${sha256}  /root/docknest-kit-files/emergency/emergency-open.js`), run = text.indexOf('node emergency-open.js open');
   assert.ok(check > 0 && check < run, 'the hash is checked before node runs the tool');
   assert.match(text, /\| sha256sum -c -/);
-  // Fail-closed: the run step itself checks the tool and starts node only when the check passes.
   assert.match(text, new RegExp(`^echo '${sha256}  emergency-open\\.js' \\| sha256sum -c - && node emergency-open\\.js open \\. /root/docknest-kit-files/opened$`, 'm'));
   assert.doesNotMatch(text, /^node emergency-open\.js/m, 'node never runs without the check');
   const legacy = unwrap(installCommands({ version: '3.0.0', kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/k.dkit' }, storage: sftp, reveal: revealer(), emergency: { kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/emergency/emergency_0123456789abcdef_x--y.dkem' } } }).map(step => step.command).join('\n'));

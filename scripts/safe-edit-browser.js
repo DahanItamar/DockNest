@@ -3,12 +3,6 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-// Safe Edit UI (docs/safe-edit.md) against the mocked API contract: every approved board state at 1280 and 390, light
-// and dark, no horizontal scroll, buttons that never wrap and share one height, no environment value rendered, the
-// Reload button full width on a phone, operators and static sites, the sites page entry, the history list, the
-// re-verification prompt, and an existing dialog that must look exactly as before.
-// REAL_API=1 runs the main flow against the real routes and engine with a faked helper (REAL_PORT, default 5398).
-// Run against a dev server serving this worktree: TEST_BASE_URL=http://127.0.0.1:5311. SHOTS_DIR writes screenshots.
 const REAL=process.env.REAL_API==='1',realPort=Number(process.env.REAL_PORT||5398);
 const base=REAL?'http://127.0.0.1:'+realPort:process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
@@ -135,7 +129,6 @@ const shot=async(page,n,slug,width,scheme)=>{if(shots){await page.mouse.move(2,2
 const dlg=page=>page.locator('dialog[open].dialog-edge');
 const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
 
-// Layout rules every state must keep.
 async function layout(page,label){
  await settle(page);
  const r=await page.evaluate(()=>{
@@ -171,22 +164,18 @@ async function boards(width,scheme){
  freshMock();
  const {context,page,offOrigin}=await open({width,scheme});
  const tag=`${width} ${scheme}`;
- // 09 loading
  let release;mock.hold=new Promise(r=>{release=r});
  await openSite(page,width);await editButton(page).click();await dlg(page).waitFor();
  await dlg(page).getByText('Reading files').waitFor();
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true,'Review is off while loading');
  await shot(page,'09','loading',width,scheme);await layout(page,'loading '+tag);
  mock.hold=null;release();
- // 01 edit
  await dlg(page).locator('textarea.se-code').waitFor();
  assert.equal(await dlg(page).locator('textarea').inputValue(),COMPOSE);
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true,'Review is off until something changed');
  await shot(page,'01','edit',width,scheme);await layout(page,'edit '+tag);
- // The new dialog carries the edge, and an existing dialog is unchanged.
  const edge=await dlg(page).evaluate(el=>{const c=getComputedStyle(el);return {w:c.borderTopWidth,c:c.borderTopColor}});
  assert.equal(edge.w,'1px');assert.equal(edge.c,scheme==='dark'?'rgb(54, 58, 63)':'rgb(217, 217, 224)','dialog edge colour');
- // 02 environment: write-only values
  await dirtyEnv(page);
  await dlg(page).getByLabel('New value for SECRET_KEY').waitFor();
  await shot(page,'02','env',width,scheme);await layout(page,'env '+tag);
@@ -198,11 +187,9 @@ async function boards(width,scheme){
  assert.ok(!(await page.content()).includes(SECRET),'a saved value is not in the page');
  assert.match(await dlg(page).innerText(),/Replaced/);
  assert.equal((await dlg(page).innerText()).match(/Saved/g).length,3,'untouched rows stay Saved');
- // Replace opens empty, never prefilled
  await dlg(page).getByRole('button',{name:'Replace DATABASE_URL'}).click();
  assert.equal(await dlg(page).getByLabel('New value for DATABASE_URL').inputValue(),'');
  await dlg(page).getByRole('button',{name:'Cancel',exact:true}).first().click();
- // 12 ports
  await dlg(page).getByRole('tab',{name:'Ports'}).click();
  await dlg(page).getByRole('button',{name:'Edit host port for web 9090'}).click();
  await dlg(page).getByLabel('Host port for web 9090').fill('9091');
@@ -211,12 +198,10 @@ async function boards(width,scheme){
  await dlg(page).getByRole('tab',{name:'Compose'}).click();
  const edited=await dlg(page).locator('textarea').inputValue();
  assert.ok(edited.includes('"9091:9090"')&&edited.includes('"8080:8080"'),'the guided port edit is the same text edit');
- // Image guided edit and back
  await dlg(page).getByRole('tab',{name:'Image'}).click();
  await dlg(page).getByLabel('web').fill('demo/shop:1.6');
  await dlg(page).getByRole('tab',{name:'Compose'}).click();
  assert.ok((await dlg(page).locator('textarea').inputValue()).includes('image: demo/shop:1.6'));
- // 10 blocked
  const shortCompose=`services:\n  web:\n    image: demo/shop:1.5\n    privileged: true\n    ports:\n      - "8080:8080"\n    env_file: .env`;
  await dlg(page).locator('textarea').fill(shortCompose);
  mock.reviewMode='blocked';await review(page);
@@ -225,7 +210,6 @@ async function boards(width,scheme){
  await shot(page,'10','blocked',width,scheme);await layout(page,'blocked '+tag);
  await dlg(page).locator('textarea').fill(shortCompose.replace('    privileged: true\n',''));
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),false,'editing clears the refusal');
- // 11 conflict
  mock.reviewMode='conflict';await review(page);
  const reload=dlg(page).getByRole('button',{name:'Reload'});await reload.waitFor();
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true);
@@ -236,7 +220,6 @@ async function boards(width,scheme){
  await dlg(page).locator('textarea.se-code').waitFor();
  assert.ok(mock.loads>loads,'Reload reads the files again');
  assert.equal(await dlg(page).locator('textarea').inputValue(),COMPOSE,'Reload brings the server text back');
- // 03 review, then apply with re-verification
  await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();
  await dlg(page).getByRole('tab',{name:'Ports'}).click();await dlg(page).getByRole('button',{name:'Edit host port for web 9090'}).click();await dlg(page).getByLabel('Host port for web 9090').fill('9091');
  await review(page);
@@ -259,17 +242,14 @@ async function boards(width,scheme){
  await layout(page,'reauth '+tag);
  await dlg(page).getByLabel('Password').fill('pw');await dlg(page).getByLabel('Authenticator code').fill('123456');
  await dlg(page).getByRole('button',{name:'Verify and continue'}).click();
- // 13 applying
  await dlg(page).getByText('Applying the change…').waitFor();
  assert.equal(await dlg(page).locator('[role=progressbar]').getAttribute('aria-valuenow'),'25');
  assert.equal(await dlg(page).getByRole('button',{name:'Cancel',exact:true}).count(),0,'no Cancel once Apply started');
  await shot(page,'13','applying',width,scheme);await layout(page,'applying '+tag);
- // 14 done (event: the poll of GET /api/site-edits/:id, only while active)
  mock.phase='done';
  await dlg(page).getByText('Change applied').waitFor({timeout:9000});
  await shot(page,'14','done',width,scheme);await layout(page,'done '+tag);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 04 rolled back
  await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  mock.phase='rolled';await dlg(page).getByRole('button',{name:'Apply',exact:true}).click();
  await dlg(page).getByText('No healthy answer in 2 minutes. The previous version runs again.').waitFor();
@@ -278,7 +258,6 @@ async function boards(width,scheme){
  await dlg(page).getByRole('button',{name:'Edit again'}).click();
  await dlg(page).locator('textarea.se-code').waitFor();
  await dlg(page).getByRole('button',{name:'Cancel',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 15 needs attention
  await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  mock.phase='attention';await dlg(page).getByRole('button',{name:'Apply',exact:true}).click();
  await dlg(page).getByText('Rollback failed. The maintenance page is on.').waitFor();
@@ -289,7 +268,6 @@ async function boards(width,scheme){
  await dlg(page).getByRole('button',{name:'Try again'}).click();
  await dlg(page).getByText('Change applied').waitFor({timeout:9000});assert.equal(mock.retries,1);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // Restore backup calls the route and shows the running restore
  await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  mock.phase='attention';await dlg(page).getByRole('button',{name:'Apply',exact:true}).click();
  await dlg(page).getByRole('button',{name:'Restore backup'}).click();
@@ -299,14 +277,12 @@ async function boards(width,scheme){
  await context.close();
 }
 
-// Issue 187: the Advanced time limit, removing an environment variable and undoing a Compose replace (boards 01 to 23).
 const apply187=page=>dlg(page).getByRole('button',{name:'Apply',exact:true});
 const reviewDiffRemoved={files:[],env:[{file:ENV,key:'SMTP_PASSWORD',change:'removed',value:null}]};
 async function boards187(width,scheme){
  freshMock();
  const {context,page,offOrigin}=await open({width,scheme});
  const tag=`${width} ${scheme} 187`;
- // 01 to 08: the time limit lives under Advanced settings on Review.
  await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  await dlg(page).getByText('Review changes').waitFor();
  assert.match(await dlg(page).innerText(),/Time limit\s*2 minutes/);
@@ -340,7 +316,6 @@ async function boards187(width,scheme){
  assert.equal(mock.requests.at(-1).body.timeLimitSeconds,240,'the chosen limit goes to the API');
  mock.phase='done';await dlg(page).getByText('Change applied').waitFor({timeout:9000});
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 06: a short limit for a large data copy.
  mock.dataRollback=true;
  await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  await dlg(page).getByText('Review changes').waitFor();
@@ -350,7 +325,6 @@ async function boards187(width,scheme){
  assert.match(await dlg(page).innerText(),/Copying 1\.2 GB of data may need more than 60 seconds\. If it does not finish, the change rolls back\./);
  await shot(page,'187-06','limit-short',width,scheme);await layout(page,'limit short '+tag);
  mock.dataRollback=false;
- // 07: the rolled-back message names the limit that was chosen.
  mock.editExtra={failedStep:'check_health',timeLimitSeconds:300,reason:'The app did not become healthy in 5 minutes.'};
  mock.phase='rolled';await apply187(page).click();
  await dlg(page).getByText('The app did not answer within 5 minutes. The previous version runs again.').waitFor();
@@ -358,7 +332,6 @@ async function boards187(width,scheme){
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
  mock.editExtra=null;
 
- // 09 to 15: removing an environment variable.
  await startEdit(page,width);
  await dlg(page).getByRole('tab',{name:'Environment'}).click();
  const rowFor=key=>dlg(page).locator('tr',{hasText:key}).or(dlg(page).locator('.def-row',{hasText:key})).first();
@@ -378,13 +351,11 @@ async function boards187(width,scheme){
  await dlg(page).getByRole('button',{name:'Keep SMTP_PASSWORD'}).click();
  assert.equal(await dlg(page).getByText('Will be removed').count(),0);
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true,'Keep undoes the mark');
- // A replace in progress is dropped by Remove.
  await dlg(page).getByRole('button',{name:'Replace SMTP_PASSWORD'}).click();
  await dlg(page).getByLabel('New value for SMTP_PASSWORD').fill(OTHER);
  await dlg(page).getByRole('button',{name:'Save SMTP_PASSWORD'}).click();
  await dlg(page).getByText('Replaced').waitFor();
  await dlg(page).getByRole('button',{name:'Remove SMTP_PASSWORD'}).click();
- // 11: Review shows the removed key and the warning.
  mock.review={token:'tok-r',diff:reviewDiffRemoved,summary:{health:'url',dataRollback:false,dataBytes:null},warnings:[{code:'ENV_REMOVED',key:'SMTP_PASSWORD',message:'SMTP_PASSWORD is deleted from the .env file. Restoring the backup brings it back.'}]};
  await review(page);
  await dlg(page).getByText('Variable removed').waitFor();
@@ -393,13 +364,11 @@ async function boards187(width,scheme){
  assert.equal(await dlg(page).locator('.alert-warning').count(),1);
  assert.match(await dlg(page).innerText(),/SMTP_PASSWORD is deleted from the \.env file\. Restoring the backup brings it back\./);
  await shot(page,'187-11','env-review',width,scheme);await layout(page,'env review '+tag);
- // 14: several services use the variable.
  await dlg(page).getByRole('button',{name:'Back',exact:true}).click();
  mock.review={...mock.review,warnings:[{code:'ENV_SHARED',key:'TZ',services:['web','worker','cron'],message:'TZ is used by web, worker and cron. All three lose it.'}]};
  await review(page);await dlg(page).getByText('Shared variable').waitFor();
  await shot(page,'187-14','env-shared',width,scheme);await layout(page,'env shared '+tag);
  await dlg(page).getByRole('button',{name:'Back',exact:true}).click();
- // 13: the server refuses a variable the Compose file requires.
  mock.reviewMode='required';await review(page);
  await dlg(page).getByText('SMTP_PASSWORD is required by compose.yaml and has no default. Edit the file first.').waitFor();
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true,'Review stays off');
@@ -408,7 +377,6 @@ async function boards187(width,scheme){
  await dlg(page).getByRole('button',{name:'Open Compose'}).click();
  await dlg(page).locator('textarea.se-code').waitFor();
  mock.reviewMode='ok';
- // 15: an unsaved new row just drops.
  await dlg(page).getByRole('tab',{name:'Environment'}).click();
  await dlg(page).getByRole('button',{name:'Add variable'}).click();
  await dlg(page).getByLabel('Variable name').fill('NEW_FLAG');
@@ -419,7 +387,6 @@ async function boards187(width,scheme){
  await dlg(page).getByRole('button',{name:'Cancel',exact:true}).click();await dlg(page).waitFor({state:'detached'});
  mock.review=null;
 
- // 16 to 23: undo of a Compose replace.
  const undoEdit={undo:{available:true},actions:{cancel:false,retry:false,restoreBackup:false,undo:true},createdAt:ago(60*26),imageChanged:false};
  const finish=async(extra)=>{
   await startEdit(page,width);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
@@ -433,7 +400,6 @@ async function boards187(width,scheme){
  assert.equal(await dlg(page).getByRole('button',{name:'Undo change'}).getAttribute('class')||'','','a secondary button');
  await dlg(page).getByText('You can undo this until the app changes again.').waitFor();
  await shot(page,'187-16','undo-offer',width,scheme);await layout(page,'undo offer '+tag);
- // 17: confirm.
  mock.undoReview={token:'tok-u',undoOf:'e1',diff:{files:[{path:'compose.yaml',hunks:[{oldStart:22,newStart:22,lines:[{type:'context',text:'  web:'},{type:'remove',text:'    image: demo/shop:1.5'},{type:'add',text:'    image: demo/shop:1.4'}]}]}],env:[]},summary:{health:'url',dataRollback:false,dataBytes:null},warnings:[]};
  await dlg(page).getByRole('button',{name:'Undo change'}).click();
  await dlg(page).getByRole('heading',{name:'Undo this change?'}).waitFor();
@@ -442,10 +408,8 @@ async function boards187(width,scheme){
  assert.match(await dlg(page).innerText(),/Backup first\s*Yes/);assert.match(await dlg(page).innerText(),/Rollback\s*Automatic/);
  assert.equal(await dlg(page).getByText('Data is not rewound').count(),0);
  await shot(page,'187-17','undo-confirm',width,scheme);await layout(page,'undo confirm '+tag);
- // Cancel goes back to the finished edit.
  await dlg(page).getByRole('button',{name:'Cancel',exact:true}).click();
  await dlg(page).getByText('Change applied').waitFor();
- // 18: progress; 19: success.
  await dlg(page).getByRole('button',{name:'Undo change'}).click();await dlg(page).getByRole('heading',{name:'Undo this change?'}).waitFor();
  mock.editExtra={...undoEdit,undoOf:'e0',undo:{available:true}};mock.phase='running';
  await dlg(page).getByRole('button',{name:'Undo change'}).click();
@@ -457,7 +421,6 @@ async function boards187(width,scheme){
  mock.phase='done';await dlg(page).getByText('Change undone').waitFor({timeout:9000});
  await shot(page,'187-19','undo-done',width,scheme);await layout(page,'undo done '+tag);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 20: the undo did not come up.
  await finish(undoEdit);
  await dlg(page).getByRole('button',{name:'Undo change'}).click();await dlg(page).getByRole('heading',{name:'Undo this change?'}).waitFor();
  mock.editExtra={undoOf:'e0',failedStep:'check_health',timeLimitSeconds:120};mock.phase='rolled';
@@ -465,14 +428,12 @@ async function boards187(width,scheme){
  await dlg(page).getByText('The undo did not work. The version from before the undo runs again.').waitFor({timeout:9000});
  await shot(page,'187-20','undo-rolled',width,scheme);await layout(page,'undo rolled '+tag);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 21: a newer change was made.
  await finish({undo:{available:false,newerAt:ago(60*20)},actions:{cancel:false,retry:false,restoreBackup:false,undo:false}});
  assert.equal(await dlg(page).getByRole('button',{name:'Undo change'}).isDisabled(),true,'Undo is off');
  await dlg(page).getByText(/A newer change was made on .+\. Undo that one first\./).waitFor();
  assert.equal(await dlg(page).locator('.alert-info').count(),1);
  await shot(page,'187-21','undo-newer',width,scheme);await layout(page,'undo newer '+tag);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 22: the file was edited outside DockNest.
  await finish(undoEdit);mock.undoMode='changed';
  await dlg(page).getByRole('button',{name:'Undo change'}).click();
  await dlg(page).getByText('The Compose file changed outside DockNest since this edit. Undoing now would overwrite those changes.').waitFor();
@@ -483,7 +444,6 @@ async function boards187(width,scheme){
  await dlg(page).getByText('The Compose file goes back to how it was on').waitFor();
  await dlg(page).getByRole('button',{name:'Cancel',exact:true}).click();
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
- // 23: the edit changed an image.
  await finish({...undoEdit,imageChanged:true});
  await dlg(page).getByRole('button',{name:'Undo change'}).click();
  await dlg(page).getByText('Data is not rewound').waitFor();
@@ -510,7 +470,6 @@ async function existingDialogUnchanged(scheme){
 
 async function roles(){
  freshMock();mock.operator=true;mock.phase='rolled';
- // Operators: no Edit action, history is read-only.
  let {context,page}=await open({role:'operator',width:1280});
  await openSite(page,1280);
  assert.equal(await editButton(page).count(),0,'operators get no Edit');
@@ -523,13 +482,11 @@ async function roles(){
  assert.equal(await d.getByRole('button',{name:/Try again|Restore backup|Cancel/}).count(),0);
  await context.close();
  mock.operator=false;
- // Static sites: nothing to edit.
  ({context,page}=await open({width:1280}));
  await page.locator('.map-site',{hasText:'Landing Page'}).first().click();
  await page.locator('.map-panel-foot').first().waitFor();
  assert.equal(await editButton(page).count(),0,'static sites hide Edit');
  await context.close();
- // Sites page: Edit and History on the card, history opens an edit timeline, static card has no Edit.
  ({context,page}=await open({width:1280,start:'Apps & Schedules'}));
  await page.locator('.site-card').first().waitFor();
  const card=page.locator('.site-card',{hasText:'Demo Shop'});
@@ -546,7 +503,6 @@ async function roles(){
  assert.equal(await h.locator('input[type=password]').count(),0);
  await h.getByRole('button',{name:'Cancel',exact:true}).click();
  await context.close();
- // Load asks for re-verification, then continues.
  freshMock();mock.loadReauth=true;
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
@@ -555,7 +511,6 @@ async function roles(){
  await dlg(page).getByRole('button',{name:'Verify and continue'}).click();
  await dlg(page).locator('textarea.se-code').waitFor();
  await context.close();
- // Load failure offers Try again.
  freshMock();mock.loadFail=true;
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
@@ -563,7 +518,6 @@ async function roles(){
  mock.loadFail=false;await dlg(page).getByRole('button',{name:'Try again'}).click();
  await dlg(page).locator('textarea.se-code').waitFor();
  await context.close();
- // Single-container site: no Compose tab. Image set through ${TAG}: guided edit declines.
  freshMock();
  mock.view=viewFor({kind:'container',files:[],env:[{file:'container',keys:[{key:'TAG',set:true}]}],services:[{name:'web',image:'shop:${TAG}',ports:[port(8080,8080)],frozen:false,healthcheck:true}],usable:{compose:false,env:true,ports:true,image:false},reasons:{compose:{code:'NO_COMPOSE',message:'This app has no Compose file to edit.'},image:{code:'IMAGE_FROM_ENV',message:'Edit TAG in Environment.'}}});
  ({context,page}=await open({width:1280}));
@@ -574,14 +528,12 @@ async function roles(){
  await dlg(page).getByText('Edit TAG in Environment.').waitFor();
  await dlg(page).getByRole('button',{name:'Open Environment'}).click();
  await dlg(page).getByRole('button',{name:'Replace TAG'}).waitFor();
- // Ports of a single container travel as containerChanges.
  await dlg(page).getByRole('tab',{name:'Ports'}).click();
  await dlg(page).getByRole('button',{name:'Edit host port for web 8080'}).click();
  await dlg(page).getByLabel('Host port for web 8080').fill('8081');
  await review(page);await dlg(page).getByText('Review changes').waitFor();
  assert.deepEqual(mock.requests.at(-1).body.containerChanges,{ports:[{host:8081,container:8080,protocol:'tcp'}]});
  await context.close();
- // Hand edit makes a guided row decline; an invalid port and an invalid variable name never reach Review.
  freshMock();
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
@@ -597,7 +549,6 @@ async function roles(){
  await dlg(page).getByLabel('Value for COMPOSE_FILE').fill(OTHER);
  assert.equal(await dlg(page).getByLabel('Variable name').getAttribute('aria-invalid'),'true');
  await context.close();
- // Review shows the data copy size and the large-copy warning; DATA_NOT_LOCAL is a blocked panel with the server's sentence.
  freshMock();mock.dataRollback=true;
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
@@ -609,7 +560,6 @@ async function roles(){
  await startEdit(page,1280);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
  await dlg(page).getByText('This site keeps its data outside the server. Change the image by hand.').waitFor();
  await context.close();
- // The server's file and line win over the UI's own search: two identical port lines, only the reported one changes.
  freshMock();
  {const NL=String.fromCharCode(10),L=COMPOSE.split(NL),k=L.findIndex(l=>l.includes('9090:9090'));L.splice(k,0,L[k]);const twice=L.join(NL);
   mock.view=viewFor({files:[{path:'compose.yaml',inode:11,sha256:'a'.repeat(64),text:twice}]});
@@ -622,7 +572,6 @@ async function roles(){
   const t=await dlg(page).locator('textarea').inputValue();
   assert.equal(t.split(NL)[lineOf('9090:9090')-1].includes('9091:9090'),true);assert.equal((t.match(/9090:9090/g)||[]).length,1,'only the reported line changed');
   await context.close();}
- // Follow-ups: re-verification on the actions, expired review, retryable review errors, an edit already running, polling.
  for(const kind of ['retry','restore','cancel']){
   freshMock();mock.actionReauth=true;mock.phase=kind==='cancel'?'running':'attention';mock.cancelable=true;
   ({context,page}=await open({width:1280}));
@@ -638,7 +587,6 @@ async function roles(){
   assert.equal(mock.retries+mock.restored+mock.cancels,1,kind+' ran once after the check');
   await context.close();
  }
- // The review expired: back to the editor with a plain sentence.
  freshMock();mock.applyError='REVIEW_EXPIRED';
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
@@ -646,36 +594,30 @@ async function roles(){
  await dlg(page).getByText('This review expired. Review the change again.').waitFor();
  await dlg(page).getByRole('button',{name:'Review',exact:true}).waitFor();
  await context.close();
- // Rate limit, busy site and an unreachable server at Review are retryable notes, not the blocked panel.
  for(const [mode,text] of [['rate','Too many changes for this app. Try again later.'],['busy','This app is busy right now. Try again soon.'],['unreachable','The server could not be reached. Try again.']]){
   freshMock();mock.reviewMode=mode;
   ({context,page}=await open({width:1280}));
   await startEdit(page,1280);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
   await dlg(page).getByText(text).waitFor();
-  // v2 renders notes and blocked panels with the same alert-panel markup, so check for exactly one message instead of the old class.
   assert.equal(await dlg(page).getByRole('alert').count(),1,mode+': one retryable message, nothing else');
   assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),false,mode+': Review can be pressed again');
   await context.close();
  }
- // A change already running opens its timeline instead of the editor.
  freshMock();mock.phase='running';mock.view=viewFor({active:{id:'e1',state:'running'}});
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
  await dlg(page).getByText('Applying the change…').waitFor();
  assert.equal(await dlg(page).locator('textarea').count(),0);
- // Polling lives only while the dialog is open and the edit is active.
  assert.equal(await page.evaluate(()=>window.__iv.size),1);
  await dlg(page).getByRole('button',{name:'Close',exact:true}).click();await dlg(page).waitFor({state:'detached'});
  assert.equal(await page.evaluate(()=>window.__iv.size),0,'polling stops when the dialog closes');
  await context.close();
- // A 404 on the edit stops polling and shows the error.
  freshMock();mock.phase='gone';mock.view=viewFor({active:{id:'e1',state:'running'}});
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
  await dlg(page).getByText('Safe Edit not found.').waitFor();
  assert.equal(await page.evaluate(()=>window.__iv.size),0,'polling stops after a 404');
  await context.close();
- // Leading zeros are not ports.
  freshMock();
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);
@@ -684,7 +626,6 @@ async function roles(){
  assert.equal(await dlg(page).getByLabel('Host port for web 9090').getAttribute('aria-invalid'),'true');
  assert.equal(await dlg(page).getByRole('button',{name:'Review',exact:true}).isDisabled(),true);
  await context.close();
- // Busy site: the 409 sentence is shown at Apply.
  freshMock();mock.applyError='SITE_BUSY';
  ({context,page}=await open({width:1280}));
  await startEdit(page,1280);await dirtyEnv(page);await dlg(page).getByRole('button',{name:'Save SECRET_KEY'}).click();await review(page);
@@ -694,8 +635,6 @@ async function roles(){
 }
 
 
-// REAL_API=1: the same screens against the real routes and engine (src/site-edits). Starts DockNest in this process on
-// a throwaway database, serves the built app (run `npm run build` first) and fakes only the server's helper.
 async function realApi(){
  const {existsSync}=await import('node:fs');
  const {mkdtemp,writeFile:write}=await import('node:fs/promises');
@@ -764,7 +703,6 @@ async function realApi(){
   const d=dlg(page);
   await d.locator('textarea.se-code').waitFor();
   assert.equal(await d.locator('textarea').inputValue(),TEXT,'the real load returns the files');
-  // Ports: guided edit, then an environment value, then Review through the real gate.
   await d.getByRole('tab',{name:'Ports'}).click();
   await d.getByRole('button',{name:'Edit host port for web 80'}).click();
   await d.getByLabel('Host port for web 80').fill('8081');
@@ -789,7 +727,6 @@ async function realApi(){
   const dump=JSON.stringify(['site_edits','site_edit_steps','jobs','audit_events'].map(t=>db.prepare('SELECT * FROM '+t).all()));
   assert.ok(!dump.includes(SECRET),'no environment value in SQLite');
   assert.ok(calls.includes('edit-apply'),'the engine ran the helper steps');
-  // History reads GET /sites/:id/edits.
   await d.getByRole('button',{name:'Close',exact:true}).click();
   await card.getByRole('button',{name:'Edit history for shop'}).click();
   await dlg(page).getByText('Applied').waitFor();

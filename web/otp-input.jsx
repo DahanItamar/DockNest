@@ -1,6 +1,5 @@
 import React,{useRef,useState,useEffect} from 'react';
 
-// Six digit boxes drawn over ONE real input, so paste, OS autofill, Backspace, arrows, Home and End are native.
 export function OtpInput({value,onChange,onComplete,invalid,disabled,length=6,label='Authentication code',describedBy,inputRef}){
  const own=useRef(null),ref=inputRef||own,[pos,setPos]=useState(0),[focused,setFocused]=useState(false);
  const sync=()=>{const el=ref.current;if(el)setPos(el.selectionStart??el.value.length)};

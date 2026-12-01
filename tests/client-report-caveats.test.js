@@ -5,8 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 
-// The client report carries the same caveats as the screens (docs/recovery-time-adr.md, decision 5): a number from an old
-// test says "not recent", and a number from before the backups grew says it "may be low". Fake rows only.
 const directory = await mkdtemp(join(tmpdir(), 'docknest-report-caveats-'));
 Object.assign(process.env, { DATA_DIR: directory, MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -27,10 +25,10 @@ function passed(site, backupId, ms) {
 const names = ['חנות הספרים', 'בלוג המשפחה', 'מערכת חשבונות', 'App fresh'], ids = names.map(() => randomUUID());
 names.forEach((name, i) => db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(ids[i], server, name, '{"containers":["web"]}', iso(now - 90 * DAY)));
 const small = ids.map((id, i) => backup(id, now - 5 * DAY, 1e8));
-passed(ids[0], small[0], now - 40 * DAY);                       // not recent
-passed(ids[1], small[1], now - 2 * DAY); backup(ids[1], now - DAY, 2e8); // grew: may be low
-passed(ids[2], small[2], now - 40 * DAY); backup(ids[2], now - DAY, 2e8); // both
-passed(ids[3], small[3], now - 2 * DAY);                        // neither
+passed(ids[0], small[0], now - 40 * DAY);
+passed(ids[1], small[1], now - 2 * DAY); backup(ids[1], now - DAY, 2e8);
+passed(ids[2], small[2], now - 40 * DAY); backup(ids[2], now - DAY, 2e8);
+passed(ids[3], small[3], now - 2 * DAY);
 const clientId = randomUUID(), at = iso(now);
 db.prepare("INSERT INTO clients(id,name,agency,contact,accent,include,schedule_enabled,timezone,recipients,created_at,updated_at) VALUES(?,?,?,?,?,'{}',0,'UTC','[]',?,?)").run(clientId, 'לקוח לדוגמה', null, null, 'default', at, at);
 for (const id of ids) db.prepare('INSERT INTO client_apps(client_id,site_id) VALUES(?,?)').run(clientId, id);

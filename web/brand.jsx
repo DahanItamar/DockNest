@@ -13,14 +13,11 @@ export function ThemeProvider({children}){
  const [theme,setTheme]=useState(()=>document.documentElement.dataset.theme==='dark'?'dark':'light');
  const [accent,setAccentState]=useState(()=>validAccent(document.documentElement.dataset.accent)),accentKey=useRef(ACCENT_KEY),currentAccent=useRef(validAccent(document.documentElement.dataset.accent));
  const transition=useRef(null),timer=useRef(null),storageKey=useRef('docknest-theme'),currentTheme=useRef(theme),currentPreference=useRef(preference);
- // A theme or accent change cross-fades (about 200 ms, colours only) and only while it happens: a view transition when the
- // browser has one, otherwise a temporary class on <html>. Reduced motion changes instantly.
  function animate(update){
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   if(!reduced&&document.startViewTransition){
    transition.current?.skipTransition();
    const current=document.startViewTransition(()=>flushSync(update));transition.current=current;
-   // Skipping an overlapping transition rejects ready even when the update succeeds.
    current.ready.catch(()=>{});
    current.finished.then(()=>{if(transition.current===current)transition.current=null}).catch(()=>{});
   }else{
@@ -36,7 +33,6 @@ export function ThemeProvider({children}){
   animate(update);
  }
  function changePreference(next){try{localStorage.setItem(storageKey.current,validPreference(next));localStorage.setItem('docknest-theme',validPreference(next))}catch{}apply(next)}
- // The accent is saved like the theme: for the signed-in account in this browser, and as the device fallback for the sign-in page.
  function changeAccent(next){next=validAccent(next);try{localStorage.setItem(accentKey.current,next);localStorage.setItem(ACCENT_KEY,next)}catch{}if(next!==currentAccent.current){currentAccent.current=next;animate(()=>setAccentState(next))}}
  function bindUser(id){
   const accentFor=accentKeyFor(id);if(accentFor!==accentKey.current){accentKey.current=accentFor;try{const saved=localStorage.getItem(accentFor);if(saved!==null)changeAccent(saved)}catch{}}
@@ -56,7 +52,6 @@ export function ThemeProvider({children}){
 }
 export function ThemePreferences(){const {preference,setPreference}=useTheme();return <fieldset className="theme-preferences"><legend>Appearance</legend><div className="theme-options">{['light','dark','system'].map(value=><label key={value} className={preference===value?'selected':''}><input type="radio" name="appearance" value={value} checked={preference===value} onChange={()=>setPreference(value)}/><span>{value[0].toUpperCase()+value.slice(1)}</span></label>)}</div><AccentPreferences/></fieldset>}
 export function AccentPreferences(){const {accent,setAccent}=useTheme();return <div className="accent-preferences" role="radiogroup" aria-labelledby="accent-legend"><span id="accent-legend" className="accent-legend">Accent colour</span><div className="theme-options accent-options">{ACCENTS.map(({id,label})=><label key={id} title={label} className={accent===id?'selected':''}><input type="radio" name="accent" value={id} checked={accent===id} onChange={()=>setAccent(id)}/><span className="accent-swatch" data-accent={id} aria-hidden="true"/><span className="accent-name">{label}</span></label>)}</div></div>}
-// The tagline belongs to the app header; the sign-in screens show the slogan instead (tagline={false}).
 export function Brand({tagline=true}={}){const {theme,accent}=useTheme(),logo=brandAsset.accents[validAccent(accent)][theme==='dark'?'dark':'light'];return <span className="brand-lockup"><img className="brand-image" src={logo.src} srcSet={logo.srcSet} sizes="(max-width:599px) 108px, 176px" width={brandAsset.width} height={brandAsset.height} alt="DockNest"/>{tagline&&<small>Backup &amp; Restore for Self-Hosted Apps</small>}</span>}
 export function ThemeToggle(){const {theme,setTheme}=useTheme(),dark=theme==='dark',label=`Switch to ${dark?'light':'dark'} theme`,Icon=dark?IconMoon:IconSun;return <button type="button" className="theme-toggle" aria-label={label} title={label} onClick={()=>setTheme(dark?'light':'dark')}><Icon className={`theme-symbol ${theme}`} size={20} stroke={1.75} aria-hidden="true"/></button>}
 export function NotificationSymbol(){return <svg className="notification-symbol" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fillRule="evenodd" d="M12 2.4c-3.6 0-6.2 2.8-6.2 6.5v3.4L4.4 16a1 1 0 0 0 .9 1.4h13.4a1 1 0 0 0 .9-1.4l-1.4-3.7V8.9c0-3.7-2.6-6.5-6.2-6.5Zm-2.9 6c0-1.7 1.2-2.9 2.9-2.9v1.7c-.7 0-1.2.5-1.2 1.2v2.8H9.1V8.4Z"/><path d="M8.6 19c.6 1.7 1.7 2.6 3.4 2.6s2.8-.9 3.4-2.6H8.6Z"/></svg>}

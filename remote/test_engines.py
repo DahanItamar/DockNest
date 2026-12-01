@@ -1,16 +1,11 @@
-"""Engine discovery (docs/podman-rootless.md). Run: python3 remote/test_engines.py
-Proves: users come only from /etc/subuid with one valid range; a link, file or missing storage folder and a socket owned
-by another user are skipped; versions are validated; one broken engine never fails the probe; other engines' containers
-are tagged with their runtime and carry no hardening or configuration facts; and an app that names Podman or rootless
-is refused by every operation that would run it through rootful Docker. No real engine is called."""
 import pathlib, stat, subprocess, sys, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 REAL_RUNTIME_DIR_CHECK = helper.Runtime.check_runtime_dir
-helper.Runtime.check_runtime_dir = lambda self, lstat=None: None  # no /run/user in these fakes; the real check has its own tests in test_runtime.py
+helper.Runtime.check_runtime_dir = lambda self, lstat=None: None
 
 SUBUID = 'alice:100000:65536\nbob:200000:65536\n# note\nghost:300000:65536\nroot:1:65536\nlow:400000:65536\ntwo:500000:10\ntwo:600000:10\nbad name:1:2\nweird:1:2:3\n'
 USERS = {'alice': ('alice', 1001, '/home/alice'), 'bob': ('bob', 1002, '/home/bob'), 'root': ('root', 0, '/root'),
@@ -41,7 +36,7 @@ class UserTests(unittest.TestCase):
     def test_numeric_entry_and_double_range(self):
         one = lambda k: USERS['alice'] if k in ('1001', 'alice') else None
         self.assertEqual(helper.rootless_users('1001:100000:65536\n', one), [('alice', 1001, '/home/alice')])
-        self.assertEqual(helper.rootless_users('1001:100000:65536\nalice:200000:65536\n', one), [])  # two ranges: ambiguous, refused
+        self.assertEqual(helper.rootless_users('1001:100000:65536\nalice:200000:65536\n', one), [])
 
 class StorageTests(unittest.TestCase):
     def test_links_files_and_missing_are_not_storage(self):
@@ -112,7 +107,7 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual([r.describe() for r, c in found], [{'engine': 'podman', 'rootless': False}, {'engine': 'podman', 'rootless': True, 'user': 'alice', 'uid': 1001}])
         self.assertEqual(calls[0], ['podman', 'ps', '-aq'])
         self.assertEqual(calls[2][:7], ['runuser', '-u', 'alice', '--', 'env', '-i', 'PATH=' + helper.RUNTIME_PATH])
-        self.assertIsNone(helper.RUNTIME)  # scoped: nothing leaks out
+        self.assertIsNone(helper.RUNTIME)
     def test_oversized_slow_or_odd_answers_add_nothing(self):
         engines = [{'engine': 'podman', 'rootless': False}]
         for listing in (b'x' * (helper.ENGINE_OUTPUT_LIMIT + 1), b'not-an-id\n', b'../../etc\n', b'', b'aabbccddeeff --all\n'):

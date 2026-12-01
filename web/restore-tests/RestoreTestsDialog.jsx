@@ -9,7 +9,6 @@ import {LinkedWarning} from '../linked/LinkedWarning.jsx';
 import {runError,settingsError} from './restore-tests-client.js';
 import {CADENCES,CPU,DEFAULT_SETTINGS,MEMORY,TIME,cpuLimit,limitFrom,memoryLimit,timeLimit,whyNoRun} from './model.js';
 
-// One preset select plus a plain text input for "Custom". The input appears (with the page's enter motion) only on Custom.
 function LimitField({label,spec,state,onChange,disabled,help,placeholder,inputMode,aria,error,focusRef}){
  const custom=state.pick==='custom',input=useRef(null),id='rt-'+label.replace(/\W+/g,'-').toLowerCase();
  useEffect(()=>{if(custom&&focusRef.current===aria){focusRef.current=null;input.current?.focus()}},[custom]);
@@ -33,7 +32,6 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
   client.card(site.id).then(next=>{if(alive){setCard(next);setLoaded(true)}}).catch(e=>{
    if(!alive)return;
    if(e.status===401){onSessionExpired?.();return}
-   // No card yet (the feature is not reachable): a fresh, switched-off form.
    if(e.status===404){setCard(null);setLoaded(true)}else setLoadError(e.message||'Could not load restore tests.');
   });
   return()=>{alive=false};
@@ -63,7 +61,6 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
   const probe=form.path.trim()?{...(form.probe||{}),path:form.path.trim()}:null;
   return {enabled:form.enabled,cadence:form.cadence,serverId:form.serverId||null,allowLiveServer:live&&form.allow,allowInternet:form.allowInternet,timeLimitMinutes:time.value,memoryMb:memory.value,cpus:cpu.value,probe,sourceTargetId:form.source||null};
  }
- // Checks the page before anything is sent. Operators have no settings to check.
  function check(){
   setTried(true);
   if(!isAdmin)return true;
@@ -72,7 +69,6 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
   return true;
  }
  const fail=e=>{if(e.status===401){onSessionExpired?.();return}setError(e.during==='run'?runError(e):settingsError(e))};
- // guard.run shows the app's "Please confirm it is you" step when the API asks for it, then repeats the action.
  async function save(event){
   event.preventDefault();if(busy||guard.waiting||!check())return;setBusy(true);setError('');
   try{await guard.run(async()=>{await client.saveSettings(site.id,settingsBody());onSaved()},fail)}finally{setBusy(false)}

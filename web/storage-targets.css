@@ -1,4 +1,3 @@
-/* Storage page on the 2.3.0 system: card footers pinned, actions identical, alerts as panels. */
 .storage-grid{gap:var(--edge)}
 .storage-card.card{border:1px solid var(--border-subtle);overflow:visible}
 .storage-card-content{display:flex;flex-direction:column;gap:12px}
@@ -6,7 +5,6 @@
 .storage-card-content h3{min-height:0;font-size:var(--fs-card);line-height:var(--lh-card)}
 .card-footer.storage-card-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;height:auto;min-height:var(--card-footer-height);padding:12px 24px;margin-top:0}
 .storage-card-actions button{flex:0 0 auto;min-height:var(--control-height);white-space:nowrap}
-/* 2.4.1 storage cards: one-line title with the full name on hover, a status line, the Servers def-list rhythm, one row of equal buttons. */
 .rebrand-page .storage-card-content{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:24px}
 .rebrand-page .storage-card-content h3.storage-card-head{min-height:0;align-items:center;gap:12px}
 .rebrand-page .storage-card-head .brand-icon{flex:none}
@@ -14,7 +12,6 @@
 .rebrand-page .storage-card-content>p.storage-card-kind{margin:0;font-family:inherit;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted)}
 .rebrand-page .storage-card .def-list{margin:8px 0 0}
 .storage-card .def-row dd code{font-size:var(--fs-caption);line-height:var(--lh-caption);overflow-wrap:anywhere}
-/* The buttons share the full row whether a card has two or three of them. */
 .rebrand-page .card-footer.storage-card-actions{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;align-items:center;justify-content:stretch;padding:12px 24px}
 .rebrand-page .storage-card-actions button{width:100%;min-width:0;padding:0 8px;white-space:nowrap;justify-content:center;gap:8px}
 @media(max-width:480px){.rebrand-page .card-footer.storage-card-actions{grid-auto-flow:row;grid-template-columns:minmax(0,1fr);grid-auto-columns:auto;padding:16px}}
@@ -22,7 +19,6 @@
 @media(max-width:767px){.storage-grid{grid-template-columns:minmax(0,1fr)}.storage-card-content{min-width:0}}
 .rebrand-page .storage-grid>.storage-card:last-child:nth-child(odd){grid-column:auto}
 
-/* Storage page layout: section header, a grid that shares the report's edges, capacity on each card. */
 .rebrand-page .sr-root .storage-intro{align-items:flex-start;margin-top:8px}
 .rebrand-page .sr-root .storage-intro h2{display:flex;align-items:center;gap:12px;margin:0 0 4px;font-size:var(--fs-card);line-height:var(--lh-card);font-weight:600}
 .rebrand-page .sr-root .storage-intro p{margin:0;color:var(--text-muted);font-size:var(--fs-body);line-height:var(--lh-body)}
@@ -32,7 +28,6 @@
 .storage-usage-text{display:flex;justify-content:space-between;align-items:baseline;gap:16px;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted)}
 .storage-usage-text b{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:400;color:var(--text-primary);text-align:right}
 .storage-usage progress{display:block;width:100%;height:8px}
-/* Append-only SFTP: the status line and what the storage keeps, in the card's caption rhythm. */
 .storage-write-mode{display:flex;flex-direction:column;gap:4px;margin-top:8px}
 .storage-write-mode .hint{margin:0;color:var(--text-muted);font-size:var(--fs-caption);line-height:var(--lh-caption)}
 @media(min-width:768px){
@@ -41,11 +36,8 @@
  .rebrand-page .sr-root .storage-grid>.storage-card:only-child .def-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--edge)}
  .rebrand-page .sr-root .storage-grid>.storage-card:only-child .def-row:nth-last-child(2){border-bottom:0}
 }
-/* On phones the list is not height-stabilised, so each card keeps its own height. */
 @media(max-width:767px){.rebrand-page .sr-root .storage-grid{grid-auto-rows:auto}}
-/* Connect storage dialog: the form starts right under the header, like New connection. */
 .storage-dialog .modal-body>:first-child{margin-top:0}
-/* Connect storage dialog: header and footer stay in view, only the form body scrolls (no visible scrollbar). */
 dialog.storage-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
 .storage-dialog .modal-head{flex:none;position:static}
 .storage-dialog .storage-form{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}

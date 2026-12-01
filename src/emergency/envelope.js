@@ -1,11 +1,3 @@
-// The emergency kit envelope (docs/emergency-kit.md, "File format"): the recovery kit sealed to an X25519 public key whose
-// private key exists only as SLIP-0039 parts. Node built-ins only, so the offline tool can carry it (bundle.js).
-//   "DKE1" | header length (2 bytes, big-endian) | header JSON | nonce (12) | AES-256-GCM ciphertext | tag (16)
-// The header is { format, digest, ephemeralPublicKey, createdAt, release } and is authenticated as additional data with
-// the nonce. The key is HKDF-SHA256(X25519(ephemeral, recipient), salt = ephemeral public || recipient public,
-// info = "docknest emergency kit v1"). digest = SHA-256("docknest emergency v1" || recipient public key).
-// The sealed payload holds the recovery kit file and the recovery passphrase it opens with, so K holders get a kit that
-// `node scripts/recovery-kit.js restore` accepts without knowing the owner's passphrase.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto';
 
 export const ENVELOPE_FORMAT = 1;
@@ -28,7 +20,6 @@ export function generateKeyPair() {
   const secret = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(PKCS8_PREFIX.length);
   return { privateKey: Buffer.from(secret), publicKey: publicKeyOf(secret) };
 }
-// RFC 7748 X25519 of a raw scalar and a raw u-coordinate (Node clamps the scalar and masks the top bit of u).
 export const x25519 = (privateKey, publicKey) => diffieHellman({ privateKey: privateKeyObject(privateKey), publicKey: publicKeyObject(publicKey) });
 function sharedKey(privateKey, publicKey, ephemeralPublic, recipientPublic) {
   const shared = x25519(privateKey, publicKey);
@@ -54,10 +45,8 @@ function parse(bytes) {
   let header; try { header = JSON.parse(bytes.subarray(6, end).toString('utf8')); } catch { fail('Not a DockNest emergency kit.'); }
   return { header: validHeader(header), aad: bytes.subarray(0, end + NONCE_BYTES), nonce: bytes.subarray(end, end + NONCE_BYTES), body: bytes.subarray(end + NONCE_BYTES, -TAG_BYTES), tag: bytes.subarray(-TAG_BYTES) };
 }
-// The header, read without any key: the tool lists kits by it (newest first) and checks the digest before a decrypt.
 export const readEnvelopeHeader = bytes => parse(bytes).header;
 
-// `ephemeralPrivateKey` and `nonce` are for the fixed test vectors only; a kit always gets fresh random values.
 export function seal(payload, { publicKey, createdAt = new Date().toISOString(), release, ephemeralPrivateKey = generateKeyPair().privateKey, nonce = randomBytes(NONCE_BYTES) }) {
   const ephemeralPublic = publicKeyOf(ephemeralPrivateKey);
   const header = validHeader({ format: ENVELOPE_FORMAT, digest: publicKeyDigest(publicKey), ephemeralPublicKey: ephemeralPublic.toString('base64url'), createdAt, release });
@@ -69,7 +58,6 @@ export function seal(payload, { publicKey, createdAt = new Date().toISOString(),
   if (sealed.length > ENVELOPE_MAX_BYTES) fail('The emergency kit exceeds its size limit.');
   return sealed;
 }
-// Checks that the private key belongs to the kit (its public key digest) before any decryption is attempted.
 export function open(bytes, privateKey) {
   const { header, aad, nonce, body, tag } = parse(bytes), recipientPublic = publicKeyOf(privateKey);
   if (publicKeyDigest(recipientPublic) !== header.digest) fail('These parts do not open this emergency kit.');
@@ -79,7 +67,6 @@ export function open(bytes, privateKey) {
   try { return Buffer.concat([decipher.update(body), decipher.final()]); } catch { fail('The emergency kit is damaged: it failed its authentication check.'); }
 }
 
-// The sealed payload: "DKP1" | passphrase length (4 bytes) | recovery passphrase (UTF-8) | recovery kit file.
 export function packKit({ kit, passphrase }) {
   const text = Buffer.from(passphrase, 'utf8'), length = Buffer.alloc(4); length.writeUInt32BE(text.length);
   return Buffer.concat([PAYLOAD_MAGIC, length, text, kit]);

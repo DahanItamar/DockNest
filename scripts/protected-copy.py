@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run on a separate Linux archive host, never with the manager's credentials."""
 import os,sys,pathlib,hashlib,uuid,json,re,stat
 
 def protect_copy(source,destination,expected):
@@ -8,7 +7,6 @@ def protect_copy(source,destination,expected):
     if not re.fullmatch(r'[a-f0-9]{64}',expected):raise ValueError('Expected authenticated package checksum required')
     if source.resolve()!=source or not source.is_file():raise ValueError('Input must be a regular absolute non-symlink file')
     if not destination.is_absolute() or destination.resolve()!=destination or destination==source.parent or destination in source.parents:raise ValueError('Separate archive directory required')
-    # Every ancestor must be controlled by root; a writable parent allows renaming the protected directory.
     for parent in [destination,*destination.parents]:
         value=parent.stat()
         if value.st_uid!=0 or value.st_mode&0o022:raise ValueError('Archive and ancestors must be root-owned without group/other write access')
@@ -23,7 +21,6 @@ def protect_copy(source,destination,expected):
             output.flush();os.fsync(output.fileno())
         if digest.hexdigest()!=expected:raise ValueError('Protected-copy checksum differs from authenticated source')
         os.chmod(temporary,0o400);os.link(temporary,published);temporary.unlink()
-        # The index is private; it contains no source paths, names or credentials.
         record={'version':1,'file':name,'sha256':expected,'bytes':size,'protection':'independent root-owned archive; manager has no deletion credential'}
         index=published.with_suffix(published.suffix+'.json')
         descriptor=os.open(index,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)

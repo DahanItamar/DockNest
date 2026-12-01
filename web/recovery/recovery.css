@@ -1,4 +1,3 @@
-/* Recovery time (3.0.0). Product tokens only. */
 .rec-line{display:inline-flex;align-items:flex-start;gap:var(--spacing);color:var(--text-muted);font-size:inherit;line-height:inherit}
 .rec-line .rec-ic{flex:none;margin-top:2px}
 .rec-line.is-stale{color:var(--text-muted)}.rec-line.is-stale .rec-ic{color:var(--warning)}

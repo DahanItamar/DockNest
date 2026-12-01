@@ -1,10 +1,3 @@
-// Emergency kit tool (docs/emergency-kit.md): opens a DockNest emergency kit with K of the N parts, offline. Node 24,
-// built-ins only, no network. The recovery kit carries a one-file copy as recovery/emergency-open.js (src/emergency/bundle.js).
-//   node emergency-open.js list <emergency kit file or folder>
-//   node emergency-open.js open <emergency kit file or folder> <new folder>
-// `open` reads the parts from the keyboard (or one part per line from a pipe), joins them, checks the joined key against
-// the kit's digest before any decryption, then writes the newest matching kit into the new folder as a recovery kit file
-// and its passphrase file, ready for `node recovery-kit.js restore`. Words and keys are never printed or saved.
 import { readdir, readFile, lstat, mkdir, open as openFile } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -17,7 +10,6 @@ class ToolError extends Error {}
 const stop = message => { throw new ToolError(message); };
 const say = line => process.stdout.write(line + '\n');
 
-// Every regular *.dkem file of a folder (not its subfolders), or the one file given, with its header, newest first.
 async function kits(path) {
   const info = await lstat(path).catch(() => stop('The kit file or folder does not exist.'));
   const files = info.isDirectory() ? (await readdir(path)).filter(name => name.endsWith('.dkem')).map(name => join(path, name)) : [path];
@@ -32,7 +24,6 @@ async function kits(path) {
 }
 const describe = (kit, mark = '') => `${mark}${kit.header.createdAt}  DockNest ${kit.header.release}  key ${kit.header.digest.slice(0, 16)}  ${basename(kit.file)}`;
 
-// Parts from the keyboard ask again after a typo; parts from a pipe stop at the first bad line.
 async function readParts() {
   const lines = createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator](), interactive = process.stdin.isTTY;
   const parts = [];

@@ -5,8 +5,6 @@ import {rowState,rowText,rowTitle,switchDisabled,covers} from './online-dumps.js
 import './online-dumps.css';
 
 const capital=text=>text.charAt(0).toUpperCase()+text.slice(1);
-// The Databases block under Advanced backup settings: one switch for the whole app (config.onlineDumps), one row per
-// database the app has, and the readiness answer on request. The words per row come from the engine capability the API reports.
 export function DatabasesBlock({databases,engines,on,setOn,incremental,site,api,onSessionExpired}){
  const [check,setCheck]=useState(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState('');
   if(!databases.length&&!on)return null;

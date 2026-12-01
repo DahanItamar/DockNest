@@ -1,7 +1,4 @@
-# helper/__main__.py: Locks, stdin watcher, operation dispatch (main) and the two command-line entry points.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     VERSION, diagnostic, docker, emit, inspect)
@@ -48,13 +45,9 @@ from .cleanup import (
 from .launch import (
     LAUNCH_UUID, launch_build, launch_certificate, launch_facts, launch_fetch, launch_host_key_entry, launch_poll,
     launch_start, launch_status, launch_teardown, launch_web)
-# Mutable state lives in common and is never copied by import: CAPTURE_DIAGNOSTICS, CLEANUP_SHARED, EVENT_STREAM, LAUNCH_CHILDREN, MOVE_ID, MOVE_LOCK, SNAPSHOT_FILTER, STOPPING
 # </build:header>
 LOCKED_TEST_OPS={'restore-test-prepare','restore-test-run','restore-test-teardown'}
-# Steps that create or need Docker resources hold the shared cleanup lock for their whole run (remote/helper/cleanup.py).
-# Safe Edit's prepare (pull), apply and rollback and a self-heal restart (2.15) start or replace containers, so they take it too.
 CLEANUP_SHARED_OPS={'capture','capture-stream','prepare-restore','restore','restore-test-prepare','restore-test-run','edit-prepare','edit-apply','edit-rollback','self-heal-restart','launch-fetch','launch-build','launch-start','launch-teardown'}
-# Launch steps that DockNest may stop through stdin (docs/launch-site.md); their git and build children are ended too.
 WATCHED_LAUNCH_OPS={'launch-fetch','launch-build','launch-start','launch-teardown'}
 LOCKED_MOVE_OPS={'deploy-restore','deploy-teardown','move-test','move-resume-source','move-retire-source','move-finalize-target','move-certificate','move-stop-target','move-unretire-source','move-remove-old'}
 def move_lock(mid,wait=False):
@@ -68,10 +61,6 @@ def docker_snapshot():
     try:return subprocess.run(['docker','ps','-a','--no-trunc','--filter',SNAPSHOT_FILTER or 'label=docknest.move='+MOVE_ID,'--format','{{.ID}} {{.State}}'],capture_output=True,timeout=20).stdout.decode().split('\n')
     except Exception:return None
 def stop_after_stdin(read=None,limit=180):
-    """DockNest keeps stdin open while it waits. When it gives up (time limit) or its connection drops, stdin ends:
-    end every child process, then keep the move lock (this process) until Docker has settled, meaning two snapshots of
-    the move's containers 2 s apart are identical and none is restarting or being removed. A Try again never races
-    Docker's own work."""
     global STOPPING
     try:(read or sys.stdin.read)()
     except Exception:pass
@@ -89,14 +78,11 @@ def stop_after_stdin(read=None,limit=180):
     os._exit(1)
 def watch_stdin():threading.Thread(target=stop_after_stdin,daemon=True).start()
 def readiness_keys(req):
-    """The app's key scan beside a readiness answer (docs/keys-safe.md); a scan that fails never changes readiness."""
     context=key_context(req);cfg=req['config']
     if context is None or cfg.get('kind')=='static':return {}
     try:return {'keyScan':key_scan(context,cfg,inspect(cfg['containers']))}
     except Exception:return {}
 def discover_keys(req,containers):
-    """Key scans of the apps DockNest names in a discover request (`keys.apps`: id and config), from the containers
-    discovery inspected. An app whose containers are not all found gets no scan."""
     context=key_context(req);apps=(req.get('keys') or {}).get('apps')
     if context is None or not isinstance(apps,list):return {}
     by_ref={ref:c for c in containers for ref in (c['Id'],c['Name'].lstrip('/'))};scans={}
@@ -108,12 +94,9 @@ def discover_keys(req,containers):
     return {'keyScans':scans}
 def main(req):
     global EVENT_STREAM,CAPTURE_DIAGNOSTICS,MOVE_LOCK,MOVE_ID,SNAPSHOT_FILTER,CLEANUP_SHARED,RUNTIME
-    # Taken before any move or test lock, so a clean probing those locks never races a step that is starting.
     if req.get('operation') in CLEANUP_SHARED_OPS or req.get('operation') in LOCKED_MOVE_OPS:
         try:CLEANUP_SHARED=cleanup_shared()
         except ValueError:
-            # A clean is running. Safe Edit answers SITE_BUSY (retried, so a rollback is never stranded) and self-heal a
-            # 'cleanup' refusal (retried after its gap); every other step fails as before.
             if str(req.get('operation','')).startswith('edit-'):return edit_cleanup_busy(req)
             if req.get('operation')=='self-heal-restart':return emit(result={'outcome':'refused','code':'cleanup'})
             raise
@@ -128,7 +111,6 @@ def main(req):
     if req.get('operation') in LOCKED_TEST_OPS:
         tid=test_id(req)
         if req['operation']=='restore-test-prepare':test_state(tid,create=True)
-        # Teardown waits for a step DockNest just stopped to let go of the copy; other steps never queue behind one.
         MOVE_LOCK=test_lock(tid,200 if req['operation']=='restore-test-teardown' else 0)
         SNAPSHOT_FILTER='label='+TEST_LABEL+'='+tid
         if req.get('watchStdin'):watch_stdin()
@@ -136,7 +118,7 @@ def main(req):
         SNAPSHOT_FILTER='label=docknest.launch='+req['launchId'];watch_stdin()
     op=req['operation']
     refuse_foreign_runtime(req)
-    RUNTIME=request_runtime(req)  # None: rootful Docker, exactly as before
+    RUNTIME=request_runtime(req)
     CAPTURE_DIAGNOSTICS=op in ['capture','capture-stream'] and bool(req.get('diagnostics'))
     if op in ('capture-stream','stage-read'):EVENT_STREAM=sys.stderr
     if op=='readiness':emit(result={**readiness(req['config']),**readiness_keys(req)})
@@ -150,12 +132,9 @@ def main(req):
         engine_errors=[]
         try:cs,uninspected=inspect_each(docker('ps','-aq').decode().split())
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired,OSError):
-            # Rootful Docker is installed but stopped: say so (never an empty list that looks like "no apps"), and still list the other engines.
             if not rootful_docker_down():raise
             cs,uninspected=[],[];engine_errors.append({'runtime':{'engine':'docker','rootless':False},'reason':'failed'})
-        # Safe Edit's image holders (never started, docknest.edit.hold) are DockNest's own, never a site to add.
         cs=[c for c in cs if 'docknest.edit.hold' not in ((c.get('Config') or {}).get('Labels') or {})]
-        # Do not expose environment secrets to dashboard.
         routes=nginx_sites();reports=hardening_report(cs) or [None]*len(cs);links=link_report(cs);managers=stack_managers(cs)
         engines=engine_probe();homes=engine_homes()
         foreign=other_engine_containers(engines,homes,engine_errors)
@@ -221,7 +200,6 @@ def main(req):
     elif op=='self-heal-restart':self_heal_restart(req)
     elif op=='cleanup-scan':cleanup_scan(req)
     elif op=='cleanup-apply':
-        # DockNest keeps stdin open while the clean runs: a dropped connection or a stopped API ends it.
         if req.get('watchStdin'):watch_stdin()
         cleanup_apply(req)
     elif op=='launch-host-key':launch_host_key_entry(req)
@@ -236,8 +214,6 @@ def main(req):
     elif op=='launch-status':launch_status(req)
     else:raise ValueError('Unsupported helper operation')
 if __name__=='__main__' and sys.argv[1:2]==['restore-chain']:
-    # Recovery kit, run by hand as root: python3 helper.py restore-chain <decrypted chain folder> <new empty folder>.
-    # DockNest itself runs the helper from stdin (python3 -c), so this never matches its own calls.
     if len(sys.argv)!=4:print('Usage: python3 helper.py restore-chain <folder written by decrypt-backup.js --chain> <new empty folder>',file=sys.stderr);sys.exit(2)
     try:restore_chain_offline(sys.argv[2],sys.argv[3])
     except Exception as e:print('Chain restore failed: %s'%e,file=sys.stderr);sys.exit(1)

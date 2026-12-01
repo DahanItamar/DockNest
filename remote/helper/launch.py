@@ -1,8 +1,4 @@
-# helper/launch.py: Launch a new site (docs/launch-site.md): facts, Git fetch, build, start, poll, nginx, certificate,
-# teardown and status.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     LAUNCH_CHILDREN, NOFOLLOW, STOPPING, atomic_json, emit, inspect)
@@ -17,11 +13,6 @@ from .move import (
 from .install import (
     install_supported, os_release, package_manager)
 # </build:header>
-# ---- Launch a new site (docs/launch-site.md, "Security review changes" items 1-18) ----
-# Rules: every request value is validated here again; secrets (the deploy key, environment values, pasted Compose text)
-# arrive only on stdin and never enter argv, results, diagnostics or exception text. Every created thing is written to
-# the launch journal BEFORE it is created, so launch-teardown removes exactly what this launch made (journal plus the
-# docknest.launch label), never anything else. Refusals answer {ok: false, code, reason} with a stable code.
 LAUNCH_ROOT=pathlib.Path('/var/lib/docknest/launches')
 LAUNCH_SITES=pathlib.Path('/srv/docknest')
 LAUNCH_PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
@@ -38,10 +29,6 @@ LAUNCH_ENV_KEY=re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,255}')
 LAUNCH_ENV_REFUSED=('COMPOSE_','DOCKER_','BUILDKIT_')
 LAUNCH_IMAGE=re.compile(r'[a-z0-9][a-z0-9._/:@-]{0,254}')
 LAUNCH_EMAIL=re.compile(r'[A-Za-z0-9._%+][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}')
-# Items 9 and 16 (owner decision 2026-11-02): git 2.37 or newer (http.curloptResolve). The CVE classes of the 2024-2025
-# fixes are closed by how every git call runs (LAUNCH_GIT_CONFIG and launch_git_env), whatever the distribution's
-# version number: no submodules (and .gitmodules refused), no file/ext transports, no bundle URIs, no hooks, no
-# symlinks in the checkout, no system or global configuration, an empty HOME, and never a local path.
 LAUNCH_GIT_MIN=(2,37,0)
 LAUNCH_GIT_CONFIG=('-c','protocol.allow=never','-c','protocol.https.allow=always','-c','protocol.ssh.allow=always','-c','protocol.file.allow=never',
     '-c','protocol.ext.allow=never','-c','http.followRedirects=false','-c','submodule.recurse=false','-c','transfer.bundleURI=false',
@@ -58,15 +45,11 @@ LAUNCH_DOCKERFILE_LIMIT=1024*1024
 LAUNCH_ENV_KEYS=200
 LAUNCH_VALUE_LIMIT=8*1024
 LAUNCH_MIN_COMPOSE=(2,24)
-# Item 14: the BuildKit image of the launch's own builder, pinned by digest (v0.34.1, multi-arch index).
 LAUNCH_BUILDKIT_IMAGE='moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c'
 LAUNCH_BUILD_KEYS={'context','dockerfile','args','target','labels','platforms'}
 LAUNCH_SYNTAX=re.compile(r'(?:docker\.io/)?docker/dockerfile(?::[A-Za-z0-9._-]+)?(?:@sha256:[0-9a-f]{64})?')
 LAUNCH_RUN_FLAGS={'network':{'default','none'},'security':{'sandbox'}}
 LAUNCH_HOST_KEY_TYPES=('ssh-ed25519','ecdsa-sha2-nistp256','ecdsa-sha2-nistp384','ecdsa-sha2-nistp521','ssh-rsa')
-# Never fetched from, even with "Allow private address": the alert outbound policy's refused list (src/alerts/addresses.js):
-# unspecified, loopback, link-local and cloud metadata, special-use, documentation and benchmark, 6to4 relay, the Alibaba
-# metadata, Tailscale resolver and Azure host endpoints, multicast and reserved, AWS's IPv6 block, Teredo, ORCHID.
 LAUNCH_REFUSED_NETS=tuple(ipaddress.ip_network(n) for n in ('0.0.0.0/8','127.0.0.0/8','169.254.0.0/16','192.0.0.0/24','192.0.2.0/24','198.51.100.0/24','203.0.113.0/24','198.18.0.0/15','192.88.99.0/24',
     '100.100.100.200/32','100.100.100.100/32','168.63.129.16/32','224.0.0.0/4','240.0.0.0/4','fd00:ec2::/32','2001::/32','2001:2::/48','2001:10::/28','2001:20::/28','2001:db8::/32','3fff::/20','::/128','::1/128','fe80::/10','ff00::/8'))
 LAUNCH_PRIVATE_NETS=tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10','fc00::/7','fec0::/10'))
@@ -156,15 +139,12 @@ LAUNCH_REASONS={
     'CONNECT_FAILED':'The server could not connect to the Git host to read its key.',
 }
 class LaunchRefused(Exception):
-    """The message is the code only, so a stray str(error) never carries anything else."""
     def __init__(self,code):
         super().__init__(code);self.code=code
 def launch_refuse(code):raise LaunchRefused(code)
 def launch_answer(result):emit(result={'ok':True,**result})
 LAUNCH_CHECK_STALE=15*60
 def launch_clean_checks():
-    """Check folders (they may hold a deploy key file for ls-remote) left by a helper that was killed before its finally
-    ran are removed by the next launch operation. A check takes at most a few minutes, so older ones are never in use."""
     try:entries=list(os.scandir(LAUNCH_ROOT))
     except OSError:return
     for entry in entries:
@@ -172,16 +152,13 @@ def launch_clean_checks():
             if entry.name.startswith('check-') and entry.is_dir(follow_symlinks=False) and time.time()-entry.stat(follow_symlinks=False).st_mtime>LAUNCH_CHECK_STALE:shutil.rmtree(entry.path,ignore_errors=True)
         except OSError:pass
 def launch_entry(req,body):
-    """Every launch operation runs through here: refusals and unexpected errors become {ok: false, code, reason}."""
     try:
         launch_clean_checks()
         body(req)
     except LaunchRefused as error:emit(result={'ok':False,'code':error.code,'reason':LAUNCH_REASONS.get(error.code,LAUNCH_REASONS['FAILED'])})
     except Exception as error:
-        # Only the exception type leaves the helper: exception text may hold paths or command output.
         emit(result={'ok':False,'code':'FAILED','reason':LAUNCH_REASONS['FAILED'],'errorType':type(error).__name__})
 
-# ---- request validation ----
 def launch_ids(req):
     lid=req.get('launchId');slug=req.get('slug')
     if not isinstance(lid,str) or not LAUNCH_UUID.fullmatch(lid) or not isinstance(slug,str) or not LAUNCH_SLUG.fullmatch(slug):launch_refuse('INVALID_REQUEST')
@@ -191,7 +168,6 @@ def launch_domain(req):
     if not isinstance(domain,str) or not LAUNCH_DOMAIN.fullmatch(domain):launch_refuse('INVALID_REQUEST')
     return domain
 def launch_names(req,domain):
-    """The domain and, when asked for, its www. alias (derived here, never typed)."""
     return [domain]+(['www.'+domain] if req.get('www') is True and not domain.startswith('www.') and len(domain)<=249 else [])
 def launch_port(value,low=1):
     if not isinstance(value,int) or isinstance(value,bool) or not low<=value<=65535:launch_refuse('INVALID_REQUEST')
@@ -199,7 +175,6 @@ def launch_port(value,low=1):
 def launch_root_user():
     if getattr(os,'geteuid',lambda:0)()!=0:launch_refuse('NOT_ROOT')
 
-# ---- processes: fixed argv, no shell, own process group, output kept inside the helper ----
 def launch_env(home='/root'):
     return {'PATH':LAUNCH_PATH,'HOME':str(home),'LC_ALL':'C','COMPOSE_EXPERIMENTAL_GIT_REMOTE':'0','COMPOSE_EXPERIMENTAL_OCI_REMOTE':'0'}
 def launch_tree_size(folder):
@@ -210,8 +185,6 @@ def launch_tree_size(folder):
             except OSError:pass
     return total
 def launch_wait(process,timeout):
-    """Wait for the child to exit for at most `timeout` seconds without polling: on Linux a pidfd becomes readable when
-    the process exits (select wakes on that event); elsewhere Popen.wait. Raises subprocess.TimeoutExpired."""
     try:fd=os.pidfd_open(process.pid)
     except (AttributeError,OSError):return process.wait(timeout=timeout)
     try:
@@ -228,13 +201,9 @@ def launch_kill_group(process):
         try:launch_wait(process,20);return
         except subprocess.TimeoutExpired:pass
 def launch_proc_start(pid):
-    """The kernel start time of a process (field 22 of /proc/<pid>/stat), so a recorded group is never confused with a
-    later process that reused the number. None where /proc is missing."""
     try:return int(pathlib.Path('/proc/%d/stat'%pid).read_text().rsplit(')',1)[1].split()[19])
     except (OSError,ValueError,IndexError):return None
 def launch_kill_recorded(journal):
-    """End process groups a step recorded and did not clear (worker restart, killed helper). Only a group whose leader
-    still has the recorded start time is signalled."""
     killed=[]
     for item in list(journal.get('children') or []):
         pgid=item.get('pgid') if isinstance(item,dict) else None
@@ -244,11 +213,6 @@ def launch_kill_recorded(journal):
     journal['children']=[]
     return killed
 def launch_watch(argv,env,timeout,folder=None,limit=None,cwd=None,journal=None):
-    """Run one argv in its own process group. The group is killed when the time limit passes, when DockNest stops the
-    step, or when `folder` grows beyond `limit` bytes (item 9), and always in finally (leftover ssh or build children).
-    Waits on the process itself (no sleeping); only a size watch wakes up every LAUNCH_WATCH_SECONDS. With `journal`
-    (d, journal) the group id is recorded while it runs, so teardown and launch-status can end it after a crash.
-    Returns (exit code, stdout bytes, lower-case output tail, why stopped)."""
     exe=argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0],path=LAUNCH_PATH)
     if exe is None:return 127,b'','',None
     with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
@@ -282,7 +246,6 @@ def launch_docker_lines(*args):
     if code!=0:raise ValueError('docker')
     return stdout.decode('utf-8','replace').split()
 
-# ---- journal: /var/lib/docknest/launches/<id>/ (0700) ----
 def launch_dir(lid):return LAUNCH_ROOT/lid
 def launch_journal(lid,slug=None,create=False):
     d=launch_dir(lid)
@@ -301,16 +264,13 @@ def launch_journal(lid,slug=None,create=False):
         journal['slug']=slug
     return d,journal
 def launch_record(d,journal,kind,value):
-    """Written before the effect: a crash after this line leaves a record teardown can act on."""
     if value not in journal['created'][kind]:journal['created'][kind].append(value)
     atomic_json(d/'journal.json',journal)
 def launch_save(d,journal):atomic_json(d/'journal.json',journal)
 def launch_existing(lid,slug):
-    """The journal of a launch that already fetched (every step after fetch acts only on a journalled launch)."""
     if not (launch_dir(lid)/'journal.json').is_file():launch_refuse('NOT_FETCHED')
     return launch_journal(lid,slug)
 def launch_lock():
-    """One mutating launch step per server at a time; never waits (the worker ticks again)."""
     try:import fcntl
     except ImportError:return None
     handle=open(LAUNCH_LOCK_PATH,'a')
@@ -322,24 +282,19 @@ def launch_inside(path,root):
     p=os.path.realpath(path);r=os.path.realpath(root)
     return p==r or p.startswith(r.rstrip(os.sep)+os.sep)
 
-# ---- Git address rules (threat model "Git URL tricks", items 2, 3, 16) ----
 def launch_ip_problem(ip,allow_private):
     inner=ip.ipv4_mapped if ip.version==6 and ip.ipv4_mapped else ip
-    # NAT64 (an IPv6-only server behind DNS64) is judged by the IPv4 address it carries.
     if inner.version==6 and inner in ipaddress.ip_network('64:ff9b::/96'):inner=ipaddress.ip_address(int(inner)&0xffffffff)
-    # 6to4 is judged by the IPv4 address it carries; Teredo (2001::/32) is refused outright below.
     embedded=[inner.sixtofour] if inner.version==6 and inner.sixtofour else [inner]
     private=False
     for value in embedded:
         if any(value in net for net in LAUNCH_REFUSED_NETS if net.version==value.version):return 'URL_METADATA'
         if any(value in net for net in LAUNCH_PRIVATE_NETS if net.version==value.version):private=True;continue
-        # Anything else that is not global unicast (2000::/3 for IPv6) is refused too.
         if value.is_loopback or value.is_link_local or value.is_multicast or value.is_unspecified or value.is_reserved or not value.is_global:return 'URL_METADATA'
         if value.version==6 and value not in ipaddress.ip_network('2000::/3'):return 'URL_METADATA'
     if private:return None if allow_private else 'URL_PRIVATE'
     return None
 def launch_host_text(host):
-    """A DNS name (lower-case LDH) or an IP literal; numeric spellings that are not plain IPs are refused."""
     if not isinstance(host,str) or not host or host.startswith('-') or '%' in host:launch_refuse('URL_REFUSED')
     try:return ipaddress.ip_address(host.strip('[]')).compressed,True
     except ValueError:pass
@@ -351,7 +306,6 @@ def launch_git_path(path):
     if not parts or any(p.startswith('-') or p in ('.','..') for p in parts):launch_refuse('URL_REFUSED')
     return path
 def launch_git_url(value):
-    """{kind, host, ipLiteral, port, user, path, form} for https://, ssh:// and user@host:path addresses only."""
     if not isinstance(value,str) or not 8<=len(value)<=512 or value.startswith('-') or any(ord(c)<33 or ord(c)==127 or c in '\\"\'`' for c in value):launch_refuse('URL_REFUSED')
     lower=value.lower()
     if lower.startswith(('https://','ssh://')):
@@ -373,8 +327,6 @@ def launch_git_url(value):
     host,literal=launch_host_text(match[2].lower())
     return {'kind':'ssh','form':'scp','host':host,'ipLiteral':literal,'port':22,'user':match[1],'path':launch_git_path(match[3])}
 def launch_resolve(host,port,allow_private):
-    """Resolve on the server, check every answer, pin the first (DNS rebinding between check and fetch is caught at
-    fetch, because fetch resolves and checks again and git connects only to the pinned address)."""
     try:literal=ipaddress.ip_address(host)
     except ValueError:literal=None
     if literal is not None:addresses=[literal]
@@ -389,10 +341,8 @@ def launch_resolve(host,port,allow_private):
     return addresses[0]
 def launch_bracket(ip):return '[%s]'%ip.compressed if ip.version==6 else ip.compressed
 def launch_known_name(host,port):
-    """The known_hosts name (and HostKeyAlias): the bare host or address on port 22, else [host]:port (as #171 stores it)."""
     return host if port==22 else '[%s]:%d'%(host,port)
 def launch_git_target(repo,allow_private):
-    """What git actually connects to: the checked IP, with TLS and host keys still verified against the name."""
     ip=launch_resolve(repo['host'],repo['port'],allow_private)
     if repo['kind']=='https':
         resolve=None if repo['ipLiteral'] else '%s:%d:%s'%(repo['host'],repo['port'],launch_bracket(ip))
@@ -412,7 +362,6 @@ def launch_repo(req):
     parsed=launch_git_url(repo.get('url'))
     return parsed,launch_ref(repo.get('ref')),repo.get('allowPrivate') is True
 
-# ---- git version, argv and environment (items 2, 3, 9, 16) ----
 def launch_git_version():
     code,stdout,_=launch_exec(['env','-i','PATH='+LAUNCH_PATH,'LC_ALL=C','git','--version'],30,env={})
     if code==127:return None,False
@@ -422,30 +371,24 @@ def launch_git_version():
     ok=version>=LAUNCH_GIT_MIN
     return '%d.%d.%d'%version,ok
 def launch_git_home(folder):
-    """An empty, private HOME for git inside the journal (or check) folder: git finds no .gitconfig, credentials or hooks."""
     home=pathlib.Path(folder)/'git-home'
     if home.is_symlink():launch_refuse('INVALID_REQUEST')
     home.mkdir(mode=0o700,exist_ok=True)
     if any(home.iterdir()):launch_refuse('INVALID_REQUEST')
     return home
 def launch_git_env(home,ssh=None):
-    # clone and ls-remote create or need no repository, so GIT_DIR stays unset for them (it would redirect clone's own
-    # .git); git runs in its private folder and never looks above it for one.
     pairs=['PATH='+LAUNCH_PATH,'HOME='+str(home),'GIT_TERMINAL_PROMPT=0','GIT_CONFIG_NOSYSTEM=1','GIT_CONFIG_GLOBAL=/dev/null','GIT_CEILING_DIRECTORIES=/','LC_ALL=C']
     if ssh:pairs+=['GIT_SSH_COMMAND='+ssh,'GIT_SSH_VARIANT=ssh']
     return pairs
 def launch_git_argv(home,target,ssh,tail):
     url=target.get('url') if isinstance(target,dict) else None
-    # Never a local path or another transport: only the https:// and SSH forms launch_git_target builds.
     if url is not None and not (url.startswith(('https://','ssh://')) or re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}@(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+):[^-].*',url)):launch_refuse('URL_REFUSED')
     config=list(LAUNCH_GIT_CONFIG)
     if isinstance(target,dict) and target.get('resolve'):config+=['-c','http.curloptResolve='+target['resolve']]
     return ['env','-i',*launch_git_env(home,ssh),'git',*config,*tail]
 def launch_ssh_command(known_hosts,key,alias):
-    """Item 3. git runs GIT_SSH_COMMAND through sh, so every value is quoted."""
     return ' '.join(['ssh','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ProxyCommand=none','-o','ProxyJump=none','-o','StrictHostKeyChecking=yes',
         '-o','UserKnownHostsFile='+shlex.quote(str(known_hosts)),'-o','GlobalKnownHostsFile=/dev/null','-o','HostKeyAlias='+shlex.quote(alias),'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-i',shlex.quote(str(key))])
-# The PEM wrapper of an OpenSSH private key, built from parts so no file ever holds a key header (repository rule).
 LAUNCH_KEY_KIND='OPENSSH '+'PRIVATE'+' KEY'
 LAUNCH_KEY_PEM='-----BEGIN %s-----\n[A-Za-z0-9+/=\n]+-----END %s-----\n'%(LAUNCH_KEY_KIND,LAUNCH_KEY_KIND)
 def launch_private_key(value):
@@ -454,9 +397,6 @@ def launch_private_key(value):
     if not re.fullmatch(LAUNCH_KEY_PEM,text):launch_refuse('KEY_INVALID')
     return text
 def launch_host_key(value,name=None):
-    """(type, base64) from a pinned known_hosts line or a bare 'type base64' pair; the blob must name its own type.
-    With `name`, a line that names a host must name exactly that known_hosts name (a key pinned for another port or
-    host is never used)."""
     if not isinstance(value,str) or len(value)>16384 or any(c in value for c in '\r\n\0'):launch_refuse('HOST_KEY_INVALID')
     words=value.split()
     for i,word in enumerate(words[:-1]):
@@ -470,9 +410,6 @@ def launch_host_key(value,name=None):
             return word,blob
     launch_refuse('HOST_KEY_INVALID')
 def launch_with_key(folder,repo,target,key,action,journal=None):
-    """Item 10: the one key-file helper. The private key is written to a 0600 file in the 0700 journal (or check)
-    folder, outside the site folder and any build context, used through GIT_SSH_COMMAND only, and removed in finally
-    on every path. The key never enters argv, results or logs."""
     files=[]
     try:
         ssh=None
@@ -517,9 +454,7 @@ def launch_ls_remote(folder,repo,ref,target,key,journal=None):
         launch_refuse('REF_NOT_FOUND')
     return launch_with_key(folder,repo,target,key,action,journal)
 
-# ---- repository content (item 4, non-goals) ----
 def launch_symlink_escape(root):
-    """True when any symbolic link in the tree resolves outside it (dangling links are judged by their target)."""
     real=os.path.realpath(root)
     for current,dirs,files in os.walk(root,followlinks=False):
         for name in dirs+files:
@@ -536,7 +471,6 @@ def launch_lfs(root):
             except OSError:return True
     return False
 
-# ---- environment values (item 6) ----
 def launch_env_values(value):
     if value is None:return {}
     if not isinstance(value,dict) or len(value)>LAUNCH_ENV_KEYS:launch_refuse('ENV_REFUSED')
@@ -545,7 +479,6 @@ def launch_env_values(value):
         if not isinstance(item,str) or len(item.encode())>LAUNCH_VALUE_LIMIT or any(c in item for c in '\r\n\0'):launch_refuse('ENV_REFUSED')
     return value
 def launch_env_quote(value):
-    """Literal in Compose's env file: plain, single-quoted, or double-quoted with \\, " and $ escaped (as Safe Edit)."""
     if re.fullmatch(r'[A-Za-z0-9_./:@+,%^~=-]*',value):return value
     if "'" not in value:return "'%s'"%value
     return '"%s"'%value.replace('\\','\\\\').replace('"','\\"').replace('$','\\$')
@@ -553,21 +486,14 @@ def launch_private_write(path,data):
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,0o600)
     with os.fdopen(fd,'wb') as output:output.write(data);output.flush();os.fsync(output.fileno())
 
-# ---- Compose resolution and checks ----
 def launch_compose_version():
     code,stdout,_=launch_exec(['docker','compose','version','--short'],30)
     match=re.match(r'v?(\d+)\.(\d+)',stdout.decode('utf-8','replace').strip()) if code==0 else None
     return (stdout.decode('utf-8','replace').strip()[:32] if match else None),bool(match) and (int(match[1]),int(match[2]))>=LAUNCH_MIN_COMPOSE
 def launch_compose_base(slug,files,project_dir,env_file):
-    """Item 6: explicit project name, files and env file; a repository .env is never read by Compose."""
     args=['docker','compose','-p',slug]
     for f in files:args+=['-f',str(f)]
     return args+['--project-directory',str(project_dir),'--env-file',str(env_file)]
-# Compose config sandbox (defence in depth behind the text checks): every `docker compose config` on the user's file runs
-# in a private mount namespace where the other sites' folders, DockNest's own state and home folders are empty tmpfs
-# mounts. Only the folder of this launch (its site folder, or a check folder) is bound back, read-only. An include or
-# extends the text checks missed can then only reach files of this launch. The mounts are done by this fixed Python
-# program (no shell); its arguments are a JSON list of folders to keep and the compose argv.
 LAUNCH_SANDBOX_HIDE=('/srv/docknest','/var/lib/docknest','/var/lib/docker-backup-manager','/etc/docknest','/root','/home','/var/lib/docker/volumes')
 LAUNCH_SANDBOX_CODE=r'''
 import json,os,subprocess,sys
@@ -590,9 +516,6 @@ except OSError:os._exit(97)
 os.execvp(argv[0],argv)
 '''
 def launch_plugin_dirs():
-    """Docker CLI plugin folders (where the compose plugin may live) under the hidden home folders: /root/.docker,
-    the helper user's ~/.docker and $DOCKER_CONFIG. Each existing, real folder is bound back read-only in the sandbox;
-    the rest of .docker (config.json can hold registry credentials) stays hidden."""
     found=[]
     for base in ('/root/.docker',os.path.expanduser('~/.docker'),os.environ.get('DOCKER_CONFIG') or ''):
         if not base or not os.path.isabs(base):continue
@@ -600,14 +523,12 @@ def launch_plugin_dirs():
         if os.path.isdir(path) and not os.path.islink(path) and path not in found:found.append(path)
     return found
 def launch_sandboxed(argv,keep):
-    """argv wrapped in the compose config sandbox. Refuses SANDBOX_UNAVAILABLE without unshare (fail closed)."""
     if shutil.which('unshare',path=LAUNCH_PATH) is None or shutil.which('mount',path=LAUNCH_PATH) is None:launch_refuse('SANDBOX_UNAVAILABLE')
     hide=list(dict.fromkeys([str(LAUNCH_SITES),str(LAUNCH_ROOT),*LAUNCH_SANDBOX_HIDE]))
     keep=[str(k) for k in keep]+launch_plugin_dirs()
     python=sys.executable if sys.executable and os.path.isabs(sys.executable) else 'python3'
     return ['unshare','--mount','--propagation','private','--',python,'-I','-c',LAUNCH_SANDBOX_CODE,json.dumps({'keep':keep,'hide':hide}),*argv]
 def launch_model(slug,files,project_dir,env_file):
-    # Every file Compose may read for this launch lives in the env file's folder (the site folder or a check folder).
     argv=launch_sandboxed(launch_compose_base(slug,files,project_dir,env_file)+['config','--format','json'],[os.path.dirname(str(env_file))])
     code,stdout,_=launch_exec(argv,120)
     if code==97:launch_refuse('SANDBOX_UNAVAILABLE')
@@ -617,30 +538,21 @@ def launch_model(slug,files,project_dir,env_file):
     if not isinstance(model,dict) or not isinstance(model.get('services'),dict) or not model['services']:launch_refuse('COMPOSE_INVALID')
     return model
 def launch_compose_text_problem(data):
-    """Compose text DockNest can judge from the resolved model alone: no include, no extends (both pull in other files
-    or services the model hides) and no JSON or flow-style document. Keys are matched in block and flow position."""
     if len(data)>LAUNCH_COMPOSE_LIMIT:return 'COMPOSE_TOO_LARGE'
     try:text=data.decode('utf-8').lstrip('\ufeff')
     except UnicodeDecodeError:return 'COMPOSE_SYNTAX_REFUSED'
-    # Every YAML spelling that could hide a key from the plain-text checks below is refused first: directives (%YAML,
-    # %TAG), explicit keys (?), tagged or aliased keys (!!binary, *anchor), and quoted keys with an escape or a line break.
     if re.search(r'(?m)^%',text):return 'COMPOSE_SYNTAX_REFUSED'
     if re.search(r'(?m)(?:^[ \t]*(?:-[ \t]+)?|[{\[,][ \t]*)\?(?:[ \t]|$)',text):return 'COMPOSE_SYNTAX_REFUSED'
     if re.search(r'(?m)(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)\*[^\s,:\]}]+[ \t]*:',text):return 'COMPOSE_SYNTAX_REFUSED'
     if re.search(r'(?m)(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)![^\s]*[ \t]+(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s:\[\]{},#]+)[ \t]*:(?:[ \t]|$)',text):return 'COMPOSE_SYNTAX_REFUSED'
     if re.search(r'"(?:[^"\\]|\\.)*(?:\\|\n)(?:[^"\\]|\\.)*"[ \t]*:(?:[ \t]|$)',text) or re.search(r"'(?:[^'\n]|'')*\n(?:[^']|'')*'[ \t]*:(?:[ \t]|$)",text):return 'COMPOSE_SYNTAX_REFUSED'
-    # The words themselves as a key anywhere (block or flow, quoted or plain, the colon even on the next line). A value
-    # that happens to read "include:" is refused too; DockNest prefers that to a missed key.
-    # No condition on what follows the colon: a quoted (JSON-style) key may have its value right after it.
     if re.search(r'(?<![\w-])(["\']?)include\1\s*:',text):return 'COMPOSE_INCLUDE_REFUSED'
     if re.search(r'(?<![\w-])(["\']?)extends\1\s*:',text):return 'COMPOSE_EXTENDS_REFUSED'
-    # A flow document may start on the --- line, after a tag or an anchor.
     first=next((line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith('#') and line.strip()!='---'),'')
     first=re.sub(r'^(?:---[ \t]*)?(?:[!&][^\s]*[ \t]+)*','',first)
     if first.startswith(('{','[')):return 'COMPOSE_FLOW_REFUSED'
     return None
 def launch_build_problems(model,repo_root,slug):
-    """Build allow-list (threat model "Build escape") and the Dockerfile scan (item 1)."""
     refusals=[]
     for name,service in model['services'].items():
         build=service.get('build')
@@ -662,8 +574,6 @@ def launch_build_problems(model,repo_root,slug):
         if service.get('image') is not None and not launch_image_ours(service.get('image'),slug):refuse('BUILD_IMAGE_REFUSED','image')
     return refusals
 def launch_image_ours(image,slug):
-    """A built image may only carry a name in the launch's own namespace (<slug>-x, <slug>_x or <slug>/x, an optional tag,
-    no registry host, no digest), so a build can never replace a shared tag such as postgres:16 used by other sites."""
     if not isinstance(image,str) or '@' in image or not LAUNCH_IMAGE.fullmatch(image):return False
     name,tag=image,''
     if ':' in image.rsplit('/',1)[-1]:name,_,tag=image.rpartition(':')
@@ -676,24 +586,17 @@ def launch_dockerfile_problem(path):
     except OSError:return 'DOCKERFILE_MISSING'
     if len(data)>LAUNCH_DOCKERFILE_LIMIT:return 'DOCKERFILE_REFUSED'
     text=data.decode('utf-8','replace').lstrip('\ufeff')
-    # Every way BuildKit picks a frontend: '#' and '//' syntax directives and a JSON {"syntax": ...} document. Any syntax
-    # value anywhere in the file must name docker/dockerfile; a JSON or array document is never built.
     if text.lstrip().startswith(('{','[')):return 'SYNTAX_REFUSED'
     for match in re.finditer(r'(?im)^[ \t]*(?:#|//)[ \t]*syntax[ \t]*=[ \t]*(\S*)',text):
         if not LAUNCH_SYNTAX.fullmatch(match[1]):return 'SYNTAX_REFUSED'
     for match in re.finditer(r'(?i)["\']syntax["\'][ \t]*:[ \t]*["\']([^"\']*)',text):
         if not LAUNCH_SYNTAX.fullmatch(match[1]):return 'SYNTAX_REFUSED'
-    # RUN --network and --security: only the values that grant nothing (allow-list), never a variable.
     joined=re.sub(r'[\\`][ \t]*\r?\n',' ',text)
     for match in re.finditer(r'(?i)--(network|security)(?:[ \t]*=[ \t]*|[ \t]+)(["\']?)([^\s"\']*)\2',joined):
         value=match[3]
         if '$' in value or value.lower() not in LAUNCH_RUN_FLAGS[match[1].lower()]:return 'DOCKERFILE_REFUSED'
     return None
 def launch_runtime_gate(model,site):
-    """The Safe Edit privilege gate (remote/helper/edit.py, 2.15) with no "before": nothing the site gets may add host
-    access. The gate compares against a current model; here every service's "current" is only a bind of the site
-    folder, so new binds must lie inside it and nothing privileged is allowed. `build` is checked by the build
-    allow-list above, so it is taken out first. Fails closed when this helper has no gate."""
     gate=globals().get('edit_gate')
     if not callable(gate):launch_refuse('GATE_UNAVAILABLE')
     candidate=json.loads(json.dumps(model))
@@ -707,13 +610,10 @@ def launch_runtime_gate(model,site):
         if not isinstance(code,str):raise
         field=getattr(error,'field',None)
         service=field.split('.')[1] if isinstance(field,str) and field.startswith('services.') and field.count('.')>=1 else None
-        # Only the service and the setting name leave the helper (never a path or value the gate may have named).
         field='.'.join(field.split('.')[:3])[:120] if isinstance(field,str) else None
         return [{'code':code[:40],'service':service[:64] if service else None,'field':field}]
     return []
 def launch_secret_bind_problems(model,protected):
-    """Read-write binds that cover the site's .env or Compose file (a bind of the site root or the repository root
-    included) are refused; read-only binds stay allowed."""
     refusals=[]
     for name,service in model['services'].items():
         for mount in service.get('volumes') or []:
@@ -725,7 +625,6 @@ def launch_port_problems(model,web_service=None):
     refusals=[]
     for name,service in model['services'].items():
         if name==web_service:continue
-        # Any entry counts, published or not: a bare container port ("5432") is published by Docker on 0.0.0.0.
         for port in service.get('ports') or []:
             if not isinstance(port,dict) or port.get('host_ip') not in ('127.0.0.1','::1'):
                 refusals.append({'code':'PORT_NOT_LOOPBACK','service':name,'field':'services.%s.ports'%name});break
@@ -739,7 +638,6 @@ def launch_env_file_problems(model,site):
             if not isinstance(path,str) or not os.path.isabs(path) or not launch_inside(path,site):refusals.append({'code':'ENV_FILE_REFUSED','service':name,'field':'services.%s.env_file'%name});break
     return refusals
 def launch_resolved_names(model,slug):
-    """Item 5: the names Compose will use for every container, volume and network."""
     containers=[]
     for name,service in model['services'].items():
         if service.get('container_name'):containers.append(str(service['container_name']));continue
@@ -760,7 +658,6 @@ def launch_collisions(model,slug,lid):
             if value in existing[kind] and value not in own[kind]:refusals.append({'code':'NAME_COLLISION','service':None,'field':'%s.%s'%(kind,value)})
     return refusals
 def launch_checks(model,lid,slug,site,repo_root,web_service=None,protected=()):
-    # The port rule skips the web service (its ports are replaced by the loopback port); with none named, every service is checked.
     refusals=launch_build_problems(model,repo_root,slug)+launch_port_problems(model,web_service)+launch_env_file_problems(model,site)
     refusals+=launch_secret_bind_problems(model,protected)
     refusals+=launch_runtime_gate(model,site)
@@ -779,7 +676,6 @@ def launch_services(model):
         out.append({'name':name,'ports':ports[:20],'build':service.get('build') is not None})
     return out[:50]
 def launch_layout(journal):
-    """The fetched files: compose file, project folder, repository root, env file (all inside the site folder)."""
     files=journal.get('files')
     if not isinstance(files,dict):launch_refuse('NOT_FETCHED')
     site=launch_site(journal['slug'])
@@ -787,13 +683,11 @@ def launch_layout(journal):
         if not isinstance(files.get(key),str) or not launch_inside(files[key],site):launch_refuse('NOT_FETCHED')
     return site,files
 
-# ---- nginx: "already served" from nginx -T (item 7) ----
 def launch_nginx_dump():
     code,stdout,_=launch_exec(['nginx','-T'],60)
     if code!=0:launch_refuse('NGINX_UNREADABLE')
     return stdout.decode('utf-8','replace')
 def launch_server_blocks(text,skip=None):
-    """[{names, default}] for every server block. File sections DockNest wrote for this launch (`skip`) are left out."""
     sections=re.split(r'(?m)^# configuration file (.+?):\s*$',text)
     blocks=[]
     for index in range(0,len(sections),2):
@@ -809,8 +703,6 @@ def launch_server_blocks(text,skip=None):
             if token=='{':
                 head=words[0] if words else ''
                 stack.append(head)
-                # An http server block (nginx -T prints each included file at its own top level); stream and mail
-                # servers have no names.
                 if head=='server' and not set(stack[:-1])&{'server','stream','mail','upstream'}:current={'names':[],'default':False,'listens':[]};blocks.append(current)
                 words=[]
             elif token=='}':
@@ -830,14 +722,12 @@ def launch_name_matches(name,host):
     if n.startswith('~'):
         pattern=name[1:].replace('(?<','(?P<').replace('(?P<=','(?<=').replace('(?P<!','(?<!')
         try:return re.search(pattern,host,re.I) is not None
-        except re.error:return True  # a regular expression DockNest cannot evaluate counts as a conflict
+        except re.error:return True
     if n.startswith('*.'):return host.endswith(n[1:])
     if n.startswith('.'):return host==n[1:] or host.endswith(n)
     if n.endswith('.*'):return host.startswith(n[:-1])
     return n==host
 def launch_ip_listens(blocks):
-    """Server blocks that listen on one address for port 80 or 443: nginx picks the address before the name, so such a
-    block may answer for this domain on that address. Reported as a warning in Check."""
     found=[]
     for block in blocks:
         for value in block.get('listens') or []:
@@ -892,17 +782,13 @@ def launch_write_nginx(d,journal,lid,slug,names,port,tls=None):
         launch_refuse('NGINX_TEST_FAILED')
     return path
 
-# ---- certificates (items 8 and 13) ----
 def launch_lineages(root=None):
-    """[{name, domains}] for every certbot lineage, read from the public certificate files only."""
     live=pathlib.Path(root or LETSENCRYPT)/'live'
     decode=getattr(getattr(ssl,'_ssl',None),'_test_decode_cert',None)
     found=[]
     try:names=sorted(e.name for e in os.scandir(live) if e.is_dir() and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',e.name))[:500]
     except OSError:return found
     for name in names:
-        # Without a certificate decoder (or an unreadable certificate) the lineage's names are unknown: None, which
-        # counts as covering the domain (fail closed).
         domains=None
         try:
             if decode:domains=[str(v).lower() for kind,v in decode(str(live/name/'cert.pem')).get('subjectAltName',()) if kind=='DNS'][:100]
@@ -930,10 +816,7 @@ def launch_certbot_failure(tail):
     if 'nxdomain' in tail or 'dns problem' in tail or 'no valid ip addresses' in tail:return 'DNS_WAITING'
     return 'CERT_FAILED'
 
-# ---- operations ----
 def launch_host_key_op(req):
-    """Reads the Git host's public key from this server's network view. Nothing is trusted here: the administrator
-    confirms the SHA-256 fingerprint before it is pinned."""
     host=req.get('gitHost')
     if not isinstance(host,str) or len(host)>260:launch_refuse('INVALID_REQUEST')
     match=re.fullmatch(r'(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?',host)
@@ -955,7 +838,6 @@ def launch_host_key_op(req):
     launch_answer({'hostKeyLine':'%s %s %s'%(alias,kind,keys[kind]),'sha256':'SHA256:'+digest,'keyType':kind})
 LAUNCH_PROCESS_NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9._:+-]{0,31}')
 def launch_port_users_ss(port):
-    """Process names holding a listening TCP socket on `port`, from `ss -ltnpH` (iproute2). None when ss is missing or fails."""
     if not shutil.which('ss',path=LAUNCH_PATH):return None
     try:
         code,stdout,_=launch_exec(['ss','-ltnpH','sport = :%d'%port],15)
@@ -969,10 +851,9 @@ def launch_port_users_ss(port):
         if not local.endswith(':%d'%port):continue
         listening=True
         found=re.findall(r'\(\("([^"]{1,64})",pid=\d+',line)
-        names+=found or ['']  # a listener whose process ss cannot show counts as another program
+        names+=found or ['']
     return names if listening else []
 def launch_port_users_proc(port):
-    """Fallback without ss: listening sockets on `port` from /proc/net/tcp{,6}, mapped to processes through /proc/*/fd."""
     inodes=set()
     for name in ('/proc/net/tcp','/proc/net/tcp6'):
         try:lines=pathlib.Path(name).read_text().splitlines()[1:]
@@ -997,21 +878,17 @@ def launch_port_users_proc(port):
                 try:names.append(pathlib.Path('/proc/%s/comm'%pid).read_text().strip())
                 except OSError:names.append('')
                 break
-    return names or ['']  # a listener whose process cannot be read counts as another program
+    return names or ['']
 def launch_port_holder(port,ports):
-    """Who holds `port`: {port, holder: 'none'|'nginx'|'other', process?}. Only the process name (never a command line,
-    which can hold secrets). Ports Docker publishes are 'other': named docker-proxy when that process was seen, unnamed
-    when only a NAT rule publishes them."""
     names=launch_port_users_ss(port)
     if names is None:names=launch_port_users_proc(port)
     if not names:
-        return {'port':port,'holder':'other'} if port in ports else {'port':port,'holder':'none'}  # published by Docker without a socket: no name
+        return {'port':port,'holder':'other'} if port in ports else {'port':port,'holder':'none'}
     clean=[n for n in names if LAUNCH_PROCESS_NAME.fullmatch(n or '')]
     other=[n for n in clean if n!='nginx']
     if clean and not other and len(clean)==len(names):return {'port':port,'holder':'nginx','process':'nginx'}
     return {'port':port,'holder':'other',**({'process':other[0]} if other else {})}
 def launch_facts_op(req):
-    """Read-only facts for Check. Never returns environment values, Compose text or key material."""
     lid,slug=launch_ids(req);domain=launch_domain(req);names=launch_names(req,domain)
     docker_version=tool_version(['docker','version','--format','{{.Server.Version}}'])
     compose_text,compose_ok=launch_compose_version() if docker_version else (None,False)
@@ -1077,8 +954,6 @@ def launch_facts_op(req):
         check('compose-file',code is None,code)
     launch_answer(facts)
 def launch_paste_services(lid,slug,text,web=None):
-    """Services, ports, the gate verdict and the top-level name of a pasted Compose file, read in a private folder that
-    is removed right after (the folder stands in for the site folder). (services, refusal code, gate, composeName)."""
     data=text.encode('utf-8')
     problem=launch_compose_text_problem(data)
     if problem:return [],problem,None,None
@@ -1114,7 +989,7 @@ def launch_fetch_op(req):
             git_text,git_ok=launch_git_version()
             if not git_text:launch_refuse('GIT_MISSING')
             if not git_ok:launch_refuse('GIT_TOO_OLD')
-            target=launch_git_target(repo,allow)  # resolved and checked again here: DNS rebinding since Check is caught
+            target=launch_git_target(repo,allow)
         LAUNCH_SITES.mkdir(parents=True,exist_ok=True,mode=0o755)
         if shutil.disk_usage(LAUNCH_SITES).free<2*LAUNCH_SPACE_MARGIN:launch_refuse('DISK_FULL')
         d,journal=launch_journal(lid,slug,create=True)
@@ -1135,7 +1010,7 @@ def launch_fetch_op(req):
             if (repo_root/'.gitmodules').exists():launch_refuse('SUBMODULES_REFUSED')
             if launch_symlink_escape(str(repo_root)):launch_refuse('SYMLINK_ESCAPE')
             if launch_lfs(str(repo_root)):launch_refuse('LFS_REFUSED')
-            shutil.rmtree(repo_root/'.git')  # after the commit is recorded
+            shutil.rmtree(repo_root/'.git')
             compose=repo_root/compose_rel
             if not os.path.lexists(compose):launch_refuse('COMPOSE_MISSING')
             if not launch_inside(compose,repo_root) or not os.path.isfile(compose):launch_refuse('COMPOSE_PATH_INVALID')
@@ -1199,9 +1074,6 @@ def launch_build_op(req):
         journal['phase']='building';launch_record(d,journal,'builders',builder)
         for image in images:launch_record(d,journal,'images',image)
         try:
-            # buildx may still allow the network.host entitlement on this builder (0.13 and later do by default). The controls
-            # are that no build can ask for it: the Dockerfile allow-list (RUN --network=default|none, --security=sandbox, no
-            # variables) and the build allow-list (no network or entitlements keys); nothing passes --allow to the build.
             code,_,_=launch_exec(['docker','buildx','create','--name',builder,'--driver','docker-container','--driver-opt','image='+LAUNCH_BUILDKIT_IMAGE,'--bootstrap'],600,journal=(d,journal))
             if code!=0:launch_refuse('BUILD_FAILED')
             argv=launch_compose_base(slug,[files['compose'],override],files['projectDir'],files['envFile'])+['build','--builder',builder]
@@ -1211,7 +1083,7 @@ def launch_build_op(req):
         finally:launch_exec(['docker','buildx','rm',builder],120)
         for image in images:
             owner,present=launch_image_label(image)
-            if not present or owner!=lid:launch_refuse('BUILD_FAILED')  # built images must be loaded into the engine
+            if not present or owner!=lid:launch_refuse('BUILD_FAILED')
         journal['phase']='built';launch_save(d,journal)
         launch_answer({'images':images})
     finally:
@@ -1235,7 +1107,6 @@ def launch_start_op(req):
         site,files=launch_layout(journal)
         model=launch_model(slug,[files['compose']],files['projectDir'],files['envFile'])
         if not isinstance(web,str) or web not in model['services']:launch_refuse('WEB_SERVICE_INVALID')
-        # Binds are resolved again at start (item 4): the checks run on the files as they are now.
         refusals=launch_checks(model,lid,slug,str(site),files['repoRoot'],web,(files['compose'],files['envFile']))
         if refusals:emit(result={'ok':False,'code':'GATE_REFUSED','reason':LAUNCH_REASONS['GATE_REFUSED'],'gate':{'ok':False,'refusals':refusals[:50]}});return
         own=launch_docker_lines('ps','-aq','--filter','label=docknest.launch='+lid)
@@ -1262,7 +1133,6 @@ def launch_started_at(text):
     if not match or match[1].startswith('0001'):return None
     return __import__('calendar').timegm(time.strptime(match[1],'%Y-%m-%dT%H:%M:%S'))
 def launch_poll_op(req):
-    """One look, no loop: the worker ticks again. The restore test "passed" rules, then HTTP on the loopback port."""
     lid,slug=launch_ids(req);loopback=launch_port(req.get('loopbackPort'),1024);domain=req.get('domain')
     host=domain if isinstance(domain,str) and LAUNCH_DOMAIN.fullmatch(domain) else '127.0.0.1'
     def answer(state,reason=None,**extra):launch_answer({'state':state,**({'reason':reason} if reason else {}),**extra})
@@ -1276,7 +1146,7 @@ def launch_poll_op(req):
         if state.get('Restarting'):return answer('waiting','RESTARTING',service=service)
         if int(c.get('RestartCount') or 0)>=3:return answer('failed','CRASH_LOOP',service=service)
         if not state.get('Running'):
-            if state.get('ExitCode')==0 and service!=web:continue  # a one-shot service that finished
+            if state.get('ExitCode')==0 and service!=web:continue
             return answer('failed','SERVICE_STOPPED',service=service,exitCode=state.get('ExitCode'))
         health=(state.get('Health') or {}).get('Status')
         if health=='unhealthy':return answer('failed','UNHEALTHY',service=service)
@@ -1304,7 +1174,6 @@ def launch_web_op(req):
         if lock:lock.close()
 LAUNCH_MAINTENANCE_ROOT=pathlib.Path('/var/lib/docknest/maintenance')
 def launch_maintenance_dir(value):
-    """None, or exactly <LAUNCH_MAINTENANCE_ROOT>/<site id> with no symbolic link anywhere on the path."""
     if value is None:return None
     if not isinstance(value,str):launch_refuse('INVALID_REQUEST')
     name=value[len(str(LAUNCH_MAINTENANCE_ROOT))+1:] if value.startswith(str(LAUNCH_MAINTENANCE_ROOT)+'/') else ''
@@ -1325,7 +1194,6 @@ def launch_certificate_op(req):
         d,journal=launch_existing(lid,slug)
         web=journal.get('domain') or {}
         if not journal['created']['nginx'] or not isinstance(web.get('loopbackPort'),int):launch_refuse('NO_WEB')
-        # The names nginx serves (journalled by launch-web) are the names certbot asks for.
         if isinstance(web.get('names'),list) and web['names'] and all(isinstance(n,str) and LAUNCH_DOMAIN.fullmatch(n) for n in web['names']):names=web['names']
         def state(value,code=None):launch_answer({'state':value,'certName':cert_name,**({'code':code,'reason':LAUNCH_REASONS[code]} if code else {})})
         if not shutil.which('certbot',path=LAUNCH_PATH):return state('failed','CERTBOT_MISSING')
@@ -1348,8 +1216,6 @@ def launch_certificate_op(req):
         live=LETSENCRYPT/'live'/cert_name
         launch_write_nginx(d,journal,lid,slug,names,web['loopbackPort'],{'cert':str(live/'fullchain.pem'),'key':str(live/'privkey.pem')})
         journal['phase']='certificate';launch_save(d,journal)
-        # The rewritten file has no maintenance include yet: removing `ready` makes the engine run the maintenance setup
-        # (2.13) again, which adds it back. Only a regular file is removed, never through a link.
         reset=False
         if maintenance is not None:
             ready=maintenance/'ready'
@@ -1359,7 +1225,6 @@ def launch_certificate_op(req):
     finally:
         if lock:lock.close()
 def launch_present(lid,journal):
-    """What the journal lists that still exists on this server (label-confirmed for Docker objects)."""
     created=journal['created'];label='label=docknest.launch='+lid;present=[]
     for path in created['paths']+created['keys']:
         if os.path.lexists(path):present.append({'kind':'path','name':path})
@@ -1380,7 +1245,6 @@ def launch_present(lid,journal):
         if (LETSENCRYPT/'live'/item['name']).exists():present.append({'kind':'certificate','name':item['name']})
     return present
 def launch_remove_path(path,slug,lid):
-    """Only the launch's own folders: the site folder, its ACME folder and key files in its journal folder."""
     allowed=[str(launch_site(slug)),str(ACME_ROOT/('launch-'+lid))]
     in_journal=os.path.dirname(path)==str(launch_dir(lid)) and os.path.basename(path).startswith(('key-','known-hosts-'))
     if path not in allowed and not in_journal:return False
@@ -1390,8 +1254,6 @@ def launch_remove_path(path,slug,lid):
         shutil.rmtree(path)
     return True
 def launch_teardown_op(req):
-    """Removes only what the journal lists and the docknest.launch label confirms. Idempotent: a second run finds
-    nothing left and says so. Backups are never touched (they live in DockNest's storage, not on this server)."""
     lid,slug=launch_ids(req);launch_root_user()
     d=launch_dir(lid)
     if not (d/'journal.json').is_file():
@@ -1426,7 +1288,7 @@ def launch_teardown_op(req):
                 if name in owned:attempt(kind[:-1],name,['docker',remove,'rm',name])
         for image in created['images']:
             owner,present=launch_image_label(image)
-            if present and owner==lid:attempt('image',image,['docker','image','rm',image])  # never -f
+            if present and owner==lid:attempt('image',image,['docker','image','rm',image])
             elif present:left.append({'kind':'image-not-ours','name':image})
         for path in list(reversed(created['paths']))+created['keys']:
             if not os.path.lexists(path):continue
@@ -1445,7 +1307,6 @@ def launch_status_op(req):
     d=launch_dir(lid)
     if not (d/'journal.json').is_file():return launch_answer({'journal':False,'present':[],'phase':None})
     d,journal=launch_journal(lid,slug)
-    # While no step holds the launch lock, process groups a killed step recorded are ended (recovery after a restart).
     busy=False;killed=[]
     try:lock=launch_lock()
     except LaunchRefused:lock=None;busy=True
@@ -1459,12 +1320,10 @@ def launch_status_op(req):
         'resumable':launch_resumable(journal,phase,busy)})
 LAUNCH_RESUME={'fetched':['build','start'],'built':['start'],'started':['check_health','web'],'web':['certificate'],'certificate':[]}
 def launch_resumable(journal,phase,busy):
-    """The steps that can safely run next after a restart, or False (a step was cut off mid-way, so teardown decides)."""
     if busy or journal.get('children') or not isinstance(journal.get('files'),dict) or phase not in LAUNCH_RESUME:return False
     return list(LAUNCH_RESUME[phase])
 LAUNCH_HOST_KEY_CODES={'URL_PRIVATE':'PRIVATE_ADDRESS','URL_METADATA':'REFUSED_ADDRESS','URL_REFUSED':'REFUSED_ADDRESS','HOST_KEY_UNAVAILABLE':'CONNECT_FAILED','SSH_MISSING':'CONNECT_FAILED'}
 def launch_host_key_mapped(req):
-    """launch-host-key answers with the backend's codes: PRIVATE_ADDRESS, REFUSED_ADDRESS, DNS_FAILED, CONNECT_FAILED."""
     try:launch_host_key_op(req)
     except LaunchRefused as error:raise LaunchRefused(LAUNCH_HOST_KEY_CODES.get(error.code,error.code))
 def launch_host_key_entry(req):launch_entry(req,launch_host_key_mapped)

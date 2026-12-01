@@ -13,7 +13,6 @@ process.env.DATA_DIR=join(temporary,'data');
 process.env.NODE_ENV='test';
 const {db}=await import('../src/db.js');
 const {acquireLease,renewLease,releaseLease,readLease,LEASE_TTL_MS}=await import('../src/worker-lease.js');
-// A second connection to the same file stands in for a second worker process.
 const other=new DatabaseSync(join(process.env.DATA_DIR,'state.sqlite'));other.exec('PRAGMA busy_timeout=5000');
 test('lease is acquired, renewed only by its holder and released',()=>{
  const now=1_000_000;
@@ -28,7 +27,6 @@ test('a live lease refuses a concurrent worker; an expired one is taken over',()
  assert.equal(acquireLease(db,'worker-a',{now}).acquired,true);
  const refused=acquireLease(other,'worker-b',{now:now+LEASE_TTL_MS-1});assert.equal(refused.acquired,false);assert.equal(refused.lease.holder,'worker-a');
  const taken=acquireLease(other,'worker-b',{now:now+LEASE_TTL_MS+1});assert.equal(taken.acquired,true);assert.equal(taken.takeover,true);assert.equal(taken.previous.holder,'worker-a');
- // The stalled former holder learns it lost the lease and cannot renew, release or reacquire it.
  assert.equal(renewLease(db,'worker-a',{now:now+LEASE_TTL_MS+2}),false);assert.equal(releaseLease(db,'worker-a'),false);
  assert.equal(acquireLease(db,'worker-a',{now:now+LEASE_TTL_MS+2}).acquired,false);
  assert.equal(readLease(db).holder,'worker-b');releaseLease(other,'worker-b');
@@ -52,7 +50,6 @@ test('worker:status reports lease, heartbeat and recovery_required jobs read-onl
  releaseLease(db,'worker-status-holder');
 });
 test('API and worker can create a brand-new state database at the same moment',async()=>{
- // Five fresh databases, six processes each: the WAL switch race failed a few percent of opens before the retry.
  const script="const start=Number(process.argv[2]);while(Date.now()<start);await import(process.argv[1]);",outcomes=[];
  for(let trial=0;trial<5;trial++){const fresh=join(temporary,`fresh-${trial}`),start=Date.now()+800;
   const runs=await Promise.allSettled(Array.from({length:6},()=>promisify(execFile)(process.execPath,['--input-type=module','-e',script,new URL('../src/db.js',import.meta.url).href,String(start)],{env:{...process.env,DATA_DIR:fresh}})));

@@ -1,5 +1,3 @@
-// The apply time limit rules the Review step uses (web/site-edit/safe-edit-client.js): the range the server also enforces,
-// the wording, and when a limit earns a warning.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LIMIT, validLimit, limitText, limitWarnings, historyChanges } from '../web/site-edit/safe-edit-client.js';

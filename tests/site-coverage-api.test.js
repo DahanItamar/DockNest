@@ -4,8 +4,6 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-// One container or static website folder belongs to one app: the API refuses a second app for it (409), and an edit
-// only for overlaps it adds, so an install whose apps already overlap stays editable.
 const directory = await mkdtemp(join(tmpdir(), 'docknest-coverage-'));
 Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -50,7 +48,6 @@ test('a static website folder belongs to one app', async () => {
 test('an edit keeps an overlap it already had and is refused only for one it adds', async () => {
   const paper = await call('/sites', 'POST', docker('Paperless', ['paper-web', 'paper-redis']));
   const legacy = await call('/sites', 'POST', docker('Legacy', ['legacy-web']));
-  // An install from before this check: Legacy also backs up paper-redis.
   db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...legacy.body.config, containers: ['legacy-web', 'paper-redis'] }), legacy.body.id);
   const saved = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(legacy.body.id).config);
   assert.equal((await call('/sites/' + legacy.body.id, 'PATCH', { serverId: host, name: 'Legacy renamed', config: saved })).status, 200);

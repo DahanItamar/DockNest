@@ -1,7 +1,3 @@
-// Client reports (docs/client-reports.md): migration 27 and its upgrade path, period maths, the report numbers, the PDF
-// privacy guard (decision 4: a fixture full of hosts, addresses, users, paths and secrets, none of which may appear in
-// the PDF text), the API (roles, sealed and masked recipients, re-verification), the MIME attachment builder, and the
-// schedule with retries and the report.failed alert. All data is fake (example.com, documentation addresses).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -66,7 +62,6 @@ test('periods: previous month and the 08:00 day-1 schedule follow the client tim
   assert.throws(() => period.resolvePeriod('2026-02-30', '2026-03-01', { now: at }), /Choose/);
 });
 
-// ---- A fixture full of things that must never reach a client ------------------------------------------------------------
 const HOST = 'ops-box-7.internal.example.net', ADDRESS = '203.0.113.77', SSH_USER = 'deploy-root-user', STORE_HOST = 'vault.storage.example.org', BUCKET = 'private-bucket-name-91', STORE_PATH = '/srv/secret-backups/client-a', CONTAINER = 'shop-db-container-7f3', ENV_SECRET = 'S3cr3t-Env-Value-4411', KEY_TEXT = 'AAAAB3NzaC1yc2EAAAADAQABAAABgQ-fake-key', OWNER_EMAIL = 'owner.person@example.com', RECIPIENT = 'client.contact@example.com';
 const server = id();
 db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,status,created_at) VALUES(?,?,?,24681,?,?,?,'connected',?)").run(server, 'Rack One', HOST, SSH_USER, seal(KEY_TEXT), 'ab'.repeat(32), now());
@@ -78,16 +73,13 @@ const site = (name, config = {}) => { const siteId = id(); db.prepare('INSERT IN
 const shop = site('Client Shop'), blog = site('בלוג הלקוח'), idle = site('Idle App'), other = site('Other Client App');
 const job = (siteId, status, at, type = 'backup') => { const jobId = id(); db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,finished_at,error) VALUES(?,?,?,?,?,?,?,?)").run(jobId, siteId, type, status, status, at, at, status === 'failed' ? `ssh ${SSH_USER}@${ADDRESS} failed ${STORE_PATH}` : null); return jobId; };
 const kept = (siteId, jobId, at, size) => { const backupId = id(); db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,0,1,?)').run(backupId, siteId, jobId, at, `sftp:${storageSftp}:${STORE_PATH}/b.tar.gz.enc`, size, 'c'.repeat(64), '{}', at); return backupId; };
-// Shop: 3 good backups in November, one failed, one earlier backup pruned by retention (job kept, backup gone).
 const shopJobs = ['2026-11-03T03:00:00Z', '2026-11-10T03:00:00Z', '2026-11-24T03:00:00Z'].map(at => job(shop, 'completed', at));
 job(shop, 'failed', '2026-11-17T03:00:00Z'); job(shop, 'completed', '2026-10-30T03:00:00Z');
 const shopBackup = kept(shop, shopJobs[2], '2026-11-24T03:00:00Z', 5 * 1024 * 1024);
 db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,created_at,updated_at,verified_at) VALUES(?,?,?, 'verified',?,?,?)").run(shopBackup, storageSftp, `${STORE_PATH}/x`, now(), now(), now());
 db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,created_at,updated_at) VALUES(?,?,?, 'failed',?,?)").run(shopBackup, storageS3, `${STORE_PATH}/y`, now(), now());
 db.prepare("INSERT INTO audit_events VALUES(?,?,?,?,?,?)").run(id(), 'scheduler', 'backup.missed', shop, '{}', '2026-11-20T03:00:00Z');
-// Blog (Hebrew name): two good backups.
 job(blog, 'completed', '2026-11-05T03:00:00Z'); job(blog, 'completed', '2026-11-12T03:00:00Z');
-// Idle app: no backup in the period at all.
 const testRow = (siteId, result, finished, seconds) => { const testId = id(); db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,result,restore_seconds,limits,created_by,created_at,finished_at,cleanup) VALUES(?,?,?,?,'manual',?,?,'{}','owner',?,?,'done')").run(testId, siteId, finished, server, result, seconds, finished, finished); if (seconds) db.prepare("INSERT INTO restore_test_steps(test_id,step,state,started_at,finished_at) VALUES(?,'restore_copy','done',?,?)").run(testId, '2026-11-20T03:48:00Z', new Date(Date.parse('2026-11-20T03:48:00Z') + seconds * 1000).toISOString()); };
 testRow(shop, 'passed', '2026-11-20T04:00:00Z', 720); testRow(blog, 'failed', '2026-11-21T04:00:00Z', null);
 db.prepare('INSERT INTO site_certificates(site_id,source,name,serial,not_after,expired,renewal,checked_at) VALUES(?,?,?,?,?,0,?,?)').run(shop, 'tls', HOST, 'AB12', '2027-02-01T00:00:00Z', 'ok', now());
@@ -164,7 +156,6 @@ test('MIME: one fixed text part and one base64 PDF attachment; no header injecti
   assert.equal(smtpLimits.attachmentBytes, 8 * 1024 * 1024);
 });
 
-// ---- API ----------------------------------------------------------------------------------------------------------------
 const [administrator, viewer, stale] = [id(), id(), id()], csrf = 'fixture-csrf', tokens = [0, 1, 2].map(() => randomBytes(32).toString('base64url'));
 for (const [index, [user, role]] of [[administrator, 'admin'], [viewer, 'viewer'], [stale, 'admin']].entries()) {
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, `user${index}@example.com`, 'fixture', seal('JBSWY3DPEHPK3PXP'), '[]', now(), `User ${index}`, role);
@@ -224,12 +215,10 @@ test('API: preview JSON and PDF download for any signed-in role, no-store, audit
   assert.equal((await call('POST', `/clients/${id()}/report.pdf`, { body: NOV })).status, 404);
 });
 
-// ---- Schedule, retries, alert --------------------------------------------------------------------------------------------
 test('schedule: a due client gets last month queued once; failures retry after 1, 2 and 3 hours, then report.failed fires once', async () => {
   const scheduled = id();
   db.prepare("INSERT INTO clients(id,name,include,schedule_enabled,timezone,connection_id,recipients,next_due_at,created_at,updated_at) VALUES(?,?,'{}',1,'UTC',?,?,?,?,?)").run(scheduled, 'Scheduled Client', emailConnection, JSON.stringify({ sealed: seal(JSON.stringify([RECIPIENT])) }), '2026-12-01T08:00:00.000Z', now(), now());
   db.prepare('INSERT INTO client_apps VALUES(?,?)').run(scheduled, shop);
-  // An alert rule so report.failed has somewhere to go.
   const node = id(); db.prepare("INSERT INTO alert_nodes(id,provider,name,connection_id,created_at,updated_at) VALUES(?,'email','Mail',?,?,?)").run(node, emailConnection, now(), now());
   db.prepare("INSERT INTO alert_lines(id,node_id,source_kind,source_id,events,enabled,created_at,updated_at) VALUES(?,?,'docknest',NULL,?,1,?,?)").run(id(), node, JSON.stringify(['report.failed']), now(), now());
   const outbox = () => db.prepare("SELECT COUNT(*) AS n FROM alert_outbox WHERE event='report.failed'").get().n;
@@ -299,7 +288,6 @@ test('a successful send is recorded with size and hash, never alerted; the PDF i
     });
   });
   await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
-  // The fake server speaks plain SMTP and offers no real TLS: the test swaps the transport and answers STARTTLS with the same socket.
   smtpIo.resolve = async () => '127.0.0.1';
   smtpIo.connect = async () => (await import('node:net')).connect({ host: '127.0.0.1', port: fake.address().port });
   smtpIo.upgrade = async socket => socket;

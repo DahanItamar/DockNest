@@ -6,9 +6,7 @@ export const REPO='https://github.com/DahanItamar/DockNest';
 export const DOCS_ROLLBACK=REPO+'/blob/main/docs/upgrading.md#rolling-back';
 export const DOCS_UPGRADE=REPO+'/blob/main/docs/upgrading.md#upgrade-with-one-command';
 export const DOCS_SECURITY=REPO+'/blob/main/docs/security.md';
-// Every link that leaves DockNest: new tab, no opener, no referrer.
 export function ExtLink({href,children,className=''}){return <a className={'link-ext '+className} href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{children}<IconExternalLink size={14} aria-hidden="true"/><span className="sr-only"> (opens GitHub in a new tab)</span></a>}
-// Native modal dialog: focus is trapped, Escape closes it, focus returns to the opener.
 export function UCDialog({title,onClose,children,size='md',label,dismiss=true}){
  const ref=useRef(),opener=useRef(null);
  useEffect(()=>{opener.current=document.activeElement;ref.current.showModal();return()=>{ref.current?.close();const el=opener.current;if(el&&document.contains(el))el.focus()}},[]);
@@ -21,7 +19,6 @@ export function CodeBlock({command,label}){
  return <div className="code-block"><pre><code>{command}</code></pre><button type="button" onClick={copy} aria-label={(copied?'Copied: ':'Copy: ')+(label||command)}>{copied?<IconCheck size={18}/>:<IconCopy size={18}/>}<span>{copied?'Copied':'Copy'}</span></button></div>;
 }
 function Inline({nodes}){return nodes.map((n,i)=>n.t==='text'?<React.Fragment key={i}>{n.v}</React.Fragment>:n.t==='bold'?<strong key={i}><Inline nodes={n.c}/></strong>:n.t==='code'?<code key={i}>{n.v}</code>:<a key={i} href={n.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><Inline nodes={n.c}/></a>)}
-// Builds React elements from the parsed subset. Nothing is ever injected as markup.
 export function Notes({markdown,tag}){
  const blocks=parseNotes(markdown,tag);
  return <div className="notes">{blocks.map((b,i)=>b.t==='h'?React.createElement('h'+Math.min(4,b.level+2),{key:i},<Inline nodes={b.c}/>):b.t==='p'?<p key={i}><Inline nodes={b.c}/></p>:b.t==='ul'?<ul key={i}>{b.items.map((item,j)=><li key={j}><Inline nodes={item}/></li>)}</ul>:<pre key={i}>{b.v}</pre>)}</div>;

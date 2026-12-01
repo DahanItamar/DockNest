@@ -23,7 +23,6 @@ test('a non-root user fails closed everywhere else', async () => {
   await assert.rejects(connectCapabilities({ username: 'admin' }, { inspect: async () => ready('sudo', { ready: false }), test: never }), ConnectRefused);
   const sshDown = new Error('boom');
   await assert.rejects(connectCapabilities({ username: 'admin' }, { inspect: async () => { throw sshDown; }, test: never }), error => error === sshDown);
-  // sudo reached the helper but it is not root: refused.
   await assert.rejects(connectCapabilities({ username: 'admin' }, { inspect: async () => ready('sudo'), test: async () => ({ uid: 1000 }) }), ConnectRefused);
 });
 

@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-// A successful backup must clean the source staging root (plaintext package) and run retention.
 const temporary=await mkdtemp(join(tmpdir(),'dbm-complete-'));
 Object.assign(process.env,{DATA_DIR:join(temporary,'data'),BACKUP_DIR:temporary,MASTER_KEY_FILE:join(temporary,'master.key'),BACKUP_STORAGE:'local',NODE_ENV:'test'});
 await writeFile(process.env.MASTER_KEY_FILE,randomBytes(32).toString('base64'));
@@ -40,14 +39,14 @@ const audited=(action,target)=>Boolean(db.prepare('SELECT 1 FROM audit_events WH
 test('a completed backup cleans its staging folder, removes only safe leftovers and applies retention',async()=>{
  let current;
  listing=()=>({root:'/var/lib/docknest',jobs:[
-  {job:uuid(1),finished:true,ageSeconds:60,bytes:100},            // completed in the database: removed
-  {job:uuid(2),finished:true,ageSeconds:old,bytes:100},           // recovery_required: kept
-  {job:uuid(3),finished:true,ageSeconds:old,bytes:100},           // failed, retained for review: kept
-  {job:uuid(4),finished:true,ageSeconds:old,bytes:100},           // queued: kept
-  {job:uuid(5),finished:true,ageSeconds:old,bytes:2000},          // unknown to DockNest and old: removed
-  {job:uuid(6),finished:true,ageSeconds:60,bytes:100},            // unknown but recent: kept
-  {job:uuid(7),finished:false,ageSeconds:old,bytes:100},          // recovery markers missing: kept
-  {job:'maintenance',finished:true,ageSeconds:old,bytes:100},     // not a job folder: kept
+  {job:uuid(1),finished:true,ageSeconds:60,bytes:100},
+  {job:uuid(2),finished:true,ageSeconds:old,bytes:100},
+  {job:uuid(3),finished:true,ageSeconds:old,bytes:100},
+  {job:uuid(4),finished:true,ageSeconds:old,bytes:100},
+  {job:uuid(5),finished:true,ageSeconds:old,bytes:2000},
+  {job:uuid(6),finished:true,ageSeconds:60,bytes:100},
+  {job:uuid(7),finished:false,ageSeconds:old,bytes:100},
+  {job:'maintenance',finished:true,ageSeconds:old,bytes:100},
   {job:current,finished:true,ageSeconds:old,bytes:100},
  ]});
  const first=await run('done-site');current=first.id;
@@ -57,9 +56,7 @@ test('a completed backup cleans its staging folder, removes only safe leftovers 
  assert.ok(audited('backup.completed','done-site'));assert.equal(audited('job.superseded',first.id),false);
  listing=()=>({root:'/var/lib/docknest',jobs:[{job:first.id,finished:true,ageSeconds:old,bytes:1}]});
  const second=await run('done-site');
- // The previous (completed) job's folder goes; the current one was already cleaned.
  assert.deepEqual(calls.slice(-2),['list-staging','cleanup /var/lib/docknest/'+first.id]);
- // Retention 1: only the newer point remains.
  assert.deepEqual(db.prepare("SELECT job_id FROM backups WHERE site_id='done-site'").all().map(row=>row.job_id),[second.id]);
 });
 

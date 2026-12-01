@@ -1,7 +1,4 @@
-# helper/move.py: Site moves: source/target facts, deploy, compose override, nginx, cut-over steps.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, emit, extra_capabilities, hardened, hardening,
@@ -32,10 +29,6 @@ from .install import (
 from .restore_test import (
     cpu_count, load_images_keeping_tags)
 # </build:header>
-# ---- Site moves (docs/moving-sites.md) ----
-# Rules: facts are read-only and never include env values (masked host and port only); a deploy journals every
-# resource on the target BEFORE creating it, so deploy-teardown removes exactly what this move created and nothing
-# else; existing files, folders, containers, volumes and networks are never replaced; the source is never edited.
 MOVES_ROOT=pathlib.Path('/var/lib/docknest/moves')
 NGINX_CONF_DIRS=['/etc/nginx/conf.d','/etc/nginx/http.d','/etc/nginx/sites-enabled']
 ACME_ROOT=pathlib.Path('/var/lib/docknest/acme')
@@ -44,15 +37,9 @@ PROTECTED_PATHS={'/','/bin','/boot','/dev','/etc','/home','/lib','/lib64','/medi
 MAIL_PORTS='25,465,587'
 def move_id(req):
     value=str(req.get('moveId',''));uuid.UUID(value);return value
-# A move never writes into system folders, Docker's own storage or another program's configuration, even when a site
-# mounted such a path on its old server. Only the move's own DockNest folders below /var/lib/docknest are allowed there.
 MOVE_FORBIDDEN=SYSTEM_TREES+('/usr','/var/lib/docker','/var/lib/containerd','/var/lib/docker-backup-manager','/var/lib/docknest','/var/spool','/var/mail','/var/cache')
 MOVE_OWN_ROOTS=('/var/lib/docknest/moves','/var/lib/docknest/acme','/var/lib/docknest/maintenance')
-# Paths named by a backup are created only below application roots: any non-standard top-level folder (/opt, /srv,
-# /data, /mnt ...), /var/www, /var/opt, and non-hidden folders in a home directory (also /var/home, /var/srv and friends
-# on image-based systems). Package state such as /var/lib/cloud and start-up files such as ~/.profile are never written.
 MOVE_CLOSED_TOP={'bin','boot','cdrom','dev','efi','etc','gnu','home','lib','lib32','lib64','libx32','lost+found','nix','proc','root','run','sbin','snap','sys','tmp','usr','var'}
-# /var/lib/<app> is allowed, except state that belongs to the OS, package managers, init, container runtimes and cloud-init.
 MOVE_VAR_LIB_DENIED={'AccountsService','PackageKit','apk','apt','aptitude','authselect','chrony','cloud','cni','containerd','containers','dbus','dhcp','dnf','docker','docker-backup-manager','docknest','dpkg','firewalld','flatpak','fwupd','grub','incus','initramfs-tools','iptables','k3s','kubelet','landscape','libvirt','logrotate','lxc','lxcfs','lxd','machines','misc','NetworkManager','nftables','nix','os-prober','pacman','pam','plymouth','polkit-1','portables','private','rancher','rpm','selinux','shim-signed','snapd','sss','sudo','systemd','tpm','ubuntu-advantage','ucf','udisks2','ufw','update-manager','update-notifier','upower','yum'}
 def move_root_allowed(path):
     parts=pathlib.PurePosixPath(path).parts[1:]
@@ -62,8 +49,6 @@ def move_root_allowed(path):
     if parts[:2]==('var','lib'):return len(parts)>=3 and not parts[2].startswith('.') and parts[2] not in MOVE_VAR_LIB_DENIED
     return parts[0] not in MOVE_CLOSED_TOP
 def move_path(value,own=False):
-    """An absolute, normalised, non-system path a move may create (and later remove). Symlinks in the existing part of
-    the path are followed for the check, so /srv/x -> /etc is refused too. `own` admits DockNest's own move folders."""
     text=str(value)
     p=pathlib.PurePosixPath(text)
     if not p.is_absolute() or '..' in p.parts or str(p)!=text or text in PROTECTED_PATHS or len(p.parts)<2:raise ValueError('Unsupported path for a move: '+text)
@@ -73,13 +58,10 @@ def move_path(value,own=False):
         if protected_lexical(path) or (not allowed and any(within(path,root) for root in MOVE_FORBIDDEN)):raise ValueError('%s is a system or protected location; DockNest never writes there during a move.'%text)
     return pathlib.Path(text)
 def move_placeable(path):
-    """True when a move may create this path; a configuration file anywhere else (such as /etc/cron.d) is put back by hand."""
     try:move_path(path)
     except ValueError:return False
     return all(move_root_allowed(form) for form in resolved(path) if form.startswith('/'))
 def hand_placed(files,kept=()):
-    """Configuration files a move may not create, to put back by hand. A file that is, or lies inside, a `kept` path
-    (the project's Compose files, the bind mounts) is never named here: placing it refuses exactly as before."""
     kept=[lexical(path) for path in kept]
     return [f for f in dict.fromkeys(files) if not any(within(lexical(f),path) for path in kept) and not move_placeable(lexical(f))]
 def move_state(mid,create=False):
@@ -92,7 +74,6 @@ def move_state(mid,create=False):
     for kind in ['paths','volumes','networks','containers','images','staging','firewall','nginx']:state['created'].setdefault(kind,[])
     return d,state
 def journal_resource(d,state,kind,value):
-    """Written before the effect: a crash after this line leaves a record teardown can act on."""
     if value not in state['created'][kind]:state['created'][kind].append(value)
     atomic_json(d/'resources.json',state)
 def save_state(d,state):atomic_json(d/'resources.json',state)
@@ -144,10 +125,8 @@ def nginx_facts():
     try:run(['nginx','-t'],timeout=30);ok=True
     except Exception:ok=False
     return {'installed':True,'configOk':ok,'running':process_running('nginx'),'confDir':nginx_conf_dir(),'serverNames':sorted({d.lower() for site in nginx_sites() for d in site['domains']})}
-# Directives the DockNest-owned server block provides itself; others found in the source block are listed (names only).
 COPIED_DIRECTIVES={'listen','server_name','root','index','location','proxy_pass','proxy_set_header','proxy_http_version','try_files','ssl_certificate','ssl_certificate_key','include','return','error_page','set','if','add_header','default_type','internal','access_log','error_log','ssl_protocols','ssl_ciphers','ssl_prefer_server_ciphers','ssl_session_cache','ssl_session_timeout','ssl_dhparam','http2','proxy_redirect','charset'}
 def nginx_domain_facts(domains):
-    """Names of directives in the domain's server blocks and the loopback upstream port. Never contents."""
     wanted={d.lower() for d in domains};names=set();ports=[]
     for folder in ['/etc/nginx/sites-enabled','/etc/nginx/conf.d','/etc/nginx/http.d']:
         directory=pathlib.Path(folder)
@@ -164,7 +143,6 @@ def nginx_domain_facts(domains):
                     if words:blocks.append((words[0],words[1:]))
                     words=[]
                 else:words.append(token)
-            # Group directives per top-level server block.
             current=None;servers=[]
             for name,args in blocks:
                 if name=='server':current={'names':set(),'directives':set(),'upstreams':[]};servers.append(current);continue
@@ -183,7 +161,6 @@ def is_ip(value):
     try:ipaddress.ip_address(value);return True
     except ValueError:return False
 def mask_value(value,token):
-    """Scheme, host and port only: userinfo, paths, queries and every other part of the value are dropped."""
     parts=urllib.parse.urlsplit(value) if '://' in value else None
     if parts and parts.hostname:
         try:port=parts.port
@@ -213,8 +190,6 @@ def env_findings(containers,files,tokens):
             match=re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$',line)
             if match:scan(match[1],match[2].strip().strip('"\''),'file '+str(p))
     return findings[:100]
-# Names a container's network list can hold that are modes, not networks to inspect: Docker's three, and Podman's `private`, `pasta`,
-# `slirp4netns` (with options after a colon), `ns:<path>` and `container:<id>`.
 NETWORK_MODES=('bridge','host','none','private','pasta','slirp4netns')
 def engine_network_mode(name):
     return name in NETWORK_MODES or str(name).startswith(('ns:','container:','pasta:','slirp4netns:'))
@@ -233,11 +208,9 @@ def source_site_facts(cfg,tokens):
     networks={}
     for c in cs:
         for name in (c.get('NetworkSettings',{}).get('Networks') or {}):
-            # pasta and slirp4netns are how rootless Podman reaches the network, not networks: `network inspect pasta` exits 125.
             if engine_network_mode(name) or name in networks:continue
             n=json.loads(docker('network','inspect',name))[0]
             networks[name]={'name':name,'driver':n.get('Driver'),'internal':bool(n.get('Internal')),'ipv6':bool(n.get('EnableIPv6')),'labels':{k:v for k,v in (n.get('Labels') or {}).items() if k.startswith('com.docker.compose.')}}
-    # The web port nginx proxies to; then the configured loopback health URL; then the first published TCP port.
     web=None
     for port in nginx['upstreamPorts']:
         if any(b['hostPort']==port for b in ports):web=port;break
@@ -249,7 +222,6 @@ def source_site_facts(cfg,tokens):
     for name in dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume'):
         v=json.loads(docker('volume','inspect',name))[0]
         volumes.append({'name':name,'labels':{k:val for k,val in (v.get('Labels') or {}).items() if k.startswith('com.docker.compose.')}})
-    # One Compose project with its files selected in the site: the move can use a Compose override on the target.
     project=None
     labels=[(c.get('Config',{}).get('Labels') or {}) for c in cs]
     names={l.get('com.docker.compose.project') for l in labels}
@@ -263,17 +235,12 @@ def source_site_facts(cfg,tokens):
         'env':env_findings(cs,cfg.get('composeFiles',[])+cfg.get('configFiles',[]),tokens),'hardening':{**hardening_facts(cs),'seccomp':compose_seccomp_paths(project['files']) if project else []},
         **run_spec_facts(cs)}
 def run_spec_facts(cs):
-    """What the move preview names per container (runspec): settings a docker create copy cannot recreate, mounts it
-    must refuse, and CPU limits the new server may have to fit."""
     specs=[run_spec(c) for c in cs]
     return {'unsupported':[{'container':s['name'],'settings':settings} for s in specs for settings in [[x for x in s['unsupported'] if x!=UNREADABLE_MOUNTS]] if settings],
         'unreadableMounts':[s['name'] for s in specs if UNREADABLE_MOUNTS in s['unsupported']],
         'cpuLimits':[{'container':s['name'],'cpus':s['cpus'],'cpuset':s['cpusetCpus']} for s in specs if s['cpus'] or s['cpusetCpus']]}
-# A seccomp profile path in a Compose security_opt entry: absolute, no variables, ends at a quote, space, comma or ].
 COMPOSE_SECCOMP=re.compile(r'seccomp[:=]\s*(/[A-Za-z0-9._/@+-]{1,4095})(?=["\'\s,\]]|$)')
 def compose_seccomp_paths(files):
-    """Absolute seccomp profile paths the site's Compose files name. Docker stores a profile's contents, but the
-    copied Compose files name the path, which must exist on the target too (the move preflight checks it there)."""
     paths=[]
     for name in files[:20]:
         try:
@@ -284,14 +251,11 @@ def compose_seccomp_paths(files):
             paths+=[m for m in COMPOSE_SECCOMP.findall(line) if '..' not in pathlib.PurePosixPath(m).parts]
     return sorted(set(paths))[:30]
 def hardening_facts(cs):
-    """What the copy must keep (common.hardening), for the preflight: settings no copy can have, AppArmor profiles the
-    target must have loaded."""
     problems,profiles=[],[]
     for c in cs:
         try:h=hardening(c)
         except ValueError as error:problems.append(str(error));continue
         if h['apparmor'] not in [None,'unconfined'] and h['apparmor'] not in profiles:profiles.append(h['apparmor'])
-    # The AppArmor profile Docker applied by host default (not set on the container): reported, not enforced on a move.
     host=sorted({str(c.get('AppArmorProfile')) for c in cs if c.get('AppArmorProfile') not in [None,'','unconfined']})
     return {'hardened':any(hardened(c) for c in cs),'problems':problems,'apparmor':profiles,'hostAppArmor':host}
 def target_probe(probe):
@@ -309,13 +273,9 @@ def target_probe(probe):
     seccomp=[p for p in (probe.get('seccomp') or [])[:30] if isinstance(p,str) and COMPOSE_SECCOMP.fullmatch('seccomp='+p) and '..' not in pathlib.PurePosixPath(p).parts]
     return {'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
         'seccompPresent':[p for p in seccomp if os.path.isfile(p) and not os.path.islink(p)]}
-# ---- Ownership, modes and file system (docs/adr-3.0.0-keys-safe.md, section 6). Read-only, except one probe file that is
-# created in a private folder and removed in every case. Every function returns an error marker instead of raising, so an
-# unreadable fact reaches the preview as "could not be checked" and blocks, and never as a silent pass.
 OWNERSHIP_SCAN_LIMIT=20000
 OWNERSHIP_FINDINGS=20
 def mount_details(text=None):
-    """Mount point, file system and options from /proc/self/mountinfo (paths.mount_table keeps only read-only)."""
     if text is None:text=pathlib.Path('/proc/self/mountinfo').read_text()
     def unescape(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
     result=[]
@@ -335,7 +295,6 @@ def nearest_existing(path):
         p=p.parent
     return p
 def source_modes(paths):
-    """Setuid and setgid bits, ACLs and extended attributes below the site's bind paths: names paths only, never content."""
     try:
         findings=[];scanned=0;unreadable=0;truncated=False;xattr=hasattr(os,'listxattr')
         stack=[str(p) for p in (paths or [])[:50] if isinstance(p,str) and os.path.isabs(p) and '..' not in pathlib.PurePosixPath(p).parts]
@@ -362,7 +321,6 @@ def source_modes(paths):
         return {'checked':True,'scanned':min(scanned,OWNERSHIP_SCAN_LIMIT),'truncated':truncated,'unreadable':unreadable,'xattrChecked':xattr,'findings':findings}
     except Exception:return {'checked':False,'error':'scan'}
 def staging_features(directory):
-    """Whether the file system under the staging folder keeps setuid bits and extended attributes (tested on a probe file)."""
     try:
         made=tempfile.mkdtemp(prefix='.docknest-probe-',dir=str(directory))
         try:
@@ -376,7 +334,6 @@ def staging_features(directory):
         finally:shutil.rmtree(made,ignore_errors=True)
     except Exception:return None
 def squashes_root(directory):
-    """True when root cannot own files on this (NFS) mount, False when it can, None when that could not be tested."""
     folder=nearest_existing(directory)
     if not folder.is_dir():folder=folder.parent
     try:made=tempfile.mkdtemp(prefix='.docknest-probe-',dir=str(folder))
@@ -403,9 +360,6 @@ def target_filesystem(paths,staging):
         return {'mounts':list(mounts.values()),'features':features} if features else {'error':'probe'}
     except Exception:return {'error':'mounts'}
 def runtime_facts():
-    """What a move preflight needs to judge a rootless target (docs/podman-rootless.md, decision 10): the lowest port a
-    non-root user may bind, and whether each rootless user keeps its services after logout (loginctl enable-linger).
-    A fact that cannot be read is None, never a guess."""
     try:floor=int(pathlib.Path('/proc/sys/net/ipv4/ip_unprivileged_port_start').read_text().strip())
     except (OSError,ValueError):floor=None
     try:users=rootless_users()
@@ -417,13 +371,11 @@ def runtime_facts():
     return {'portFloor':floor,'linger':linger}
 def ownership_facts(role,req,facts):
     runtime=current_runtime()
-    # The engine of a Podman or rootless app, not the rootful Docker daemon the literal `docker info` would read.
     result={'engine':{'mode':engine_rootless() if runtime_is_default(runtime) else ('rootless' if runtime.rootless else 'none')}}
     if role=='source':result['modes']=source_modes((facts.get('site') or {}).get('bindPaths'))
     elif req.get('probe'):result['filesystem']=target_filesystem(req['probe'].get('paths'),facts.get('stagingExisting'))
     return result
 def move_facts(req):
-    """Read-only facts for the move preflight (src/moves/preflight.js decides). Never returns env values."""
     cfg=req.get('config') or {}
     staging=pathlib.Path(cfg.get('stagingRoot','/var/lib/docknest'))
     existing=next((p for p in [staging,*staging.parents] if p.exists()),pathlib.Path('/'))
@@ -445,9 +397,6 @@ def move_facts(req):
     emit(result=facts)
 IMAGE_BASED_LINKS=('home','srv','opt','mnt')
 def image_based_form(path):
-    """Fedora CoreOS, Silverblue and IoT link /home, /srv, /opt and /mnt to var/<x> at the root. Only that root-level
-    link is rewritten to its /var form, and only when root owns it and neither /var nor /var/<x> is a link; any other
-    link on the way stays a refusal."""
     parts=pathlib.PurePosixPath(path).parts
     if len(parts)<2 or parts[1] not in IMAGE_BASED_LINKS:return path
     top='/'+parts[1]
@@ -457,8 +406,6 @@ def image_based_form(path):
     except OSError:return path
     return '/'.join(('/var',)+parts[1:])
 def foreign_app_folder(path,state):
-    """Below /var/lib, an application folder that already holds data belongs to another program unless this move made
-    it (journalled). Other roots keep shared parents such as ~/docker or /opt/stacks, so they are not checked."""
     parts=pathlib.PurePosixPath(path).parts
     if parts[1:3]!=('var','lib') or len(parts)<4:return None
     app='/'.join(parts[:4])[1:]
@@ -466,12 +413,9 @@ def foreign_app_folder(path,state):
     if any(within(app,record) for record in records):return None
     folder=pathlib.Path(app)
     if not folder.is_dir():return None
-    # An entry this move placed (journalled) is not foreign: a second mount below an empty pre-existing folder is fine.
     return app if any(not any(within(lexical(str(entry)),record) for record in records) for entry in folder.iterdir()) else None
 def place_tree(archive,target,d,state,mid):
-    """Extract a one-entry archive to `target`, which must not exist (an empty folder is accepted and recreated on teardown)."""
     target=move_path(target)
-    # The backup names this path, so it must also lie below an application root, through no symlink on this server.
     forms=resolved(str(target))
     if any(path.startswith('/') and not move_root_allowed(path) for path in forms):raise ValueError('%s is outside the folders a move may create (/opt, /srv, /var/www, /var/lib/<app>, a home folder or another top-level data folder); move this site by hand.'%target)
     if len(forms)==2 and forms[1].startswith('/') and forms[1]!=image_based_form(forms[0]):raise ValueError('%s goes through a symbolic link on this server; DockNest only creates paths without links during a move.'%target)
@@ -533,13 +477,10 @@ def mapped_port(port_map,binding,mode):
     if not 1<=to<=65535:raise ValueError('Invalid port in the move plan')
     return port_argument('127.0.0.1' if mode=='test' else binding['hostIp'],to,binding['containerPort'],binding['protocol']),to
 def firewall_ready():
-    """Docker's DOCKER-USER chain exists, so DockNest can reject SMTP from test containers without touching other rules."""
     if not shutil.which('iptables'):return False
     try:run(['iptables','-S','DOCKER-USER'],timeout=10);return True
     except Exception:return False
 def block_mail(d,state,mid,subnets):
-    """Test copies must not send mail. Before they start, reject outbound SMTP from the networks this move created
-    (IPv4 with iptables, IPv6 with ip6tables, in Docker's DOCKER-USER chain). True only when every network is covered."""
     if not subnets or not firewall_ready():return False
     covered=True
     for subnet in subnets:
@@ -630,7 +571,6 @@ def wait_probe(port,host,path,seconds=60):
         time.sleep(2)
 def deploy_maintenance_dir(d,state,n):
     mdir=move_path(n['maintenanceDirectory'],own=True)
-    # On the new server the page always lives in DockNest's own folder, never in an existing web root.
     if not within(lexical(mdir),'/var/lib/docknest/maintenance') or lexical(mdir)=='/var/lib/docknest/maintenance':raise ValueError('The maintenance folder on the new server must be below /var/lib/docknest/maintenance')
     if not mdir.exists():journal_resource(d,state,'paths',{'path':str(mdir),'restoreEmpty':False})
     mdir.mkdir(parents=True,exist_ok=True,mode=0o755)
@@ -640,8 +580,6 @@ def deploy_maintenance_dir(d,state,n):
         (mdir/'maintenance.html').write_bytes(content);os.chmod(mdir/'maintenance.html',0o644)
     return mdir
 def deploy_restore(req):
-    """Live deploy of a verified backup on the move target (test: loopback ports, restart no, outbound mail blocked
-    where possible; live: original bind addresses and restart policies plus a DockNest-owned nginx file)."""
     mid=move_id(req);mode=req.get('mode')
     if mode not in ['test','live']:raise ValueError('Unsupported deploy mode')
     d,state=move_state(mid,create=True)
@@ -654,18 +592,12 @@ def deploy_restore(req):
         result=deploy_unpacked(req,mid,mode,d,state,unpacked,manifest)
         result['artifactsVerified']=artifacts_verified
     finally:
-        # The unpacked payload holds plaintext site data; it never stays in the staging root.
         if root.exists():shutil.rmtree(root,ignore_errors=True)
     state['deployed'][mode]=result;save_state(d,state)
     emit(result=result)
 def place_configuration(manifest,unpacked,hand,placed,d,state,mid):
-    """Put the backup's configuration files back at their paths and return them. A file inside a mount just placed comes
-    with it. Only the files the reviewed preview named to put back by hand (`hand`) are left out; any other file the
-    move may not create refuses, as it always did."""
     configuration=[]
     for filename in manifest.get('configurationFiles',[]):
-        # Relative names and '..' are refused; other spellings the site form accepts (//, ./, a trailing /) are
-        # normalised, so the lexical containment test below compares like with like.
         if not isinstance(filename,str) or not filename.startswith('/') or '..' in pathlib.PurePosixPath(filename).parts:raise ValueError('Unsupported path for a move: %s'%filename)
         configuration.append(lexical(filename))
     skipped={lexical(f) for f in hand if isinstance(f,str)}
@@ -678,8 +610,6 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     keys=set(rewrite.get('keys') or []);tokens=[t for t in rewrite.get('from') or [] if isinstance(t,str) and t];target=str(rewrite.get('to') or '')
     if keys and (not tokens or not re.fullmatch(r'[A-Za-z0-9.:-]{1,253}',target)):raise ValueError('Settings rewrite needs the old and new server address')
     placed=[]
-    # A move copies data folders as they are; a package with an online database dump has an empty one (moves always
-    # take a stopped copy, so this only refuses a package that was not made for a move).
     if dumped_services(manifest):raise ValueError('This backup holds an online database dump; a move needs a stopped copy of every database')
     if manifest.get('kind')=='static':
         if manifest.get('containers'):raise ValueError('Invalid static backup manifest')
@@ -695,7 +625,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     if manifest['architecture']!=docker('info','--format','{{.Architecture}}').decode().strip():raise ValueError('Architecture mismatch')
     containers=manifest['containers']
     if not 1<=len(containers)<=30:raise ValueError('Deploy requires 1 to 30 containers')
-    for c in containers:restore_network_plan([c])  # refuses host privileges, shared namespaces and static IPs
+    for c in containers:restore_network_plan([c])
     if len(manifest.get('snapshotImages',[]))!=len(containers):raise ValueError('Missing snapshot images')
     if shutil.disk_usage(unpacked).free<mount_bytes(unpacked)+1024**3:raise ValueError('Insufficient target capacity for extracted data')
     sources={};volume_labels={v.get('name'):v.get('labels') for v in req.get('volumes') or [] if isinstance(v,dict)}
@@ -704,7 +634,6 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             key=(m['Type'],m.get('Name') if m['Type']=='volume' else m['Source'])
             if key in sources:continue
             if m['Type']=='bind':
-                # A protected mount is never copied, so a move never writes it (nor binds the new server's own copy).
                 if protected_mount(m['Source']) or any(item.get('source')==m['Source'] for item in manifest.get('protectedMounts') or [] if isinstance(item,dict)):raise ValueError('%s holds passwords, sudo rules or SSH or GPG keys, which DockNest does not copy; move this site by hand.'%m['Source'])
                 for kind,existing in sources:
                     if kind!='bind':continue
@@ -715,7 +644,6 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             else:raise ValueError('Unsupported mount type')
             sources[key]=True
     configuration=place_configuration(manifest,unpacked,req.get('handPlaced') or [],placed,d,state,mid)
-    # Settings are rewritten only in files this move just placed, after following links.
     rewritten=sum(rewrite_env_file(f,keys,tokens,target) for f in configuration if pathlib.Path(f).name.endswith('.env') and placed_by_move(f,placed)) if keys else 0
     for network in req.get('networks') or []:
         name=network.get('name','')
@@ -724,8 +652,6 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         journal_resource(d,state,'networks',name)
         labels=[part for k,v in (network.get('labels') or {}).items() if SAFE_NAME.fullmatch(k) and isinstance(v,str) and len(v)<256 for part in ['--label',k+'='+v]]
         docker('network','create','--driver','bridge',*(['--internal'] if network.get('internal') else []),*(['--ipv6'] if network.get('ipv6') else []),'--label','docknest.move='+mid,*labels,name)
-    # The test copy never joins Docker's shared default bridge: containers from it get a network of this move, so its
-    # outgoing mail can be blocked by subnet before anything starts.
     test_network='dn-test-'+mid[:12]
     if mode=='test':
         journal_resource(d,state,'networks',test_network)
@@ -739,14 +665,12 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         for i,c in enumerate([] if compose else containers):
             name=c['Name'].lstrip('/')
             if not SAFE_NAME.fullmatch(name):raise ValueError('Unsupported container name')
-            # The settings the copy keeps come from the run spec (remote/helper/runspec.py); env travels in the image.
             spec,notes=fit_host(run_spec(c),cpu_count())
             if notes:adjusted.append({'container':name,'settings':notes})
             primary=test_network if spec['network']=='bridge' and mode=='test' else spec['network']
             published=[]
             for binding in spec['ports']:
                 value,to=mapped_port(port_map,binding,mode);published.append(value);ports.append({'container':name,'from':binding['hostPort'],'to':to,'containerPort':binding['containerPort'],'protocol':binding['protocol']})
-            # A test copy never publishes on every interface: -P becomes loopback ports Docker picks.
             if mode=='test':published+=['127.0.0.1::'+port for port in unbound_exposed(spec)]
             args=['create','--name',name,'--label','docknest.move='+mid,'--label','docknest.move.mode='+mode,*create_args(spec,'no' if mode=='test' else spec['restart'],primary,published,mode!='test'),*hardening_args(c,d)]
             for item in c.get('Config',{}).get('Env') or []:
@@ -758,9 +682,8 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             created.append(docker(*args,manifest['snapshotImages'][i]).decode().strip());names.append(name)
             if primary not in ['bridge','none']:
                 for other,aliases in spec['networks'].items():
-                    # A test copy never joins Docker's shared default bridge.
                     if other!=primary and not (mode=='test' and other in ['bridge','default']):docker('network','connect',*[part for alias in aliases for part in ['--alias',alias]],other,created[-1])
-        verify_hardening(containers,created,every=bool(compose))  # never less protected than the original
+        verify_hardening(containers,created,every=bool(compose))
         mapping={c['Id']:cid for c,cid in zip(containers,created)}
         contracts=manifest.get('backupPlan',{}).get('services',[])
         ordered=manifest.get('backupPlan',{}).get('restartOrder',[c['Id'] for c in containers])
@@ -787,8 +710,6 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         except Exception:pass
         raise
 def compose_override(compose,mid,mode,manifest,port_map,keys,tokens,target):
-    """Override file for the site's own Compose files: snapshot image, remapped host ports (Compose 2.24+ !override),
-    no restart for the test copy, DockNest labels and opted-in setting rewrites. The user's files are never edited."""
     lines=['# Written by DockNest move %s. The site\'s own Compose files are unchanged.'%mid,'services:'];ports=[];rewritten=0
     for i,c in enumerate(manifest['containers']):
         name=c['Name'].lstrip('/');service=compose['services'].get(name)
@@ -809,16 +730,12 @@ def compose_override(compose,mid,mode,manifest,port_map,keys,tokens,target):
                 if new!=value:env.append((key,new))
         if env:lines+=['    environment:']+['      %s: %s'%(yaml_str(k),yaml_str(v)) for k,v in env];rewritten+=len(env)
     return '\n'.join(lines)+'\n',ports,rewritten
-# Allow-lists for the merged Compose configuration (docker compose config). Anything not listed is refused, so a
-# setting DockNest does not understand can never reach the new server.
 COMPOSE_TOP_KEYS={'name','services','networks','volumes','secrets','configs'}
 COMPOSE_SERVICE_KEYS={'image','build','command','entrypoint','environment','env_file','ports','expose','volumes','networks','depends_on','restart','healthcheck','labels','container_name','hostname','domainname','working_dir','user','stop_signal','stop_grace_period','tmpfs','logging','pull_policy','init','extra_hosts','mem_limit','mem_reservation','memswap_limit','cpus','cpu_shares','cpuset','shm_size','ulimits','read_only','stdin_open','tty','platform','profiles','links','dns','dns_search','deploy','secrets','configs','scale','oom_score_adj','pids_limit','cap_add','cap_drop','security_opt'}
 COMPOSE_SERVICE_NETWORK_KEYS={'aliases','priority'}
 COMPOSE_NETWORK_KEYS={'name','driver','internal','enable_ipv6','labels','attachable','ipam','external','driver_opts'}
 COMPOSE_VOLUME_KEYS={'name','driver','labels','external','driver_opts'}
 def compose_network_problem(item):
-    # A network the project defines itself (including Compose's implicit `default`) with the bridge driver and no host
-    # resources is fine. External networks, other drivers, driver options and fixed subnets are refused.
     if item.get('external'):return 'is external'
     if set(item)-COMPOSE_NETWORK_KEYS:return 'uses %s'%', '.join(sorted(set(item)-COMPOSE_NETWORK_KEYS))
     if (item.get('driver') or 'bridge')!='bridge':return 'uses the %s driver'%item.get('driver')
@@ -832,8 +749,6 @@ def compose_volume_problem(item):
     if (item.get('driver') or 'local')!='local' or item.get('driver_opts'):return 'uses a volume driver or driver options'
     return None
 def compose_hardening_problem(name,service):
-    """cap_add, cap_drop and security_opt pass only when the copy can have exactly them on this server: cap_add within
-    Docker's defaults (the same rule as every other copy), known options, profiles present here."""
     for key in ['cap_add','cap_drop','security_opt']:
         if not isinstance(service.get(key) or [],list):return 'The Compose service %s has a %s setting DockNest cannot read.'%(name,key)
     if extra_capabilities(service.get('cap_add')):return 'The Compose service %s adds capabilities beyond Docker\'s defaults.'%name
@@ -842,7 +757,6 @@ def compose_hardening_problem(name,service):
     return target_hardening_problem(h,name)
 COMPOSE_MOUNT_KEYS={'type','source','target','read_only','bind','volume','tmpfs','consistency'}
 def check_compose_config(config,services,manifest):
-    # The site's Compose files come from the old server; the merged result may only describe what the backup holds.
     def refuse(text):raise ValueError(text+' DockNest does not move this site automatically.')
     binds={m['Source'] for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='bind'}
     volumes={m.get('Name') for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='volume'}
@@ -853,7 +767,6 @@ def check_compose_config(config,services,manifest):
         for key,item in (config.get(kind) or {}).items():
             if not isinstance(item,dict) or item.get('file') or item.get('external') or set(item)-{'name','environment','content'}:refuse('The Compose %s %s reads a file or an external source.'%(kind[:-1],key))
     declared_networks=config.get('networks') or {}
-    # A service without its own networks joins the project's default network.
     used_networks={network for name in services for network in (((config.get('services') or {}).get(name) or {}).get('networks') or {'default':None})}
     for key,item in declared_networks.items():
         problem=compose_network_problem(item or {})
@@ -899,7 +812,6 @@ def compose_up(compose,mid,mode,d,state,manifest,port_map,keys,tokens,target,rew
     if set(others)-set(owned):raise ValueError('A Compose project named %s already exists on this server. DockNest never joins or replaces it.'%project)
     check_compose_config(json.loads(run(command+['config','--format','json'],timeout=120)),[compose['services'][n] for n in names],manifest)
     for name in names:journal_resource(d,state,'containers',name)
-    # Created only; DockNest starts them in the recorded order and checks health like every restore.
     run(command+['up','--no-start','--no-build','--pull','never','--no-deps',*[compose['services'][n] for n in names]],timeout=1800)
     created=[]
     for name in names:
@@ -915,7 +827,6 @@ def remove_path(record):
         shutil.rmtree(p)
     if record.get('restoreEmpty'):p.mkdir(mode=0o755)
 def deploy_teardown(req):
-    """Undo a move's deploy on this server: removes only what this move journaled as created, gated by its label."""
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
@@ -952,7 +863,6 @@ def deploy_status(req):
     d,state=move_state(mid)
     emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists()})
 def move_test(req):
-    """Checks the copy from the target itself: container health, then an HTTP request to the loopback port with the domain's Host header."""
     mid=move_id(req)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     expected=set(req.get('running') or [])
@@ -972,7 +882,6 @@ def move_test(req):
         if not result['http']['ok']:raise ValueError('The copy did not answer for %s (HTTP %s).'%(http['host'],status if status is not None else 'no response'))
     emit(result=result)
 def move_resume_source(req):
-    """Undo of the final copy: start the old site again in its recorded order, then clear the maintenance page."""
     cfg=req['config'];running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
     if cfg.get('kind')=='static':emit(result={'resumed':True,'static':True});return
     cfg.setdefault('maintenance',{})
@@ -986,7 +895,6 @@ def move_resume_source(req):
     if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     emit(result={'resumed':True,'running':len(running)})
 def move_retire_source(req):
-    """After the switch: the old copy stays, stopped, and cannot restart by itself. Original restart policies are kept."""
     mid=move_id(req);cfg=req['config']
     d,_=move_state(mid,create=True);record=d/'retired.json'
     if record.is_file():emit(result=json.loads(record.read_text()));return
@@ -1003,12 +911,10 @@ def move_finalize_target(req):
     mid=move_id(req);d,_=move_state(mid,create=True)
     atomic_json(d/'finalized',{'at':time.time()});emit(result={'finalized':True})
 def move_certificate(req):
-    """Issues a certificate only with a certbot account the owner already set up. DockNest never installs certbot."""
     mid=move_id(req);d,state=move_state(mid)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if not n:emit(result={'status':'skipped','reason':'no-nginx'});return
     domains=[x for x in n['domains'] if DOMAIN.fullmatch(x)]
-    # The one line the owner runs on the new server (after installing certbot themselves, if needed).
     command='certbot --nginx --cert-name docknest-%s %s'%(n['siteId'],' '.join('-d '+x for x in domains))
     if not shutil.which('certbot') or not pathlib.Path('/etc/letsencrypt/accounts').is_dir():emit(result={'status':'needs-owner','reason':'no-certbot' if not shutil.which('certbot') else 'no-account','command':command});return
     try:run(['certbot','certonly','--webroot','-w',str(ACME_ROOT/str(n['siteId'])),'--non-interactive','--keep-until-expiring','--cert-name','docknest-'+str(n['siteId']),*[part for x in domains for part in ['-d',x]]],timeout=300)
@@ -1017,7 +923,6 @@ def move_certificate(req):
     write_nginx(d,state,mid,n,{'cert':str(live/'fullchain.pem'),'key':str(live/'privkey.pem')})
     emit(result={'status':'issued','certName':'docknest-'+str(n['siteId'])})
 def move_stop_target(req):
-    """Switch back: the new copy shows its maintenance page, stops and cannot restart by itself. Nothing is deleted."""
     mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json'
     if record.is_file():emit(result=json.loads(record.read_text()));return
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
@@ -1034,7 +939,6 @@ def move_stop_target(req):
         docker('update','--restart=no',c['Id'])
     atomic_json(record,result);emit(result=result)
 def move_unretire_source(req):
-    """Switch back: the old copy gets its original restart policies, starts in its recorded order and leaves maintenance."""
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'unretired.json'
     if not record.is_file():
@@ -1056,8 +960,6 @@ def move_unretire_source(req):
     result={'started':len(running),'containers':retired.get('containers',[])}
     atomic_json(done,result);record.unlink();emit(result=result)
 def move_remove_old(req):
-    """Remove the stopped old copy after a move: its containers always; its data only when the owner asked for it.
-    Data still mounted by any other container is never removed; system folders are refused."""
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'removed.json'
     if not record.is_file():

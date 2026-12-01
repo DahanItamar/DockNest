@@ -1,7 +1,3 @@
-// Domain path API and engine (docs/domains.md, "API", "When it runs", "Data"): roles, CSRF, validation, the per-user rate
-// limit, the job queue for the helper part, the hourly DNS limit, routing facts riding on an operation's answer, the
-// Cloudflare token check, the stored row limits, and that a secret from a proxy configuration or the Cloudflare token
-// never reaches the API, the database, the audit trail or a job. The helper, the resolvers and Cloudflare are faked.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -51,7 +47,6 @@ const serverId = randomUUID(), siteId = randomUUID(), at = () => new Date(now).t
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, 'Server 1', '203.0.113.10', 22, 'root', 'fixture', '0'.repeat(64), at());
 db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, 'Shop', JSON.stringify({ containers: ['shop-web'], domains: ['shop.example.com', 'cf.example.com'] }), at());
 
-// What the helper answers for domain-routes: routing facts plus fields the server must drop, each carrying a secret.
 const helperAnswer = () => ({
   certificates: [{ source: 'certbot', name: 'shop.example.com', domains: ['shop.example.com', 'www.shop.example.com'], notAfter: Math.floor(now / 1000) + 60 * 86400, renewal: 'failed', renewalAt: Math.floor(now / 1000) - 3600, renewalCategory: 'connection-refused', log: SECRET }],
   routing: {

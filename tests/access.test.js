@@ -19,7 +19,6 @@ const base = `http://127.0.0.1:${server.address().port}/api`;
 const password = 'access-test-1234';
 let admin, initial;
 async function request(route, body, actor) {
-  // Each scenario checks its own security invariant, independently of global throttle counters.
   db.prepare('DELETE FROM rate_limits').run();
   const response = await fetch(base+route,{method:body === undefined?'GET':'POST',headers:{
     'Content-Type':'application/json',Origin:process.env.APP_ORIGIN,
@@ -159,7 +158,6 @@ test('ambiguous authenticator factors fail closed',async()=>{
   assert.equal((await login(totp(first.secret))).status,401);
   db.prepare('UPDATE users SET totp_last_counter=? WHERE id=?').run(Math.floor(Date.now()/30_000),one.userId);
   assert.equal((await login(totp(first.secret))).status,401,'collision remains ambiguous even when one account has consumed the code');
-  // Restore the second identity's independent secret so subsequent tests are isolated.
   db.prepare('UPDATE users SET totp_secret=? WHERE id=?').run(seal(second.secret),two.userId);
 });
 test('sensitive administration requires recent own-factor proof and password rotation signs out everyone',async()=>{
@@ -168,7 +166,6 @@ test('sensitive administration requires recent own-factor proof and password rot
   const stale=await request('/access/invitations',{name:'Needs reauth'},admin);
   assert.equal(stale.status,403);
   assert.equal(stale.data.code,'REAUTH_REQUIRED');
-  // Avoid waiting for a real TOTP clock tick; rewind only the stored replay counter in this isolated fixture.
   db.prepare('UPDATE users SET totp_last_counter=-1 WHERE id=?').run(admin.user.id);
   assert.equal((await request('/auth/reauth',{password,code:totp(initial.data.secret)},admin)).status,200);
   const invitation=await invite('Rotation Person'), enrolled=await enroll(invitation);
@@ -177,7 +174,6 @@ test('sensitive administration requires recent own-factor proof and password rot
   const pendingProof=await request('/auth/invite-start',{token:token(pending),password});
   assert.equal(pendingProof.status,200);
   const pendingLogin=await request('/auth/login',{password});
-  // New system passwords are 12 to 128 characters: too short and too long are refused, the longest allowed is accepted below.
   for(const newPassword of ['123','12345678901','x'.repeat(129)]) {
     assert.equal((await request('/access/password',{currentPassword:password,newPassword},admin)).status,400);
   }

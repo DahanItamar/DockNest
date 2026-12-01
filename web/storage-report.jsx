@@ -13,7 +13,6 @@ import {formatBytes as size} from '../shared/format-bytes.js';
 export const storageLine=storage=>storage.capacityBytes?`${size(storage.bytes)} of ${size(storage.capacityBytes)}`:`${size(storage.bytes)}, capacity unknown`;
 export const estimateLine=report=>report.totals.packages<2||!report.totals.estimateUpToPercent?'Not enough backups yet to estimate savings from incremental backups.':`Incremental backups could save about ${report.totals.estimateUpToPercent}% (estimate).`;
 export const usedPercent=(bytes,capacity)=>capacity>0?Math.min(100,Math.max(bytes?1:0,Math.round(bytes/capacity*100))):null;
-// The history starts at the first day that holds data; earlier days are not drawn as a fake zero run.
 export function historyOf(growth,generatedAt){
  const points=growth.points||[],first=points.findIndex(value=>value>0);
  if(first<0)return {values:[],since:null};
@@ -28,16 +27,11 @@ export function useStorageReport(api,onSessionExpired=()=>{}) {
  return state;
 }
 
-// The Overview compact metric (dash-metric berry-metric-compact), with a secondary line and an optional slim bar in the text column.
 function Metric({icon,label,value,hint,children,action}) {
  return <section className="dash-metric berry-metric-compact"><span className="metric-tile">{typeof icon==='string'?<BrandIcon name={icon} size={24}/>:React.createElement(icon,{size:24,stroke:1.75,'aria-hidden':true})}</span><div className="sr-metric-body"><strong>{value}</strong><span className="metric-label">{label}{action}</span>{children}<small title={typeof hint==='string'?hint:undefined}>{hint}</small></div></section>;
 }
 
-// Main copies, extra copies and the parts kept for an incremental chain, one row per destination (2.11.0).
-// Shown once there is more than one destination or any copy; older servers do not send the split fields.
 export const hasDestinationSplit=storages=>storages.length>0&&storages.every(storage=>storage.mainBytes!=null)&&(storages.length>1||storages.some(storage=>storage.copyBytes>0));
-// Append-only SFTP (docs/storage-backends.md): a "Kept by storage" column only when a destination keeps backups past
-// retention; those bytes are already inside Main and Copies.
 export function DestinationsCard({storages}){
  const kept=storages.some(storage=>storage.keptByStorageBytes>0);
  return <section className="card sr-destinations"><div className="card-body"><h2 className="card-title">By destination</h2>
@@ -46,7 +40,6 @@ export function DestinationsCard({storages}){
  </div></section>;
 }
 
-// Space per site, 30-day growth and the labelled best-case estimate (docs/restore-tests.md).
 export function StorageReport({report,error,onOpenSites}) {
  if(error)return <p className="t-caption sr-status" role="status">{error}</p>;
  if(!report)return <p className="t-caption sr-status" role="status">Loading the storage report…</p>;

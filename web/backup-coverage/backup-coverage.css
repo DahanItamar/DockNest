@@ -1,4 +1,3 @@
-/* Backup coverage (Apps page, Map panel, Add app preview). Built from the shared tokens, .panel, .status and .alert-panel. */
 .bc-panel{display:flex;flex-direction:column;gap:16px;margin-bottom:var(--edge)}
 .bc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .bc-head h2{display:flex;align-items:center;gap:12px;margin:0;color:var(--heading)}
@@ -33,7 +32,6 @@ button.bc-main:focus-visible{outline:2px solid var(--focus-ring);outline-offset:
 .bc-map .bc-bar{flex-wrap:wrap;gap:4px 8px}
 .bc-map .bc-status{flex-wrap:wrap;gap:0 8px}
 .bc-map .bc-status .t-caption{white-space:normal}
-/* Add app: How DockNest will recreate it */
 .bc-recreate,.bc-recreate-body{display:flex;flex-direction:column;gap:12px}
 .bc-recreate h3,.bc-recreate p{margin:0}
 .bc-recreate>p{color:var(--text-secondary)}

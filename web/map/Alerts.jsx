@@ -9,15 +9,12 @@ import {Combo,ProviderIcon} from '../connections/parts.jsx';
 import {ConnectionDialog} from '../connections/ConnectionDialog.jsx';
 import {GROUPS,testState} from '../connections/client.js';
 
-// The alert parts of the Map (docs/alert-channels.md, "Screens"): a node is one provider plus one Connection; lines say
-// which events of a server, a site or DockNest it sends. Logins live in Connections (Administration), never on a node.
 export const providerOf=(providers,id)=>providers.find(p=>p.id===id)||null;
 export const NodeIcon=({provider,size=32,stroke=1.5})=>provider?<ProviderIcon icon={provider.icon} size={size} stroke={stroke} className="map-node-ic"/>:<IconBell size={size} stroke={stroke} aria-hidden="true"/>;
 export const DockNestIcon=({size=32,stroke=1.5})=><IconDownload size={size} stroke={stroke} aria-hidden="true"/>;
 export const srcKey=s=>s.kind+':'+(s.id||'');
 const label=(providers,id)=>providerOf(providers,id)?.label||id;
 
-// Phone, keyboard and "Add alert": choose the node for a source; its panel opens with that source added.
 export function PickSheet({source,nodes,rules,providers,onPick,onAdd,onClose}){
  return <Sheet title={`Send alerts from ${source.name} to`} labelId="map-pick-title" onClose={onClose} actions={<button className="link-action" type="button" onClick={onClose}>Cancel</button>}>
   {nodes.length>0?<ul className="map-targets">{nodes.map(n=>{const has=rules.some(r=>nodeOf(r)===n.id&&sameSource(r,source));
@@ -27,7 +24,6 @@ export function PickSheet({source,nodes,rules,providers,onPick,onAdd,onClose}){
  </Sheet>;
 }
 
-// Send test through the node's Connection. WhatsApp and Teams say "Accepted": they only learn the service took it.
 export function TestBox({onTest,disabled,dirty}){
  const [state,setState]=useState({busy:false,text:'',ok:false});
  async function run(){setState({busy:true,text:'',ok:false});try{const r=await onTest();setState({busy:false,ok:true,text:r?.note||'Delivered.'})}catch(e){setState({busy:false,ok:false,text:e.message||'The test message could not be sent.'})}}
@@ -37,9 +33,6 @@ export function TestBox({onTest,disabled,dirty}){
 
 const draftOf=(source,rule)=>({key:srcKey(source),source,ruleId:rule?.id||null,events:new Set(rule?rule.events:DEFAULT_EVENTS[source.kind]||[]),first:rule?[...rule.events].join():null,gone:false});
 
-// The one place to set an alert node up: Name, Provider and Connection, then "Sends when" with one block per connected
-// source. Save applies every change at once (node, then lines); Cancel discards them all. No delete here: a node is
-// deleted on the grid (Delete key or its corner icon) or in the phone list.
 export function AlertPanel({narrow,node,startProvider,rules,connections,providers,sourceList,sourceName,preselect,scrollTo,client,connClient,role,onClose,onSaved,onReload}){
  const edit=!!node,guard=useGuard(client);
  const [name,setName]=useState(node?.name||providerOf(providers,startProvider)?.label||''),[providerId,setProviderId]=useState(node?.provider||startProvider||''),[connectionId,setConnectionId]=useState(node?.connectionId||'');
@@ -57,7 +50,6 @@ export function AlertPanel({narrow,node,startProvider,rules,connections,provider
  const disconnect=key=>setDrafts(l=>l.flatMap(d=>d.key!==key?[d]:d.ruleId?[{...d,gone:true}]:[]));
  const addSource=()=>{const s=sourceList.find(x=>srcKey(x)===pick);if(!s)return;setDrafts(l=>[...l.filter(d=>d.key!==pick),draftOf(s,null)]);setPick('');setTimeout(()=>document.querySelector(`[data-src="${srcKey(s)}"]`)?.scrollIntoView({block:'nearest'}),0)};
  const mine=connections.filter(c=>c.provider===providerId),connection=mine.find(c=>c.id===connectionId)||null;
- // A new provider clears the Connection; Save waits until one of the new provider is chosen.
  function chooseProvider(id){if(id===providerId)return;const p=providerOf(providers,id);setProviderId(id);setConnectionId('');if(!name.trim()||providers.some(x=>name===x.label))setName(p?.label||'');setError('')}
  const dirty=!live||name!==live.name||providerId!==live.provider||connectionId!==(live.connectionId||'');
  const ready=name.trim()&&providerId&&connectionId&&visible.every(d=>d.events.size>0);
@@ -80,7 +72,6 @@ export function AlertPanel({narrow,node,startProvider,rules,connections,provider
   },e=>setError(friendly(e)));
   setBusy(false);
  }
- // The saved node is tested through its own route (audited on the node); anything unsaved through the chosen Connection.
  const test=()=>live&&!dirty?client.testNode(live.id):connClient.test(connectionId);
  const status=connection?testState(connection,item):null;
  const items=providers.map(p=>({value:p.id,label:p.label,icon:p.icon,group:GROUPS[p.group]||p.group}));
@@ -112,7 +103,6 @@ export function AlertPanel({narrow,node,startProvider,rules,connections,provider
  </SidePanel>;
 }
 
-// Deleting a node with sources asks first, naming what stops; one without sources goes at once (the page offers Undo).
 export function DeleteNodeSheet({node,count,client,onClose,onDeleted}){
  const guard=useGuard(client),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function go(){setBusy(true);setError('');await guard.run(async()=>{await client.deleteNode(node.id);await onDeleted()},e=>setError(friendly(e)));setBusy(false)}
@@ -123,7 +113,6 @@ export function DeleteNodeSheet({node,count,client,onClose,onDeleted}){
  </Sheet>;
 }
 
-// In a server, app or DockNest panel: the alerts that start here and a way to add one.
 export function SourceAlerts({source,rules,nodes,onEdit,onAdd}){
  const mine=rules.filter(r=>sameSource(r,source)),name=id=>nodes.find(n=>n.id===id)?.name||'an alert node';
  return <section aria-labelledby={'map-alerts-'+source.kind}>
@@ -133,7 +122,6 @@ export function SourceAlerts({source,rules,nodes,onEdit,onAdd}){
  </section>;
 }
 
-// Phone: one block per node (name, provider, delete), one row per connected source with its events, then the actions.
 export function AlertsList({nodes,rules,providers,sourceName,onOpen,onEditRule,onDelete,onAdd,onDocknest}){
  return <section className="map-list-group" aria-labelledby="map-list-alerts">
   <div className="map-list-head"><IconBell size={20} stroke={1.75} aria-hidden="true"/><div><h2 id="map-list-alerts">Alerts</h2><span className="map-caption">Messages when something needs you</span></div></div>

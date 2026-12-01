@@ -1,6 +1,3 @@
-// Input rules for launches and deploy keys (docs/launch-site.md, "Threat model" and "Security review changes" items 2, 6,
-// 7 and 16). Pure: no database, no network. Every value that reaches the helper passes one of these first; the helper
-// checks again on the server (argv only, never a shell), so a mistake here can never become an option or a command.
 import { domainToASCII } from 'node:url';
 import { isIP } from 'node:net';
 import { classify, nameRefused } from '../alerts/addresses.js';
@@ -12,7 +9,6 @@ const refuse = (code, message, field) => { throw new LaunchInputError(code, mess
 const CONTROL = /[\u0000-\u001f\u007f\s]/;
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
-// A DNS name in lowercase LDH form (punycode for IDN), at least two labels, no wildcard, at most 253 characters.
 function dnsName(text, field) {
   const raw = String(text ?? '').trim().replace(/\.$/, '');
   if (!raw || raw.length > 253 || CONTROL.test(raw)) refuse('INVALID_DOMAIN', 'Enter a domain such as shop.example.com.', field);
@@ -24,7 +20,6 @@ function dnsName(text, field) {
   return ascii;
 }
 
-// The launch domain (item 7). `www.` is derived by DockNest, never typed.
 export function launchDomain(text) {
   const raw = String(text ?? '').trim();
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || raw.includes('/') || raw.includes(':') || raw.includes('@')) refuse('INVALID_DOMAIN', 'Enter only the domain, such as shop.example.com, without http:// or a path.', 'domain');
@@ -35,14 +30,12 @@ export function launchDomain(text) {
 }
 export const wwwAlias = domain => `www.${domain}`;
 
-// The Compose project name and folder name (/srv/docknest/<slug>): from the domain, lowercase letters, digits and dashes.
 export function slugFor(domain) {
   const slug = String(domain).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(slug)) refuse('INVALID_DOMAIN', 'DockNest could not make a folder name from this domain.', 'domain');
   return slug;
 }
 
-// A Git host as typed for a deploy key: `host`, `host:port` or `[ipv6]:port`.
 export function parseGitHost(text, { allowPrivate = false } = {}) {
   const raw = String(text ?? '').trim();
   if (!raw || raw.length > 262 || CONTROL.test(raw) || raw.startsWith('-') || raw.includes('@') || raw.includes('/')) refuse('INVALID_GIT_HOST', 'Enter the Git host, such as github.com or git.example.com:2222.', 'gitHost');
@@ -54,7 +47,6 @@ export function parseGitHost(text, { allowPrivate = false } = {}) {
   host = checkHost(host, allowPrivate, 'gitHost');
   return { host, port, text: port === 22 ? (isIP(host) === 6 ? `[${host}]` : host) : `${isIP(host) === 6 ? `[${host}]` : host}:${port}` };
 }
-// IP literals are judged here; names are resolved and judged again on the server (item 2), where the answer counts.
 function checkHost(host, allowPrivate, field) {
   if (isIP(host)) {
     const kind = classify(host);
@@ -66,8 +58,6 @@ function checkHost(host, allowPrivate, field) {
   return name;
 }
 
-// A repository URL (item 2): https://host[:port]/path or SSH (git@host:path, ssh://git@host[:port]/path). No userinfo
-// on https (no passwords in URLs), no leading dash anywhere, no `..`, no query or fragment, nothing a shell would read.
 const PATH = /^[A-Za-z0-9._~\/-]{1,400}$/;
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 export function parseRepoUrl(text, { allowPrivate = false } = {}) {
@@ -96,22 +86,18 @@ export function parseRepoUrl(text, { allowPrivate = false } = {}) {
   return { kind, host, port, path, user, url: raw };
 }
 
-// A branch or tag name (git check-ref-format rules that matter here), never an option.
 export function checkRef(text) {
   const ref = String(text ?? '').trim();
   if (!/^[A-Za-z0-9._\/-]{1,200}$/.test(ref) || ref.startsWith('-') || ref.startsWith('/') || ref.endsWith('/') || ref.endsWith('.') || ref.endsWith('.lock') || ref.includes('..') || ref.includes('//') || ref.split('/').some(part => part.startsWith('.') || part.startsWith('-'))) refuse('INVALID_REF', 'Enter a branch or tag name, such as main or v1.4.2.', 'repo.ref');
   return ref;
 }
 
-// The Compose file inside the repository: a relative path to a .yml or .yaml file, never outside it.
 export function checkComposePath(text) {
   const path = String(text ?? '').trim().replace(/^\.\//, '');
   if (!/^[A-Za-z0-9._\/-]{1,300}$/.test(path) || !/\.ya?ml$/.test(path) || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('-'))) refuse('INVALID_COMPOSE_PATH', 'Enter the Compose file path inside the repository, such as compose.yaml or deploy/compose.yaml.', 'repo.composePath');
   return path;
 }
 
-// Environment values (item 6): keys that could steer Compose, Docker or BuildKit are refused, and no value may hold a
-// line break or NUL. Values are never logged or stored; only the key names are shown back.
 export const ENV_LIMITS = Object.freeze({ keys: 200, valueBytes: 8192 });
 export function checkEnv(env) {
   if (env === undefined || env === null) return {};

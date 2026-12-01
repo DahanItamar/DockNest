@@ -2,10 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// "Restore on a new server" section of the Check readiness dialog (docs/restore-check.md) against a mocked API:
-// findings, none found, error, partial scan, an older answer without restoreGaps, the Ignore / Note / Undo answers,
-// Save a copy in backups, and the administrator and operator roles. Light and dark, 1280 and 390 px.
-// Run against a dev server: TEST_BASE_URL=http://127.0.0.1:5173. Set SHOTS_DIR to also write screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',shots=process.env.SHOTS_DIR,now=Date.now();
 if(shots)await mkdir(shots,{recursive:true});
 const key=n=>String(n).repeat(64).slice(0,64);
@@ -64,7 +60,6 @@ const row=(page,text)=>page.locator('.rg-item',{hasText:text});
 
 for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',390]]){
  const phone=width<500,tag=`${theme} ${width}`;
- // Findings as an administrator: the existing checks stay, the section sits below them.
  let page=await open(theme,width);
  let dialog=page.locator('dialog[open]');
  await dialog.getByText('Not copied: /srv/shop/cache.').waitFor();
@@ -83,7 +78,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.equal(await dialog.locator('.rg-item .status').evaluateAll(l=>l.every(e=>getComputedStyle(e).backgroundColor==='rgba(0, 0, 0, 0)')),true,'status is icon and text, with no pill');
  assert.equal(await dialog.getByText(/docker (run|exec)|bash -c|curl /).count(),0,'no command text');
  await noOverflow(page);await shot(page,'findings',theme,width);
- // Overflow menu: keyboard and Escape.
  const more=row(page,'proxy-net').getByRole('button',{name:/^More actions for/});
  await more.click();
  assert.equal(await page.getByRole('menuitem').count(),2);
@@ -93,7 +87,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.equal(await dialog.evaluate(()=>document.activeElement?.getAttribute('aria-haspopup')),'menu','focus returns to the trigger');
  assert.equal(await dialog.evaluate(()=>document.querySelector('dialog[open]')!==null),true,'Escape closed only the menu');
  await more.click();await shot(page,'menu',theme,width);await page.keyboard.press('Escape');
- // Ignore, then Undo.
  await more.click();await page.getByRole('menuitem',{name:'Ignore'}).click();
  await row(page,'proxy-net').getByText('Ignored').waitFor();
  assert.deepEqual(page.calls.at(-1).body,{decision:'ignore'});assert.equal(page.calls.at(-1).method,'PUT');
@@ -101,7 +94,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await row(page,'proxy-net').getByRole('button',{name:/^More actions for/}).click();await page.getByRole('menuitem',{name:'Undo'}).click();
  await row(page,'proxy-net').getByText('Ignored').waitFor({state:'detached'});
  assert.equal(page.calls.at(-1).method,'DELETE');
- // Note: 500 characters, no number spinners, saved text shown.
  await row(page,'proxy-net').getByRole('button',{name:/^More actions for/}).click();await page.getByRole('menuitem',{name:'Note'}).click();
  const area=dialog.getByRole('textbox',{name:/Note for/});
  assert.equal(await area.getAttribute('maxlength'),'500');
@@ -111,7 +103,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await dialog.getByRole('button',{name:'Save note'}).click();
  await row(page,'proxy-net').getByText('Created by the proxy project.').waitFor();
  assert.deepEqual(page.calls.at(-1).body,{decision:'note',note:'Created by the proxy project.'});
- // Save a copy in backups adds the files to the app's configuration files through the app update.
  await row(page,'/etc/cron.d/shop').getByRole('button',{name:'Save a copy in backups'}).click();
  await row(page,'/etc/cron.d/shop').getByText('Saved in backups').waitFor();
  const patch=page.calls.find(c=>c.method==='PATCH');
@@ -120,7 +111,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  assert.equal(await row(page,'/etc/cron.d/shop').getByRole('button',{name:'Save a copy in backups'}).count(),0);
  await page.close();
 
- // Operator: Ignore and Note work, Save a copy is disabled with its reason.
  page=await open(theme,width,{role:'operator'});dialog=page.locator('dialog[open]');
  const save=row(page,'/etc/cron.d/shop').getByRole('button',{name:'Save a copy in backups'});
  await save.waitFor();assert.equal(await save.isDisabled(),true);
@@ -129,14 +119,12 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await row(page,'/etc/cron.d/shop').getByText('Ignored').waitFor();
  await shot(page,'operator',theme,width);await page.close();
 
- // A refusal from the server is shown as the plain text.
  page=await open(theme,width,{onWrite:(r,what)=>what==='site'?r.fulfill({status:403,json:{error:'Administrator access required.',code:'ADMIN_REQUIRED'}}):null});
  await row(page,'/etc/cron.d/shop').getByRole('button',{name:'Save a copy in backups'}).click();
  await page.getByRole('alert').getByText('An administrator can add this.').waitFor();
  await row(page,'/etc/cron.d/shop').getByText('Saved in backups').waitFor({state:'detached'});
  await page.close();
 
- // None found, error, partial, older answer.
  page=await open(theme,width,{scene:'none'});
  await page.getByText('Nothing outside the app folder that a new server would miss').waitFor();
  assert.equal(await page.locator('.rg-item').count(),0);await shot(page,'none',theme,width);await page.close();
@@ -149,7 +137,6 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  page=await open(theme,width,{scene:'partialEmpty'});
  await page.getByText('Nothing found so far, but the scan stopped early').waitFor();
  assert.equal(await page.getByText('Nothing outside the app folder that a new server would miss').count(),0,'no success line for a partial scan');await page.close();
- // Include keeps one entry per path and updates sibling findings that are now covered.
  page=await open(theme,width,{scene:'dup'});
  await row(page,'shop-backup.service').getByRole('button',{name:'Save a copy in backups'}).click();
  await row(page,'shop-backup.service').getByText('Saved in backups').waitFor();

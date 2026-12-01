@@ -1,7 +1,4 @@
-# helper/databases.py: SQLite proofs, the database ENGINES registry, contracts, clean shutdown evidence, service restart, data checks.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     atomic_json, diagnostic, docker, inspect)
@@ -30,7 +27,6 @@ def sqlite_file_source(filename,container):
 
 SQLITE_OFFLINE_CHECK_MAX_BYTES=1024**3
 def sqlite_checked_online(source):
-    """WAL databases above the offline limit are checked from a live read snapshot."""
     if source.stat().st_size<=SQLITE_OFFLINE_CHECK_MAX_BYTES:return False
     with source.open('rb') as file:header=file.read(20)
     return header[18:20]==b'\x02\x02'
@@ -41,7 +37,6 @@ def sqlite_check_mode(cfg):
     return mode
 
 def online_sqlite_checks(services,containers,cfg):
-    """Run before maintenance or stop: a WAL read snapshot does not block writers."""
     if sqlite_check_mode(cfg)=='off':return
     limit=int(cfg.get('sqliteOnlineCheckTimeout',7200))
     if limit<60 or limit>21600:raise ValueError('Online SQLite check timeout must be 60..21600 seconds')
@@ -90,7 +85,6 @@ def load_sqlite_proof_cache():
     except (OSError,ValueError):return {'version':1,'files':{}}
 
 def reusable_sqlite_proof(source,filename):
-    """Reuse a passed offline check only for a byte-identical, unchanged database file."""
     entry=load_sqlite_proof_cache()['files'].get(str(source))
     if not isinstance(entry,dict) or entry.get('sqliteVersion')!=sqlite3.sqlite_version:return None
     identity=file_identity(source)
@@ -101,7 +95,6 @@ def reusable_sqlite_proof(source,filename):
     return {**entry['evidence'],'path':filename} if matched else None
 
 def remember_sqlite_proof(source,identity,item):
-    # Called only after a passed offline check; the file must not change during it.
     if file_identity(source)!=identity:return
     cache=load_sqlite_proof_cache()
     cache['files'][str(source)]={'identity':identity,'sha256':file_sha256(source),'sqliteVersion':sqlite3.sqlite_version,'evidence':item,'checkedAt':time.time()}
@@ -119,14 +112,10 @@ def sqlite_file_proof(service,container,reuse=False):
             sidecar=pathlib.Path(str(source)+suffix)
             if sidecar.exists() and (sidecar.resolve()!=sidecar or not sidecar.is_file()):raise ValueError('SQLite sidecar must be a captured regular file')
         if service.get('sqliteCheckMode')=='off' and source.stat().st_size>SQLITE_OFFLINE_CHECK_MAX_BYTES:
-            # Site opted out of long integrity checks; consistency still rests on the
-            # verified clean shutdown, and restore verification repeats this digest.
             identity=file_identity(source)
             evidence.append({'path':filename,'bytes':identity['bytes'],'sha256':file_sha256(source),'method':'offline file SHA-256 after clean shutdown; integrity check disabled for this site'})
             continue
         if sqlite_checked_online(source):
-            # Large WAL databases are integrity-checked online before shutdown; offline
-            # evidence is a deterministic file digest that restore verification repeats.
             digest=hashlib.sha256();size=0
             with source.open('rb') as file:
                 while chunk:=file.read(8*1024*1024):digest.update(chunk);size+=len(chunk)
@@ -150,17 +139,13 @@ def sqlite_file_proof(service,container,reuse=False):
     return evidence
 
 def cached_sqlite_file_proof(cache,service,container,reuse=False):
-    # Only used while every selected writer is stopped, before restore startup.
     key=tuple((filename,str(sqlite_file_source(filename,container)[0])) for filename in service['sqliteFiles'])
     if key not in cache:cache[key]=sqlite_file_proof(service,container,reuse)
     return cache[key]
 
-# Native engines in detection order: the first whose server binary answers `--version` wins (MariaDB images can
-# also ship mysqld). The engine modules (engine_*.py) hold every engine-specific step; nothing else branches on one.
 ENGINES={'postgres':PostgresEngine(),'mariadb':MysqlEngine('mariadbd','mariadb'),'mysql':MysqlEngine('mysqld','mysql'),'redis':RedisEngine(),'mongo':MongoEngine()}
 
 def database_query(container,service,query):
-    """Local socket only. Credential files/variables stay inside the container."""
     return ENGINES[service['engine']].query(container,service,query)
 
 def validate_database_contracts(services,containers):
@@ -177,7 +162,6 @@ def shutdown_evidence(services,containers,stopped_at,staging_root=None):
     sqlite_cache={}
     for service in services:
         if service.get('dump'):
-            # Online logical dump (docs/online-dumps.md): the database kept running; the dump is its evidence.
             dump=service['dump']
             evidence.append({'container':service['container'],'engine':service['engine'],'version':service['version'],'method':dump['method'],'format':dump['format'],'databases':dump['databases'],'bytes':dump['bytes'],'sha256':dump['sha256']})
             continue
@@ -186,7 +170,6 @@ def shutdown_evidence(services,containers,stopped_at,staging_root=None):
         if state['Running'] or (state['ExitCode']!=0 and not sqlite_term) or state.get('OOMKilled'):raise ValueError('Clean shutdown failed: running, nonzero exit or OOM')
         item={'container':c['Id'],'engine':service['engine'],'version':service['version'],'zeroExitCodeVerified':state['ExitCode']==0}
         if service.get('sqliteFiles'):
-            # Capture may reuse a passed check for byte-identical files; restore always rechecks.
             proof=cached_sqlite_file_proof(sqlite_cache,service,c,reuse=True)
             service['expectedSqliteChecks']=proof
             item.update(sqliteOfflineIntegrityVerified=all('integrity' in check for check in proof),sqliteOnlineChecks=service.get('onlineSqliteChecks',[]),sqliteChecks=proof,sigtermExit143Verified=bool(sqlite_term),validatorVersion=sqlite3.sqlite_version)
@@ -197,11 +180,9 @@ def shutdown_evidence(services,containers,stopped_at,staging_root=None):
     return evidence
 
 def restart_services(ids,services=None,started=None):
-    # `started(level)` runs right after each level starts (restore tests isolate egress there); None changes nothing.
     by_id={s['container']:s for s in services or []};pending=list(ids)
     def engine_of(cid):return ENGINES.get(by_id.get(cid,{}).get('engine'))
     while pending:
-        # Independent services start together; their health may depend on one another.
         level=[cid for cid in pending if not set(by_id.get(cid,{}).get('dependsOn',[])).intersection(pending)]
         if not level:raise ValueError('Recovery dependency cycle; operator review required')
         docker('start',*level)

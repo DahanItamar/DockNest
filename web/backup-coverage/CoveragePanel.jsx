@@ -4,8 +4,6 @@ import {useCoverage} from './use-coverage.js';
 import {CoverageSection} from './CoverageSection.jsx';
 import './backup-coverage.css';
 
-// Apps page: which containers and volumes on a server no app backs up. Closed until opened, so the Apps page never scans
-// a server by itself. Opening it, switching server and "Scan again" are the only reads.
 export function CoveragePanel({api,servers,onAddApp,onOpenApp,onSessionExpired}){
  const [open,setOpen]=useState(false),[chosen,setChosen]=useState(''),server=servers.find(item=>item.id===chosen)||servers[0];
  const coverage=useCoverage(api,server?[server.id]:[],open,onSessionExpired);

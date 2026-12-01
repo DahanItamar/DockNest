@@ -8,7 +8,6 @@ const wording=(test,fallback)=>test.reason||fallback;
 const resultState=test=>test.result==='passed'?'success':test.result==='failed'?'failed':test.result==='couldnt_run'?'needs-review':test.result==='cancelled'?'queued':ACTIVE_STATES.has(test.state)?'running':'queued';
 const resultLabel=test=>({passed:'Passed',failed:'Failed',couldnt_run:'Couldn’t run',cancelled:'Cancelled'})[test.result]||(test.state==='needs_cleanup'?'Needs clean-up':ACTIVE_STATES.has(test.state)?'Running':'Queued');
 
-// Job details for a restore test: the outcome, the plain reason, and the six steps as the product's timeline.
 export function TestJobDetails({client,job,testId,siteName,isAdmin,onRun,onChanged}){
  const [test,setTest]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState('');
  const refreshRef=useRef(null);

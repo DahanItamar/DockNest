@@ -1,6 +1,3 @@
-// The launch screens (web/map/LaunchFlow.jsx, web/connections/DeployKeys.jsx) against the real launch API and engine with
-// the fake helper of tests/launch-engine.test.js: the request bodies the screens build are accepted, and the answers hold
-// every field the screens read. Real launches are covered only by the Linux integration test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -33,7 +30,6 @@ const api = async (method, route, body) => {
   const response = await fetch(base + route, { method, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'csrf', 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: response.status, body: await response.json().catch(() => ({})) };
 };
-// The app's fetch helper (web/main.jsx api): api(path, body, method); a refusal throws with status, code and data.
 const uiApi = async (path, body, method) => {
   const response = await fetch(base + path, { method: method || (body ? 'POST' : 'GET'), headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'csrf', 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const data = await response.json().catch(() => ({}));
@@ -107,7 +103,6 @@ test('the launch body is accepted, needs the confirmations and the port, and the
   assert.ok(['check', 'fetch', 'build', 'start', 'check_health', 'web', 'certificate', 'save', 'maintenance', 'first_backup'].every(step => view.steps.some(x => x.step === step && ui.STEP_LABEL[step])), 'every step has a label');
   const drive = async () => { for (let index = 0; index < 60; index++) { engine.tickLaunches(); const claimed = claimLaunch(); if (!claimed) return; await engine.executeLaunchStep(claimed); } };
   await drive();
-  // The first backup is a normal backup job: play the worker finishing it.
   const siteId = (await launches.get(id)).siteId;
   for (const job of db.prepare("SELECT id FROM jobs WHERE site_id=? AND type='backup' AND status='queued'").all(siteId)) {
     db.prepare('UPDATE jobs SET status=?,stage=?,finished_at=? WHERE id=?').run('completed', 'completed', at(), job.id);

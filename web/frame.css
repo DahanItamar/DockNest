@@ -1,5 +1,3 @@
-/* 2.3.0 page frame: content width, page header, Empty state, generic Modal, sign-in/setup/enrollment.
-   Loaded after rebrand.css and system.css; sizes come from the type scale and layout tokens only. */
 .workspace>footer{max-width:var(--content-max);width:100%;margin-inline:auto;padding:24px var(--edge);font-size:var(--fs-caption);line-height:var(--lh-caption)}
 main#content{padding-block:var(--edge);min-height:calc(100dvh - var(--header-height) - 72px)}
 
@@ -11,9 +9,7 @@ main#content{padding-block:var(--edge);min-height:calc(100dvh - var(--header-hei
 .rebrand-page .field small{font-size:var(--fs-caption);line-height:var(--lh-caption)}
 @media(max-width:767px){.page-head{flex-wrap:wrap}.page-head .actions{width:100%;display:flex}.page-head .actions>.primary{flex:1}}
 
-/* Generic Modal: one header, one padding, one footer row */
 dialog{width:min(760px,calc(100vw - 2 * var(--edge)));max-height:calc(100dvh - 2 * var(--edge));overflow:hidden auto;overscroll-behavior:contain;box-shadow:var(--dn-shadow-3);opacity:1;transition:opacity var(--dn-dur-base) var(--dn-ease-enter),translate var(--dn-dur-base) var(--dn-ease-enter)}
-/* backwards, not both: a kept transform makes the dialog the containing block of fixed popups (Combo lists). */
 
 .modal-head,.rebrand-page .modal-head{min-height:72px;padding:16px 24px;gap:16px}
 .modal-head h2,.rebrand-page .modal-head h2{font-size:var(--fs-card);line-height:var(--lh-card);font-weight:600;min-width:0;overflow-wrap:anywhere}
@@ -28,7 +24,6 @@ dialog{width:min(760px,calc(100vw - 2 * var(--edge)));max-height:calc(100dvh - 2
  .modal-foot button,.rebrand-page .modal-foot button{flex:1 1 0;min-width:0}
 }
 
-/* Sign-in, setup and enrollment */
 .auth-header{padding:24px var(--edge)}
 .auth-header>span{font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .auth-main{padding:var(--edge)}
@@ -40,14 +35,12 @@ dialog{width:min(760px,calc(100vw - 2 * var(--edge)));max-height:calc(100dvh - 2
 
 @starting-style{dialog[open]{opacity:0;translate:0 4px}}
 
-/* 2.3.1 phone card footers: auto height, 16px padding, stacked buttons with an 8px gap under the border. */
 @media(max-width:480px){
  .card .card-footer.card-footer{height:auto;min-height:0;padding:16px;gap:8px;flex-direction:column;align-items:stretch;justify-content:flex-start;border-top:1px solid var(--border-subtle)}
  .card .card-footer.card-footer>button:not(.icon-button,.text,.text-link){width:100%;min-height:44px;margin:0}
  .card .card-footer.card-footer>button.text{align-self:flex-start;min-height:44px;margin:0}
  .card .card-footer.card-footer.site-card-actions{flex-direction:row;align-items:center;justify-content:space-between;padding:8px 12px}
  .card .card-footer.card-footer.site-card-actions>.primary{width:auto}
- /* A status or text beside a text link stays one 44px row; it wraps only when it cannot fit. */
  .card .card-footer.card-footer.uc-footer{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:8px 16px;column-gap:16px}
  .card .card-footer.uc-footer .link-btn{display:inline-flex;align-items:center;min-height:44px;align-self:center}
  .card .card-footer.uc-footer .foot-status{flex:1 1 auto}

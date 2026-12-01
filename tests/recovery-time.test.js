@@ -1,4 +1,3 @@
-// Measured recovery time (docs/recovery-time-adr.md): the pure definition and the read model over restore test rows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';

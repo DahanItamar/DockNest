@@ -1,4 +1,3 @@
-// Accept a copied website address while keeping domain metadata hostname-only.
 export function normalizeDomain(value) {
  const input=value.trim();
  if(/^https?:\/\//i.test(input)){

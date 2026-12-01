@@ -5,8 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-// A scrub of a Google Drive package that Drive cannot show (another Google app uploaded it) is not damage. The rclone
-// binary is a fake (tests/fake-rclone.js) whose remote has no files, so every read is a "not found".
 const root = await mkdtemp(join(tmpdir(), 'docknest-scrub-nv-')), fakeDir = join(root, 'fake');
 await mkdir(fakeDir);
 await copyFile(new URL('./fake-rclone.js', import.meta.url), join(fakeDir, 'rclone.js'));
@@ -17,7 +15,6 @@ const { seal } = await import('../src/crypto.js');
 const { backupVerification } = await import('../src/recovery-evidence.js');
 const { enqueueScrub, claimJob, executeJob } = await import('../src/engine.js');
 const { NOT_VISIBLE_MESSAGE } = await import('../src/storage/rclone-errors.js');
-// The provider answers `lsjson --stat` with `null` for a file it cannot see: the not-found comes from statFile itself.
 await writeFile(join(fakeDir, 'control.json'), JSON.stringify({ statNull: true }));
 const at = '2026-01-01T00:00:00.000Z', later = '2026-02-01T00:00:00.000Z';
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run('server', 'Fixture', 'localhost', 22, 'root', 'encrypted', '0'.repeat(64), at);

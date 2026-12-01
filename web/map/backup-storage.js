@@ -1,5 +1,3 @@
-// Which backup storage each app uses on the Map. The app's own main destination (per-app storage) wins, then the
-// destination the backup itself names, then the default destination. Only destinations in `known` count.
 export function backupStorageOf({sites = [], backups = [], policies = [], activeTargetId = null, known = new Set()}) {
   const out = {}, own = {};
   for (const s of sites) if (s.storage?.mainTargetId && known.has(s.storage.mainTargetId)) own[s.id] = s.storage.mainTargetId;

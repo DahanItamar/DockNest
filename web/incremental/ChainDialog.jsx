@@ -6,7 +6,6 @@ import {chainOf} from './model.js';
 import {chainDownloadUrl} from './incremental-client.js';
 import './incremental.css';
 
-// One chain, full backup first. The same compact rows at every width: date, kind, size, status icon.
 export function ChainDialog({backup,backups,date,bytes,onClose}){
  const rows=chainOf(backup,backups),total=rows.reduce((sum,item)=>sum+(item.size||item.sizeBytes||0),0);
  return <div className="modal-body site-wizard inc-chain">

@@ -1,7 +1,3 @@
-// Deploy keys (docs/launch-site.md, "Deploy key" and "Security review changes" items 10 and 17): admin only, CSRF,
-// re-verification, the host key confirmed by SHA-256 before anything is stored, the private key sealed and never in an
-// answer, a log line or an audit row, re-pin, and the key refused from another server until its host key is confirmed
-// from there. The helper is a fake; real Git hosts are covered only by the Linux integration test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -40,7 +36,6 @@ function serverRow(name) {
 }
 const web = serverRow('web-1'), other = serverRow('web-2');
 
-// A Git host key and the fake helper that returns it.
 const hostBlob = key => Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), key]);
 let hostKey = randomBytes(32), helperAnswer = null;
 const fp = blob => 'SHA256:' + createHash('sha256').update(blob).digest('base64').replace(/=+$/, '');
@@ -127,7 +122,7 @@ test('re-pin after a host key rotation, and a key confirmed on one server is ref
   const [key] = (await (await send(admin, 'GET', '/deploy-keys')).json()).keys;
   assert.ok(keys.deployKeyForLaunch(key.id, web).privateKey.includes('OPENSSH PRIVATE KEY'));
   assert.throws(() => keys.deployKeyForLaunch(key.id, other), error => error.code === 'HOST_KEY_REPIN_REQUIRED' && !error.message.includes('PRIVATE'));
-  hostKey = randomBytes(32); // the Git host rotated its key
+  hostKey = randomBytes(32);
   const ask = await (await send(admin, 'POST', `/deploy-keys/${key.id}/host-key`, { serverId: other })).json();
   assert.equal(ask.fingerprint, fp(hostBlob(hostKey))); assert.equal(ask.changed, true);
   assert.deepEqual({ ...ask.previous, pinnedAt: undefined }, { fingerprint: key.hostKey.sha256, serverId: web, serverName: 'web-1', pinnedAt: undefined });

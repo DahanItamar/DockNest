@@ -1,5 +1,3 @@
-// The only module that knows the Update Center endpoints (docs/update-center.md section 4). `api` is the app's
-// request helper (session cookie, CSRF header, {error, code} errors). A 423 anywhere raises "docknest:locked" there.
 export const LOCKED_EVENT = 'docknest:locked';
 export function createUpdatesClient(api) {
   const query = (path, value) => path + (value ? '?cursor=' + encodeURIComponent(value) : '');

@@ -46,7 +46,6 @@ test('no hardcoded purple or blue literals are left outside the token file', () 
 });
 
 test('the tab and touch icons follow the accent, with teal as the fallback', () => {
-  // Minimal DOM: the head starts with the baked-in teal links; dnSetIcons must remove them and append fresh ones.
   const makeLink = (rel, href) => ({ rel, href, setAttribute(k, v) { if (k === 'rel') this.rel = v; }, remove() { head.children = head.children.filter(c => c !== this); } });
   const head = {
     children: [makeLink('icon', '/brand/favicon-teal.png'), makeLink('alternate icon', '/brand/favicon-teal.ico'), makeLink('apple-touch-icon', '/brand/apple-touch-teal.png')],
@@ -60,7 +59,6 @@ test('the tab and touch icons follow the accent, with teal as the fallback', () 
   const current = rel => head.children.filter(c => c.rel === rel);
   for (const id of ['teal', 'blue', 'indigo', 'orange', 'pink']) {
     window.dnSetIcons(id);
-    // Exactly one icon link and one touch link remain (old ones removed, no teal leftover).
     assert.equal(current('icon').length, 1, id + ' single icon link');
     assert.equal(current('apple-touch-icon').length, 1, id + ' single touch link');
     assert.equal(head.children.filter(c => c.rel === 'alternate icon').length, 0, id + ' stale .ico removed');

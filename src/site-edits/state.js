@@ -1,6 +1,3 @@
-// Safe Edit vocabulary (docs/safe-edit.md): steps, states, phases and the fixed reasons. Pure: no database, SSH or clock.
-// Helper answers are mapped to these fixed sentences by code; the helper's own text, Docker's stderr, values and resolved
-// paths never reach the API, SQLite, audit rows or alerts.
 
 export const STEPS = Object.freeze(['backup', 'prepare', 'apply', 'check_health', 'roll_back', 'finish']);
 export const LABELS = Object.freeze({ backup: 'Backup', prepare: 'Prepare', apply: 'Apply', check_health: 'Check health', roll_back: 'Roll back', finish: 'Finish' });
@@ -8,16 +5,10 @@ export const STATES = Object.freeze(['queued', 'running', 'checking', 'rolling_b
 export const RESULTS = Object.freeze(['applied', 'rolled_back', 'failed', 'cancelled']);
 export const TABS = Object.freeze(['compose', 'env', 'ports', 'image']);
 
-// The engine's position (site_edits.progress.phase). Each phase belongs to one step of the timeline.
-// rollback_health is part of roll_back (the data comes back inside edit-rollback); recover runs edit-status after an interrupted
-// or unreachable step; attention waits for the owner (needs_attention).
 export const PHASE_STEP = Object.freeze({ backup: 'backup', prepare: 'prepare', apply: 'apply', check_health: 'check_health', roll_back: 'roll_back', rollback_health: 'roll_back', finish: 'finish' });
-// Phases that run as a `site-edit` job on the site's server.
 export const JOB_PHASES = Object.freeze(['prepare', 'apply', 'check_health', 'roll_back', 'rollback_health', 'finish', 'recover']);
-// Phases that wait between polls: their job rests in edit_waiting.
 export const POLL_PHASES = Object.freeze(['check_health', 'rollback_health']);
 
-// The row's state for a phase (the outcome decides it for finish).
 export function stateFor(phase, outcome = null, started = true) {
   if (phase === 'attention') return 'needs_attention';
   if (phase === 'backup') return started ? 'running' : 'queued';
@@ -27,18 +18,14 @@ export function stateFor(phase, outcome = null, started = true) {
   return 'running';
 }
 
-// Cancel is accepted only before `apply` starts; afterwards rollback is the undo.
 export const cancellable = edit => edit.result === null && !edit.progress?.applyStarted && ['backup', 'prepare'].includes(edit.progress?.phase ?? 'backup');
 
-// The data safety copy's time budget, the same as the helper's (remote/helper/edit.py EDIT_COPY_*): a call limit is the
-// step's base plus the reviewed data size over a conservative throughput (restores 1.5x), capped.
 export const COPY = Object.freeze({ bytesPerSecond: 20 * 1024 * 1024, maxSeconds: 3 * 3600, restoreFactor: 1.5 });
 export const copySeconds = (base, bytes, factor = 1) => Math.round(base + Math.min(COPY.maxSeconds * factor, Number.isSafeInteger(bytes) && bytes > 0 ? (bytes / COPY.bytesPerSecond) * factor : 0));
 export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const ENV_REFUSED_PREFIX = /^(COMPOSE_|DOCKER_|BUILDKIT_)/i;
 export const LIMITS = Object.freeze({ fileBytes: 256 * 1024, files: 10, envKeys: 200, valueBytes: 8 * 1024, editsPerHour: 10, tokenMs: 15 * 60_000, timeLimit: { min: 60, max: 600, default: 120 } });
 
-// Review refusals (422) and step failures. `field` from the helper passes only when it is a plain field path.
 export const REASONS = Object.freeze({
   PRIVILEGE_ADDED: 'This change adds a privilege the app did not have. Change it by hand.',
   PATH_REFUSED: 'This change uses a folder outside the app or a protected path.',
@@ -54,7 +41,6 @@ export const REASONS = Object.freeze({
   DISK_FULL: 'The server does not have enough free disk space. Nothing was changed.',
   ROLLBACK_FAILED: 'The previous version could not be put back.',
   NOT_EDITABLE: 'This app cannot be edited here.',
-  // Codes the helper (remote/helper/edit.py) adds to the contract list.
   UNKNOWN_SETTING: 'This change uses a Compose setting DockNest cannot check. Change it by hand.',
   SYMLINK_REFUSED: 'A folder this change mounts goes through a symbolic link.',
   NO_ENV_FILE: 'This app has no environment file.',
@@ -80,7 +66,6 @@ export const FIELD = /^[A-Za-z0-9_.\-[\]]{1,200}$/;
 export const reasonFor = (code, fallback = 'The change could not be checked. Try again.') => (Object.hasOwn(REASONS, code) ? REASONS[code] : fallback);
 export const helperCode = value => (typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(value) ? (value === 'FILE_CHANGED_APPLY' ? 'FILE_CHANGED' : value) : null);
 
-// Step and outcome sentences (one plain line, <= 300 characters, never a value or path).
 export const SAY = Object.freeze({
   backupFailed: 'The backup before the change did not finish. Nothing was changed.',
   filesChangedDuringBackup: 'The files changed during the backup.',
@@ -102,8 +87,6 @@ export const SAY = Object.freeze({
   siteGone: 'This app was removed from active apps.',
 });
 
-// The `changes` column: tabs used, changed field paths, env key names and file hashes. Never a value. Trimmed to fit the
-// 4096-character limit (field paths first, then file hashes) with `truncated: true`.
 export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = [], imageChanged = false, undoOf = null }) {
   const record = { tabs: [...new Set(tabs)].filter(tab => TABS.includes(tab)), changed: changed.filter(path => FIELD.test(path)).slice(0, 200), env: { added: [...(envChanged.added ?? [])], replaced: [...(envChanged.replaced ?? [])], removed: [...(envChanged.removed ?? [])] }, files: hashes.map(({ path, before, after }) => ({ path: String(path).slice(0, 512), before, after })), imageChanged: !!imageChanged, ...(typeof undoOf === 'string' && /^[0-9a-f-]{36}$/.test(undoOf) ? { undoOf } : {}) };
   for (const key of ['added', 'replaced', 'removed']) record.env[key] = record.env[key].filter(name => ENV_KEY.test(name)).slice(0, 200);
@@ -113,7 +96,6 @@ export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = []
   return record;
 }
 
-// Which tabs a review used, from the request and the helper's changed field paths.
 export function tabsUsed({ files = [], env = [], changed = [] }) {
   const tabs = new Set();
   if (files.length) tabs.add('compose');
@@ -123,14 +105,13 @@ export function tabsUsed({ files = [], env = [], changed = [] }) {
   return [...tabs];
 }
 
-// Wording for removed environment variables and the undo of a Compose replace (one plain sentence each, never a value).
 const names = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 export const sharedText = (key, services) => `${key} is used by ${names(services)}. ${services.length === 2 ? 'Both lose it.' : services.length === 3 ? 'All three lose it.' : `All ${services.length} lose it.`}`;
 export const removedText = (key, fileName) => `${key} is ${fileName ? `deleted from the ${fileName} file` : 'removed from the container'}. Restoring the backup brings it back.`;
 export const passThroughText = (key, services) => `${names(services)} ${services.length === 1 ? 'passes' : 'pass'} ${key} through from the server. After removal ${services.length === 1 ? 'it starts' : 'they start'} without it.`;
 export const unsetText = key => `${key} is not set in the environment file, and the Compose file needs it. Set it first.`;
 export const NO_UNDO = 'The Compose files are too large to keep a copy, so this change cannot be undone afterwards.';
-export const UNDO_MAX_BYTES = 3_000_000; // the table allows 4 MiB of sealed text; JSON escaping and base64 grow the files
+export const UNDO_MAX_BYTES = 3_000_000;
 export const requiredText = (key, fileName) => `${key} is required by ${fileName} and has no default. Edit the file first.`;
 export const UNDO = Object.freeze({
   changed: 'The Compose file changed outside DockNest since this edit. Undoing now would overwrite those changes.',

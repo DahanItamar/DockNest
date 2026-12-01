@@ -1,26 +1,21 @@
-"""Image health checks of Podman containers (docs/podman-rootless.md). Run: python3 remote/test_podman_health.py
-Podman runs a health check from a systemd timer that a container DockNest stops and starts does not get, so DockNest runs the check
-itself with `podman healthcheck run <id>` through the same user path as every other engine call. Fake engines only: the container
-state lives in a dictionary that the fake `healthcheck run` updates, as the real one does. Docker is untouched."""
 import pathlib, subprocess, sys, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
-helper.Runtime.check_runtime_dir = lambda self, lstat=None: None  # no /run/user in these fakes; the real check is tested in test_runtime.py
+helper.Runtime.check_runtime_dir = lambda self, lstat=None: None
 
 ID = 'a' * 64
 def rootless(): return helper.Runtime('podman', True, 'app', 1001, '/home/app')
 
 class Engine:
-    """One container whose health starts at `status` and becomes `after` once `healthcheck run` ran."""
     def __init__(self, status='starting', after='healthy', running=True, health=True, exit_code=0, error=None):
         self.status, self.after, self.running, self.has_health, self.exit_code, self.error, self.runs = status, after, running, health, exit_code, error, []
     def record(self, cid=ID):
         state = {'Running': self.running}
         if self.has_health: state['Health'] = {'Status': self.status, 'Log': []}
         return {'Id': cid, 'Name': '/shop', 'State': state}
-    def inspect(self, ids): return [self.record(ID) for _ in ids]  # the engine answers with the full id
+    def inspect(self, ids): return [self.record(ID) for _ in ids]
     def cli(self, runtime):
         def call(*args, **options):
             self.runs.append((args, options))
@@ -60,7 +55,7 @@ class HealthTests(unittest.TestCase):
                 helper.drive_podman_healthchecks([odd])
             self.assertEqual(engine.runs, [], repr(odd))
         short = Engine()
-        self.run_health(short, containers=('a' * 12,))  # a short id is looked up, but the run uses the full id the engine reported
+        self.run_health(short, containers=('a' * 12,))
         self.assertEqual(short.runs[0][0], ('healthcheck', 'run', ID))
     def test_a_record_with_an_odd_id_is_skipped(self):
         engine = Engine()
@@ -73,7 +68,7 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(len(engine.runs), 1)
         docker = Engine()
         with patch.object(helper, 'inspect', docker.inspect), patch.object(helper, 'run', side_effect=AssertionError('Docker must not run a health check by hand')):
-            self.assertFalse(helper.health([ID]))  # starting and not healthy, exactly as before
+            self.assertFalse(helper.health([ID]))
         self.assertEqual(docker.runs, [])
     def test_the_number_of_containers_is_capped_and_none_is_fine(self):
         seen = []
@@ -93,7 +88,7 @@ class HealthTests(unittest.TestCase):
         runtime = rootless()
         def cli(*args, **options):
             calls.append((args[2], options['timeout']))
-            clock['now'] += options['timeout']  # every check takes all the time it is given
+            clock['now'] += options['timeout']
             raise subprocess.TimeoutExpired(['podman'], options['timeout'])
         with patch.object(helper, 'inspect', lambda wanted: [record(i) for i in wanted]), patch.object(runtime, 'cli', cli), patch.object(helper.time, 'monotonic', lambda: clock['now']), helper.using_runtime(runtime):
             helper.drive_podman_healthchecks(ids)

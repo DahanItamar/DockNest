@@ -7,13 +7,9 @@ import {providerList} from '../src/alerts/providers/index.js';
 import {linkedChecks} from './linked-browser.js';
 import {assertQuietFooters} from './footer-rule.js';
 
-// Read-only Map page against a mocked API: servers, sites and connectors, stable automatic layout on reload, no overlaps,
-// zoom and fit, the phone list at 402 px, light and dark, names and roles. Run against a dev server:
-// TEST_BASE_URL=http://127.0.0.1:5205. Set SHOTS_DIR to also write screenshots (1440x900 and 402x874, both themes).
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 if(process.env.PANEL_SHOTS)await mkdir(process.env.PANEL_SHOTS,{recursive:true});
-// The shop site has a real UUID: the install API answers 400 for any other site id.
 const SHOP='5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70';
 const long='very-long-site-name-'.repeat(8)+'.example.com';
 const state={
@@ -34,7 +30,6 @@ const state={
 };
 const targets={targets:[{id:'t1',name:'nas-backup',kind:'sftp',status:'connected',capacity_bytes:2e12,trackedBytes:8e11},{id:'t2',name:'offsite-s3',kind:'s3',status:'connected',trackedBytes:5e9}],activeTargetId:'t1'};
 let browser;const errors=[];
-// Alerts (docs/alerts.md, docs/alert-channels.md): a believable small installation and a mocked alert API.
 const alertState={...state,
  servers:[
   {id:'fr',name:'Frankfurt-1',host:'fra.example.invalid',port:22,username:'root',status:'connected',hostKey:'SHA256:Xr3Qw9mYk2LpVt8aBc4DeFg7HjKnRs5UvWx1Zy0AbCd',capabilities:{architecture:'x86_64',totalBytes:160*1024**3,freeBytes:84*1024**3,dockerVersion:'27.3.1',composeVersion:'2.29.7',nginx:{installed:true},certbot:{installed:true}}},
@@ -49,9 +44,6 @@ const alertState={...state,
   {id:'s5',name:'photos.home.lan',serverId:'nas',config:{documentRoot:'/srv/photos'}}
  ],
  backups:[{id:'bk1',siteId:'s1',size:412*1024**2,capturedAt:new Date().toISOString()},{id:'bk2',siteId:'s2',size:96*1024**2,capturedAt:new Date().toISOString()}],policies:[{siteId:'s1',enabled:true,nextRun:new Date(Date.now()+864e5).toISOString()},{siteId:'s3',enabled:true},{siteId:'s4',enabled:true}]};
-// The alert API as the Map sees it (docs/alert-channels.md, "API"): nodes (provider + Connection), lines with nodeId, the
-// Connections (write-only secrets, `<key>Set` flags) and the provider list, plus REAUTH_REQUIRED on Connection writes and
-// a 403 for operators while the admin setting is off. Fictional names and tokens only.
 const providers=providerList();
 const alertsDb={nodes:[],rules:[],connections:[],seq:1,needReauth:false,testFail:false,reauths:0,calls:[],access:false};
 const resetAlerts=(seed=true)=>{
@@ -91,8 +83,6 @@ function alertsApi(req,endpoint){
  }
  return err(404,'Not found.');
 }
-// Mocked move API. Servers: a ok, b home of site 1, c blocked, d long downtime.
-// Shapes follow docs/moving-sites.md, "API for the UI".
 const mock={discovers:0,tests:0,needNginx:false,jobStatus:'running',installs:[],previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',withDns:true};
 const HASH='a'.repeat(64);
 function preview({siteId,targetServerId,options}){
@@ -101,7 +91,6 @@ function preview({siteId,targetServerId,options}){
 const nginx={id:'nginx',status:'block',title:'media-box needs nginx',text:mock.unsupported?'':'DockNest found Ubuntu 24.04 and can install it for you.',install:{package:'nginx',command:'sudo apt-get update && sudo apt-get install -y nginx',supported:!mock.unsupported,reason:mock.unsupported?'This server packages offer Docker 20.10; this site needs 28 or newer. Install Docker from the Docker repository instead.':undefined}};
  if(mock.needNginx&&targetServerId==='a')return {...base,ok:false,verdict:'blocked',sentence:'Cannot move.',blockers:['media-box needs nginx. Install it, then try again.'],advanced:{...base.advanced,checks:[nginx]}};
  if(targetServerId==='c'||(mock.blockA&&targetServerId==='a'))return {...base,ok:false,verdict:'blocked',sentence:'Cannot move.',blockers:['This server is not connected. Reconnect it first.']};
- // Owner decision: findings about owners and file permissions are warnings that need "I checked these"; a probe that failed blocks.
  if(targetServerId==='d'&&mock.ownership==='warn'){const c={id:'owner-map',status:'warn',title:'Owners and groups',text:'Docker on zeta-Srv runs with remapped user IDs (userns). The app may not read its own files. Check it after the move.'};return {...base,verdict:'ready-with-notes',needsOwnershipCheck:true,warnings:[{id:'owner-map',text:c.text,advanced:false,requiresConfirmation:false,requiresAcknowledgement:true}],advanced:{...base.advanced,checks:[c]}}}
  if(targetServerId==='d'&&mock.ownership==='block'){const c={id:'owner-map',status:'block',title:'Owners and groups',text:'DockNest could not check which user IDs Docker uses on zeta-Srv. Update DockNest on both servers, then check again.'};return {...base,ok:false,verdict:'blocked',sentence:'Cannot move.',needsOwnershipCheck:false,blockers:[c.text],advanced:{...base.advanced,checks:[c]}}}
  if(targetServerId==='d')return {...base,verdict:'ready-with-notes',needsMoveAnyway:true,mailBlocked:false,estimateSeconds:4000,downtimeSeconds:2400,warnings:[{id:'big',text:'The database is large.',advanced:false,requiresConfirmation:true},{id:'extra',text:'Extra note for the advanced list.',advanced:true}]};
@@ -169,11 +158,9 @@ const boxes=(page,sel)=>page.locator(sel).evaluateAll(els=>els.map(e=>{const r=e
 const overlap=(a,b)=>a.x<b.x+b.w-0.5&&b.x<a.x+a.w-0.5&&a.y<b.y+b.h-0.5&&b.y<a.y+a.h-0.5;
 async function fits(page,label){const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow');}
 async function panelShot(loc,scheme,name){if(!shots)return;
- // the whole panel, not the scrolled part: let it grow for the picture
  await loc.evaluate(e=>{e.dataset.h=e.style.height;e.style.height='auto';e.style.bottom='auto';e.style.maxHeight='none';const b=e.querySelector('.map-panel-body');if(b)b.style.overflow='visible'});;
  await loc.screenshot({path:path.join(shots,`panel-${name}-${scheme}.png`)});
  await loc.evaluate(e=>{e.style.height=e.dataset.h;e.style.bottom='';e.style.maxHeight='';const b=e.querySelector('.map-panel-body');if(b)b.style.overflow=''});}
-// Copy icons sit on the right edge of their row, values on the left, and nothing is cut off at the panel edge
 async function copyLayout(panel){const pb=await panel.boundingBox();
  for(const b of await panel.locator('.map-copy').all()){const bb=await b.boundingBox(),vb=await b.locator('xpath=preceding-sibling::*[1]').boundingBox();assert.ok(bb.width===32&&bb.height===32,'32 px copy button '+bb.width+'x'+bb.height);const hit=await b.evaluate(e=>{const r=getComputedStyle(e,'::after');return [parseFloat(r.width),parseFloat(r.height),innerWidth]});if(hit[2]<=480)assert.ok(hit[0]>=44&&hit[1]>=44,'44 px copy touch target '+hit);assert.ok(bb.x+bb.width<=pb.x+pb.width+0.5&&vb.x+vb.width<=bb.x,'copy icon is right of its value, inside the panel');}
  assert.equal(await panel.locator('.map-panel-body,.map-dialog-body').first().evaluate(e=>e.scrollWidth<=e.clientWidth),true,'no horizontal clipping in the panel');}
@@ -184,7 +171,6 @@ async function dragSite(page,siteId,serverName,release=true){
  const port=page.locator(`[data-port-site="${siteId}"]`).first(),src=await port.boundingBox(),t=(await page.locator('.map-server',{hasText:serverName}).first().boundingBox());
  await page.mouse.move(src.x+src.width/2,src.y+src.height/2);await page.mouse.down();
  await page.mouse.move(t.x+t.width/2,t.y+t.height/2,{steps:5});
- // A drag that lands while the map is refreshing does not register; callers retry, so do not fail here
  await page.locator('.map-lines path.warn').waitFor({timeout:5000}).catch(()=>{});
  if(release){await page.mouse.up();}
 }
@@ -195,14 +181,13 @@ async function dragSiteToEmpty(page,siteId){
 }
 const dialog=page=>page.getByRole('dialog');
 async function reverify(page){const d=page.getByRole('dialog');await d.getByLabel('Password').fill('pw');await d.getByLabel('Authenticator code').fill('123456');await d.getByRole('button',{name:'Verify and continue'}).click();await d.getByRole('group',{name:'Please confirm it is you'}).waitFor({state:'detached'});}
-async function trapped(page){ // focus stays inside the open dialog after several Tab presses
+async function trapped(page){
  for(let i=0;i<8;i++){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('dialog')),true,'focus trapped');}
 }
 async function moveFlow(page,scheme){
  Object.assign(mock,{previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',blockA:false,changeOnce:false,dnsWrong:false,needNginx:false,jobStatus:'running',installs:[]});
  const save=page.getByRole('button',{name:'Save changes'});
  assert.equal(await save.isDisabled(),true,'save starts disabled');
- // Keyboard path: focus a site, press Enter, choose a server
  await page.locator(`.map-site[data-site="${SHOP}"]`).focus();await page.keyboard.press('Enter');
  await page.locator('.map-panel').getByRole('button',{name:'Move to…'}).click();
  await dialog(page).getByRole('heading',{name:'Move shop.example.com to'}).waitFor();
@@ -214,14 +199,12 @@ async function moveFlow(page,scheme){
  await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  assert.equal(await save.isDisabled(),true);
- // Blocked target: greyed with the reason; nothing pending
  await dragSite(page,SHOP,'Quiet server',false);
  await page.locator('.map-server.blocked').getByText('This server is not connected. Reconnect it first.').waitFor();
  await shot(page,scheme,'1440-1-drag-blocked');
  await page.mouse.up();
  await page.getByText(/cannot move to Quiet server.*not connected/).waitFor();
  assert.equal(await save.isDisabled(),true,'blocked target keeps save off');
- // Valid target
  await dragSite(page,SHOP,'media-box',false);
  await page.locator('.map-server.target').waitFor();
  await shot(page,scheme,'1440-2-drag');
@@ -230,14 +213,12 @@ async function moveFlow(page,scheme){
  await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
  assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),1);
  await shot(page,scheme,'1440-3-pending');
- // Review dialog: simple summary, advanced collapsed
  await save.click();
  await dialog(page).getByRole('heading',{name:'Ready to move'}).waitFor();
  const d=dialog(page);
  await assertQuietFooters(d,'Move preview footer');
  const gap=await d.evaluate(e=>({sheet:e.getBoundingClientRect().height,body:e.querySelector('.map-dialog-body').scrollHeight+e.querySelector('.map-dialog-foot').offsetHeight}));
  assert.ok(gap.sheet<=gap.body+2,'the move preview fits its content, no empty gap above the buttons: '+JSON.stringify(gap));
- // The toolbar actions are text links too: Cancel, Undo, Tidy up and Coverage have no box and only Save changes is filled.
  assert.deepEqual(await page.locator('.map-toolbar button').evaluateAll(bs=>bs.filter(b=>!b.classList.contains('link-action')).map(b=>b.textContent.trim())),['Save changes'],'only Save changes is a real button in the toolbar');
  await d.getByText('shop.example.com',{exact:false}).first().waitFor();
  await d.getByText('3 minutes').waitFor();await d.getByText('30 s').waitFor();await d.getByText('7 days').waitFor();
@@ -262,14 +243,12 @@ async function moveFlow(page,scheme){
  assert.equal(await cfBox.isChecked(),true);await cfBox.uncheck();
  await shot(page,scheme,'1440-5-advanced');
  await trapped(page);
- // Escape cancels and focus returns to the opener
  await page.keyboard.press('Escape');await dialog(page).waitFor({state:'detached'});
  await page.waitForFunction(()=>document.activeElement?.textContent==='Save changes');
- // Move: start, progress, DNS wait, done
  await save.click();await d.getByRole('heading',{name:'Ready to move'}).waitFor();
  await d.getByRole('button',{name:'Advanced settings'}).click();await d.getByText('Cloudflare token: Saved').waitFor();await d.getByLabel('REDIS_HOST').check();
  await d.getByLabel('Ask me before switching').check();
-mock.changeOnce=true;mock.needReauth=true; // the servers changed since the preview; first the sign-in check is asked for
+mock.changeOnce=true;mock.needReauth=true;
  mock.forceAnyway=true;
  await d.getByRole('button',{name:'Move',exact:true}).click();
  await d.getByRole('group',{name:'Please confirm it is you'}).waitFor();
@@ -314,7 +293,6 @@ mock.needReauth=true;await d.getByRole('button',{name:'Switch now'}).click();
  assert.ok(mock.continues.includes('dns'));mock.dnsWrong=false;
  mock.phase='done';
  await d.getByText('The domain points to the new server.').waitFor({timeout:6000});
- // Switch back is offered from `actions`; then the old copy can be removed after 7 days
  await d.getByRole('button',{name:'Switch back'}).click();
  await d.getByRole('heading',{name:'Switch back to office-box?'}).waitFor();
 await d.getByText('stay on media-box (not copied back)',{exact:false}).waitFor();
@@ -349,9 +327,7 @@ mock.needReauth=true;await rm.click();
  mock.listMoves=[];mock.askRemove=false;
  await d.getByRole('button',{name:'Close'}).click();await dialog(page).waitFor({state:'detached'});
  assert.equal(await save.isDisabled(),true,'pending cleared after finish');
- // Cancel path
  mock.phase='running';
- // The map refreshes after Close; retry the drag until it registers as a pending change
  for(let i=0;i<5&&await save.isDisabled();i++){await page.waitForLoadState('networkidle');await dragSite(page,SHOP,'media-box');}
  await save.click();
  await d.getByRole('button',{name:'Move',exact:true}).click();
@@ -359,7 +335,6 @@ mock.needReauth=true;await rm.click();
  await d.getByRole('heading',{name:'Move cancelled'}).waitFor({timeout:6000});
  assert.equal(mock.cancels.length,1);
  await d.getByRole('button',{name:'Close'}).click();
- // Long downtime: warning and "Move anyway"
 mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByText('This app is already being moved. Wait for that move to finish.').waitFor();
  await d.getByRole('button',{name:'Cancel'}).click();mock.siteMoving=false;
@@ -372,7 +347,6 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await go.click();
  await d.getByRole('heading',{name:'Moving shop.example.com'}).waitFor();
  assert.equal(mock.starts.at(-1).body.moveAnyway,true,'Move anyway is sent');
- // Failure, undo and attention states
  mock.phase='cancelling';
  await d.getByRole('heading',{name:'Cancelling the move'}).waitFor({timeout:6000});
  assert.equal(await d.getByRole('button',{name:'Cancelling...'}).isDisabled(),true);
@@ -389,14 +363,12 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('heading',{name:'Move undone'}).waitFor({timeout:6000});
  await d.getByText('Your app is back on the old server.').first().waitFor();
  await d.getByRole('button',{name:'Close'}).click();
- // Blocked at review time: plain red sentence, no Move
  await dragSite(page,SHOP,'media-box');mock.blockA=true;await save.click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();
  await d.getByRole('alert').getByText('This server is not connected. Reconnect it first.').waitFor();
  assert.equal(await d.getByRole('button',{name:'Move',exact:true}).isDisabled(),true);
  await shot(page,scheme,'1440-9-blocked');
  await d.getByRole('button',{name:'Cancel'}).click();mock.blockA=false;
- // Owner and file-permission findings: a warning, and Move stays off until "I checked these" is ticked
  mock.ownership='warn';
  await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('heading',{name:'Ready to move'}).waitFor();
@@ -414,7 +386,6 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  mock.phase='rolled_back';
  await d.getByRole('heading',{name:'Move undone'}).waitFor({timeout:6000});
  await d.getByRole('button',{name:'Close'}).click();
- // A probe that failed blocks: no tick to offer
  mock.ownership='block';
  await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();
@@ -431,20 +402,16 @@ async function stateIsClean(page,label){
  assert.equal(await page.locator('.map-lines path.warn, .map-lines path.pending').count(),0,label+': no changed line');
  assert.equal(await page.locator('.map-site.lost').count(),0,label+': no site is unconnected');
 }
-// Details and add panels: one at a time, same size, Escape and Close, focus returns to what opened them.
 async function panelChecks(page,scheme){
  const panel=page.locator('.map-panel'),save=page.getByRole('button',{name:'Save changes'});
  const sizes=[];
  const size=async()=>{const b=await panel.boundingBox();sizes.push([Math.round(b.width),Math.round(b.height)])};
- // Clicking a node opens its details and never starts a change
  await page.locator(`.map-site[data-site="${SHOP}"]`).click();
  await panel.getByRole('heading',{name:'shop.example.com'}).waitFor();
  assert.equal(await panel.getByRole('heading',{name:'shop.example.com'}).evaluate(e=>document.activeElement===e),true,'panel title is focused on open');
  await panel.getByText('PostgreSQL 16.2 · shop_db').waitFor();await panel.getByText('Redis 7.4.1').waitFor();
  assert.equal(await panel.getByText('Generic').count()+await panel.getByText('app',{exact:true}).count(),0,'only detected databases are listed');
- // Databases are label/value rows; the mode comes from the app's data (no online-dumps switch: the stopped file copy)
  await panel.locator('dt',{hasText:'Redis 7.4.1'}).waitFor();assert.equal(await panel.locator('dt',{hasText:'Redis 7.4.1'}).locator('xpath=following-sibling::dd').innerText(),'Stopped file copy');
- // The header status line is the one source of the last backup: no separate Last backup row
  await panel.getByText(/^Backed up Today /).waitFor();assert.equal(await panel.locator('dt',{hasText:/^Last backup$/}).count(),0,'no duplicate Last backup row');
  assert.equal(await panel.locator('dd',{hasText:/^3$/}).count(),1,'containers show a count, never indexes');
  assert.equal(await panel.getByText('1, 2, 3').count(),0);
@@ -454,20 +421,17 @@ async function panelChecks(page,scheme){
  assert.equal(await page.locator('.map-lines path.warn, .map-lines path.pending').count(),0);
  assert.equal(await page.locator('.map-db, .map-domain').count(),0,'no database or domain nodes');
  await size();await shot(page,scheme,'1440-2a-details-site');
- // Only one panel at a time: a server replaces it. Escape closes it and focus returns to the node
  await page.locator('.map-server[data-node="server:b"]').click();
  await panel.getByRole('heading',{name:'office-box'}).waitFor();assert.equal(await panel.count(),1);
  await panel.getByText('Docker').first().waitFor();await size();
  await page.keyboard.press('Escape');await panel.waitFor({state:'detached'});
  await page.waitForFunction(()=>document.activeElement?.dataset?.node==='server:b');
- // Keyboard: Enter on a node
  await page.locator('.map-storage').first().focus();await page.keyboard.press('Enter');
  await panel.getByRole('heading',{name:'nas-backup'}).waitFor();await panel.getByText('Backed up here').waitFor();
  await panel.getByText('shop.example.com').waitFor();await size();
  assert.equal(await panel.getByRole('button',{name:'Open storage'}).count(),1);
  await panel.getByRole('button',{name:'Close'}).click();await panel.waitFor({state:'detached'});
  await page.waitForFunction(()=>document.activeElement?.dataset?.node==='storage:t1');
- // Server tools: a missing one offers Install, using the install flow
  await page.locator('.map-server[data-node="server:a"]').click();
  await panel.getByText('27.0.1').waitFor();await panel.getByText('Missing').waitFor();await panel.getByText('Installed').waitFor();
  await size();await shot(page,scheme,'1440-2b-details-server');
@@ -485,7 +449,6 @@ async function panelChecks(page,scheme){
  assert.equal(mock.tests,1,'server is checked again');
  await panel.getByRole('heading',{name:'media-box'}).waitFor();
  await panel.getByRole('button',{name:'Close'}).click();
- // "+" at the top right: add a server or backup storage with the existing screens
  const plus=page.getByRole('button',{name:'Add to the map'});
  await plus.click();
  await panel.getByRole('heading',{name:'Add to the map'}).waitFor();
@@ -499,7 +462,6 @@ async function panelChecks(page,scheme){
  await plus.click();await panel.getByRole('button',{name:/^Server/}).click();
  await page.getByRole('dialog',{name:'Connect a server'}).waitFor();
  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('dialog').waitFor({state:'detached'});
- // "+" on a server: discovered sites that are not added yet
  assert.equal(await page.locator('.map-plus').count(),4,'+ beside every server, also those with sites');
  await page.locator('[data-node="server:a"]').focus();await page.keyboard.press('Enter');await panel.getByRole('button',{name:'Add an app found here'}).click();
  await panel.getByRole('heading',{name:'Add to media-box'}).waitFor();
@@ -510,21 +472,18 @@ async function panelChecks(page,scheme){
  await panel.getByRole('searchbox',{name:'Search'}).fill('crm');
  assert.equal(await panel.locator('.map-row').filter({hasNotText:'New site'}).count(),1,'search filters sites');
  await panel.getByRole('searchbox',{name:'Search'}).fill('');
- // Footer: "Not listed?" on the left, "Discover again" on the right edge
  const pb=await panel.boundingBox(),nl=await panel.getByText('Not listed?').boundingBox(),da=await panel.getByRole('button',{name:'Discover again'}).boundingBox();
  assert.ok(nl.x-pb.x<=32,'Not listed? on the left');assert.ok(pb.x+pb.width-(da.x+da.width)<=32,'Discover again on the right edge');
  const before=mock.discovers;await panel.getByRole('button',{name:'Discover again'}).click();
  await page.waitForFunction(n=>true,before);await panel.getByText('Found on this server (3)').waitFor();
  assert.ok(mock.discovers>before,'discovery runs again');
  for(const z of sizes)assert.deepEqual(z,sizes[0],'every panel is the same size');
- // A row opens the existing Add app wizard with that site already chosen
  await panel.getByRole('button',{name:/crm.example.com/}).click();
  await panel.waitFor({state:'detached'});
  const w=page.getByRole('dialog',{name:'Discover & add an app'});await w.waitFor();
  await w.getByRole('button',{name:'Select app crm.example.com'}).waitFor();
  await page.waitForFunction(()=>document.querySelector('[aria-label="Select app crm.example.com"]')?.getAttribute('aria-pressed')==='true');
  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('dialog').waitFor({state:'detached'});
- // Open server goes to the existing Servers page, then back to the map
  await page.locator('.map-server[data-node="server:b"]').click();
  await panel.getByRole('button',{name:'Open server'}).click();
  await page.getByRole('heading',{level:1,name:'Servers'}).waitFor();
@@ -535,7 +494,6 @@ async function panelChecks(page,scheme){
 
 async function reconnectChecks(page,scheme){
  const save=page.getByRole('button',{name:'Save changes'});
- // Pull the line off the server and let go in empty space: not connected, save is off with the reason
  await dragSiteToEmpty(page,'3');
  await page.locator('.map-site.lost').waitFor();
  await page.getByText('Connect every app to a server to save').waitFor();
@@ -545,27 +503,22 @@ async function reconnectChecks(page,scheme){
  assert.equal(await page.locator('.map-lines path.wire').count(),4,'other lines stay');
  assert.equal((await save.evaluate(e=>getComputedStyle(e).backgroundColor))===(await page.getByRole('button',{name:'Cancel',exact:true}).evaluate(e=>getComputedStyle(e).backgroundColor)),false,'save looks disabled');
  await shot(page,scheme,'1440-3b-not-connected');
- // Only one change at a time
  const p5=await page.locator('[data-port-site="5"]').first().boundingBox();await page.mouse.move(p5.x+p5.width/2,p5.y+p5.height/2);await page.mouse.down();
  await page.getByText('Save or cancel the current change first.').waitFor();
  await page.mouse.up();
- // Cancel restores the line
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  await stateIsClean(page,'after cancel');
  assert.equal(await page.locator('.map-lines path.wire').count(),5,'line restored');
- // Dropping it back on its own server undoes the change
  await dragSiteToEmpty(page,'3');await page.locator('.map-site.lost').waitFor();
  await dragSite(page,'3','office-box');
  await page.locator('.map-live',{hasText:'stays on office-box'}).waitFor();
  await stateIsClean(page,'back on its own server');
- // Reconnect to a different server: the existing move, save is on and the warning is gone
  await dragSiteToEmpty(page,'3');await page.locator('.map-site.lost').waitFor();
  await dragSite(page,'3','media-box');
  await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
  assert.equal(await page.getByText('Connect every app to a server to save').count(),0);
  assert.equal(await page.locator('.map-lines path.pending').count(),1,'new line');
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
- // Keyboard: Delete disconnects, Enter opens "Connect to", the sheet connects
  const card=page.locator('.map-site[data-site="3"]');
  await card.focus();await page.keyboard.press('Delete');
  await page.locator('.map-site.lost').waitFor();
@@ -592,7 +545,6 @@ async function installFlow(page,scheme){
  await measure();
  await shot(page,scheme,'1440-9b-install-needed');
  assert.equal(await d.getByRole('button',{name:'Install nginx'}).count(),1);
- // Show command: code box, Copy, Check again
  await d.getByRole('button',{name:'Show command'}).click();
  await d.getByRole('heading',{name:'Install nginx yourself'}).waitFor();
  await d.getByText('sudo apt-get update && sudo apt-get install -y nginx').waitFor();
@@ -600,7 +552,6 @@ async function installFlow(page,scheme){
  await measure();await shot(page,scheme,'1440-9c-command');
  await d.getByRole('button',{name:'Close'}).click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();
- // Install: needs a fresh sign-in check, then the progress
  await d.getByRole('button',{name:'Install nginx'}).click();
  await d.getByRole('heading',{name:'Install nginx on media-box'}).waitFor();
  await measure();
@@ -618,14 +569,12 @@ async function installFlow(page,scheme){
  await d.getByRole('heading',{name:'nginx is installed'}).waitFor({timeout:6000});
  await d.getByRole('button',{name:'Check again'}).click();
  await d.getByRole('heading',{name:'Ready to move'}).waitFor();
- await measure();sizes.pop();feet.pop(); // the ready-to-move preview is as tall as its content; only the install steps share one size
+ await measure();sizes.pop();feet.pop();
  for(const s of sizes){assert.equal(s.width,sizes[0].width,'same sheet width');assert.equal(s.height,sizes[0].height,'same sheet height');assert.equal(s.x,sizes[0].x);assert.equal(s.y,sizes[0].y)}
  for(const f of feet)assert.deepEqual(f.at(-1),feet[0].at(-1),'primary button in the same place on every step');
- // The secondary action is a text link: its width follows its words, so only its row stays the same (its right edge sits a fixed gap left of the main button).
  for(const f of feet){assert.equal(f.at(-2)[1],feet[0].at(-2)[1],'secondary link on the same row on every step');assert.equal(f.at(-2)[3],feet[0].at(-2)[3],'secondary link the same height on every step')}
  await d.getByRole('button',{name:'Cancel'}).click();
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
- // Unsupported systems: a plain note, no Install button; the command only when it is known
  mock.needNginx=true;mock.unsupported=true;
  await dragSite(page,SHOP,'media-box');await save.click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();
@@ -653,14 +602,12 @@ async function installFlow(page,scheme){
  mock.needNginx=false;mock.unsupported=false;
 }
 
-// ---- Alerts (alert channels: a node is one provider plus one Connection) --------------------------------------------
 const portCentre=async(page,sel)=>{const b=await page.locator(sel).first().boundingBox();return [b.x+b.width/2,b.y+b.height/2]};
 async function dragAlert(page,from,nodeId){
  const [x,y]=await portCentre(page,`[data-alert-src="${from}"]`),t=await page.locator(`.map-alert[data-alert="${nodeId}"]`).boundingBox();
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(t.x+t.width/2,t.y+t.height/2,{steps:6});
  await page.locator('.map-alert.target').waitFor();await page.mouse.up();
 }
-// A point on a line's stroke, in screen pixels
 async function pointOnLine(page,ruleId){
  return page.evaluate(id=>{const p=document.querySelector(`.rule-hit[data-node="rule:${id}"]`),pt=p.getPointAtLength(p.getTotalLength()*0.5),m=p.getScreenCTM();return [m.a*pt.x+m.c*pt.y+m.e,m.b*pt.x+m.d*pt.y+m.f]},ruleId);
 }
@@ -677,20 +624,16 @@ async function alertsFlow(scheme){
  assert.equal(await page.locator('.rule-g').count(),4,'one line per rule');
  assert.equal(await page.locator('.map-lines text').count(),0,'no text on lines');
  await fits(page,'alerts map');
- // One output circle per node, at most one input circle
  const handles=await page.evaluate(()=>{const o={};document.querySelectorAll('[data-handle]').forEach(h=>{o[h.dataset.handle]=(o[h.dataset.handle]||0)+1});return o});
  for(const [k,n] of Object.entries(handles))assert.equal(n,1,'one circle for '+k);
  for(const id of ['docknest','fr','ash','nas','s1','s2','s3','s4','s5'])assert.ok(handles['out:'+id]===1,'one output circle on '+id);
  assert.ok(['s1','s2','s3','s4','s5'].every(id=>handles['in:'+id]===1)&&!handles['in:fr']&&!handles['in:docknest'],'inputs on sites only');
- // Lines are smooth curves from output port to input port, like a workflow canvas: they may pass behind other cards but never run over their own source card
  const cards=await page.evaluate(()=>[...document.querySelectorAll('.map-server,.map-site,.map-storage,.map-alert,.map-docknest')].map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.node||e.dataset.site,x:r.x,y:r.y,w:r.width,h:r.height}}));
  const hits=await page.evaluate(cs=>{const out=[];document.querySelectorAll('.rule-hit').forEach(p=>{const L=p.getTotalLength(),m=p.getScreenCTM(),at=d=>{const q=p.getPointAtLength(d);return [m.a*q.x+m.e,m.d*q.y+m.f]},[x0,y0]=at(0),src=cs.find(c=>Math.abs(x0-(c.x+c.w))<6&&y0>c.y&&y0<c.y+c.h);if(!src)out.push(p.dataset.node+' does not start on a card edge');for(let i=0;i<=L;i+=4){const [x,y]=at(i);if(src&&x>src.x+3&&x<src.x+src.w-3&&y>src.y+3&&y<src.y+src.h-3)out.push(p.dataset.node+' over its own source '+src.id)}});return out},cards);
  assert.deepEqual([...new Set(hits)],[],'every rule line starts on a card edge and never runs over its source card');
- // A failed node says so in its caption; the provider is the node's caption otherwise
  await page.locator('.map-alert[data-alert="c2"] .map-caption.warn').getByText('Last message failed').waitFor();
  await page.locator('.map-alert[data-alert="c1"] .map-caption').getByText('Telegram').waitFor();
  await shot(page,scheme,'1440-alerts-map');
- // Alert node panel: name, provider and Connection, test, tabs; no secret anywhere, no delete and no "Last result"
  await page.locator('.map-alert[data-alert="c1"]').focus();await page.keyboard.press('Enter');
  const panel=apanel(page);await panel.getByRole('heading',{name:'Ops chat'}).waitFor();
  await panel.getByRole('tab',{name:'Settings'}).waitFor();await panel.getByRole('tab',{name:'Sends when'}).waitFor();
@@ -700,7 +643,6 @@ async function alertsFlow(scheme){
  await panel.getByRole('button',{name:'Send test'}).click();await panel.getByText('Delivered.').waitFor();
  await shot(page,scheme,'1440-alerts-settings');
  alertsDb.testFail=true;await panel.getByRole('button',{name:'Send test'}).click();await panel.getByText(/Open the bot in Telegram and press Start/).waitFor();alertsDb.testFail=false;
- // The Connection list opens downward with that provider's Connections and "New connection"
  await combo(panel,'Connection').click();const pop=page.locator('.cx-pop');await pop.waitFor();
  assert.deepEqual(await pop.getByRole('option').allTextContents(),['Ops botUsed by Ops chat']);await pop.getByRole('button',{name:'New connection'}).waitFor();
  const cb=await combo(panel,'Connection').boundingBox(),pb=await pop.boundingBox();assert.ok(pb.y>=cb.y+cb.height,'opens downward');
@@ -713,11 +655,9 @@ async function alertsFlow(scheme){
   assert.deepEqual(await fieldset.locator('label.map-check').allTextContents(),EVENTS_FOR[kind].map(e=>EVENT_LABEL[e]),kind+' events');
  }
  await shot(page,scheme,'1440-alerts-sends');
- // Cancel discards every change
  await panel.getByRole('checkbox',{name:'Update available'}).uncheck();await panel.getByRole('button',{name:'Disconnect Frankfurt-1'}).click();
  await panel.getByRole('button',{name:'Cancel'}).click();
  assert.equal(alertsDb.calls.filter(c=>/rule/.test(c[0])).length,0,'cancel changes nothing');
- // Draw a line from a site: the panel opens with the new source and the defaults (backup failed, restore test failed)
  await page.getByRole('button',{name:'Fit to screen'}).click();
  await dragAlert(page,'site:s2','c2');
  await panel.getByRole('heading',{name:'Team inbox'}).waitFor();
@@ -725,23 +665,18 @@ async function alertsFlow(scheme){
  assert.deepEqual(await block.locator('input:checked').evaluateAll(l=>l.map(x=>x.parentElement.textContent)),['Backup failed','Restore test failed']);
  assert.equal(alertsDb.rules.length,4,'nothing is saved until Save');
  await block.getByRole('checkbox',{name:'Backup succeeded'}).check();
- // Certificate alerts (2.14): both events are offered for a site and saved in catalogue order
  await block.getByRole('checkbox',{name:'Certificate expiring'}).check();await block.getByRole('checkbox',{name:'Certificate renewal failed'}).check();
  await panel.getByRole('button',{name:'Save'}).click();await panel.waitFor({state:'detached'});
  assert.ok(alertsDb.calls.some(c=>c[0]==='rule'&&JSON.parse(c[1]).nodeId==='c2'&&JSON.parse(c[1]).sourceId==='s2'&&JSON.parse(c[1]).events.join()==='backup.failed,backup.succeeded,restore_test.failed,certificate.expiring,certificate.renewal_failed'),'rule saved with nodeId');
  await page.waitForFunction(()=>document.querySelectorAll('.rule-g').length===5);
- // A server starts with the four failures, DockNest with those and the update
  await dragAlert(page,'server:ash','c1');await panel.locator('fieldset[data-src="server:ash"]').waitFor();
  assert.deepEqual(await panel.locator('fieldset[data-src="server:ash"] input:checked').evaluateAll(l=>l.map(x=>x.parentElement.textContent)),['Backup failed','Restore test failed','Server unreachable','Disk almost full']);
  await panel.getByRole('button',{name:'Cancel'}).click();
- // Click a line: the panel opens on that source; remove it and save
  const [lx,ly]=await pointOnLine(page,'r3');await page.mouse.click(lx,ly);
  await panel.getByRole('heading',{name:'Team inbox'}).waitFor();await panel.locator('fieldset[data-src="site:s1"]').waitFor();
  await panel.getByRole('button',{name:'Disconnect cinderbean.com'}).click();await panel.getByRole('button',{name:'Save'}).click();await panel.waitFor({state:'detached'});
  assert.ok(alertsDb.calls.some(c=>c[0]==='rule-delete'&&c[1]==='r3'));
- // Keyboard: lines are focusable and Enter opens the node
  await page.locator('.rule-hit').first().focus();await page.keyboard.press('Enter');await panel.waitFor();await panel.getByRole('button',{name:'Cancel'}).click();
- // Add a node from "+": provider first, then a new Connection through the dialog, with re-verification
  await page.getByRole('button',{name:'Add to the map'}).click();
  await panel.getByRole('button',{name:/Alert node/}).click();
  await panel.getByRole('heading',{name:'New alert node'}).waitFor();
@@ -758,14 +693,12 @@ async function alertsFlow(scheme){
  alertsDb.needReauth=true;await d.getByRole('button',{name:'Save'}).click();await d.getByText('Please confirm it is you').waitFor();
  await shot(page,scheme,'1440-alerts-reauth');
  await d.getByLabel('Password').fill('pw');await d.getByLabel('Authenticator code').fill('123456');await d.getByRole('button',{name:'Verify and continue'}).click();await d.waitFor({state:'detached'});
- // The dialog closes first; the panel picks the new Connection once its list has reloaded (web/map/Alerts.jsx onSaved).
  await combo(panel,'Connection').filter({hasText:/My WhatsApp/}).waitFor({timeout:10000}).catch(()=>{});
  assert.match(await combo(panel,'Connection').textContent(),/My WhatsApp/,'the new Connection is chosen');
  await panel.getByLabel('Name',{exact:true}).fill('Ops WhatsApp');
  await panel.getByRole('button',{name:'Save'}).click();await panel.waitFor({state:'detached'});
  assert.equal(await page.locator('.map-alert').count(),3,'the new node is on the map');
  assert.ok(!alertsDb.calls.some(c=>c[0]==='create'&&/EAAG/.test(c[1])),'no secret goes in a node');
- // Delete on the grid: a node with sources asks first; one without goes at once, with Undo
  await page.locator('.map-alert[data-alert="c1"]').focus();await page.keyboard.press('Delete');
  await sheet(page).getByRole('heading',{name:'Delete Ops chat?'}).waitFor();await sheet(page).getByText('It stops alerts from 2 sources.',{exact:false}).waitFor();
  await shot(page,scheme,'1440-alerts-delete');
@@ -774,10 +707,8 @@ async function alertsFlow(scheme){
  await node.hover();await node.getByRole('button',{name:'Delete Ops WhatsApp'}).click();
  await page.locator('.map-undo').getByText('Ops WhatsApp is deleted.').waitFor();assert.equal(await page.locator('.map-alert').count(),2);
  await page.locator('.map-undo').getByRole('button',{name:'Undo'}).click();await page.waitForFunction(()=>document.querySelectorAll('.map-alert').length===3);
- // Typing in a field never deletes a node
  await page.locator('.map-alert[data-alert="c2"]').focus();await page.keyboard.press('Enter');await panel.getByLabel('Name',{exact:true}).press('Backspace');
  assert.equal(alertsDb.calls.filter(c=>c[0]==='delete').length,1,'Backspace in the name field deletes nothing');await panel.getByRole('button',{name:'Cancel'}).click();
- // Keyboard and phone path: a server's details -> Add alert -> pick a node
  await page.locator('[data-node="server:nas"]').focus();await page.keyboard.press('Enter');
  await panel.getByRole('button',{name:'Add alert'}).click();
  await sheet(page).getByRole('heading',{name:'Send alerts from Home NAS to'}).waitFor();
@@ -790,21 +721,17 @@ async function layoutFlow(scheme){
  resetAlerts(true);
  const {context,page}=await open({scheme,appState:alertState});
  await page.locator('.map-site[data-site="s2"]').waitFor();
- // Every line is solid
  const dashes=await page.evaluate(()=>[...document.querySelectorAll('.map-lines .wire,.map-lines .backup,.map-lines .rule')].map(p=>getComputedStyle(p).strokeDasharray));
  assert.ok(dashes.length>8&&dashes.every(d=>d==='none'),'all lines are solid');
- // Hover a server: its whole path lights and the rest dims; Escape clears
  await page.locator('.map-server',{hasText:'Frankfurt-1'}).hover();
  assert.ok(await page.locator('.map-lines .lit').count()>=3,'connected lines light up');assert.ok(await page.locator('.map-lines .dim').count()>0,'other lines dim');
  assert.ok(await page.locator('.map-site.lit').count()>=2,'sites at the ends light up');
  await page.mouse.move(5,5);assert.equal(await page.locator('.map-lines .lit').count(),0);
- // Selecting persists until the empty canvas is clicked or Escape is pressed
  await page.locator('.map-site[data-site="s2"]').click();await page.locator('.map-panel').waitFor();
  await page.mouse.move(5,5);assert.ok(await page.locator('.map-lines .lit').count()>0,'selection stays');
  await page.keyboard.press('Escape');await page.waitForTimeout(200);assert.equal(await page.locator('.map-lines .lit').count(),0);
  await page.locator('.map-site[data-site="s2"]').click();const vp=await page.locator('.map-viewport').boundingBox();
  await page.mouse.click(vp.x+8,vp.y+8);assert.equal(await page.locator('.map-lines .lit').count(),0,'a click on the empty canvas clears it');
- // Drag a node by its body while editing: snaps to the 16 px grid, never opens the panel, undo and redo, Tidy up re-sorts
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'Fit to screen'}).click();
  const node=page.locator('.map-site[data-site="s2"]'),before=await node.boundingBox();
  assert.equal(await page.getByRole('button',{name:'Tidy up'}).isDisabled(),false,'Tidy up is always clickable');assert.equal(await page.getByRole('button',{name:'Undo'}).isDisabled(),true,'nothing to undo yet');
@@ -815,13 +742,11 @@ async function layoutFlow(scheme){
  await page.keyboard.press('Control+Shift+z');await page.waitForTimeout(150);assert.ok((await node.boundingBox()).x-before.x>60,'redo');
  await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(150);const tidy=await node.boundingBox();assert.ok(Math.abs(tidy.x-before.x)<6&&Math.abs(tidy.y-before.y)<6,'Tidy up re-sorts at once');
  await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(150);assert.ok((await node.boundingBox()).x-before.x>60,'undo after Tidy up brings the layout back');
- // Drag an item from "+" onto the canvas: a ghost node and the matching flow; Cancel removes the ghost
  await page.getByRole('button',{name:'Add to the map'}).click();
  await page.locator('.map-panel').getByRole('button',{name:/Alert node/}).dragTo(page.locator('.map-viewport'),{targetPosition:{x:300,y:400}});
  await page.locator('.map-ghost').waitFor();await page.locator('.map-panel').getByRole('heading',{name:'New alert node'}).waitFor();
  await shot(page,scheme,'1440-alerts-ghost');
  await page.locator('.map-panel').getByRole('button',{name:'Cancel'}).click();assert.equal(await page.locator('.map-ghost').count(),0,'Cancel removes the ghost');await page.locator('.map-panel').waitFor({state:'detached'});await page.waitForTimeout(50);
- // Details: only what DockNest already knows, with copy buttons
  await page.locator('[data-node="server:fr"]').focus();await page.keyboard.press('Enter');
  const panel=page.locator('.map-panel');
  for(const t of ['fra.example.invalid','Port 22, user root','x86_64','90.2 GB free of 172 GB'])await panel.getByText(t).waitFor();
@@ -830,12 +755,10 @@ async function layoutFlow(scheme){
  await panel.getByRole('link',{name:'cinderbean.com',exact:true}).waitFor();await panel.getByRole('button',{name:'Copy cinderbean.com',exact:true}).waitFor();await panel.getByText('432 MB').waitFor();await panelShot(panel,scheme,'site-1440');await copyLayout(panel);await panel.getByText(/Next run/).waitFor();await shot(page,scheme,'1440-details-site');
  await page.keyboard.press('Escape');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();await panel.getByText('Last upload').waitFor();
  await context.close();
- // Operators cannot move nodes: a body drag only pans
  {const {context:c2,page:p2}=await open({role:'operator',appState:alertState});await p2.locator('.map-site[data-site="s2"]').waitFor();assert.equal(await p2.getByRole('button',{name:'Tidy up'}).count(),0,'no layout buttons for operators');
   const b0=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s0=await p2.locator('.map-server').first().boundingBox();await p2.mouse.move(b0.x+30,b0.y+30);await p2.mouse.down();await p2.mouse.move(b0.x+130,b0.y+130,{steps:4});await p2.mouse.up();
   const b1=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s1=await p2.locator('.map-server').first().boundingBox();assert.ok(Math.abs((b1.x-b0.x)-(s1.x-s0.x))<1,'the whole map panned, the node did not move on its own');await c2.close();}
 }
-// Nodes glide when the arrangement changes: positions in between, ending at the automatic layout, lines following
 async function glideTest(scheme){
  resetAlerts(true);
  const {context,page}=await open({scheme,appState:alertState,motion:true});
@@ -851,8 +774,6 @@ async function glideTest(scheme){
  assert.ok(lines>=6,'the lines follow while it moves ('+lines+')');
  await context.close();
 }
-// Free drag: a node goes left of and above the automatic layout (no wall at 0), stays there after a reload, and Tidy up arranges
-// everything neatly again. Mouse and touch at 1280 px; at 390 px the Map is the list, with nothing to drag.
 async function freeDragTest(){
  resetAlerts(true);
  const place=loc=>loc.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
@@ -862,8 +783,7 @@ async function freeDragTest(){
  const viewBox=page=>page.locator('.map-lines').evaluate(e=>e.getAttribute('viewBox').split(' ').map(Number));
  const {context,page}=await open({width:1280,height:800,appState:alertState});
  const node=page.locator('.map-site[data-site="s2"]');await node.waitFor();
- const auto=await place(node),vp=await page.locator('.map-viewport').boundingBox();await page.getByRole('button',{name:'Fit to screen'}).click();for(let i=0;i<3;i++)await page.getByRole('button',{name:'Zoom out'}).click(); // zoomed out by hand: Fit itself stops at 80%
- // Drag to the top left corner, pan the view with the arrow keys, drag again: well past the old edge at 0
+ const auto=await place(node),vp=await page.locator('.map-viewport').boundingBox();await page.getByRole('button',{name:'Fit to screen'}).click();for(let i=0;i<3;i++)await page.getByRole('button',{name:'Zoom out'}).click();
  for(let i=0;i<2;i++){
   const b=await node.boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(vp.x+40,vp.y+40,{steps:8});await page.mouse.up();
   await page.locator('.map-viewport').focus();for(let k=0;k<5;k++){await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowUp')}
@@ -880,7 +800,6 @@ async function freeDragTest(){
  assert.deepEqual((await viewBox(page)).slice(0,2),[0,0],'and the canvas starts at 0 again');
  await reopen(page);assert.deepEqual(await place(node),auto,'Tidy up is kept after a reload');
  await context.close();
- // Touch: the same drag with a finger
  {const {context:c,page:p}=await open({width:1280,height:800,appState:alertState,touch:true});const n=p.locator('.map-site[data-site="s2"]');await n.waitFor();
   await p.getByRole('button',{name:'Fit to screen'}).click();for(let i=0;i<3;i++)await p.getByRole('button',{name:'Zoom out'}).click();const a=await place(n),b=await n.boundingBox(),v=await p.locator('.map-viewport').boundingBox(),cdp=await c.newCDPSession(p);
   const x0=b.x+b.width/2,y0=b.y+b.height/2,touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y,id:1}]});
@@ -889,21 +808,17 @@ async function freeDragTest(){
  {const {context:c,page:p}=await open({width:390,height:844,appState:alertState});await p.locator('.map-list').waitFor();assert.equal(await p.locator('.map-canvas').count(),0,'phones get the list');await fits(p,'free drag 390');await c.close();}
 }
 async function alertsOperatorAndEmpty(){
- // Operators get no alert data while the setting is off, so the Map is the plain one for them
  resetAlerts(true);
  {const {context,page}=await open({role:'operator',appState:alertState});await page.locator('.map-site').first().waitFor();assert.equal(await page.locator('.map-alert,.map-docknest,.rule-g,[data-alert-src]').count(),0,'operators see no alert nodes');
   assert.equal(await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Connections',exact:true}).count(),0,'no Connections page');await context.close();}
- // With "Operators can manage alerts" on: nodes and lines, the Connections page, and "+" offers alerts but no servers
  resetAlerts(true);alertsDb.access=true;
  {const {context,page}=await open({role:'operator',appState:alertState});await page.locator('.map-alert').first().waitFor();
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Connections',exact:true}).waitFor();
   await page.getByRole('button',{name:'Add to the map'}).click();await page.locator('.map-panel').getByRole('button',{name:/Alert node/}).waitFor();
   assert.equal(await page.locator('.map-panel').getByRole('button',{name:/^Server/}).count(),0,'operators add no servers');
   await page.keyboard.press('Escape');
-  // Losing permission: the next answer hides every alert part
   alertsDb.access=false;await page.waitForFunction(()=>!document.querySelector('.map-alert'),null,{timeout:40000});
   await context.close();}
- // Admin with no node yet: the map is unchanged, and the "+" panel offers an alert node and Connections
  resetAlerts(false);
  {const {context,page}=await open({appState:alertState});await page.locator('.map-site').first().waitFor();assert.equal(await page.locator('.map-alert,.map-docknest,[data-alert-src]').count(),0,'no alert parts before a node exists');
   await page.getByRole('button',{name:'Add to the map'}).click();await page.locator('.map-panel').getByRole('button',{name:/Alert node/}).waitFor();await page.locator('.map-panel').getByRole('button',{name:/Connections/}).waitFor();
@@ -933,7 +848,6 @@ async function alertsPhone(scheme){
  const {context,page}=await open({scheme,width:402,height:874,appState:alertState});
  await page.locator('.map-list').waitFor();
  const sec=page.getByRole('region',{name:'Alerts'});await sec.waitFor();
- // One block per node, one row per source with its events
  await sec.getByRole('button',{name:'Open Ops chat'}).waitFor();await sec.getByRole('button',{name:'Open Team inbox'}).getByText('The last message failed').waitFor();
  await sec.getByRole('button',{name:'Events from Frankfurt-1 to Ops chat'}).getByText('Server unreachable, Disk almost full, Backup failed').waitFor();
  await sec.getByRole('button',{name:'Events from DockNest to Ops chat'}).getByText('Server unreachable, Update available').waitFor();
@@ -945,7 +859,6 @@ async function alertsPhone(scheme){
  await d.getByRole('button',{name:'Cancel'}).click();
  await sec.getByRole('button',{name:'Add alert node'}).click();await d.getByRole('heading',{name:'New alert node'}).waitFor();await fits(page,'phone new node');
  await d.getByRole('button',{name:'Cancel'}).click();
- // Delete from the list: a node with sources asks first
  await sec.getByRole('button',{name:'Delete Ops chat'}).click();await sheet(page).getByRole('heading',{name:'Delete Ops chat?'}).waitFor();
  await sheet(page).getByRole('button',{name:'Delete'}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Open Ops chat"]'));
  assert.ok(alertsDb.calls.some(c=>c[0]==='delete'&&c[1]==='c1'));
@@ -958,7 +871,6 @@ try{
   await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);
   if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
   resetAlerts(false);
-  // Desktop canvas
   {
    const {context,page,offOrigin}=await open({scheme});
    await page.getByRole('heading',{level:1,name:'Map'}).waitFor();
@@ -971,35 +883,26 @@ try{
    assert.equal(await page.locator('.map-storage').count(),2,'backup storage');
    assert.equal(await page.locator('.map-lines path.backup').count(),3,'backup lines');
    assert.equal(await page.locator('.map-stub').count(),2,'open outputs');
-   // Every + on the map opens something when clicked (item: the output + used to do nothing)
    const pluses=await page.locator('.map-stub, .map-plus').all();assert.ok(pluses.length>=6,'a + on every server and every app with an open output');
    for(const plus of pluses){await plus.evaluate(e=>e.click());await page.locator('.map-panel, [role=dialog]').first().waitFor({timeout:4000});await page.keyboard.press('Escape');}
    await page.getByText('1.2 TB free of 2 TB').waitFor();
-   // Order: servers by name
    const names=await page.locator('.map-server .map-name').allTextContents();
    assert.deepEqual(names,[...names].sort((x,y)=>x.toLowerCase()<y.toLowerCase()?-1:1),'server order');
-   // Groups and status labels
    const g=page.getByRole('group',{name:'media-box'});
    assert.equal(await g.locator('.map-site').count(),2);
    await g.getByText('Connected').waitFor();await g.getByText('2 apps · 61.2 GB free').waitFor();
    await page.getByText('Needs attention').waitFor();
    assert.ok(await page.locator('.map-lines g.decor').getAttribute('aria-hidden')==='true');
-   // No overlaps (screen space)
    const all=[...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')];
    for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i],all[j]),'overlap '+i+' '+j);
-   // Long names truncate inside the card
    const card=page.locator('.map-site',{hasText:'very-long-site-name'});
    assert.ok(await card.locator('.map-name').evaluate(e=>e.scrollWidth>e.clientWidth),'truncated');
    assert.equal(await card.getAttribute('title'),long);
-   // The map takes the height left on screen: the map and the hint below it are fully visible without scrolling
    assert.ok(await page.locator('.map-hint').evaluate(e=>e.getBoundingClientRect().bottom<=window.innerHeight),'hint in view');
-   // The map opens whole and centred: fitted (never above 100%, never below 80%), and never at a cut-off corner
    const kOpen=await scaleOf(page);assert.ok(kOpen>=0.8-0.001&&kOpen<=1.001,'opens fitted, between 80% and 100%');
    const vp=await page.locator('.map-viewport').boundingBox(),first=(await boxes(page,'.map-server'))[0];
    assert.ok(first.x>=vp.x-1,'the left edge of the map is in view');
    assert.ok(parseFloat(await page.locator(".map-site .map-name").first().evaluate(e=>getComputedStyle(e).fontSize))===14,"card text uses body size");
-   // Auto layout is stable across a reload
-   // Relative to the first card: the opening view (fit and centre) may differ after the checks above, the layout may not
    const relative=async()=>{const b=await boxes(page,'.map-site');return JSON.stringify(b.map(x=>({id:x.id,dx:Math.round((x.x-b[0].x)*10)/10,dy:Math.round((x.y-b[0].y)*10)/10})))};
    const before=await relative();
    await page.reload();
@@ -1007,11 +910,9 @@ try{
    await page.locator('.map-site').first().waitFor();
    assert.equal(await relative(),before,'stable layout');
    assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>/map|layout|position/i.test(k)).length),0,'nothing persisted');
-   // Fit shrinks the map when asked, down to the minimum, and everything is then inside the viewport
    await page.getByRole('button',{name:'Fit to screen'}).click();
    const kFit=await scaleOf(page);assert.ok(kFit>=0.8-0.001&&kFit<1,"fit scale between 80% and 100%");
    if(kFit>0.801)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
-   // Zoom buttons, keyboard, fit
    const k0=await scaleOf(page);
    await page.getByRole('button',{name:'Zoom in'}).click();assert.ok(await scaleOf(page)>k0,'zoom in');
    await page.getByRole('button',{name:'Zoom out'}).click();await page.getByRole('button',{name:'Zoom out'}).click();assert.ok(await scaleOf(page)<k0,'zoom out');
@@ -1024,7 +925,6 @@ try{
    const m=await viewport.boundingBox();
    await page.mouse.move(m.x+m.width/2,m.y+m.height/2);await page.mouse.wheel(0,-300);
    await page.waitForFunction(k=>new DOMMatrix(getComputedStyle(document.querySelector('.map-canvas')).transform).a>k,k0);
-   // Fit no longer shrinks below 80%, so the move scenarios use a window tall enough to show the whole fixture map.
    await page.setViewportSize({width:1440,height:1500});await page.getByRole('button',{name:'Fit to screen'}).click();
    await panelChecks(page,scheme);
    await reconnectChecks(page,scheme);
@@ -1036,7 +936,6 @@ try{
    assert.deepEqual(offOrigin,[],'off-origin requests');
    await context.close();
   }
-  // Disabled Save is a grey filled button in its toolbar row, and a state change never shrinks the map
   {
    const {context,page}=await open({scheme});
    await page.locator('.map-site').first().waitFor();
@@ -1057,7 +956,6 @@ try{
    await shot(page,scheme,'1440-3c-not-connected-100');
    await context.close();
   }
-  // Large screen: still 100%, centred, and fully in view
   {
    const {context,page}=await open({width:2551,height:1257,scheme});
    await page.locator('.map-site').first().waitFor();
@@ -1066,7 +964,6 @@ try{
    await shot(page,scheme,'2551');
    await context.close();
   }
-  // Operator: read only, no save button
   {
    const {context,page}=await open({role:'operator',scheme});
    await page.locator('.map-site').first().waitFor();
@@ -1084,7 +981,6 @@ try{
    assert.equal(await page.locator('.map-panel').getByRole('button',{name:'Move to…'}).count(),0,'operators cannot move');
    await context.close();
   }
-  // Phone list
   {
    const {context,page}=await open({width:402,height:874,scheme});
    await page.locator('.map-list').waitFor();
@@ -1095,7 +991,6 @@ try{
    await page.getByText('No apps on this server yet.').first().waitFor();
    assert.equal(await page.getByRole('list').filter({hasText:'blog.example.com'}).count()>=1,true);
    await fits(page,'phone '+scheme);
-   // Details and Add app are full-screen sheets with the same footer in the same place
    await page.getByRole('listitem').filter({hasText:'shop.example.com'}).getByRole('button',{name:'Details'}).click();
    const sheet=dialog(page);
    await sheet.getByRole('heading',{name:'shop.example.com'}).waitFor();await sheet.getByText('PostgreSQL 16.2 · shop_db').waitFor();
@@ -1110,7 +1005,6 @@ try{
    await shot(page,scheme,'402-0-add-site');
    await sheet.getByRole('button',{name:'Close'}).first().click();await sheet.waitFor({state:'detached'});
    await fits(page,'phone panels '+scheme);
-   // Move to... opens the same dialogs as full-screen sheets
    Object.assign(mock,{previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',blockA:false,changeOnce:false,dnsWrong:false});
    await page.getByRole('listitem').filter({hasText:'shop.example.com'}).getByRole('button',{name:'More actions for shop.example.com'}).click();await page.getByRole('menuitem',{name:'Move to…'}).click();
    const d=dialog(page);
@@ -1119,7 +1013,6 @@ try{
    assert.equal(await d.getByRole('button',{name:/Quiet server/}).isDisabled(),true,'blocked target greyed');
    await page.waitForFunction(()=>[...document.querySelectorAll('dialog button')].every(b=>!/Checking/.test(b.textContent)));
    const box=await d.boundingBox();assert.ok(box.width>=401&&box.height>=873,'full-screen sheet');
-   // Long reasons wrap inside their card, and opening the sheet focuses the title, not Cancel
    assert.equal(await d.locator('.map-targets button').evaluateAll(bs=>bs.every(b=>[b,...b.children].every(e=>e.scrollWidth<=e.clientWidth+1))),true,'target text stays inside the card');
    assert.equal(await page.evaluate(()=>document.activeElement?.tagName),'H2','title focused on open');
    await shot(page,scheme,'402-1-target');
@@ -1143,7 +1036,6 @@ try{
  await freeDragTest();
  for(const scheme of ['light','dark'])await linkedChecks({open,fits,scheme});
  await alertsOperatorAndEmpty();
- // Empty state and tablet width list
  {
   const {context,page}=await open({appState:{...state,servers:[],sites:[]}});
   await page.getByText('Nothing to show yet').waitFor();await context.close();
@@ -1154,7 +1046,6 @@ try{
   assert.ok(Math.abs(await scaleOf(page)-1)<0.001,'small maps stay at 100%');assert.equal(await page.locator('.map-fade').count(),0,'no fade when everything fits');await context.close();
  }
  {
-  // A big map opens at the smallest fit (80%), centred on its middle, with the out-of-view hint
   const servers=Array.from({length:6},(_,i)=>({id:'big'+i,name:'Server '+(i+1),host:'h'+i+'.example.invalid',port:22,username:'root',status:'connected'}));
   const sites=Array.from({length:20},(_,i)=>({id:'bs'+i,name:'site-'+String(i).padStart(2,'0')+'.example.com',serverId:'big'+(i%6),config:{containers:[1]}}));
   const {context,page}=await open({appState:{...state,servers,sites,backups:[],policies:[]}});
@@ -1173,7 +1064,6 @@ try{
   await page.locator('.map-list').waitFor();await fits(page,'tablet');await context.close();
  }
  {
-  // Secondary actions are docs-style links (no box, underlined), never bulky outlined buttons
   const asLink=async(loc,label,w)=>{await loc.waitFor();const s=await loc.evaluate(e=>{const c=getComputedStyle(e);return {bw:parseFloat(c.borderTopWidth)+parseFloat(c.borderLeftWidth),bg:c.backgroundColor,td:c.textDecorationLine,sw:document.documentElement.scrollWidth}});
    assert.equal(s.bw,0,label+' has no border');assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(s.bg),label+' has no fill: '+s.bg);assert.ok(s.td.includes('underline'),label+' is underlined');assert.ok(s.sw<=w,label+' does not overflow at '+w)};
   for(const w of [1280,390]){
@@ -1183,7 +1073,6 @@ try{
    const panel=w>=768?page.locator('.map-panel'):dialog(page);await panel.waitFor();
    await asLink(panel.getByRole('button',{name:'Self-heal'}),'Self-heal at '+w,w);
    await asLink(panel.getByRole('button',{name:'Edit history'}),'Edit history at '+w,w);
-   // The panel footer: Move to and Edit are links, Open site is the one filled action
    await asLink(panel.getByRole('button',{name:'Move to…'}),'Move to at '+w,w);
    if(await panel.getByRole('button',{name:'Edit',exact:true}).count())await asLink(panel.getByRole('button',{name:'Edit',exact:true}),'Edit at '+w,w);
    assert.equal(await panel.locator('.map-panel-foot button.primary').count(),1,'one filled action in the footer at '+w);
@@ -1192,7 +1081,6 @@ try{
   }
  }
  {
-  // n8n-style panel layout: one label column, one filled primary, quiet link actions, no overflow, no cards in cards
   for(const scheme of ['light','dark']){
    for(const w of [1280,390]){
     const {context,page}=await open({width:w,height:w>=768?1500:900,scheme});
@@ -1219,7 +1107,6 @@ try{
     assert.ok(m.sw<=w&&m.pw<=m.cw+1,L+': no horizontal overflow');
     assert.equal(m.nested,0,L+': no cards in cards');
     if(process.env.PANEL_SHOTS)await panel.screenshot({path:path.join(process.env.PANEL_SHOTS,'app-'+w+'-'+scheme+'.png')});
-    // The server panel (media-box misses nginx): status in the header line only, Open server the one filled action
     await page.keyboard.press('Escape');await panel.waitFor({state:'detached'});
     if(w>=768)await page.locator('.map-server[data-node="server:a"]').click();
     else await page.getByRole('region',{name:'media-box'}).getByRole('button',{name:'Details'}).first().click();
@@ -1232,7 +1119,6 @@ try{
     assert.deepEqual(s.boxed,[],L+': no boxed secondary buttons in the server panel');
     assert.equal(s.status,0,L+': server status shows once, in the header line');assert.equal(s.cols,'104px',L+': server label column');
     assert.ok(s.sw<=w&&s.pw<=s.cw+1,L+': server panel has no horizontal overflow');
-    // Only the NAS early-access rows in Settings (data-early-access) may carry a Beta tag.
     assert.equal(await page.getByText(/\bBeta\b/).evaluateAll(nodes=>nodes.filter(node=>!node.closest('[data-early-access]')).length),0,L+': no Beta label');
     if(process.env.PANEL_SHOTS)await sp.screenshot({path:path.join(process.env.PANEL_SHOTS,'server-missing-'+w+'-'+scheme+'.png')});
     await context.close();

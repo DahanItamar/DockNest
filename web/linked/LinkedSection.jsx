@@ -9,7 +9,6 @@ const HINT={
  damaged:'The saved link data could not be read. Scan this server again to rebuild it.',
  partial:'Some containers could not be read, so this list may be incomplete.',
 };
-// "Linked apps" in an app's details panel, from the last scan of its server. Every state says plainly what is known.
 export function LinkedSection({site,servers,nameOf,onOpen}){
  const {links,unowned,hubs}=linksOf(servers,site),state=scanState(appLinksOf(servers,site));
  const known=links.length+unowned.length+hubs.length>0;

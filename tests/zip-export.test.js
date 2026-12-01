@@ -59,7 +59,6 @@ const audits=action=>db.prepare('SELECT COUNT(*) AS n FROM audit_events WHERE ac
 test('prepare verifies without writing any file, then streams a valid ZIP that can be fetched again after an interruption',async()=>{
  await makeBackup('zip-a');const before=await list(directory);
  const started=await prepare('zip-a');assert.equal(started.status,'preparing');assert.ok(started.id);
- // Starting again returns the same preparation instead of a second pass.
  assert.equal((await prepare('zip-a')).id,started.id);
  const seen=[];let state;
  for(let i=0;i<200;i++){state=await (await request('/backups/zip-a/zip-exports/'+started.id)).json();seen.push(state.bytesDone);if(state.status!=='preparing')break;assert.deepEqual(Object.keys(state).sort(),['backupId','bytesDone','bytesTotal','error','etaSeconds','expiresAt','id','status']);await sleep(20);}
@@ -68,7 +67,6 @@ test('prepare verifies without writing any file, then streams a valid ZIP that c
  assert.ok(new Date(state.expiresAt)>new Date());
  assert.deepEqual(await list(directory),before,'preparing wrote no file');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM downloads').get().n,0);
- // Interrupted download: read a little, then drop the connection. The token must stay usable.
  const url='/backups/zip-a/zip-exports/'+started.id+'/download';
  const partial=await request(url);assert.equal(partial.status,200);assert.equal(partial.headers.get('content-type'),'application/zip');assert.match(partial.headers.get('content-disposition'),/_full-site\.zip/);
  const reader=partial.body.getReader();await reader.read();await reader.cancel();await sleep(300);
@@ -81,7 +79,6 @@ test('prepare verifies without writing any file, then streams a valid ZIP that c
  assert.match(files['site-files/app/var/data/b.txt.docknest-link.txt'],/hard link/);
  assert.match(files['site-files/app/var/data/c.txt.docknest-link.txt'],/Original Linux link/);
  for(const name of ['recovery-originals/manifest.json','recovery-originals/restore-guide.md','recovery-originals/mount-0-0.tar'])assert.ok(name in files,name);
- // A complete download ends the preparation.
  assert.equal((await (await request('/backups/zip-a/zip-exports/'+started.id)).json()).status,'expired');
  assert.equal((await request(url)).status,410);
  assert.ok(audits('backup.zip_prepare')>=1&&audits('backup.download_zip')>=2);
@@ -91,12 +88,10 @@ test('prepare verifies without writing any file, then streams a valid ZIP that c
 test('a backup changed between the two passes is refused or the download fails',async()=>{
  const file=await makeBackup('zip-b');const original=await stat(file),bytes=await readFile(file);
  let started=await prepare('zip-b');await until('zip-b',started.id,'ready');
- // Changed storage metadata: refused with a plain message before any byte is sent.
  await utimes(file,new Date(),new Date(original.mtimeMs+60000));
  let response=await request('/backups/zip-b/zip-exports/'+started.id+'/download');
  assert.equal(response.status,409);assert.match((await response.json()).error,/changed after it was checked/);
  assert.equal((await (await request('/backups/zip-b/zip-exports/'+started.id)).json()).status,'expired');
- // Same size and time, one flipped byte: the stream starts, then the connection is destroyed (a failed download).
  await utimes(file,original.atime,original.mtime);started=await prepare('zip-b');await until('zip-b',started.id,'ready');
  const tampered=Buffer.from(bytes);tampered[tampered.length-40]^=1;await writeFile(file,tampered);await utimes(file,original.atime,original.mtime);
  const failures=audits('backup.zip_download_failed');

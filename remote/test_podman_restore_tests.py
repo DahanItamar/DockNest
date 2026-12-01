@@ -1,14 +1,8 @@
-"""Restore tests of Podman and rootless backups (docs/podman-rootless.md, ADR decision 9). Run: python3 remote/test_podman_restore_tests.py
-Proves, with fake engines and temporary folders only: the test runs in the backup's own engine kind, as one isolated
-container, only where memory and CPU can be limited (rootless needs cgroup delegation) and never without internet
-blocking being possible (so: no internet); the engine is recorded at prepare and read back by every later step, teardown
-and the reaper; the rootless data folder is removed with the test; and a custom seccomp profile, a second container,
-a different engine or an unlimited server end as 'couldn't run', never as a pass. No real engine runs."""
 import json, pathlib, stat, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 
 R = helper.RuntimeRefused
@@ -27,7 +21,6 @@ class Folders(unittest.TestCase):
         for item in patches: item.start(); self.addCleanup(item.stop)
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(lambda: setattr(helper, 'RUNTIME', None))
-        # os.open on a folder (the fsync in atomic_json) is Linux-only; the tests only need the JSON written.
         write = lambda path, value: pathlib.Path(path).write_text(json.dumps(value))
         for name in ('atomic_json',):
             item = patch.object(helper, name, write); item.start(); self.addCleanup(item.stop)
@@ -42,7 +35,7 @@ class OperationTests(unittest.TestCase):
             for op in ('restore-test-check', 'restore-test-prepare'):
                 self.assertEqual(helper.request_runtime({'operation': op, 'runtime': ALICE}).user, 'alice')
         self.assertIsNone(helper.request_runtime({'operation': 'restore-test-check'}))
-        self.assertIsNone(helper.request_runtime({'operation': 'restore-test-run', 'runtime': ALICE}))  # later steps read the recorded one
+        self.assertIsNone(helper.request_runtime({'operation': 'restore-test-run', 'runtime': ALICE}))
         with patch.object(helper, 'resolve_runtime', return_value=helper.Runtime()):
             self.assertIsNone(helper.request_runtime({'operation': 'restore-test-check', 'runtime': {'engine': 'docker', 'rootless': False}}))
         with patch.object(helper, 'resolve_runtime', side_effect=R('nope')), self.assertRaises(R): helper.request_runtime({'operation': 'restore-test-prepare', 'runtime': ALICE})
@@ -103,7 +96,7 @@ class TeardownTests(Folders):
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
         with patch.object(helper, 'restore_test_teardown', lambda req: calls.append(req)), patch.object(helper, 'test_lock', return_value=None), patch.object(helper.os, 'name', 'posix'):
             helper.restore_test_reap({'testId': TID}, sleep=lambda seconds: None, clock=lambda: 10 ** 9)
-        self.assertEqual(calls, [{'testId': TID}])  # no engine in the request: teardown takes it from the journal
+        self.assertEqual(calls, [{'testId': TID}])
     def test_status_counts_leftovers_in_the_recorded_engine(self):
         self.write_state(runtime=ALICE)
         seen = []
@@ -134,7 +127,6 @@ class RestoreRefusalTests(Folders):
         self.assertIn('different container engine', self.refused({}, state={'runtime': {**ALICE, 'user': 'bob', 'uid': 1002}}).reason)
         self.assertIn('same container engine', self.refused({'runtime': {'engine': 'docker', 'rootless': True, 'user': 'alice', 'uid': 1001}, 'idMap': SOURCE}).reason)
     def test_a_default_runtime_test_cannot_adopt_a_foreign_state(self):
-        # A state that names an engine but a manifest that does not is a mismatch, never a quiet rootful run.
         with self.assertRaises(helper.TestOutcome) as caught: self.restore({'runtime': None, 'formatVersion': 1, 'idMap': None}, state={'runtime': ALICE})
         self.assertIn('different container engine', caught.exception.reason)
 

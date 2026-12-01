@@ -10,7 +10,6 @@ import './site-edit.css';
 const RESULT={applied:['Applied','success'],rolled_back:['Rolled back','failed'],failed:['Stopped','needs-review'],cancelled:['Cancelled','queued']};
 const stateOf=e=>e.state==='needs_attention'?['Needs attention','failed']:RESULT[e.result]||['Running','running'];
 
-// Read-only list of a site's Safe Edits, for administrators and operators. Open shows one edit's timeline.
 export function EditHistoryDialog({api,site,onClose,onOpen}){
  const client=useMemo(()=>createSafeEditClient(api),[api]),narrow=useNarrow();
  const [items,setItems]=useState(null),[next,setNext]=useState(null),[error,setError]=useState('');

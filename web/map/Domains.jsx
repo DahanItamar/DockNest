@@ -9,7 +9,6 @@ import './domains.css';
 const HOP_ICON={domain:IconWorld,dns:IconNetwork,proxy:IconArrowsSplit,app:IconBox,certificate:IconCertificate};
 export const Status=({state,children})=><StatusLabel state={state}>{children||WORD[state]}</StatusLabel>;
 
-// The five steps of one domain: domain, DNS, proxy, app, certificate. Read-only; a step that is not green says why and what to do.
 export function PathStepper({row,ctx,checking,error,onLink,onAddApp,now}){
  const rows=pathRows(row,ctx);
  return <ol className="map-path" aria-label={'Path of '+row.domain}>
@@ -27,7 +26,6 @@ export function PathStepper({row,ctx,checking,error,onLink,onAddApp,now}){
  </ol>;
 }
 
-// The path panel for one domain (a node on the Map, or a row in an app's panel).
 export function DomainPanel({row,onAddApp,others=[],checkingOf=()=>false,errorOf=()=>'',narrow,ctx,checking,error,canCheck,onCheck,onClose,onOpenApp,onConnections,now}){
  const never=!row.hops,busy=!!checking;
  const check=canCheck&&<button type="button" className={never&&!busy?'primary':'link-action'} disabled={busy} onClick={()=>onCheck(row.domain)}><IconRefresh size={18} stroke={1.75} aria-hidden="true"/>{never?'Check now':'Check again'}</button>;
@@ -52,7 +50,6 @@ export function DomainPanel({row,onAddApp,others=[],checkingOf=()=>false,errorOf
  </SidePanel>;
 }
 
-// A row in an app's panel: one per domain with the status of its worst step. A row opens the path panel.
 export function AppDomains({list,statusOf,onOpen}){
  if(!list.length)return null;
  return <section className="map-sec"><h3 className="map-group-title">Domains</h3>
@@ -60,7 +57,6 @@ export function AppDomains({list,statusOf,onOpen}){
  </section>;
 }
 
-// Phone list: the domains of one app (or the loose ones) as rows under it.
 export function DomainRows({list,statusOf,onOpen,title}){
  if(!list.length)return null;
  return <div className="map-list-doms"><span className="map-caption">{title||'Domains'}</span><ul className="map-list-domains" aria-label={title||'Domains'}>{list.map(d=><li key={d.domain}><button type="button" className="map-drow" onClick={e=>onOpen(d,e.currentTarget)}><IconWorld size={16} stroke={1.75} aria-hidden="true"/><span className="map-name">{d.domain}</span><Status state={statusOf(d)}/></button></li>)}</ul></div>;

@@ -2,7 +2,6 @@ import React from 'react';
 import {LinkedWarning} from './LinkedWarning.jsx';
 import './linked.css';
 
-// Opens only when the app has warning links or unbacked dependencies; the backup always covers just this app.
 export function BackupConfirm({site,items,busy,onCancel,onConfirm,onOpenApp}){
  return <div className="modal-body lw-confirm">
   <p>DockNest backs up the files and databases of <b>{site.name}</b>. The app stays online.</p>

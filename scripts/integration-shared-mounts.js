@@ -1,10 +1,3 @@
-// Shared mounts with outside containers (#307, remote/helper/backup.py preflight) on the real source host (hosts[0]).
-// Called by scripts/integration-linux.js. The layout users report: apps keep their data under /opt/docker/<app>/ and a
-// Compose management UI outside every site mounts the parent /opt/docker. Proves on real Docker: a writable outside mount
-// of the parent refuses the backup with the docknest.shared-mount=ignore guidance; a read-only mount, the owner's
-// container label and a tmpfs-only container do not; the same label coming only from the image's LABEL line does not
-// count; and an outside writable mount entirely inside a folder the backup excludes is allowed (the excluded data is not
-// in the package), while one under copied data is refused. Every container, image and folder it makes is removed again.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -19,7 +12,6 @@ export async function runSharedMountsScenario({ run, until, hosts, servers, db, 
   const { enqueueBackup, claimJob, executeJob, verifyEncrypted } = await import('../src/engine.js');
   const host = hosts[0], at = new Date().toISOString();
   const sh = command => run('exec', host, 'sh', '-c', command);
-  // A plain outside container (the "management UI"): the fixture image, sleeping, with the given mounts and labels.
   const outside = (name, args, image = FIXTURE) => run('exec', host, 'docker', 'run', '-d', '--name', name, '--no-healthcheck', '--entrypoint', 'sleep', ...args, image, '3600');
   const remove = (...names) => run('exec', host, 'docker', 'rm', '-f', ...names).catch(() => {});
   const healthy = name => until(async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', name)) === 'healthy', `${name} is not healthy`);

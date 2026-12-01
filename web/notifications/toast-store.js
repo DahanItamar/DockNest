@@ -1,5 +1,3 @@
-// One small store for the toast stack, so any part of the app (the update gate, the page notices, the poll) can raise a
-// toast without a provider. The list logic lives in model.js.
 import { useSyncExternalStore } from 'react';
 import { pushToast, dismissToast } from './model.js';
 

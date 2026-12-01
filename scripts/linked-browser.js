@@ -1,14 +1,9 @@
 import assert from 'node:assert/strict';
 
-// Linked apps (docs/linked-apps.md) in the real UI, against the fixture `servers[].appLinks` of /api/state: the Map lines
-// and details, the Backup, Move and Restore test warnings and the phone list. Called from map-browser.js, which owns the
-// browser, the mocked API and the helpers passed in. Fictional names and documentation addresses only.
 const scan = (links = [], unowned = [], hubs = [], extra = {}) => ({checkedAt: '2026-11-19T08:00:00.000Z', partial: false, links, unowned, hubs, ...extra});
 const detail = (kind, via, containers) => [{kind, via, containers}];
 const link = (appIds, kind, via, containers, warns = true) => ({appIds, kind, via, warns, details: detail(kind, via, containers)});
 
-// Demo Shop, Ledger and Wiki share one host; Media is alone on the other. Ledger has three warnings, Demo Shop two,
-// and Wiki's only link to Demo Shop is a network, which never warns.
 export function linkedState(mediaLinks = scan()) {
   const host = (id, name, address, appLinks) => ({id, name, host: address, port: 22, username: 'root', status: 'connected', appLinks});
   const app = (id, name, serverId, containers) => ({id, name, serverId, config: {containers}});
@@ -30,7 +25,6 @@ async function openApp(page, id) {
   await page.locator(`.map-site[data-site="${id}"]`).click();
   await panel(page).locator('.lk-section').waitFor();
 }
-// The page after open() with the fixture: the Backup and restore test endpoints answer, and every backup request is kept.
 async function start(open, state, options) {
   const session = await open({...options, appState: state});
   const backups = [];
@@ -38,7 +32,6 @@ async function start(open, state, options) {
   await session.page.route('**/api/sites/*/restore-tests', route => route.fulfill({status: 404, json: {error: 'Not found'}}));
   return {...session, backups};
 }
-// "and N more" is a toggle: it names the hidden count, then offers to hide them again, and aria-expanded follows.
 async function expandsLines(scope, hidden) {
   const more = scope.getByRole('button', {name: /^and \d+ more$/});
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
@@ -89,7 +82,6 @@ async function appsPage(open, options) {
   await page.getByRole('navigation', {name: 'Main navigation'}).getByRole('button', {name: 'Apps & Schedules', exact: true}).click();
   const card = name => page.getByRole('article', {name});
   const dialog = page.getByRole('dialog');
-  // Warning links: confirm first, nothing queued until "Back up now" in the confirm
   await card('Demo Shop').getByRole('button', {name: 'Back up now'}).click();
   await dialog.getByText('Demo Shop shares the database demo-db with Ledger, so back up both to keep the copies matching.').waitFor();
   await dialog.getByText('Demo Shop uses demo-cache, which no app backs up, so its data is not in this copy.').waitFor();
@@ -98,12 +90,10 @@ async function appsPage(open, options) {
   await dialog.getByRole('button', {name: 'Back up now'}).click();
   await dialog.waitFor({state: 'detached'});
   assert.deepEqual(backups, ['/api/sites/shop/backup']);
-  // No warning links: one click queues the backup, no dialog
   await card('Media').getByRole('button', {name: 'Back up now'}).click();
   await page.getByText('Backup queued.', {exact: false}).waitFor();
   assert.equal(await dialog.count(), 0, 'no confirm without warnings');
   assert.deepEqual(backups, ['/api/sites/shop/backup', '/api/sites/media/backup']);
-  // Restore test start: the warning shows, the rest behind "and N more"
   await card('Ledger').getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();
   await dialog.getByText('Ledger shares the folder /srv/shared with Wiki, so the test copy may not work without it.').waitFor();
   await expandsLines(dialog, 'Ledger uses demo-cache, which no app backs up, so the test copy may not work without it.');
@@ -141,7 +131,6 @@ async function phone(open, options, fits) {
   await context.close();
 }
 
-// open(options) is map-browser's page opener; fits(page, label) asserts there is no horizontal overflow.
 export async function linkedChecks({open, fits, scheme}) {
   const options = {scheme};
   await mapLines(open, options);

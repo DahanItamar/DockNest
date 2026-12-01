@@ -1,8 +1,3 @@
-// Recovery Guide API and generator (docs/recovery-guide.md) against the loopback SFTP fixture: administrators only, the
-// page data, the PDF download (attachment, no-store, never stored), server-enforced re-verification for login details,
-// the audit entry (who, when, app ids and flags only), redaction of addresses and logins, honest "Verified" wording,
-// the restore order from linked apps, the emergency kit as it really is, out of date with categories and the
-// runbook.outdated alert once per digest, and the redacted copy written next to the kit after each Self Backup.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -11,7 +6,6 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { startSftpFixture } from './sftp-fixture.js';
 import { readText as pdfText, readLines } from './pdf-text.js';
-// A long quoted word is folded into pieces joined by "\" at the end of a line; joined back, nothing can hide in a fold.
 const readText = pdf => pdfText(pdf).replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
 const root = await mkdtemp(join(tmpdir(), 'docknest-runbook-'));
 Object.assign(process.env, { DATA_DIR: root, MASTER_KEY_FILE: join(root, 'master.key'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
@@ -41,7 +35,6 @@ for (const [index, user] of [administrator, operator, stale].entries()) {
 }
 const server = id();
 db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,status,created_at,note) VALUES(?,?,?,22,'root',?,?,'connected',?,?)").run(server, 'web-1', SERVER_ADDRESS, seal('fixture-private-key'), 'ab'.repeat(32), now(), 'The rented server');
-// Apps are made one millisecond apart, so the guide lists them in the order they were added.
 let added = Date.parse('2026-11-01T00:00:00.000Z');
 const site = (name, config) => { const siteId = id(); db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, server, name, JSON.stringify(config), new Date(added++).toISOString()); return siteId; };
 const shop = site('Shop', { kind: 'docker', containers: ['shop-web', 'shop-db'], composeFiles: ['/srv/shop/compose.yaml'], domains: ['shop.example.com'], services: [{ container: 'shop-db', engine: 'postgres' }] });
@@ -56,7 +49,6 @@ const backup = (siteId, containers, at) => {
 };
 const shopBackup = backup(shop, [{ name: '/shop-web', image: 'nginx:1.27', mounts: [{ type: 'bind', destination: '/usr/share/nginx/html' }] }, { name: '/shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }], '2026-11-19T03:00:00.000Z');
 backup(blog, [{ name: '/blog', image: 'ghost:5', mounts: [{ type: 'bind', destination: '/data' }] }], '2026-11-18T03:00:00.000Z');
-// Shop passed an automatic restore test; Blog has only manual evidence, which never reads as "Verified".
 recordTestVerification(shopBackup.backupId, 'isolatedRestore', { status: 'passed' }, shopBackup.jobId);
 recordVerification(db.prepare('SELECT id FROM backups WHERE site_id=?').get(blog).id, 'isolatedRestore', { status: 'passed', method: 'manual restore' });
 
@@ -256,7 +248,6 @@ test('after each Self Backup a redacted copy is written next to the kit and repl
   assert.deepEqual(COPY_OPTIONS, { addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true });
   saveSelfBackupSettings({ enabled: false, schedule: '0 3 * * *', timezone: 'UTC', passphrase: randomBytes(32).toString('base64url'), recoverySecretSaved: true }, administrator);
   const copies = () => [...fixture.files.keys()].filter(name => /^\/backups\/BACKUP\/docknest-recovery\/recovery-guide_[0-9TZ_-]+--[0-9a-f-]{36}\.pdf$/.test(name));
-  // The last download had login details; the copy never does.
   await pdf({ apps: [shop], include: { logins: true, addresses: true } });
   enqueueSelfBackup(administrator); assert.equal(await executeSelfBackup(claimSelfBackup()), true);
   assert.equal(copies().length, 1);

@@ -1,32 +1,15 @@
-/* DockNest design system v2 — tokens.
-   Palette (owner decision, 3.0.0): Radix slate neutrals and ONE accent per user: Teal (default), Blue, Indigo or
-   Orange, chosen under Settings > Appearance and stored in <html data-accent>. Brand and chrome roles share the accent.
-   Status colours (grass, amber, red) are separate semantic tokens and never follow the accent.
-   Theme switch is unchanged from 2.16.x: brand.jsx sets <html data-theme="light|dark">
-   from localStorage 'docknest-theme' (system preference is resolved in JS), so dark values
-   live only under :root[data-theme=dark]. All tokens are prefixed --dn- and never reuse a
-   legacy name; the compatibility block at the end maps every legacy name onto them.
-   Contrast for every gated pair is asserted by tests/tokens-contrast.test.js. */
 
-/* ============ 1. Primitives — light ============ */
 :root{
- /* Neutral 1-12: 1 app bg, 2 subtle bg, 3 element bg, 4 hover, 5 pressed, 6 divider,
-    7 border, 8 strong decoration, 9 control border/solid, 10 tertiary text,
-    11 secondary text, 12 primary text */
  --dn-neutral-1:#FCFCFD;--dn-neutral-2:#F9F9FB;--dn-neutral-3:#F0F0F3;--dn-neutral-4:#E8E8EC;
  --dn-neutral-5:#E0E1E6;--dn-neutral-6:#D9D9E0;--dn-neutral-7:#CDCED6;--dn-neutral-8:#B9BBC6;
  --dn-neutral-9:#8B8D98;--dn-neutral-10:#80838D;--dn-neutral-11:#60646C;--dn-neutral-12:#1C2024;
  --dn-white:#FFFFFF;--dn-black:#000000;
- /* Accent scales (brand and chrome roles) live in the accent blocks after section 2. Teal is the default. */
- /* Semantic hues (solid / solid-hover / text / surface / border) */
  --dn-green-solid:#2A7E3B;--dn-green-solid-hover:#267135;--dn-green-text:#2A7E3B;--dn-green-surface:#E9F6E9;--dn-green-border:#B2DDB5;
  --dn-amber-solid:#FFC53D;--dn-amber-solid-hover:#FFBA18;--dn-amber-text:#8F5600;--dn-amber-surface:#FFF7C2;--dn-amber-ink:#2B1D00;--dn-amber-border:#F3D673;
  --dn-red-solid:#CE2C31;--dn-red-solid-hover:#B9282C;--dn-red-text:#CE2C31;--dn-red-surface:#FEEBEC;--dn-red-border:#FDBDBE;
- /* Data-viz extra */
  --dn-teal:#0B7F78;
 }
 
-/* ============ 2. Primitives — dark ============ */
 :root[data-theme=dark]{
  --dn-neutral-1:#111113;--dn-neutral-2:#18191B;--dn-neutral-3:#212225;--dn-neutral-4:#272A2D;
  --dn-neutral-5:#2E3135;--dn-neutral-6:#363A3F;--dn-neutral-7:#43484E;--dn-neutral-8:#5A6169;
@@ -37,9 +20,6 @@
  --dn-teal:#3CC2B8;
 }
 
-/* ============ 2b. Accent sets (Teal default; Blue, Indigo, Orange through <html data-accent>) ============
-   Brand and chrome roles share one Radix scale per accent. Solid steps are darkened until white text has 5.3:1,
-   the ui step until the accent has 3.6:1 against white (indicators, focus ring). Neutrals are Radix slate for all. */
 :root{
  --dn-brand-1:#FAFEFD;--dn-brand-2:#F3FBF9;--dn-brand-3:#E0F8F3;--dn-brand-4:#CCF3EA;--dn-brand-5:#B8EAE0;--dn-brand-6:#A1DED2;--dn-brand-7:#83CDC1;--dn-brand-8:#53B9AB;--dn-brand-9:#12A594;--dn-brand-10:#0D9B8A;--dn-brand-11:#008573;--dn-brand-12:#0D3D38;
  --dn-chrome-1:#FAFEFD;--dn-chrome-2:#F3FBF9;--dn-chrome-3:#E0F8F3;--dn-chrome-4:#CCF3EA;--dn-chrome-5:#B8EAE0;--dn-chrome-6:#A1DED2;--dn-chrome-7:#83CDC1;--dn-chrome-8:#53B9AB;--dn-chrome-9:#12A594;--dn-chrome-10:#0D9B8A;--dn-chrome-11:#008573;--dn-chrome-12:#0D3D38;
@@ -141,46 +121,35 @@
  --dn-map-domain-fill:#D6409F10;
 }
 
-/* Accent previews for the Settings swatches (each accent's step 9, whatever accent is active). */
 :root{--dn-accent-teal:#12A594;--dn-accent-blue:#0090FF;--dn-accent-indigo:#3E63DD;--dn-accent-orange:#F76B15;--dn-accent-pink:#D6409F}
 
-/* ============ 3. Semantic colour (theme-agnostic: resolves through primitives) ============ */
 :root{
- /* Backgrounds */
  --dn-bg-app:var(--dn-neutral-2);--dn-bg-surface:var(--dn-white);--dn-bg-subtle:var(--dn-neutral-2);
  --dn-bg-hover:var(--dn-neutral-3);--dn-bg-pressed:var(--dn-neutral-5);--dn-bg-selected:var(--dn-brand-2);
- --dn-bg-raised:var(--dn-white); /* popovers, menus, dialogs, toasts */
+ --dn-bg-raised:var(--dn-white);
  --dn-bg-inverse:var(--dn-neutral-12);--dn-bg-overlay:rgb(15 18 24 / 48%);
- /* Borders */
- --dn-border-subtle:var(--dn-neutral-4);  /* row dividers (decorative) */
- --dn-border:var(--dn-neutral-6);         /* card/panel edges (decorative) */
- --dn-border-strong:var(--dn-neutral-10);  /* inputs, selects, checkboxes: >=3:1 */
- /* Text */
+ --dn-border-subtle:var(--dn-neutral-4);
+ --dn-border:var(--dn-neutral-6);
+ --dn-border-strong:var(--dn-neutral-10);
  --dn-text-primary:var(--dn-neutral-12);--dn-text-secondary:var(--dn-neutral-11);--dn-text-tertiary:#666971;
- --dn-text-disabled:var(--dn-neutral-8); /* WCAG-exempt (inactive) */
+ --dn-text-disabled:var(--dn-neutral-8);
  --dn-text-inverse:var(--dn-neutral-1);--dn-text-on-solid:var(--dn-white);--dn-text-on-solid-muted:rgb(255 255 255 / 92%);
  --dn-text-link:var(--dn-brand-text-step);--dn-text-link-hover:var(--dn-brand-12);
- /* Brand roles */
  --dn-brand-solid:var(--dn-brand-solid-step);--dn-brand-solid-hover:var(--dn-brand-solid-hover-step);--dn-brand-text:var(--dn-brand-text-step);
  --dn-brand-surface:var(--dn-brand-2);--dn-brand-surface-hover:var(--dn-brand-3);--dn-brand-border:var(--dn-brand-5);
- --dn-selected-indicator:var(--dn-brand-ui); /* tab underline, wizard current step */
- /* Chrome roles: sidebar current item, header accents, icon chips, blue metric tile */
+ --dn-selected-indicator:var(--dn-brand-ui);
  --dn-chrome-solid:var(--dn-chrome-solid-step);--dn-chrome-solid-hover:var(--dn-chrome-solid-hover-step);--dn-chrome-text:var(--dn-chrome-text-step);
  --dn-chrome-surface:var(--dn-chrome-2);--dn-chrome-surface-hover:var(--dn-chrome-3);--dn-chrome-border:var(--dn-chrome-5);
  --dn-chrome-indicator:var(--dn-chrome-ui);
- --dn-brand-chip:var(--dn-brand-3);--dn-chrome-chip:var(--dn-chrome-3); /* icon chips (40px squares) behind 20px icons */
- /* Status */
+ --dn-brand-chip:var(--dn-brand-3);--dn-chrome-chip:var(--dn-chrome-3);
  --dn-success-solid:var(--dn-green-solid);--dn-success-solid-hover:var(--dn-green-solid-hover);--dn-success-text:var(--dn-green-text);--dn-success-surface:var(--dn-green-surface);--dn-success-border:var(--dn-green-border);
  --dn-warning-solid:var(--dn-amber-solid);--dn-warning-solid-hover:var(--dn-amber-solid-hover);--dn-warning-text:var(--dn-amber-text);--dn-warning-surface:var(--dn-amber-surface);--dn-warning-border:var(--dn-amber-border);
  --dn-warning-on-solid:var(--dn-amber-ink);
  --dn-danger-solid:var(--dn-red-solid);--dn-danger-solid-hover:var(--dn-red-solid-hover);--dn-danger-text:var(--dn-red-text);--dn-danger-surface:var(--dn-red-surface);--dn-danger-border:var(--dn-red-border);
  --dn-info-solid:var(--dn-chrome-solid-step);--dn-info-solid-hover:var(--dn-chrome-solid-hover-step);--dn-info-text:var(--dn-chrome-text-step);--dn-info-surface:var(--dn-chrome-2);--dn-info-border:var(--dn-chrome-5);
- /* Controls */
  --dn-switch-track-off:var(--dn-border-strong);--dn-switch-track-on:var(--dn-brand-solid);--dn-switch-thumb:var(--dn-white);
- /* Focus: ONE ring everywhere, :focus-visible only */
  --dn-focus-color:var(--dn-brand-ui);--dn-focus-width:2px;--dn-focus-offset:2px;
  --dn-focus-ring:var(--dn-focus-width) solid var(--dn-focus-color);
- /* Data-viz (charts): series must be >=3:1 on surface */
  --dn-viz-grid:var(--dn-neutral-4);
 }
 :root[data-theme=dark]{
@@ -198,69 +167,53 @@
  --dn-focus-color:var(--dn-brand-text-step);
 }
 
-/* ============ 4. 3.0.0 feature tokens (map to semantics; no new hues) ============ */
 :root{
- /* Map: domain ring + route/path highlight */
  --dn-map-canvas:var(--dn-bg-subtle);
  --dn-map-domain-ring:var(--dn-chrome-ui);--dn-map-domain-label:var(--dn-chrome-text);
  --dn-map-path:var(--dn-chrome-ui);--dn-map-path-width:2px;--dn-map-path-idle:var(--dn-neutral-8);
  --dn-map-node-selected:var(--dn-chrome-ui);--dn-map-dim-opacity:.4;
- /* Keys safe */
  --dn-safe-locked-surface:var(--dn-bg-subtle);--dn-safe-locked-text:var(--dn-text-primary);--dn-safe-locked-icon:var(--dn-success-text);
  --dn-safe-unlocked-surface:var(--dn-warning-surface);--dn-safe-unlocked-text:var(--dn-warning-text);--dn-safe-unlocked-icon:var(--dn-warning-text);
- /* "If I'm gone" K-of-N share cards */
  --dn-share-pending-surface:var(--dn-bg-surface);--dn-share-pending-text:var(--dn-text-secondary);--dn-share-pending-border:var(--dn-border-strong);--dn-share-pending-border-style:dashed;
  --dn-share-issued-surface:var(--dn-brand-surface);--dn-share-issued-text:var(--dn-brand-text);--dn-share-issued-border:var(--dn-brand-border);
  --dn-share-confirmed-surface:var(--dn-success-surface);--dn-share-confirmed-text:var(--dn-success-text);--dn-share-confirmed-border:var(--dn-success-border);
- /* Append-only SFTP: immutable badge is the one inverse chip in the system */
  --dn-badge-immutable-surface:var(--dn-bg-inverse);--dn-badge-immutable-text:var(--dn-text-inverse);
- /* Missed-run alert = warning; 2+ consecutive misses escalate to danger (product rule) */
  --dn-alert-missed-surface:var(--dn-warning-surface);--dn-alert-missed-text:var(--dn-warning-text);--dn-alert-missed-border:var(--dn-warning-border);
 }
 :root[data-theme=dark]{
  --dn-map-path:var(--dn-chrome-text-step);--dn-map-node-selected:var(--dn-chrome-text-step);--dn-map-path-idle:var(--dn-neutral-8);
 }
 
-/* ============ 5. Typography, space, shape, depth, motion, layers ============ */
 :root{
  --dn-font-sans:'Roboto Variable',Roboto,system-ui,-apple-system,'Segoe UI',sans-serif;
  --dn-font-mono:ui-monospace,SFMono-Regular,'Cascadia Mono',Consolas,monospace;
- /* Six sizes. Role in comment. */
- --dn-text-xs:12px;--dn-leading-xs:16px;   /* caption, table header, badge */
- --dn-text-sm:14px;--dn-leading-sm:20px;   /* body, controls, table cell */
- --dn-text-md:16px;--dn-leading-md:24px;   /* section / card title */
- --dn-text-lg:20px;--dn-leading-lg:28px;   /* dialog + panel title */
- --dn-text-xl:24px;--dn-leading-xl:32px;   /* page title */
- --dn-text-2xl:32px;--dn-leading-2xl:40px; /* metric numerals, status code */
+ --dn-text-xs:12px;--dn-leading-xs:16px;
+ --dn-text-sm:14px;--dn-leading-sm:20px;
+ --dn-text-md:16px;--dn-leading-md:24px;
+ --dn-text-lg:20px;--dn-leading-lg:28px;
+ --dn-text-xl:24px;--dn-leading-xl:32px;
+ --dn-text-2xl:32px;--dn-leading-2xl:40px;
  --dn-weight-regular:400;--dn-weight-medium:500;--dn-weight-semibold:600;
- --dn-tracking-tight:-.011em; /* xl and 2xl only */
+ --dn-tracking-tight:-.011em;
  --dn-measure:68ch;
- /* Space: 4px base */
  --dn-space-0:0;--dn-space-0-5:2px;--dn-space-1:4px;--dn-space-2:8px;--dn-space-3:12px;--dn-space-4:16px;
  --dn-space-5:20px;--dn-space-6:24px;--dn-space-8:32px;--dn-space-10:40px;--dn-space-12:48px;--dn-space-16:64px;
- /* Sizes */
  --dn-control-h-sm:32px;--dn-control-h:40px;--dn-control-h-touch:44px;
  --dn-row-h-header:40px;--dn-row-h:56px;--dn-row-h-2line:72px;--dn-footer-h:64px;--dn-icon-sm:16px;--dn-icon:20px;
- /* Radius: three steps + full */
- --dn-radius-sm:4px;  /* badges, checkboxes, small chips */
- --dn-radius-md:6px;  /* buttons, inputs, tabs, nav items */
- --dn-radius-lg:8px;  /* cards, panels, dialogs, popovers, toasts */
- --dn-radius-full:9999px; /* switch, avatar, progress */
- /* Borders */
+ --dn-radius-sm:4px;
+ --dn-radius-md:6px;
+ --dn-radius-lg:8px;
+ --dn-radius-full:9999px;
  --dn-border-width:1px;--dn-border-width-strong:2px;
- /* Elevation: 3 levels, subtle, no glow */
  --dn-shadow-1:0 1px 2px rgb(16 24 40 / 6%);
  --dn-shadow-2:0 1px 2px rgb(16 24 40 / 6%),0 4px 12px rgb(16 24 40 / 8%);
  --dn-shadow-3:0 2px 4px rgb(16 24 40 / 6%),0 12px 32px rgb(16 24 40 / 14%);
- /* Motion */
  --dn-dur-instant:0ms;--dn-dur-fast:100ms;--dn-dur-base:150ms;--dn-dur-slow:200ms;--dn-dur-max:300ms;
  --dn-ease-standard:cubic-bezier(.2,0,0,1);--dn-ease-enter:cubic-bezier(0,0,.2,1);--dn-ease-exit:cubic-bezier(.4,0,1,1);
- /* Layers */
  --dn-z-base:0;--dn-z-raised:1;--dn-z-map-overlay:4;--dn-z-sticky:10;--dn-z-dropdown:30;
  --dn-z-sidebar-backdrop:80;--dn-z-sidebar:90;--dn-z-header:100;--dn-z-drawer:110;
  --dn-z-dialog:1000;--dn-z-fullscreen:2000;--dn-z-progress:2500;--dn-z-toast:3000;
- /* Layout + grid (mobile first: <=767 4 cols) */
- --dn-bp-tablet:768px;--dn-bp-desktop:1280px;--dn-bp-wide:1920px; /* reference only: media queries can't read vars */
+ --dn-bp-tablet:768px;--dn-bp-desktop:1280px;--dn-bp-wide:1920px;
  --dn-grid-columns:4;--dn-grid-gutter:16px;--dn-layout-margin:16px;
  --dn-card-columns:1;--dn-layout-max:1440px;--dn-layout-max-wide:2400px;--dn-form-max:640px;
  --dn-header-h:56px;--dn-sidebar-w:256px;--dn-sidebar-w-collapsed:72px;--dn-section-gap:24px;
@@ -280,7 +233,6 @@
    this file loads after all app CSS, so legacy names resolve to v2 in both themes.
    Delete a line only once no CSS/JS reads that name. */
 :root,:root[data-theme]{
- /* tokens.css — palette */
  --primary-light:var(--dn-chrome-surface);--primary-main:var(--dn-chrome-8);--primary-dark:var(--dn-chrome-solid);--primary-deep:var(--dn-chrome-text);
  --secondary-light:var(--dn-brand-surface);--secondary-main:var(--dn-brand-solid);--secondary-dark:var(--dn-brand-solid);--secondary-deep:var(--dn-brand-text);
  --background:var(--dn-bg-app);--surface:var(--dn-bg-surface);--surface-muted:var(--dn-bg-subtle);--surface-hover:var(--dn-bg-hover);
@@ -301,25 +253,19 @@
  --header-avatar:var(--dn-chrome-solid);--header-avatar-hover:var(--dn-chrome-solid-hover);
  --alert-error-border:var(--dn-danger-border);--alert-error-text:var(--dn-danger-text);--alert-warning-border:var(--dn-warning-border);--alert-warning-text:var(--dn-warning-text);
  --alert-info-border:var(--dn-info-border);--alert-info-text:var(--dn-info-text);
- /* tokens.css — legacy short aliases (no readers left; kept for safety) */
  --muted:var(--dn-text-tertiary);--line:var(--dn-border-subtle);--cream:var(--dn-bg-surface);--sage:var(--dn-brand-solid);--brand-accent:var(--dn-brand-solid);
- /* tokens.css — type */
  --fs-title:var(--dn-text-xl);--lh-title:var(--dn-leading-xl);--fs-card:var(--dn-text-lg);--lh-card:var(--dn-leading-lg);
  --fs-section:var(--dn-text-md);--lh-section:var(--dn-leading-md);--fs-body:var(--dn-text-sm);--lh-body:var(--dn-leading-sm);
  --fs-caption:var(--dn-text-xs);--lh-caption:var(--dn-leading-xs);--fs-button:var(--dn-text-sm);--lh-button:var(--dn-leading-sm);
- /* tokens.css — shape, space, layout */
  --radius:var(--dn-radius-lg);--radius-input:var(--dn-radius-lg);--spacing:var(--dn-space-2);
  
  --edge:var(--dn-layout-margin);--content-max:var(--dn-layout-max-wide);--grid-columns:var(--dn-card-columns);
  --control-height:var(--dn-control-h);--row-height:var(--dn-row-h);--header-row-height:var(--dn-row-h-header);--card-footer-height:var(--dn-footer-h);
  --section-gap:var(--dn-section-gap);
- /* tokens.css + updates.css — motion */
  --dur-fast:var(--dn-dur-fast);--dur-base:var(--dn-dur-base);--dur-slow:var(--dn-dur-slow);--ease:var(--dn-ease-standard);
  --dn-motion-fast:var(--dn-dur-fast);--dn-motion-base:var(--dn-dur-base);--dn-motion-slow:var(--dn-dur-slow);--dn-ease-out:var(--dn-ease-enter);
  font-family:var(--dn-font-sans);color:var(--dn-text-primary);
 }
-/* Legacy layout (2.16.x) kept until the shell PR: page edge, card columns, content cap, rail and control height.
-   Same specificity as the alias block and placed after it. Type scaling is gone; only layout steps remain. */
 :root,:root[data-theme]{--sidebar-width:260px;--content-max:none;--control-height:40px}
 @media(min-width:768px){:root,:root[data-theme]{--edge:24px;--grid-columns:2}}
 @media(min-width:1440px){:root,:root[data-theme]{--edge:32px;--grid-columns:3}}

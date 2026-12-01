@@ -1,4 +1,3 @@
-// The SLIP-0039 word list (https://github.com/satoshilabs/slips/blob/master/slip-0039/wordlist.txt), 1024 words in
 // alphabetical order: word i encodes the 10-bit value i. Copyright SatoshiLabs, CC BY-SA 4.0 (see NOTICE).
 export const WORDS = Object.freeze(`
 academic acid acne acquire acrobat activity actress adapt adequate adjust admit adorn adult advance advocate afraid

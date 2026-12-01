@@ -6,7 +6,6 @@ import { driveFacts, labelOf, maskAccount, SENTENCE_LABELS } from './drive-model
 export const isDriveTarget = target => target.kind === 'rclone' || target.kind === 'local';
 export const driveKindText = target => (target.kind === 'local' ? 'Local folder' : labelOf(target.backend));
 
-// Capacity bar, same look as the other destination cards.
 function Usage({ used, capacity }) {
   if (used == null) return null;
   const percent = capacity > 0 ? Math.min(100, Math.max(used ? 1 : 0, Math.round((used / capacity) * 100))) : null;
@@ -14,9 +13,6 @@ function Usage({ used, capacity }) {
     {percent != null && <progress value={percent} max="100" aria-label="Capacity used" />}</div>;
 }
 
-// Body of a cloud drive, network share or local folder card (docs/cloud-drives.md): masked account, folder, the honest
-// "not append-only" line, the trash note and, when the token stopped working, the red Reconnect panel. The API never sends a
-// token, a password or an unmasked account, so there is nothing here to hide.
 export function DriveCardBody({ target, used }) {
   const facts = driveFacts(target), label = SENTENCE_LABELS[target.backend] || 'The destination', local = target.kind === 'local';
   return <>
@@ -35,5 +31,4 @@ export function DriveCardBody({ target, used }) {
   </>;
 }
 
-// "Needs sign-in" replaces "Used for new backups" while the token is dead.
 export const NeedsSignIn = () => <StatusLabel state="failed">Needs sign-in</StatusLabel>;

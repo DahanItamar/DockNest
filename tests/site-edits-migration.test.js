@@ -1,6 +1,3 @@
-// Migration 15 (Safe Edit, docs/safe-edit.md "Data model"): additive only, no rows, floor unchanged, idempotent, from a
-// real 2.14.0 database (schema 14: site-certificates 13, site-hardening 14), and the constraints that back up the engine:
-// one unfinished edit per site, append-only history, the outcome written once, the CHECK limits.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -20,7 +17,6 @@ async function withDatabase(work) {
     await work(db, file);
   } finally { db?.close(); await rm(directory, { recursive: true, force: true }); }
 }
-// A 2.14.0 database: every released migration up to 14 (site-certificates, site-hardening), with rows in both.
 function database214(db, file) {
   migrate(db, { file, list: upTo(14), log: quiet });
   db.prepare("INSERT INTO settings VALUES('probe','kept')").run();
@@ -60,7 +56,6 @@ test('a 2.13 database (schema 12) upgrades straight to 15; 2.13 and 2.14 can sti
   migrate(db, { file, list: upTo(12), log: quiet });
   assert.equal(migrate(db, { file, list: upTo(15), log: quiet }).to, 15);
   for (const name of ['site_certificates', 'site_hardening', 'site_edits']) assert.ok(db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name), name);
-  // 2.13 code (list up to 12) and 2.14 code (up to 14) on the newer database: continue without changes, the floor is 1.
   assert.deepEqual(migrate(db, { file, list: upTo(12), log: quiet }), { from: 15, to: 15, snapshot: null });
   assert.deepEqual(migrate(db, { file, list: upTo(14), log: quiet }), { from: 15, to: 15, snapshot: null });
 }));
@@ -78,7 +73,7 @@ test('Safe Edit constraints: one unfinished edit per site, CHECK limits, append-
   assert.throws(() => db.exec("UPDATE site_edits SET result='applied' WHERE id='1'"), /CHECK constraint failed/, 'a result needs a final state');
   db.exec("UPDATE site_edits SET state='checking',reason='r',changes='{\"tabs\":[\"image\"]}' WHERE id='1'");
   db.exec("UPDATE site_edits SET state='done',result='applied',finished_at='y' WHERE id='1'");
-  db.prepare("INSERT INTO site_edits(id,site_id,server_id,state,created_by,created_at) VALUES('2','site','s','queued','a','x')").run(); // the slot is free again
+  db.prepare("INSERT INTO site_edits(id,site_id,server_id,state,created_by,created_at) VALUES('2','site','s','queued','a','x')").run();
   for (const change of ["result='failed'", "reason='other'", "changes='{}'", "failed_step='apply'"]) assert.throws(() => db.exec(`UPDATE site_edits SET ${change} WHERE id='1'`), /a safe edit result is written once/, change);
   db.exec("UPDATE site_edits SET health_seconds=health_seconds WHERE id='1'");
   assert.throws(() => db.exec("DELETE FROM site_edits WHERE id='1'"), /append-only/);

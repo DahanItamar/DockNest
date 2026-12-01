@@ -2,8 +2,6 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
-// Documentation captures are generated exclusively from synthetic API responses (documentation-range addresses, example domains).
-// Start the UI first (for example `npx vite --host 127.0.0.1 --port 5199 --strictPort`) and set TEST_BASE_URL to it.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5176';
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true}).catch(()=>chromium.launch({headless:true}));
 const now=Date.now(),time=hours=>new Date(now-hours*3600000).toISOString(),iso=time(0);
@@ -68,12 +66,10 @@ try{
  await context.close();
  ({context,page}=await open({height:1300}));
  await go(page,'Map');await page.locator('.map-site').first().waitFor();
- // Storage and alert nodes load from their own requests; capture only once both are drawn.
  await page.locator('[data-node^="storage:"]').first().waitFor();await page.locator('[data-node^="alert:"]').first().waitFor();
  await page.getByRole('button',{name:'Fit to screen'}).click();await settle(page);
  assert.equal(await page.locator('.map-site').count(),sites.length);await shot(page,'map.png');
  await context.close();
- // Same 1440x1000 viewport as the other three images in the README's 2x2 grid, so the cells line up.
  ({context,page}=await open({height:1000}));
  await page.getByRole('navigation').getByRole('button',{name:/Update Center/}).click();
  await page.getByRole('heading',{name:'Update Center',level:1}).waitFor();await settle(page);await shot(page,'update-center.png');
@@ -82,11 +78,9 @@ try{
  ({context,page}=await open({theme:'dark',height:1250}));
  await go(page,'Self Backup');await page.getByRole('heading',{name:'Latest recovery kit'}).waitFor();await settle(page);await shot(page,'self-backup-dark.png');await context.close();
  ({context,page}=await open({height:1250}));await go(page,'Self Backup');await page.getByRole('heading',{name:'Latest recovery kit'}).waitFor();await settle(page);await shot(page,'self-backup.png');await context.close();
- // Sign-in page with a few typed characters (never a real password) so the dots show.
  ({context,page}=await open({signedIn:false}));await page.locator('input[name=password]').pressSequentially('0000000000',{delay:20});await page.waitForTimeout(600);await settle(page);await shot(page,'login.png');await context.close();
  ({context,page}=await open({width:402,height:874,scale:2}));await settle(page);await shot(page,'dashboard-mobile.png');await context.close();
 
- // TrueNAS SCALE server on the Map and a Podman rootless app on Apps (1280x800, 1x, like the other 3.0.0 views).
  const truenas={id:'demo-nas-1',name:'Storage NAS',note:'',host:'192.0.2.40',username:'admin',port:22,hostKey:'12'.repeat(32),status:'connected',capabilities:{nas:{kind:'truenas',version:'25.04.2'},helperRuntime:'container',stagingBase:'/mnt/tank/docknest',sshIdentity:'sudo',freeBytes:1.4e12,dockerVersion:'27.3.1',engines:[{engine:'docker',rootless:false,version:'27.3.1',cgroupDelegated:true}]}};
  const nasChecks=[{id:'nas-version',status:'ok',message:'truenas 25.04.2'},{id:'identity',status:'ok',message:'Connected as admin with passwordless sudo.'},{id:'runtime',status:'ok',message:'The helper runtime image is loaded.'},{id:'staging',status:'ok',message:'/mnt/tank/docknest is on persistent storage.',freeBytes:1.4e12},{id:'docker',status:'ok',message:'Docker 27.3.1'}];
  const nasSite={id:'demo-nas-site',name:'Photo Library',serverId:truenas.id,config:{containers:['photos','photos-db'],domains:[]}};
@@ -100,7 +94,6 @@ try{
  const podState={...state,servers:[podServer],sites:podSites,policies:podSites.map(s=>({siteId:s.id,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})),backups:[],jobs:[]};
  ({context,page}=await open({width:1280,height:800,scale:1,pageState:podState}));
  await go(page,'Apps & Schedules');await page.locator('.site-card',{hasText:'Team Portal'}).getByText('Podman rootless, user svc').waitFor();await settle(page);await shot(page,'podman-app.png');await context.close();
- // Settings drawer with the five accent colours, Teal (the default) selected, and v3.0.0 under About.
  ({context,page}=await open({width:1280,height:1180,scale:1,extra:p=>p==='/api/version'?{version:'3.0.0',schemaVersion:28}:undefined}));
  await page.getByRole('button',{name:'Open account preferences'}).click();
  await page.getByText('DockNest v3.0.0').waitFor();await page.locator('.accent-options label.selected',{hasText:'Teal'}).waitFor();await settle(page);await shot(page,'accent-colours.png');await context.close();

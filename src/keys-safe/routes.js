@@ -1,7 +1,3 @@
-// Keys safe API (docs/keys-safe.md). Mounted under /api after session, CSRF and the API rate limit. The padlock of each
-// app is part of /api/state; this route is the one trust decision. Known-good is administrators only, with a
-// re-verification within the last 5 minutes, and DockNest scans the app afresh before marking it. Answers never carry a
-// value, a fingerprint beyond its first 8 characters or a helper message.
 import express from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
@@ -17,7 +13,6 @@ keysSafeRoutes.post('/sites/:id/keys/known-good', requireAdmin, requireRecentAut
   if (!parsed.success) return res.status(400).json({ error: 'The request is not valid.', code: 'INVALID' });
   const siteId = parsed.data;
   if (!db.prepare('SELECT 1 FROM sites WHERE id=? AND id NOT IN (SELECT site_id FROM site_archives)').get(siteId)) return res.status(404).json({ error: 'App not found.', code: 'NOT_FOUND' });
-  // Busy: a backup, restore, move, Safe Edit or restore test of the app. Checked again when the scan is recorded.
   const busy = { error: 'This app is busy. Try again when its job finishes.', code: 'SITE_BUSY' };
   if (keyScanBusy(siteId)) return res.status(409).json(busy);
   try { await confirmKnownGood(siteId, { source: 'admin', actor: req.user.id, blocked: () => keyScanBusy(siteId) }); }

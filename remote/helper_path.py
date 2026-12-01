@@ -1,10 +1,3 @@
-"""Tests import the BUILT helper (one file, as servers run it), never the source package remote/helper/.
-
-Import this module before `import helper`. It puts the folder holding the built helper.py first on sys.path:
-$DOCKNEST_HELPER_DIR, else build/remote in the repository (written by `npm run build:helper` and by
-tests/remote-helper.test.js), else a bundle/ folder next to these tests (integration hosts). In the repository, a
-built helper older than its source is refused, so a hand-run test never checks yesterday's code.
-"""
 import os, pathlib, sys
 
 here = pathlib.Path(__file__).resolve().parent

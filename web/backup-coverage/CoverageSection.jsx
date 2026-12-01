@@ -6,7 +6,6 @@ import {CoverageRows} from './CoverageRows.jsx';
 import {SkipDialog} from './SkipDialog.jsx';
 import './backup-coverage.css';
 
-// Counts as one plain line. Zero counts are left out except "not backed up", which is the number that matters.
 function Summary({sum}){
  const parts=[[sum.notBackedUp,'not backed up',true],[sum.pending,'waiting for a first backup'],[sum.skipped,'skipped'],[sum.backedUp,'backed up']].filter(([n,,always])=>n||always);
  return <p className="bc-summary" role="status">{parts.map(([n,label],index)=><React.Fragment key={label}>{index>0&&', '}<b>{n}</b> {label}</React.Fragment>)}.{!sum.partial&&!sum.notBackedUp&&!sum.pending&&sum.total>0&&' Everything here is covered by an app or skipped on purpose.'}</p>;
@@ -14,8 +13,6 @@ function Summary({sum}){
 
 const ScanAgain=({label='Scan again',onScan})=><button type="button" className="link-action" onClick={onScan}><IconRefresh size={18} stroke={1.75} aria-hidden="true"/>{label}</button>;
 
-// One server's coverage: loading, error with retry, empty, partial and the list. Reads only through entry/onScan, so the Apps
-// page and the Map share it. Skip and Unskip change the list in place and never start a scan.
 export function CoverageSection({api,serverId,serverName,entry,onScan,patch,onAddApp,onOpenApp,onSessionExpired}){
  const [skip,setSkip]=useState(null),[busy,setBusy]=useState(false),[fail,setFail]=useState('');
  const path='/servers/'+encodeURIComponent(serverId)+'/coverage/ignores';

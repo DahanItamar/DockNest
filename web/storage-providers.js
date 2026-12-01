@@ -1,5 +1,3 @@
-// UI presets for the Connect storage dialog. A provider only prefills and hints the existing fields;
-// the storage API still receives a plain SFTP or S3 connection.
 export const PROVIDER_GROUPS=[
  {label:'Server (SFTP)',items:[
   {id:'own',label:'Own server or NAS',sub:'Linux, Synology, TrueNAS',kind:'sftp',port:22,host:'nas.example.com',username:'',root:'/home/docknest',
@@ -37,7 +35,6 @@ export const PROVIDER_GROUPS=[
 export const PROVIDERS=PROVIDER_GROUPS.flatMap(group=>group.items.map(item=>({...item,group:group.label})));
 export const DEFAULT_PROVIDER='own';
 export const providerById=id=>PROVIDERS.find(item=>item.id===id)||PROVIDERS[0];
-// Endpoint a provider preset suggests from the region or Cloudflare account ID; '' when there is nothing to build.
 export function suggestedEndpoint(provider,{region,accountId}){
  if(provider.template)return region?provider.template.replace('{region}',region):'';
  if(provider.accountId){const id=String(accountId||'').trim().toLowerCase();return /^[a-z0-9][a-z0-9-]{2,62}$/.test(id)?'https://'+id+'.r2.cloudflarestorage.com':'';}

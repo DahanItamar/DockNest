@@ -1,4 +1,3 @@
-/* Launch a new site (docs/launch-site.md). Dialogs render inside .map-root; every rule is scoped to the launch dialogs. */
 .map-root .ln-dialog,.map-root .ln-dialog .map-dialog-body{scrollbar-width:none}
 .map-root .ln-dialog::-webkit-scrollbar,.map-root .ln-dialog .map-dialog-body::-webkit-scrollbar{display:none}
 .map-root .ln-dialog .map-dialog-body>*{flex-shrink:0}

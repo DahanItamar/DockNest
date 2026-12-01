@@ -1,6 +1,3 @@
-// Proves that metadata written by a released DockNest version survives starting this checkout on the same DATA_DIR,
-// that a pre-upgrade snapshot is written and that the previous release can be restored from it.
-// Usage: node scripts/upgrade-compat.js [vX.Y.Z]   (needs the tag locally: fetch-depth 0 in CI). Synthetic data only.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile, readFile, copyFile, readdir } from 'node:fs/promises';
@@ -17,7 +14,6 @@ const node = (code, options = {}) => execFileSync(process.execPath, ['--no-addon
 const version = file => { const db = new DatabaseSync(file, { readOnly: true }); try { return db.prepare('PRAGMA user_version').get().user_version; } finally { db.close(); } };
 try {
   await mkdir(join(old, 'src'), { recursive: true }); await mkdir(data, { recursive: true });
-  // The metadata layer of a release (src/db.js and what it imports) only needs Node built-ins, so it runs unmodified.
   execFileSync('tar', ['-x', '-C', old], { input: execFileSync('git', ['archive', '--format=tar', tag, 'src'], { cwd, maxBuffer: 64 * 1024 * 1024 }) });
   await writeFile(env.MASTER_KEY_FILE, randomBytes(32).toString('base64') + '\n', { mode: 0o600 });
   await writeFile(env.SETUP_TOKEN_FILE, randomBytes(32).toString('base64url') + '\n', { mode: 0o600 });
@@ -40,7 +36,6 @@ db.close();`, { cwd: old });
   const from = version(state);
   assert.ok(from <= schemaVersion, `${tag} schema v${from} must not be newer than this checkout`);
 
-  // Start this checkout's real API on the old state and read it through HTTP.
   const port = 3900 + Math.floor(Math.random() * 90);
   const api = spawn(process.execPath, ['--no-addons', 'src/server.js'], { cwd, env: { ...env, PORT: String(port), HOST: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; api.stdout.on('data', chunk => { logs += chunk; }); api.stderr.on('data', chunk => { logs += chunk; });
@@ -66,30 +61,22 @@ db.close();`, { cwd: old });
   assert.equal(db.prepare("SELECT pinned FROM backups WHERE id='backup'").get().pinned, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM backups').get().count, 2); assert.equal(db.prepare("SELECT retention FROM policies WHERE site_id='site2'").get().retention, 3);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-  // Self Backup keeps its settings and kit; the kit check and the optional split start empty (one passphrase, no key pair).
   assert.equal(JSON.parse(db.prepare("SELECT value FROM settings WHERE key='manager_backup_config'").get().value).passphrase, 'sealed-fixture');
   assert.equal(db.prepare("SELECT status FROM manager_backups WHERE id='kit'").get().status, 'completed');
   for (const table of ['kit_checks', 'emergency_keys']) assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0, `${table} starts empty`);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM settings WHERE key='emergency_kits'").get().count, 0);
-  // Keys safe (migration 24): the tables arrive empty, so the first scan of each app is a silent baseline and an upgrade
-  // raises no config.changed alert.
   for (const table of ['app_keys', 'config_fingerprints']) assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0, `${table} starts empty`);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE action='config.changed'").get().count, 0, 'no configuration alert after the upgrade');
-  // The Recovery Guide starts as never made: no runbook_state row, no comparison and no copy next to the kit yet.
   for (const table of ['runbook_state', 'app_login_notes']) assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0, `${table} starts empty`);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM settings WHERE key IN ('runbook_check','recovery_guide_copies')").get().count, 0);
   assert.deepEqual({ ...db.prepare('SELECT version,schema_version FROM release_history WHERE version=?').get(release.version) }, { version: release.version, schema_version: schemaVersion }, 'the started API records its release');
   db.close();
-  // Domain path (migration 23): the table starts empty, and a check of the released site's domain fits its limits and
-  // foreign keys. The released code never reads it, so the rollback below restores data from before the table.
   const domains = new DatabaseSync(state);
   assert.equal(domains.prepare('SELECT COUNT(*) AS count FROM domain_checks').get().count, 0);
   domains.prepare("INSERT INTO domain_checks VALUES('site.example.invalid','server','site','{}',?,'discover')").run(new Date().toISOString());
   assert.deepEqual(domains.prepare('PRAGMA foreign_key_check(domain_checks)').all(), []);
   domains.close();
 
-  // Documented rollback when every newer migration is compatible: the previous release starts on the upgraded database
-  // as is (no snapshot restore) and still sees its own data. Only releases that know the compatibility floor can do this.
   const oldKnowsFloor = await readFile(join(old, 'src', 'migrations.js'), 'utf8').then(text => text.includes('schema_compat_floor'), () => false);
   const floorDb = new DatabaseSync(state, { readOnly: true });
   const floor = Number(floorDb.prepare("SELECT value FROM settings WHERE key='schema_compat_floor'").get()?.value ?? 0); floorDb.close();
@@ -100,12 +87,10 @@ db.close();`, { cwd: old });
     assert.equal(version(state), schemaVersion, 'the previous release leaves the newer schema alone'); compatibleRollback = true;
   }
 
-  // Downgrade guard: a schema newer than this code that needs newer code (compat floor above ours) refuses to start and leaves the database alone.
   const future = new DatabaseSync(state); future.exec(`PRAGMA user_version=${schemaVersion + 1}`); future.prepare("UPDATE settings SET value=? WHERE key='schema_compat_floor'").run(String(schemaVersion + 1)); future.close();
   assert.throws(() => node("await import('./src/db.js');", { cwd }), error => /newer than this release understands/.test(error.stderr) && /upgrade-snapshots/.test(error.stderr));
   assert.equal(version(state), schemaVersion + 1);
 
-  // Rollback: restoring the snapshot lets the previous release open its own data again.
   if (migrated) { for (const suffix of ['', '-wal', '-shm']) await rm(state + suffix, { force: true }); await copyFile(join(data, 'upgrade-snapshots', snapshots[0]), state); }
   else { const reset = new DatabaseSync(state); reset.exec(`PRAGMA user_version=${from}`); reset.close(); }
   const restored = node("const {db}=await import('./src/db.js');console.log(db.prepare(\"SELECT COUNT(*) AS count FROM backups\").get().count);db.close();", { cwd: old });

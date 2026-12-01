@@ -1,6 +1,3 @@
-// The fonts the Recovery Guide PDF embeds (assets/fonts/, docs/recovery-guide.md "PDF"). Only fonts that ship with
-// DockNest are read, never a font from a user, and only the tables the writer needs: cmap (characters to glyphs), hmtx
-// (advance widths), head (units per em, bounding box), hhea (ascent, descent, metric count) and maxp (glyph count).
 import { readFileSync } from 'node:fs';
 
 export const FONT_FILES = Object.freeze({
@@ -22,7 +19,6 @@ function tables(bytes) {
   return found;
 }
 
-// Format 12 (full Unicode) when the font has it, else format 4 (Basic Multilingual Plane), both from the Windows platform.
 function characterMap(cmap) {
   const subtables = [];
   for (let index = 0, count = cmap.readUInt16BE(2); index < count; index++) {

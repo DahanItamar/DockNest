@@ -1,20 +1,15 @@
-"""Install on server helper operation (docs/moving-sites.md). Run: python3 remote/test_install.py
-Proves the allow-list: a package NAME maps to fixed argv, nothing else is ever run, and unsupported, installed or
-unknown requests are refused before any command starts."""
 import unittest, tempfile, pathlib, json, io, sys, inspect
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 try:import fcntl
 except ImportError:
-    # Windows has no fcntl or geteuid; the real tests run on Linux (CI). A stub keeps the logic testable here.
     fcntl=None
     import types
     stub=types.ModuleType('fcntl');stub.LOCK_EX=2;stub.LOCK_NB=4;stub.flock=lambda handle,flags:None;sys.modules['fcntl']=stub
 
 class Host:
-    """Fakes the system and records every argv the helper would run."""
     def __init__(self,os_id='ubuntu',version='24.04',installed=(),ports=(),results=None,systemd=True,uid=0):
         self.calls=[];self.events=io.StringIO();self.os_id=os_id;self.version=version;self.installed=set(installed);self.ports=list(ports)
         self.results=results or {};self.systemd=systemd;self.uid=uid
@@ -118,7 +113,6 @@ class InstallTests(unittest.TestCase):
             for item in patches:item.stop()
         self.assertEqual(host.calls,[])
     def test_docker_from_another_source_is_never_installed_over(self):
-        # docker-ce / containerd.io known to dpkg or rpm, binary present or not, means "already there".
         host=Host(installed=[])
         patches=host.patches()
         patches=[item for item in patches if getattr(item,'attribute','')!='package_installed']
@@ -185,7 +179,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),'GENERIC');self.assertNotIn('abc123',str(caught.exception))
     def test_every_error_the_helper_raises_is_a_known_code(self):
         import re
-        source=(pathlib.Path(__file__).resolve().parent/'helper'/'install.py').read_text()  # the install module
+        source=(pathlib.Path(__file__).resolve().parent/'helper'/'install.py').read_text()
         section=source[source.index('# ---- Install on server'):]
         self.assertNotIn('ValueError(',section)
         codes=set(re.findall(r"InstallError\('([A-Z_0-9]+)'\)",section))|set(re.findall(r"return '([A-Z_0-9]{4,})'",section))|{'TIMEOUT_APT_UPDATE','TIMEOUT_APT_INSTALL','TIMEOUT_UPDATE','TIMEOUT_INSTALL'}

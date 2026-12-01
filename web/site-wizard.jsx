@@ -46,8 +46,6 @@ function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
 
 export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onSessionExpired}) {
  const [autoMaintenance,setAutoMaintenance]=useState(true);
- // A new app starts on the saved Backup defaults (issue #314: the type new apps use, with that type's set); the review
- // step can change the type and its settings for this app only.
  const [policy,setPolicy]=useState(null),[defaults,setDefaults]=useState(null),[editDefaults,setEditDefaults]=useState(false);
  useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d)){setDefaults(d);setPolicy(choiceOf(d.startAs,d));}}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
  const [step,setStep]=useState(initialSite?'details':'select'),[serverId,setServerId]=useState(initialSite?.serverId||initialSite?.server_id||initialServer||(servers.length===1?servers[0].id:''));
@@ -80,21 +78,16 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  const serverName=servers.find(server=>server.id===serverId)?.name,savedServer=initialSite?.serverId||initialSite?.server_id;
  const groups=containerGroups(containers),coverage=coverageIndex(sites,serverId,{exceptSiteId:initialSite?.id,keep:savedServer===serverId?initialSite.config:null});
  const freeContainers=splitGroup(containers,coverage,containerName).free;
- // Plain containers on one user-defined network are offered as one pre-selected app; any of them can be unticked.
  const suggested=suggestedGroups(freeContainers).map(group=>({id:'network:'+group.networks.join(','),name:group.networks.join(', '),kind:'network',compose:false,containers:group.containers.map(name=>freeContainers.find(container=>containerName(container)===name))})),grouped=new Set(suggested.flatMap(group=>group.containers.map(containerName)));
  const {shown:siteChoices,hidden}=availableChoices([...staticSites.map(site=>({...site,id:'static:'+site.documentRoot,containers:[]})),...suggested,...groups.flatMap(group=>group.kind==='standalone'?group.containers.filter(container=>!grouped.has(containerName(container))).map(container=>({...group,id:'container:'+containerName(container),name:containerName(container),containers:[container]})):[group])],coverage,containerName);
- // Engines group the list (rootful Docker first); the order inside each engine is the one NAS grouping already gave.
  const ordered=sortByEngine(siteChoices,groupRuntime);
  const pickedOnce=useRef(false);
- // Opened from the Map's + on a server: select the site that was clicked, once, after discovery has loaded.
  useEffect(()=>{if(!initialPick||pickedOnce.current||loading)return;const wanted=[].concat(initialPick),c=siteChoices.find(x=>wanted.length===1&&x.name===wanted[0])||siteChoices.find(x=>wanted.every(name=>x.containers.some(container=>containerName(container)===name)));if(!c)return;pickedOnce.current=true;if(c.kind==='static')selectStatic(c);else if(c.kind==='network')selectNames(wanted,wanted[0]);else selectNames(c.containers.map(containerName),c.name);},[loading,staticSites,containers]);
  const selected=[primary,...additional].filter(Boolean);
  const isStatic=!!staticRoot,hasSelection=isStatic||!!selected.length;
- // Backup type (issue #314): a static site is always Full, with the Full defaults.
  const chosen=policy&&{...policy,type:isStatic?'full':policy.type},chosenSet=chosen&&choiceSet(chosen),policyOk=!chosen||choiceValid(chosen);
  const databases=detectDatabases({selected,containers,services:savedServices,engines});
  const detected=isStatic?{compose:false,composeFiles:[],configFiles:staticSites.find(site=>site.documentRoot===staticRoot)?.configFiles||initialSite?.config.configFiles||[],directory:staticRoot}:detectedConfiguration(containers,selected);
- // Plain `docker run` containers get a step that previews the Compose DockNest keeps for them; Compose apps already have theirs.
  const swarm=groups.some(group=>group.kind==='swarm'&&group.containers.some(container=>selected.includes(containerName(container))));
  const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details',...(!initialSite&&policy?['plan']:[]),'review'],labels={select:'Select app',recreate:'Recreate',details:'App details',plan:'Backup plan',review:'Review & add'};
  const temporaryFolders=containers.filter(c=>selected.includes(containerName(c))).flatMap(c=>(c.temporaryMemoryFolders||[]).map(destination=>({container:containerName(c),destination})));

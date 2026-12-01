@@ -1,6 +1,3 @@
-// Runs one CI browser shard (scripts/ci-shards.js BROWSER_SHARDS): `npm run test:<suite>` for each of its suites in
-// order against the server the job started (TEST_BASE_URL), stopping at the first failure like the single job did.
-// Usage: node scripts/run-browser-shard.js <shard number>
 import {spawnSync} from 'node:child_process';
 import {BROWSER_SHARDS,shardOf} from './ci-shards.js';
 let suites;

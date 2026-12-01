@@ -4,10 +4,8 @@ import {LinkedLines} from '../linked/LinkedWarning.jsx';
 import {FINISHED,STOP_POLLING,BUSY_WORD,duration,why,warningText,friendly,ackNotes,PACKAGE_NAME,installChecks,jobSteps,jobState} from './moves-client.js';
 import {isDomainWarning} from './domains-model.js';
 
-// Native modal dialog with an explicit Tab trap; Escape closes, focus returns to the opener (handled by the page).
 export function Sheet({title,labelId,onClose,children,actions,className,fixedHead}){
  const ref=useRef(null);
- // Focus the title on open, so no button shows a focus ring until the user moves focus
  useEffect(()=>{const d=ref.current;if(d&&!d.open){d.showModal();d.querySelector('h2')?.focus()}return()=>{if(d?.open)d.close()}},[]);
  function trap(e){
   if(e.key!=='Tab')return;
@@ -23,7 +21,6 @@ export function Sheet({title,labelId,onClose,children,actions,className,fixedHea
  </dialog>;
 }
 
-// Same check as the Update Center: the shared password and a fresh authenticator code (POST /api/auth/reauth).
 function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'}){
  const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function verify(){
@@ -40,7 +37,6 @@ function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'
   <div className="map-reauth-actions"><button type="button" onClick={onCancel}>Not now</button><button type="button" className="primary" disabled={busy||!password||code.trim().length<6} onClick={verify}>{verifyLabel}</button></div>
  </div>;
 }
-// run(fn, onError): runs fn; if the server asks for a fresh sign-in check, shows the check inside the dialog and retries fn once verified.
 export function useGuard(client,{verifyLabel}={}){
  const [need,setNeed]=useState(null);
  const run=async(fn,onError)=>{
@@ -57,8 +53,6 @@ export const Note=({kind,icon:Icon,role,children})=><div className={'alert-panel
 const CHECK_ICON={ok:IconCheck,info:IconInfoCircle,warn:IconAlertTriangle,block:IconCircleX};
 const CHECK_WORD={ok:'Fine',info:'Note',warn:'Warning',block:'Needs fixing'};
 
-// Keys safe: what the new server does to owners, modes and the target folder (docs/adr-3.0.0-keys-safe.md, section 6). They come
-// as preflight checks with these ids and show as their own notes, a block stays a block.
 const OWNERSHIP=new Set(['owner-map','file-mode','target-filesystem']);
 const ownershipChecks=p=>[...(p?.advanced?.checks||[]),...(p?.checks||[])].filter(c=>OWNERSHIP.has(c?.id)&&c.text).filter((c,i,all)=>all.findIndex(x=>x.id===c.id&&x.text===c.text)===i);
 export function ReviewDialog({linked=[],onOpenApp,site,from,to,preview,onCancel,onMove,error,busy,client,onInstall,onCommand}){
@@ -217,7 +211,6 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  </Sheet>;
 }
 
-// Phone: choose where to move a site. Same dialog look as the others.
 export function TargetDialog({site,servers,results,onPick,onCancel,verb='Move'}){
  return <Sheet title={`${verb} ${site.name} to`} labelId="map-target-title" onClose={onCancel} actions={<button type="button" className="link-action" onClick={onCancel}>Cancel</button>}>
   <ul className="map-targets">{servers.map(s=>{const r=results[s.id],bad=r&&(!r.ok||r.verdict==='blocked'),wait=!r;
@@ -226,7 +219,6 @@ export function TargetDialog({site,servers,results,onPick,onCancel,verb='Move'})
  </Sheet>;
 }
 
-// Install flow. Every sheet here is the same size with the same two footer buttons in the same place (secondary, then primary).
 function CommandBox({command}){
  const [copied,setCopied]=useState(false);
  async function copy(){try{await navigator.clipboard.writeText(command);setCopied(true)}catch{setCopied(false)}}

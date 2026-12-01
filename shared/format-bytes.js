@@ -1,5 +1,3 @@
-// The one byte formatter for every screen, message and email. Decimal units: 1 KB = 1,000 bytes, 1 GB = 10^9, 1 TB = 10^12.
-// Capacities are configured in TB, so 2 TB reads as 2 TB. Values under 100 of a unit show one decimal, and a whole value drops it.
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 export function formatBytes(value) {
   const bytes = Number(value);

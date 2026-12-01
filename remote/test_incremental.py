@@ -1,8 +1,6 @@
-"""Incremental backups (docs/incremental-backups.md): capture decisions, snapshot state, chain restore and ZIP export.
-Tests that need GNU tar's --listed-incremental extraction run on Linux only and are skipped elsewhere."""
 import unittest,tempfile,pathlib,tarfile,io,json,hashlib,os,sys,stat,shutil,time,subprocess,uuid,zipfile,collections
 from unittest.mock import patch,Mock
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 from helper import incremental_request,dumpdir_problem,incremental_archive_check,chain_problem,unpack_verified,mount_archive,image_archives,snapshot_key
 from export_zip import export_zip,scan_stream,IncrementalBackup
@@ -31,7 +29,6 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(ValueError):incremental_request({'config':{},'incremental':{'mode':'full','siteKey':SITE,'chainId':'c','position':1}})
 
 class CaptureHarness(unittest.TestCase):
-    """Runs capture() with Docker and tar replaced by fakes that write files, so the package layout is real."""
     def setUp(self):
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
         self.base=pathlib.Path(directory.name)
@@ -53,7 +50,6 @@ class CaptureHarness(unittest.TestCase):
                 if option.startswith('--listed-incremental='):
                     snar=pathlib.Path(option.split('=',1)[1]);previous=snar.read_bytes() if snar.exists() else b'level0'
                     snar.write_bytes(previous+b'+'+args[-1].encode())
-            # A real (tiny) POSIX archive, so the rename scan reads what GNU tar would write.
             pathlib.Path(args[args.index('-cpf')+1]).write_bytes(mount_tar([(args[-1],'dir',None,{'GNU.dumpdir':self.dumpdir} if any(a.startswith('--listed') for a in args) else None)]))
         if args[0]=='tar' and '-czf' in args:
             root=pathlib.Path(args[args.index('-C')+1])
@@ -178,7 +174,6 @@ class CaptureTests(CaptureHarness):
         tar=[call for call in self.calls if call[0]=='tar' and '-cpf' in call][-1]
         at=tar.index('--no-anchored')
         self.assertEqual(tar[at-1:at+3],['--no-wildcards','--no-anchored','--exclude=.ssh','--exclude=.gnupg'],'every bind mount archive leaves key folders out')
-        # 2.12.0 chains hold ~/.ssh in their full backup: once one is found, the record changes and the chain restarts.
         (pathlib.Path(source)/'.ssh').mkdir();(pathlib.Path(source)/'app'/'.gnupg').mkdir(parents=True);(pathlib.Path(source)/'app'/'id.ssh').write_text('kept')
         manifest=self.capture(containers,self.increment_request(full['snapshots']),job=2)
         self.assertEqual((manifest['backupKind'],manifest['fallback']),('full',{'reason':'mount-set-changed'}))
@@ -241,7 +236,6 @@ class CommitTests(CaptureHarness):
             if os.name=='posix':self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
         if os.name=='posix':self.assertEqual(stat.S_IMODE((self.state/SITE).stat().st_mode),0o700)
         self.assertTrue(self.commit(1)['alreadyCommitted'])
-        # A later full without mount b drops b's snapshot; an older job can no longer overwrite the newer state.
         self.capture(self.containers([[a]]),self.full_request('chain-b'),job=2)
         record=json.loads((self.staging/(JOB%2)/'incremental'/'ready.json').read_text());record['capturedAt']=(record['capturedAt'] or 0)+10
         write_json(self.staging/(JOB%2)/'incremental'/'ready.json',record)
@@ -298,7 +292,6 @@ class ChainFingerprintTests(unittest.TestCase):
 
 class StreamRepeatTests(unittest.TestCase):
     def test_both_stream_passes_start_from_the_same_snapshot(self):
-        """A direct capture runs each tar twice (inventory, then transfer); tar rewrites its snapshot each time."""
         with tempfile.TemporaryDirectory() as d:
             work=pathlib.Path(d);(work/'k.base').write_bytes(b'parent');state={'work':work,'level':1}
             script='import sys,pathlib;p=pathlib.Path(sys.argv[1]);data=p.read_bytes();p.write_bytes(data+b"+run");sys.stdout.buffer.write(data)'
@@ -311,9 +304,7 @@ class StreamRepeatTests(unittest.TestCase):
             with patch('helper.emit'),self.assertRaisesRegex(ValueError,'(grew|changed) during capture'):
                 helper.stream_artifacts(tarfile.open(fileobj=io.BytesIO(),mode='w'),[('mount-0-0.tar',command,None)])
 
-# ---- Chain restore ----
 def mount_tar(entries):
-    """A POSIX archive with one top folder 'data'. entries: (name, kind, value, pax)."""
     buffer=io.BytesIO()
     with tarfile.open(fileobj=buffer,mode='w',format=tarfile.PAX_FORMAT) as tar:
         for name,kind,value,pax in entries:
@@ -324,7 +315,6 @@ def mount_tar(entries):
             else:data=value.encode();info.size=len(data);info.mode=0o644;tar.addfile(info,io.BytesIO(data))
     return buffer.getvalue()
 def package(path,manifest,files):
-    """A plaintext package as capture makes it: artifacts, manifest with inventory, guide."""
     manifest=dict(manifest);manifest['artifacts']={name:{'bytes':len(data),'sha256':sha(data)} for name,data in files.items()}
     files={**files,'manifest.json':json.dumps(manifest).encode(),'restore-guide.md':b'guide'}
     with tarfile.open(path,'w:gz') as tar:
@@ -343,7 +333,6 @@ class ChainBuilder(unittest.TestCase):
         self.root=pathlib.Path(directory.name)/'restore';self.root.mkdir()
         helper.CHAIN_LINKS.clear();self.addCleanup(helper.CHAIN_LINKS.clear)
     def build(self,archives,mutate=None):
-        """archives: mount tar bytes per link. Returns the restore request chain."""
         chain=[];parent=None
         for k,data in enumerate(archives):
             manifest,snar=chain_manifest(k,parent=parent)
@@ -441,7 +430,6 @@ class DumpdirTests(unittest.TestCase):
     def test_dumpdir_names_stay_inside_the_archive(self):
         self.assertFalse(dumpdir_problem('Ya\0Nb\0Dsub\0\0','data'))
         self.assertFalse(dumpdir_problem('Dmoved\0Nx\0Rdata/sub\0Tdata/moved\0\0','data'))
-        # A swap of a and b, as GNU tar 1.35 writes it: X names the temporary folder, empty R/T stand for it.
         self.assertFalse(dumpdir_problem('Da\0Db\0Xdata\0Rdata/b\0T\0Rdata/a\0Tdata/b\0R\0Tdata/a\0\0','data'))
         for value in ['Y../x\0\0','Ya/b\0\0','Y..\0\0','Q\0\0','Rdata/../..\0Tdata/x\0\0','R/etc\0Tdata/x\0\0','Rdata/a\0T../b\0\0','Rother/a\0Tdata/a\0\0','Xdata//a\0\0','Y\0\0','X\0\0','N\0\0','D\0\0','X../t\0\0','X.\0\0','R.\0Tdata/a\0\0',None]:
             with self.subTest(value=value):self.assertTrue(dumpdir_problem(value,'data'))
@@ -489,7 +477,6 @@ class DumpdirTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'escapes'):incremental_archive_check(archive,root.resolve())
     @unittest.skipUnless(os.name=='posix','Needs symbolic links')
     def test_rename_through_a_restored_folder_link_is_refused(self):
-        # renameat follows data/s -> real, so tar would move real/sub (and its link) to data/new.
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)/'out';(root/'data'/'real'/'sub').mkdir(parents=True);os.symlink('../../../x',root/'data'/'real'/'sub'/'l');os.symlink('real',root/'data'/'s')
             archive=pathlib.Path(d)/'m.tar'
@@ -500,7 +487,6 @@ class DumpdirTests(unittest.TestCase):
                 with self.subTest(entries=entries[0][3]),self.assertRaisesRegex(ValueError,'Unsafe directory listing'):incremental_archive_check(archive,root.resolve())
     @unittest.skipUnless(os.name=='posix','Needs symbolic links')
     def test_interleaved_renames_are_checked_in_archive_order(self):
-        # Rename out, write through the moved link, rename back: the final layout looks harmless, the middle does not.
         for target,expected in [('../../../x','escapes'),('../c','write through')]:
             with self.subTest(target=target),tempfile.TemporaryDirectory() as d:
                 root=pathlib.Path(d)/'out';(root/'data'/'a'/'b').mkdir(parents=True);(root/'data'/'c').mkdir();os.symlink(target,root/'data'/'a'/'b'/'l')
@@ -509,8 +495,6 @@ class DumpdirTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,expected):incremental_archive_check(archive,root.resolve())
     @unittest.skipUnless(os.name=='posix','Needs symbolic links')
     def test_link_replaced_by_a_folder_next_to_a_swap_is_accepted(self):
-        # Linux integration (points 4 and 5): lnk -> da, da and db swapped, then lnk becomes a real folder. GNU tar 1.35
-        # repeats the swap's rename records in later increments; the swap never moves lnk, so the link is replaced.
         swap='Nasset.txt\0Dda\0Ndatabase.sqlite\0Ddb\0Dlnk\0Duploads\0X_data\0R_data/db\0T\0R_data/da\0T_data/db\0R\0T_data/da\0\0'
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)/'out'
@@ -521,7 +505,6 @@ class DumpdirTests(unittest.TestCase):
             replace=[]
             self.assertEqual(incremental_archive_check(archive,root.resolve(),None,replace),'_data')
             self.assertEqual(replace,[pathlib.PurePosixPath('_data/lnk')])
-            # A rename that moves the link, then a folder at its new place: still refused, naming the rule only.
             os.unlink(root/'_data'/'lnk');(root/'_data'/'x').mkdir();os.symlink('../da',root/'_data'/'x'/'l')
             archive.write_bytes(mount_tar([('_data','dir',None,{'GNU.dumpdir':'Dz\0R_data/x\0T_data/z\0\0'}),('_data/z','dir',None,{'GNU.dumpdir':'Dl\0\0'}),('_data/z/l','dir',None,{'GNU.dumpdir':'\0'})]))
             with self.assertRaisesRegex(ValueError,r'^Unsafe directory listing in incremental archive \(folder replaces a moved symlink\)$'):incremental_archive_check(archive,root.resolve())
@@ -548,7 +531,6 @@ class DumpdirTests(unittest.TestCase):
                 self.assertFalse((pathlib.Path(d)/'out').exists(),'Refused before anything is extracted')
     @unittest.skipUnless(os.name=='posix','Needs symbolic links')
     def test_link_in_place_under_a_renamed_parent_cannot_become_a_folder(self):
-        # The parent is renamed away and back, so the model leaves the link where it was; tar's renames still touch it.
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)/'out';(root/'_data'/'p').mkdir(parents=True);os.symlink('../x',root/'_data'/'p'/'l')
             archive=pathlib.Path(d)/'m.tar'
@@ -571,8 +553,6 @@ class DumpdirTests(unittest.TestCase):
             root=pathlib.Path(d)/'out';(root/'data'/'real').mkdir(parents=True);os.symlink('real',root/'data'/'l')
             archive=pathlib.Path(d)/'m.tar';archive.write_bytes(mount_tar([('data','dir',None,None),('data/l/x','file','a',None)]))
             with self.assertRaisesRegex(ValueError,'write through'):incremental_archive_check(archive,root.resolve())
-            # The kernel resolves l/.. through the link: data/l -> real, so l/../.. is the destination itself (allowed)
-            # and l/../../.. is its parent (refused), although both look contained when read lexically.
             archive.write_bytes(mount_tar([('data','dir',None,None),('data/up','sym','l/../..',None)]))
             self.assertEqual(incremental_archive_check(archive,root.resolve()),'data')
             archive.write_bytes(mount_tar([('data','dir',None,None),('data/up','sym','l/../../..',None)]))
@@ -612,9 +592,7 @@ class ZipExportTests(unittest.TestCase):
             path=pathlib.Path(d)/'payload.tar.gz';package(path,manifest,{'images.tar':b'i','snapshot-%s.snar'%KEY:b'x'})
             with self.assertRaisesRegex(ValueError,'Unexpected backup entry'):export_zip(str(path),io.BytesIO())
 
-# ---- Real GNU tar (Linux) ----
 def tree(root):
-    """Everything a restore must keep: type, mode, content, link target, hard-link groups and user xattrs."""
     result={};groups={}
     for current,dirs,files in os.walk(root):
         for name in sorted(dirs+files)+([] if current!=str(root) else ['.']):
@@ -639,7 +617,7 @@ class GnuTarChainTests(unittest.TestCase):
         k=len(self.archives);target=self.work/('mount-%d.tar'%k)
         helper.source_archive(str(self.source),target,snapshot=self.snar)
         self.archives.append(target);self.trees.append(tree(self.source))
-        time.sleep(1.1)  # the next change is clearly newer than this dump
+        time.sleep(1.1)
         return target
     def restore(self,count):
         destination=self.base/('out-%d-%s'%(count,uuid.uuid4().hex[:6]))
@@ -678,29 +656,27 @@ class GnuTarChainTests(unittest.TestCase):
         restored=self.restore(2)
         self.assertEqual(tree(restored),self.trees[1]);self.assertEqual((restored/'a'/'d'/'l').read_text(),'f')
     def test_integration_sequence_swap_ends_the_chain_and_every_point_restores(self):
-        # Points as in the Linux integration. An increment whose archive carries renames ends its chain (the engine
-        # makes the next backup full, `folders-renamed`), so GNU tar's repeated rename records never reach a restore.
         s=self.source;chains=[[]];points=[]
         def renamed(path):
             with open(path,'rb') as handle:return helper.archive_renames_safely(handle)
         def point():
             if chains[-1] and renamed(self.archives[-1]):
-                chains.append([]);self.snar.unlink()  # the next backup is full: a fresh snapshot, level 0
+                chains.append([]);self.snar.unlink()
             archive=self.dump();chains[-1].append(archive);points.append(list(chains[-1]))
         for name in ['da','db']:(s/name).mkdir()
         (s/'da'/'f.txt').write_text('da');(s/'da'/'sub').mkdir();(s/'da'/'sub'/'s.txt').write_text('s');(s/'db'/'g.txt').write_text('db');os.symlink('da',s/'lnk')
-        point()                                                                             # 0 full
+        point()
         os.rename(s/'da',s/'swap-tmp');os.rename(s/'db',s/'da');os.rename(s/'swap-tmp',s/'db')
-        point()                                                                             # 1 increment with renames
+        point()
         self.assertTrue(renamed(self.archives[-1]),'GNU tar wrote the swap as rename records')
         os.unlink(s/'lnk');(s/'lnk').mkdir();(s/'lnk'/'file.txt').write_text('real now')
-        point()                                                                             # 2 full (new chain)
+        point()
         self.assertEqual(len(points[-1]),1)
-        point()                                                                             # 3 no change
+        point()
         (s/'da'/'g.txt').write_text('edited');(s/'db'/'sub'/'s.txt').write_text('edited too')
-        point()                                                                             # 4 edits inside da and db
+        point()
         shutil.rmtree(s/'db');(s/'db').write_text('db is a file now');os.chmod(s/'da'/'g.txt',0o600)
-        point()                                                                             # 5 db becomes a file
+        point()
         for index,archives in enumerate(points):
             with self.subTest(point=index):
                 destination=self.base/('chain-%d-%s'%(index,uuid.uuid4().hex[:6]))
@@ -736,7 +712,6 @@ class GnuTarChainTests(unittest.TestCase):
 
 @unittest.skipUnless(LINUX_GNU_TAR,'Needs GNU tar on Linux')
 class OfflineChainRestoreTests(ChainBuilder):
-    """Recovery kit without DockNest: python3 helper.py restore-chain reads what decrypt-backup.js --chain wrote."""
     def kit_folder(self,archives):
         chain=self.build(archives);folder=self.root.parent/'decrypted';folder.mkdir()
         packages=[]

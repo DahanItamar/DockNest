@@ -1,9 +1,3 @@
-// Recovery Guide (docs/recovery-guide.md) on the real Linux hosts and SFTP storage. Called by scripts/integration-linux.js.
-// Proves: a Recovery Guide PDF passes `qpdf --check`, and `pdftotext` reads its text (Hebrew included) with no login
-// value when login details are off; a Self Backup writes the redacted copy next to the kit; and the guide's own
-// independent restore commands, run as printed on a clean Linux Docker host that never ran the apps, bring two Compose
-// demo apps back with their data: one in a bind-mounted folder, one in a Docker named volume. The commands are generated with login details on and without addresses, so the only
-// change made to them is the storage address placeholder, which becomes the storage host's address on the test network.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -12,7 +6,6 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const exec = promisify(execFile);
-// Runs a repository script; never prints its arguments or output, which hold the recovery passphrase file.
 const script = args => exec(process.execPath, ['--no-addons', ...args], { maxBuffer: 1024 * 1024 });
 
 export async function runRunbookScenario({ run, until, hosts, servers, db, record, directory, storagePassword }) {
@@ -28,8 +21,6 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
   const sh = (host, text) => run('exec', host, 'sh', '-c', text);
   await mkdir(work, { recursive: true, mode: 0o700 });
 
-  // Two Compose demo apps, one with a bind-mounted data folder and one with a Docker named volume used by an image that
-  // runs as a non-root user (UID 1234), each with its record changed after the image was made, then backed up for real.
   await sh(source, "printf 'FROM docknest-fixture:local\\nRUN mkdir -p /site && chown -R 1234:2345 /site /app\\nUSER 1234:2345\\n' | docker build -q -t docknest-fixture:nonroot -");
   const demos = [{ name: 'recoverydemo', label: 'הדגמה Demo', port: 8311, image: 'docknest-fixture:local', mount: './site:/site', volumes: '' }, { name: 'recoveryvolume', label: 'Volume demo', port: 8312, image: 'docknest-fixture:nonroot', mount: 'data:/site', volumes: 'volumes:\n  data: {}\n' }];
   for (const demo of demos) {
@@ -43,7 +34,6 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
     assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'completed', `the demo app ${demo.name} is backed up`);
   }
 
-  // The PDF, as downloaded without login details: qpdf accepts it and pdftotext reads its text, Hebrew included.
   const inventory = await loadInventory(), file = join(work, 'recovery-guide.pdf');
   await writeFile(file, guidePdf(inventory, { appIds: inventory.apps.map(app => app.id), include: {}, madeAt: new Date().toISOString() }));
   await exec('qpdf', ['--check', file]);
@@ -53,7 +43,6 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
   assert.ok(!text.includes(storagePassword), 'no storage password without login details');
   record('A Recovery Guide PDF passes qpdf --check; pdftotext reads its sections, a Hebrew app name and the placeholders, and no storage password');
 
-  // Self Backup writes the redacted copy next to the kit; it too passes qpdf and holds no login.
   const passphrase = randomBytes(32).toString('base64url'), passphraseFile = join(work, 'recovery.passphrase');
   saveSelfBackupSettings({ enabled: false, schedule: '0 3 * * *', timezone: 'UTC', passphrase, recoverySecretSaved: true }, 'qa-admin');
   enqueueSelfBackup('qa-admin'); assert.equal(await executeSelfBackup(claimSelfBackup()), true);
@@ -66,7 +55,6 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
   assert.ok(copyText.includes('Demo') && !copyText.includes(storagePassword) && !copyText.includes('Contains secrets'));
   record('A Self Backup writes the Recovery Guide copy next to the kit on SFTP storage; it passes qpdf and holds no login');
 
-  // The independent restore, on a clean host: the kit opened as Start here says, then the app's commands as printed.
   const kit = join(work, 'kit.dkit'), opened = join(work, 'docknest-kit');
   await writeFile(kit, (await readLatestSelfBackup()).bytes); await writeFile(passphraseFile, passphrase, { mode: 0o600 });
   await script(['scripts/recovery-kit.js', 'restore', kit, opened, passphraseFile]);
@@ -75,12 +63,9 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
     await until(async () => (await run('exec', clean, 'docker', 'info', '--format', '{{.OSType}}')) === 'linux', 'The clean host Docker engine failed to start');
     await run('exec', clean, 'apk', 'add', '--no-cache', 'nodejs');
     await run('cp', opened, `${clean}:/root/docknest-kit`);
-    // Docker 29 has no top-level NetworkSettings.IPAddress any more: the address on the default bridge network.
     const storageHost = await run('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', hosts[2]);
     assert.match(storageHost, /^\d+\.\d+\.\d+\.\d+$/, 'the storage host has one address on the test network');
     const inventory = await loadInventory({ logins: true }), guide = buildGuide(inventory, { appIds: demos.map(demo => demo.siteId), include: { logins: true }, version: VERSION });
-    // Each printed step runs on its own, in the app's restore folder; a failing one is named, with the storage password
-    // removed from what it printed.
     const runStep = async (step, folder) => {
       const text = step.command.replaceAll(PLACEHOLDERS.storageAddress, storageHost).replaceAll(PLACEHOLDERS.storagePort, '22');
       try { await run('exec', clean, 'sh', '-ec', `${folder ? `mkdir -p ${folder} && cd ${folder}\n` : ''}${text}`); }

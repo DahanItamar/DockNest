@@ -1,15 +1,9 @@
-// Self Backup kit check and the optional K-of-N emergency kit (docs/emergency-kit.md) on the real Linux SFTP storage host.
-// Called by scripts/integration-linux.js. Proves: a Self Backup's kit check passes; with the split on, a Self Backup writes
-// a sealed emergency kit and the one-file tool under docknest-recovery/emergency/; that bundled tool, copied out of the
-// storage folder, turns the kit into a recovery kit with K of the parts that `node scripts/recovery-kit.js restore`
-// accepts; and the kit check fails cleanly, with a reason code, on a corrupted kit and on a wrong kept passphrase. Afterwards the split is turned off and its kits are deleted.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-// Runs a repository script with input on stdin; never prints its arguments or output, which hold parts and passphrases.
 function script(args, input) {
   return new Promise(resolve => {
     const child = execFile(process.execPath, ['--no-addons', ...args], { maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stdout, stderr }));
@@ -47,7 +41,6 @@ export async function runEmergencyScenario({ run, hosts, db, record, directory }
   assert.ok(kit && /\/BACKUP\/docknest-recovery\/emergency\/emergency_[a-f0-9]{16}_[0-9_-]+Z--[0-9a-f-]{36}\.dkem$/.test(kit.path));
   const sealed = await read(kit.path);
   assert.equal(readEnvelopeHeader(sealed).digest, split.digest);
-  // A holder copies the emergency folder: the kit and the bundled tool, as stored.
   const tool = join(work, 'kits', 'emergency-open.js');
   await mkdir(join(work, 'kits')); await writeFile(join(work, 'kits', kit.path.split('/').at(-1)), sealed);
   await writeFile(tool, await read(storageJoin(kit.path.slice(0, kit.path.lastIndexOf('/')), 'emergency-open.js')));
@@ -62,7 +55,6 @@ export async function runEmergencyScenario({ run, hosts, db, record, directory }
   assert.equal(short.code, 1, 'fewer than K parts open nothing');
   record('With the optional 2-of-3 split on, a Self Backup writes a sealed emergency kit and the tool to SFTP; the bundled emergency-open.js copied from storage with 2 parts gives a recovery kit that recovery-kit.js restore accepts, and 1 part opens nothing');
 
-  // Corrupt the published recovery kit on the storage host, check, then put the byte back.
   const kitPath = db.prepare("SELECT path FROM manager_backups WHERE status='completed' ORDER BY rowid DESC LIMIT 1").get().path, remote = kitPath.slice(kitPath.indexOf(':/') + 1);
   const flip = () => run('exec', hosts[2], 'python3', '-c', 'import sys\np=sys.argv[1]\nb=bytearray(open(p,"rb").read())\nb[64]^=1\nopen(p,"wb").write(b)', remote);
   await flip();
@@ -74,7 +66,6 @@ export async function runEmergencyScenario({ run, hosts, db, record, directory }
   assert.equal(lastCheck().result, 'passed', 'the restored kit passes again');
   record('A corrupted recovery kit on SFTP storage fails the kit check cleanly with a reason code, and passes again once repaired');
 
-  // A wrong kept passphrase: the stored kit is intact (its checksum passes), so this fails at decryption.
   const settings = db.prepare("SELECT value FROM settings WHERE key='manager_backup_config'").get().value, kept = JSON.parse(settings);
   db.prepare("UPDATE settings SET value=? WHERE key='manager_backup_config'").run(JSON.stringify({ ...kept, passphrase: seal(randomBytes(32).toString('base64url')) }));
   try { queueKitCheckAfterBackup(); await executeKitCheck(claimKitCheck()); } finally { db.prepare("UPDATE settings SET value=? WHERE key='manager_backup_config'").run(settings); }
@@ -82,7 +73,6 @@ export async function runEmergencyScenario({ run, hosts, db, record, directory }
   assert.deepEqual((await readdir(await selfBackupDirectory())).filter(name => name.startsWith('.kit-check-')), []);
   record('A wrong kept passphrase fails the kit check at decryption, not at the storage checksum, with the reason code passphrase');
 
-  // Going back to one passphrase needs a new one (every holder's kit carried the old); the queued Self Backup remakes the kit.
   const renewed = randomBytes(32).toString('base64url');
   assert.equal(retireEmergencyKit({ passphrase: renewed }, actor).selfBackupQueued, true);
   assert.equal(await executeSelfBackup(claimSelfBackup()), true);

@@ -1,8 +1,3 @@
-// Routing facts per server (docs/domains.md, "Data"). The helper sends them with the answers of discover, readiness,
-// backup and a domain check (remote/helper/routing.py); they are checked field by field here and anything odd is
-// dropped, never stored. What is kept: domains, proxy kinds, container names, upstreams (scheme, host and port),
-// ports, certificate names and dates, and the server's own addresses. One settings row per server holds the newest
-// facts, so the domain path can join a domain's DNS answer with any server's proxy.
 import { isIP } from 'node:net';
 import { db } from '../db.js';
 import { NAME, LINEAGE, normalizeCertificate } from '../alerts/certificates.js';
@@ -16,7 +11,6 @@ const ROUTER = /^[A-Za-z0-9_-]{1,64}$/;
 const UPSTREAM = /^[a-z][a-z0-9+.-]{0,15}:\/\/(?:[a-z0-9][a-z0-9_.-]{0,252}|\[[0-9a-f:.]{2,45}\])(?::\d{1,5})?$/;
 const CATEGORIES = ['connection-refused', 'timeout', 'dns', 'rate-limited'];
 
-// A concrete domain name (no wildcard): lowercase, at most 253 characters, the certificate module's NAME pattern.
 export const domainName = value => {
   const name = String(value ?? '').toLowerCase().replace(/\.$/, '');
   return name.length <= 253 && NAME.test(name) && !name.startsWith('*.') ? name : null;
@@ -26,7 +20,6 @@ const port = value => (Number.isInteger(value) && value > 0 && value < 65536 ? v
 const name = value => (typeof value === 'string' && CONTAINER.test(value) ? value : null);
 const upstream = value => (typeof value === 'string' && UPSTREAM.test(value) && Number(/:(\d+)$/.exec(value)?.[1] ?? 1) < 65536 ? value : null);
 const address = value => (typeof value === 'string' && isIP(value) ? value : null);
-// A static site's folder: an absolute path of plain characters (shown to the owner, never used to read anything).
 const docRoot = value => (typeof value === 'string' && /^\/[\w@%+=:,./-]{0,198}$/.test(value) && !value.includes('..') ? value : null);
 const flag = value => (typeof value === 'boolean' ? value : null);
 
@@ -38,7 +31,6 @@ function route(raw) {
     containers: list(raw.containers, name, 30), static: raw.static === true, ...(raw.static === true && docRoot(raw.root) ? { root: docRoot(raw.root) } : {}), understood: raw.understood !== false,
     listen: list(raw.listen, port, 10), certificates: list(raw.certificates, value => (typeof value === 'string' && LINEAGE.test(value) ? value : null), 10) };
 }
-// Certbot certificates of this server with the renewal failure category; probe ('tls') facts by host name.
 function certificate(raw, at) {
   const fact = normalizeCertificate(raw, at);
   if (!fact) return null;
@@ -46,7 +38,6 @@ function certificate(raw, at) {
   return { source: fact.source, name: fact.name, notAfter: fact.notAfter, expired: fact.expired, domains: fact.domains, renewal: fact.renewal, ...(category ? { renewalCategory: category } : {}) };
 }
 
-// The stored form of one helper answer's `routing` and `certificates`, or null when the answer has no routing facts.
 export function normalizeRouting(routing, certificates, at = Date.now()) {
   if (!routing || typeof routing !== 'object' || routing.format !== ROUTING_FORMAT) return null;
   return {
@@ -64,7 +55,6 @@ export function normalizeRouting(routing, certificates, at = Date.now()) {
 
 export function storeRouting(serverId, facts) {
   const text = JSON.stringify(facts);
-  // Never over the limit: a fleet-sized answer keeps its first routes and says the list is incomplete.
   const value = text.length <= FACTS_BYTES ? text : JSON.stringify({ ...facts, routes: facts.routes.slice(0, 50), containers: facts.containers.slice(0, 50), incomplete: true });
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(KEY(serverId), value);
 }

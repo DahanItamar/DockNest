@@ -11,7 +11,6 @@
 @media(max-width:599px){.dash-metrics{grid-template-columns:1fr;gap:16px}.metric-stack{grid-column:auto;grid-template-columns:1fr;grid-template-rows:repeat(2,1fr);gap:16px}.dash-layout{gap:16px}.dash-panel-head{padding:20px 16px;gap:12px}.berry-chart{padding:0 16px 20px}.chart-period select{width:144px}.dash-growth h2{font-size:var(--fs-section)}.activity-chart-canvas{height:300px}.activity-feature{margin-inline:16px}.dash-job-list{padding-inline:16px}.dash-site-columns{display:none}.dash-site>summary{grid-template-columns:minmax(0,1fr) 20px;gap:12px;padding:20px 16px}.dash-site-identity{grid-column:1}.dash-site-latest{grid-column:1;grid-row:2;padding-left:48px}.dash-site-schedule{grid-column:1;grid-row:3;padding-left:48px}.dash-chevron{grid-column:2;grid-row:1}.dash-summary{padding:16px}.dash-site-history{padding-inline:16px}.dash-backup{flex-wrap:wrap}.dash-backup-actions{width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.dash-backup-actions .dash-icon{width:100%}.chart-legend{gap:4px 12px}}
 .dash .dash-failed{color:var(--error)}
 
-/* 2.3.0 dashboard: metric and chart cards share columns, heights and header/footer alignment. */
 .dash{font-size:var(--fs-body);line-height:var(--lh-body)}
 .dash-metrics{grid-template-columns:repeat(var(--grid-columns),minmax(0,1fr));gap:var(--edge);margin-bottom:var(--edge)}
 .dash-metric{padding:24px;min-height:192px;border-radius:var(--radius)}
@@ -62,7 +61,6 @@
 
 .dash-chevron{transition:transform var(--dur-base) var(--ease)}
 @media(min-width:768px){.metric-stack{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:1fr}}
-/* 2.4.1: the README layout at every desktop width: a 3 x 2 grid, two large cards spanning both rows and two stacked cards in the third column. */
 @media(min-width:1024px){
  .dash-metrics{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,auto)}
  .dash-metrics>.dash-metric{grid-row:span 2}
@@ -92,7 +90,6 @@
 .dash-alert-action{display:inline;align-self:flex-start;height:auto;min-height:0;padding:0;border:0;background:none;color:inherit;font-weight:500;text-decoration:underline;text-underline-offset:3px}
 .rebrand-page .dash-alert-action{min-height:0;height:auto;padding:0}
 .dash-job span .status{margin:0}
-/* 3.0.0 accent: the metric tiles are full cards in the accent's solid step (white text and a clean white icon, 5.3:1 or better). */
 .dash-metrics .dash-metric{background:var(--dn-brand-solid);color:var(--dn-text-on-solid);border:0;box-shadow:none}
 .dash-metrics .dash-metric .metric-tile{background:none;color:var(--dn-text-on-solid)}
 .dash-metrics .dash-metric .metric-label,.dash-metrics .dash-metric small{color:var(--dn-text-on-solid-muted);opacity:1}

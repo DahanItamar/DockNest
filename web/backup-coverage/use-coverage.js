@@ -1,7 +1,5 @@
 import {useCallback,useEffect,useState} from 'react';
 
-// Reads coverage of the given servers when enabled and again on scan(). No timer, nothing stored: every scan is asked for.
-// byServer[id] is {status:'loading'} | {status:'ready',data} | {status:'error',error}.
 export function useCoverage(api,serverIds,enabled,onSessionExpired){
  const [byServer,setBy]=useState({}),[run,setRun]=useState(0),key=serverIds.join(',');
  useEffect(()=>{
@@ -15,7 +13,6 @@ export function useCoverage(api,serverIds,enabled,onSessionExpired){
   return()=>{live=false};
  },[api,enabled,key,run]);
  const scan=useCallback(()=>setRun(n=>n+1),[]);
- // A skip or unskip changes one row in place, so it does not cost another scan of the server.
  const patch=useCallback((serverId,item,changes)=>setBy(map=>{
   const entry=map[serverId];if(entry?.status!=='ready')return map;
   return {...map,[serverId]:{...entry,data:{...entry.data,items:entry.data.items.map(row=>row.kind===item.kind&&row.name===item.name?{...row,...changes}:row)}}};

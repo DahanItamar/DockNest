@@ -1,6 +1,3 @@
-// Read model for the restore test API (docs/restore-tests.md, "API contract"): the site card, the test detail for the
-// Jobs timeline, and each backup's tested state. Only names, states, times and plain sentences leave here; the engine
-// state (`progress`) and job details stay inside.
 import { z } from 'zod';
 import { db } from '../db.js';
 import { loadTest, loadSteps, testState, LABELS } from './engine.js';
@@ -17,16 +14,12 @@ const cursorSchema = z.string().max(512).transform((value, context) => {
 });
 export const cardQuery = z.object({ cursor: cursorSchema.optional(), backupId: z.uuid().optional() });
 
-// What a test read (docs/restore-tests.md, "Testing a copy"): the source Copy backup recorded, or, before that step, the
-// copy the test was asked to use. null for tests that read the main package before 3.0.0 recorded sources.
 const destinationName = targetId => targetSummary(targetId)?.name ?? 'Removed destination';
 export function sourceOf(limits, progress) {
   const chosen = typeof limits?.sourceTargetId === 'string' ? limits.sourceTargetId : null, used = progress?.source;
   if (used && ['main', 'copy'].includes(used.role)) return { role: used.role, name: used.name || destinationName(used.targetId), chosen: !!chosen };
   return chosen ? { role: 'copy', name: destinationName(chosen), chosen: true } : null;
 }
-// The settings sheet's "Test from" choices: the app's copy destinations, in the owner's order, then the saved choice
-// when the app no longer copies there (it stays selectable until the owner changes it).
 function copyChoices(siteId, saved) {
   const ids = siteCopyTargets(siteId).map(row => row.target_id);
   if (saved && !ids.includes(saved)) ids.push(saved);
@@ -68,7 +61,6 @@ export function detailFor(testId) {
   };
 }
 
-// backup.restoreTest: the newest passed or failed test of each backup. couldnt_run and cancelled say nothing about it.
 export function backupTestStates(backupIds) {
   const states = new Map();
   for (let index = 0; index < backupIds.length; index += 500) {
@@ -81,8 +73,6 @@ export function backupTestStates(backupIds) {
 }
 export const notTested = Object.freeze({ status: 'not-tested', testId: null, testedAt: null });
 
-// Measured recovery time (docs/recovery-time-adr.md): the newest passed test per site, from a fixed number of queries
-// whatever the site count. siteId limits it to one app. Sites without a passed test are absent from the map.
 const PASSED_NEWEST = `SELECT t.* FROM restore_tests t WHERE t.result='passed' AND t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=t.site_id AND p.result='passed' ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
 export function recoveryBySite(siteId = null, now = Date.now()) {
   const scope = siteId ? ' AND t.site_id=?' : '', args = siteId ? [siteId] : [];
@@ -103,10 +93,8 @@ export function recoveryBySite(siteId = null, now = Date.now()) {
   }
   return out;
 }
-// The compact form for site summaries in /api/state.
 export const recoverySummary = value => value ? { seconds: value.seconds, phases: value.phases, provenAt: value.provenAt, stale: value.stale, mayBeLow: value.mayBeLow } : null;
 
-// Recovery seconds of each listed passed test (history row), one query for all.
 function recoverySecondsOf(rows) {
   const ids = rows.filter(row => row.result === 'passed').map(row => row.id), out = new Map();
   if (!ids.length) return out;

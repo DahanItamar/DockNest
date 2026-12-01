@@ -1,7 +1,4 @@
-# helper/stage_io.py: Move one staged package between DockNest and the server's root-only staging folders, through the helper.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno,base64
 from .common import (
     emit, sync_directory)
@@ -10,12 +7,7 @@ from .paths import (
 from .staging import (
     staging_base)
 # </build:header>
-# A sudo SSH user on a NAS cannot read the root-only (0700) staging folders over SFTP, and they are not opened up to it. The helper
-# runs as root and streams one package instead: stage-read writes it to stdout, stage-write reads it from stdin. Both are confined to
-# DockNest's own staging folders: an absolute path with no '..', no symbolic link anywhere in it (checked with realpath and with
-# O_NOFOLLOW on the file), a regular file, a size cap, and a SHA-256 and byte count that both ends compare.
 STAGE_IO_ROOTS=('/var/lib/docknest','/var/lib/docker-backup-manager')
-# A staging folder named by the request must be DockNest's own folder (the names the NAS staging base uses), not any deep path.
 STAGE_IO_FOLDER_NAMES=('.docknest','@docknest','docknest')
 STAGE_IO_MAX=1<<42
 STAGE_IO_CHUNK=1024*1024
@@ -28,7 +20,6 @@ def stage_io_roots(extra):
         roots.append(base)
     return roots
 def stage_io_path(value,extra=None,parent_only=False):
-    """The path itself (stage-read) or its folder (stage-write) must be a real folder entry below a staging root."""
     if not isinstance(value,str) or not value.startswith('/') or '\0' in value or len(value)>1024:raise ValueError('Invalid package path')
     path=pathlib.PurePosixPath(value)
     if '..' in path.parts or '.' in path.parts or str(path)!=value.rstrip('/') or value.endswith('/'):raise ValueError('Invalid package path')
@@ -56,10 +47,8 @@ def stage_read(req):
 def stage_write(req):
     path=stage_io_path(req.get('path'),req.get('stagingBase'),parent_only=True)
     if os.path.islink(path):raise ValueError('Package paths cannot contain symbolic links')
-    # The package is written to <path>.part (created new, owner only) and renamed into place once it is complete and checked, so a
-    # refused or broken upload never touches an existing package, and only the .part file is ever removed.
     part=path+'.part'
-    try:os.unlink(part)  # a leftover of an interrupted upload; never followed, it is DockNest's own name
+    try:os.unlink(part)
     except FileNotFoundError:pass
     fd=os.open(part,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
     done=False

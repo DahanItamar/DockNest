@@ -1,4 +1,3 @@
-/* Storage page: one grid for the report and the destinations. Tokens only; cards, def rows and progress come from the system. */
 .sr-root{display:flex;flex-direction:column;gap:var(--edge);padding-bottom:var(--edge)}
 .sr-page{display:flex;flex-direction:column;gap:var(--edge);min-width:0}
 .sr-status{margin:0}
@@ -46,6 +45,5 @@
  .sr-table tbody th{width:50%}.sr-page .sr-table td:nth-child(2){display:none}
 }
 .sr-page .sr-table tr,.sr-page .sr-table tr:hover{background:none}
-/* Bare accent icons on the Storage tiles; the Overview tiles keep their filled square. */
 .sr-metrics .berry-metric-compact:not(.blue) .metric-tile{background:none;color:var(--link)}
 .sr-metric-body .sr-kept{display:block}

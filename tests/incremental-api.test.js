@@ -1,5 +1,3 @@
-// Incremental backups API (docs/incremental-backups.md): the per-site setting, chain fields on backups, ZIP only for
-// full backups, "Download chain" and the update center's downgrade warning.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
@@ -37,7 +35,6 @@ db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,
 for (const [id, config] of [['site', {}], ['static', { kind: 'static' }]]) { db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(id, 'srv', id, JSON.stringify(config), at); db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,0,'0 0 * * *','UTC',7)").run(id); }
 db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('job','site','backup','completed','completed',?)").run(at);
 
-// A full package and two increments, stored and linked as a published chain would be.
 const chainId = randomUUID(), members = [];
 for (let index = 0; index < 3; index++) {
   const id = randomUUID(), file = join(process.env.BACKUP_DIR, id + '.enc'), previous = members[index - 1];
@@ -61,18 +58,15 @@ test('GET and PUT /api/sites/:id/incremental: off by default, admin only, valida
   assert.equal((await json(await admin('PUT', '/sites/site/incremental', { enabled: true, extra: 1 }))).status, 400);
   const on = await json(await admin('PUT', '/sites/site/incremental', { enabled: true, interval: 13 }));
   assert.deepEqual(on.body, { siteId: 'site', enabled: true, interval: 13, fullNext: true, fullNextReason: 'feature-enabled', fullNextMessage: 'This is the first backup since incremental backups were turned on.', available: true, beta: true });
-  // Full backup now: an operator may ask (like Back up now); it marks the next backup full and queues it at once.
   assert.equal((await operator('PUT', '/sites/site/incremental', { fullNow: true, interval: 6 })).status, 403, 'settings stay admin-only');
   const now = await json(await operator('PUT', '/sites/site/incremental', { fullNow: true }));
   assert.equal(now.status, 202); assert.equal(now.body.fullNextReason, 'full-now');
   assert.deepEqual({ ...db.prepare('SELECT type,status,site_id FROM jobs WHERE id=?').get(now.body.job.id) }, { type: 'backup', status: 'queued', site_id: 'site' });
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='backup.full_now' AND target='site'").get());
-  // The busy guard of Back up now: refused, nothing queued, and the mark goes back to what it was.
   db.prepare("UPDATE site_incremental SET force_full=3 WHERE site_id='site'").run();
   const busy = await operator('PUT', '/sites/site/incremental', { fullNow: true });
   assert.ok(busy.status >= 400); assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE site_id='site' AND status='queued'").get().n, 1);
   assert.equal(db.prepare("SELECT force_full FROM site_incremental WHERE site_id='site'").get().force_full, 3);
-  // Turning the option on together with fullNow: a refused backup rolls back the settings change and its audit row.
   db.prepare("INSERT INTO sites(id,server_id,name,config,created_at) VALUES('site-b','srv','site-b','{}',?)").run(at);
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('busy-b','site-b','backup','queued','queued',?)").run(at);
   const audits = () => db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='site.incremental_update' AND target='site-b'").get().n;
@@ -82,7 +76,6 @@ test('GET and PUT /api/sites/:id/incremental: off by default, admin only, valida
   const both = await json(await admin('PUT', '/sites/site-b/incremental', { enabled: true, fullNow: true }));
   assert.deepEqual([both.status, both.body.enabled, both.body.fullNextReason, audits()], [202, true, 'full-now', 1]);
   db.prepare('DELETE FROM jobs WHERE id IN (?,?)').run(now.body.job.id, both.body.job.id);
-  // /api/state carries the setting for Docker sites only.
   const state = (await json(await operator('GET', '/state'))).body;
   assert.deepEqual(state.sites.find(item => item.id === 'site').incremental, { enabled: true, interval: 13 });
   assert.equal('incremental' in state.sites.find(item => item.id === 'static'), false);
@@ -108,7 +101,6 @@ test('ZIP export is refused for an increment; Download chain streams the encrypt
   assert.equal(response.status, 200);
   const body = Buffer.from(await response.arrayBuffer());
   assert.equal(Number(response.headers.get('content-length')), body.length);
-  // Walk the tar: ORDER.txt, then each package byte for byte, full first.
   const entries = [];
   for (let offset = 0; offset + 512 <= body.length;) {
     const header = body.subarray(offset, offset + 512); if (header.every(byte => byte === 0)) break;
@@ -120,13 +112,11 @@ test('ZIP export is refused for an increment; Download chain streams the encrypt
   assert.match(entries[0][1].toString(), new RegExp(`^2 03-${members[2].id}\\.enc incremental ${members[2].id} ${members[2].checksum} ${members[2].size} ${members[1].id} ${members[1].checksum}$`, 'm'));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM downloads').get().n, 0, 'download leases are released');
   assert.equal((await json(await operator('GET', `/backups/${plainId}/chain-download`))).body.code, 'not_incremental');
-  // A damaged chain is refused before any byte is sent.
   db.prepare('UPDATE backups SET size=size+1 WHERE id=?').run(members[0].id);
   const broken = await json(await operator('GET', `/backups/${members[2].id}/chain-download`));
   assert.deepEqual([broken.status, broken.body.code], [409, 'chain_broken']);
   assert.match(broken.body.error, new RegExp(`depends on backup ${members[0].id}`));
   db.prepare('UPDATE backups SET size=size-1 WHERE id=?').run(members[0].id);
-  // Every package must be verified, as for a single Download.
   db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(members[1].id);
   assert.equal((await json(await operator('GET', `/backups/${members[2].id}/chain-download`))).body.code, 'chain_broken');
   db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(members[1].id);

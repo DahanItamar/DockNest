@@ -1,7 +1,3 @@
-// The Connections and alert node API (docs/alert-channels.md, "API", "Who may do what", "Test plan", Permissions and
-// Secrets): administrators always; operators only while "Operators can manage alerts" is on; re-verification for
-// Connection writes and destination changes; admin-only Other and settings; one fixed sentence at a fixed time for every
-// failed operator test; no secret in any answer, audit row or log. Fake tokens only; every provider is a mocked fetch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -370,7 +366,7 @@ test('test and send results each keep their own sentence; a migrated failure wit
   connections.recordConnectionSend(made.id, true);
   view = (await admin('GET', '/connections')).body.connections[0];
   assert.equal(view.testError, 'Telegram does not accept this bot token.'); assert.equal(view.sendError, null);
-  db.prepare("UPDATE connections SET last_test='failed',last_error=NULL WHERE id=?").run(made.id); // a 2.8 credential's error is not copied
+  db.prepare("UPDATE connections SET last_test='failed',last_error=NULL WHERE id=?").run(made.id);
   view = (await admin('GET', '/connections')).body.connections[0];
   assert.equal(view.testError, 'The last test did not go through.');
 });

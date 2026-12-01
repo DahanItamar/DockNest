@@ -4,13 +4,6 @@ import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {engineCapabilities} from '../shared/database-engines.js';
 
-// Online database dumps switch (docs/online-dumps.md) in the app settings, against a mocked API with fake names only.
-// The approved board states G1 to G8 at 1280 and 390, light and dark: switch off, on, PostgreSQL with Redis, only
-// Redis and MongoDB (switch disabled), a database that stays stopped (readiness answer), incremental backups on, the
-// review row and the saved notice. Every state: no sideways scroll; the switch works from the keyboard; the readiness
-// action is a plain text link; row words follow the engine capability the API reports (a Redis capability flipped to
-// true changes the row without any other change); an untouched app saves without an onlineDumps setting.
-// Run against a server: TEST_BASE_URL=http://127.0.0.1:3000 (or a Vite dev server). SHOTS_DIR writes screenshots.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 const iso=h=>new Date(Date.now()-h*3600e3).toISOString();
@@ -95,7 +88,6 @@ for(const [key,sc] of Object.entries(SCENARIOS))for(const width of [1280,390])fo
  await reachDatabases(page);
  const caption=await block(page).innerText();
  assert.match(caption,/Applies to the whole app|Not available/,label);
- // The switch: state, disabled only when no detected database can take an online copy, keyboard operable.
  const s=sw(page);
  assert.equal(await s.isDisabled(),!hasCapable&&!sc.on,label+' switch disabled state');
  assert.equal(await s.getAttribute('aria-checked'),String(!!sc.on),label+' switch state');
@@ -105,7 +97,6 @@ for(const [key,sc] of Object.entries(SCENARIOS))for(const width of [1280,390])fo
   await page.keyboard.press('Space');
   assert.equal(await s.getAttribute('aria-checked'),String(!!sc.on),label+' Space toggles back');
  }
- // Row words are driven by the reported capability.
  for(const [container,engine] of sc.dbs.map(d=>[d[0],d[1]])){
   const row=block(page).locator('li',{hasText:'Container '+container}),capable=ENGINES.find(e=>e.id===engine).onlineCopy,text=await row.innerText();
   if(!capable)assert.match(text,/Always stopped for a file copy\. \w+ has no online copy yet\./,label+' '+container);
@@ -115,7 +106,6 @@ for(const [key,sc] of Object.entries(SCENARIOS))for(const width of [1280,390])fo
  }
  if(key==='g4')assert.match(caption,/This switch covers PostgreSQL, MySQL, MariaDB and Redis./,'G4 names what the switch covers');
  if(key==='g6')await block(page).getByText('Incremental backups are on for Shop').waitFor();
- // The readiness action: a text link, no border or background; it answers from the saved settings.
  const link=block(page).getByRole('button',{name:'Check readiness to see which databases will use it'});
  if(hasCapable){
   const look=await link.evaluate(el=>{const c=getComputedStyle(el);return {border:c.borderTopWidth,background:c.backgroundColor,shadow:c.boxShadow}});
@@ -138,7 +128,6 @@ for(const [key,sc] of Object.entries(SCENARIOS))for(const width of [1280,390])fo
  await context.close();
 }
 
-// A capability the backend flips to true (MongoDB online copy later) changes the MongoDB row with no other change.
 const flipped=ENGINES.map(e=>e.id==='mongo'?{id:e.id,label:e.label,onlineCopy:true}:e);
 {
  const {context,page}=await open({sc:SCENARIOS.g3,width:1280,scheme:'light',engines:flipped});
@@ -147,14 +136,12 @@ const flipped=ENGINES.map(e=>e.id==='mongo'?{id:e.id,label:e.label,onlineCopy:tr
  assert.doesNotMatch(await block(page).innerText(),/Always stopped/);
  await context.close();
 }
-// Only Redis, which now takes an online copy: the switch is available.
 {
  const {context,page}=await open({sc:{name:'x',dbs:[['shop-cache','redis','7.2.0','q','redis:7.2']]},width:1280,scheme:'light',engines:flipped});
  await reachDatabases(page);
  assert.equal(await sw(page).isDisabled(),false);
  await context.close();
 }
-// An app without a database, never touched: no Databases block, and it saves without an onlineDumps setting.
 {
  saves.length=0;
  const {context,page}=await open({sc:{name:'x',dbs:[]},width:1280,scheme:'light',app:'Wiki'});

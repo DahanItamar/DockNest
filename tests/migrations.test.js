@@ -10,15 +10,12 @@ import { pathToFileURL } from 'node:url';
 import { migrate, migrations, schemaVersion, listSnapshots, compatFloor, SchemaTooNewError, SnapshotSpaceError } from '../src/migrations.js';
 
 const run = promisify(execFile), quiet = () => {}, shell = spawnSync('sh', ['-c', 'exit 0']).status === 0;
-// Objects created by numbered migrations after the v2.0.0 baseline, sorted by name.
-// Sorted by name, matching schema().
 const addedSinceV2 = ['alert_channels','alert_credentials','alert_legacy_import','alert_lines','alert_lines_node','alert_nodes','alert_nodes_connection','alert_outbox','alert_outbox_dedupe','alert_outbox_due','alert_queue','alert_queue_dedupe','alert_queue_due','alert_rules','alert_rules_channel','app_keys','app_login_notes','audit_created','backup_chain_links','backup_chain_links_chain','backup_chain_links_parent','backup_copies','backup_copies_due','backup_copies_target','backup_main_removed','backups_captured','boot_recovery_installs','client_apps','client_apps_site','client_reports','client_reports_client','client_reports_due','clients','clients_due','config_fingerprints','connections','connections_origin','deploy_keys','domain_checks','domain_checks_server','domain_checks_site','emergency_keys','emergency_keys_active','jobs_created','kit_checks','kit_checks_active','kit_checks_created','manager_backup_copies','notifications','notifications_age','notifications_dedupe','notifications_user','release_history','restore_test_settings','restore_test_settings_due','restore_test_steps','restore_test_steps_no_delete','restore_tests','restore_tests_backup','restore_tests_no_delete','restore_tests_result_once','restore_tests_server_active','restore_tests_site_active','restore_tests_site_created','restores_created','retention_deferrals','runbook_state','self_heal_events','self_heal_events_at','self_heal_events_keep_recent','self_heal_events_no_update','self_heal_events_site','self_heal_settings','server_app_links','server_coverage_ignores','server_installs','server_installs_status','site_certificates','site_compose_invocations','site_edit_steps','site_edit_steps_no_delete','site_edit_undo','site_edit_undo_site','site_edits','site_edits_no_delete','site_edits_result_once','site_edits_site_active','site_edits_site_created','site_hardening','site_incremental','site_launch_steps','site_launch_steps_jobs','site_launch_steps_no_delete','site_launches','site_launches_no_delete','site_launches_reason_once','site_launches_server_active','site_launches_server_created','site_launches_server_slug','site_move_steps','site_moves','site_moves_active','site_moves_created','site_restore_decisions','site_storage','site_storage_copies','site_storage_copies_target','site_storage_main','sqlite_sequence','storage_target_settings','update_checks','update_events','update_preferences','update_requests','update_requests_active','whats_new_seen','worker_lease'];
 const fixture = await readFile(new URL('./fixtures/v2.0.0-schema.sql', import.meta.url), 'utf8');
 const schema = db => db.prepare("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all().map(row => ({ ...row }));
 const version = db => db.prepare('PRAGMA user_version').get().user_version;
 async function temporary(fn) { const directory = await mkdtemp(join(tmpdir(), 'docknest-migrations-')); try { return await fn(directory); } finally { await rm(directory, { recursive: true, force: true }); } }
 function open(file) { const db = new DatabaseSync(file); db.exec('PRAGMA journal_mode=WAL;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;'); return db; }
-// A v2.0.0 metadata database: v2.0.0 schema, user_version 0 and synthetic rows only.
 function legacy(file) {
   const db = open(file); db.exec(fixture);
   db.exec(`
@@ -41,7 +38,6 @@ test('fresh database gets the exact v2.0.0 schema and the current schema version
   for (const row of schema(reference)) assert.deepEqual(schema(db).find(item => item.name === row.name), row, 'baseline keeps the v2.0.0 definition of ' + row.name);
   assert.deepEqual(schema(db).map(row => row.name).filter(name => !schema(reference).some(row => row.name === name)), addedSinceV2);
   assert.deepEqual(listSnapshots(join(directory, 'upgrade-snapshots')), []);
-  // Restarting the current release is a no-op that keeps the version.
   assert.deepEqual(migrate(db, { file, log: quiet }), { from: schemaVersion, to: schemaVersion, snapshot: null });
   db.close(); reference.close();
 }));
@@ -141,15 +137,12 @@ test('older code keeps running on a database whose newer migrations are all comp
   db.close();
 }));
 
-// Migration 5 (docs/update-center.md section 3). The documented SQL is the contract: the migrated schema must equal it.
 const updateCenter = ['release_history','update_checks','update_events','update_preferences','update_requests','update_requests_active','whats_new_seen'];
 const documented = (await readFile(new URL('../docs/update-center.md', import.meta.url), 'utf8')).split(/\r?\n## 3\. Data\r?\n/)[1].split(/```sql\r?\n/)[1].split('```')[0];
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-// Real released code from Git history. CI fetches every tag (fetch-depth 0), so there a missing tag fails instead of skipping.
 const released = (tag, file) => { try { return execFileSync('git', ['show', `${tag}:${file}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 }); } catch (error) { if (process.env.CI) throw new Error(`${tag}:${file} is not available; fetch the release tags`, { cause: error }); return null; } };
 const v210 = released('v2.1.0', 'src/migrations.js'), noTag = !v210 && 'v2.1.0 tag not fetched';
 const v210Migrations = () => temporary(async directory => { const file = join(directory, 'migrations-v2.1.0.mjs'); await writeFile(file, v210); return import(pathToFileURL(file).href); });
-// A real 2.1.0 metadata database: the v2.0.0 rows above, migrated by 2.1.0's own src/migrations.js to schema 4.
 function v210Database(file, v2) { const db = legacy(file); assert.equal(v2.migrate(db, { file, now: () => new Date('2026-10-20T08:00:00.000Z'), log: quiet }).to, 4); return db; }
 
 test('migration 5 is one compatible `{ version: 5,` line, so upgrade.sh and 2.1.0 keep the floor at 1', async () => {
@@ -208,7 +201,6 @@ test('Update Center constraints: single rows, length limits, states, references 
     db.prepare(`UPDATE update_requests SET ${column}=? WHERE id='first'`).run(long(max));
     assert.throws(() => db.prepare(`UPDATE update_requests SET ${column}=? WHERE id='first'`).run(long(max + 1)), constraint, column + ' is capped at ' + max);
   }
-  // The run's own report values (section 7.1) are optional: a run recorded before they were known keeps nulls.
   db.exec("UPDATE update_requests SET reason='health-timeout-api',install_mode='image',updater_version='1.4.0',env='{\"arch\":\"amd64\"}' WHERE id='second'");
   db.exec("UPDATE update_requests SET install_mode='source' WHERE id='third'");
   for (const mode of ['docker', '', 'Image']) assert.throws(() => db.prepare("UPDATE update_requests SET install_mode=? WHERE id='third'").run(mode), constraint, `install_mode ${JSON.stringify(mode)} is refused`);
@@ -233,7 +225,6 @@ test('a real 2.1.0 database migrates to the current schema with its data intact,
   db.exec(`INSERT INTO audit_events VALUES('audit','user','site.created','site','{}','2026-10-20');
     INSERT INTO worker_lease VALUES('worker','holder','2026-10-20','2026-10-20',1);
     INSERT INTO retention_deferrals VALUES('backup',1,NULL,1);`);
-  // Every row of every pre-existing table, except the floor setting migrate() rewrites to its unchanged value.
   const contents = () => Object.fromEntries(before.filter(row => row.type === 'table').map(({ name }) => [name, db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all().map(row => ({ ...row })).filter(row => name !== 'settings' || row.key !== 'schema_compat_floor')]));
   const rows = contents();
   assert.ok(Object.values(rows).filter(list => list.length).length >= 10, 'the fixture has rows in most tables');
@@ -265,7 +256,6 @@ test('the real 2.1.0 code starts on a current-schema database without changing i
     assert.match(messages.join('\n'), new RegExp(`schema v${schemaVersion} is newer than this release \\(v4\\) but only adds compatible objects`));
     assert.equal(version(db), schemaVersion); assert.deepEqual(schema(db), after); assert.equal(db.prepare('SELECT COUNT(*) AS count FROM update_checks').get().count, 1);
     assert.deepEqual(snapshots(), taken, 'the rollback takes no snapshot');
-    // 2.1.0 keeps writing its own tables; 2.0.0 has no schema check and re-runs its baseline as CREATE ... IF NOT EXISTS.
     db.exec("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('job-2','site','backup','queued','queued','2026-10-22')");
     db.exec(fixture.replace(/^CREATE (UNIQUE )?(TABLE|INDEX) /gm, 'CREATE $1$2 IF NOT EXISTS ')); assert.deepEqual(schema(db), after);
   } finally { db.close(); }
@@ -279,7 +269,6 @@ test('the real 2.1.0 upgrade.sh and this one read this migrations file as the cu
   }
 }));
 
-// Migration 6 (docs/moving-sites.md): site moves and their per-step journal. Additive, so 2.4.x keeps running on it.
 const siteMoves = ['site_move_steps','site_moves','site_moves_active','site_moves_created'];
 const serverInstalls = ['server_installs','server_installs_status'];
 const alertConnections = ['alert_legacy_import','alert_lines','alert_lines_node','alert_nodes','alert_nodes_connection','alert_outbox','alert_outbox_dedupe','alert_outbox_due','connections','connections_origin'];
@@ -333,7 +322,6 @@ test('site move tables start empty and enforce one unfinished move per site, val
   assert.deepEqual({ ...db.prepare("SELECT resources,result FROM site_move_steps WHERE move_id='m4'").get() }, { resources: '{}', result: '{}' });
   db.exec("DELETE FROM site_moves WHERE id='m4'");
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM site_move_steps').get().count, 0, 'deleting a move removes its journal');
-  // Existing behaviour is untouched: retention can still delete a backup a move refers to.
   insert('m9', 'running');
   db.exec("UPDATE site_moves SET backup_id='backup' WHERE id='m9'; DELETE FROM backups WHERE id='backup';");
   db.close();
@@ -366,7 +354,6 @@ test('the real 2.4.1 code starts on a schema 7 database without changing it', { 
   } finally { db.close(); }
 }));
 
-// Migration 7: the optional install runs. One table and one index, nothing else touched.
 const v260 = released('v2.6.0', 'src/migrations.js'), noTag260 = !v260 && 'v2.6.0 tag not fetched';
 test('a real 2.6.0 database (schema 6) migrates to 7 adding only server_installs, and 2.6.0 code keeps running on it', { skip: noTag260 }, () => temporary(async directory => {
   const file260 = join(directory, 'migrations-v2.6.0.mjs'); await writeFile(file260, v260);

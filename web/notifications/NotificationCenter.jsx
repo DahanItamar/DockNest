@@ -8,7 +8,6 @@ import { SEVERITIES, SEVERITY_LABEL, TABS, tabCount, linkTarget, signature } fro
 import './notifications.css';
 
 const PAGE = 25;
-// Below 640 px the folders become one selector and the filters one sheet, so nothing wraps or is cut off.
 const useNarrow = () => {
   const query = '(max-width: 639px)', [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches);
   useEffect(() => { const list = matchMedia(query), change = () => setNarrow(list.matches); list.addEventListener('change', change); return () => list.removeEventListener('change', change); }, []);
@@ -17,8 +16,6 @@ const useNarrow = () => {
 const UnreadSwitch = ({ on, onChange }) => <span className="nc-switch"><span id="nc-unread-label">Unread only</span><button type="button" role="switch" className="switch" aria-checked={on} aria-labelledby="nc-unread-label" onClick={() => onChange(!on)}><span /></button></span>;
 const EMPTY = { all: 'No notifications yet. Backups, restores and problems will show up here.', needs_action: 'Nothing needs your attention.', backups: 'No backup or restore notifications.', storage: 'No storage notifications.', system: 'No system notifications.', archived: 'Nothing archived.' };
 
-// The notification centre (Operations). Reads its own list when the tab, a filter or the app's existing 5 s state changes
-// (`summary`); it has no timer of its own.
 export function NotificationCenter({ api, summary, onOpenItem, onChanged, onSessionExpired }) {
   const [tab, setTab] = useState('all'), [severity, setSeverity] = useState(''), [unreadOnly, setUnreadOnly] = useState(false), [limit, setLimit] = useState(PAGE);
   const narrow = useNarrow(), [sheet, setSheet] = useState(null), [data, setData] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), tabs = useRef({});

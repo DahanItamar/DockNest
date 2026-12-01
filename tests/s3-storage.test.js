@@ -68,14 +68,12 @@ test('multipart uploads stream in bounded parts, refuse overwrites and serve exa
   assert.deepEqual((await s3.list(options,'/docknest')).map(file=>file.value),['/docknest/stream.bin']);
   await assert.rejects(s3.renameFile(options,'/docknest/stream.bin','/docknest/stream.bin'),/already exists/);
   assert.throws(()=>s3.resolve(options,'/other/escape.bin'),/outside managed S3/);
-  // Objects above the single-copy limit are published with ranged UploadPartCopy requests.
   const copy={...s3.limits};Object.assign(s3.limits,{copyLimit:1000,copyPartSize:2000});
   try{await s3.renameFile(options,'/docknest/stream.bin','/docknest/moved.bin');}finally{Object.assign(s3.limits,copy);}
   assert.deepEqual(plain.requests.filter(request=>request.headers['x-amz-copy-source-range']).map(request=>request.headers['x-amz-copy-source-range']),['bytes=0-1999','bytes=2000-3999','bytes=4000-4499']);
   assert.deepEqual(plain.objects.get('docknest/moved.bin').body,bytes);assert.equal(plain.objects.has('docknest/stream.bin'),false);
   await assert.rejects(s3.renameFile(options,'/docknest/missing.bin','/docknest/moved.bin'),error=>error.code==='ENOENT');
   await s3.removeFile(options,'/docknest/moved.bin');await assert.rejects(s3.statFile(options,'/docknest/moved.bin'),error=>error.code==='ENOENT');
-  // An interrupted stream aborts its multipart upload instead of publishing a truncated object.
   const output=s3.openWrite(options,'/docknest/aborted.bin');output.on('error',()=>{});output.write(randomBytes(2500));await new Promise(resolve=>setTimeout(resolve,100));output.destroy(new Error('interrupted'));
   await new Promise(resolve=>output.once('close',resolve));await new Promise(resolve=>setTimeout(resolve,100));
   assert.equal(plain.objects.has('docknest/aborted.bin'),false);assert.equal(plain.uploads.size,0);
@@ -98,7 +96,6 @@ test('journal publication copies authenticated uploads to final keys and never p
  assert.deepEqual(await checkStorageReadiness(),{reachable:true,writeTested:false});
  assert.equal(claimDeletion('first'),true);await finishDeletion('first');assert.equal(plain.objects.size,0);
 });
-// One authenticated API server for the route-level tests in this file.
 let adminApi;
 async function api(){
  if(adminApi)return adminApi;
@@ -141,7 +138,6 @@ test('provider HTTP statuses never become DockNest API statuses',async()=>{
    }
   }finally{plain.faults.status=null;}
  }
- // SFTP regression: non-S3 route errors keep the default 422 and the session survives.
  const sftp=id(),now=at.toISOString();
  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(sftp,'Closed SFTP','127.0.0.1',1,'fixture','a'.repeat(64),'password',seal('fixture-not-a-real-credential'),'/backups',1e12,'connected',now,now);
  assert.equal((await request('/storage-targets/'+sftp+'/test',{})).status,422);
@@ -163,7 +159,6 @@ test('Object Lock retention is applied on publish; locked points chosen by reten
  assert.equal(claimDeletion('locked'),true);
  assert.deepEqual(await finishDeletion('locked'),{deferred:true});
  assert.ok(locking.objects.has(key));assert.ok(db.prepare("SELECT 1 FROM backups WHERE id='locked'").get());
- // No blocking retention row: download, pin and restore guards stay open while locked.
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM retention_operations WHERE backup_id='locked'").get().n,0);
  assert.equal(db.prepare("SELECT retry_after FROM retention_deferrals WHERE backup_id='locked'").get().retry_after,Date.parse(object.retainUntil));
  assert.equal(deletionDeferred('locked'),true);
@@ -172,13 +167,11 @@ test('Object Lock retention is applied on publish; locked points chosen by reten
  for(let tick=0;tick<5;tick++)await reconcileArtifacts(verifyEncrypted);
  const deferredAudits=()=>db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='retention.deferred' AND target='locked'").get().n;
  assert.equal(deferredAudits(),1);
- // Pinning removes the deferral; a pinned point is never deleted when the lock ends.
  assert.equal((await request('/backups/locked/pin',{pinned:true})).status,200);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM retention_deferrals").get().n,0);
  assert.equal((await request('/backups/locked/pin',{pinned:false})).status,200);
  assert.equal(claimDeletion('locked'),true);assert.deepEqual(await finishDeletion('locked'),{deferred:true});
  assert.equal(deferredAudits(),2);
- // An extended lock updates the deferral (one more audit); expiry lets reconciliation delete it.
  object.retainUntil=new Date(Date.now()+2*86400000).toISOString();
  db.prepare('UPDATE retention_deferrals SET retry_after=0').run();
  assert.equal((await reconcileArtifacts(verifyEncrypted)).deleted,0);assert.equal(deferredAudits(),3);
@@ -203,7 +196,6 @@ test('storage migration copies deferred Object-Locked backups instead of being b
  assert.notEqual(moved,published);assert.match(moved,/backup_2026-10-03_12-13-14Z--deferred\.tar\.gz\.enc$/);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM retention_deferrals").get().n,0);
  assert.equal(await verifyEncrypted(moved),db.prepare("SELECT checksum FROM backups WHERE id='deferred'").get().checksum);
- // The locked original stays until its lock ends; DockNest does not remove it.
  assert.ok(locking.objects.has(published.slice(published.indexOf(':/')+2)));
 });
 test('a refused locked-version delete is classified by retention headers, not by provider error wording',async()=>{
@@ -214,9 +206,7 @@ test('a refused locked-version delete is classified by retention headers, not by
   await pipeline(Readable.from([Buffer.from('locked bytes')]),s3.openWrite(options,key+'.partial'));
   await s3.renameFile(options,key+'.partial',key);
   const object=locking.objects.get(key.slice(1));
-  // MinIO answers 400 InvalidRequest, AWS 403 AccessDenied; both are locked because retention is in the future.
   await assert.rejects(s3.deleteVersion(options,key.slice(1),object.versionId),error=>error.code==='EOBJECTLOCKED'&&error.retainUntil===object.retainUntil);
-  // An unlocked object's refusal stays a real error.
   object.retainUntil=new Date(Date.now()-1000).toISOString();
   locking.faults.status={status:400,code:'InvalidRequest'};
   try{await assert.rejects(s3.deleteVersion(options,key.slice(1),object.versionId),error=>error.code!=='EOBJECTLOCKED');}finally{locking.faults.status=null;}

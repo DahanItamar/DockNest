@@ -10,7 +10,6 @@ import {SqliteFix} from './sqlite-fix.jsx';
 import {sqliteFailure} from './sqlite-files.js';
 import {backupKindText} from './incremental/model.js';
 
-// Human labels for recorded result fields. Unknown keys fall back to sentence case.
 export const FIELD_LABELS={backupId:'Backup ID',restoreId:'Restore ID',targetServerId:'Target server ID',downtimeSeconds:'Service downtime',sourceReady:'Source ready',verification:'Verification',integrity:'Package integrity',isolatedRestore:'Isolated restore',application:'Application check',status:'Status',method:'Method',networkMode:'Network mode',containerIds:'Container IDs',result:'Result',error:'Error',scope:'Check scope',checks:'Checks',passed:'Passed',restoreTested:'Restore tested',diagnostics:'Diagnostics',failure:'Failure point',lastStage:'Last stage',errorType:'Error type',remoteReported:'Reported by server',at:'Recorded at'};
 const HIDDEN_JOB_FIELDS=new Set(['id','siteId','site_id','type','status','stage','error','details','createdAt','created_at','startedAt','started_at','finishedAt','finished_at']);
 
@@ -33,7 +32,6 @@ export function explainError(error){
  return {meaning:EXPLAIN.generic,next:'Review the recorded details and relevant server logs before retrying.'};
 }
 
-// Translate raw helper diagnostics into plain-language phases.
 const PHASES={prep:['Preparing the backup',"Reads container settings, checks tools and free space. 'Not installed' answers are normal."],finalCheck:['Final check before pausing','Re-reads settings right before the app is paused to make sure nothing changed.'],health:['Database health check','Reads the whole database to confirm it is not damaged.'],same:['Confirming database unchanged','Proves the database is identical to the last checked copy.'],stop:['Pausing the app','Stops the containers so files stop changing. Visitors see the maintenance page.'],verify:['Confirming a clean stop','Checks every container shut down cleanly.'],commit:['Snapshotting containers',"Saves each container's current state."],save:['Saving container images','Packs the program files of each container.'],pack:['Packaging files','Bundles data folders and config files into the backup.'],send:['Sending backup to storage','Uploads the finished backup package.'],start:['Restarting the app','Brings the containers back online.'],fail:['Backup stopped with an error','See the failure point above.']};
 const PROBES=['docker inspect','docker ps','docker exec','docker image','docker info','du'];
 function phaseOf(command,paused){
@@ -57,7 +55,6 @@ function groupSteps(steps){
  const rows=[];let paused=false,previousEnd=null;
  for(const step of steps){
   const begin=Date.parse(step.start||step.at),end=Date.parse(step.at);
-  // Long silent gaps are real work the helper does not log line by line.
   if(previousEnd&&begin-previousEnd>30000)rows.push({gap:true,start:new Date(previousEnd).toISOString(),ms:begin-previousEnd,paused,label:paused?'Checking files while the app is paused':'Preparing',detail:paused?'Fingerprinting and checking the stopped data. No separate log lines.':'Working between logged steps.'});
   if(step.command==='docker stop'&&step.outcome==='ok')paused=true;
   if(step.command==='docker start'&&step.outcome==='ok')paused=false;
@@ -71,8 +68,6 @@ function groupSteps(steps){
  }
  return rows;
 }
-// Structured facts for a job problem report (docs/update-center.md section 13): the failing phase key from PHASES and
-// the helper outcome class of that step. Never the error text, command output, names or ids.
 export function jobFailureFacts(job){
  const details=job?.details&&typeof job.details==='object'&&!Array.isArray(job.details)?job.details:{};
  const rows=Array.isArray(details.diagnostics)?groupSteps(stepsFrom(details.diagnostics)):[];
@@ -136,14 +131,12 @@ function ReadableValue({value,field}){
  return String(value);
 }
 
-// Readable key/value rows for any recorded object; snake_case twins of camelCase keys are hidden.
 export function ReadableFields({value,depth=0}){
  const inArray=Array.isArray(value);
  const entries=Object.entries(value).filter(([key])=>inArray||!(key.includes('_')&&key.replace(/_([a-z])/g,(_m,c)=>c.toUpperCase()) in value));
  if(!entries.length)return <span className="dn-muted">{inArray?'None':'Nothing recorded'}</span>;
  if(isPrimitiveList(value))return <span>{value.map(item=>item==null?'—':String(item)).join(', ')}</span>;
  return <dl className={'dn-rec'+(depth?' dn-rec-nested':'')}>{entries.map(([key,item])=>{
-  // A check object that only carries a status reads best as one row.
   if(item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.status==='string'&&Object.keys(item).every(k=>['status','method','checkedAt','checked_at','jobId','job_id'].includes(k)))return <div className="dn-rec-row" key={key} title={item.method||undefined}><dt>{labelFor(key,inArray)}</dt><dd><ReadableValue value={item.status} field="status"/></dd></div>;
   if(item&&typeof item==='object'&&!isPrimitiveList(item))return <div className="dn-rec-group" key={key}><dt>{labelFor(key,inArray)}</dt><dd>{depth>4?<code>{JSON.stringify(item)}</code>:<ReadableFields value={item} depth={depth+1}/>}</dd></div>;
   return <div className="dn-rec-row" key={key}><dt>{labelFor(key,inArray)}</dt><dd>{Array.isArray(item)?<ReadableFields value={item} depth={depth+1}/>:<ReadableValue value={item} field={key}/>}</dd></div>;
@@ -188,12 +181,10 @@ export function JobDetails({job,siteName,onRefresh,siteKind,nas,containers,inter
  const result=Object.fromEntries(Object.entries(details).filter(([key])=>!['diagnostics','failure','transfer'].includes(key)));
  const other=Object.fromEntries(Object.entries(job).filter(([key])=>!HIDDEN_JOB_FIELDS.has(key)));
  const explanation=explainError(job.error),paused=pausedWindow(details.diagnostics,details.downtimeSeconds),json=JSON.stringify(job,null,2);
- // Keep the latest refresh callback without restarting the 5 s timer on every parent render.
  const refreshRef=useRef(onRefresh);refreshRef.current=onRefresh;
  useEffect(()=>{if(!running)return;const id=setInterval(()=>{const f=refreshRef.current;f&&Promise.resolve(f()).catch(()=>{});},5000);return()=>clearInterval(id);},[running]);
  async function refresh(){setRefreshing(true);setFailure('');setFeedback('');try{await onRefresh();setFeedback('Refreshed.');}catch(e){setFailure(e.message||'Could not refresh this job. Try again.');}finally{setRefreshing(false);}}
  async function copy(){try{await navigator.clipboard.writeText(json);setFeedback('JSON copied.');}catch{setFeedback('Could not copy. Select the JSON text and copy it manually.');}}
- // A backup of an app with incremental backups names its kind: "Full backup" or "Incremental backup (3 of 5)".
  const made=job.type==='backup'&&details.incremental,type=job.type==='scrub'?'Integrity check':made?backupKindText(made.backupKind,made.chainPosition,interval):sentence(job.type||'Job');
  return <div className="job-details dn-jd">
   {failure&&<p className="job-refresh-error" role="alert">{failure}</p>}{feedback&&<div className="job-feedback" role="status">{feedback}</div>}

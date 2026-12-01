@@ -1,4 +1,3 @@
-// Filesystem usage includes all files, regardless of which application wrote them.
 export function filesystemCapacity({ blockSize, blocks, free, available }) {
  const values=[blockSize,blocks,free,available].map(Number);
  const [unit,totalBlocks,freeBlocks,availableBlocks]=values;

@@ -1,4 +1,3 @@
-/* Domains on the Map (docs/domains.md): the domains column, the path panel and the phone rows. Tokens only. */
 .map-root .map-dnode{position:absolute;box-sizing:border-box;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);box-shadow:var(--dn-shadow-1);display:flex;align-items:center;justify-content:center;color:var(--primary-main);cursor:pointer}
 .map-root .map-dnode.dashed{border-style:dashed;border-color:var(--border-control)}
 .map-root .map-dnode.lit{border-color:var(--accent);outline:2px solid var(--accent-soft)}
@@ -27,7 +26,6 @@
 .map-root .map-dtitle{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:500;color:var(--text-muted)}
 .map-root .map-domtoggle{position:absolute;right:64px;bottom:16px;z-index:3;display:inline-flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);box-shadow:var(--dn-shadow-1);white-space:nowrap}
 .map-root .map-domtoggle[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
-/* path stepper */
 .map-root .map-path{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .map-root .map-hop{position:relative;display:flex;gap:12px;padding-bottom:16px}
 .map-root .map-hop:last-child{padding-bottom:0}
@@ -47,7 +45,6 @@
 .map-root .map-domain-live:empty{display:none}
 .map-root .map-drows .map-row{height:auto}
 .map-root .map-drows .map-row>span{gap:4px;align-items:flex-start}
-/* phone list */
 .map-root .map-list li .map-list-doms{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
 .map-root .map-list ul.map-list-domains{margin:0;padding:0;list-style:none;border-top:0;display:flex;flex-direction:column}
 .map-root .map-list ul.map-list-domains li{min-height:0;padding-block:0;border-bottom:0}

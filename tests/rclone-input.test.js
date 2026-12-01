@@ -8,7 +8,6 @@ import { RCLONE_VERSION } from '../src/storage/rclone-pin.js';
 const STATE = 'AbCdEf12_-xyz789', CODE = '4/0AfakeCodeForTests-1234567890';
 const address = (query, base = 'http://127.0.0.1:53682/') => base + '?' + query;
 
-// Synthetic codes shaped like a personal Microsoft account's: long, with ! * $ in them (not real codes).
 const MSA_CODE = 'M.C543_BAY.2.U.' + 'a1B2c3D4-e5F6!g7H8*i9J0$k1L2'.repeat(24) + '!*$';
 test('localhost is accepted next to 127.0.0.1, with the same port and path', () => {
   for (const base of ['http://localhost:53682/', 'http://localhost:53682', 'http://LOCALHOST:53682/', 'http://127.0.0.1:53682/']) {
@@ -57,7 +56,6 @@ test('the pasted address is accepted only for 127.0.0.1:53682 (or localhost) wit
     'huge code': address(`state=${STATE}&code=${'a'.repeat(5000)}`),
   };
   for (const [name, value] of Object.entries(bad)) assert.throws(() => parsePastedAddress(value, STATE), error => error.status === 400 && error.expose === true && !String(error.message).includes(CODE), name);
-  // The issued state is never missing: a session without one accepts nothing.
   assert.throws(() => parsePastedAddress(address(`state=${STATE}&code=${CODE}`), ''), /different sign-in/);
 });
 
@@ -120,7 +118,6 @@ test('error mapping turns known rclone failures into plain reasons and drops eve
     assert.equal(result.needsReconnect, reason === 'needs_reconnect');
     assert.ok(!result.message.includes(secret) && !result.message.includes('http'), 'no fragment of rclone output reaches the message');
   }
-  // OAuth sign-in text never marks a share or WebDAV as needing a sign-in.
   assert.equal(classify('invalid_grant', 1, 'webdav').needsReconnect, false);
 });
 

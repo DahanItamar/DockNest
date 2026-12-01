@@ -1,6 +1,3 @@
-// Synthetic, loopback-only S3-compatible endpoint (path-style) for adapter tests.
-// It independently verifies SigV4 signatures and body hashes, and models multipart
-// uploads, server-side copies, ranges, versions and Object Lock retention.
 import http from 'node:http';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 

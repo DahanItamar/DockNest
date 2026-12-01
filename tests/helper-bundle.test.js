@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { HELPER_MODULES, buildHelper, helperSource, writeHelperBundle } from '../src/helper-bundle.js';
 
 const python = process.platform === 'win32' ? 'python' : 'python3';
-// The exact loader src/ssh.js runs on servers: the helper arrives base64-encoded on the first stdin line.
 const loader = "import base64,sys;exec(compile(base64.b64decode(sys.stdin.readline()),'<docknest-helper>','exec'))";
 const operations = () => [...new Set([...helperSource().toString().matchAll(/op=='([a-z-]+)'/g)].map(match => match[1]))];
 
@@ -32,7 +31,6 @@ test('every operation runs through the server loader and answers only in JSON li
       const result = spawnSync(python, ['-c', loader], { cwd, encoding: 'utf8', timeout: 30000, input: helperSource().toString('base64') + '\n' + JSON.stringify({ operation }) + '\n' });
       if (result.error?.code === 'ENOENT') throw new Error('Python3 is required for remote helper verification');
       assert.ok([0, 1].includes(result.status), `${operation}: exit ${result.status}`);
-      // capture-stream and stage-read keep stdout for the package bytes, so their events go to stderr (EVENT_STREAM in common.py).
       const streamsBytes = ['capture-stream', 'stage-read'].includes(operation), events = streamsBytes ? result.stderr : result.stdout;
       if (streamsBytes) assert.equal(result.stdout, '', 'no event may enter the package stream');
       const lines = events.split('\n').filter(Boolean);

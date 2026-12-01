@@ -7,13 +7,9 @@ import {installChecks,PACKAGE_NAME} from './moves-client.js';
 import {createLaunchClient,LAUNCH_STEPS,STEP_LABEL,STATE_WORD,serviceNames,ENV_KEY,ENV_REFUSED,domainOk,friendlyLaunch,clock,elapsed,agoText,untilText,checkRows,blockersOf,statusLine,settled,busyLaunch,sshUrl,bodyOf,startBody} from './launch-client.js';
 import './launch.css';
 
-// Launch a new site from the Map. The Map's "New site" opens this flow on a server:
-// source (Compose file or Git repository), check, trust warning with a fresh sign-in check, then a timeline.
-// The check, the launch and each refresh are plain requests; the timeline refreshes only while a launch is running.
 const EMPTY={tab:'compose',compose:'',env:[],service:'',domain:'',repo:'',ref:'main',composePath:'compose.yaml',keyId:'',allowPrivate:false,shutdown:false};
 
 const Facts=({rows})=><dl className="def-list">{rows.filter(Boolean).map(([k,v])=><div className="def-row ln-fact" key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
-// Neutral value text, only the icon carries the colour.
 function State({state,children}){return <span className="ln-state"><StatusLabel state={state}><span className="sr-only">{STATE_WORD[state]}</span></StatusLabel>{children}</span>}
 
 function EnvTable({rows,narrow,onValue,onRemove}){
@@ -103,7 +99,6 @@ export function Timeline({steps,now=Date.now()}){
   const dur=s.startedAt?(s.state==='running'?elapsed(s.startedAt,now):s.finishedAt?elapsed(s.startedAt,s.finishedAt):''):'';
   return <li key={s.step} className={'dn-tl-item'+(bad?' is-bad':'')}><span className={'rt-tl-ic '+tone}><Icon size={16} stroke={2} aria-hidden="true"/></span><span className="dn-tl-name">{s.label}<span className="sr-only">, {s.state}</span>{s.detail&&<small>{s.detail}</small>}</span><time className="dn-tl-time">{s.startedAt?clock(s.startedAt):''}</time><span className="dn-tl-dur">{dur}</span></li>})}</ol></div>;
 }
-// The server's steps (the teardown row only once it has started), or the planned list as waiting while the first answer loads.
 export function stepsOf(l){
  const got=Array.isArray(l?.steps)?l.steps:[];
  if(got.length)return got.filter(s=>s.step!=='teardown'||!['pending','skipped'].includes(s.state)).map(s=>({...s,label:STEP_LABEL[s.step]||s.label||s.step,state:s.state||'pending'}));
@@ -119,7 +114,6 @@ export function LaunchProgress({server,client,launchId,onClose,onBack}){
    if(!launchId){setFatal('This launch could not be found.');return}
    try{const m=await client.get(launchId);if(stop)return;setL(m);setErr('');if(!settled(m))t=setTimeout(poll,2000)}
    catch(e){if(stop)return;
-    // A refused or missing launch will not get better by asking again.
     if([400,403,404].includes(e.status)){setFatal(e.message||'This launch could not be found.');return}
     setErr(e.message);t=setTimeout(poll,4000)}
   };
@@ -198,7 +192,6 @@ export function LaunchFlow({server,api,narrow,onClose}){
  return <LaunchProgress server={server} client={client} launchId={launchId} onClose={close} onBack={()=>{setStage('source')}}/>;
 }
 
-// The Remove launch offer on a launched site's details: 24 hours after the launch.
 export function LaunchOffer({launch,onRemove}){
  return <section className="hd-section">
   <span className="t-caption">Launched {agoText(launch.launchedAt)}. Removable until {untilText(launch.removeUntil)}.</span>
@@ -207,7 +200,6 @@ export function LaunchOffer({launch,onRemove}){
 }
 export const offerOpen=launch=>!!launch?.id&&Date.parse(launch.removeUntil)>Date.now();
 
-// Confirm, with the fresh sign-in check the server asks for, then follow the removal like a launch.
 export function RemoveLaunchDialog({launch,server,api,onClose}){
  const client=useMemo(()=>createLaunchClient(api),[api]),guard=useGuard(client,{verifyLabel:'Verify'}),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[running,setRunning]=useState(false);
  const id=launch.id;
@@ -220,7 +212,6 @@ export function RemoveLaunchDialog({launch,server,api,onClose}){
  </Sheet>;
 }
 
-// Reopen a launch that is still going (from the server's details): the same timeline as right after Launch.
 export function OpenLaunch({server,api,launchId,onClose}){
  const client=useMemo(()=>createLaunchClient(api),[api]);
  return <LaunchProgress server={server} client={client} launchId={launchId} onClose={onClose} onBack={()=>onClose(false)}/>;

@@ -1,14 +1,9 @@
-"""Certificate facts for certificate alerts (docs/alerts.md, "Certificates"). Run: python3 remote/test_certificates.py
-Proves the helper reads only public certificate files and certbot's renewal outcome, sends only dates, DNS names,
-serials and certificate names, and never lets a certificate problem fail the operation it rides on."""
 import unittest, tempfile, pathlib, shutil, sys, ssl, time, os
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
-# A self-signed public test certificate (no key exists anywhere): *.example.test and example.test, serial 1A2B3C,
-# valid until 2126. Written to a temporary file because the repository ignores .pem files.
 CERTIFICATE='''-----BEGIN CERTIFICATE-----
 MIIBnjCCAUOgAwIBAgIDGis8MAoGCCqGSM49BAMCMBcxFTATBgNVBAMMDGV4YW1w
 bGUudGVzdDAgFw0yNjExMDIxMDM0MjhaGA8yMTI2MTAwOTEwMzQyOFowFzEVMBMG
@@ -25,7 +20,6 @@ _fixture=tempfile.TemporaryDirectory()
 FIXTURE=pathlib.Path(_fixture.name)/'cert.pem';FIXTURE.write_text(CERTIFICATE)
 
 class Letsencrypt:
-    """A fake /etc/letsencrypt and /var/log/letsencrypt in a temporary folder."""
     def __init__(self):
         self.directory=tempfile.TemporaryDirectory();base=pathlib.Path(self.directory.name)
         self.root=base/'etc';self.logs=base/'log';(self.root/'live').mkdir(parents=True);(self.root/'renewal').mkdir();self.logs.mkdir()
@@ -97,7 +91,7 @@ class RenewalOutcome(unittest.TestCase):
         self.assertEqual(self.outcome()['example.test'],'failed')
     def test_a_failure_logged_before_the_current_certificate_was_issued_is_over(self):
         self.le.log('Failed to renew certificate example.test with error: dns\n')
-        os.utime(self.le.logs/'letsencrypt.log',(1700000000,1700000000))  # 2023, before the fixture's notBefore
+        os.utime(self.le.logs/'letsencrypt.log',(1700000000,1700000000))
         self.assertEqual(self.outcome()['example.test'],'ok')
     def test_only_the_tail_of_a_huge_log_is_read(self):
         self.le.log('Failed to renew certificate example.test with error: old\n'+'x'*(helper.CERT_LOG_TAIL+10)+'\n')
@@ -121,12 +115,11 @@ class ProbeCertificates(unittest.TestCase):
         self.assertEqual(helper.PEER_CERTIFICATES['old.example.test'],{'source':'tls','name':'old.example.test','expired':True})
     def test_an_expired_marker_never_replaces_a_certificate_verified_for_the_same_host(self):
         cert=ssl._ssl._test_decode_cert(str(FIXTURE))
-        helper.note_peer_certificate('shop.example.test',self.Socket(cert))  # the public probe verified it
+        helper.note_peer_certificate('shop.example.test',self.Socket(cert))
         error=ssl.SSLCertVerificationError('certificate has expired');error.verify_code=10
-        helper.note_peer_certificate('shop.example.test',error=error)  # the origin probe reached an old one on loopback
+        helper.note_peer_certificate('shop.example.test',error=error)
         self.assertEqual(helper.PEER_CERTIFICATES['shop.example.test']['serial'],'1A2B3C')
         self.assertNotIn('expired',helper.PEER_CERTIFICATES['shop.example.test'])
-        # A verified certificate does replace an earlier expired marker.
         helper.note_peer_certificate('next.example.test',error=error);helper.note_peer_certificate('next.example.test',self.Socket(cert))
         self.assertNotIn('expired',helper.PEER_CERTIFICATES['next.example.test'])
     def test_other_handshake_failures_and_plain_http_record_nothing(self):

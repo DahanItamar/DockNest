@@ -1,9 +1,3 @@
-// Automatic restore tests on real Linux Docker (docs/restore-tests.md, "Linux integration test plan"). Called by
-// scripts/integration-linux.js with the source host (hosts[0], also the "live server") and the test server
-// (hosts[1]). Each case runs the real engine (tick/claim/execute, or real worker processes) and the real helper over
-// SSH, then proves the server is exactly as before: no labelled container or network, the same image IDs, tags and
-// containers, no staging or journal path, no restore-test firewall rule, restore-test-status reports nothing left, and
-// the reaper is gone. Not "validated" until this passes in CI on Linux.
 import assert from 'node:assert/strict';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -16,7 +10,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   const { backupVerification } = await import('../src/recovery-evidence.js');
   const rt = await import('../src/restore-tests/engine.js');
   const [source, target] = hosts;
-  // 15 s stability window and 2.5 s polls instead of 60 s and 10 s: the same property, less CI time.
   rt.testTiming.scale = 0.25; rt.testTiming.cancelPollMs = 200;
   const label = 'docknest.restore-test';
   const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
@@ -43,7 +36,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
     assert.equal(done.status, 'completed', done.error);
     return db.prepare('SELECT * FROM backups WHERE job_id=?').get(job.id);
   }
-  // The worker loop in this process: tick, claim one job, run it. `onHealth` runs once while the copy is up.
   async function drive(testId, { onHealth, stop = finished } = {}) {
     const deadline = Date.now() + 20 * 60 * 1000;
     let healthDone = false;
@@ -66,7 +58,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
     await run('exec', host, 'test', '!', '-e', '/var/lib/docknest/restore-tests/' + testId);
     assert.deepEqual(await hostRules(host), [], 'no restore-test firewall rule on the host');
     assert.equal((await remote(server, { operation: 'restore-test-status', testId })).present, false);
-    // [.] keeps this shell's own command line from matching the pattern it searches for.
     const reaperGone = `for p in /proc/[0-9]*; do [ "\${p#/proc/}" = "$$" ] && continue; grep -q 'restore-tests/${testId}/reaper[.]py' "$p/cmdline" 2>/dev/null && exit 1; done; exit 0`;
     await until(async () => { await run('exec', host, 'sh', '-c', reaperGone); return true; }, 'The reaper did not exit after clean-up', 60);
   }
@@ -86,18 +77,15 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   const historyCount = backupId => db.prepare('SELECT COUNT(*) AS n FROM backup_verification_history WHERE backup_id=?').get(backupId).n;
   const testEvidence = testId => db.prepare("SELECT COUNT(*) AS n FROM backup_verification_history WHERE json_extract(evidence,'$.testId')=?").get(testId).n;
 
-  // The test server's image store: Docker 29 starts fresh installs on the containerd image store.
   const containerdStore = /io\.containerd\.snapshotter/.test(await run('exec', target, 'docker', 'info', '--format', '{{.Driver}} {{json .DriverStatus}}'));
   const store = containerdStore ? 'containerd' : 'classic';
   if (evidence) evidence.restoreTestImageStore = store;
 
-  // Fixtures on the source: a fresh image the test server has never seen, so its IDs are test-only there.
   await run('exec', source, 'docker', 'build', '-q', '-t', 'docknest-rt:local', '--label', 'docknest.qa=restore-test', '/fixture-site');
   const config = (containers, extra = {}) => ({ containers, stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, externalReferencesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false, maintenance: { required: false }, ...extra });
   const site = (name, cfg) => { const siteId = randomUUID(); db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, name, JSON.stringify(cfg), new Date().toISOString()); return siteId; };
   const healthy = name => until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', name)) === 'healthy', name + ' is not healthy');
 
-  // 1. Single container with a healthcheck.
   await run('exec', source, 'docker', 'run', '-d', '--name', 'rt-single', '-v', 'rt-single-data:/site', 'docknest-rt:local');
   await healthy('rt-single');
   const singleSite = site('rt-single', config(['rt-single'])), singleBackup = await backup(singleSite);
@@ -115,7 +103,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(single, before);
   record(`Restore test, single container: limits (memory, swap, CPU, pids, local logs), restart no, network none and no ports match; the internal web check runs as nobody; teardown leaves the test server exactly as before (${store} image store)`);
 
-  // 2. Live-server opt-in next to the running site: live containers, tags and ports are unchanged afterwards.
   before = await snapshot(source);
   const live = rt.createRestoreTest({ siteId: singleSite, serverId: servers[0].id, liveServer: true, actor: 'qa' }).id;
   const liveDone = await drive(live, { onHealth: async () => {
@@ -126,8 +113,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(live, before, servers[0]);
   record('Restore test on the live server (opt-in): the live container keeps running and every container, tag, image and port on that server is unchanged afterwards');
 
-  // 3. Grouped site: web + PostgreSQL with a row-count check and a web check. (A real Compose project needs its Compose
-  // files selected; the Compose move case covers those. Copies always get their own docknest-test project label.)
   const password = randomBytes(18).toString('base64url');
   await run('exec', source, 'docker', 'pull', '-q', 'postgres:16');
   await run('exec', source, 'docker', 'network', 'create', 'rt-group');
@@ -139,7 +124,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await run('exec', source, 'docker', 'exec', '--user', 'postgres', 'rt-db', 'psql', '-X', '-w', '-h', '/var/run/postgresql', '-U', 'postgres', '-d', 'fixture', '-v', 'ON_ERROR_STOP=1', '-c', "CREATE TABLE records (id INTEGER PRIMARY KEY, value VARCHAR(80)); INSERT INTO records VALUES (1,'snapshot'),(2,'second');");
   const groupBackup = await backup(groupSite);
   const gateway = (await run('exec', target, 'sh', '-c', "ip -4 route show default | awk '{print $3}'")).trim() || '172.17.0.1';
-  // Only "no route" or a timeout count as isolated; a refusal means the address answered.
   const isolation = [
     'import socket,sys,errno',
     'unreachable={errno.ENETUNREACH,errno.EHOSTUNREACH,errno.EADDRNOTAVAIL,errno.EAFNOSUPPORT}',
@@ -176,7 +160,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(grouped, before);
   record('Restore test, grouped web + PostgreSQL: fresh internal isolated networks, row-count and web checks pass; from inside a copy the host gateway, 169.254.169.254, public IPv4 and IPv6 are unreachable (no route or timeout, never a refusal) and public DNS does not answer');
 
-  // 4. Cancel during copy_backup: the package is still streaming when the owner cancels.
   before = await snapshot(target);
   const cancelled = rt.createRestoreTest({ siteId: groupSite, serverId: servers[1].id, actor: 'qa' }).id;
   await drive(cancelled, { stop: test => test.step === 'copy_backup' });
@@ -191,7 +174,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(cancelled, before);
   record('Restore test cancelled during Copy backup: the transfer stops, the result is cancelled with no backup evidence, and clean-up removes the partial staging');
 
-  // 5. Allow internet: rules inside each copy's namespace; a host firewall flush mid-test changes nothing.
   const blocked = (gatewayAddress, hostAddress) => [
     'import socket,sys',
     'socket.create_connection(("1.1.1.1",443),10).close()',
@@ -230,7 +212,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   record('Restore test with Allow internet: HTTPS out works; mail ports 25, 465, 587 and 2525, 169.254.169.254, the Docker gateway and the host address are rejected by IPv4 and IPv6 rules inside each copy; a host iptables flush mid-test leaves them intact and mail is still blocked');
   record('Restore test IPv6 egress: not sent for real, because GitHub-hosted runners have no IPv6 route and the nested daemon would need a restart with IPv6 mid-suite; the ip6tables rules inside every copy are asserted instead');
 
-  // 6. Allow internet is refused when a container adds NET_ADMIN.
   await run('exec', source, 'docker', 'run', '-d', '--name', 'rt-netadmin', '--cap-add', 'NET_ADMIN', '-v', 'rt-netadmin-data:/site', 'docknest-rt:local');
   await healthy('rt-netadmin');
   const netadminSite = site('rt-netadmin', config(['rt-netadmin'])); await backup(netadminSite);
@@ -242,9 +223,7 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(refused, before);
   record('Restore test: Allow internet is refused with a plain reason when a container adds NET_ADMIN');
 
-  // A shell as PID 1 ignores SIGTERM; the trap lets capture stop these fixtures cleanly (exit 0), as a real app would.
   const TERM_TRAP = 'python /app/app.py & app=$!; trap "kill -TERM $app; wait $app; exit 0" TERM; ';
-  // 7. A container that exits 20 seconds after start fails at "Still running" (30 s window for this case).
   await run('exec', source, 'docker', 'run', '-d', '--name', 'rt-exit', '--hostname', 'rt-exit-live', '-v', 'rt-exit-data:/site', 'docknest-rt:local', 'sh', '-c', TERM_TRAP + 'sleep 20 & wait $!; [ "$(hostname)" = rt-exit-live ] || exit 3; wait $app');
   await healthy('rt-exit');
   const exitSite = site('rt-exit', config(['rt-exit'])); await backup(exitSite);
@@ -257,7 +236,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(exiting, before);
   record('Restore test: a container that exits 20 seconds after start fails at "Still running"');
 
-  // 8. The memory limit: a copy that needs more than 512 MB ends couldnt_run with no backup evidence.
   await run('exec', source, 'docker', 'run', '-d', '--name', 'rt-oom', '--hostname', 'rt-oom-live', '-v', 'rt-oom-data:/site', 'docknest-rt:local', 'sh', '-c', TERM_TRAP + 'sleep 8 & wait $!; if [ "$(hostname)" = rt-oom-live ]; then wait $app; exit 0; fi; exec python -c "b=b\'x\'*(800*1024*1024);import time;time.sleep(600)"');
   await healthy('rt-oom');
   const oomSite = site('rt-oom', config(['rt-oom'])), oomBackup = await backup(oomSite);
@@ -270,7 +248,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(oom, before);
   record('Restore test: a copy over its 512 MB memory limit ends couldnt_run ("memory limit") with no backup evidence');
 
-  // 9. Static site: passes on the captured digest; the container steps are skipped.
   before = await snapshot(target);
   const staticTest = rt.createRestoreTest({ siteId: staticSiteId, serverId: servers[1].id, actor: 'qa' }).id;
   const staticDone = await drive(staticTest);
@@ -279,10 +256,6 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(staticTest, before);
   record('Restore test, static site: passes on the captured file digest; staging and journal are removed');
 
-  // 10. Tag collision. Packages save images by ID (no tags), so the defensive tag restore is driven directly with a
-  // tagged archive on the test server's real image store.
-  // Fresh paths: docker cp into an existing folder would nest the copy.
-  // Each step names itself on failure (docker arguments here hold no secrets); the helper step keeps its traceback.
   const step = async (name, ...args) => { try { return await run(...args); } catch (error) { throw new Error(`Tag collision case: ${name} failed${name.startsWith('helper ') ?': ' + String(error.stderr || error.message).slice(-800) : ''}`); } };
   await step('clear paths', 'exec', target, 'rm', '-rf', '/rt-qa-helper', '/rt-collide-site');
   await step('helper folder', 'exec', target, 'mkdir', '-p', '/rt-qa-helper');
@@ -291,14 +264,10 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   const loaded = (await step('build loaded image', 'exec', target, 'docker', 'build', '-q', '-t', 'rt-collide:1', '--label', 'rt=loaded', '/rt-collide-site')).trim();
   await step('save tagged archive', 'exec', target, 'docker', 'save', '-o', '/tmp/rt-collide.tar', 'rt-collide:1');
   const kept = (await step('build kept image', 'exec', target, 'docker', 'build', '-q', '-t', 'rt-collide:1', '--label', 'rt=kept', '/rt-collide-site')).trim();
-  // The first image stays (untagged): the containerd store refuses to remove that build image, and the collision only
-  // needs the tag to name the other image before the load.
   const collision = await step('helper tag restore', 'exec', target, 'python3', '-c', "import sys,json;sys.path.insert(0,'/rt-qa-helper');import helper;tags=helper.image_archive_tags('/tmp/rt-collide.tar');state={'created':{'tags':[{'tag':t,'previous':helper.image_id_of(t)} for t in tags]}};helper.docker('load','-i','/tmp/rt-collide.tar');moved=helper.image_id_of('rt-collide:1');changed=helper.restore_test_tags(state);print(json.dumps({'tags':tags,'moved':moved,'changed':changed,'now':helper.image_id_of('rt-collide:1')}))");
   const collided = JSON.parse(collision.split('\n').at(-1));
   assert.deepEqual(collided.tags, ['rt-collide:1'], 'the archive names its tag'); assert.notEqual(collided.moved, kept, 'docker load moved the tag');
   assert.deepEqual(collided.changed, ['rt-collide:1']); assert.equal(collided.now, kept, 'the tag points back at the image it named before');
-  // Restore and the move deploy (2.11.1) refuse an archive that names any image, before loading it; a package saved by
-  // image ID names none on this image store (docker save's manifest.json, repositories and OCI index.json annotations).
   const guarded = await step('helper load guard', 'exec', target, 'python3', '-c', `import sys,json;sys.path.insert(0,'/rt-qa-helper');import helper;helper.docker('save','-o','/tmp/rt-byid.tar','${kept}')
 try:helper.load_images_keeping_tags('/tmp/rt-collide.tar');refused=None
 except ValueError as error:refused=str(error)
@@ -309,7 +278,6 @@ print(json.dumps({'refused':refused,'now':helper.image_id_of('rt-collide:1'),'by
   await run('exec', target, 'sh', '-c', `docker image rm -f rt-collide:1 ${loaded} ${kept} >/dev/null 2>&1; rm -rf /tmp/rt-collide.tar /tmp/rt-byid.tar /rt-qa-helper /rt-collide-site; true`);
   record(`Restore test tag restore: a tag that docker load moved points back at its earlier image right after the load, restore and move refuse a tagged archive before loading it; an archive saved by ID names no image (${store} image store)`);
 
-  // 11. A worker killed during Restore copy: the next worker ends the test couldnt_run and cleans up first.
   const worker = () => spawn(process.execPath, ['--no-addons', 'src/worker.js'], { env: process.env, stdio: 'ignore' });
   before = await snapshot(target);
   const killed = rt.createRestoreTest({ siteId: groupSite, serverId: servers[1].id, actor: 'qa' }).id;
@@ -325,7 +293,6 @@ print(json.dumps({'refused':refused,'now':helper.image_id_of('rt-collide:1'),'by
   await verifyClean(killed, before);
   record('Restore test: a worker killed during Restore copy leaves the test to the next worker, which ends it couldnt_run and cleans the test server first');
 
-  // 12. The manager stops past the deadline: the reaper on the test server cleans up on its own.
   before = await snapshot(target);
   const reaped = rt.createRestoreTest({ siteId: singleSite, serverId: servers[1].id, actor: 'qa', limits: { timeLimitMinutes: 10 } }).id;
   await drive(reaped, { stop: test => test.step === 'copy_backup' });
@@ -339,8 +306,6 @@ print(json.dumps({'refused':refused,'now':helper.image_id_of('rt-collide:1'),'by
   await verifyClean(reaped, before);
   record('Restore test: with the manager stopped past the deadline, the reaper alone removes the copy, networks, images and staging; the manager later records couldnt_run and finds nothing left');
 
-  // 13. A hardened site is testable: the copy keeps the read-only root, RAM folder, CapDrop ALL with default
-  // capabilities added back and no-new-privileges (issue 145), next to the test's own limits.
   const hardenedImage = await buildHardenedImage(run, source, 'docknest-rt:local');
   await run('exec', source, 'docker', 'run', '-d', '--name', 'rt-hardened', ...HARDENED_FLAGS, '-v', 'rt-hardened-data:/site', hardenedImage);
   await healthy('rt-hardened');

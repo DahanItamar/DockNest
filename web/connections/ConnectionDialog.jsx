@@ -4,16 +4,9 @@ import {AlertPanel} from '../system.jsx';
 import {Combo} from './parts.jsx';
 import {GROUPS,LANGUAGES,SECURITY} from './client.js';
 
-// New or edit connection (docs/alert-channels.md, "Screens"): Provider first (searchable, grouped; Other under Advanced),
-// then Name and the provider's own fields from the registry, "More options" for the rarely changed ones, then Cancel,
-// Send test and Save. Test and Save stay disabled with "Add the missing details." until every required field is filled.
-// Edit locks the provider and shows saved secrets as "Saved, hidden"; the pencil only replaces. Changing a server (a
-// `host` field) asks for the saved secrets again, as the API does. Writes that need a fresh sign-in check show it here
-// and retry. A modal dialog on desktop, a bottom sheet on phones.
 const WEBHOOK_SAMPLE={title:'Backup failed',site:'cinderbean.com',server:'Frankfurt-1',message:'Backup failed: cinderbean.com on Frankfurt-1 at 03:00 UTC. The backup did not finish. Open DockNest to see why.',url:'https://docknest.example.net/?job=8f2c1d4e',event:'backup.failed',at:'2026-10-27T03:00:00.000Z'};
 const META_HELP='https://developers.facebook.com/docs/whatsapp/cloud-api/get-started';
 const text=v=>Array.isArray(v)?v.join(', '):v===undefined||v===null?'':String(v);
-// A field's starting value: its own default, else the first choice of a list, else Email's usual submission port.
 const defaultOf=f=>f.default??(f.type==='select'?f.options?.[0]:f.key==='port'?587:undefined);
 const listOf=v=>String(v||'').split(/[,;\s]+/).map(x=>x.trim()).filter(Boolean);
 const wire=(field,v)=>field.type==='number'?(v===''?v:Number(v)):field.type==='email-list'?listOf(v):String(v).trim();
@@ -24,7 +17,6 @@ export function useReauth(client,{verifyLabel}={}){
  const box=need&&<ReauthBox verifyLabel={verifyLabel} client={client} onCancel={()=>setNeed(null)} onVerified={async()=>{const n=need;setNeed(null);await run(n.fn,n.onError)}}/>;
  return {run,box,waiting:!!need};
 }
-// The same check as the Update Center and the move flow: the shared password and a fresh authenticator code.
 function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'}){
  const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),first=useRef(null);
  useEffect(()=>{first.current?.focus()},[]);
@@ -41,8 +33,6 @@ function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'
 
 export const CLOUDFLARE_DNS='cloudflare-dns';
 
-// Cloudflare (DNS): the same token the Map move flow saves (PUT /settings/cloudflare-dns). Read-only DNS is enough for the domain check.
-// The token is typed once and never shown back; the API checks it is active, covers the domain and can read DNS.
 export function CloudflareDialog({api,onClose,onSaved}){
  const ref=useRef(null),guard=useReauth({reauth:(password,code)=>api('/auth/reauth',{password,code})}),[info,setInfo]=useState(null),[token,setToken]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[]);
@@ -71,13 +61,11 @@ export function ConnectionDialog({client,providers,connection,initialProvider,pr
  const [busy,setBusy]=useState(false),[error,setError]=useState(null),[result,setResult]=useState(null),[testing,setTesting]=useState(false),[customLang,setCustomLang]=useState(false);
  const readOnly=(edit&&connection.editable===false)||(!!item?.adminOnly&&role!=='admin');
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();const first=()=>(edit?nameRef.current:d?.querySelector('.cx-combo'))?.focus();first();return()=>{if(d?.open)d.close()}},[]);
- // A new provider starts from its own defaults; the name follows the provider until the user types one.
  function pickProvider(id){if(id===CLOUDFLARE_DNS){onCloudflare();return}const p=providers.find(x=>x.id===id);setProviderId(id);setResult(null);setError(null);setReplacing(new Set());setCustomLang(false);
   const next={};for(const f of p?.fields||[])if(!f.secret)next[f.key]=text(prefill?.[f.key]??defaultOf(f));setValues(next);
   if(!name.trim()||providers.some(x=>name==='My '+(x.id==='webhook'?'webhook':x.label)))setName('My '+(id==='webhook'?'webhook':p.label));}
  const set=(key,v)=>{setValues(s=>({...s,[key]:v}));setResult(null);if(error?.field===key)setError(null)};
  const saved=key=>edit&&!!connection.values?.[key+'Set'];
- // A changed server needs the saved secrets typed again, so they switch to "New ..." on their own.
  const hostChanged=edit&&(item?.host||[]).some(k=>!item.fields.find(f=>f.key===k)?.secret&&text(values[k])!==text(connection.values?.[k]));
  const forced=new Set(hostChanged?(item?.fields||[]).filter(f=>f.secret&&saved(f.key)&&!(item.host||[]).includes(f.key)).map(f=>f.key):[]);
  const isReplacing=key=>replacing.has(key)||forced.has(key);
@@ -88,7 +76,6 @@ export function ConnectionDialog({client,providers,connection,initialProvider,pr
   if(f.type==='email-list')return f.required&&!listOf(v).length;
   return f.required&&!String(v).trim();
  });
- // What goes to the API: everything for a new Connection; for an edit only what changed, and typed secrets.
  function payload(){
   const out={};
   for(const f of item.fields){
@@ -158,7 +145,6 @@ export function ConnectionDialog({client,providers,connection,initialProvider,pr
  </dialog>;
 }
 
-// Delete a Connection: refused while a node uses it, with the nodes named. The API checks again (a node made meanwhile).
 export function DeleteConnectionDialog({client,connection,onClose,onDeleted}){
  const ref=useRef(null),guard=useReauth(client),[busy,setBusy]=useState(false),[error,setError]=useState(''),used=(connection.usedBy||[]).map(n=>n.name);
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();d?.querySelector('.modal-foot button')?.focus();return()=>{if(d?.open)d.close()}},[]);

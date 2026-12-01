@@ -1,11 +1,8 @@
-/* 2.15 self-heal sheet. Tokens only; switch row, setting rows, alert panels, status labels and data tables come from the system. */
 .map-root .map-dialog-head{flex:none;padding:24px 24px 8px;background:var(--surface)}
 .map-root .map-dialog-head h2{margin:0}
 
-/* Dialog edge: 1px line in dark only (the token is transparent in light). Applied through this class, never to existing dialogs. */
 .rebrand-page dialog.dialog-edge,dialog.dialog-edge{border:1px solid var(--dialog-edge)}
 
-/* Header and footer stay put; only the body scrolls, with no visible scrollbar. */
 .map-root dialog.sh-sheet .map-dialog-body{padding-top:8px;scrollbar-width:none;overscroll-behavior:contain}
 .map-root dialog.sh-sheet .map-dialog-body::-webkit-scrollbar{display:none}
 .map-root dialog.sh-sheet .map-dialog-body>*{flex:none}

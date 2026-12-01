@@ -1,15 +1,3 @@
-// Alert API (docs/alert-channels.md, "API" and "Who may do what"). Two routers:
-// - /api/connections: Connections (a login plus its destination), the provider list and the alert settings;
-// - /api/alerts: the Map's alert nodes and lines, and one summary for the Map.
-// Who: administrators always; operators only while an administrator has "Operators can manage alerts" on (off by default).
-// The role is read from the session at every request, so turning the setting off applies to the operator's next request.
-// Otherwise operators get 403 ALERTS_ADMIN_REQUIRED and no alert data. Admin-only: "Other (webhook URL)" writes and the
-// alert settings. Creating, replacing or deleting a Connection, and any change of a secret, host or destination field,
-// needs a recent re-verification (REAUTH_REQUIRED). Every write is audited with the actor's role and field names only.
-// The 2.8 routes (/api/alerts/credentials, /api/alerts/channels) are gone: the Map uses these routes now.
-// Tests: 10 per 10 minutes per user (shared by every kind of test). A failed operator test always answers with one fixed
-// sentence exactly `operatorPolicy.failMs` (the 10 second request limit) after the request arrived, whatever the cause,
-// so neither the words nor the answer time say anything about the network behind the address.
 import express from 'express';
 import { z } from 'zod';
 import { recentlyVerified, requireAdmin, requireRecentAuth, userRateLimit } from '../auth.js';
@@ -20,17 +8,14 @@ import { providerList } from './providers/index.js';
 import { listConnectionViews, createConnection, updateConnection, deleteConnection, testConnection, testValues, listNodes, createNode, updateNode, deleteNode, testNode, OPERATOR_TEST_FAILED } from './manage.js';
 import { outboundLimits } from './outbound.js';
 import { CERT_DAYS, certificateDays, setCertificateDays } from './certificates.js';
-// The alert settings plus the certificate warning days (docs/alerts.md, "Certificates").
 const settingsView = () => ({ ...alertSettings(), certificateDays: certificateDays() });
 
-// Tests shorten failMs; nothing else changes it.
 export const operatorPolicy = { failMs: outboundLimits.totalMs };
 const uuid = z.uuid();
 const wait = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
-const role = req => req.user.role; // always the session's role, never the body's
+const role = req => req.user.role;
 const context = req => ({ role: role(req), recent: recentlyVerified(req) });
 
-// Errors: zod and store errors become their plain sentence and status; a field name lets the dialog mark that field.
 const handle = fn => async (req, res, next) => {
   try { await fn(req, res); }
   catch (error) {
@@ -39,7 +24,6 @@ const handle = fn => async (req, res, next) => {
     next(error);
   }
 };
-// Administrators, or operators while the admin setting is on.
 function gate(req, res, next) {
   if (canManageAlerts(req.user)) return next();
   return res.status(403).json({ error: 'Alerts are managed by an administrator.', code: 'ALERTS_ADMIN_REQUIRED' });
@@ -47,15 +31,12 @@ function gate(req, res, next) {
 export const alertRateLimits = Object.freeze({ tests: 10, testWindowMs: 10 * 60_000, writes: 120, writeWindowMs: 10 * 60_000 });
 const testLimit = userRateLimit('alert-test', alertRateLimits.tests, alertRateLimits.testWindowMs, 'Too many tests. Try again in a few minutes.');
 const writeLimit = userRateLimit('alert-write', alertRateLimits.writes, alertRateLimits.writeWindowMs, 'Too many changes. Try again in a few minutes.');
-// A test: administrators get the answer as it comes. An operator's failure, of any kind, answers one fixed sentence at a
-// fixed time after the request arrived. An operator test still running at that time (an SMTP relay has its own 20 second
-// limit) is answered as failed then too, so a slow or silent host is never told apart from a refused one.
 const OVERDUE = Symbol('overdue');
 const testing = fn => handle(async (req, res) => {
   const started = Date.now();
   try {
     if (req.user.role === 'admin') return res.json(await fn(req));
-    const running = Promise.resolve().then(() => fn(req)); running.catch(() => {}); // a late failure after the answer is no crash
+    const running = Promise.resolve().then(() => fn(req)); running.catch(() => {});
     let timer; const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(OVERDUE), operatorPolicy.failMs); });
     const result = await Promise.race([running, deadline]).finally(() => clearTimeout(timer));
     if (result === OVERDUE) throw Object.assign(new Error(OPERATOR_TEST_FAILED), { code: 'TEST_FAILED' });
@@ -68,13 +49,10 @@ const testing = fn => handle(async (req, res) => {
   }
 });
 
-// ---- /api/connections --------------------------------------------------------------------------------------------
 export const connectionRoutes = express.Router();
 connectionRoutes.use(gate);
 connectionRoutes.get('/', handle((req, res) => res.json({ connections: listConnectionViews(role(req)), settings: settingsView(), legacyChanged: legacyChangedSinceImport(), limits: connectionLimits, role: role(req) })));
 connectionRoutes.get('/providers', handle((_req, res) => res.json({ providers: providerList() })));
-// Admin-only, decided by the session alone: requireAdmin, then the re-verification, then the setters (which check the
-// role again and audit it).
 const settingsBody = z.object({ allowPrivateNetwork: z.boolean().optional(), operatorsManage: z.boolean().optional(), certificateDays: z.number().int().min(CERT_DAYS.min).max(CERT_DAYS.max).optional() }).strict().refine(body => Object.keys(body).length > 0, 'Choose a setting to change.');
 connectionRoutes.put('/settings', requireAdmin, requireRecentAuth, writeLimit, handle((req, res) => {
   const body = settingsBody.parse(req.body);
@@ -89,10 +67,8 @@ connectionRoutes.patch('/:id', writeLimit, handle((req, res) => res.json(updateC
 connectionRoutes.delete('/:id', writeLimit, handle((req, res) => res.json(deleteConnection(uuid.parse(req.params.id), req.user.id, context(req)))));
 connectionRoutes.post('/:id/test', testLimit, testing(req => testConnection(uuid.parse(req.params.id), req.user.id, context(req))));
 
-// ---- /api/alerts -------------------------------------------------------------------------------------------------
 export const alertRoutes = express.Router();
 alertRoutes.use(gate);
-// The Map's one summary: nodes, lines, the Connections it can pick (no secrets) and the provider list.
 alertRoutes.get('/', handle((req, res) => res.json({ nodes: listNodes(), rules: listRules(), connections: listConnectionViews(role(req)), providers: providerList(), events: EVENTS, sourceKinds: SOURCE_KINDS, diskLow: { usedPercent: DISK_USED_PERCENT, freeBytes: DISK_FREE_BYTES }, limits: connectionLimits, settings: settingsView(), role: role(req) })));
 alertRoutes.get('/nodes', handle((_req, res) => res.json({ nodes: listNodes() })));
 alertRoutes.post('/nodes', writeLimit, handle((req, res) => res.status(201).json(createNode(req.body, req.user.id, context(req)))));
@@ -100,7 +76,6 @@ alertRoutes.patch('/nodes/:id', writeLimit, handle((req, res) => res.json(update
 alertRoutes.delete('/nodes/:id', writeLimit, handle((req, res) => res.json(deleteNode(uuid.parse(req.params.id), req.user.id, context(req)))));
 alertRoutes.post('/nodes/:id/test', testLimit, testing(req => testNode(uuid.parse(req.params.id), req.user.id, context(req))));
 
-// Lines. `nodeId` names the node; the 2.8 name `channelId` is still accepted for one release.
 const withNode = body => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const { nodeId, ...rest } = body;

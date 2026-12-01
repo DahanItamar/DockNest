@@ -1,8 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {SwitchRow} from '../connections/parts.jsx';
 
-// Settings > NAS servers: Synology and Unraid support, each off by default. Early access: an administrator opts in here.
-// The switches only change what DockNest offers; nothing on a server changes.
 const ROWS=[
  {kind:'synology',label:'Synology support',help:'Early access. Send feedback with Report a problem.'},
  {kind:'unraid',label:'Unraid support',help:'Early access. Send feedback with Report a problem.'},

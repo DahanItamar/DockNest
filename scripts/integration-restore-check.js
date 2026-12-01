@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 
-// The restore check (docs/restore-check.md) on a real Linux host: a cron.d file and a systemd timer that touch the app
-// are found through Check readiness, a user network the app does not create is listed, a stored answer is joined on,
-// and a token on the cron line never reaches the result, the audit trail or the logs. Receives only the disposable
-// nested hosts created by integration-linux; everything it creates is removed again.
 export async function runRestoreCheckScenario({ run, hosts, servers, db, record }) {
   const { checkReadiness } = await import('../src/engine.js');
   const source = hosts[0], name = 'qa-restore-app', network = 'qa-restore-net', folder = '/srv/qa-restore/data';

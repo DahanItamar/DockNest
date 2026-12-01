@@ -1,5 +1,3 @@
-// The domain path reasoner (docs/domains.md): every reason code from fixed facts, CGNAT versus Tailscale, the Points
-// nowhere grouping and the Move listing. Pure functions; no server, resolver or Cloudflare is contacted.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -42,7 +40,6 @@ test('the healthy path is green on every hop, placed on its server and app', () 
 });
 
 const cases = [
-  // DNS
   ['dns', 'unknown:not-checked', c => { c.lookup = null; }],
   ['dns', 'unknown:dns-unreachable', c => { c.lookup.resolvers = 0; }],
   ['dns', 'fail:no-record', c => { c.lookup.addresses = []; }],
@@ -54,7 +51,6 @@ const cases = [
   ['dns', 'ok:cloudflare-origin', c => { Object.assign(c.lookup, { addresses: ['192.0.2.200'], proxied: true, cloudflare: { token: 'active', missing: [], origin: '203.0.113.10' } }); }],
   ['dns', 'fail:wrong-record', c => { Object.assign(c.lookup, { addresses: ['192.0.2.200'], proxied: true, cloudflare: { token: 'active', missing: [], origin: '192.0.2.77' } }); }],
   ['dns', 'warn:cgnat', c => { c.lookup.addresses = ['192.0.2.99']; c.servers[0].interfaces = ['192.168.1.20', '100.100.1.2']; }],
-  // Proxy
   ['proxy', 'unknown:not-checked', c => { c.servers[0].facts = null; }],
   ['proxy', 'fail:no-route', c => { facts(c).routes = []; }],
   ['proxy', 'unknown:tunnel', c => { facts(c).routes = []; facts(c).containers.push({ name: 'cloudflared', running: true, health: null, published: [] }); }],
@@ -70,7 +66,6 @@ const cases = [
   ['proxy', 'ok:static', c => { Object.assign(route(c), { static: true, upstreams: [], containers: [] }); Object.assign(c.sites[0], { kind: 'static', containers: [] }); }],
   ['proxy', 'fail:routes-elsewhere', c => { Object.assign(route(c), { static: true, upstreams: [], containers: [] }); }],
   ['proxy', 'warn:static-no-app', c => { Object.assign(route(c), { static: true, upstreams: [], containers: [], root: '/var/www/shop' }); c.sites = []; }, hop => assert.deepEqual(hop.params, { proxy: 'nginx', serverId: 'a', root: '/var/www/shop' })],
-  // App
   ['app', 'unknown:skipped', c => { route(c).containers = ['other-web']; }],
   ['app', 'unknown:no-app', c => { c.sites = []; }],
   ['app', 'ok:static', c => { Object.assign(route(c), { static: true, upstreams: [], containers: [] }); Object.assign(c.sites[0], { kind: 'static', containers: [] }); }],
@@ -78,7 +73,6 @@ const cases = [
   ['app', 'fail:stopped', c => { facts(c).containers[0].running = false; }, hop => assert.deepEqual(hop.params, { container: 'shop-web' })],
   ['app', 'fail:unhealthy', c => { facts(c).containers[0].health = 'unhealthy'; }],
   ['app', 'warn:starting', c => { facts(c).containers[0].health = 'starting'; }],
-  // Certificate
   ['certificate', 'unknown:skipped', c => { facts(c).routes = []; }],
   ['certificate', 'unknown:managed-by-proxy', c => { route(c).proxy = 'traefik'; facts(c).proxies[0].proxy = 'traefik'; }],
   ['certificate', 'unknown:not-readable', c => { facts(c).certificates = []; route(c).certificates = ['custom-chain.pem']; }],
@@ -124,16 +118,12 @@ test('CGNAT versus Tailscale: a private or 100.64/10-only server is amber "may",
   const lookup = { at: iso(AT), resolvers: 2, addresses: ['198.51.100.77'], proxied: false, cloudflare: null };
   assert.equal(reason(dnsHop(lookup, servers, 'home').hop), 'warn:cgnat');
   assert.equal(dnsHop(lookup, servers, 'home').serverId, 'home');
-  // Tailscale only: still never red.
   servers[0].interfaces = ['100.101.102.103'];
   assert.equal(reason(dnsHop(lookup, servers, 'home').hop), 'warn:cgnat');
-  // Tailscale beside a public address: DNS naming something else is wrong.
   servers[0].interfaces = ['100.101.102.103', '203.0.113.40'];
   assert.equal(reason(dnsHop(lookup, servers, 'home').hop), 'fail:wrong-record');
-  // DNS that names the Tailscale address itself names this server.
   servers[0].addresses = ['100.101.102.103'];
   assert.equal(reason(dnsHop({ ...lookup, addresses: ['100.101.102.103'] }, servers, 'home').hop), 'ok:points-to-server');
-  // Without any address facts DockNest cannot say the server hides behind NAT.
   assert.equal(reason(dnsHop(lookup, [{ id: 'home', addresses: [], interfaces: [], facts: null }], 'home').hop), 'fail:wrong-record');
   assert.equal(publicAddress('100.64.0.1'), false); assert.equal(publicAddress('203.0.113.40'), true); assert.equal(publicAddress('fd00::1'), false);
 });

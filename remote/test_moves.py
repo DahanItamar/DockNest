@@ -1,9 +1,7 @@
-"""Move helper operations (docs/moving-sites.md) and the golden restore test that proves the shared
-restore code paths did not change isolated restore. Run: python3 remote/test_moves.py"""
 import unittest, tempfile, pathlib, json, io, hashlib, os, sys, tarfile, subprocess
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 GOLDEN=pathlib.Path(__file__).parent/'fixtures'/'restore-golden.json'
@@ -19,7 +17,6 @@ def fixture_manifest():
         'snapshotImages':['sha256:aaa','sha256:bbb'],'backupPlan':{'services':[],'restartOrder':['c1','c0']},'configurationFiles':[],'temporaryMemoryFolders':[]}
 
 class FakeHost:
-    """Records docker invocations and fakes their output; safe_extract creates the one entry a mount archive holds."""
     def __init__(self,root,manifest,archive_tags=()):
         self.root=pathlib.Path(root);self.manifest=manifest;self.calls=[];self.events=io.StringIO();self.existing=set()
         self.archive_tags=list(archive_tags);self.tags={}
@@ -46,7 +43,6 @@ class FakeHost:
         name=pathlib.Path(archive).name
         if name=='payload.tar.gz':
             (destination/'manifest.json').write_text(json.dumps(self.manifest))
-            # A DockNest backup saves images by ID, so its archive names no tags; a forged one may.
             data=json.dumps([{'Config':'x.json','RepoTags':self.archive_tags or None,'Layers':[]}]).encode()
             with tarfile.open(destination/'images.tar','w') as tar:
                 info=tarfile.TarInfo('manifest.json');info.size=len(data);tar.addfile(info,io.BytesIO(data))
@@ -143,7 +139,6 @@ class DeployRestoreTests(unittest.TestCase):
                 if m['Type']=='bind':m['Source']=str(base/'srv'/'shop'/'config.txt')
         root=base/'staging'/JOB;root.mkdir(parents=True);(root/'payload.tar.gz').write_bytes(b'payload')
         host=FakeHost(temporary,manifest,archive_tags);host.tags.update(tags or {});self.host=host
-        # The test folders live below /tmp, which is not an application root (MoveSafetyTests covers the roots).
         with patch('helper.owned_job_root',return_value=root),patch('helper.MOVES_ROOT',base/'moves'),patch('helper.shutil.disk_usage',return_value=type('U',(),{'free':10**15})()),patch('helper.shutil.which',return_value=None),patch('helper.move_root_allowed',return_value=True):
             patches=host.patches()
             for item in patches:item.start()
@@ -237,7 +232,6 @@ class DeployRestoreTests(unittest.TestCase):
     def test_configuration_file_spellings_are_normalised_before_the_containment_test(self):
         with tempfile.TemporaryDirectory() as temporary:
             base=pathlib.Path(temporary);manifest=fixture_manifest()
-            # Already inside a placed mount (trailing slash, '//', './'), and a new file spelt with '//' and './'.
             manifest['configurationFiles']=[str(base/'srv'/'shop'/'config.txt')+'/',str(base/'srv')+'//shop/./config.txt',str(base/'srv')+'//site/./app.env']
             host,_,_=self.deploy(temporary,manifest=manifest)
             self.assertTrue((base/'srv'/'site'/'app.env').exists());self.assertTrue((base/'srv'/'shop'/'config.txt').exists())
@@ -372,7 +366,6 @@ class MoveSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):helper.place_tree(pathlib.Path('unused.tar'),'/var/lib/docker/volumes/x/_data',None,None,MOVE)
     def test_only_configuration_files_the_preview_named_are_left_out_and_every_other_one_refuses_as_before(self):
         files=['/srv/shop/.env','/etc/cron.d/shop','/var/lib/cloud/x.sh','/srv/shop/compose.yaml','/etc/shop/compose.yaml','/etc/nginx/shop/site.conf','/etc/cron.d/shop']
-        # Compose files of the project and files inside a bind mount are never named: they refuse as before.
         self.assertEqual(helper.hand_placed(files,['/etc/shop/compose.yaml','/etc/nginx/shop']),['/etc/cron.d/shop','/var/lib/cloud/x.sh'])
         written=[]
         def place(archive,target,*_):written.append((pathlib.PurePath(archive).name,target));return pathlib.PurePosixPath(target)
@@ -382,8 +375,6 @@ class MoveSafetyTests(unittest.TestCase):
         self.assertEqual(written,[('config-0.tar','/srv/shop/.env'),('config-3.tar','/opt/app/app.conf')])
         self.assertEqual(configuration,['/srv/shop/.env','/etc/cron.d/shop','/srv/shop/data/inside.conf','/opt/app/app.conf'])
         unpacked=pathlib.Path('unpacked')
-        # Not named by the preview: an /etc file, a Compose file under /etc when the move does not use Compose
-        # (compose: null), and a path that becomes a link into /etc only on the new server all refuse.
         for name in ['/etc/cron.d/shop','/etc/shop/compose.yaml']:
             with self.assertRaisesRegex(ValueError,'system or protected location',msg=name):
                 helper.place_configuration({'configurationFiles':[name]},unpacked,[],[],None,None,MOVE)
@@ -403,11 +394,8 @@ class MoveSafetyTests(unittest.TestCase):
         with patch.object(pathlib.Path,'is_dir',is_dir),patch.object(pathlib.Path,'iterdir',iterdir):
             self.assertEqual(helper.foreign_app_folder('/var/lib/gitea/repositories',{'created':{'paths':[]}}),'/var/lib/gitea')
             with self.assertRaisesRegex(ValueError,'belongs to another program'):helper.place_tree(pathlib.Path('unused.tar'),'/var/lib/gitea/repositories',None,{'created':{'paths':[]}},MOVE)
-            # Made by this move (journalled), a second folder in it is fine; a new or empty folder is fine too.
             self.assertIsNone(helper.foreign_app_folder('/var/lib/gitea/repositories',{'created':{'paths':[{'path':'/var/lib/gitea','restoreEmpty':False}]}}))
             self.assertIsNone(helper.foreign_app_folder('/var/lib/myapp/data',{'created':{'paths':[]}}))
-            # An empty pre-existing folder: after the first mount placed data/ (journalled), a second mount is fine,
-            # but an entry the move did not journal still makes the folder foreign.
             self.assertIsNone(helper.foreign_app_folder('/var/lib/gitea/conf',{'created':{'paths':[{'path':'/var/lib/gitea/data','restoreEmpty':False}]}}))
             self.assertEqual(helper.foreign_app_folder('/var/lib/gitea/conf',{'created':{'paths':[{'path':'/var/lib/gitea/other','restoreEmpty':False}]}}),'/var/lib/gitea')
             self.assertIsNone(helper.foreign_app_folder('/srv/shop/data',{'created':{'paths':[]}}))
@@ -469,7 +457,6 @@ class MoveSafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError,msg=json.dumps(bad)):helper.check_compose_config({'services':{'web':bad},'volumes':{}},['web'],manifest)
         with self.assertRaises(ValueError):helper.check_compose_config({'services':{}},['web'],manifest)
     def test_a_typical_project_with_the_implicit_default_network_passes(self):
-        # Shape of `docker compose config --format json` for a plain project (Compose 2.29), after the DockNest override.
         config={'name':'shop','services':{'web':{'image':'sha256:aaa','pull_policy':'never','restart':'no','command':None,'entrypoint':None,'labels':{'docknest.move':MOVE},
             'networks':{'default':None},'ports':[{'mode':'ingress','host_ip':'127.0.0.1','target':8080,'published':'8081','protocol':'tcp'}],
             'volumes':[{'type':'volume','source':'data0','target':'/data','volume':{}},{'type':'bind','source':'/srv/shop/config.txt','target':'/config.txt','read_only':True,'bind':{'create_host_path':True}}]}},
@@ -479,13 +466,12 @@ class MoveSafetyTests(unittest.TestCase):
         helper.check_compose_config(named,['web'],fixture_manifest())
         for bad in [{'external':True},{'driver':'overlay'},{'driver_opts':{'com.docker.network.bridge.name':'br0'}},{'ipam':{'config':[{'subnet':'172.30.0.0/16'}]}}]:
             with self.assertRaises(ValueError,msg=json.dumps(bad)):helper.check_compose_config({**config,'networks':{'default':{'name':'shop_default',**bad}}},['web'],fixture_manifest())
-        # A network the moved services do not join is not their concern.
         helper.check_compose_config({**config,'networks':{**config['networks'],'other':{'name':'x','external':True}}},['web'],fixture_manifest())
     def test_compose_settings_outside_the_allow_list_are_refused(self):
         manifest=fixture_manifest()
         base=lambda **service:{'services':{'web':{'image':'x',**service}},'networks':{'default':{'name':'shop_default'}},'volumes':{}}
         helper.check_compose_config(base(networks={'default':{'aliases':['web']}}),['web'],manifest)
-        helper.check_compose_config(base(security_opt=['seccomp:unconfined']),['web'],manifest)  # reproduced, never dropped (test_hardening.py)
+        helper.check_compose_config(base(security_opt=['seccomp:unconfined']),['web'],manifest)
         cases=[base(security_opt=['mask=/proc']),base(cap_add=['NET_ADMIN']),base(sysctls={'net.ipv4.ip_forward':'1'}),base(volumes_from=['db']),base(uts='host'),base(cgroup='host'),base(cgroup_parent='/x'),
             base(networks={'outside':None}),base(networks={'default':{'ipv4_address':'172.30.0.9'}}),
             {**base(),'secrets':{'key':{'file':'/root/key'}}},{**base(),'configs':{'c':{'file':'./c'}}},
@@ -532,7 +518,6 @@ class KeepStoppedTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name=='posix','Reads Linux mount tables, setuid bits and extended attributes')
 class OwnershipProbeTests(unittest.TestCase):
-    """docs/adr-3.0.0-keys-safe.md section 6: read-only probes that report facts, never raise, never return file content."""
     def test_source_modes_name_setid_acl_and_xattr_paths_and_skip_links(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=pathlib.Path(temporary);(root/'plain').write_text('x');tool=root/'tool';tool.write_text('x');os.chmod(tool,0o4755)

@@ -1,5 +1,3 @@
-// Storage report (docs/restore-tests.md, "Storage report"): estimate rules, storage and site grouping, 30-day growth,
-// roles, and that the report never exposes paths.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -26,9 +24,9 @@ test('estimate: only growth is new data; shrinking and flat packages can be save
   assert.equal(report.siteEstimate([5 * GB]).upToBytes, 0);
   assert.equal(report.siteEstimate([10, 10, 10, 10]).upToBytes, 30);
   assert.equal(report.siteEstimate([10, 10, 10, 10]).upToPercent, 75);
-  const growing = report.siteEstimate([10, 11, 13]); // needed = 10 + 1 + 2 = 13, stored 34
+  const growing = report.siteEstimate([10, 11, 13]);
   assert.equal(growing.needed, 13); assert.equal(growing.upToBytes, 21); assert.equal(growing.growthPerBackupBytes, 2);
-  const shrinking = report.siteEstimate([20, 10, 10]); // never below the largest package
+  const shrinking = report.siteEstimate([20, 10, 10]);
   assert.equal(shrinking.needed, 20); assert.equal(shrinking.upToBytes, 20);
   assert.ok(report.siteEstimate([1, 1000, 1, 1000]).upToBytes >= 0);
 });
@@ -57,7 +55,7 @@ test('buildReport groups by site and by storage and totals them', () => {
   assert.deepEqual(built.sites.map(row => [row.name, row.packages, row.bytes]), [['shop', 2, 22], ['blog', 1, 4], ['Removed app', 1, 1]]);
   assert.deepEqual(built.storages.map(row => [row.name, row.bytes, row.capacityBytes]), [['Offsite', 22, 1000], ['Local disk', 4, null], ['Removed destination', 1, null]]);
   assert.equal(built.totals.bytes, 27); assert.equal(built.totals.packages, 4);
-  assert.equal(built.sites[0].estimate.upToBytes, 10); // 22 stored, needs 12
+  assert.equal(built.sites[0].estimate.upToBytes, 10);
   assert.equal(built.totals.estimateUpToBytes, 10); assert.equal(built.totals.estimateUpToPercent, 37);
   assert.match(built.method, /estimate/);
 });

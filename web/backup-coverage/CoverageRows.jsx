@@ -7,7 +7,6 @@ import './backup-coverage.css';
 
 const STATUS={'backed-up':['success','Backed up'],pending:['pending','First backup pending'],'not-backed-up':['needs-review','Not backed up'],skipped:['queued','Skipped']};
 
-// The one quiet detail after the status: which app, why it is skipped, or what uses the volume.
 function detail(item){
  if(item.status==='backed-up'||item.status==='pending')return item.app?.name||'';
  if(item.status==='skipped')return item.note||'';
@@ -15,7 +14,6 @@ function detail(item){
  return '';
 }
 
-// What clicking the row does. Not backed up: Add app. Backed up or pending: open that app. Skipped: the menu.
 function actionOf(item){
  if((item.status==='backed-up'||item.status==='pending')&&item.app)return 'open';
  if(item.status==='not-backed-up'&&addTargets(item).length)return 'add';
@@ -38,7 +36,6 @@ function Row({item,onAdd,onOpen,onSkip,onUnskip}){
  </li>;
 }
 
-// One compact row per container or volume, in the order they need attention. Eight to a page keeps a phone short.
 export function CoverageRows({items,resetKey,...actions}){
  return <Paginated rows={items} label="Containers and volumes" pageSize={8} resetKey={resetKey}>{visible=><ul className="bc-rows">{visible.map(item=><Row key={item.kind+':'+item.name} item={item} {...actions}/>)}</ul>}</Paginated>;
 }

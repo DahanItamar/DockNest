@@ -1,7 +1,5 @@
 import React,{forwardRef,useCallback,useLayoutEffect,useRef,useState} from 'react';
 
-// A real <input type="password"> with its mask drawn by an overlay, so each new dot can pop in.
-// The input stays the focusable, autofillable, pasteable element; only its glyphs are transparent.
 const COPY=['paddingLeft','paddingRight','borderLeftWidth','fontFamily','fontSize','fontWeight','letterSpacing','lineHeight'];
 export const PasswordInput=forwardRef(function PasswordInput({reveal=false,className,onChange,...props},fwd){
  const own=useRef(null),[len,setLen]=useState(0),[box,setBox]=useState(null),ready=useRef(false);

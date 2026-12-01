@@ -10,9 +10,6 @@ import { key } from './crypto.js';
 import { db,id } from './db.js';
 import { openRead,statFile } from './storage.js';
 
-// A full ZIP never touches the server's disk. "Preparing" reads and authenticates the whole encrypted backup and
-// discards the plaintext; the download reads it again and streams the ZIP straight to the browser, re-verifying
-// everything (GCM tag and stored checksum) before the response is allowed to finish.
 export const LEGACY_ZIP_LIMIT=500*1024**2;
 const READY_MS=process.env.NODE_ENV==='test'&&Number(process.env.DOCKNEST_TEST_ZIP_READY_MS)>0?Number(process.env.DOCKNEST_TEST_ZIP_READY_MS):60*60*1000,KEEP_MS=10*60*1000,MAX_MANIFEST=16*1024*1024;
 const MESSAGES={
@@ -28,7 +25,6 @@ const MESSAGES={
 const httpError=(message,status)=>Object.assign(new Error(message),{status});
 const exportsById=new Map();let busy=false;
 const script=fileURLToPath(new URL('../remote/export_zip.py',import.meta.url));
-// Older versions staged decrypted payloads here. Remove anything left behind; nothing is written here any more.
 export async function clearInterruptedExports(){
  const root=join(config.dataDir,'private-exports');await mkdir(root,{recursive:true,mode:0o700});
  for(const entry of await readdir(root,{withFileTypes:true}))if(/^export-[a-zA-Z0-9]+$/.test(entry.name))await rm(join(root,entry.name),{recursive:true,force:true});
@@ -46,8 +42,6 @@ function zipProcess(mode){
  child.completed.catch(()=>{});
  return child;
 }
-// One full read of the encrypted backup: AES-256-GCM decrypt into `sink`, then compare the stored checksum.
-// The checksum and tag are checked when the read ends; the caller must not trust the output before this resolves.
 async function decryptInto(backup,size,sink,{signal,onBytes,end=true}){
  const range=async(start,end)=>{const chunks=[];for await(const chunk of await openRead(backup.path,{start,end}))chunks.push(chunk);return Buffer.concat(chunks);};
  if(size<32)throw new Error('Truncated backup');
@@ -61,14 +55,12 @@ async function decryptInto(backup,size,sink,{signal,onBytes,end=true}){
 }
 const authFailure=error=>/checksum|authenticate|Truncated|Unsupported/i.test(error?.message||'');
 
-// Pass 1: authenticate everything, let the helper check the package layout, keep only the small manifest.
 async function verifyPass(backup,item,onBytes){
  const before=await statFile(backup.path),size=before.size;
  item.bytesTotal=Math.max(size-32,0);
  const child=zipProcess('--scan'),output=[];let received=0;
  child.stdout.on('data',chunk=>{received+=chunk.length;if(received>MAX_MANIFEST)child.kill('SIGTERM');else output.push(chunk);});
  try{
-  // Keep authenticating even if the helper stops early, so a tampered backup is reported as such.
   const sink=new Writable({write(chunk,_encoding,callback){if(!child.stdin.writable)return callback();child.stdin.write(chunk,()=>callback());},final(callback){child.stdin.end();callback();}});
   try{await decryptInto(backup,size,sink,{signal:item.abort.signal,onBytes});}
   catch(error){if(item.abort.signal.aborted)throw error;if(!authFailure(error)&&await child.completed.then(()=>false,()=>true))throw new Error(MESSAGES.layout);throw error;}
@@ -79,9 +71,6 @@ async function verifyPass(backup,item,onBytes){
  return {manifest,pin:fingerprint(before),size};
 }
 
-// Holds back the last bytes of the ZIP (its central directory and end record) until everything has been verified.
-// Without them the file cannot be opened, whatever the transport does with an aborted response (an HTTP/1.0 proxy can
-// turn a destroyed connection into a normal end).
 const HOLD_BACK=1024*1024;
 function holdBack(){
  const chunks=[];let total=0;
@@ -95,18 +84,12 @@ function holdBack(){
  stream.held=()=>Buffer.concat(chunks);
  return stream;
 }
-// Before any byte is sent, errors reach the browser as one of the fixed sentences, never as a path or system message.
 function plain(error){
  if(error?.status&&Object.values(MESSAGES).includes(error.message))return error;
  if(Object.values(MESSAGES).includes(error?.message))return httpError(error.message,500);
  return httpError(authFailure(error)?MESSAGES.verify:MESSAGES.failed,authFailure(error)?422:500);
 }
 
-// Pass 2: two authenticated reads of the same ciphertext feed one helper process that writes the ZIP to the response.
-// The first read produces recovery-originals/, the second the browsable site-files/ and configuration/ copies (a ZIP can
-// only write one entry at a time). The last megabyte of the ZIP is only sent after both reads verified (GCM tag and
-// checksum) and the helper succeeded; otherwise the connection is destroyed and that tail is never sent, so the browser
-// shows a failed download and the file is not a valid ZIP.
 async function streamPass(token,backup,response,signal){
  let child;
  const cancel=()=>{if(!response.writableFinished)child?.kill('SIGTERM');};
@@ -130,7 +113,6 @@ async function streamPass(token,backup,response,signal){
 }
 const acquire=()=>{if(busy)throw httpError(MESSAGES.busy,409);busy=true;};
 
-// Small backups only: the single-request flow (verify, then stream) for links that predate the prepare step.
 export async function exportFullZip(backup,response){
  acquire();
  try{
@@ -150,7 +132,6 @@ function publicState(item){
  const etaSeconds=item.status==='preparing'&&elapsed>=2&&item.bytesDone>0?Math.max(1,Math.ceil((item.bytesTotal-item.bytesDone)/(item.bytesDone/elapsed))):null;
  return {id:item.id,backupId:item.backupId,status:item.status,bytesDone:item.bytesDone,bytesTotal:item.bytesTotal,etaSeconds,expiresAt:item.status==='ready'?new Date(item.expiresAt).toISOString():null,error:item.error};
 }
-// Expiry only stops new downloads; one already streaming finishes. Cancelling ends it.
 function expire(item,{cancel=false}={}){
  if(cancel)item.streamAbort?.abort();
  if(item.status==='expired')return;
@@ -185,7 +166,6 @@ export function cancelZipExport(item){
  else expire(item,{cancel:true});
  exportsById.delete(item.id);
 }
-// A complete, verified download ends the token. An interrupted one keeps it so the same link can be tried again.
 export async function streamZipExport(item,backup,response){
  if(publicState(item).status!=='ready')throw httpError(MESSAGES.gone,410);
  acquire();const release=lease(backup.id);item.streamAbort=new AbortController();

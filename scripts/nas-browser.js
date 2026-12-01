@@ -4,9 +4,6 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { NAS_WIZARD } from '../src/nas/guidance.js';
 
-// NAS screens against a mocked API (fake data only): the NAS label on the server card, readiness in the Map panel, discovery
-// grouped by app manager with the WebUI as plain text, the unsupported TrueNAS message and the connect wizard guidance.
-// Run against a Vite dev server: TEST_BASE_URL=http://127.0.0.1:5299. SHOTS_DIR writes screenshots (light and dark, 1280 and 390).
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5173', shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
@@ -71,7 +68,6 @@ const shot = async (page, name, scheme, width) => { if (shots) await page.screen
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   const { context, page } = await newPage(scheme, width);
   try {
-    // Server card: the NAS name next to the status, nothing else added.
     await nav(page, 'Servers');
     const card = page.getByRole('article', { name: 'NAS 1', exact: true });
     await card.waitFor();
@@ -79,7 +75,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     assert.equal(await page.getByRole('article', { name: 'Server 1', exact: true }).getByText(/NAS/).count(), 0, 'a Linux server shows no NAS label');
     assert.equal(await card.getByText(/Helper runtime|Staging folder/).count(), 0, 'Details rows are trimmed');
     await shot(page, 'N0-server-card', scheme, width);
-    // Discover: grouped by manager, WebUI as text, never markup.
     await card.getByRole('button', { name: 'Discover apps', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Select app media', exact: true }).waitFor();
@@ -90,13 +85,11 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     assert.equal(await dialog.getByRole('heading', { name: 'Unraid templates' }).count(), 1, 'a heading per manager when there are two or more');
     await shot(page, 'N2-nas-discover', scheme, width);
     await page.getByRole('button', { name: 'Close dialog' }).click();
-    // Unsupported TrueNAS: its own title and the exact message.
     await page.getByRole('article', { name: 'NAS 2', exact: true }).getByRole('button', { name: 'Discover apps', exact: true }).click();
     await page.getByText('This TrueNAS version is not supported').waitFor();
     assert.ok(await page.getByText('Update TrueNAS to 24.10 or newer.').count() >= 1);
     await shot(page, 'N3-truenas-old', scheme, width);
     await page.getByRole('button', { name: 'Close dialog' }).click();
-    // Connect wizard: system type, guidance from the server, manual fingerprint, relaxed root text.
     await page.getByRole('button', { name: /Add server/ }).first().click();
     const wizard = page.getByRole('dialog');
     await wizard.getByLabel('System type').selectOption('truenas');
@@ -104,7 +97,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     assert.ok(await wizard.getByText(/passwordless sudo/).count() >= 1);
     await shot(page, 'N4-wizard', scheme, width);
     await page.getByRole('button', { name: 'Close dialog' }).click();
-    // Map panel: label next to the status, readiness first, warning with its fix.
     await nav(page, 'Map');
     await page.getByRole('heading', { level: 1, name: 'Map' }).waitFor();
     if (width >= 900) await page.locator('[data-node="server:nas1"]').click(); else await page.getByRole('button', { name: 'Details for NAS 1' }).click();
@@ -116,7 +108,6 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     assert.equal(await panel.locator('dt', { hasText: /^(Helper runtime|Staging folder)$/ }).count(), 0, 'no Helper runtime or Staging folder rows in Details');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow');
     await shot(page, 'N1-nas-readiness', scheme, width);
-    // Recovery Guide: the new column, and the table never makes the page scroll sideways.
     await page.keyboard.press('Escape');
     await nav(page, 'Recovery Guide');
     await page.getByText('About 12 min (proven on 20 Nov 2026).').first().waitFor();

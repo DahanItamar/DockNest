@@ -2,7 +2,7 @@ import unittest, tempfile, pathlib, tarfile, io, urllib.error
 import json,zipfile
 from export_zip import export_zip
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 from helper import safe_extract, health, maintenance, configuration_paths, list_project_files, public_probe, OriginHTTPSConnection, readiness, restore_network_plan, network_peers, mount_field, mount_option, temporary_mounts, tmpfs_argument, tmpfs_as_host_config, nginx_sites, web_hints, tree_digest, static_preflight
 from helper import mount_table, classify_source, revalidate_sources, preflight
 from helper import service_order, service_contracts, shutdown_evidence, restart_services, prepare_database_shutdown, validate_database_contracts, backup_plan
@@ -67,16 +67,12 @@ class BootRecoveryTests(unittest.TestCase):
             record={'version':1,'bootId':'interrupted','running':['db'],'identities':{'db':'image-db'},'config':{'_serviceContracts':[],'maintenance':{}}}
             (root/'boot-recovery.json').write_text(json.dumps(record))
             states=[{'Id':'db','Image':'image-db','State':{'Running':False}}]
-            # Emulate the atomic writer to exercise replay on Windows too; production
-            # atomic_json fsyncs both the completion file and its parent directory.
             def write_journal(path,value):pathlib.Path(path).write_text(json.dumps(value))
             with patch('boot_recovery.private_path',side_effect=lambda p,*a,**k:pathlib.Path(p)),patch('boot_recovery.os.geteuid',return_value=0,create=True),patch('boot_recovery.inspect',return_value=states) as inspect_source,patch('boot_recovery.restart_services') as restart,patch('boot_recovery.health',return_value=True),patch('boot_recovery.maintenance') as flags,patch('boot_recovery.atomic_json',side_effect=write_journal),patch('helper.atomic_json',side_effect=write_journal) as write:
                 self.assertEqual(recover_jobs([d],'recovery-boot')['recovered'],1)
                 completion=json.loads((root/'disarmed').read_text())
                 self.assertTrue(completion['completed']);self.assertEqual(completion['bootId'],'recovery-boot')
                 self.assertEqual(write.call_args_list[-1].args[0],root/'disarmed')
-                # The source was stopped intentionally after recovery. A later boot
-                # must leave it stopped and must not alter maintenance or inspect it.
                 restart.reset_mock();flags.reset_mock();inspect_source.reset_mock();write.reset_mock()
                 self.assertEqual(recover_jobs([d],'later-boot'),{'recovered':0,'reviewRequired':0,'ignored':1})
                 restart.assert_not_called();flags.assert_not_called();inspect_source.assert_not_called();write.assert_not_called()
@@ -92,8 +88,6 @@ class BootRecoveryTests(unittest.TestCase):
                 restart.assert_called_once();flags.assert_called_once_with(record['config'],False)
                 self.assertTrue(json.loads((root/'disarmed').read_text())['completed'])
                 self.assertTrue(json.loads((root/'recovery.json').read_text())['recovered'])
-            # The operator stops the recovered database. A later host boot must
-            # preserve that choice even though the interrupted job is retained.
             with patch('boot_recovery.private_path',side_effect=lambda p,*a,**k:pathlib.Path(p)),patch('boot_recovery.os.geteuid',return_value=0,create=True),patch('boot_recovery.inspect') as inspect_source,patch('boot_recovery.restart_services') as restart:
                 self.assertEqual(recover_jobs([d],'later-boot')['ignored'],1)
                 inspect_source.assert_not_called();restart.assert_not_called()
@@ -136,7 +130,6 @@ class ServiceContractTests(unittest.TestCase):
         with patch('helper.database_query',side_effect=['16.13 (distribution build)','/captured/active','f','0']):
             validate_database_contracts([service],[container])
             self.assertEqual(service['dataDirectory'],'/captured/active')
-        # A captured but inactive PGDATA must not certify an uncaptured live cluster.
         container['Config']['Env']=['PGDATA=/captured/inactive']
         with patch('helper.database_query',side_effect=['16.13','/outside/active']):
             with self.assertRaisesRegex(ValueError,'Active PostgreSQL data directory'):validate_database_contracts([service],[container])
@@ -177,7 +170,6 @@ class ServiceContractTests(unittest.TestCase):
         for image in tools:self.assertFalse(db(image),image)
         databases=['myorg/postgres-admin','acme/redis-cache-ui','mongo-client','postgres-monitor','postgres','postgres:16','docker.io/library/postgres:16.4-alpine','library/postgres@sha256:'+'b'*64,'ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0','bitnami/postgresql:16','bitnami/postgresql-repmgr:16','supabase/postgres:15.1','mysql:8.4','mysql/mysql-server:8','mariadb:11','lscr.io/linuxserver/mariadb','mongo:7','mongodb/mongodb-community-server:7.0','bitnami/mongodb','redis:7.4','redis/redis-stack:latest','redis/redis-stack-server','bitnami/redis-sentinel','cockroachdb/cockroach:v24.1','cassandra:5','elasticsearch:8.13','docker.elastic.co/elasticsearch/elasticsearch:8.13','localhost:5000/redis:7','POSTGRES:16','myorg/app:postgres-16','postgrest/postgrest','mysql-router']
         for image in databases:self.assertTrue(db(image),image)
-        # Names main never refused stay accepted as before (a 2.17 follow-up may widen the list); never more refusals than main.
         unchanged=['opensearchproject/opensearch:2','eqalpha/keydb','docker.dragonflydb.io/dragonflydb/dragonfly','postgis/postgis:16-3.4','timescale/timescaledb:latest-pg16','tensorchord/pgvecto-rs:pg14-v0.2.0','pgvector/pgvector:pg16','valkey/valkey:8']
         for image in unchanged:self.assertFalse(db(image),image)
         old=lambda hint:any(word in hint.lower() for word in ['postgres','mysql','mariadb','mongo','redis','cockroach','cassandra','elasticsearch'])
@@ -365,7 +357,6 @@ class MaintenanceSetupTests(unittest.TestCase):
         self.assertIn('if (-f /var/lib/docknest/maintenance/8df5710b-9e0d-422a-87a4-d57d45de133b/enabled)',text)
         self.assertIn('if ($uri = /__docknest_maintenance.html) { set $dn_maint_8df5710b9e0d 0; }',text)
         self.assertIn('location = /__docknest_maintenance.html { internal; alias',text)
-        # A certificate renewal during a backup must still reach the ACME challenge folder.
         self.assertIn('if ($uri ~ ^/\\.well-known/acme-challenge/) { set $dn_maint_8df5710b9e0d 0; }',text)
         self.assertLess(text.index('acme-challenge'),text.index('if ($dn_maint_8df5710b9e0d) { return 503; }'))
     @unittest.skipUnless(__import__('os').name=='posix','Needs root-style file ownership calls')
@@ -496,7 +487,6 @@ class RestoreNetworkTests(unittest.TestCase):
             with self.assertRaises(ValueError):restore_network_plan([c,self.container('db',{})])
         with self.assertRaises(ValueError):restore_network_plan([])
     def test_a_network_named_host_or_another_container_is_refused_whatever_the_network_mode(self):
-        # A forged manifest can keep NetworkMode bridge and still name host or container:<id> as a network key.
         for networks in [{'host':{}},{'container:0123456789ab':{}},{'bridge':{},'host':{}},{'-net':{}}]:
             for c in [self.container('app',networks,NetworkMode='bridge'),self.container('app',networks)]:
                 with self.assertRaisesRegex(ValueError,'Host privileges or shared namespace',msg=networks):restore_network_plan([c])
@@ -517,7 +507,6 @@ class RestoreNetworkTests(unittest.TestCase):
             self.assertEqual(restore_network_plan([web,side],isolated=True),[{'app':['web']},{}],mode)
             for refused in (lambda:restore_network_plan([web,side]),lambda:restore_network_plan([web,side],isolated=False)):
                 with self.assertRaisesRegex(ValueError,'Host privileges or shared namespace'):refused()
-        # A peer outside the group, itself, a short or unknown id and a mode that is not a container all stay refused.
         for mode in ('container:elsewhere','container:'+'c'*64,'container:side','container:'+'a'*11,'container:','host'):
             side=self.container('side',{},NetworkMode=mode);side['Id']='b'*64
             self.assertEqual(network_peers([web,side]),{})
@@ -531,14 +520,13 @@ class RestoreNetworkTests(unittest.TestCase):
         side=self.container('side',{},NetworkMode='container:web');side['Id']='b'*64
         with self.assertRaises(ValueError):restore_network_plan([bad,side],isolated=True)
     def test_only_capabilities_every_container_already_has_are_accepted(self):
-        # The copy gets the original's CapDrop and CapAdd (test_hardening.py), so only a CapAdd beyond the defaults is refused.
         for added in [['CAP_CHOWN','CAP_SETGID','CAP_SETUID'],['chown','NET_BIND_SERVICE'],['CAP_KILL']]:
             self.assertEqual(restore_network_plan([self.container('app',{},CapAdd=added)]),[{}],added)
-        self.assertEqual(restore_network_plan([self.container('app',{},CapAdd=['CHOWN'],CapDrop=['ALL'])]),[{}])  # reproduced exactly since 2.14.0
+        self.assertEqual(restore_network_plan([self.container('app',{},CapAdd=['CHOWN'],CapDrop=['ALL'])]),[{}])
         for host in [{'CapAdd':['SYS_ADMIN']},{'CapAdd':['CAP_NET_ADMIN']},{'CapAdd':['NET_RAW']},{'CapAdd':['ALL']},{'CapAdd':['CHOWN','SYS_PTRACE']},
                      {'CapAdd':['NET_RAW'],'CapDrop':['ALL']},{'CapAdd':[None]},{'CapAdd':['CHOWN'],'Privileged':True}]:
             with self.assertRaisesRegex(ValueError,'Host privileges or shared namespace',msg=host):restore_network_plan([self.container('app',{},**host)])
-        self.assertEqual(restore_network_plan([self.container('app',{},CapDrop=['NET_RAW'])]),[{}])  # unchanged: drops alone were always accepted
+        self.assertEqual(restore_network_plan([self.container('app',{},CapDrop=['NET_RAW'])]),[{}])
 
 class ConfigurationFileTests(unittest.TestCase):
     def test_detection_and_browsing_return_paths_and_names_without_file_contents(self):
@@ -613,7 +601,6 @@ class ArchiveSecurityTests(unittest.TestCase):
             with self.assertRaises(ValueError):safe_extract(archive,base/'output')
             self.assertFalse((base/'output/alias').exists())
     def test_chained_symlinks_cannot_escape_destination(self):
-        # Each link alone stays inside lexically; followed together they leave the destination.
         for chain in [[('x/y/d','../..'),('x/y/l','d/../..')],[('m','.'),('l','m/m/..')],[('loop1','loop2'),('loop2','loop1')]]:
             with self.subTest(chain=chain), tempfile.TemporaryDirectory() as d:
                 base=pathlib.Path(d);archive=base/'chain.tar'
@@ -647,7 +634,6 @@ class ArchiveSecurityTests(unittest.TestCase):
 class StagingSweepTests(unittest.TestCase):
     def setUp(self):
         import shutil
-        # Linux rmtree is fd-based; let the Windows test run exercise the same rules.
         safe=patch.object(shutil.rmtree,'avoids_symlink_attacks',True,create=True);safe.start();self.addCleanup(safe.stop)
     def job(self,base,name,age,markers=('disarmed','watchdog.done')):
         import os,time
@@ -773,7 +759,6 @@ class MaintenanceTests(unittest.TestCase):
             worker=threading.Thread(target=attempt,daemon=True);worker.start();worker.join(5)
             self.assertFalse(worker.is_alive(),'maintenance blocked on a FIFO flag')
             self.assertEqual(len(outcome),1);self.assertIn('regular file',outcome[0])
-            # A FIFO with a reader attached opens, but is still not a regular file.
             reader=os.open(site/'enabled',os.O_RDONLY|os.O_NONBLOCK)
             try:
                 outcome.clear();worker=threading.Thread(target=attempt,daemon=True);worker.start();worker.join(5)
@@ -832,7 +817,6 @@ class MaintenanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):maintenance(cfg,False)
                 self.assertTrue((base/'enabled').exists())
 class ProbeSsrfTests(unittest.TestCase):
-    """Health and public probes run as root on the source host; they must not reach internal services."""
     @staticmethod
     def resolver(table,calls=None):
         import socket
@@ -921,7 +905,6 @@ class ProbeSsrfTests(unittest.TestCase):
             with patch('helper.inspect',return_value=[]):
                 with self.assertRaises(ProbePolicyError,msg=url):health([],url)
 class ProbePolicyUpgradeTests(unittest.TestCase):
-    """Sites saved before the probe policy keep getting backups; refused probe targets are never contacted."""
     def setUp(self):
         import helper
         helper.PROBE_POLICY_FALLBACKS.clear();self.addCleanup(helper.PROBE_POLICY_FALLBACKS.clear)
@@ -1002,7 +985,6 @@ class ProbePolicyUpgradeTests(unittest.TestCase):
         check={item['name']:item for item in result['checks']}['Application health']
         self.assertFalse(check['ok']);self.assertTrue(check['message'].startswith('Probe URL policy: the URL resolves to a link-local'))
 class ProbeDeadlineTests(unittest.TestCase):
-    """A probe has one total time budget; a drip-feeding server cannot hold restart or recovery loops."""
     def drip(self,prefix):
         import socket,threading
         listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen(5);stop=threading.Event()
@@ -1037,7 +1019,6 @@ class ProbeDeadlineTests(unittest.TestCase):
         with patch('helper.time.monotonic',side_effect=[0,9.5]+[11]*50):
             with self.assertRaises(TimeoutError):public_probe({'publicUrl':'http://example.invalid:%d/'%port,'probeOrigin':True})
 class ProbeRedirectPolicyTests(unittest.TestCase):
-    """Redirect hops keep scheme and port, and a refused redirect fails the probe instead of skipping it."""
     def setUp(self):
         import helper
         helper.PROBE_POLICY_FALLBACKS.clear();self.addCleanup(helper.PROBE_POLICY_FALLBACKS.clear)
@@ -1075,7 +1056,6 @@ class ProbeRedirectPolicyTests(unittest.TestCase):
             self.assertTrue(health([],'http://169.254.169.254/',fallback=True))
         self.assertEqual(helper.PROBE_POLICY_FALLBACKS,['health'])
 class ProbeIpv6SpecialRangeTests(unittest.TestCase):
-    """6to4 and NAT64 are judged by the IPv4 they carry; other special IPv6 ranges are refused on every Python."""
     def test_embedded_and_special_ipv6_ranges(self):
         from helper import probe_addresses
         for address in ['::a9fe:a9fe','::10.0.0.1','64:ff9b::a9fe:a9fe','64:ff9b::a00:1','64:ff9b::7f00:1','64:ff9b:1::1','2002:a9fe:a9fe::1','2002:a00:1::1','2002:7f00:1::1','2002:6464:64c8::1','2001::1','2001:0:4136:e378::1','2001:db8::1','100::1']:
@@ -1097,7 +1077,6 @@ class ProtectedPathTests(unittest.TestCase):
         def selected(*sources):return [{'Name':'/gitea','Mounts':[{'Type':'bind','Source':source,'Destination':'/x'} for source in sources]+[{'Type':'volume','Name':'v','Source':'/var/lib/docker/volumes/v/_data','Destination':'/v'}]}]
         for source in ['/etc/shadow','/etc/ssh/ssh_host_ed25519_key','/root/.ssh','/home/git/.ssh','/etc/sudoers.d','//etc/shadow']:
             self.assertEqual(protected_mounts(selected('/srv/app/data',source)),[{'container':'gitea','source':source,'destination':'/x'}],source)
-            # Upgrade safety: backup_plan keeps working for such a site (2.11.0 backed these up).
             with patch('helper.service_contracts',return_value=[{'container':'c','engine':'generic'}]),patch('helper.validate_database_contracts'),patch('helper.mount_table',return_value=[]),patch('helper.scoped_classify',side_effect=lambda path,*_:{'path':path}),patch('helper.classify_source',side_effect=lambda path,*_:{'path':path}):
                 backup_plan({'cleanShutdownConfirmed':True},[{'Id':'c','Image':'i','Config':{},'HostConfig':{},'Name':'/gitea','Mounts':selected(source)[0]['Mounts']}])
         self.assertEqual(protected_mounts(selected('/srv/app/data','/etc/nginx/conf.d','/home/deploy/app')),[])
@@ -1122,25 +1101,18 @@ class ProtectedPathTests(unittest.TestCase):
             with patch.multiple('helper',inspect=Mock(side_effect=lambda ids:selected if ids==['web'] else other),docker=Mock(side_effect=docker),mount_exclusions=Mock(return_value=exclusions or {}),scoped_classify=Mock(),mount_table=Mock(return_value=[]),refuse_protected_sources=Mock()),\
                  patch('helper.os.path.exists',return_value=True),patch('helper.os.access',return_value=True),patch('helper.os.path.islink',return_value=False),patch('helper.os.path.isdir',return_value=False),patch('helper.os.path.realpath',side_effect=lambda p:p),patch('helper.os.geteuid',return_value=0,create=True),patch('helper.os.path.commonpath',side_effect=__import__('posixpath').commonpath):
                 return preflight({'containers':['web'],'exclusiveSourcesConfirmed':True,'cleanShutdownConfirmed':True})
-        # A protected mount is not copied, so another container sharing it is fine; shared copied data is still refused.
         self.assertEqual(preflight_with('/root/.ssh'),selected)
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app')
-        # #307: a management UI that mounts the parent projects folder. Writable and unlabelled: refused, with the way out.
         with self.assertRaisesRegex(ValueError,'docknest.shared-mount=ignore'):preflight_with('/srv',rw=True)
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',labels={'docknest.shared-mount':'yes'})
-        # Read-only cannot change the copy; the label is the owner's explicit acknowledgement.
         self.assertEqual(preflight_with('/srv',rw=False),selected)
         self.assertEqual(preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'}),selected)
-        # An outside mount entirely inside a folder this backup excludes is not copied data; one that reaches the copy is.
         self.assertEqual(preflight_with('/srv/app/other/data',rw=True,exclusions={'/srv/app':['/srv/app/other']}),selected)
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app/kept',rw=True,exclusions={'/srv/app':['/srv/app/other']})
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv/app/otherness',rw=True,exclusions={'/srv/app':['/srv/app/other']})
-        # The real Arcane layout: the UI mounts the parent of the excluded folder, so it still reaches copied data.
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,exclusions={'/srv/app':['/srv/app/other']})
-        # A label that comes from the image's LABEL lines is not the owner's acknowledgement.
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'},image_labels={'docknest.shared-mount':'ignore'})
         self.assertEqual(preflight_with('/srv',rw=True,labels={'docknest.shared-mount':'ignore'},image_labels={'org.opencontainers.image.title':'ui'}),selected)
-        # A tmpfs has no host source; an outside container without Config (Podman) is checked like any other.
         self.assertEqual(preflight_with('',kind='tmpfs'),selected)
         with self.assertRaisesRegex(ValueError,'shares a mount'):preflight_with('/srv',rw=True,config=False)
 
@@ -1165,7 +1137,7 @@ class ProtectedPathTests(unittest.TestCase):
             def docker(*args):return b'[]' if args[:2]==('image','inspect') else b'snapshot' if args[0]=='commit' else b''
             with patch.multiple('helper',preflight=Mock(return_value=[container]),backup_plan=Mock(return_value=plan),online_sqlite_checks=Mock(),create_staging_root=Mock(side_effect=lambda p:pathlib.Path(p).mkdir(parents=True)),docker=Mock(side_effect=docker),mount_exclusions=Mock(return_value={}),atomic_json=Mock(),prepare_database_shutdown=Mock(),shutdown_evidence=Mock(return_value=[]),revalidate_sources=Mock(),restart_services=Mock(),inspect=Mock(return_value=[container]),complete_recovery=Mock(),sync_maintenance_flag=Mock(),artifact_inventory=Mock(return_value={}),run=Mock(side_effect=run),maintenance=Mock(),health=Mock(return_value=True),emit=emitted),\
                  patch('helper.shutil.disk_usage',return_value=collections.namedtuple('Usage','total used free')(1,0,1<<50)),\
-                 patch.object(pathlib.Path,'read_text',return_value='boot'),patch('helper.os.getpgrp',return_value=os.getpid(),create=True),patch('helper.os.fork',return_value=4242,create=True),                 patch('helper.os.path.commonpath',return_value='/'):  # the staging-overlap check is not under test (and mixes drives on Windows)
+                 patch.object(pathlib.Path,'read_text',return_value='boot'),patch('helper.os.getpgrp',return_value=os.getpid(),create=True),patch('helper.os.fork',return_value=4242,create=True),                 patch('helper.os.path.commonpath',return_value='/'):
                 capture({'config':cfg,'job':'00000000-0000-4000-8000-000000000000','planFingerprint':'plan'})
             sources=[(t[t.index('-C')+1].replace(chr(92),'/'),t[-1]) for t in tars if '-C' in t and 'mount-' in ' '.join(t)]
             self.assertEqual(len(sources),2)
@@ -1281,14 +1253,13 @@ class ProtectedPathTests(unittest.TestCase):
                 helper.deploy_maintenance(request)
             self.assertEqual((target/'maintenance.html').read_bytes(),b'<p>m</p>')
             self.assertTrue(any('kept because a maintenance page is already deployed' in event.get('warning','') for event in events))
-            if __import__('os').name!='posix':return  # The helper compares POSIX paths; it runs on Linux.
+            if __import__('os').name!='posix':return
             staged=pathlib.Path(temp)/'staging'/'maintenance'/'site'
             with patch('helper.emit'):helper.deploy_maintenance({'config':{'stagingRoot':str(pathlib.Path(temp)/'staging'),'maintenance':{'directory':str(staged)}},'html':request['html']})
             self.assertTrue((staged/'maintenance.html').is_file())
 
 POSIX=__import__('os').name=='posix'
 class PrivilegeBitTests(unittest.TestCase):
-    """2.12.1: restored files never keep setuid or setgid bits (or file capabilities); there is no opt-out."""
     @unittest.skipUnless(POSIX,'Mode bits need a POSIX host')
     def test_setuid_and_setgid_are_stripped_from_files_and_links_are_never_followed(self):
         import os,stat
@@ -1365,7 +1336,6 @@ class MountFieldTests(unittest.TestCase):
             with self.assertRaises(ValueError):mount_field('src',value)
 
     def test_the_whole_mount_option_is_unchanged_for_plain_paths_and_quoted_otherwise(self):
-        # move.py and Safe Edit (edit_create_args) build their --mount value with mount_option.
         self.assertEqual(mount_option('bind','/srv/my app','/data'),'type=bind,src=/srv/my app,dst=/data')
         self.assertEqual(mount_option('bind','/srv/a','/data',True),'type=bind,src=/srv/a,dst=/data,readonly')
         self.assertEqual(mount_option('volume','site_data','/var/lib/x'),'type=volume,src=site_data,dst=/var/lib/x')

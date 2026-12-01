@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { engineLabel, sharedRuntime, runtimeConfig, oneEngineMessage, sortByEngine, groupRuntime, testServerProblem, podmanOnly, isRootful } from '../web/runtime-ui.js';
-// Engines in the UI (docs/podman-rootless.md): the words and the rules the screens show. The API checks everything again.
 const notes = { engine: 'podman', rootless: true, user: 'svc', uid: 1002 };
 const appUser = { engine: 'docker', rootless: true, user: 'app', uid: 1001 };
 const container = (name, runtime) => ({ name, ...(runtime ? { runtime } : {}) });

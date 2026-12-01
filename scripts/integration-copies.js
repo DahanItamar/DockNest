@@ -1,7 +1,3 @@
-// Backup copies (2.11): a real site is backed up to the SFTP destination with an S3-compatible copy (MinIO-compatible
-// server on the runner), the main package is deleted, and the site is restored from the copy. A tampered copy is
-// refused. The copy step is driven like the worker does (claimCopy + executeCopy). Credentials are throwaway values and
-// are never printed.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { startS3Fixture } from './integration-s3.js';
@@ -23,7 +19,6 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
  };
  let testBackupId=null;
  try{
-  // Storage per site: default (SFTP) stays the main destination, S3 is the one copy. Same function the PUT route calls.
   const view=updateSiteStorage(siteId,{mainTargetId:null,copies:[{targetId:copyTargetId,retention:null}]},'qa');
   assert.equal(view.copies.length,1);assert.equal(view.copies[0].targetId,copyTargetId);assert.equal(view.copies[0].mode,'s3');
   await run('exec',hosts[0],'docker','exec','site-a','python','-c',"from pathlib import Path;import sqlite3;Path('/site/asset.txt').write_text('copy-asset');db=sqlite3.connect('/site/database.sqlite');db.execute(\"UPDATE records SET value='copy-record'\");db.commit()");
@@ -34,7 +29,6 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   assert.ok(backup.path.startsWith('sftp:'),'The main package is on the SFTP destination');
   assert.ok(copyRow(backup.id),'A copy row was queued when the main package was published');
   assert.equal(await run('exec',hosts[0],'docker','inspect','--format','{{.State.Running}}','site-a'),'true');
-  // Condition-based: run copy steps like the worker loop until the copy is verified (or the deadline passes).
   const deadline=Date.now()+120000;
   for(;;){
    const status=copyRow(backup.id).status;
@@ -49,7 +43,6 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   assert.equal(siteStorageView(siteId).copyMissing,false);
   record('Backup copies: a real site backs up to SFTP and the S3 copy is made after publication, authenticates with the same SHA-256 and the source keeps running');
 
-  // The main package is gone (lost server, deleted by mistake). Restore falls back to the verified copy.
   await removeFile(backup.path);
   await run('exec',hosts[0],'docker','exec','site-a','python','-c',"import sqlite3;db=sqlite3.connect('/site/database.sqlite');db.execute(\"UPDATE records SET value='after-copy-backup'\");db.commit()");
   const {plan,row}=await restoreAndRead(backup.id);
@@ -64,10 +57,8 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='restore.source_fallback'").get(),'The fallback to the copy is audited');
   record('With the main package deleted from SFTP, restore uses the S3 copy and brings back the database row, files and writable layer as captured; the copy has network none');
 
-  // A tampered copy (one byte flipped in the stored object) is refused; with the main gone there is nothing to restore from.
   const chunks=[];for await(const chunk of await openRead(copy.path))chunks.push(chunk);
   const original=Buffer.concat(chunks),bytes=Buffer.from(original);bytes[bytes.length>>1]^=1;
-  // The S3 adapter never overwrites an object, so remove it first; end()'s callback also receives write errors.
   const put=async data=>{await removeFile(copy.path);const output=await openWrite(copy.path);await new Promise((resolve,reject)=>{output.once('error',reject);output.end(data,error=>error?reject(error):resolve());});};
   await put(bytes);
   await assert.rejects(verifyEncrypted(copy.path),'The tampered copy fails authentication');
@@ -80,25 +71,19 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   await put(original);
   record('A tampered S3 copy fails authentication and is refused for restore');
  }finally{
-  // Leave later scenarios unchanged: no copies configured for the site, no leftover fixture.
   const cleanupFailures=[];
   try{updateSiteStorage(siteId,{mainTargetId:null,copies:[]},'qa');}catch{cleanupFailures.push('site storage reset');}
-  // The test backup has no main package any more; drop it so later scenarios do not see a half-removed backup.
   try{if(testBackupId){db.prepare('DELETE FROM backup_copies WHERE backup_id=?').run(testBackupId);db.prepare('DELETE FROM backups WHERE id=?').run(testBackupId);}}catch{cleanupFailures.push('test backup removal');}
   await stop();
   if(cleanupFailures.length)console.warn('Copies scenario cleanup incomplete: '+cleanupFailures.join(', '));
  }
 }
 
-// Hardened sites (issue 145): a copy keeps the original's read-only root (and the RAM folder it needs), dropped
-// capabilities with Docker defaults added back, and no-new-privileges. Shared by the restore, restore test and move
-// scenarios. The fixture writes /app/writable.txt on first start, so the hardened image already holds it.
 export const HARDENED_FLAGS=['--read-only','--tmpfs','/tmp:size=16m,mode=1777','--cap-drop','ALL','--cap-add','CHOWN','--cap-add','FOWNER','--cap-add','DAC_OVERRIDE','--security-opt','no-new-privileges'];
 export async function buildHardenedImage(run,host,base){
  await run('exec',host,'sh','-c',`printf 'FROM ${base}\\nRUN printf hardened-layer > /app/writable.txt\\n' | docker build -q -t docknest-hardened:local -`);
  return 'docknest-hardened:local';
 }
-// What `docker inspect` and the kernel say about a container's protections, in one comparable form.
 export async function hardeningOf(run,host,id){
  const [c]=JSON.parse(await run('exec',host,'docker','inspect',id)),h=c.HostConfig;
  const caps=list=>(list||[]).map(cap=>cap.toUpperCase().replace(/^CAP_/,'')).sort();
@@ -110,7 +95,6 @@ export async function assertReadOnlyRoot(run,host,id){
  await assert.rejects(run('exec',host,'docker','exec',id,'sh','-c','touch /app/escape'),'the copy cannot write its root filesystem');
 }
 
-// Isolated restore of a hardened site onto the second host: the copy's docker inspect and /proc/1/status match.
 export async function runHardenedRestoreScenario({run,until,hosts,servers,db,record}){
  const {enqueueBackup,claimJob,executeJob,planRestore,enqueueRestore}=await import('../src/engine.js');
  const image=await buildHardenedImage(run,hosts[0],'docknest-fixture:local');

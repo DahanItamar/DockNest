@@ -1,11 +1,7 @@
-"""Safe Edit helper operations (docs/safe-edit.md): the .env editor, the gate and its refusals, fixed reasons, the
-journal before the first write, atomic writes that keep owner and mode, the inode/hash check, rollback idempotence and
-no environment value in any argv. Docker and Compose are faked; real Docker runs in the Linux integration test.
-Run: py -3 -m unittest remote.test_edit   (or python3 remote/test_edit.py)"""
 import unittest, tempfile, pathlib, json, io, os, sys, re, shutil, subprocess, uuid
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 EDIT='3f2b8c1e-7d4a-4b6e-9f10-2a3b4c5d6e7f'
@@ -14,7 +10,6 @@ SECRET='S3cr3t-Value-xyz!'
 BUILD=pathlib.Path(__file__).resolve().parent.parent/'build'
 
 def posix(path):
-    """A real temp folder as an absolute POSIX path (on Windows: same drive, drive letter dropped)."""
     text=(os.path.realpath(path) if os.name=='posix' else str(path)).replace('\\','/')
     return text[2:] if re.match(r'^[A-Za-z]:',text) else text
 
@@ -35,9 +30,6 @@ def parse_env(text):
     return values
 
 class FakeDocker:
-    """Records every process Safe Edit starts (argv and environment) and answers like Docker and Compose would.
-    `docker compose config` reads the -f files as JSON (valid YAML), merges services, interpolates ${VAR} from the
-    --env-file files (or the project's .env) and resolves relative paths unless --no-*-resolution is given."""
     def __init__(self,base):
         self.base=base;self.calls=[];self.version=b'2.29.1\n';self.pull_fail=False;self.up_fail=False
         self.containers=[];self.volumes=['shop_data'];self.networks=['shop_default'];self.tags={};self.created=[]
@@ -45,7 +37,6 @@ class FakeDocker:
         self.isolated=[];self.isolation_fail=0;self.isolated_hook=None
     def __call__(self,args,timeout=120,env=None):
         if args[0]=='unshare':
-            # The isolated view (#168): recorded, then answered like the plain Compose call it wraps.
             spec=json.loads(args[args.index('-c')+2]);inner=args[args.index('-c')+3:]
             self.isolated.append({'prefix':list(args[:args.index('-c')+1]),'spec':spec,'args':inner})
             if self.isolation_fail:raise subprocess.CalledProcessError(self.isolation_fail,['unshare','--mount'])
@@ -226,7 +217,7 @@ class EnvRules(EditCase):
         self.refused(self.check_env([{'file':self.root+'/other.env','key':'TAG','value':'x'}]),'ENV_REFUSED')
         self.refused(self.check_env([{'file':self.envfile,'key':'NOPE','remove':True}]),'ENV_REFUSED')
         self.refused(self.check_env([{'file':self.envfile,'key':'K%d'%i,'value':'v'} for i in range(201)]),'ENV_REFUSED')
-        self.refused(self.check_env([{'file':self.envfile,'key':'K%d'%i,'value':'v'} for i in range(198)]),'ENV_REFUSED')  # file would hold 201 keys
+        self.refused(self.check_env([{'file':self.envfile,'key':'K%d'%i,'value':'v'} for i in range(198)]),'ENV_REFUSED')
     def remove_use(self,key,services=None,env_text=None):
         if env_text is not None:pathlib.Path(self.envfile).write_bytes(env_text.encode())
         files=self.candidate(services) if services is not None else []
@@ -251,7 +242,6 @@ class EnvRules(EditCase):
         services=self.edited();services['web']['environment']={'MODE':'${MODE:?set MODE}'}
         pathlib.Path(self.compose).write_bytes(compose_doc(services).encode())
         self.assertTrue(self.remove_use('MODE',env_text=self.env_text+'MODE=dev\n')['required'])
-        # The same review also gives the variable a default in the Compose file: no longer required.
         fixed=self.edited();fixed['web']['environment']={'MODE':'${MODE:-prod}'}
         result=self.run_op('edit-check',files=self.candidate(fixed),env=[{'file':self.envfile,'key':'MODE','remove':True}])
         self.assertFalse(result['verdict']['envUse']['MODE']['required'])
@@ -261,8 +251,6 @@ class EnvRules(EditCase):
         use=self.remove_use('MODE',env_text=self.env_text+'MODE=dev\n')
         self.assertFalse(use['required']);self.assertIn('web',use['services']);self.assertNotIn('proxy',use['services'])
     def test_restoring_a_reference_to_an_unset_variable_is_reported(self):
-        # The site no longer reads DB_PASSWORD and the env file no longer has it; a candidate (an undo) that reads it again
-        # without a default is reported, one that reads variables the env file defines is not.
         current=self.edited();current['db']['environment']={}
         pathlib.Path(self.compose).write_bytes(compose_doc(current).encode())
         pathlib.Path(self.envfile).write_bytes(self.env_text.replace('export DB_PASSWORD="old pass#1"\n','').encode())
@@ -319,11 +307,9 @@ class Gate(EditCase):
         def bind(source):return [{'type':'bind','source':'./data','target':'/data'},{'type':'bind','source':source,'target':'/x'}]
         for source in ('/var/run/docker.sock','/run/containerd/containerd.sock','/etc','/etc/shadow','/','/root/.ssh','/home/other/app','/srv/elsewhere'):
             with self.subTest(source=source):self.refused(self.check(self.edited(**{'web.volumes':bind(source)})),'PATH_REFUSED')
-        self.refused(self.check(self.edited(**{'web.volumes':bind(self.root+'/compose-secrets')})),'PATH_REFUSED')  # in the site, not in a bound folder
+        self.refused(self.check(self.edited(**{'web.volumes':bind(self.root+'/compose-secrets')})),'PATH_REFUSED')
         result=self.check(self.edited(**{'web.volumes':bind(self.root+'/data/uploads')}));self.assertTrue(result['ok'],result)
     def test_symlinked_bind_source_is_refused(self):
-        # A real symbolic link inside the site's folder (POSIX), never a process-wide os.lstat patch (B1): realpath and
-        # every other path call keep their real behaviour. Without symlink support only the component check is faked.
         link=self.root+'/data/link';os.makedirs(self.root+'/data/real/inner',exist_ok=True)
         volumes={'web.volumes':[{'type':'bind','source':'./data','target':'/data'},{'type':'bind','source':link+'/inner','target':'/x'}]}
         try:os.symlink(self.root+'/data/real',link,target_is_directory=True);linked=True
@@ -408,7 +394,6 @@ class Load(EditCase):
         self.assertEqual(result['usable'],{'compose':True,'env':True,'ports':True,'image':True})
         web=[s for s in result['services'] if s['name']=='web'][0]
         self.assertEqual(web['image'],'shop:1.0');self.assertEqual(web['ports'],[{'host':'8080','container':80,'protocol':'tcp','hostIp':'127.0.0.1','at':{'file':self.compose,'line':web['ports'][0]['at']['line']}}])
-        # Guided tabs: the port's one line; the image comes from TAG in .env; proxy's image line is unique.
         lines=pathlib.Path(self.compose).read_text().splitlines()
         self.assertIn('8080',lines[web['ports'][0]['at']['line']-1])
         self.assertEqual((web['imageAt'],web['imageReason'],web['imageVariable']),(None,'IMAGE_FROM_ENV','TAG'))
@@ -508,7 +493,7 @@ class Lifecycle(EditCase):
         self.assertFalse(any('up' in c['args'] for c in self.fake.calls))
     def test_prepare_is_idempotent_and_pull_failure_is_fixed(self):
         digest,_=self.prepare();self.prepare()
-        self.fake.pull_fail=True;self.fake.missing.add('shop:2.0')  # removed again (pruned) before the retry
+        self.fake.pull_fail=True;self.fake.missing.add('shop:2.0')
         files=self.candidate(self.edited(**{'web.image':'shop:2.0'}))
         with patch('helper.edit_disk_low',return_value=False):
             self.refused(self.run_op('edit-prepare',files=files,env=[{'file':self.envfile,'key':'DB_PASSWORD','value':SECRET}],reviewedModelSha256=digest),'PULL_FAILED')
@@ -523,7 +508,7 @@ class Lifecycle(EditCase):
         digest,_=self.prepare();self.fake.up_fail=True
         self.refused(self.run_op('edit-apply',reviewedModelSha256=digest),'APPLY_FAILED')
         self.assertEqual(self.run_op('edit-status')['files'],'candidate')
-        self.refused(self.run_op('edit-rollback',restoreData=False),'ROLLBACK_FAILED')  # Compose still failing
+        self.refused(self.run_op('edit-rollback',restoreData=False),'ROLLBACK_FAILED')
         self.fake.up_fail=False
         self.assertTrue(self.run_op('edit-rollback',restoreData=False)['ok'],'Try again re-runs the rollback')
         self.assertEqual(self.run_op('edit-status')['files'],'original')
@@ -533,7 +518,6 @@ class Lifecycle(EditCase):
         self.assertEqual(result,{'ok':False,'code':'FAILED','reason':helper.EDIT_REASONS['FAILED']})
 
 class DataCopy(EditCase):
-    """Owner decision: an image change rolls the data back in place from a safety copy in the journal folder."""
     prepare=Lifecycle.prepare;journal=Lifecycle.journal
     def data(self):return pathlib.Path(self.root+'/data')
     def seed(self):
@@ -555,7 +539,6 @@ class DataCopy(EditCase):
         self.assertTrue(self.fake.stops,'the services stop before the copy')
         journal=self.journal();self.assertEqual([r['state'] for r in journal['data']],['saved']);self.assertEqual(journal['data'][0]['path'],self.root+'/data')
         self.assertTrue(journal['servicesStopped'])
-        # The new version "migrates" the data and adds files.
         d=self.data();(d/'db.sqlite').write_bytes(b'v2-migrated');(d/'new.txt').write_text('extra');(d/'uploads'/'a.txt').unlink()
         for _ in range(2):
             rolled=self.run_op('edit-rollback',restoreData=True);self.assertTrue(rolled['ok'],rolled)
@@ -571,7 +554,6 @@ class DataCopy(EditCase):
         self.assertTrue(self.run_op('edit-finish')['ok']);self.assertFalse(self.copy_dir().exists(),'finish removes the copy')
     def test_owner_and_mode_are_kept(self):
         self.seed();digest,_=self.prepare();owners=[]
-        # Only the copy's own root check and chown are replaced: private_staging_base still sees the real euid (B1).
         with patch('helper.edit_is_root',return_value=True),patch('helper.edit_chown',side_effect=lambda path,u,g:owners.append(os.path.basename(str(path)))):
             self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok'])
             self.assertIn('db.sqlite',owners,'owners are copied (as root)')
@@ -636,13 +618,11 @@ class Guided(unittest.TestCase):
         self.assertEqual(override['ports'][0]['at'],{'file':'/s/o.yaml','line':4},'the port in the override file')
 
 class ReviewFixes(EditCase):
-    """Regression tests for the independent review of PR #157 (B2-B6 and the follow-ups)."""
     prepare=Lifecycle.prepare;journal=Lifecycle.journal
     def data(self):return pathlib.Path(self.root+'/data')
     def copy_dir(self):return pathlib.Path(posix(self.tmp))/'edits'/EDIT/'data'
     def edits(self):return pathlib.Path(posix(self.tmp))/'edits'/EDIT
     def seed(self):(self.data()/'uploads'/'a.txt').write_text('before');(self.data()/'db.sqlite').write_bytes(b'v1')
-    # B2
     def test_out_of_space_after_the_candidate_is_written_is_a_plain_failure_and_keeps_the_journal(self):
         self.seed();digest,_=self.prepare()
         def full(args):raise OSError(28,'No space left on device')
@@ -651,7 +631,6 @@ class ReviewFixes(EditCase):
         self.assertEqual(result['code'],'FAILED',result);self.assertTrue(result['dataCopy'])
         self.assertTrue(self.edits().is_dir(),'the journal with originals and data copy stays');self.assertEqual(self.journal()['state'],'candidate_written')
         self.assertEqual(self.run_op('edit-status')['files'],'candidate','edit-status sends the edit to rollback')
-    # B3
     def test_copy_too_large_for_the_time_limit_is_refused_at_review(self):
         self.seed()
         with patch('helper.EDIT_COPY_MAX_SECONDS',0):self.refused(self.run_op('edit-check',files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[]),'DATA_TOO_LARGE')
@@ -689,7 +668,6 @@ class ReviewFixes(EditCase):
         result=self.run_op('edit-rollback',restoreData=True);self.assertTrue(result['ok'],result);self.assertTrue(result['dataRestored'])
         self.assertEqual((self.data()/'db.sqlite').read_bytes(),b'v1');self.assertFalse((self.data()/'extra.txt').exists())
         self.assertEqual((self.data()/'uploads'/'a.txt').read_text(),'before')
-    # B4
     def test_raw_yaml_tricks_are_refused_before_compose_runs(self):
         base=compose_doc(self.services)
         cases={
@@ -711,8 +689,7 @@ class ReviewFixes(EditCase):
             with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(yaml_doc,text)
             self.assertEqual((refused.exception.code,refused.exception.field),('PATH_REFUSED',token),text)
         existing=yaml_doc+'  api:\n    extends:\n      file: ./common.yaml\n      service: base\n'
-        helper.edit_raw_problems(existing,existing.replace('shop:1.0','shop:1.1'))  # what the site already has stays allowed
-        # Not keys, so not refused: an environment key FILE, a list item that is just the word file, CRLF line ends.
+        helper.edit_raw_problems(existing,existing.replace('shop:1.0','shop:1.1'))
         helper.edit_raw_problems(yaml_doc,yaml_doc+'    environment:\n      FILE: /data/x\n      INCLUDE: yes\n    command:\n      - file\n      - include\n')
         helper.edit_raw_problems(yaml_doc.replace('\n','\r\n'),yaml_doc.replace('\n','\r\n').replace('shop:1.0','shop:1.1'))
     def test_review_delta_bypasses_are_refused(self):
@@ -733,7 +710,6 @@ class ReviewFixes(EditCase):
         for name,text in bypasses.items():
             with self.assertRaises(helper.EditRefused,msg=name) as refused:helper.edit_raw_problems(original.get(name,yaml_doc),text)
             self.assertIn(refused.exception.code,('YAML_REFUSED','PATH_REFUSED'),name)
-        # Quote-agnostic: anchors and aliases hidden between quotes or inside block scalars count too (review re-check).
         hidden={
             'apostrophes':yaml_doc+"    command: echo 'it\nx-k: &k include\n*k : [other.yaml]\nx-z: a 'b\n",
             'double-quotes':yaml_doc+'x-a: a "b\nx-k: &k include\n*k : [other.yaml]\nx-b: c"\n',
@@ -746,25 +722,22 @@ class ReviewFixes(EditCase):
         self.assertEqual(refused.exception.reason,helper.EDIT_REASONS['NODE_PROPERTY'])
         with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(yaml_doc+'x-k: &k include\n',yaml_doc+'x-k: &k include\n*k : [x]\n')
         self.assertEqual(refused.exception.field,'alias-key','a new alias key, even when its anchor already exists')
-        # Invisible characters (review re-check): a BOM before the key hides it from ^-anchored checks; Compose strips it.
         for name,text in {'bom':'\ufeffinclude: [other.yaml]\n'+yaml_doc,'zero-width':yaml_doc+'\u200binclude: [x]\n','bidi':yaml_doc+'x-a: \u202eb\n','control':yaml_doc+'x-a: \x07\n'}.items():
             with self.assertRaises(helper.EditRefused,msg=name) as refused:helper.edit_raw_problems(yaml_doc,text)
             self.assertEqual(refused.exception.code,'YAML_REFUSED',name);self.assertIn(refused.exception.field,('bytes','invisible'),name)
-        # Byte allow-list: any byte outside printable ASCII, tab, LF and CRLF may not grow in number.
         with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(yaml_doc,yaml_doc+'    labels:\n      team: caf\u00e9\n')
         self.assertEqual((refused.exception.field,refused.exception.reason),('bytes',helper.EDIT_REASONS['EXTRA_BYTES']))
         with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(yaml_doc,'\ufeff'+yaml_doc)
         self.assertEqual(refused.exception.field,'bytes','a BOM first is refused')
         commented='# \u05d0\u05ea\u05e8 \u2014 caf\u00e9\n'+yaml_doc
-        helper.edit_raw_problems(commented,commented.replace('nginx:1','nginx:2'))  # UTF-8 comments the file has stay
-        helper.edit_raw_problems(commented,commented.replace('caf\u00e9','cafe'))  # fewer is fine
+        helper.edit_raw_problems(commented,commented.replace('nginx:1','nginx:2'))
+        helper.edit_raw_problems(commented,commented.replace('caf\u00e9','cafe'))
         bom='\ufeff'+yaml_doc
-        helper.edit_raw_problems(bom,bom.replace('nginx:1','nginx:2'))  # a file that starts with a BOM stays editable
+        helper.edit_raw_problems(bom,bom.replace('nginx:1','nginx:2'))
         with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(bom,'\ufeffinclude: [other.yaml]\n'+yaml_doc)
         self.assertEqual((refused.exception.code,refused.exception.field),('PATH_REFUSED','include'),'the kept BOM no longer hides the key')
         with self.assertRaises(helper.EditRefused) as refused:helper.edit_raw_problems(yaml_doc,yaml_doc+'x-f: {"a":&k include}\n')
         self.assertEqual(refused.exception.field,'node-property','an anchor right after a colon counts')
-        # Tokens a file already has stay allowed (an existing && in a command, an existing anchor).
         shell=yaml_doc+'    command: sh -c "a && b"\n'
         helper.edit_raw_problems(shell,shell.replace('nginx:1','nginx:2'))
         anchored=yaml_doc+'x-common: &common\n  restart: always\n  labels:\n    x: "*not-an-alias &not-an-anchor"\n'
@@ -772,7 +745,6 @@ class ReviewFixes(EditCase):
         with self.assertRaises(helper.EditRefused):helper.edit_raw_problems(anchored,anchored+'x-two: &two {}\n')
     @unittest.skipUnless(shutil.which('docker') and subprocess.run(['docker','compose','version'],capture_output=True).returncode==0,'docker compose not available')
     def test_bypasses_against_real_docker_compose(self):
-        """With real Compose: each bypass really is read as an include (so the guard matters), and the guard refuses it."""
         folder=pathlib.Path(tempfile.mkdtemp(prefix='edit-compose-'))
         try:
             (folder/'other.yaml').write_text('services:\n  sneaky:\n    image: alpine:3\n')
@@ -787,7 +759,6 @@ class ReviewFixes(EditCase):
                 if out.returncode==0:self.assertIn('sneaky',out.stdout,name+': Compose reads it as an include')
                 with self.assertRaises(helper.EditRefused,msg=name):helper.edit_raw_problems('services:\n  web:\n    image: nginx:1\n',text)
         finally:shutil.rmtree(folder,ignore_errors=True)
-    # B6 + follow-ups
     def test_holder_containers_keep_the_image_ids_and_finish_removes_them(self):
         digest,_=self.prepare()
         holders=self.journal()['holders'];self.assertIn(helper.edit_holder_name(EDIT,'web'),holders);self.assertTrue(helper.edit_holder_name(EDIT,'web').startswith('docknest-edit-hold-'+EDIT+'-'))
@@ -821,7 +792,6 @@ class ReviewFixes(EditCase):
 
 
 class LocalImages(EditCase):
-    """A locally built or loaded image is used as it is; only missing images are pulled (CI run 41530805244)."""
     prepare=Lifecycle.prepare;journal=Lifecycle.journal
     def test_an_image_already_on_the_server_is_not_pulled(self):
         self.fake.missing=set()
@@ -832,7 +802,6 @@ class LocalImages(EditCase):
         digest,result=self.prepare()
         self.assertEqual(result['pulled'],['web']);self.assertEqual(self.fake.pulled,[['web']])
     def test_a_failed_pull_of_a_present_image_continues(self):
-        # The pull fails (registry down), but the image is on the server after all: prepare goes on.
         self.fake.pull_fail=True
         real=self.fake.docker;state={'checks':0}
         def docker(args):
@@ -847,7 +816,6 @@ class LocalImages(EditCase):
         result=self.run_op('edit-prepare',files=files,env=env,reviewedModelSha256=check['verdict']['reviewedModelSha256'])
         self.assertTrue(result['ok'],result)
     def test_a_pull_that_succeeds_without_the_image_fails_at_prepare(self):
-        # pull_policy: never (or a pull Compose skips): the pull "succeeds" but the image is still missing.
         self.fake.registry=set()
         files=self.candidate(self.edited(**{'web.image':'shop:2.0'}))
         check=self.run_op('edit-check',files=files,env=[]);self.assertTrue(check['ok'],check)
@@ -860,7 +828,6 @@ class LocalImages(EditCase):
         self.refused(self.run_op('edit-prepare',files=files,env=[],reviewedModelSha256=check['verdict']['reviewedModelSha256']),'PULL_FAILED')
 
 class HandEdits(EditCase):
-    """A file changed on the server is never overwritten: FILE_CHANGED at prepare or apply leaves it byte for byte."""
     prepare=Lifecycle.prepare;journal=Lifecycle.journal
     def hand_edit(self):
         with open(self.compose,'ab') as f:f.write(b'\n')
@@ -935,7 +902,6 @@ class SingleContainer(EditCase):
         self.refused(self.run_op('edit-check',env=[{'file':'container','key':'MODE','value':'x'}]),'UNSUPPORTED_CONTAINER')
 
 class Isolation(EditCase):
-    """#168: candidates resolve in an isolated view; the resolved names must be ones the changed files declare."""
     def check(self,services=None,**top):
         return self.run_op('edit-check',files=self.candidate(services if services is not None else self.edited(**{'web.image':'shop:2.0'}),**top),env=[])
     def candidate_call(self,args):return '.check-' in ' '.join(args)
@@ -947,9 +913,7 @@ class Isolation(EditCase):
             self.assertEqual(item['prefix'][10:12],['-I','-c']);self.assertEqual(item['args'][:3],['docker','compose','-p'])
             self.assertIn('config',item['args']);self.assertTrue(self.candidate_call(item['args']))
             self.assertIn(self.root,item['spec']['keep'])
-            # mkdtemp adds a drive letter on Windows, so the check folder is only an absolute POSIX path on Linux.
             if os.name=='posix':self.assertTrue(any('/.check-' in k for k in item['spec']['keep']))
-            # Every top-level folder but these is hidden, wherever other sites or Docker's data live.
             self.assertEqual(set(item['spec']['system']),{'usr','bin','sbin','lib','lib32','lib64','libx32','etc','proc'})
             for hidden in ('/etc/ssh','/etc/docker','/etc/docknest'):self.assertIn(hidden,item['spec']['hide'])
             self.assertIn('/etc/shadow',item['spec']['blank']);self.assertIn('/dev/null',item['spec']['devices'])
@@ -1024,7 +988,6 @@ print(json.dumps({'env':readable(site+'/.env'),'compose':readable(site+'/compose
 '''
 @unittest.skipUnless(os.name=='posix' and shutil.which('unshare') and os.path.exists('/usr/bin/python3'),'needs Linux with unshare')
 class RealSandbox(unittest.TestCase):
-    """Runs EDIT_SANDBOX_CODE for real (as root, or as root of a user namespace when the kernel allows it)."""
     def setUp(self):
         self.prefix=[] if os.geteuid()==0 else ['unshare','--user','--map-root-user']
         probe=subprocess.run(self.prefix+list(helper.EDIT_UNSHARE)+['true'],capture_output=True)
@@ -1042,7 +1005,6 @@ class RealSandbox(unittest.TestCase):
         self.assertEqual(out.returncode,0,out.stderr[-2000:])
         return json.loads(out.stdout)
     def test_site_and_its_env_file_resolve_and_a_sibling_site_is_hidden(self):
-        # A kept folder and a file inside it (finding 1: no placeholder may be created on the read-only bind).
         seen=self.view(helper.edit_sandbox_spec([self.site,self.site+'/.env',self.site+'/compose.yaml']))
         self.assertTrue(seen['env']);self.assertTrue(seen['compose']);self.assertFalse(seen['siteWritable'])
         self.assertFalse(seen['other'],'another site is hidden wherever it lives');self.assertEqual(seen['run'],[],'no Docker socket')
@@ -1050,7 +1012,7 @@ class RealSandbox(unittest.TestCase):
     def test_a_symlinked_hide_path_is_hidden_at_its_target(self):
         os.symlink(self.other,self.tmp+'/link')
         spec=helper.edit_sandbox_spec([self.site])
-        top=self.tmp.split('/')[1];spec['system'].append(top)  # keep the test's own top-level folder visible
+        top=self.tmp.split('/')[1];spec['system'].append(top)
         self.assertTrue(self.view(spec)['other'],'visible without the hide entry')
         spec['hide'].append(self.tmp+'/link')
         self.assertFalse(self.view(spec)['other'])

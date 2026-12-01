@@ -1,7 +1,3 @@
-// The guarded outbound client and what rides on it (docs/alert-channels.md, "Outbound safety", "Delivery, dedup, rate
-// limits and failures", "Test plan" SSRF and Delivery). Every request goes to local fake servers: a fake resolver answers
-// names, and the `dial` seam points a checked public-looking address at 127.0.0.1, so nothing reaches the internet.
-// Fake tokens and passwords only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -30,16 +26,14 @@ const { outboundRequest, OutboundError, checkUrl, outboundIo, outboundLimits, pa
 const originalFetch = delivery.alertHttp.fetch, originalIo = { ...outboundIo };
 const TOKEN = '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35), GOTIFY_KEY = 'fixture-gotify-key-not-real';
 
-// ---- Fixtures ----------------------------------------------------------------------------------------------------------
 const certDir = await mkdtemp(join(tmpdir(), 'docknest-outbound-tls-'));
 let material = null;
 try {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certDir, 'k.pem'), '-out', join(certDir, 'c.pem'), '-days', '2', '-subj', '/CN=hook.test', '-addext', 'subjectAltName=DNS:hook.test,DNS:api.telegram.org,DNS:rebind.test,DNS:v6only.test,DNS:dual.test,DNS:slow.test,DNS:silent.test,IP:127.0.0.1,IP:::1'], { stdio: 'ignore' });
   material = { key: await readFile(join(certDir, 'k.pem')), cert: await readFile(join(certDir, 'c.pem')) };
-} catch { /* openssl missing: the HTTPS tests are skipped */ }
+} catch {  }
 const noTls = material ? false : 'openssl is not available';
 
-// A fake server that records each request and answers with `handler(req, res, body)` (default 200 {"ok":true}).
 async function fakeServer({ secure = true, host = '127.0.0.1', handler } = {}) {
   const seen = [], sockets = new Set();
   const onRequest = (req, res) => { const parts = []; req.on('data', chunk => parts.push(chunk)); req.on('end', () => { const body = Buffer.concat(parts).toString('utf8'); seen.push({ method: req.method, url: req.url, headers: req.headers, body, servername: req.socket.servername ?? null }); if (handler) return handler(req, res, body); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true,"result":{}}'); }); };
@@ -48,7 +42,6 @@ async function fakeServer({ secure = true, host = '127.0.0.1', handler } = {}) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, resolve); });
   return { port: server.address().port, host, seen, get connections() { return connections; }, close: () => { for (const socket of sockets) socket.destroy(); server.close(); } };
 }
-// A fake resolver: name -> list of addresses (or a function of the call number). Records every lookup.
 function fakeDns(table) {
   const calls = [];
   outboundIo.resolve = async host => {
@@ -58,7 +51,6 @@ function fakeDns(table) {
   };
   return calls;
 }
-// Points checked addresses at local servers: address -> server. Records what the socket was told to connect to.
 function fakeDial(map) {
   const dialed = [];
   outboundIo.dial = (address, port) => { dialed.push(`${address}:${port}`); const server = map[address]; return server ? { address: server.host, port: server.port } : { address, port }; };
@@ -66,14 +58,10 @@ function fakeDial(map) {
 }
 const restoreIo = () => { Object.assign(outboundIo, originalIo); outboundLimits.totalMs = 10_000; delivery.alertHttp.fetch = originalFetch; };
 const refusedWith = code => error => error instanceof OutboundError && error.code === code;
-// Public addresses are built at runtime, as in tests/audit-repository.test.js, so this file names none. They are only
-// ever handed to the fake resolver and dialed to local fake servers.
 const quad = (...parts) => parts.join('.');
 const PUBLIC = quad(93, 184, 215, 14), SLOW = quad(93, 184, 215, 15), SILENT = quad(93, 184, 215, 16), TELEGRAM_IP = quad(149, 154, 167, 220), PUBLIC6 = '2606:4700::1111';
 
-// ---- Address policy, no network -------------------------------------------------------------------------------------
 const quadHex = quad => { const [a, b, c, d] = quad.split('.').map(Number); return [((a << 8) | b).toString(16), ((c << 8) | d).toString(16)]; };
-// Every IPv6 form that carries an IPv4: mapped (dotted and hex), translated, NAT64 and 6to4.
 const ipv6Forms = quad => { const [high, low] = quadHex(quad); return [`::ffff:${quad}`, `::ffff:${high}:${low}`, `0:0:0:0:0:ffff:${high}:${low}`, `::ffff:0:${high}:${low}`, `64:ff9b::${high}:${low}`, `64:ff9b::${quad}`, `2002:${high}:${low}::1`]; };
 const ALWAYS_REFUSED_V4 = ['0.0.0.0', '0.1.2.3', '127.0.0.1', '127.255.255.254', '169.254.169.254', '169.254.0.1', '192.0.0.1', '192.0.0.192', '192.0.2.5', '198.51.100.7', '203.0.113.9', '198.18.0.1', '198.19.255.1', '192.88.99.1', '100.100.100.200', '100.100.100.100', '168.63.129.16', '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255'];
 const ALWAYS_REFUSED_V6 = ['::', '::1', '0:0:0:0:0:0:0:1', 'fe80::1', 'febf::1', 'fec0::1', 'ff02::1', 'ff05::1:3', 'fd00:ec2::254', 'fd00:ec2::253', 'fd00:ec2::23', 'fd00:ec2::1', '2001:db8::1', '3fff::1', '2001::1', '2001:2::1', '2001:10::1', '2001:20::1', '100::1', '64:ff9b:1::a00:1', '::a00:1', '::127.0.0.1', '5f00::1', '4000::1'];
@@ -106,7 +94,6 @@ test('IP literals in decimal, octal, hex and short notation are canonicalised an
   const metadata = ['https://2852039166/', 'https://0xa9fea9fe/', 'https://0251.0376.0251.0376/', 'https://0xa9.0xfe.0xa9.0xfe/', 'https://169.16689662/', 'https://[::ffff:169.254.169.254]/', 'https://[::ffff:a9fe:a9fe]/', 'https://[64:ff9b::a9fe:a9fe]/', 'https://[2002:a9fe:a9fe::]/'];
   const loopback = ['https://2130706433/', 'https://0x7f000001/', 'https://017700000001/', 'https://0177.0.0.1/', 'https://0x7f.0.0.1/', 'https://127.1/', 'https://127.0.1/', 'https://[::ffff:127.0.0.1]/', 'https://[::ffff:7f00:1]/', 'https://[0:0:0:0:0:ffff:7f00:1]/', 'https://[::1]/', 'https://0/'];
   for (const url of [...metadata, ...loopback]) assert.throws(() => checkUrl(url, { privateAllowed: true }), refusedWith('blocked'), url);
-  // 192.168.1.20 written four ways: refused without permission, accepted with it.
   for (const url of ['https://3232235796/', 'https://0xc0a80114/', 'https://0300.0250.01.024/', 'https://192.168.276/']) {
     assert.throws(() => checkUrl(url), refusedWith('blocked'), url);
     assert.equal(checkUrl(url, { privateAllowed: true }).hostname, '192.168.1.20', url);
@@ -118,7 +105,7 @@ test('IP literals in decimal, octal, hex and short notation are canonicalised an
 test('URL rules: refused names, login details, fragments, length, schemes, ports and fixed hosts', () => {
   for (const name of ['localhost', 'LOCALHOST', 'localhost.', 'api.localhost', 'a.b.localhost', 'metadata', 'metadata.google.internal', 'Metadata.Google.Internal.', 'instance-data', 'instance-data.ec2.internal']) {
     assert.equal(nameRefused(name), true, name);
-    assert.throws(() => checkUrl(`https://${name}/`, { privateAllowed: true }), refusedWith(name.endsWith('.') ? 'url' : 'blocked'), name); // a trailing dot is refused as not valid
+    assert.throws(() => checkUrl(`https://${name}/`, { privateAllowed: true }), refusedWith(name.endsWith('.') ? 'url' : 'blocked'), name);
   }
   assert.equal(nameRefused('localhost.example.com'), false);
   for (const url of ['https://user:pass@hook.test/', 'https://user@hook.test/', 'https://hook.test/#x', 'https://hook.test/' + 'a'.repeat(2048), 'ftp://hook.test/', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url']) assert.throws(() => checkUrl(url), refusedWith('url'), url.slice(0, 40));
@@ -163,7 +150,6 @@ test('Retry-After: seconds and HTTP dates, clamped to 1 second .. 15 minutes; Te
   assert.equal(retryAfterMs(headers(null), { retry_after: 86400 }, now), 15 * 60_000);
 });
 
-// ---- Real connections to local fake servers ------------------------------------------------------------------------
 test('a public host: one DNS answer, pinned to the socket, TLS name kept, exact request sent', { skip: noTls }, async () => {
   const server = await fakeServer();
   try {
@@ -183,13 +169,11 @@ test('DNS rebinding across requests: each request checks its own answer; a flip 
   const server = await fakeServer(), internal = await fakeServer();
   try {
     outboundIo.ca = material.cert;
-    // Public for the first request, loopback for the next: the second request is refused before it connects.
     const lookups = fakeDns({ 'rebind.test': call => (call === 1 ? [PUBLIC] : ['127.0.0.1']) }), dialed = fakeDial({ [PUBLIC]: server, '127.0.0.1': internal });
     assert.equal((await outboundRequest('https://rebind.test/')).status, 200);
     await assert.rejects(outboundRequest('https://rebind.test/'), refusedWith('blocked'));
     assert.deepEqual(lookups, ['rebind.test', 'rebind.test']); assert.deepEqual(dialed, [`${PUBLIC}:443`]);
     assert.equal(internal.connections, 0, 'the internal server was never reached');
-    // Private at the check, public afterwards: refused, and nothing is dialed.
     const second = fakeDns({ 'rebind.test': call => (call === 1 ? ['10.0.0.5'] : [PUBLIC]) }), none = fakeDial({ [PUBLIC]: server, '10.0.0.5': internal });
     await assert.rejects(outboundRequest('https://rebind.test/'), refusedWith('blocked'));
     assert.deepEqual(second, ['rebind.test']); assert.deepEqual(none, []); assert.equal(internal.connections, 0);
@@ -222,7 +206,6 @@ test('names that resolve to private, loopback or metadata addresses, or to a mix
       await assert.rejects(outboundRequest(`https://${name}/`, {}, { privateAllowed: true }), refusedWith('blocked'), `${name} with private allowed`);
     }
     for (const name of ['lan.test', 'ula.test', 'cgnat.test']) await assert.rejects(outboundRequest(`https://${name}/`), refusedWith('blocked'), name);
-    // A name with public and private answers is refused whatever the setting: a mixed answer is never "private".
     for (const name of ['dual.test', 'dual6.test']) {
       await assert.rejects(outboundRequest(`https://${name}/`), refusedWith('blocked'), name);
       await assert.rejects(outboundRequest(`https://${name}/`, {}, { privateAllowed: true }), refusedWith('blocked'), `${name} with private allowed`);
@@ -278,7 +261,6 @@ test('ports and schemes: public hosts on HTTPS 443 only; a private host with per
     await assert.rejects(outboundRequest('https://hook.test:8443/'), refusedWith('blocked'));
     await assert.rejects(outboundRequest('http://hook.test/'), refusedWith('blocked'));
     assert.deepEqual(lookups, [], 'refused without a lookup');
-    // Even with private permission, a public answer keeps the public rules.
     await assert.rejects(outboundRequest('https://hook.test:8443/', {}, { privateAllowed: true }), refusedWith('blocked'));
     await assert.rejects(outboundRequest('http://hook.test/', {}, { privateAllowed: true }), refusedWith('blocked'));
     assert.equal(web.connections, 0);
@@ -309,7 +291,6 @@ test('proxy variables are ignored: HTTPS_PROXY, HTTP_PROXY, ALL_PROXY and NODE_U
     for (const name of names) { saved[name] = process.env[name]; process.env[name] = proxyUrl; }
     outboundIo.ca = material.cert; fakeDns({ 'hook.test': [PUBLIC] }); fakeDial({ [PUBLIC]: server });
     assert.equal((await outboundRequest('https://hook.test/')).status, 200);
-    // A process started with NODE_USE_ENV_PROXY=1 (Node's own proxy support) still connects directly.
     const module = pathToFileURL(fileURLToPath(new URL('../src/alerts/outbound.js', import.meta.url))).href;
     const code = `const o = await import(${JSON.stringify(module)}); o.outboundIo.ca = process.env.TEST_CA; o.outboundIo.resolve = async () => [{ address: '${PUBLIC}', family: 4 }]; o.outboundIo.dial = () => ({ address: '127.0.0.1', port: ${server.port} }); const r = await o.outboundRequest('https://hook.test/child'); console.log(r.status);`;
     const output = await new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, NODE_USE_ENV_PROXY: '1', TEST_CA: material.cert.toString() }, timeout: 20_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
@@ -341,8 +322,6 @@ test('errors never carry the URL, the token or Node’s own error text', async (
   } finally { restoreIo(); }
 });
 
-// ---- "Allow private network" and private_ok ----------------------------------------------------------------------
-// A stand-in for an HTTP provider with a user host (ntfy, Gotify come in PR 3); the stamping rule reads only these.
 const userHostProvider = Object.freeze({ id: 'ntfy', target: () => ({ hosts: 'user' }) });
 const setting = enabled => connections.setAllowPrivateNetwork(enabled, 'admin-id', 'admin');
 
@@ -377,7 +356,6 @@ test('only an administrator changes "Allow private network"; it is audited with 
   assert.deepEqual(rows.map(row => [row.actor, JSON.parse(row.detail)]), [['admin-id', { enabled: true, role: 'admin' }], ['admin-id', { enabled: false, role: 'admin' }]]);
 });
 
-// Use cases: self-hosted ntfy (HTTP on port 80) and Gotify (HTTP on 8080 with an app token header) on the LAN.
 test('ntfy and Gotify on the LAN: send with the setting on, refused at once when it is turned off, and for operators', async () => {
   const ntfy = await fakeServer({ secure: false }), gotify = await fakeServer({ secure: false });
   try {
@@ -421,7 +399,6 @@ test('SMTP: a private relay set by an administrator or migrated keeps working; o
   } finally { smtp.smtpPolicy.allowLoopback = false; }
 });
 
-// ---- Delivery on top: Telegram through the guarded client, rate limit, 429, fold race, final failures -------------
 const reset = () => db.exec('DELETE FROM alert_outbox;DELETE FROM alert_lines;DELETE FROM alert_nodes;DELETE FROM connections;');
 function telegramSetup(chatId = '-1001234567890') {
   const credential = store.createCredential({ kind: 'telegram', name: 'Bot', config: { token: TOKEN } }, 'test');
@@ -447,7 +424,6 @@ test('upgrade path: Telegram goes through the guarded client to api.telegram.org
     assert.deepEqual(JSON.parse(server.seen[0].body), { chat_id: '-1001234567890', text: 'DockNest test message\nYour alerts are connected.', link_preview_options: { is_disabled: true } });
     assert.equal(server.seen[1].url, `/bot${TOKEN}/getMe`); assert.equal(server.seen[1].method, 'GET');
     assert.deepEqual(lookups, ['api.telegram.org', 'api.telegram.org'], 'one lookup per request');
-    // A resolver that sends api.telegram.org to the LAN or to metadata is refused with the provider's plain sentence.
     for (const address of ['192.168.1.1', '169.254.169.254']) {
       fakeDns({ 'api.telegram.org': [address] });
       await assert.rejects(delivery.sendTest(node.id, 'test'), error => error.status === 502 && error.message === 'Telegram could not be reached.');
@@ -465,7 +441,6 @@ test('rate limit: at most 20 messages per Connection per 10 minutes; the rest wa
   assert.equal(await delivery.deliverDue({ at: t0 + 1_000 }), 0, 'over the limit: nothing more in this window'); assert.equal(calls.length, 20);
   const waiting = items(connectionId).filter(row => row.status === 'pending');
   assert.equal(waiting.length, 5); assert.ok(waiting.every(row => row.attempts === 0 && row.next_attempt_at === t0 + 10 * 60_000), 'they wait for the window, with no try used');
-  // Another Connection is not held back by this one's limit.
   const other = telegramSetup('-1002');
   delivery.emit({ type: 'backup.failed', key: 'site:new', siteName: 'n', serverName: 'v' }, { at: t0 + 2_000 });
   assert.equal(await delivery.deliverDue({ at: t0 + 2_000 }), 1); assert.equal(calls.length, 21);
@@ -512,7 +487,7 @@ test('a provider answering 429 again and again: never a used-up try, never more 
 test('fold race: the "N more alerts" item growing while its send is in flight is marked sent only for what was sent', async () => {
   reset();
   const { connectionId } = telegramSetup(), t0 = Date.parse('2026-11-05T00:00:00Z');
-  emitMany(53, t0); // 50 stored, 3 folded
+  emitMany(53, t0);
   db.prepare("UPDATE alert_outbox SET next_attempt_at=? WHERE connection_id=? AND status='pending' AND dedupe_key<>?").run(t0 + 86400_000, connectionId, delivery.COLLAPSE_KEY);
   const collapsed = () => ({ ...db.prepare('SELECT status,message,payload,attempts FROM alert_outbox WHERE dedupe_key=? ORDER BY created_at DESC').get(delivery.COLLAPSE_KEY) });
   assert.equal(collapsed().message, '3 more alerts. Open DockNest to see them.');
@@ -523,7 +498,6 @@ test('fold race: the "N more alerts" item growing while its send is in flight is
   assert.equal(await delivery.deliverDue({ at: t0 + 1 }), 1);
   assert.equal(JSON.parse(calls[1].init.body).text, '1 more alert. Open DockNest to see it.');
   assert.equal(collapsed().status, 'sent');
-  // Without a race the item is simply sent.
   emitMany(1, t0 + 2, 'more'); assert.equal(collapsed().status, 'pending');
   mockFetch(ok); await delivery.deliverDue({ at: t0 + 2 }); assert.equal(collapsed().status, 'sent');
 });
@@ -544,7 +518,6 @@ test('final failures: Telegram 401, 403 and 404 at once; 400 and 5xx retried; a 
   assert.equal(db.prepare('SELECT last_error FROM connections WHERE id=?').get(connectionId).last_error, 'The server answered with a redirect. Paste the final URL.');
 });
 
-// A tiny implicit-TLS SMTP server that answers AUTH with `authReply`.
 function fakeSmtp(authReply) {
   const log = [];
   const server = tls.createServer({ key: material.key, cert: material.cert }, socket => {
@@ -566,7 +539,7 @@ function fakeSmtp(authReply) {
 }
 
 test('final failures: an SMTP sign-in rejection (535, 534) is final at once; a temporary refusal is retried', { skip: noTls }, async () => {
-  smtp.smtpPolicy.allowLoopback = true; // the fake server listens on 127.0.0.1; production code never sets this
+  smtp.smtpPolicy.allowLoopback = true;
   const original = smtp.smtpIo.connect;
   smtp.smtpIo.connect = options => original({ ...options, tlsOptions: { ca: material.cert } });
   try {

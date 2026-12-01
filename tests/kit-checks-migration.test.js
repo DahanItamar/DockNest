@@ -1,5 +1,3 @@
-// The kit check and emergency key migration (docs/emergency-kit.md, "Data"): two additive, compatible tables; a 2.16.5-era
-// database upgrades with every row and object kept, gets no emergency key row (the split stays off), and restarts as a no-op.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

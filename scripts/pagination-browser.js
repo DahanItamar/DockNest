@@ -58,7 +58,6 @@ try{
   const y=await pagerY(pager),next=pager.getByRole('button',{name:label+' next page',exact:true});
   while(!await next.isDisabled())await next.click();
   await settle();const finalCount=await page.locator(selector).count();assert.ok(finalCount>=1&&finalCount<=fullCount);
-  // 2.3.1 phone (<768px): collections flow naturally, so no empty height is reserved and the pager follows the content.
   const phone=page.viewportSize().width<768;
   if(phone){const gap=await pager.evaluate(el=>{const content=el.parentElement.querySelector(':scope>.paged-content');return Math.round(el.getBoundingClientRect().top-content.getBoundingClientRect().bottom)});assert.ok(gap<=24,label+' reserves no empty height on phones ('+gap+'px)');}
   else assert.ok(Math.abs(await pagerY(pager)-y)<1.1,label+' pager stays in place on a one-item last page');
@@ -105,7 +104,6 @@ try{
  await page.setViewportSize({width:1440,height:720});await settle();
  assert.ok((await page.locator('.backup-site-name b').allTextContents()).includes(anchor),'Resizing keeps the first visible site in the new page');
  await page.setViewportSize({width:1440,height:1200});await settle();
- // Four sites fit together when there is room, without an unnecessary second page.
  const originalBackups=state.backups;state.backups=backups.filter(b=>Number(b.siteId.slice(5))<4);
  await page.getByRole('button',{name:'Refresh dashboard'}).click();await settle();
  assert.equal(await page.locator('.backup-group').count(),4);
@@ -139,7 +137,6 @@ try{
  }
  assert.deepEqual(errors,[]);
 
- // 2.4.1: the pager keeps one section gap (24px) below the last row of cards on every page, at every desktop width, and stays put.
  for(const [width,height] of [[1024,900],[1440,1000],[1920,1100],[2560,1300],[3840,1600]]){
   await page.setViewportSize({width,height});
   for(const [route,label,selector] of [['Apps & Schedules','Apps','.site-card'],['Servers','Servers','.server-card'],['Storage','Storage destinations','.storage-card']]){

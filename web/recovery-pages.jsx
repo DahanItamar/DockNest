@@ -26,7 +26,6 @@ const BackupRowIcon=props=><BrandIcon name="backups" {...props}/>;
 const SiteHeadIcon=props=><BrandIcon name="sites" {...props}/>;
 const SiteIcons=Object.fromEntries(['edit','readiness','schedule','restore','remove'].map(n=>[n,({size})=><BrandIcon name={n} size={size}/>]));
 const download=url=>{const link=document.createElement('a');link.href=url;link.rel='noopener';document.body.append(link);link.click();link.remove();};
-// Restore stays visible; pin and the downloads sit in one menu. The ZIP dialog is owned here so it survives the menu closing.
 function RecoveryActions({backup,busy,onPin,onRestore}){
  const [zip,setZip]=useState(false),box=useRef(null),id=backup.id,incremental=isIncremental(backup);
  const items=[

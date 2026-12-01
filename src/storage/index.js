@@ -1,7 +1,3 @@
-// Storage facade: resolves 'scheme:<targetId>:/path' references to a backend adapter.
-// Local paths are plain filesystem paths. Every remote adapter implements:
-// resolve(options,remote) test readiness makeDirectory statFile openRead openWrite
-// syncFile renameFile removeFile removeDirectory capacity — all taking (options,value).
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -23,8 +19,6 @@ export const adapters={sftp,s3,rclone,folder};
 const schemes=Object.keys(adapters);
 export const remoteModes=schemes;
 export const targetPrefix=options=>options.mode+':'+options.id+':';
-// Rows store S3 settings beside the shared columns; the credential is sealed like SFTP secrets.
-// A row of auth type 'rclone' is a cloud drive or network share. 2.16.x reads it as SFTP and fails closed on its sentinel host.
 export const targetMode=row=>row.auth_type==='local'?'folder':row.auth_type==='rclone'?'rclone':row.auth_type==='s3-access-key'?'s3':'sftp';
 export const isRemoteFile=file=>schemes.some(scheme=>file.startsWith(scheme+':'));
 export function targetOptions(id){
@@ -50,8 +44,6 @@ export function targetOptions(id){
  const {writeMode:mode,keepsFiles}=writeMode(row.id);
  return {id:row.id,mode:'sftp',name:row.name,host:row.host,port:row.port,username:row.username,hostKey:row.host_key,root:row.root,capacity:row.capacity_bytes,writeMode:mode,keepsFiles,...(row.auth_type==='password'?{password:open(row.credential)}:{privateKey:open(row.credential)})};
 }
-// True when `file` is on a destination that keeps what it stores (append-only, or it refused a delete since its last
-// test): callers skip the delete instead of trying it again.
 export function storageKeepsFiles(file){
  if(!isRemoteFile(file))return false;
  try{return Boolean(parseRemote(file).options.keepsFiles);}catch{return false;}
@@ -60,12 +52,10 @@ export function activeStorage(){
  const selected=db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get();
  return selected?targetOptions(selected.value):{...config.storage,id:'env'};
 }
-// Parse a remote reference into its adapter, target options and normalized in-root value.
 export function parseRemote(file){
  const scheme=schemes.find(name=>file.startsWith(name+':'));
  if(!scheme)throw new Error('Expected an SFTP storage path');
  const value=file.slice(scheme.length+1),separator=value.indexOf(':');
- // Legacy environment destinations use 'sftp:/absolute/path' without an identifier.
  const id=value.startsWith('/')?'env':value.slice(0,separator);
  const options=targetOptions(id),remote=value.startsWith('/')?value:value.slice(separator+1);
  if(options.mode!==scheme)throw new Error('Storage reference does not match its destination type');
@@ -73,7 +63,6 @@ export function parseRemote(file){
  return {adapter,options,value:adapter.resolve(options,remote)};
 }
 const remoteOf=options=>{const adapter=adapters[options.mode];if(!adapter)throw new Error('Unsupported storage destination type');return adapter;};
-// `options`: the destination to check (a site's main destination); the default destination when omitted.
 export async function checkStorageReadiness(options=activeStorage()){
  if(options.mode==='unconfigured')throw new Error('Storage is not configured');
  if(options.mode==='local')await local.readiness();else await remoteOf(options).readiness(options);
@@ -82,10 +71,8 @@ export async function checkStorageReadiness(options=activeStorage()){
  if(capacity.available!==null&&capacity.available<1024**3)throw new Error('Insufficient storage capacity');
  return {reachable:true,writeTested:false};
 }
-// Total size an unsaved SFTP destination reports, or null (S3 never reports one).
 export const probeTargetCapacity=options=>sftp.probeCapacity({mode:'sftp',...options});
 export const testStorageTarget=options=>remoteOf({mode:'sftp',...options}).test(options);
-// `options`: the site's main destination (src/site-storage.js); the default destination when omitted.
 export function backupDirectory(server,site,options=activeStorage()){
  if(!options||typeof options!=='object')throw new TypeError('backupDirectory needs storage destination options');
  if(options.mode==='unconfigured')throw new Error('Connect a remote storage destination before backing up');
@@ -111,10 +98,6 @@ export const statFile=route('statFile');
 export const openRead=route('openRead');
 export const openWrite=route('openWrite');
 export const syncFile=route('syncFile');
-// Append-only destinations (src/storage/write-mode.js): a delete never reaches the server. A missing file still reports
-// missing (callers treat that as gone); a present one throws KEPT_BY_STORAGE and nothing counts as freed. A normal SFTP
-// destination that answers a delete with "permission denied" is marked for a new test and treated the same way.
-// Kept .partial files are listed as leftovers.
 const temporaryName=value=>/\.(?:migration-)?partial$/.test(value);
 export async function removeFile(file){
  if(!isRemoteFile(file))return local.removeFile(file);
@@ -142,8 +125,6 @@ export async function renameFile(from,to){
  const a=parseRemote(from),b=parseRemote(to);if(a.options.id!==b.options.id)throw new Error('Cannot publish across storage destinations');
  return a.adapter.renameFile(a.options,a.value,b.value);
 }
-// Publishes a local file at `published`: written as .partial, synced, read back for its SHA-256, renamed (never over an
-// existing file) and read back again. Throws on any mismatch, leaving at most the .partial behind.
 export async function storedHash(file){const hash=createHash('sha256');for await(const chunk of await openRead(file))hash.update(chunk);return hash.digest('hex');}
 export async function publishVerified(file,published,sha256){
  await pipeline(createReadStream(file),await openWrite(published+'.partial'));await syncFile(published+'.partial');
@@ -151,8 +132,6 @@ export async function publishVerified(file,published,sha256){
  await renameFile(published+'.partial',published);
  if(await storedHash(published)!==sha256)throw new Error('Published file checksum mismatch');
 }
-// A backup whose main package aged out while a copy is kept points backups.path at that copy; its bytes are counted once,
-// as a copy. Copies count on the destination that holds them (docs/backup-copies.md).
 const mainOnly=' AND id NOT IN (SELECT backup_id FROM backup_main_removed)';
 export const copyBytesOn=targetId=>db.prepare("SELECT COALESCE(SUM(b.size),0) AS bytes FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status='verified'").get(targetId).bytes;
 function managedBytes(options){

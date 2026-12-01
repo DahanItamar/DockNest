@@ -1,4 +1,3 @@
-/* Keys safe (3.0.0): padlock on Map nodes, the Keys row on app cards, the Keys section of the Map panel. Tokens only. */
 .keys-word{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px;font-weight:500;text-align:right}
 .keys-word svg{flex:none}
 .keys-ok{color:var(--success)}.keys-changed{color:var(--warning)}.keys-missing{color:var(--error)}

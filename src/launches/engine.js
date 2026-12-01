@@ -1,13 +1,3 @@
-// Launch engine (docs/launch-site.md): check, start, cancel, Check again, Remove launch and the worker that drives each
-// launch step by step. The pure rules live in state.js; inputs are checked in validate.js; the hold in hold.js and the
-// claim in claim.js.
-// - Server steps run as short launch jobs (site_launch_steps rows in launch_queued/launch_running). Waiting between
-//   health checks and for DNS holds no job; nothing polls DNS: the owner presses Check again.
-// - Every created thing is journalled by the helper before it is created; any failure before `save` runs the teardown,
-//   and a teardown that fails leaves the launch in needs_attention with its hold (alert launch.needs_you).
-// - The pasted Compose text and environment values exist only in the sealed payload of the fetch step, wiped after it.
-//   They never reach the launch row, a log line, an audit row or an answer. The deploy key is read from its sealed row
-//   only for the helper request.
 import { CronExpressionParser } from 'cron-parser';
 import { backupDefaults } from '../backup-defaults.js';
 import { applyIncrementalSettings } from '../incremental.js';
@@ -31,18 +21,15 @@ import { STEP_ORDER, LABELS, STEP_LIMITS, HEALTH, REMOVE_WINDOW_MS, RATE, OPEN_S
 const iso = ms => new Date(ms).toISOString();
 const httpError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const serverRow = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId);
-// SSH and the clock; tests replace members.
 export const launchTransport = {
   remote: (server, request, options = {}) => transport.remote(server, request, () => {}, () => {}, options),
   now: () => Date.now(),
 };
 const now = () => iso(launchTransport.now());
-// Long helper calls keep stdin open; closing it (abort) tells the helper to stop and clean up its process group.
 const WATCHED = new Set(['launch-fetch', 'launch-build', 'launch-start', 'launch-teardown']);
 export const SITE_ROOT = '/srv/docknest';
 export const COMPOSE_TEXT_LIMIT = 96 * 1024;
 
-// ---------- persistence ----------
 const parseJson = (text, fallback) => { try { return JSON.parse(text ?? ''); } catch { return fallback; } };
 export function loadLaunch(launchId) {
   const row = db.prepare('SELECT * FROM site_launches WHERE id=?').get(launchId);
@@ -62,7 +49,6 @@ function setLaunch(launchId, fields) {
   const values = keys.map(key => (key === 'options' ? JSON.stringify(fields[key]) : key === 'cancel_requested' ? (fields[key] ? 1 : 0) : fields[key]));
   db.prepare(`UPDATE site_launches SET ${keys.map(key => `${key}=?`).join(',')},updated_at=? WHERE id=?`).run(...values, now(), launchId);
 }
-// The failure is written once (a trigger enforces it): the first step that failed and its reason.
 function recordFailure(launch, step, reason) {
   if (launch.failed_step || launch.reason) return;
   setLaunch(launch.id, { failed_step: step, reason: plainReason(reason) });
@@ -70,8 +56,6 @@ function recordFailure(launch, step, reason) {
 const SAFE_RESULT = ['certCode', 'tries', 'services', 'commit', 'images', 'containerCount', 'containerNames', 'composeFiles', 'certName', 'state', 'removed', 'left', 'file', 'jobId', 'backupId', 'deadline', 'interrupted', 'recovered', 'gate', 'checks'];
 const journalResult = (previous, extra) => Object.fromEntries(Object.entries({ ...previous, ...extra }).filter(([key]) => SAFE_RESULT.includes(key)));
 
-// ---------- input ----------
-// One normalised description of what to launch, from a check or launch request body. Never holds the deploy key.
 export function launchInput(serverId, body) {
   const domain = launchDomain(body.domain), slug = slugFor(domain);
   const source = body.source;
@@ -106,7 +90,6 @@ export function launchInput(serverId, body) {
 const repoRequest = input => (input.repo ? { url: input.repo.url, ref: input.repo.ref, composePath: input.repo.composePath, allowPrivate: input.allowPrivate } : undefined);
 const keyRequest = (input, serverId) => (input.deployKeyId ? (({ privateKey, hostKeyLine }) => ({ privateKey, hostKeyLine }))(deployKeyForLaunch(input.deployKeyId, serverId)) : undefined);
 
-// ---------- helper answers ----------
 async function helper(server, request, { signal } = {}) {
   const watched = WATCHED.has(request.operation);
   try { return await launchTransport.remote(server, watched ? { ...request, watchStdin: true } : request, watched ? { keepStdinOpen: true, ...(signal ? { signal } : {}) } : (signal ? { signal } : {})); }
@@ -115,15 +98,12 @@ async function helper(server, request, { signal } = {}) {
     throw Object.assign(new Error(error?.remoteReported ? plainReason(error.message) : error?.hostKeyRejected ? `The saved host key for ${server.name} no longer matches. Check the server on the Servers page.` : `The connection to ${server.name} failed or was lost.`), { remote: true });
   }
 }
-// Helper refusals ({ ok:false, code, reason }): remote/helper/launch.py answers a code from its fixed LAUNCH_REASONS table
-// with that table's sentence. A few codes get a sentence that names the domain; any other reason is sanitised.
 const REFUSALS = {
   NGINX_DOMAIN_SERVED: domain => `nginx on this server already serves ${domain} (or a wildcard or default site that matches it). DockNest never takes over another site.`,
   CERT_LINEAGE_EXISTS: domain => `A certificate for ${domain} already exists on this server, so DockNest does not create another.`,
   PORT_IN_USE: () => 'The local port DockNest chose was taken meanwhile. Launch again.',
 };
 const refusalText = (answer, domain) => (Object.hasOwn(REFUSALS, answer?.code) ? REFUSALS[answer.code](domain) : plainReason(answer?.reason, 'The server refused this step.'));
-// launch-poll answers a short code (and the service) as its reason; these are the sentences.
 const POLL_REASONS = {
   NO_CONTAINERS: () => 'No container of the site is running.',
   RESTARTING: service => `${service ?? 'A service'} is restarting.`,
@@ -139,15 +119,12 @@ const pollText = (answer, fallback) => (Object.hasOwn(POLL_REASONS, answer?.reas
 const refused = answer => answer && typeof answer === 'object' && answer.ok === false;
 const cleanCode = code => (/^[A-Z][A-Z0-9_]{1,40}$/.test(String(code)) ? code : 'REFUSED');
 
-// Ports 80 and 443 held by anything other than the server's nginx block the launch (launch-facts `ports`: holder and
-// the process name only).
 function portChecks(facts) {
   return [80, 443].map(port => facts?.ports?.[String(port)]).filter(item => item && item.holder === 'other').map(item => {
     const name = typeof item.process === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,31}$/.test(item.process) ? item.process : 'another program';
     return { id: `port${item.port === 443 ? 443 : 80}`, ok: false, code: 'PORT_IN_USE', text: `Port ${item.port === 443 ? 443 : 80} is used by ${name}. Stop it, then Check again.` };
   });
 }
-// The checks shown before Launch, in the move shape: { id, ok, code?, text, install? }.
 function checksOf(facts, domain) {
   return [...checkRows(facts, domain), ...portChecks(facts)];
 }
@@ -162,8 +139,6 @@ function servicesOf(answer) {
   return (Array.isArray(answer?.services) ? answer.services : []).slice(0, 50).filter(item => typeof item?.name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(item.name))
     .map(item => ({ name: item.name, ports: (Array.isArray(item.ports) ? item.ports : []).filter(port => Number.isInteger(port) && port > 0 && port < 65536).slice(0, 20), build: item.build === true }));
 }
-// The DNS record the owner adds: A to the server's IPv4 address, AAAA to its IPv6 address (IPv6-only servers get AAAA only).
-// Private, CGNAT, loopback and documentation addresses never go into a public record (classify, src/alerts/addresses.js).
 function dnsView(facts, domain, serverHost = null) {
   const reported = (Array.isArray(facts?.serverIps) ? facts.serverIps : []).filter(value => isIP(value));
   const ips = [...reported.filter(value => classify(value) === 'public'), ...(serverHost && isIP(serverHost) && classify(serverHost) === 'public' && !reported.includes(serverHost) ? [serverHost] : [])];
@@ -173,7 +148,6 @@ function dnsView(facts, domain, serverHost = null) {
   const pointsHere = [...answers.A, ...answers.AAAA].length > 0 && [...answers.A, ...answers.AAAA].every(value => ips.includes(value) || reported.includes(value));
   return { records, answers, pointsHere };
 }
-// A free 127.0.0.1 port: not listening on the server (launch-facts usedPorts) and not reserved by another live launch.
 export function chooseLoopbackPort(serverId, used = [], random = Math.random) {
   const taken = new Set([...used.filter(Number.isInteger), ...db.prepare("SELECT loopback_port FROM site_launches WHERE server_id=? AND state NOT IN ('failed','cancelled','removed') AND loopback_port IS NOT NULL").all(serverId).map(row => row.loopback_port)]);
   const start = 20000 + Math.floor(random() * 10000);
@@ -181,7 +155,6 @@ export function chooseLoopbackPort(serverId, used = [], random = Math.random) {
   throw httpError(409, 'NO_FREE_PORT', 'DockNest found no free local port on this server.');
 }
 
-// ---------- check ----------
 async function readFacts(server, input, launchId) {
   const request = { operation: 'launch-facts', launchId, slug: input.slug, domain: input.domain, source: input.source, ...(input.webService ? { webService: input.webService } : {}), ...(input.repo ? { repo: repoRequest(input) } : {}), ...(input.composeText ? { composeText: input.composeText } : {}) };
   const deployKey = keyRequest(input, server.id);
@@ -194,7 +167,6 @@ function serverFor(serverId) {
   if (!server) throw httpError(404, 'NOT_FOUND', 'Server not found.');
   return server;
 }
-// POST /api/servers/:id/launch/check: read-only. For Git, only `git ls-remote` runs.
 export async function checkLaunch(serverId, body) {
   const server = serverFor(serverId), input = launchInput(serverId, body);
   const facts = await readFacts(server, input, id());
@@ -222,9 +194,7 @@ function gateOf(answer) {
 }
 const testServerChoices = serverId => db.prepare('SELECT id,name FROM servers WHERE id<>? ORDER BY name').all(serverId).map(row => ({ id: row.id, name: row.name }));
 
-// ---------- start ----------
 const backupTime = text => { const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(text ?? '')); return match ? { hour: Number(match[1]), minute: Number(match[2]) } : null; };
-// POST /api/servers/:id/launch. The check is run again here (the browser is never trusted).
 export async function startLaunch(serverId, body, actor) {
   const server = serverFor(serverId), input = launchInput(serverId, body);
   if (!input.webPort) throw new LaunchInputError('INVALID_PORT', 'Enter the container port that serves the website.', 'webPort');
@@ -249,7 +219,6 @@ export async function startLaunch(serverId, body, actor) {
   if (failing.length) throw httpError(409, failing[0].code ?? 'CHECK_FAILED', failing[0].text, { checks: failing });
   const loopback = chooseLoopbackPort(serverId, Array.isArray(facts?.usedPorts) ? facts.usedPorts : []);
   const at = now(), options = { allowPrivate: input.allowPrivate, testServerId: body.testServerId ?? null, backupTime: body.backupTime ?? null, envKeys: Object.keys(input.env), dns: dnsView(facts, input.domain, server.host).records };
-  // The sealed job payload: only what the fetch step needs and nothing that is stored elsewhere.
   const payload = seal(JSON.stringify({ ...(input.composeText ? { composeText: input.composeText } : {}), env: input.env }));
   try {
     transaction(() => {
@@ -268,7 +237,6 @@ export async function startLaunch(serverId, body, actor) {
   return { launch: { id: launchId } };
 }
 
-// ---------- owner actions ----------
 function launchFor(launchId) {
   const launch = loadLaunch(launchId);
   if (!launch) throw httpError(404, 'NOT_FOUND', 'Launch not found.');
@@ -278,12 +246,10 @@ export function cancelLaunch(launchId, actor) {
   transaction(() => {
     const launch = launchFor(launchId), steps = loadSteps(launchId);
     if (!cancelable(launch, steps)) throw httpError(409, 'CANCEL_NOT_ALLOWED', 'The site has started, so the launch can no longer be cancelled. Use Remove launch after it finishes.');
-    // Not claimed yet: withdraw the first step and end at once.
     if (launch.state === 'queued' && setStep(launchId, 'check', { state: 'skipped', finished_at: now() }, 'launch_queued')) {
       db.prepare("UPDATE site_launch_steps SET payload=NULL WHERE launch_id=? AND step='fetch'").run(launchId);
       setLaunch(launchId, { state: 'cancelled', cancel_requested: true, finished_at: now() });
     } else {
-      // Queued steps before start that no worker has claimed yet are withdrawn, so the site never starts.
       for (const name of ['check', 'fetch', 'build', 'start']) setStep(launchId, name, { state: 'pending' }, 'launch_queued');
       setLaunch(launchId, { cancel_requested: true });
     }
@@ -292,7 +258,6 @@ export function cancelLaunch(launchId, actor) {
   safeAdvance(launchId);
   return launchView(launchId);
 }
-// POST /api/launches/:id/check-dns: runs the certificate step again ("Check again", also "Try again" after a failure).
 export function checkDnsAgain(launchId, actor) {
   transaction(() => {
     const launch = launchFor(launchId), steps = loadSteps(launchId), certificate = steps.find(step => step.step === 'certificate');
@@ -302,7 +267,6 @@ export function checkDnsAgain(launchId, actor) {
   });
   return launchView(launchId);
 }
-// POST /api/launches/:id/remove: within 24 hours. Tears down what the launch made, archives the site, keeps backups.
 export function removeLaunch(launchId, actor) {
   transaction(() => {
     const launch = launchFor(launchId), steps = loadSteps(launchId);
@@ -313,10 +277,8 @@ export function removeLaunch(launchId, actor) {
     if (site.server_id !== launch.server_id || db.prepare("SELECT 1 FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned')").get(site.id) || movingSite(site.id)) throw httpError(409, 'SITE_MOVED', 'The site has been moved or is being moved, so Remove launch no longer applies. Remove the site from its settings instead.');
     if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running')").get(site.id)) throw httpError(409, 'SITE_BUSY', 'The site has a job running. Remove the launch when it has finished.');
     if (db.prepare('SELECT 1 FROM site_edits WHERE site_id=? AND result IS NULL').get(site.id)) throw httpError(409, 'SITE_BUSY', 'A Safe Edit of the site has not finished. Remove the launch when it has.');
-    // Schedules go off now, so no backup or restore test of the site starts while it is torn down.
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     db.prepare('UPDATE restore_test_settings SET enabled=0,next_due_at=NULL WHERE site_id=?').run(site.id);
-    // Self-heal must not restart a container while the site is torn down.
     db.prepare('UPDATE self_heal_settings SET enabled=0 WHERE site_id=?').run(site.id);
     setLaunch(launchId, { options: { ...launch.options, removing: true } });
     setStep(launchId, 'teardown', { state: 'launch_queued', detail: null, result: {} });
@@ -324,7 +286,6 @@ export function removeLaunch(launchId, actor) {
   });
   return launchView(launchId);
 }
-// POST /api/launches/:id/retry: Try again after a teardown that did not finish.
 export function retryLaunch(launchId, actor) {
   transaction(() => {
     const launch = launchFor(launchId);
@@ -335,7 +296,6 @@ export function retryLaunch(launchId, actor) {
   return launchView(launchId);
 }
 
-// ---------- views ----------
 function statusLine(launch, steps, serverName) {
   const running = steps.find(step => step.state === 'launch_running' || step.state === 'launch_queued');
   switch (launch.state) {
@@ -363,7 +323,6 @@ export function launchView(launchId) {
     deployKeyId: launch.deploy_key_id, webService: launch.web_service, webPort: launch.web_port, loopbackPort: launch.loopback_port,
     state: launch.state, failedStep: launch.failed_step, reason: launch.reason, removing: !!launch.options.removing, cancelRequested: launch.cancel_requested,
     envKeys: launch.options.envKeys ?? [],
-    // The UI shows one record ({type,name,value}); `records` also lists AAAA when the server has IPv6.
     dns: (records => (records.length ? { ...records[0], records } : null))(launch.options.dns ?? []),
     progress: Math.round(steps.filter(step => STEP_ORDER.includes(step.step) && ['done', 'skipped'].includes(step.state)).length / STEP_ORDER.length * 100),
     statusLine: statusLine(launch, steps, server?.name ?? 'the server'),
@@ -380,20 +339,17 @@ export function launchView(launchId) {
     removeUntil: launch.remove_until, createdAt: launch.created_at, startedAt: launch.started_at, finishedAt: launch.finished_at,
   };
 }
-// The launch of a site, for /api/state (Remove launch on the site page): only while it is live or waiting for DNS.
 export function launchOfSite(siteId) {
   const row = db.prepare("SELECT id,finished_at,started_at,remove_until FROM site_launches WHERE site_id=? AND state IN ('running','waiting_dns','done') ORDER BY created_at DESC LIMIT 1").get(siteId);
   return row ? { id: row.id, launchedAt: row.finished_at ?? row.started_at, removeUntil: row.remove_until } : null;
 }
 export const listLaunches = serverId => db.prepare(`SELECT id FROM site_launches WHERE ${serverId ? 'server_id=? AND ' : ''}(state IN ('queued','running','waiting_dns','needs_attention') OR (state='done' AND remove_until>?)) ORDER BY created_at DESC LIMIT 50`).all(...(serverId ? [serverId, now()] : [now()])).map(row => launchView(row.id));
 
-// ---------- the tick ----------
 export function tickLaunches() {
   for (const { id: launchId } of db.prepare(`SELECT id FROM site_launches WHERE state IN (${OPEN_STATES.map(state => `'${state}'`).join(',')}) ORDER BY created_at,id`).all()) {
     try { advanceLaunch(launchId); } catch (error) { console.error(`Launch ${launchId} could not advance: ${error.code ?? error.name}`); }
   }
 }
-// For callers that must not fail after their own work is done (a worker job, an owner action): the next tick retries.
 function safeAdvance(launchId) {
   try { advanceLaunch(launchId); } catch (error) { console.error(`Launch ${launchId} could not advance: ${error.code ?? error.name}`); }
 }
@@ -466,34 +422,25 @@ function finish(launch, to) {
   });
   audit('worker', 'launch.' + to, launch.id, { server: launch.server_id, ...(launch.site_id ? { site: launch.site_id } : {}) });
 }
-// Remove launch: the site stays in DockNest as an archived site, so its backups stay listed and restorable.
 function archiveSite(siteId) {
   db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) VALUES (?,?)').run(siteId, now());
   db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(siteId);
   db.prepare('UPDATE restore_test_settings SET enabled=0,next_due_at=NULL WHERE site_id=?').run(siteId);
 }
 
-// ---------- save and first backup (inside the tick) ----------
-// A quiet daily time: the owner's choice, else the first free quarter hour from 02:00 to 05:45 among this server's sites.
 function quietTime(serverId, chosen) {
   if (chosen) return chosen;
   const used = new Set(db.prepare('SELECT p.schedule FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? AND p.enabled=1').all(serverId).map(row => row.schedule));
   for (let slot = 0; slot < 16; slot++) { const hour = 2 + Math.floor(slot / 4), minute = (slot % 4) * 15; if (!used.has(`${minute} ${hour} * * *`)) return { hour, minute }; }
   return { hour: 3, minute: 0 };
 }
-// A saved default time zone (Settings > Backup defaults) wins; otherwise the zone of the server's first app, then UTC.
 const policyZone = serverId => (defaults => defaults.saved ? defaults[defaults.startAs].timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
-// Certificate failures that happen after certbot found the domain pointing here (remote/helper/launch.py): only these
-// mean http:// reaches this server. Refusals and a missing certbot say nothing about DNS.
 export const AFTER_DNS_FAILURES = Object.freeze(['RATE_LIMITED', 'CAA_REFUSED', 'CERT_FAILED', 'NO_ACCOUNT_EMAIL']);
 const certificateState = steps => {
   const step = steps.find(item => item.step === 'certificate');
   if (step?.state === 'done') return 'issued';
   return step?.state === 'failed' && AFTER_DNS_FAILURES.includes(step.result?.certCode) ? 'failed' : 'waiting';
 };
-// The site's URLs follow the certificate: https once issued, http after a failure (the domain points here). While DNS
-// does not point here yet the health check uses the containers only (a URL that cannot reach this server would fail
-// every backup's health check), and Check again switches it on.
 export function siteUrls(domain, certificate) {
   if (certificate === 'issued') return { healthUrl: `https://${domain}/`, publicUrl: `https://${domain}` };
   if (certificate === 'failed') return { healthUrl: `http://${domain}/`, publicUrl: `http://${domain}` };
@@ -512,13 +459,10 @@ export function siteConfig(launch, steps, siteId) {
   const folder = `${SITE_ROOT}/${launch.slug}`;
   const services = fetch.services ?? [];
   const containers = (start.containerNames?.length ? start.containerNames : services.map(service => `${launch.slug}-${service.name}-1`)).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)).slice(0, 30);
-  // The helper answers the real Compose file and the override (both in the site folder); without them, the layout it uses.
   const composeFiles = (start.composeFiles?.length ? start.composeFiles : [`${folder}/app/${launch.compose_path ?? 'compose.yaml'}`]).filter(path => typeof path === 'string' && path.startsWith(folder + '/') && !path.split('/').includes('..')).slice(0, 20);
   const maintenanceRow = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const stagingRoot = '/var/lib/docknest';
   return {
-    // DockNest created the whole project, so nothing outside it writes its data and its references are known (confirmed
-    // here and recorded in the launch.saved audit); the clean shutdown was confirmed by the owner at Launch.
     kind: 'docker', containers, stagingRoot, deliveryMode: 'staged', exclusiveSourcesConfirmed: true, stopTimeout: 60, shutdownProfile: 'generic', cleanShutdownConfirmed: true, unresolvedDependencies: [], services: [],
     configFiles: [`${folder}/.env`], mountExclusions: [], mountExclusionsConfirmed: false, restoreReferences: [], temporaryMemoryFolders: [], composeFiles,
     externalReferencesConfirmed: true, maintenanceRequired: true, domains: [launch.domain], ...siteUrls(launch.domain, certificateState(steps)),
@@ -537,9 +481,7 @@ function saveSite(launch, steps) {
     if (conflict) throw Object.assign(new Error(conflict.error), { code: conflict.code });
     db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, launch.server_id, launch.domain, JSON.stringify(config), at);
     db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,?,?,?,?)').run(siteId, schedule, zone, defaults[defaults.startAs].retention, nextRun);
-    // A launched app is a new Docker app: it keeps the backups to keep and the backup type new apps start as (issue #314).
     if (defaults.startAs === 'incremental') applyIncrementalSettings(siteId, { enabled: true, interval: defaults.incremental.interval }, launch.created_by);
-    // Restore tests weekly on the chosen test server; with none, off with the reason the site page shows.
     const testServer = launch.options.testServerId && launch.options.testServerId !== launch.server_id ? serverRow(launch.options.testServerId) : null;
     const others = db.prepare('SELECT COUNT(*) AS n FROM servers WHERE id<>?').get(launch.server_id).n;
     const reason = testServer ? null : others ? 'Choose a test server to turn on restore tests.' : 'Add a test server to turn on restore tests.';
@@ -550,8 +492,7 @@ function saveSite(launch, steps) {
     audit('worker', 'launch.saved', launch.id, { server: launch.server_id, site: siteId, schedule, restoreTests: !!testServer, confirmed: ['exclusiveSources', 'externalReferences', 'cleanShutdown'] });
   });
 }
-// The first backup is a normal backup job, queued once the hold is released (save done). Returns true to advance again.
-export const FIRST_BACKUP_TRIES = 200; // about 10 minutes of worker ticks
+export const FIRST_BACKUP_TRIES = 200;
 function firstBackup(launch, steps, poll) {
   const step = steps.find(item => item.step === 'first_backup');
   if (!poll) {
@@ -560,7 +501,6 @@ function firstBackup(launch, steps, poll) {
     try { job = enqueueBackup(launch.site_id, 'launch:' + launch.id); }
     catch (error) {
       const tries = (step.result.tries ?? 0) + 1;
-      // 409 (removed or moving site) and a missing site never change; other work on the site first is retried.
       if (error?.status === 409 || /not found/i.test(String(error?.message)) || tries >= FIRST_BACKUP_TRIES) {
         setStep(launch.id, 'first_backup', { state: 'failed', finished_at: now(), detail: 'The first backup could not be queued. The daily backup runs as scheduled; open the app to back it up now.', result: { ...step.result, tries } });
         return true;
@@ -578,7 +518,6 @@ function firstBackup(launch, steps, poll) {
   return true;
 }
 
-// ---------- the worker job ----------
 export async function executeLaunchStep(claimed) {
   const { launchId, step: name } = claimed;
   const launch = loadLaunch(launchId), steps = loadSteps(launchId), step = steps.find(item => item.step === name);
@@ -593,7 +532,7 @@ export async function executeLaunchStep(claimed) {
   } catch (error) {
     outcome = { state: 'failed', detail: error?.stopped ? `${LABELS[name]} took longer than ${Math.max(1, Math.round(limit / 60000))} minutes, so DockNest stopped it.` : plainReason(error?.message) };
   } finally { clearTimeout(timer); }
-  if (name === 'fetch') db.prepare("UPDATE site_launch_steps SET payload=NULL WHERE launch_id=? AND step='fetch'").run(launchId); // wiped after deploy, whatever happened
+  if (name === 'fetch') db.prepare("UPDATE site_launch_steps SET payload=NULL WHERE launch_id=? AND step='fetch'").run(launchId);
   const fields = { state: outcome.state, finished_at: ['done', 'failed', 'skipped'].includes(outcome.state) ? now() : null, detail: outcome.detail ? plainReason(outcome.detail) : null, result: journalResult({ ...step.result, recover: undefined }, outcome.result ?? {}) };
   if (outcome.nextAt) fields.next_at = outcome.nextAt;
   transaction(() => {
@@ -603,19 +542,16 @@ export async function executeLaunchStep(claimed) {
     for (const again of outcome.requeue ?? []) setStep(launchId, again, { state: 'launch_queued', detail: null }, 'done');
   });
   audit('worker', `launch.step.${name}.${outcome.state}`, launchId, { server: launch?.server_id });
-  // Try again on a launch that needs you, failing again: alert again (detection reads this audit row).
   if (name === 'teardown' && outcome.state === 'failed' && launch?.state === 'needs_attention') audit('worker', 'launch.needs_attention', launchId, { server: launch.server_id, again: true });
   safeAdvance(launchId);
 }
 export const launchLimits = { scale: 1 };
-// The maintenance page setup of 2.13 (src/engine.js setupMaintenance: deploy, nginx integration, test, rollback); tests replace it.
 export const launchMaintenance = { setup: (siteId, actor) => setupMaintenance(siteId, actor) };
 const base = (launch, operation) => ({ operation, launchId: launch.id, slug: launch.slug, domain: launch.domain, source: launch.source });
 const launchRepo = launch => (launch.source === 'git' ? { url: launch.repo_url, ref: launch.ref, composePath: launch.compose_path, allowPrivate: !!launch.options.allowPrivate } : undefined);
 const launchKey = launch => (launch.deploy_key_id ? (({ privateKey, hostKeyLine }) => ({ privateKey, hostKeyLine }))(deployKeyForLaunch(launch.deploy_key_id, launch.server_id)) : undefined);
 const failedWith = (answer, launch) => ({ state: 'failed', detail: refusalText(answer, launch.domain) });
 
-// The sealed job payload. A payload that cannot be opened gives one fixed sentence (never the parser's text).
 function readPayload(step) {
   if (!step?.payload) return {};
   try { return JSON.parse(open(step.payload)); } catch { throw new Error('DockNest could not read the launch details. Start a new launch.'); }
@@ -636,7 +572,6 @@ const RUN = {
     if (!fetch.payload) return { state: 'failed', detail: 'The launch details were already removed. Start a new launch.' };
     const payload = readPayload(fetch);
     const answer = await helper(server, { ...base(launch, 'launch-fetch'), ...(launch.source === 'git' ? { repo: launchRepo(launch) } : { composeText: payload.composeText }), env: payload.env ?? {}, ...(launch.web_service ? { webService: launch.web_service } : {}), ...(launch.deploy_key_id ? { deployKey: launchKey(launch) } : {}) }, { signal });
-    // Gate refusals come with ok:false (GATE_REFUSED): read them first so the owner sees which service and setting.
     const gate = gateOf(answer);
     if (refused(answer) && gate.ok) return failedWith(answer, launch);
     if (!gate.ok) return { state: 'failed', detail: `The Compose file asks for something DockNest does not allow (${gate.refusals.map(item => [item.service, item.code].filter(Boolean).join(': ')).slice(0, 3).join(', ') || 'gate'}).`, result: { gate: gate.refusals } };
@@ -672,13 +607,8 @@ const RUN = {
     if (refused(answer)) return failedWith(answer, launch);
     return { state: 'done', result: { file: typeof answer?.file === 'string' ? answer.file.slice(0, 200) : null } };
   },
-  // Never fatal: dns_waiting -> waiting (Check again), failed -> failed with the reason (Try again); the site stays on HTTP.
   async certificate(launch, steps, server, signal) {
-    // On a saved site whose maintenance page is set up, issuing the certificate rewrites the launch's nginx file: the
-    // helper clears <maintenanceDirectory>/ready and the maintenance step runs again, so its include is never lost.
     const maintenance = steps.find(step => step.step === 'maintenance');
-    // Only the default folder (remote/helper/launch.py accepts exactly /var/lib/docknest/maintenance/<uuid>); a site whose
-    // owner changed its staging root keeps its own setup and the field is left out.
     const expected = launch.site_id ? `/var/lib/docknest/maintenance/${launch.site_id}` : null;
     const siteMaintenance = launch.site_id ? parseJson(db.prepare('SELECT config FROM sites WHERE id=?').get(launch.site_id)?.config, {})?.maintenance : null;
     const maintenanceDirectory = expected && maintenance?.state === 'done' && siteMaintenance?.directory === expected ? expected : null;
@@ -691,8 +621,6 @@ const RUN = {
     if (launch.site_id && AFTER_DNS_FAILURES.includes(certCode)) updateSiteUrls(launch.site_id, launch.domain, 'failed');
     return { state: 'failed', detail: refused(answer) ? refusalText(answer, launch.domain) : plainReason(answer?.reason, 'The certificate could not be issued.') + ' The site works on HTTP; press Try again later.', result: { state: 'failed', certCode } };
   },
-  // The 2.13 setup has no stop signal of its own; DockNest stops waiting at the step limit (the helper's own test and
-  // rollback still finish on the server) and the step fails without a teardown.
   async maintenance(launch, _steps, _server, signal) {
     const stopped = new Promise((_resolve, reject) => { if (signal?.aborted) reject(Object.assign(new Error('stopped'), { stopped: true })); signal?.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { stopped: true })), { once: true }); });
     try { await Promise.race([launchMaintenance.setup(launch.site_id, 'launch:' + launch.id), stopped]); return { state: 'done' }; }
@@ -707,20 +635,15 @@ const RUN = {
   },
 };
 
-// A step a stopped worker left behind (docs/launch-site.md, "Worker restart"): launch-status says whether the journal
-// is consistent for this step to run again (resumable) or what is left must be torn down.
 async function recover(launch, steps, step, server, signal) {
   let status;
   try { status = await helper(server, base(launch, 'launch-status'), { signal }); }
   catch (error) { return { state: 'failed', detail: `DockNest stopped while ${LABELS[step.step].toLowerCase()} ran and could not check the server: ${error.message}`, result: { recovered: 1 } }; }
-  // A step runs again only when the server's journal says so: remote/helper/launch.py launch-status answers `resumable`
-  // as the list of steps that can continue from its journal (or false). Anything else is torn down.
   const resumable = status?.busy !== true && Array.isArray(status?.resumable) && status.resumable.includes(step.step);
   if (resumable) {
     const outcome = await RUN[step.step](launch, steps, server, signal);
     return { ...outcome, result: { ...(outcome.result ?? {}), recovered: 1 } };
   }
-  // Certificate and maintenance never tear the site down: they fail with their own next step for the owner.
   if (step.step === 'certificate') return { state: 'failed', detail: 'DockNest stopped while the certificate was being issued. The site works on HTTP; press Try again.', result: { recovered: 1 } };
   if (step.step === 'maintenance') return { state: 'failed', detail: 'DockNest stopped while the maintenance page was being set up. The site works; set it up from the site page.', result: { recovered: 1 } };
   return { state: 'failed', detail: `DockNest stopped while ${LABELS[step.step].toLowerCase()} ran, so it removes what the launch made.`, result: { recovered: 1 } };

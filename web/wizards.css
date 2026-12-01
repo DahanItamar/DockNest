@@ -1,4 +1,3 @@
-/* Server and site wizards and their dialogs: one step indicator, one footer, type scale only. */
 .server-wizard,.site-wizard,.server-details,.configuration-browser{font-size:var(--fs-body);line-height:var(--lh-body)}
 .server-wizard h3,.site-wizard h3{font-size:var(--fs-section);line-height:var(--lh-section);font-weight:500;color:var(--heading)}
 .server-wizard h4,.site-wizard h4{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:600;color:var(--heading)}
@@ -15,7 +14,6 @@
  .server-wizard .modal-foot button,.site-wizard .modal-foot button,.server-details .modal-foot button{width:100%;flex:none}
 }
 
-/* SQLite files per service (site form, Advanced backup settings). */
 .site-wizard .sq-section{display:grid;gap:8px;margin-top:16px}
 .site-wizard .sq-section h4,.site-wizard .sq-section p{margin:0}
 .sq-group{border:1px solid var(--border-subtle);border-radius:var(--radius);overflow:hidden;margin:0}

@@ -5,7 +5,6 @@ import {AlertPanel} from '../system.jsx';
 import {NOTE_MAX} from './model.js';
 import './backup-coverage.css';
 
-// Confirms "Skip". Nothing changes on the server: DockNest only remembers the name and the optional note.
 export function SkipDialog({item,busy,error,onConfirm,onClose}){
  const ref=useRef(),[note,setNote]=useState('');
  useEffect(()=>{ref.current?.showModal?.();return()=>ref.current?.close?.();},[]);

@@ -1,6 +1,3 @@
-// The Update Center tells a running backup apart from a recovery review (3.0.5). A backup in progress has a 'prepared'
-// publication record until it is published; that blocked the update as "Resolve recovery review first" although nothing
-// needed review. Now it reads as work in progress, and the same record left by a job that stopped still needs review.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

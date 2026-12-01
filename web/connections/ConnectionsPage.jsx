@@ -10,10 +10,6 @@ import {DeployKeys} from './DeployKeys.jsx';
 import {CloudflareDialog,ConnectionDialog,DeleteConnectionDialog,useReauth} from './ConnectionDialog.jsx';
 import './connections.css';
 
-// Administration, Connections (docs/alert-channels.md, "Screens"): the logins alerts use. One table with straight
-// columns (Name, Provider, Used by, Last test, Actions); on phones the rows become labelled records. A failed real send
-// shows a warning panel. The settings (administrators only) are two switches that ask for a fresh sign-in check.
-// Loads once and after each change; nothing polls.
 export function ConnectionsPage({api,user,servers=[],openNew=0,onSessionExpired}){
  const client=useMemo(()=>createConnectionsClient(api),[api]);
  const [data,setData]=useState(null),[providers,setProviders]=useState([]),[error,setError]=useState(null),[dialog,setDialog]=useState(null),[note,setNote]=useState(null),[testing,setTesting]=useState(null);
@@ -22,7 +18,6 @@ export function ConnectionsPage({api,user,servers=[],openNew=0,onSessionExpired}
   catch(e){if(e.status===401)return onSessionExpired?.();setError(e)}
  },[client]);
  useEffect(()=>{load()},[load]);
- // A click on the header's New connection before the list has loaded is kept and opens the dialog once it has.
  const handledNew=useRef(openNew);
  useEffect(()=>{if(openNew!==handledNew.current&&data){handledNew.current=openNew;setDialog({kind:'new'})}},[openNew,data]);
  const byId=useMemo(()=>Object.fromEntries(providers.map(p=>[p.id,p])),[providers]);
@@ -66,8 +61,6 @@ export function ConnectionsPage({api,user,servers=[],openNew=0,onSessionExpired}
  </div>;
 }
 
-// Certificate warning (docs/alerts.md, "Certificates"): how many days before a certificate expires the
-// "Certificate expires soon" alert goes out. 1 to 90; saved with the same fresh check as the switches.
 function CertificateDays({saved,disabled,onSave}){
  const [value,setValue]=useState(String(saved));
  useEffect(()=>{setValue(String(saved))},[saved]);
@@ -82,7 +75,6 @@ function CertificateDays({saved,disabled,onSave}){
  </div>;
 }
 
-// "Allow private network" and "Operators can manage alerts": administrators only, each change after a fresh check.
 function Settings({client,settings,onChanged}){
  const guard=useReauth(client),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function change(body){setBusy(true);setError('');await guard.run(async()=>{await client.settings(body);await onChanged()},e=>setError(e.message||'The setting was not changed.'));setBusy(false)}

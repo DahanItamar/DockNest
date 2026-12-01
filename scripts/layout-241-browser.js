@@ -1,5 +1,3 @@
-﻿// 2.4.1 layout checks against a mocked API: wide-screen frame, Overview metric grid, Audit table, collapsed rail,
-// page filters, several storage destinations. Synthetic fixtures only; no real backup or restore is exercised.
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
@@ -40,7 +38,6 @@ async function open(width,height,{side='expanded',count=3,theme='light',health=t
 }
 const shot=async(page,name)=>{if(evidence)await page.screenshot({path:evidence+'/'+name+'.png'})};
 try{
- // 4: wide screens use the width: modest edge padding, no big empty side margins, rail expanded or collapsed.
  for(const [width,height] of [[1920,1100],[2560,1300],[3840,1600]])for(const side of ['expanded','collapsed']){
   const app=await open(width,height,{side});
   for(const route of ['Overview','Servers','Apps & Schedules','Backups','Jobs','Audit','Storage']){
@@ -52,7 +49,6 @@ try{
   if(width===2560){await app.navigate('Audit');await shot(app.page,'audit-2560-'+side);await app.navigate('Overview');await shot(app.page,'overview-2560-'+side);await app.navigate('Apps & Schedules');await shot(app.page,'sites-2560-'+side);await app.navigate('Jobs');await shot(app.page,'jobs-2560-'+side);}
   assert.deepEqual(app.errors,[]);await app.close();
  }
- // Site card footers: every tool and the button stay fully inside the card at 3-column desktop widths and on a phone.
  for(const [width,height] of [[390,900],[900,900],[1024,900],[1280,900],[1440,900],[1920,1100]]){
   const app=await open(width,height);await app.navigate('Apps & Schedules');
   const boxes=await app.page.evaluate(()=>[...document.querySelectorAll('.site-card')].map(card=>{const c=card.getBoundingClientRect(),parts=[...card.querySelectorAll('.site-card-actions .icon-button,.site-card-actions .primary')].map(el=>el.getBoundingClientRect());return {left:c.left,right:c.right,parts:parts.map(r=>({left:r.left,right:r.right}))}}));
@@ -60,7 +56,6 @@ try{
   for(const card of boxes)for(const part of card.parts)assert.ok(part.left>=card.left&&part.right<=card.right,`site card footer control inside the card at ${width}: ${JSON.stringify({card:[card.left,card.right],part})}`);
   await app.close();
  }
- // 11: Overview metrics: 3 columns x 2 rows at every desktop width, edges aligned.
  for(const [width,height] of [[1024,900],[1440,1000],[1920,1100],[2560,1300],[3840,1600]]){
   const app=await open(width,height);
   const box=await app.page.evaluate(()=>{const rect=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom}},cards=[...document.querySelectorAll('.dash-metrics>.dash-metric,.dash-metrics .metric-stack>.dash-metric')].map(rect);return cards;});
@@ -71,7 +66,6 @@ try{
   if(width===1440)await shot(app.page,'overview-1440');
   await app.close();
  }
- // 6: Audit: readable labels, display names, nothing truncated, raw code in the details.
  for(const [width,height] of [[1280,900],[1440,1000],[2560,1300]]){
   const app=await open(width,height);await app.navigate('Audit');
   const cells=await app.page.evaluate(()=>[...document.querySelectorAll('.data-table th,.data-table td')].map(cell=>({text:cell.innerText.trim(),cut:cell.scrollWidth>cell.clientWidth+1,tag:cell.tagName})));
@@ -84,13 +78,11 @@ try{
   await dialog.getByRole('button').first().click().catch(()=>{});
   assert.deepEqual(app.errors,[]);await app.close();
  }
- // The Audit and Jobs tables fill the viewport: the pager is near the bottom, not halfway down.
  for(const route of ['Audit','Jobs']){
   const app=await open(2560,1300);await app.navigate(route);
   const bottom=await app.page.evaluate(()=>document.querySelector('.pagination').getBoundingClientRect().bottom);assert.ok(bottom>1300-200,route+' pager sits near the bottom of a 1300px screen ('+Math.round(bottom)+')');
   await app.close();
  }
- // 7: collapsed rail: a 44px capacity ring, no text, no frame at rest.
  for(const [width,height] of [[1440,1000],[2560,1300]])for(const theme of ['light','dark']){
   const app=await open(width,height,{side:'collapsed',theme});
   const rail=await app.page.evaluate(()=>{const ring=document.querySelector('.compact-storage-button'),r=ring.getBoundingClientRect(),visibleText=[...document.querySelectorAll('.berry-sidebar .compact-storage-button b,.berry-sidebar .compact-storage-button small')].filter(el=>{const b=el.getBoundingClientRect();return b.width>2&&b.height>2&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).display!=='none'}).map(el=>el.textContent);return {w:Math.round(r.width),h:Math.round(r.height),visibleText,health:document.querySelectorAll('.system-health').length}});
@@ -99,7 +91,6 @@ try{
   await app.page.locator('.compact-storage-button').hover();await app.page.locator('#compact-storage-details').waitFor();assert.ok((await app.page.locator('#compact-storage-details').innerText()).includes('hetzner-storage-box-frankfurt-primary'),'popover names the destination');
   await app.close();
  }
- // Phones keep the same 24px gap between the last card or row and the pager, and Audit's details icon shares its label row.
  {
   const app=await open(402,900);
   for(const [route,label,selector] of [['Apps & Schedules','Apps','.site-card'],['Servers','Servers','.server-card'],['Audit','Audit','.table-wrap']]){
@@ -112,7 +103,6 @@ try{
   assert.equal(row.display,'flex');assert.ok(row.height<=row.button+32,'details cell is one row ('+row.height+')');assert.equal(row.labelMargin,'0px');
   await app.close();
  }
- // 9: the header has no search box; each list page has one funnel filter with the record count.
  {
   const app=await open(1440,1000);assert.equal(await app.page.getByLabel('Search pages').count(),0);assert.equal(await app.page.locator('.berry-header input').count(),0);
   for(const [route,placeholder] of [['Servers','Filter servers'],['Apps & Schedules','Filter apps'],['Backups','Filter recovery points'],['Jobs','Filter jobs'],['Audit','Filter audit events']]){
@@ -122,7 +112,6 @@ try{
   }
   await app.navigate('Servers');await shot(app.page,'servers-1440');await app.close();
  }
- // 10: several storage destinations: names labelled, nothing overflows or overlaps, long names stay inside their cards.
  for(const count of [1,2,3,5])for(const [width,height] of [[1440,1000],[2560,1300],[402,900]])for(const side of width>=900?['expanded','collapsed']:['expanded']){
   const app=await open(width,height,{side,count});
   const ok=await app.page.evaluate(()=>({overflow:document.documentElement.scrollWidth-innerWidth,sidebar:document.querySelector('.berry-sidebar-storage .storage-name')?.getAttribute('title')||null}));assert.ok(ok.overflow<=0,`no horizontal overflow (${count}, ${width}, ${side})`);

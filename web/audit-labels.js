@@ -1,5 +1,3 @@
-// Readable audit trail: action codes become short labels and actor ids become display names.
-// The raw code stays available in the details dialog; the table never shows a raw id.
 const ACTIONS={
  'auth.login':'Signed in','auth.login_failed':'Sign-in failed','auth.logout':'Signed out','auth.reauth':'Re-authenticated','auth.setup':'Administrator set up','auth.enrolled':'Account enrolled',
  'updater.requested':'Update requested','updater.refused':'Update refused','updater.finished':'Update finished','updater.acknowledged':'Updater acknowledged','updater.resolved':'Update resolved',

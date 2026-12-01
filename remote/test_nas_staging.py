@@ -1,6 +1,6 @@
 import unittest, tempfile, pathlib, os
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 from helper import nas_staging_facts, staging_base, filesystem_type
 
 @unittest.skipUnless(os.name=='posix','POSIX only')

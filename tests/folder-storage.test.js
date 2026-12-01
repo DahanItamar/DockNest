@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 
-// A local-folder destination: a USB disk or NAS share mounted into the container, listed in DOCKNEST_LOCAL_STORAGE.
 const root = await mkdtemp(join(tmpdir(), 'docknest-folder-')), mounts = await mkdtemp(join(tmpdir(), 'docknest-mounts-'));
 const usb = join(mounts, 'usb'), disk = join(usb, 'disk1'), outside = join(mounts, 'outside');
 for (const directory of [usb, disk, outside, join(root, 'inside-data')]) await mkdir(directory, { recursive: true });
@@ -36,13 +35,10 @@ test('only a folder inside DOCKNEST_LOCAL_STORAGE, outside the data folder, is a
   for (const [value, code] of [[outside, 'folder_not_allowed'], [join(usb, 'missing'), 'folder_missing'], [join(root, 'inside-data'), 'folder_not_allowed'], ['relative/path', undefined], ['', undefined], [root, 'folder_not_allowed']]) {
     await assert.rejects(folder.checkFolder(value), error => error.status === 400 && (code === undefined || error.publicCode === code), String(value));
   }
-  // A listed folder that sits inside DATA_DIR is refused too.
   const saved = config.localStorage; config.localStorage = [root];
   try { await assert.rejects(folder.checkFolder(join(root, 'inside-data')), error => error.publicCode === 'folder_in_data'); } finally { config.localStorage = saved; }
-  // Without the setting nothing is accepted and the sentence says what to do.
   config.localStorage = [];
   try { await assert.rejects(folder.checkFolder(disk), error => error.publicCode === 'folder_not_enabled' && /DOCKNEST_LOCAL_STORAGE/.test(error.message)); } finally { config.localStorage = saved; }
-  // A symbolic link out of the allowed path does not pass as a folder inside it.
   const link = join(usb, 'escape');
   await symlink(outside, link, 'junction');
   await assert.rejects(folder.checkFolder(link), error => error.publicCode === 'folder_not_allowed');
@@ -77,7 +73,6 @@ test('the facade publishes, reads, renames and deletes inside the folder and not
   await assert.rejects(storage.publishVerified(source, published, sha), error => error.code === 'EEXIST');
   assert.equal((await storage.storageCapacity({ options })).backend, 'folder');
   assert.equal((await storage.statFile(published)).size, 5000);
-  // Confinement: values outside the destination root, and a link that leads out of the folder.
   for (const value of ['/docknest', '/other/x', '/docknest/../x', '/docknest/a\\b']) assert.throws(() => folder.resolve(options, value), /outside managed/, value);
   await symlink(outside, join(disk, 'docknest', 'link'), 'junction');
   await writeFile(join(outside, 'secret.txt'), 'outside');

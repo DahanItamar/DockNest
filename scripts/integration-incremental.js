@@ -1,11 +1,3 @@
-// Incremental backups (2.12, docs/incremental-backups.md) on real Linux Docker. A real site with a database and uploads
-// is backed up as 1 full + 6 increments with edits, deletes, renames, two directories swapping names and a symlink to
-// a directory replaced by a real directory. Every restore point is restored on the second host and its file tree and
-// database are compared with the source as it was when that backup was taken. Also: a tampered package and a missing
-// link are refused before anything is sent, a restore test passes on the newest point, a chain with an S3 copy
-// restores from the copy, a restore test from that copy fails closed on a missing link and passes once every main
-// package is gone, and the 2.11.1 helper refuses a version 2 package with a plain message.
-// Credentials are throwaway values and are never printed. Nothing here is "validated" until this passes in CI on Linux.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -19,8 +11,6 @@ import { startS3Fixture } from './integration-s3.js';
 const exec = promisify(execFile);
 const mb = bytes => (bytes / 1048576).toFixed(1) + ' MB';
 
-// Prints one JSON document describing /site: every entry's type, mode, owner and content hash (or link target), and the
-// database rows. Run inside the source container and inside each restored copy; the two outputs must be identical.
 const TREE = [
   'import os,json,hashlib,sqlite3,stat',
   'out={}',
@@ -42,7 +32,6 @@ const TREE = [
   "print(json.dumps({'files':out,'db':db},sort_keys=True))",
 ].join('\n');
 
-// Precise, non-secret difference between two tree snapshots: paths relative to the mount and the kind of difference.
 function treeDifferences(expected, actual) {
   const out = [], names = ['type', 'mode', 'uid', 'gid', 'target-or-sha256', 'link-count'];
   const keys = new Set([...Object.keys(expected.files), ...Object.keys(actual.files)]);
@@ -80,7 +69,6 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
   const tree = async (host, container) => JSON.parse(await run('exec', host, 'docker', 'exec', container, 'python', '-c', TREE));
   const healthy = () => until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', app)) === 'healthy', 'The incremental fixture did not become healthy', 120);
 
-  // ---- The site -----------------------------------------------------------------------------------------------------
   await run('exec', source, 'docker', 'run', '-d', '--name', app, '-v', 'inc-data:/site', 'docknest-fixture:local');
   await healthy();
   await py("import sqlite3;db=sqlite3.connect('/site/database.sqlite');db.execute('CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY,body TEXT)');db.execute(\"INSERT INTO notes(body) VALUES('note-0')\");db.execute(\"INSERT INTO records VALUES('point-0')\");db.commit()");
@@ -106,22 +94,13 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
     const settings = updateIncrementalSettings(siteId, { enabled: true, interval: 6 }, 'qa').settings;
     assert.equal(settings.enabled, true); assert.equal(settings.interval, 6);
 
-    // ---- 1 full + 6 increments ----------------------------------------------------------------------------------------
-    // GNU tar replays directory renames in order, so an increment that contains folder renames is followed by a full
-    // backup (reason folders-renamed). The order below puts renames at points 4 and 6 so both are increments.
     const changes = [
       null,
-      // 1: edits and additions, database rows
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-1')\");db.execute(\"INSERT INTO notes(body) VALUES('note-1')\");db.execute(\"UPDATE notes SET body='note-0-edited' WHERE id=1\")"); await sh('cd /site && echo "edited" > uploads/2026/a/f1.txt && echo "new upload" > uploads/2026/a/new1.txt && echo "asset edited" > asset.txt'); },
-      // 2: deletes (files and a whole directory)
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-2')\");db.execute('DELETE FROM notes WHERE id=1')"); await sh('cd /site && rm uploads/2026/a/f2.txt uploads/2026/a/f3.txt uploads/2026/a/f4.txt && rm -r uploads/2026/b'); },
-      // 3: a symlink to a directory is replaced by a real directory; a file becomes a directory
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-3')\")"); await sh('cd /site && rm lnk && mkdir lnk && echo "real now" > lnk/file.txt && chown 1000:1000 lnk lnk/file.txt && rm uploads/2026/a/f12.txt && mkdir uploads/2026/a/f12.txt && echo inner > uploads/2026/a/f12.txt/inner.txt'); },
-      // 4: renames (a directory, a file inside it, a directory inside da)
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-4')\");db.execute(\"INSERT INTO notes(body) VALUES('note-4')\")"); await sh('cd /site && mv uploads/2026 uploads/archive-2026 && mv uploads/archive-2026/a/f11.txt uploads/archive-2026/a/renamed11.txt && mv da/sub da/subdir'); },
-      // 5: small edits (the backup after folder renames is a full one)
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-5')\")"); await sh('cd /site && echo "edit after renames" > uploads/archive-2026/a/f5.txt'); },
-      // 6: two directories swap names; a directory becomes a file; metadata edits; a name with spaces and non-ASCII letters
       async () => { await sql("db.execute(\"INSERT INTO records VALUES('point-6')\");db.execute(\"UPDATE notes SET body='note-6' WHERE id>1\")"); await sh('cd /site && mv da swap-tmp && mv db da && mv swap-tmp db && rm -r uploads/archive-2026/a/f12.txt && echo "was a directory" > uploads/archive-2026/a/f12.txt && chmod 600 da/g.txt && chown 2000:2000 uploads/archive-2026/a/f13.txt && echo "unicode" > "uploads/ünï cöde name.txt"'); },
     ];
     const points = [];
@@ -130,8 +109,6 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
     for (let index = 0; index < changes.length; index++) {
       if (changes[index]) { await changes[index](); await healthy(); }
       const expected = await tree(source, app);
-      // Diagnostic for the "plan-changed" fallback: which parts of the container's inspect output differ from the
-      // previous backup. Only key paths and short values of the fixture container are printed (Env is skipped).
       const inspected = JSON.parse(await run('exec', source, 'docker', 'inspect', app))[0];
       const flat = (value, path = '', out = {}) => { if (value && typeof value === 'object') { for (const [key, item] of Object.entries(value)) if (path !== 'Config' || key !== 'Env') flat(item, path ? path + '.' + key : key, out); } else out[path] = String(value).slice(0, 60); return out; };
       const now = flat({ Id: inspected.Id, Image: inspected.Image, Config: inspected.Config, HostConfig: inspected.HostConfig, Mounts: inspected.Mounts, Networks: inspected.NetworkSettings.Networks });
@@ -145,7 +122,6 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
       const backup = db.prepare('SELECT * FROM backups WHERE job_id=?').get(job.id);
       createdBackups.push(backup.id);
       const link = linkOf(backup.id);
-      // Names only the reason code (no paths or secrets) so a chain that fell back to a full backup is explained in the log.
       const detail = JSON.parse(db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id).details || '{}').incremental ?? {};
       console.log(`Incremental fixture point ${index}: kind=${link?.backup_kind} position=${link?.chain_position} fullReason=${detail.fullReason ?? '-'} size=${mb(Number(backup.size))}`);
       assert.ok(link, 'Point ' + index + ' is part of a chain');
@@ -163,7 +139,6 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
     assert.deepEqual(kinds, ['0:full(feature-enabled)', '1:incremental', '2:incremental', '3:incremental', '4:incremental', '5:full(folders-renamed)', '6:incremental']);
     record('Incremental backups: a real site (database + uploads) makes a full backup and increments (folder renames force a new full backup) with edits, deletes, renames, two directories swapping names and a symlink to a directory replaced by a real directory; each package authenticates and the source keeps running');
 
-    // ---- Restore from every point ------------------------------------------------------------------------------------------
     const restoreAndCompare = async (point, index, options = {}) => {
       const plan = await planRestore(point.backup.id, { serverId: servers[1].id, ...options });
       assert.equal(plan.executable, true, JSON.stringify(plan.blockers));
@@ -173,7 +148,6 @@ export async function runIncrementalScenario({ run, until, hosts, servers, db, d
       await executeJob(job);
       const row = db.prepare('SELECT * FROM jobs WHERE id=?').get(job.id);
       if (row.status !== 'completed') {
-        // Fixture names only: show the directory-listing records of the failing package so the refusal can be judged.
         const encrypted = join(directory, 'diag-' + index + '.enc'), plain = join(directory, 'diag-' + index + '.tar.gz');
         await pipeline(await openRead(point.backup.path), createWriteStream(encrypted));
         await exec('node', ['scripts/decrypt-backup.js', encrypted, process.env.MASTER_KEY_FILE, plain], { maxBuffer: 1024 * 1024 });
@@ -200,12 +174,9 @@ ${listing}`);
     for (const [index, point] of points.entries()) await restoreAndCompare(point, index);
     record('Every one of the 7 restore points (the full backup and each increment) restores on a second host with a file tree, modes, owners, symlinks and database rows identical to the source when that backup was taken; copies have network none');
 
-    // ---- Recovery kit only: no DockNest database, API or ORDER.txt (docs/incremental-backups.md) -------------------------
-    // The kit is exported and restored like an owner would, and only its own files are used: master.key,
-    // recovery/decrypt-backup.js and recovery/helper.py. The packages are a plain copy of the site's storage folder.
     {
       const { exportRecoveryKit, restoreRecoveryKit } = await import('../src/recovery-kit.js');
-      const passphrase = randomBytes(24).toString('base64'); // throwaway, never printed
+      const passphrase = randomBytes(24).toString('base64');
       const kitFile = join(directory, 'incremental-kit.dkit'), kit = join(directory, 'incremental-kit'), storageCopy = join(directory, 'incremental-storage-copy');
       try {
         await exportRecoveryKit({ database: db, masterKey: process.env.MASTER_KEY_FILE, output: kitFile, passphrase, release: 'qa' });
@@ -217,14 +188,11 @@ ${listing}`);
           await pipeline(await openRead(point.backup.path), createWriteStream(join(storageCopy, fileOf(point))));
         }
         await run('cp', join(kit, 'recovery', 'helper.py'), target + ':/kit-helper.py');
-        // The tree script with another root; paths are reported as /site/... so they compare with the source.
         const treeAt = async root => {
           const script = TREE.replace("os.walk('/site')", `os.walk(${JSON.stringify(root)})`).replace("'file:/site/database.sqlite?mode=ro'", JSON.stringify(`file:${root}/database.sqlite?mode=ro`));
           const raw = JSON.parse(await run('exec', target, 'python3', '-c', script));
           return { files: Object.fromEntries(Object.entries(raw.files).map(([key, value]) => ['/site' + key.slice(root.length), value])), db: raw.db };
         };
-        // Point 4 ends the longest chain (edits, deletes, a symlink replaced by a folder, renames); point 6 is the increment
-        // after a new full backup in which two folders swap names.
         for (const index of [4, 6]) {
           const point = points[index], start = points.findLastIndex((item, k) => k <= index && item.link.backup_kind === 'full');
           const expectedIds = points.slice(start, index + 1).map(item => item.backup.id), decrypted = join(directory, 'kit-chain-' + index);
@@ -244,7 +212,6 @@ ${listing}`);
           await run('exec', target, 'rm', '-rf', '/kit-chain-' + index, '/kit-restore-' + index);
           await rm(decrypted, { recursive: true, force: true });
         }
-        // A missing package in the middle of the chain stops the kit before it writes anything.
         const middle = points[2], refusedOutput = join(storageCopy, 'refused');
         await rm(join(storageCopy, fileOf(middle)));
         const refusal = await exec(process.execPath, [join(kit, 'recovery', 'decrypt-backup.js'), '--chain', join(storageCopy, fileOf(points[4])), join(kit, 'master.key'), refusedOutput]).then(() => null, error => String(error.stderr));
@@ -258,7 +225,6 @@ ${listing}`);
       }
     }
 
-    // ---- Measured saving ---------------------------------------------------------------------------------------------------
     const rows = db.prepare('SELECT id,size FROM backups WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(createdBackups));
     const sizes = new Map(rows.map(row => [row.id, Number(row.size)]));
     const chains = points.map(point => ({ backupId: point.backup.id, kind: point.link.backup_kind, chainId: point.link.chain_id, position: point.link.chain_position }));
@@ -273,11 +239,9 @@ ${listing}`);
     console.log(`MEASURED incremental saving: full ${mb(fullSize)}, increments ${incrementSizes.map(mb).join(', ')}; stored ${mb(storedTotal)} for 7 restore points vs ${mb(fullEquivalent)} as 7 full backups (${percent}% saved, mount data only: committed snapshot images are saved in every package)`);
     record(`Measured on the fixture: 7 restore points stored in ${mb(storedTotal)} instead of ${mb(fullEquivalent)} as 7 full backups (${percent}% saved; the storage report counts ${mb(saving.bytesSaved)} saved)`);
 
-    // ---- Tampered package and missing link are refused before anything is sent -----------------------------------------
     const newest = points.at(-1);
     const readAll = async path => { const chunks = []; for await (const chunk of await openRead(path)) chunks.push(chunk); return Buffer.concat(chunks); };
     const put = async (path, data) => { await removeFile(path).catch(() => {}); const output = await openWrite(path); await new Promise((resolve, reject) => { output.once('error', reject); output.end(data, error => error ? reject(error) : resolve()); }); };
-    // Tries to restore `target`; returns the refusal text and whether it came at planning time or from the job.
     const refused = async target => {
       try {
         const plan = await planRestore(target.backup.id, { serverId: servers[1].id });
@@ -291,7 +255,6 @@ ${listing}`);
       } catch (error) { if (error.code === 'ERR_ASSERTION') throw error; return String(error.message); }
     };
     const containersBefore = await containersOnTarget(), directoriesBefore = await restoreDirectories();
-    // The longest chain is points 0-4: restore point 4 while a package in the middle (point 2) is damaged or gone.
     const longest = points[4], middle = points[2].backup, middlePath = middle.path, middleBytes = await readAll(middlePath);
     const tampered = Buffer.from(middleBytes); tampered[tampered.length >> 1] ^= 1;
     await put(middlePath, tampered);
@@ -311,9 +274,7 @@ ${listing}`);
     await restoreAndCompare(longest, 4);
     record('After the damaged package is put back, the end of the longest chain restores again and equals the source');
 
-    // ---- Restore test on the newest point ----------------------------------------------------------------------------------
     rt.testTiming.scale = 0.25; rt.testTiming.cancelPollMs = 200;
-    // The worker loop in this process for one restore test: tick, claim, run, until its result and clean-up are in.
     const driveTest = async testId => {
       const testDeadline = Date.now() + 20 * 60 * 1000;
       for (;;) {
@@ -331,7 +292,6 @@ ${listing}`);
     assert.ok(db.prepare("SELECT COUNT(*) AS n FROM backup_verification_history WHERE backup_id=? AND json_extract(evidence,'$.testId')=?").get(newest.backup.id, testId).n > 0, 'The restore test is recorded as evidence for the newest backup');
     record('A restore test on the newest point (an increment, so the whole chain) passes and is recorded as evidence for that backup');
 
-    // ---- 2.11.1 helper refuses a version 2 package ---------------------------------------------------------------------------
     const oldHelper = (await exec('git', ['show', 'v2.11.1:remote/helper.py'], { maxBuffer: 64 * 1024 * 1024 })).stdout;
     const oldHelperFile = join(directory, 'helper-2.11.1.py');
     await writeFile(oldHelperFile, oldHelper);
@@ -359,7 +319,6 @@ ${listing}`);
     await downgradeAttempt(points[1], 'downgrade-increment');
     record('The 2.11.1 helper refuses a version 2 package (a full package and an increment) with the plain message "Unsupported or incomplete backup" and restores nothing');
 
-    // ---- The S3 copies of the chain (made after the refusal checks: a restore may fall back to a verified copy of a damaged package, by design) ----------------------------------------------------------------------------------------
     const copyRow = id => db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(id, copyTargetId);
     const deadline = Date.now() + 10 * 60 * 1000;
     for (;;) {
@@ -372,19 +331,16 @@ ${listing}`);
     }
     for (const point of points) assert.equal(await verifyEncrypted(copyRow(point.backup.id).path), point.backup.checksum, 'The S3 copy is the same encrypted package');
 
-    // ---- Restore test from the S3 copy fails closed while the main packages are all there (docs/restore-tests.md, "Testing a copy") ----
     const newestChain = loadChain(newest.backup.id), parent = newestChain.at(-2);
     assert.ok(newestChain.length > 1 && parent, 'The newest point is an increment, so its copy test reads a chain');
     const copyTest = () => rt.createRestoreTest({ siteId, serverId: servers[1].id, sourceTargetId: copyTargetId, actor: 'qa' }).id;
     const beforeCopyTests = { containers: await containersOnTarget(), directories: await restoreDirectories() };
-    // The parent's copy is listed as not verified: the test stops at Check space and nothing reaches the test server.
     db.prepare("UPDATE backup_copies SET status='failed' WHERE backup_id=? AND target_id=?").run(parent.id, copyTargetId);
     const unlisted = await driveTest(copyTest());
     db.prepare("UPDATE backup_copies SET status='verified' WHERE backup_id=? AND target_id=?").run(parent.id, copyTargetId);
     assert.equal(unlisted.backup_id, newest.backup.id);
     assert.equal(unlisted.result, 'couldnt_run'); assert.equal(unlisted.failed_step, 'check_space'); assert.equal(unlisted.cleanup, 'done');
     assert.match(unlisted.reason, new RegExp(`^Backup ${parent.id}, which this backup builds on, has no verified copy on QA incremental copy S3`));
-    // The parent's object is gone from the bucket while its main package is intact: still no fallback to the main one.
     const parentCopyPath = copyRow(parent.id).path, parentCopyBytes = await readAll(parentCopyPath);
     await removeFile(parentCopyPath);
     const unreadable = await driveTest(copyTest());
@@ -398,7 +354,6 @@ ${listing}`);
     for (const id of [unlisted.id, unreadable.id]) assert.equal((await remote(servers[1], { operation: 'restore-test-status', testId: id })).present, false, 'The test server has nothing left from the refused test');
     record('A restore test from the S3 copy of an incremental chain is "couldn\'t run" when a link is not verified there (stopped at Check space, nothing sent) or its object is missing from the bucket (stopped at Copy backup, cleaned up), with the main packages intact: it never falls back to the main storage');
 
-    // ---- Restore from the S3 copy -------------------------------------------------------------------------------------------
     for (const backupId of createdBackups) await removeFile(db.prepare('SELECT path FROM backups WHERE id=?').get(backupId).path);
     const fromCopy = await restoreAndCompare(newest, points.length - 1);
     assert.equal(fromCopy.plan.source.role, 'copy', 'With every main package gone, the chain restores from the S3 copies');
@@ -406,7 +361,6 @@ ${listing}`);
     assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='restore.source_fallback' AND target=?").get(newest.backup.id), 'The fallback to the copy is audited');
     record('With every main package deleted from SFTP, the newest point restores from the S3 copies of the whole chain and equals the source at that time');
 
-    // ---- Restore test from the S3 copy passes with every main package gone ----------------------------------------------------
     const fromCopyTest = await driveTest(rt.createRestoreTest({ siteId, serverId: servers[1].id, sourceTargetId: copyTargetId, actor: 'qa', probe: { service: app, port: 8080, path: '/' } }).id);
     assert.equal(fromCopyTest.result, 'passed', fromCopyTest.reason ?? '');
     assert.equal(fromCopyTest.backup_id, newest.backup.id);

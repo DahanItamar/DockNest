@@ -1,5 +1,3 @@
-// Coverage view (docs/coverage-and-restore-check.md A4): classification, the skip list routes, audit, migration 19
-// and the Move refusal for a container an app on the new server already backs up. Discover is stubbed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';

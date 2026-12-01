@@ -47,7 +47,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await page.evaluate(()=>getComputedStyle(document.body).transitionDuration),'0s','Reduced motion disables fallback transitions');
     await page.emulateMedia({reducedMotion:'no-preference'});
-  // Isolated browser-only empty fixtures exercise UI navigation without creating an administrator.
   await page.route('**/api/auth/status', route => route.fulfill({ json: { authenticated: true, setupRequired: false, csrfToken: 'fixture', user: { name: 'Administrator', role: 'admin', email: 'ui-test@example.org' }, serverTime: Date.now(), idleExpiresAt: Date.now()+1800000, absoluteExpiresAt: Date.now()+28800000 } }));
   await page.route('**/api/access', route => route.fulfill({ json: { users: [], security: { idleMinutes: 30, absoluteHours: 8, invitationMinutes: 15 } } }));
   await page.route('**/api/auth/activity', route => route.fulfill({ json: { serverTime: Date.now(), idleExpiresAt: Date.now()+1800000, absoluteExpiresAt: Date.now()+28800000 } }));
@@ -59,9 +58,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.evaluate(async()=>{await Promise.race([Promise.allSettled(document.getAnimations().map(a=>a.finished)),new Promise(resolve=>setTimeout(resolve,500))]);});
   await page.screenshot({ path:path.join(screenshotDir,'dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('navigation').getByRole('button',{name:'Servers',exact:true}).click();
-  // Wizard requests stay inside browser fixtures; no real remote connection or key installation occurs.
   const prepared = await prepareServerKey();
-  // Backup defaults as a fresh install has them (nothing saved), and the schedule preview computed like the server does.
   await page.route('**/api/settings/backup-defaults', route => route.fulfill({json:{...LEGACY_BACKUP_DEFAULTS,saved:false}}));
   await page.route('**/api/settings/backup-defaults/preview', route => route.fulfill({json:previewRuns(route.request().postDataJSON())}));
   await page.route('**/api/servers/onboarding', route => route.fulfill({json:{reportCommand:serverReportCommand}}));
@@ -119,7 +116,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
     await dialog.waitFor({state:'hidden'});
   }
   assert.equal(saved,2,'Existing and dedicated key paths both submit verified connection details');
-  // Site discovery and save are browser fixtures; no containers are stopped or backed up.
   fixtureServers=[{id:'host-one',name:'Production'},{id:'host-two',name:'Other server'}];
   await page.route('**/api/servers/host-one/details',route=>{
     assert.equal(route.request().method(),'PATCH');
@@ -158,7 +154,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   const siteDialog=page.getByRole('dialog');
   assert.equal(await siteDialog.getByRole('button',{name:'Continue',exact:true}).isDisabled(),true);
   await siteDialog.getByLabel('Source server').selectOption('host-one');
-  // A stack a manager runs names it on its card (docs/site-setup.md); a plain container does not.
   await siteDialog.getByRole('region',{name:'shop',exact:true}).getByText('Managed by Dockge',{exact:true}).waitFor();
   assert.equal(await siteDialog.getByRole('region',{name:'blog',exact:true}).getByText(/Managed by/).count(),0);
   await siteDialog.getByRole('button',{name:'Select app shop',exact:true}).click();
@@ -195,7 +190,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByText('Advanced backup settings',{exact:true}).click();
   await siteDialog.getByLabel('App name',{exact:true}).fill('My shop');
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
-  await siteDialog.getByRole('heading',{name:'Backup plan'}).waitFor(); // Issue #314: the plan has its own step.
+  await siteDialog.getByRole('heading',{name:'Backup plan'}).waitFor();
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('checkbox',{name:/reviewed external dependencies/}).check();
   await siteDialog.getByRole('checkbox',{name:/normal stop/}).check();
@@ -229,7 +224,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Continue',exact:true}).click();
   await siteDialog.getByRole('checkbox',{name:/reviewed external dependencies/}).check();
   await siteDialog.getByRole('button',{name:'Save configuration',exact:true}).click();await siteDialog.waitFor({state:'hidden'});
-  // The saved app now owns shop and shop-db, so the wizard hides them; the next wizard checks run without it.
   const savedSites=fixtureSites;fixtureSites=[];await page.getByRole('button',{name:'Refresh dashboard'}).click();
   await page.getByRole('button',{name:'Add app',exact:true}).click();
   await siteDialog.getByLabel('Source server').selectOption('host-one');
@@ -249,7 +243,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await siteDialog.getByRole('button',{name:'Cancel',exact:true}).click();
   fixtureSites=savedSites;await page.getByRole('button',{name:'Refresh dashboard'}).click();
   let expectedSchedule='45 23 * * *';
-  // The Backup schedule dialog reads the app's backup type (issue #314); this app makes full backups.
   await page.route('**/api/sites/fixture-site/incremental',route=>route.fulfill({json:{siteId:'fixture-site',enabled:false,interval:6,fullNext:false,fullNextReason:null,fullNextMessage:null,available:true}}));
   await page.route('**/api/sites/fixture-site/policy',route=>{
     const body=route.request().postDataJSON();assert.equal(body.schedule,expectedSchedule);assert.equal(body.timezone,'Asia/Jerusalem');
@@ -257,7 +250,6 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   });
   await page.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Schedule'}).click();await page.getByRole('dialog').getByRole('checkbox',{name:'Automatic backups'}).check();await page.getByRole('dialog').locator('.choice-disclose').click();
   const scheduleDialog=page.getByRole('dialog');
-  // One schedule editor (web/schedule-editor.jsx): frequency tabs, a time field and the next runs.
   assert.equal(await scheduleDialog.getByRole('radio',{name:'Daily'}).isChecked(),true);
   await scheduleDialog.getByLabel('Time',{exact:true}).fill('23:45');
   await scheduleDialog.locator('.bd-preview b',{hasText:'Every day at 23:45'}).waitFor();

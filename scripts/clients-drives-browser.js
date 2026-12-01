@@ -1,7 +1,3 @@
-// Browser checks for the 3.0.0 screens: recovery time (overview, Map panel, Restore tests), Clients (list, editor, preview, PDF)
-// and cloud drives (provider list, sign-in paste, card, Reconnect, local folder). Runs the real server with the fake rclone from
-// tests/fake-rclone.js and fictional data only: no network, no account, no real provider.
-// Needs Chrome (TEST_BROWSER_CHANNEL to change it). SHOTS_DIR also writes pictures: light and dark at 1280, light at 390.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
@@ -31,7 +27,6 @@ function session(role) {
 const adminToken = session('admin'), viewerToken = session('viewer');
 db.prepare("INSERT INTO settings VALUES('worker_heartbeat',?)").run(JSON.stringify({ running: true, lastSeen: iso(now) }));
 
-// ---- fictional fleet -------------------------------------------------------------------------------------------------------
 const server = {};
 for (const name of ['Server 1', 'Server 2']) { server[name] = id(); db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(server[name], name, 'localhost', 22, 'root', 'synthetic', '0'.repeat(64), iso(now - 90 * DAY)); }
 const sites = {};
@@ -51,7 +46,6 @@ function test(site, backupId, result, finishedMs, steps = { copy_backup: 240, re
   let offset = 0;
   for (const [step, seconds] of Object.entries(steps)) { db.prepare("INSERT INTO restore_test_steps VALUES(?,?,'done',?,?,NULL)").run(testId, step, iso(finishedMs - 3600_000 + offset * 1000), iso(finishedMs - 3600_000 + (offset + seconds) * 1000)); offset += seconds; }
 }
-// A month of daily backups for the report (the previous calendar month), the newest backups for the cards.
 const today = new Date(now), prevStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1), prevDays = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0)).getUTCDate();
 const newest = {};
 for (const [name, missed] of [['Shop', 0], ['Wiki', 0], ['Ledger', 4], ['Media', 0], ['Notes', 0]]) {
@@ -65,13 +59,11 @@ test(sites.Wiki, newest.Wiki, 'passed', now - 5 * DAY, { copy_backup: 120, resto
 test(sites.Ledger, newest.Ledger, 'failed', now - 20 * DAY);
 test(sites.Media, newest.Media, 'passed', now - 41 * DAY, { copy_backup: 500, restore_copy: 800, start_containers: 150, check_health: 50 });
 test(sites.Notes, newest.Notes, 'passed', now - 2 * DAY, { copy_backup: 60, restore_copy: 90, start_containers: 20, check_health: 10 });
-// Tests inside the previous month, for the report.
 test(sites.Shop, newest.Shop, 'passed', prevStart + 27 * DAY + 3600_000);
 test(sites.Wiki, newest.Wiki, 'passed', prevStart + 20 * DAY + 3600_000, { copy_backup: 120, restore_copy: 180, start_containers: 40, check_health: 20 });
 test(sites.Ledger, newest.Ledger, 'failed', prevStart + 24 * DAY + 3600_000);
 const mail = id();
 db.prepare("INSERT INTO connections(id,provider,name,secret,settings,created_at,updated_at) VALUES(?,'email','Studio mail (SMTP)',?,?,?,?)").run(mail, seal(JSON.stringify({ password: 'fixture-password-0001' })), JSON.stringify({ host: 'smtp.example.com', port: 587, security: 'starttls', username: 'mailer', from: 'reports@example.com' }), iso(now), iso(now));
-// Cloud drive destinations in two states (a token JSON is only ever a fixture here).
 const TOKEN = { access_token: 'fixture-access-token-0001', token_type: 'Bearer', refresh_token: 'fixture-refresh-token-0001', expiry: '2031-01-01T00:00:00Z' };
 function drive(name, status, backend = 'drive') {
   const targetId = id();
@@ -97,8 +89,7 @@ try {
   const open = async (token, { width = 1280, height = 800, scheme = 'light' } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, acceptDownloads: true });
     await context.addCookies([{ name: 'dbm_session', value: token, url: base }]);
-    // The app keeps its own theme choice; set it the way the theme switch does.
-    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch { /* none */ } }, scheme);
+    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch {  } }, scheme);
     const page = await context.newPage(); page.setDefaultTimeout(12000); page.on('pageerror', error => failures.push('pageerror: ' + error.message));
     page.on('console', message => { if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) failures.push('console: ' + message.text()); });
     await page.goto(base);
@@ -115,7 +106,6 @@ try {
     const { context, page } = await open(adminToken, { width, height: width === 390 ? 844 : 800, scheme });
     const tag = (name) => shot(page, name, scheme, width);
 
-    // R1: the quiet recovery line under the last test.
     await page.locator('.dash-sites').scrollIntoViewIfNeeded();
     const line = page.locator('.dash-site', { hasText: 'Shop' }).first().locator('.rec-line');
     await line.waitFor({timeout:8000}).catch(async()=>{console.log((await page.locator('.dash-sites').innerText()).slice(0,800));if(shots)await page.screenshot({path:join(shots,'debug.png')});throw new Error('no recovery line')});
@@ -124,7 +114,6 @@ try {
     assert.equal(await page.locator('.dash-site', { hasText: 'Ledger' }).first().locator('.rec-line').count(), 0, 'no passed test, no recovery line');
     await tag('R1-card-recovery');
 
-    // R3: Restore tests dialog.
     await nav(page, 'Apps & Schedules');
     await page.getByRole('button', { name: /More actions for Shop/ }).first().click();
     await page.getByRole('menuitem', { name: 'Restore tests' }).click();
@@ -137,9 +126,7 @@ try {
     await tag('R3-test-card');
     await page.keyboard.press('Escape');
 
-    // R2: Map panel.
     await nav(page, 'Map');
-    // The canvas on desktop, a list on phones.
     if (width === 390) await page.getByText('Shop', { exact: true }).first().click(); else await page.locator(`[data-node="site:${sites.Shop}"]`).click();
     await page.locator('.rec-line', { hasText: 'Back in about 12 min' }).waitFor();
     assert.equal(await page.locator('.rec-legend li').count(), 3);
@@ -147,7 +134,6 @@ try {
     await context.close(); oauth.endAll();
   }
 
-  // ---- Clients -----------------------------------------------------------------------------------------------------------
   for (const [width, scheme] of matrix) {
     const { context, page } = await open(adminToken, { width, height: width === 390 ? 844 : 800, scheme });
     await nav(page, 'Clients');
@@ -159,7 +145,6 @@ try {
     assert.doesNotMatch(await page.locator('main').innerText(), /a@example.com|b@example.com/);
     await shot(page, 'C1-clients-list', scheme, width);
 
-    // C2: the editor, recipients masked, Up to 3, accents by name.
     await page.getByRole('button', { name: 'Edit Client A' }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit client' });
     assert.match(await dialog.innerText(), /a\*\*\*@example\.com, b\*\*\*@example\.com/);
@@ -171,7 +156,6 @@ try {
     await shot(page, 'C2-client-edit', scheme, width);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-    // C3: the preview, PDF and test email.
     await page.getByRole('button', { name: 'Make report for Client A' }).click();
     await page.getByRole('heading', { name: 'Client A report' }).waitFor();
     await page.locator('.cl-report tbody tr').first().waitFor();
@@ -189,7 +173,6 @@ try {
     }
     await context.close(); oauth.endAll();
   }
-  // A new client from scratch, with validation, and a viewer who sees no recipients and no edit.
   {
     const { context, page } = await open(adminToken);
     await nav(page, 'Clients');
@@ -223,7 +206,6 @@ try {
     await viewer.context.close();
   }
 
-  // ---- Cloud drives ------------------------------------------------------------------------------------------------------
   const pickProvider = async (page, name) => { await page.locator('.storage-dialog .cx-combo').click(); await page.getByRole('option', { name }).click(); };
   for (const [width, scheme] of matrix) {
     const { context, page } = await open(adminToken, { width, height: width === 390 ? 844 : 800, scheme });
@@ -249,7 +231,6 @@ try {
     const paste = dialog.getByLabel('Paste the address that failed to load'), address = `http://127.0.0.1:53682/?state=${state}&code=fixture-code-12345`;
     await paste.fill(address);
     await shot(page, 'D2-oauth-paste', scheme, width);
-    // Nothing pasted: Test & connect says what to do and sends no connect request.
     await paste.fill('');
     await dialog.getByRole('button', { name: 'Test & connect' }).click();
     await dialog.getByText('Paste the address from the sign-in step.').first().waitFor();
@@ -262,7 +243,6 @@ try {
     }
     await context.close(); oauth.endAll();
   }
-  // Token paste (B) and own app (C), then the other providers' fields and the local folder panel.
   {
     const { context, page } = await open(adminToken);
     await nav(page, 'Storage');
@@ -306,7 +286,6 @@ try {
     await shot(page, 'D5-local-folder', scheme, width);
     await context.close(); oauth.endAll();
   }
-  // D4: the token stopped working. The card says so, backups are paused, Reconnect is the main button and replaces the token.
   for (const [width, scheme] of matrix) {
     db.prepare("UPDATE storage_targets SET status='needs_reconnect' WHERE id=?").run(goodDrive);
     const { context, page } = await open(adminToken, { width, height: width === 390 ? 844 : 800, scheme });

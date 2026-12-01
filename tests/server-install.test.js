@@ -1,6 +1,3 @@
-// Install on server (docs/moving-sites.md): the allow-list, the preflight install field per distro, the API rules
-// (admin only, CSRF, re-verification, busy, unsupported, installed, no command from the client) and the worker job
-// against a fake helper. Real package installs are covered only by the Linux integration test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
@@ -40,7 +37,6 @@ function serverRow(name) {
 }
 const target = serverRow('new-srv');
 
-// The fake helper: reports a system, records requests and plays the install stages.
 const calls = [];
 let system = { os: { id: 'ubuntu', versionId: '24.04' }, packageManager: 'apt', installed: { nginx: false, docker: false, compose: false, certbot: false } };
 let installFault = null, offline = false;
@@ -61,7 +57,6 @@ transport.remote = async (server, request, onStage = () => {}) => {
 test.after(() => { transport.remote = original; listener.close(); });
 const installCalls = () => calls.filter(item => item.request.operation === 'install');
 
-// ---------- the allow-list and the per-distro field ----------
 test('the package table is distro packages only, and the helper has the identical table', async () => {
   const source = await readFile(new URL('../remote/helper/install.py', import.meta.url), 'utf8');
   const helperTable = JSON.parse(/INSTALL_PLAN_JSON=r'''(.*?)'''/s.exec(source)[1]);
@@ -80,7 +75,6 @@ test('the helper maps the name to fixed argv and never runs a shell or a downloa
 });
 
 const matrix = [
-  // [os id, version, manager, package, supported, command]
   ['ubuntu', '24.04', 'apt', 'nginx', true, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends nginx'],
   ['ubuntu', '24.04', 'apt', 'docker', true, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends docker.io'],
   ['ubuntu', '24.04', 'apt', 'compose', true, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends docker-compose-v2'],
@@ -96,7 +90,6 @@ const matrix = [
   ['rocky', '9.4', 'dnf', 'certbot', false, ''],
   ['almalinux', '9.4', 'dnf', 'docker', false, ''],
   ['rhel', '9.4', 'dnf', 'compose', false, ''],
-  // Git for launches from a repository (docs/launch-site.md): in every supported distro's own repositories.
   ['ubuntu', '24.04', 'apt', 'git', true, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends git'],
   ['debian', '12', 'apt', 'git', true, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends git'],
   ['fedora', '41', 'dnf', 'git', true, 'sudo dnf install -y git'],
@@ -159,7 +152,6 @@ test('preflight install field follows the distro, stays plain for unusual system
   assert.equal(checkFor(oldCompose, 'compose')[0].install, undefined, 'an old Compose is updated by hand, never installed over');
 });
 
-// ---------- the API ----------
 const url = `/servers/${target}/install`;
 test.beforeEach(() => { calls.length = 0; installFault = null; offline = false; system = { os: { id: 'ubuntu', versionId: '24.04' }, packageManager: 'apt', installed: { nginx: false, docker: false, compose: false, certbot: false } }; db.prepare('DELETE FROM server_installs').run(); db.prepare('DELETE FROM rate_limits').run(); });
 
@@ -236,7 +228,6 @@ test('a server with a running job, an active move or another install is busy', a
   db.prepare('DELETE FROM site_moves WHERE site_id=?').run(siteId); db.prepare('DELETE FROM jobs WHERE site_id=?').run(siteId); db.prepare('DELETE FROM sites WHERE id=?').run(siteId);
 });
 
-// ---------- the worker ----------
 test('the worker plays the stages into the four steps and finishes completed', async () => {
   const { job } = await (await post(user('admin'), url, { package: 'docker' })).json();
   const claimed = installs.claimInstall();
@@ -288,7 +279,6 @@ test('schema v7 only adds the server_installs table', () => {
   assert.equal(typeof migrate, 'function');
 });
 
-// ---------- review fixes ----------
 test('Docker offered by the system below what the site needs is not installable, with a plain reason and the official docs', () => {
   const facts = { os: { id: 'ubuntu', versionId: '24.04' }, packageManager: 'apt', candidates: { docker: '26.1' } };
   const multi = plan.installInfo(facts, 'docker', { needDockerMajor: 28 });
@@ -366,7 +356,6 @@ test('an install never starts while a move touches its server, and a move never 
   assert.equal(installs.claimInstall(), undefined, 'the worker leaves the install queued while the move is active');
   db.prepare("UPDATE site_moves SET state='cleaned' WHERE id=?").run(moveId);
   assert.equal(installs.claimInstall().id, job.id);
-  // The install is now running on the target: a draft move to it, or from it, cannot start.
   for (const [source, destination] of [[other, target], [target, other]]) {
     const draft = randomUUID();
     insertMove(draft, source, destination, 'draft');

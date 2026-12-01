@@ -1,6 +1,3 @@
-// Migration 10 (docs/alert-channels.md, "Data model" and "Migrating 2.8 alerts"): new tables only, the 2.8 tables frozen
-// byte for byte, sealed values copied without opening them (these fixtures are not even valid ciphertext), ids kept,
-// idempotent, an interrupted upgrade leaves 2.9 untouched, and 2.9 code still starts on the result.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,14 +20,12 @@ async function withDatabase(upTo, work) {
     await work(db, file);
   } finally { db?.close(); await rm(directory, { recursive: true, force: true }); }
 }
-// Fake sealed values: never opened by the migration, so they need not decrypt.
 const SEALED = { bot: 'c2VhbGVkLWZpeHR1cmUtYm90LW5vdC1hLXJlYWwtdG9rZW4=', spare: 'c2VhbGVkLWZpeHR1cmUtc3BhcmU=', mail: 'c2VhbGVkLWZpeHR1cmUtbWFpbC1hY2NvdW50' };
 const credential = (db, id, kind, name, config, at = '2026-10-01T00:00:00.000Z', test = null) => db.prepare('INSERT INTO alert_credentials(id,kind,name,config,created_at,updated_at,last_test,last_test_at,last_error) VALUES(?,?,?,?,?,?,?,?,?)').run(id, kind, name, config, at, at, test, test ? at : null, test === 'failed' ? 'Telegram refused the check.' : null);
 const channel = (db, id, kind, name, config, credentialId, at, result = null) => db.prepare('INSERT INTO alert_channels(id,kind,name,config,credential_id,created_at,updated_at,last_result,last_result_at,last_error) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, kind, name, typeof config === 'string' ? config : JSON.stringify(config), credentialId, at, at, result, result ? at : null, result === 'failed' ? 'Telegram refused the message.' : null);
 const rule = (db, id, channelId, kind, sourceId, events, enabled = 1) => db.prepare('INSERT INTO alert_rules(id,channel_id,source_kind,source_id,events,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id, channelId, kind, sourceId, JSON.stringify(events), enabled, '2026-10-02T00:00:00.000Z', '2026-10-02T00:00:00.000Z');
 const queued = (db, id, channelId, key, status, created, finished = null) => db.prepare('INSERT INTO alert_queue(id,channel_id,event,dedupe_key,message,status,attempts,next_attempt_at,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, channelId, key.split(':')[0], key, `Backup failed: ${id}`, status, status === 'pending' ? 0 : 1, Date.parse(created), created, finished);
 
-// A realistic 2.8/2.9 alert setup with every case the copy has to handle.
 function realistic(db) {
   credential(db, 'cred-bot', 'telegram', 'Home bot', SEALED.bot, '2026-10-01T00:00:00.000Z', 'ok');
   credential(db, 'cred-spare', 'telegram', 'Spare bot', SEALED.spare, '2026-10-01T01:00:00.000Z');
@@ -44,8 +39,8 @@ function realistic(db) {
   channel(db, 'node-corrupt', 'telegram', 'Broken config', '{not json', 'cred-bot', '2026-10-01T09:00:00.000Z');
   channel(db, 'node-silent', 'telegram', 'No lines', { chatId: '-1004' }, 'cred-bot', '2026-10-01T10:00:00.000Z');
   rule(db, 'line-1', 'node-family', 'docknest', null, ['backup.failed', 'update.available']);
-  rule(db, 'line-2', 'node-work', 'site', 'deleted-site-id', ['backup.failed']); // the site is gone: the line simply never matches
-  rule(db, 'line-3', 'node-mail', 'server', 'deleted-server-id', ['server.unreachable'], 0); // disabled
+  rule(db, 'line-2', 'node-work', 'site', 'deleted-site-id', ['backup.failed']);
+  rule(db, 'line-3', 'node-mail', 'server', 'deleted-server-id', ['server.unreachable'], 0);
   rule(db, 'line-4', 'node-orphan', 'docknest', null, ['backup.failed']);
   queued(db, 'q-sent', 'node-family', 'move.finished:occ:move:1:completed:', 'sent', '2026-10-26T08:00:00.000Z', '2026-10-26T08:00:01.000Z');
   queued(db, 'q-pending', 'node-work', 'backup.failed:site:x', 'pending', '2026-10-27T07:59:00.000Z');
@@ -68,7 +63,6 @@ test('a fresh install gets the new tables, empty, and the import marker', () => 
 test('a 2.9.0 install with no alerts gains only the new objects and keeps every row and setting', () => withDatabase(9, async (db, file) => {
   db.prepare("INSERT INTO settings VALUES('probe','kept')").run();
   const before = schema(db), settings = rows(db, 'settings', 'key').filter(row => row.key !== 'schema_compat_floor');
-  // Migration 10 alone (2.10.0); later migrations add their own objects and have their own tests.
   const upTo10 = migrations.slice(0, 10), result = migrate(db, { file, list: upTo10, now: () => new Date('2026-10-27T08:00:00.000Z'), log: quiet });
   assert.equal(result.from, 9); assert.equal(result.to, 10); assert.match(result.snapshot, /state-v9-to-v10-/);
   for (const row of before) assert.deepEqual(schema(db).find(item => item.name === row.name), row, 'existing objects keep their definition');
@@ -87,7 +81,6 @@ test('2.8 alerts are copied: grouped by destination, sealed bytes identical, ids
   for (const table of legacyTables) assert.deepEqual(rows(db, table), frozen[table], `${table} is not changed`);
   const connections = rows(db, 'connections', 'created_at,id');
   const byId = Object.fromEntries(connections.map(row => [row.id, row]));
-  // One bot, chats -1001 (two nodes) and -1002: two Connections. The first keeps the credential's id and name.
   assert.equal(byId['cred-bot'].name, 'Home bot'); assert.equal(byId['cred-bot'].settings, '{"chatId":"-1001"}');
   const work = connections.find(row => row.settings === '{"chatId":"-1002"}');
   assert.equal(work.name, 'Home bot (Work chat)'); assert.notEqual(work.id, 'cred-bot');
@@ -96,9 +89,7 @@ test('2.8 alerts are copied: grouped by destination, sealed bytes identical, ids
   for (const row of [byId['cred-bot'], work, silent]) { assert.equal(row.secret, SEALED.bot, 'sealed bytes copied as they are'); assert.equal(row.origin, 'legacy:cred-bot'); assert.equal(row.private_ok, 0); assert.equal(row.provider, 'telegram'); }
   assert.equal(byId['cred-bot'].last_test, 'ok', 'the credential test result is kept');
   assert.equal(byId['cred-bot'].last_send, 'ok'); assert.equal(work.last_send, 'failed'); assert.equal(work.last_error, 'Telegram refused the message.');
-  // An unused credential: empty settings, sends nothing until completed.
   assert.deepEqual({ ...byId['cred-spare'], created_at: undefined, updated_at: undefined }, { id: 'cred-spare', provider: 'telegram', name: 'Spare bot', secret: SEALED.spare, settings: '{}', origin: 'legacy:cred-spare', private_ok: 0, created_by: null, updated_by: null, created_at: undefined, updated_at: undefined, last_test: null, last_test_at: null, last_send: null, last_send_at: null, last_error: null });
-  // Email: the whole SMTP account stays the sealed value; recipients and prefix are plain settings; the relay rule is kept.
   assert.equal(byId['cred-mail'].provider, 'email'); assert.equal(byId['cred-mail'].secret, SEALED.mail); assert.equal(byId['cred-mail'].private_ok, 1);
   assert.deepEqual(JSON.parse(byId['cred-mail'].settings), { to: ['me@example.com', 'ops@example.com'], subjectPrefix: '[Home]' });
   assert.equal(connections.length, 5);
@@ -114,7 +105,6 @@ test('2.8 alerts are copied: grouped by destination, sealed bytes identical, ids
   assert.deepEqual({ ...outbox[1], expires_at: undefined }, { id: 'q-sent', connection_id: 'cred-bot', node_id: 'node-family', event: 'move.finished', dedupe_key: 'move.finished:occ:move:1:completed:', message: 'Backup failed: q-sent', payload: null, status: 'sent', attempts: 1, next_attempt_at: Date.parse('2026-10-26T08:00:00.000Z'), expires_at: undefined, created_at: '2026-10-26T08:00:00.000Z', finished_at: '2026-10-26T08:00:01.000Z' });
   assert.equal(outbox[0].connection_id, work.id); assert.equal(outbox[0].payload, null); assert.equal(outbox[0].expires_at, Date.parse('2026-10-28T07:59:00.000Z'));
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0); assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-  // Idempotent: a second copy (or a repeated start) adds nothing.
   const snapshot = ['connections', 'alert_nodes', 'alert_lines', 'alert_outbox'].map(table => rows(db, table));
   importLegacyAlerts(db); migrate(db, { file, log: quiet });
   assert.deepEqual(['connections', 'alert_nodes', 'alert_lines', 'alert_outbox'].map(table => rows(db, table)), snapshot);
@@ -169,11 +159,9 @@ test('2.9.0 code keeps running on a migrated database: its schema check passes a
   realistic(db);
   migrate(db, { file, log: quiet });
   db.prepare("INSERT INTO connections(id,provider,name,secret,settings,origin,created_at,updated_at) VALUES('new','telegram','Made after the upgrade','c2VhbGVk','{\"chatId\":\"-1009\"}',NULL,'2026-10-28','2026-10-28')").run();
-  // The 2.9.0 list ends at migration 9: an additive newer schema is accepted without changes.
   const messages = [];
   assert.deepEqual(migrate(db, { file, list: migrations.slice(0, 9), log: message => messages.push(message) }), { from: schemaVersion, to: schemaVersion, snapshot: null });
   assert.match(messages[0], /only adds compatible objects/);
-  // The exact queries 2.9.0's alert store and delivery run.
   assert.equal(db.prepare("SELECT * FROM alert_rules WHERE enabled=1").all().length, 3);
   assert.equal(db.prepare('SELECT id,name FROM alert_channels WHERE credential_id=? ORDER BY name').all('cred-bot').length, 6);
   assert.equal(db.prepare("SELECT * FROM alert_queue WHERE status='pending' AND next_attempt_at<=? ORDER BY next_attempt_at,created_at LIMIT ?").all(Date.now(), 20).length, 2);

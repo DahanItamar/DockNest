@@ -1,20 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { helperArgv, helperCommand, identityFor, bindNasGate, LEGACY_HOST_COMMAND, LOADER, quote, CommandRefused } from '../src/nas/command.js';
-bindNasGate(() => true); // the gate itself is tested in nas-gates.test.js
+bindNasGate(() => true);
 import { computeMounts, checkMountPath, MountRefused } from '../src/nas/mounts.js';
 import { prepareHelper, setSudoAuditSink, auditSudo } from '../src/nas/run.js';
 import { detectNas, parseUnraidVersion, parseSynologyVersion, parseTrueNasVersion, trueNasSupported, pythonUsable, chooseStagingBase } from '../src/nas/detect.js';
 import { checkNas, withoutNasFacts } from '../src/nas/readiness.js';
 import { HELPER_RUNTIME_IMAGE_ID } from '../shared/helper-runtime.js';
 
-// A fake image ID built at runtime (no hash literals in the repository).
 const fakeId = 'sha256:' + 'ab'.repeat(32);
 
 test('existing servers keep the exact legacy command', () => {
   assert.equal(helperCommand({ identity: 'root', runtime: 'host' }), LEGACY_HOST_COMMAND);
   assert.equal(prepareHelper({ username: 'root', capabilities: '{"uid":0}' }, { operation: 'test' }).command, LEGACY_HOST_COMMAND);
-  // A non-root user on a server that is not a NAS never gets sudo.
   const odd = prepareHelper({ username: 'ops', capabilities: { uid: 1000 } }, { operation: 'test' });
   assert.equal(odd.identity, 'root'); assert.equal(odd.command, LEGACY_HOST_COMMAND);
 });
@@ -83,7 +81,6 @@ test('identityFor only offers sudo on a detected NAS', () => {
   assert.equal(identityFor({ username: 'x', capabilities: 'not json' }).identity, 'root');
 });
 
-// A fake server: files by path, commands by prefix.
 function fakeRun({ files = {}, python = null, docker = null, image = null, sudoOk = true, existing = [], free = 500 * 1024 ** 2 * 100, authKeys = true } = {}) {
   const calls = [];
   const run = async argv => {

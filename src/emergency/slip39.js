@@ -1,10 +1,3 @@
-// SLIP-0039 (https://github.com/satoshilabs/slips/blob/master/slip-0039.md): Shamir's secret sharing over GF(256) with
-// mnemonic shares, implemented from the specification and checked against its official vectors
-// (tests/fixtures/slip39-vectors.json). Node built-ins only, so the offline tool can carry it (src/emergency/bundle.js).
-// - generateMnemonics makes ONE group (group threshold 1 of 1) with a member threshold K of N, as the specification
-//   recommends for a basic K-of-N scheme. combineMnemonics accepts every valid two-level set, as the vectors require.
-// - GF(256) uses exp/log tables. That is not constant time; it is acceptable here because a split or a join is one
-//   short local operation on the owner's or a holder's own machine, with no attacker able to time it repeatedly.
 import { randomBytes, randomInt, createHmac, pbkdf2Sync } from 'node:crypto';
 import { WORDS } from './wordlist.js';
 
@@ -16,14 +9,12 @@ const SECRET_INDEX = 255, DIGEST_INDEX = 254, DIGEST_BYTES = 4, ROUNDS = 4, BASE
 const MIN_WORDS = METADATA_WORDS + Math.ceil((MIN_SECRET_BYTES * 8) / RADIX_BITS);
 const WORD_INDEX = new Map(WORDS.map((word, index) => [word, index]));
 
-// ---- GF(256), Rijndael polynomial x^8 + x^4 + x^3 + x + 1, generator 3 -----------------------------------------
 const EXP = new Uint8Array(255), LOG = new Uint8Array(256);
 for (let index = 0, value = 1; index < 255; index++) {
   EXP[index] = value; LOG[value] = index;
   value ^= value << 1;
   if (value & 0x100) value ^= 0x11b;
 }
-// Lagrange interpolation at x of the points (x_i, y_i), byte by byte. LOG[0] is 0, so the j = i term adds nothing.
 export function interpolate(shares, x) {
   const xs = new Set(shares.map(share => share.x));
   if (xs.size !== shares.length) fail('Share indices must be unique.');
@@ -54,7 +45,6 @@ function recoverSecret(threshold, shares) {
   return secret;
 }
 
-// ---- Passphrase encryption: a four-round Feistel network with PBKDF2-HMAC-SHA256 ---------------------------------------
 const passphraseBytes = passphrase => {
   if (typeof passphrase !== 'string' || !/^[\x20-\x7e]*$/.test(passphrase)) fail('The passphrase must contain only printable ASCII characters.');
   return Buffer.from(passphrase, 'ascii');
@@ -72,7 +62,6 @@ function feistel(input, passphrase, exponent, identifier, extendable, order) {
 const encrypt = (secret, passphrase, exponent, identifier, extendable) => feistel(secret, passphrase, exponent, identifier, extendable, [0, 1, 2, 3]);
 export const decrypt = (encrypted, passphrase, exponent, identifier, extendable) => feistel(encrypted, passphrase, exponent, identifier, extendable, [3, 2, 1, 0]);
 
-// ---- RS1024 checksum ---------------------------------------------------------------------------------------------
 const GEN = [0xe0e040, 0x1c1c080, 0x3838100, 0x7070200, 0xe0e0009, 0x1c0c2412, 0x38086c24, 0x3090fc48, 0x21b1f890, 0x3f3f120];
 function polymod(values) {
   let checksum = 1;
@@ -87,7 +76,6 @@ const customization = extendable => [...(extendable ? 'shamir_extendable' : 'sha
 const createChecksum = (data, extendable) => { const value = polymod([...customization(extendable), ...data, 0, 0, 0]) ^ 1; return [2, 1, 0].map(shift => (value >>> (10 * shift)) & 1023); };
 const checksumValid = (data, extendable) => polymod([...customization(extendable), ...data]) === 1;
 
-// ---- Share <-> mnemonic -----------------------------------------------------------------------------------------
 const toWords = (value, count) => Array.from({ length: count }, (_, index) => Number((value >> BigInt(RADIX_BITS * (count - 1 - index))) & 1023n));
 const fromWords = words => words.reduce((value, word) => (value << BigInt(RADIX_BITS)) | BigInt(word), 0n);
 function encodeShare(share) {
@@ -115,7 +103,6 @@ export function decodeMnemonic(mnemonic) {
   return share;
 }
 
-// One group, member threshold K of N: each part is 33 words for a 256-bit secret. Returns the parts in member order.
 export function generateMnemonics({ secret, threshold, count, passphrase = '', exponent = 1, extendable = true, identifier = randomInt(0, 2 ** ID_BITS) }) {
   if (!Buffer.isBuffer(secret) || secret.length < MIN_SECRET_BYTES || secret.length % 2) fail('The secret must be at least 128 bits and a multiple of 16 bits.');
   if (!Number.isInteger(threshold) || !Number.isInteger(count) || threshold < 2 || threshold > count || count > MAX_SHARES) fail('Use a threshold of at least 2 and at most the number of parts, up to 16 parts.');
@@ -125,7 +112,6 @@ export function generateMnemonics({ secret, threshold, count, passphrase = '', e
   return { identifier, mnemonics: members.map(member => encodeShare({ identifier, extendable, exponent, groupIndex: 0, groupThreshold: 1, groupCount: 1, memberIndex: member.x, memberThreshold: threshold, value: member.value })) };
 }
 
-// Checks every rule of "Combining the shares" before any interpolation, then returns the master secret.
 export function combineMnemonics(mnemonics, passphrase = '') {
   if (!Array.isArray(mnemonics) || !mnemonics.length) fail('The list of parts is empty.');
   const shares = mnemonics.map(decodeMnemonic), [first] = shares;

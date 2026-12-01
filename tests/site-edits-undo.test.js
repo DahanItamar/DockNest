@@ -1,5 +1,3 @@
-// Safe Edit: remove an environment variable, the apply time limit and Undo of a Compose replace (issue 187).
-// Same fake helper and worker as tests/site-edits.test.js; real Docker runs in scripts/integration-safe-edit.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -32,7 +30,6 @@ const SECRET = 'hunter2-SuperSecret-Value';
 const sha = text => createHash('sha256').update(text).digest('hex');
 const COMPOSE = 'services:\n  web:\n    image: shop:1.0\n    ports:\n      - "8080:80"\n  db:\n    image: postgres:16\n';
 
-// ---------- the fake helper ----------
 let answers = {}, calls = [];
 const loadAnswer = (text = COMPOSE) => ({ files: [{ path: '/srv/shop/compose.yaml', inode: 11, sha256: sha(text), text }], env: [{ file: '/srv/shop/.env', keys: ['DB_PASSWORD', 'TAG'] }], services: [{ name: 'web', image: 'shop:1.0', ports: [{ host: 8080, container: 80, protocol: 'tcp', hostIp: '' }], frozen: false, healthcheck: true }, { name: 'db', image: 'postgres:16', ports: [], frozen: false, healthcheck: false }], composeVersion: '2.29.1', usable: { compose: true, env: true, ports: true, image: true }, reasons: {} });
 const verdict = (extra = {}) => ({ ok: true, verdict: { changed: ['services.web.image'], envChanged: { added: [], replaced: [], removed: [] }, imageChanged: true, newPorts: [], hashes: [{ path: '/srv/shop/compose.yaml', before: sha(COMPOSE), after: 'b'.repeat(64) }], reviewedModelSha256: 'c'.repeat(64), ...extra } });
@@ -63,7 +60,6 @@ se.editTransport.enqueueRestore = async (backupId, plan, actor) => {
   return { id: jobId };
 };
 
-// ---------- users and fixtures ----------
 function user(role, authenticatedAt = Date.now(), csrfHeader = true) {
   const userId = randomUUID(), token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(userId, userId + '@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), role, role);
@@ -90,7 +86,6 @@ async function apply(siteId, extra = {}, who = admin) {
   assert.equal(applied.status, 202, JSON.stringify(applied.body));
   return applied.body.edit.id;
 }
-// The worker: tick, claim and run. A claimed backup is completed as the real backup would (package + backups row).
 async function drive(rounds = 12, { onBackup = null } = {}) {
   for (let round = 0; round < rounds; round++) {
     se.tickSiteEdits();
@@ -110,16 +105,14 @@ const edit = editId => se.loadEdit(editId);
 const steps = editId => Object.fromEntries(se.loadSteps(editId).map(row => [row.step, row.state]));
 const ops = () => calls.map(call => call.operation);
 const everything = () => JSON.stringify(['site_edits', 'site_edit_steps', 'jobs', 'audit_events', 'alert_outbox', 'settings', 'site_compose_invocations'].map(table => db.prepare(`SELECT * FROM ${table}`).all()));
-// Each test starts with no unfinished work from the one before (edits of every site are ticked together).
 test.beforeEach(() => {
   answers = {}; calls = []; restores = []; now += 3600_000 * 2;
-  db.prepare("DELETE FROM rate_limits WHERE key LIKE 'site-edit-review:%'").run(); // the per-client review limit is tested by its own case
+  db.prepare("DELETE FROM rate_limits WHERE key LIKE 'site-edit-review:%'").run();
   db.prepare("UPDATE site_edits SET result='cancelled',state='cancelled' WHERE result IS NULL").run();
   db.prepare("UPDATE jobs SET status='completed' WHERE status IN ('queued','running','edit_queued','edit_running','edit_waiting')").run();
 });
 
 
-// ---------- helpers for these tests ----------
 const NEW = COMPOSE.replace('shop:1.0', 'shop:1.1');
 const NEWER = COMPOSE.replace('shop:1.0', 'shop:1.2');
 const FILE = '/srv/shop/compose.yaml';
@@ -128,7 +121,6 @@ const serve = text => { server = text; answers['edit-load'] = () => loadAnswer(s
 test.beforeEach(() => serve(COMPOSE));
 const replaceBody = (from, to) => ({ files: [{ path: FILE, sha256: sha(from), text: to }] });
 const checked = (from, to, extra = {}) => verdict({ imageChanged: false, changed: ['services.web.image'], hashes: [{ path: FILE, before: sha(from), after: sha(to) }], unsetRefs: [], ...extra });
-// Applies a Compose replace, drives it to the end and makes the server hold the new text.
 async function replaceCompose(siteId, from, to, who = admin) {
   answers['edit-check'] = () => checked(from, to);
   const reviewed = await review(siteId, replaceBody(from, to), who);
@@ -144,10 +136,8 @@ const detail = async (editId, who = admin) => (await json(await who('GET', `/sit
 const undoReview = async (editId, who = admin) => json(await who('POST', `/site-edits/${editId}/undo/review`, {}));
 const undoRow = editId => db.prepare('SELECT * FROM site_edit_undo WHERE edit_id=?').get(editId);
 
-// Ends unfinished edits the way the engine does (result written, undo copy settled), not by a raw UPDATE.
 const endEdits = () => { for (const row of db.prepare('SELECT id FROM site_edits WHERE result IS NULL').all()) { db.prepare("UPDATE site_edits SET result='cancelled',state='cancelled' WHERE id=?").run(row.id); db.prepare('DELETE FROM site_edit_undo WHERE edit_id=?').run(row.id); } };
 
-// ---------- the apply time limit ----------
 test('the apply time limit is 60 to 600 seconds and is stored on the edit; the default is 120', async () => {
   const { siteId } = site();
   answers['edit-check'] = () => checked(COMPOSE, NEW);
@@ -163,7 +153,6 @@ test('the apply time limit is 60 to 600 seconds and is stored on the edit; the d
   const normal = await send(); assert.equal(edit(normal.body.edit.id).time_limit_seconds, 120);
 });
 
-// ---------- removing an environment variable ----------
 const removal = (key = 'DB_PASSWORD') => ({ env: [{ file: '/srv/shop/.env', key, remove: true }] });
 const envCheck = (use, key = 'DB_PASSWORD') => () => verdict({ imageChanged: false, changed: [], envChanged: { added: [], replaced: [], removed: [key] }, hashes: [{ path: '/srv/shop/.env', before: 'd'.repeat(64), after: 'e'.repeat(64), keyed: true }], ...(use ? { envUse: { [key]: use } } : {}) });
 
@@ -184,7 +173,6 @@ test('removing a variable several services use names them; two, three and more r
   const { siteId } = site();
   const say = async services => { answers['edit-check'] = envCheck({ required: false, services }); return (await review(siteId, removal())).body.warnings.find(item => item.code === 'ENV_SHARED')?.message; };
   assert.equal(await say(['web', 'db']), 'DB_PASSWORD is used by web and db. Both lose it.');
-  // Only services the site really has are named; one reader is the plain removal warning.
   answers['edit-check'] = envCheck({ required: false, services: ['web', 'ghost'] });
   assert.equal((await review(siteId, removal())).body.warnings.some(item => item.code === 'ENV_SHARED'), false);
   const text = await import('../src/site-edits/state.js');
@@ -225,7 +213,6 @@ test('removing a variable: apply, journal and audit hold the key name only', asy
   assert.equal((await detail(done.id)).undo, null);
 });
 
-// ---------- undo of a Compose replace ----------
 test('undo: the newest applied replace can be undone; the undo is its own applied edit with a backup first', async () => {
   const { siteId } = site();
   const first = await replaceCompose(siteId, COMPOSE, NEW);
@@ -248,7 +235,6 @@ test('undo: the newest applied replace can be undone; the undo is its own applie
   assert.equal(undo.result, 'applied'); assert.equal(undo.changes.undoOf, first); assert.ok(undo.backup_id, 'backup first');
   assert.deepEqual(steps(undo.id), { backup: 'done', prepare: 'done', apply: 'done', check_health: 'done', roll_back: 'skipped', finish: 'done' });
   assert.equal((await detail(undo.id)).undoOf, first);
-  // History: the first edit can no longer be undone ("a newer change"), the undo itself can (redo).
   serve(COMPOSE);
   const older = await detail(first);
   assert.equal(older.undo.available, false); assert.equal(older.undo.newerAt, edit(undo.id).finished_at); assert.equal(older.actions.undo, false);
@@ -268,7 +254,6 @@ test('undo is refused when the Compose file changed outside DockNest; nothing is
   assert.equal(refused.body.error, 'The Compose file changed outside DockNest since this edit. Undoing now would overwrite those changes.');
   assert.equal(calls.some(call => call.operation === 'edit-check'), false);
   assert.equal(tokens.tokenCount(), 0);
-  // A file too large to read has no hash: refused too.
   answers['edit-load'] = () => ({ ...loadAnswer(NEW), files: [{ path: FILE, inode: 1, sha256: null, text: null }] });
   assert.equal((await undoReview(first)).body.code, 'UNDO_CHANGED');
   assert.equal(edit(first).result, 'applied');
@@ -287,7 +272,6 @@ test('undo is only for the newest applied edit: after another edit, the older on
 
 test('edits that did not end applied, and older edits, have no undo', async () => {
   const { siteId } = site();
-  // A change that does not come up is rolled back: nothing to undo.
   answers['edit-check'] = () => checked(COMPOSE, NEW);
   const reviewed = await review(siteId, replaceBody(COMPOSE, NEW));
   const applied = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
@@ -298,7 +282,6 @@ test('edits that did not end applied, and older edits, have no undo', async () =
   const rolled = edit(applied.body.edit.id);
   assert.equal(rolled.result, 'rolled_back'); assert.equal(undoRow(rolled.id), undefined);
   assert.equal((await detail(rolled.id)).undo, null); assert.equal((await undoReview(rolled.id)).body.code, 'UNDO_UNAVAILABLE');
-  // An edit from before this feature (applied, no undo copy) shows no undo button.
   delete answers['edit-poll'];
   const old = await replaceCompose(siteId, COMPOSE, NEW);
   db.prepare('DELETE FROM site_edit_undo WHERE edit_id=?').run(old);
@@ -355,12 +338,10 @@ test('undo keeps the guards of a Replace: a busy site refuses it and the token i
   assert.equal(tokens.tokenCount(), 1, 'put back for a busy site');
 });
 
-// ---------- review fixes ----------
 test('an undo that would put back a reference to a variable the edit removed is refused', async () => {
   const { siteId } = site();
   const WITH_REF = COMPOSE + '    environment:\n      PASS: ${DB_PASSWORD}\n';
   serve(WITH_REF);
-  // Edit 1 drops the reference (and DB_PASSWORD is gone from the env file): the undo would restore the empty secret.
   const first = await replaceCompose(siteId, WITH_REF, COMPOSE);
   answers['edit-check'] = () => checked(COMPOSE, WITH_REF, { unsetRefs: ['DB_PASSWORD'] });
   calls = [];
@@ -369,13 +350,10 @@ test('an undo that would put back a reference to a variable the edit removed is 
   assert.equal(refused.body.error, 'DB_PASSWORD is not set in the environment file, and the Compose file needs it. Set it first.');
   assert.equal(calls.find(call => call.operation === 'edit-check').checkUnsetRefs, true, 'the helper is asked');
   assert.equal(tokens.tokenCount(), 0);
-  // Without the helper\'s answer an undo fails closed.
   answers['edit-check'] = () => { const answer = checked(COMPOSE, WITH_REF); delete answer.verdict.unsetRefs; return answer; };
   assert.equal((await undoReview(first)).body.code, 'COMPOSE_INVALID');
-  // Nothing missing: it goes ahead.
   answers['edit-check'] = () => checked(COMPOSE, WITH_REF);
   assert.equal((await undoReview(first)).status, 200);
-  // A normal Replace never asks.
   calls = []; answers['edit-check'] = () => checked(COMPOSE, NEW);
   await review(siteId, replaceBody(COMPOSE, NEW));
   assert.equal(calls.find(call => call.operation === 'edit-check').checkUnsetRefs, undefined);
@@ -383,7 +361,6 @@ test('an undo that would put back a reference to a variable the edit removed is 
 
 test('files too big for the undo copy: the edit still applies, with a warning, and cannot be undone', async () => {
   const { siteId } = site();
-  // Ten files of 250 KB whose quotes double when escaped: the copy would not fit its table.
   const paths = Array.from({ length: 10 }, (_, index) => `/srv/shop/c${index}.yaml`);
   const before = '"'.repeat(250 * 1024), after = '#'.repeat(250 * 1024);
   answers['edit-load'] = () => ({ ...loadAnswer(COMPOSE), files: paths.map((path, index) => ({ path, inode: index + 1, sha256: sha(before), text: before })) });
@@ -397,7 +374,6 @@ test('files too big for the undo copy: the edit still applies, with a warning, a
   assert.equal(edit(applied.body.edit.id).result, 'applied');
   assert.equal(undoRow(applied.body.edit.id), undefined);
   assert.equal((await detail(applied.body.edit.id)).undo, null);
-  // A normal-size change keeps its copy and no warning.
   serve(COMPOSE);
   answers['edit-check'] = () => checked(COMPOSE, NEW);
   assert.equal((await review(siteId, replaceBody(COMPOSE, NEW))).body.warnings.some(item => item.code === 'NO_UNDO'), false);
@@ -412,7 +388,6 @@ test('the undo copy opens only for its own edit and site (authenticated data)', 
   assert.throws(() => open(sealed, `site_edit_undo:${randomUUID()}:${siteId}`));
   assert.throws(() => open(sealed, `site_edit_undo:${first}:${randomUUID()}`));
   assert.match(open(sealed, `site_edit_undo:${first}:${siteId}`), /shop:1\.0/);
-  // Moved to another edit's row, it does not open: the undo is refused instead of restoring the wrong files.
   const second = await replaceCompose(siteId, NEW, NEWER);
   db.prepare('UPDATE site_edit_undo SET payload=? WHERE edit_id=?').run(sealed, second);
   answers['edit-check'] = () => checked(NEWER, COMPOSE);

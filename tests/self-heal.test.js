@@ -1,7 +1,3 @@
-// Self-heal (docs/self-heal.md) against a fake helper, a fake SSH client and a fake clock: event validation, episodes,
-// the window, gap and limit, dedupe and throttle, the busy/maintenance/move/settle skips, claim ordering and the
-// queued-backup yield (no deadlock), restart outcomes, alerts, recovery after a worker restart, the purge, the stream
-// lifecycle with reconnect backoff (fake timers), and the API. Real Docker is covered by scripts/integration-self-heal.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -30,7 +26,6 @@ test.after(() => { streams.stopStreams(); listener.close(); });
 
 let now = Date.parse('2026-11-02T08:00:00.000Z');
 heal.healClock.now = () => now;
-// No real streams here: every server counts as connected unless a test says otherwise.
 const connectedServers = { all: true, set: new Set() };
 heal.healRunner.serverConnected = serverId => connectedServers.all || connectedServers.set.has(serverId);
 const at = (ms = now) => new Date(ms).toISOString();
@@ -96,7 +91,6 @@ test('an unhealthy container is restarted once per episode; healthy closes it; s
   healthy(f);
   assert.equal(healthy(f), null, 'only one recovered per episode');
   assert.deepEqual(history(f.siteId), ['shop-web-1:unhealthy', 'shop-web-1:restarted', 'shop-web-1:recovered']);
-  // Unknown containers and other sites' names never record anything.
   assert.equal(unhealthy(f, 'other'), null);
   assert.equal(heal.recordHealth({ siteId: f.siteId, serverId: f.serverId, container: 'shop-web-1', status: 'unhealthy', id: 'nope' }), null);
 });
@@ -105,7 +99,7 @@ test('window, 60 s gap and limit: exactly N restarts, then limit_reached and one
   const f = fixture('limits'); enable(f.siteId, { max: 2, window: 10 });
   for (let round = 0; round < 4; round++) {
     unhealthy(f); heal.tickSelfHeal(); await work();
-    now += 20_000; heal.tickSelfHeal(); await work(); // inside the gap: nothing
+    now += 20_000; heal.tickSelfHeal(); await work();
     now += 45_000; heal.tickSelfHeal(); await work();
   }
   assert.equal(restarts.length, 2, 'exactly N restarts');
@@ -114,7 +108,6 @@ test('window, 60 s gap and limit: exactly N restarts, then limit_reached and one
   assert.deepEqual(kinds.slice(4), ['shop-web-1:unhealthy', 'shop-web-1:limit_reached:limit'], 'one limit_reached per episode; further events add nothing');
   const audits = db.prepare("SELECT action,detail FROM audit_events WHERE target=? AND action LIKE 'self_heal.%' ORDER BY created_at,rowid").all(f.siteId).map(row => [row.action, JSON.parse(row.detail)]);
   assert.deepEqual(audits.map(([action, detail]) => [action, detail.firstInWindow ?? detail.reason]), [['self_heal.restarted', true], ['self_heal.restarted', false], ['self_heal.gave_up', 'limit']]);
-  // A new window: restarts again.
   now += 11 * 60_000; unhealthy(f); heal.tickSelfHeal(); await work();
   assert.equal(restarts.length, 3);
   assert.equal(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE target=? AND action='self_heal.restarted' ORDER BY created_at DESC,rowid DESC").get(f.siteId).detail).firstInWindow, true);
@@ -131,17 +124,14 @@ test('busy, queued work, maintenance, move and settle make a restart wait (recor
   assert.equal(heal.blockReason(f.siteId), 'settling'); assert.deepEqual(jobsOf(f.siteId), []);
   now += 91_000; heal.tickSelfHeal(); await work();
   assert.equal(restarts.filter(r => r.siteKey === f.siteId).length, 1, 'restarted after the settle time');
-  // Maintenance as DockNest last set it.
   db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'admin', 'maintenance.set', f.siteId, JSON.stringify({ enabled: true }), at());
   assert.equal(heal.blockReason(f.siteId), 'maintenance');
   now += 1000;
   db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'admin', 'maintenance.set', f.siteId, JSON.stringify({ enabled: false }), at());
   assert.equal(heal.blockReason(f.siteId), null);
-  // An unfinished move.
   const target = serverRow('skips-target');
   db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,'copying','{}','{}','x','admin',?,?)").run(randomUUID(), f.siteId, f.serverId, target, at(), at());
   assert.equal(heal.blockReason(f.siteId), 'moving');
-  // Safe Edit: queued, running, resting between health polls, and an unfinished edit between its steps.
   const g = fixture('skips-edit');
   for (const [status, reason] of [['edit_queued', 'work_queued'], ['edit_running', 'site_busy'], ['edit_waiting', 'site_busy']]) {
     const jobId = queueJob(g.siteId, { type: 'site-edit', status });
@@ -158,15 +148,13 @@ test('claim: heal jobs go first, are site-scoped, block their own site and never
   const serverId = serverRow('claim-host'), a = siteRow(serverId, 'claim-a'), b = siteRow(serverId, 'claim-b');
   enable(a); enable(b);
   const fa = { serverId, siteId: a }, fb = { serverId, siteId: b };
-  // A backup of site B runs on the shared server: site A still heals (site-scoped), but B's restart waits.
   const backupB = queueJob(b, { status: 'running' });
   unhealthy(fa); unhealthy(fb);
   assert.deepEqual(jobsOf(a), ['heal_queued/queued']); assert.deepEqual(jobsOf(b), [], 'B is busy');
-  const olderBackup = queueJob(siteRow(serverRow('other'), 'claim-other'), { status: 'queued' }); // older work on another server
+  const olderBackup = queueJob(siteRow(serverRow('other'), 'claim-other'), { status: 'queued' });
   db.prepare("UPDATE jobs SET created_at='2000-01-01T00:00:00.000Z' WHERE id=?").run(olderBackup);
   const first = claimJob();
   assert.equal(first.type, 'self-heal', 'heal jobs sort before older queued work'); assert.equal(first.site_id, a);
-  // While A's restart runs, a backup of A waits; site B's work and other servers are unaffected.
   const backupA = queueJob(a);
   assert.notEqual(db.prepare(CLAIMABLE_JOB_SQL).get()?.id, backupA);
   const editA = queueJob(a, { type: 'site-edit', status: 'edit_queued' });
@@ -174,7 +162,6 @@ test('claim: heal jobs go first, are site-scoped, block their own site and never
   db.prepare('DELETE FROM jobs WHERE id=?').run(editA);
   await executeJob({ ...first, status: 'heal_running' });
   db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE id IN (?,?)").run(at(), backupB, olderBackup);
-  // Queued heal plus queued backup for the same site: the heal yields (skipped), then the backup is claimed.
   db.prepare("DELETE FROM jobs WHERE id=? AND status='queued'").run(backupA);
   now += 200_000; unhealthy(fb); heal.tickSelfHeal();
   const healB = db.prepare("SELECT id FROM jobs WHERE site_id=? AND status='heal_queued'").get(b);
@@ -217,7 +204,6 @@ test('restart outcomes: failure counts and alerts as restarted, refusals are ski
     `self_heal.gave_up|Self-heal stopped: a watched container of outcomes on Ashburn-1 was recreated at ${recreatedAt}. Open DockNest to check it.`,
   ], 'only the first restart of the window and the gave_up alert; never stderr or hosts');
   for (const row of db.prepare('SELECT message,payload FROM alert_outbox').all()) assert.doesNotMatch(row.message + row.payload, /192\.0\.2|ECONNREFUSED|shop-web-1/);
-  // ...but tried again once the gap after it passed, without a new Docker event.
   restartAnswer = () => ({ outcome: 'restarted' }); now += 45_000; heal.tickSelfHeal(); await work();
   assert.equal(history(f.siteId).at(-1), 'shop-web-1:restarted');
 });
@@ -267,7 +253,7 @@ test('a disabled site, a removed site and a container no longer watched never re
 test('a restart queued by an event starts at once beside a long job of another site, never on a busy site', async () => {
   const serverId = serverRow('now-host'), a = siteRow(serverId, 'now-a'), b = siteRow(serverId, 'now-b');
   enable(a); enable(b);
-  const longBackup = queueJob(b, { status: 'running' }); // the worker loop is busy with site B's backup
+  const longBackup = queueJob(b, { status: 'running' });
   heal.healRunner.active = () => true;
   try {
     unhealthy({ serverId, siteId: a });
@@ -278,7 +264,6 @@ test('a restart queued by an event starts at once beside a long job of another s
     await heal.healRunner.running;
     assert.equal(restarts.length, 1, 'site B is busy: no restart');
     assert.match(history(b).at(-1), /skipped:site_busy$/);
-    // The gap: a second unhealthy inside 60 s schedules one re-check when the gap ends.
     const timers = []; heal.healClock.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.at(-1); }; heal.healClock.clearTimeout = () => {};
     now += 20_000; healthy({ serverId, siteId: a }); unhealthy({ serverId, siteId: a });
     assert.equal(timers.length, 1); assert.ok(timers[0].ms > 39_000 && timers[0].ms < 41_000, String(timers[0].ms));
@@ -295,13 +280,11 @@ test('one re-check is scheduled when a wait ends: the settle time, a failed rest
   const fire = async () => { const timer = timers.shift(); timer.fn(); await heal.healRunner.running; return timer.ms; };
   heal.healRunner.active = () => true;
   try {
-    // Settle: a backup of the site finished 30 s ago; one re-check at the end of the 2 minutes, then the restart.
     queueJob(f.siteId, { status: 'completed', finishedAt: at(now - 30_000) });
     unhealthy(f);
     assert.equal(timers.length, 1); assert.ok(Math.abs(timers[0].ms - 90_050) < 100, String(timers[0].ms));
     now += 90_100; await fire();
     assert.equal(restarts.filter(r => r.siteKey === f.siteId).length, 1, 'restarted when the settle time ended');
-    // A failed restart is retried once its gap has passed, with no new Docker event.
     healthy(f); now += 61_000; restartAnswer = () => ({ outcome: 'failed', code: 'exit_125' });
     unhealthy(f); await heal.healRunner.running;
     assert.match(history(f.siteId).at(-1), /restart_failed:exit_125$/);
@@ -309,10 +292,8 @@ test('one re-check is scheduled when a wait ends: the settle time, a failed rest
     assert.equal(timers.length, 1, 'one re-check for the gap'); assert.ok(timers[0].ms > 59_000 && timers[0].ms <= 60_100, String(timers[0].ms));
     now += 60_100; restartAnswer = () => ({ outcome: 'restarted' }); await fire();
     assert.equal(history(f.siteId).at(-1), 'shop-web-1:restarted', 'the failed restart was retried');
-    // Three attempts in this 10-minute window: the limit. One re-check when the oldest attempt leaves the window.
     healthy(f); now += 61_000; unhealthy(f);
     assert.match(history(f.siteId).at(-1), /limit_reached:limit$/);
-    // More events and ticks inside the window never give up again (once per container per window).
     for (let round = 0; round < 3; round++) { now += 20_000; healthy(f); unhealthy(f); heal.tickSelfHeal(); }
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE target=? AND action='self_heal.gave_up' AND json_extract(detail,'$.container')='shop-web-1'").get(f.siteId).n, 1, 'one gave_up in the window');
     assert.equal(history(f.siteId).filter(item => item.endsWith('limit_reached:limit')).length, 4, 'each new episode inside the window records its limit, without another gave_up');
@@ -334,7 +315,6 @@ test('an unreachable server is retried only while its stream is connected, so a 
     for (let round = 0; round < 5; round++) { now += 61_000; heal.tickSelfHeal(); await work(); }
     assert.equal(restarts.filter(r => r.siteKey === f.siteId).length, 1, 'not retried while the stream is down');
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE target=? AND action='self_heal.gave_up'").get(f.siteId).n, 0);
-    // The stream is back: the retry happens.
     connectedServers.set.add(f.serverId); restartAnswer = () => ({ outcome: 'restarted' });
     heal.tickSelfHeal(); await work();
     assert.equal(history(f.siteId).at(-1), 'shop-web-1:restarted');
@@ -355,7 +335,6 @@ test('2.14 and 2.15 exclusivity together: a server cleanup holds restarts and Sa
     assert.ok(!claimJob({ healOnly: true }));
   } finally { releaseCleanupHold(f.serverId); }
   assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get().id, heal, 'after the cleanup the restart goes first');
-  // Active restarts and edit steps make a cleanup wait, with a plain reason.
   assert.ok(busyReason(f.serverId));
   db.prepare("UPDATE jobs SET status='edit_waiting' WHERE id=?").run(edit);
   db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE id=?").run(at(), heal);
@@ -365,7 +344,6 @@ test('2.14 and 2.15 exclusivity together: a server cleanup holds restarts and Sa
   assert.equal(busyReason(f.serverId), 'A self-heal restart is running on this server.');
   db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE id=?").run(at(), running);
   assert.equal(busyReason(f.serverId), null);
-  // A running restart or Safe Edit step (also between health polls) holds a package install on its server.
   const installId = randomUUID();
   db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES(?,?,'docker','queued','queued','[]','admin',?)").run(installId, f.serverId, at());
   for (const status of ['heal_running', 'edit_running', 'edit_waiting']) {
@@ -377,7 +355,6 @@ test('2.14 and 2.15 exclusivity together: a server cleanup holds restarts and Sa
   db.prepare("UPDATE server_installs SET status='completed' WHERE id=?").run(installId);
 });
 
-// ---------- streams ----------
 class FakeChannel extends EventEmitter {
   constructor() { super(); this.stderr = new EventEmitter(); this.written = ''; this.closed = false; }
   write(text) { this.written += text; }
@@ -417,15 +394,12 @@ test('streams: one per server, opened and reopened on the tick when the fingerpr
   assert.equal(client.ended, false, 'stdin stays open');
   streams.syncStreams(); await tick();
   assert.equal(connects.length, 1, 'nothing changed: nothing reopens');
-  // A host-key re-pin (or a credential change) reopens it.
   db.prepare('UPDATE servers SET host_key=? WHERE id=?').run('1'.repeat(64), serverId);
   streams.syncStreams(); await tick();
   assert.equal(client.ended, true); assert.equal(connects.length, 2);
-  // A finished site job (backup, Safe Edit) reopens it, so the watched containers are re-resolved on connect.
   queueJob(a, { status: 'completed', finishedAt: at() });
   streams.syncStreams(); await tick();
   assert.equal(connects.length, 3);
-  // A server over the cap (for example a site moved onto it) watches what fits; the rest says why.
   const crowded = siteRow(serverId, 'stream-crowded');
   enable(crowded, { watched: Array.from({ length: 49 }, (_, index) => ({ name: 'c' + index, project: null, service: null })) });
   streams.syncStreams(); await tick();
@@ -433,7 +407,6 @@ test('streams: one per server, opened and reopened on the tick when the fingerpr
   assert.ok(sentLast.length <= 50, String(sentLast.length));
   assert.equal(Object.values(runtime().sites).filter(site => site.tooMany).length >= 1, true, 'the site that did not fit is marked');
   db.prepare('UPDATE self_heal_settings SET enabled=0 WHERE site_id=?').run(crowded);
-  // Turning both off closes it.
   db.prepare('UPDATE self_heal_settings SET enabled=0 WHERE site_id IN (?,?)').run(a, b);
   streams.syncStreams(); await tick();
   assert.equal(connects[2].client.ended, true); assert.equal(streams.openStreams().size, 0);
@@ -454,21 +427,19 @@ test('streams: snapshot, validation, dedupe, throttle, reconnect backoff on clos
   assert.deepEqual(runtime().sites[f.siteId].missing, ['shop-db-1']);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE target=? AND action='self_heal.gave_up' AND json_extract(detail,'$.reason')='recreated'").get(f.siteId).n, 1, 'a watched service that disappeared gives up with that reason');
   const event = { container: 'shop-web-1', status: 'unhealthy', at: 1, id: ID('a'), timeNano: 1762070400123456789 };
-  first.channel.send({ ...event, labels: { x: 1 } }); // unknown field: dropped
-  first.channel.send({ ...event, container: 'not-watched' }); // not watched: dropped
+  first.channel.send({ ...event, labels: { x: 1 } });
+  first.channel.send({ ...event, container: 'not-watched' });
   first.channel.send('not json');
   assert.deepEqual(history(f.siteId), []);
   first.channel.send(event);
-  first.channel.send(event); // same (ID, timeNano): deduped
+  first.channel.send(event);
   assert.deepEqual(history(f.siteId), ['shop-web-1:unhealthy']);
-  // Flapping: healthy then unhealthy inside 10 s are held, and only the latest acts when the window ends.
   first.channel.send({ ...event, status: 'healthy', timeNano: event.timeNano + 1e9 });
   first.channel.send({ ...event, status: 'unhealthy', timeNano: event.timeNano + 2e9 });
   assert.deepEqual(history(f.siteId), ['shop-web-1:unhealthy']);
   assert.equal(timers.length, 1);
   now += 10_000; await fire();
   assert.deepEqual(history(f.siteId), ['shop-web-1:unhealthy'], 'the latest state (unhealthy) was already open');
-  // A line over 4 KB closes the stream; the close schedules a reconnect with backoff.
   first.channel.send('{"x":"' + 'y'.repeat(5000) + '"}');
   assert.equal(first.ended, true);
   assert.equal(runtime().servers[f.serverId].state, 'connecting');
@@ -477,7 +448,6 @@ test('streams: snapshot, validation, dedupe, throttle, reconnect backoff on clos
   await fire(); assert.deepEqual(timers.map(timer => timer.ms), [10000]);
   await fire(); assert.deepEqual(timers.map(timer => timer.ms), [20000]);
   assert.equal(runtime().servers[f.serverId].reason, 'unreachable');
-  // Pin mismatch: off, never retried.
   connectAnswer = () => Object.assign(new Error('Handshake failed'), { hostKeyRejected: true });
   await fire();
   assert.equal(timers.length, 0); assert.deepEqual([runtime().servers[f.serverId].state, runtime().servers[f.serverId].reason], ['off', 'host_key']);
@@ -485,7 +455,6 @@ test('streams: snapshot, validation, dedupe, throttle, reconnect backoff on clos
   streams.stopStreams();
 });
 
-// ---------- API ----------
 function user(role) {
   const userId = randomUUID(), token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(userId, userId + '@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), role + ' user', role);
@@ -526,14 +495,12 @@ test('API: read for everyone, change for administrators with CSRF, 422 NO_HEALTH
   db.prepare("UPDATE settings SET value=? WHERE key='self_heal_runtime'").run(JSON.stringify({ servers: { [serverId]: { state: 'connected', reason: null } }, sites: { [siteId]: { missing: [], health: { 'shop-web-1': 'healthy' } } } }));
   const live = (await operator('GET', `/sites/${siteId}/self-heal`)).body;
   assert.deepEqual([live.stream.state, live.watched[0].health], ['connected', 'healthy']);
-  // Changing limits keeps the watched list (no server call); turning off needs no server.
   const calls = resolved.length;
   assert.equal((await admin('PUT', `/sites/${siteId}/self-heal`, { enabled: true, maxRestarts: 2, windowMinutes: 60 })).status, 200);
   assert.equal((await admin('PUT', `/sites/${siteId}/self-heal`, { enabled: false })).status, 200);
   assert.equal(resolved.length, calls);
   const audit = db.prepare("SELECT action,actor FROM audit_events WHERE target=? AND action LIKE 'self_heal.%' ORDER BY created_at,rowid").all(siteId).map(row => row.action);
   assert.deepEqual(audit, ['self_heal.enabled', 'self_heal.changed', 'self_heal.disabled']);
-  // History: newest first, keyset pages, plain sentences.
   for (let index = 0; index < 5; index++) db.prepare("INSERT INTO self_heal_events(id,site_id,server_id,container,kind,reason,at) VALUES(?,?,?,?,?,?,?)").run(randomUUID(), siteId, serverId, 'shop-web-1', index % 2 ? 'skipped' : 'unhealthy', index % 2 ? 'maintenance' : null, at(now + index * 1000));
   const page1 = await operator('GET', `/self-heal/events?siteId=${siteId}&limit=2`);
   assert.equal(page1.body.items.length, 2); assert.ok(page1.body.nextCursor);
@@ -546,20 +513,17 @@ test('API: read for everyone, change for administrators with CSRF, 422 NO_HEALTH
   assert.equal((await operator('GET', '/self-heal/events?after=bad')).status, 400);
   assert.equal((await operator('GET', `/sites/${siteId}/self-heal?limit=3`)).body.events.items.length, 3);
   assert.equal((await operator('GET', '/sites/00000000-0000-4000-8000-000000000000/self-heal')).status, 404);
-  // At most 50 watched containers per server, counted over every enabled site on it.
   const crowded = siteRow(serverId, 'api-crowded');
   db.prepare("INSERT INTO self_heal_settings(site_id,enabled,watched,updated_at) VALUES(?,1,?,?)").run(crowded, JSON.stringify(Array.from({ length: 50 }, (_, index) => ({ name: 'c' + index, project: null, service: null }))), at());
   resolveAnswer = () => ({ containers: [{ name: 'shop-web-1', project: 'shop', service: 'web', healthcheck: true }] });
   const full = await admin('PUT', `/sites/${siteId}/self-heal`, { enabled: true });
   assert.deepEqual([full.status, full.body.code, full.body.error], [422, 'TOO_MANY_CONTAINERS', 'Self-heal can watch up to 50 containers per server; this server would have 51.']);
   db.prepare('UPDATE self_heal_settings SET enabled=0 WHERE site_id=?').run(crowded);
-  // Self-heal jobs stay out of the site job lists.
   queueJob(siteId, { type: 'self-heal', status: 'completed' });
   const state = await operator('GET', '/jobs?limit=200');
   assert.equal(state.body.items.some(item => item.type === 'self-heal'), false);
 });
 
-// Last: halting is final for this process, like a worker that lost its lease.
 test('after the lease is lost, self-heal stops at once: no streams, no armed re-checks, nothing recorded or queued', async () => {
   streams.stopStreams(); connects.length = 0; timers.length = 0;
   db.exec('UPDATE self_heal_settings SET enabled=0');
@@ -571,22 +535,19 @@ test('after the lease is lost, self-heal stops at once: no streams, no armed re-
   try {
     streams.syncStreams(); await tick();
     assert.equal(streams.openStreams().size, 1);
-    // A re-check is armed (settle time after site work).
     queueJob(f.siteId, { status: 'completed', finishedAt: at(now - 30_000) });
     unhealthy(f);
     assert.equal(heal.armedRechecks(), 1);
     const pending = armed[0];
-    // What src/worker.js renew() does when the lease is lost: halt first, then close the streams.
     heal.healRunner.active = () => false;
     const newWorkerState = JSON.stringify({ servers: { other: { state: 'connected', reason: null } }, sites: {} });
-    db.prepare("UPDATE settings SET value=? WHERE key='self_heal_runtime'").run(newWorkerState); // written by the worker that took over
+    db.prepare("UPDATE settings SET value=? WHERE key='self_heal_runtime'").run(newWorkerState);
     heal.haltSelfHeal(); streams.stopStreams();
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='self_heal_runtime'").get().value, newWorkerState, 'the stream state of the new worker is not blanked');
     assert.equal(streams.openStreams().size, 0, 'no stream is open');
     assert.equal(heal.armedRechecks(), 0, 'no re-check is armed');
     assert.equal(armed.length, 0, 'the timer was cleared');
     assert.equal(connects[0].client.ended, true, 'the SSH connection was closed');
-    // Even a timer that fired late, a tick, an event or a sync does nothing now.
     const rows = history(f.siteId).length;
     pending.fn(); heal.tickSelfHeal(); now += 600_000; heal.tickSelfHeal();
     assert.equal(heal.recordHealth({ siteId: f.siteId, serverId: f.serverId, container: 'shop-db-1', status: 'unhealthy', id: ID('b') }), null);
@@ -594,7 +555,6 @@ test('after the lease is lost, self-heal stops at once: no streams, no armed re-
     assert.equal(streams.openStreams().size, 0); assert.equal(connects.length, 1);
     assert.equal(history(f.siteId).length, rows);
     assert.deepEqual(jobsOf(f.siteId), []);
-    // A late snapshot line from the closed connection changes nothing either.
     connects[0].client.channel.send({ watched: { index: 0, name: 'shop-web-1', id: ID('a') } }); connects[0].client.channel.send({ watching: 2 });
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='self_heal_runtime'").get().value, newWorkerState);
   } finally { heal.healRunner.active = () => false; }

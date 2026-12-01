@@ -8,9 +8,6 @@ import { ReportPreview } from './ReportPreview.jsx';
 import '../storage-targets.css';
 import './clients.css';
 
-// Operations, Clients (docs/client-reports.md): one card per client with its apps, its last report and the monthly email
-// state. Administrators add, edit and delete clients; everyone can open a report and download its PDF. A viewer's API answer
-// has no recipients and no schedule, so the card simply leaves the email line out. Loads once and after each change.
 export function ClientsPage({ api, user, sites = [], openNew = 0, onOpenConnections, onSessionExpired, onPreview }) {
   const client = useMemo(() => createClientsClient(api), [api]);
   const [data, setData] = useState(null), [error, setError] = useState(null), [dialog, setDialog] = useState(null), [view, setView] = useState(null), [note, setNote] = useState('');
@@ -19,9 +16,7 @@ export function ClientsPage({ api, user, sites = [], openNew = 0, onOpenConnecti
     try { setData(await client.list()); setError(null); } catch (e) { if (e.status === 401) return onSessionExpired?.(); setError(e); }
   }, [client]);
   useEffect(() => { load(); }, [load]);
-  // The header's Add client belongs to the list, so the page tells the shell when a report is open.
   useEffect(() => { onPreview?.(!!view); return () => onPreview?.(false); }, [!!view]);
-  // A click on the header's Add client before the list has loaded is kept and opens the dialog once it has.
   const handled = useRef(openNew);
   useEffect(() => { if (openNew !== handled.current && data && admin) { handled.current = openNew; setDialog({ kind: 'new' }); } }, [openNew, data, admin]);
   const close = () => { setDialog(null); setTimeout(() => opener.current?.focus?.(), 0); };

@@ -1,5 +1,3 @@
-// Domains on the Map: the tree (subdomain -> root domain -> server), moves that carry domains, and the drop rules
-// (docs/domains.md, "Moving apps from the Map"). Named use cases first, then a seeded random run over many maps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutDomains, groupDomains, ownersOf, registrableOf } from '../web/map/domains-model.js';
@@ -147,7 +145,6 @@ test('13. fifty domains on one server stay readable', () => {
 
 const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-// ---- Random maps. Seeded, so a failure can be repeated: DOMAIN_FUZZ_SEED=<seed> node --test tests/domains-moves.test.js ----
 const rng = seed => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const BASES = ['example.com', 'test.co.il', 'mysite.org', 'brand.co.uk', 'shop.com.au', 'x.io'], PREFIXES = ['', 'www', 'a', 'b', 'a.b', 'www.a', 'docs', 'leads', 'c.a.b'];
 const STATES = ['running', 'waiting_dns', 'done', 'cancelled', 'switched_back', 'failed', 'cleaned', 'needs_attention'];
@@ -169,7 +166,6 @@ function build(c) {
   const domains = layoutDomains(v, ids, { sites: c.sites, ...moveState(c.moves, c.edit) });
   return { domains, map: layoutMap(c.servers, c.sites, { domains }) };
 }
-// Returns a sentence for the first broken rule, or ''.
 function broken(c) {
   let built;
   try { built = build(c); } catch (error) { return 'threw: ' + (error.stack || error); }

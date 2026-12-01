@@ -6,12 +6,8 @@ import { COMPOSE_SNIPPET, LOCAL_DOCS, folderIssue, isOauthKind, labelOf, smbHost
 
 const PATH = '/storage-targets/rclone';
 const drivePhrase = { personal: 'Personal', business: 'Work or school', documentLibrary: 'SharePoint library' };
-// A sentence from the page itself (not from the API), so the parent shows it in the form error panel.
 const refuse = (message, field) => Object.assign(new Error(message), { handled: true, field });
 
-// Fields of one cloud drive, network share or local folder inside Connect storage. The parent owns the form, the name and the
-// Test & connect button; `build(name)` checks the fields, finishes the sign-in when there is one and resolves with the
-// request to send ({path, body}). `Field` is the app's labelled input.
 export const DriveFields = forwardRef(function DriveFields({ api, kind, guard, Field, disabled, onReady }, ref) {
   const [folder, setFolder] = useState('docknest');
   const [web, setWeb] = useState({ endpoint: '', vendor: 'nextcloud', username: '', password: '' });
@@ -19,7 +15,6 @@ export const DriveFields = forwardRef(function DriveFields({ api, kind, guard, F
   const [local, setLocal] = useState({ path: '', same: false, sameDisk: false });
   const [drives, setDrives] = useState(null), [driveId, setDriveId] = useState(''), [errors, setErrors] = useState({}), [copied, setCopied] = useState(false);
   const oauth = useRef(null);
-  // A local folder cannot be tested without a path, so Test & connect waits for one.
   useEffect(() => { onReady?.(kind === 'local' ? Boolean(local.path.trim()) : true); }, [kind, local.path]);
   const oauthKind = isOauthKind(kind);
   const mark = (field, message) => setErrors(message ? { [field]: message } : {});
@@ -33,7 +28,6 @@ export const DriveFields = forwardRef(function DriveFields({ api, kind, guard, F
       if (oauthKind) {
         const session = await oauth.current.complete();
         if (kind !== 'onedrive') return { path: PATH + '/connect', body: { backend: kind, sessionId: session.sessionId, ...common } };
-        // OneDrive has personal, work and library drives: use the only one, or ask which.
         let list = drives;
         if (!list) {
           try { list = (await api(`${PATH}/authorize/${encodeURIComponent(session.sessionId)}/drives`)).drives || []; } catch (e) { throw Object.assign(e, { handled: false }); }
@@ -60,12 +54,11 @@ export const DriveFields = forwardRef(function DriveFields({ api, kind, guard, F
       if (!local.path.trim()) { mark('path', 'Enter the folder path inside DockNest, for example /backups/usb.'); throw refuse('Enter the folder path inside DockNest, for example /backups/usb.', 'path'); }
       return { path: PATH.replace('/rclone', '') + '/local/connect', body: { name, path: local.path.trim(), root, acceptSameDisk: local.same } };
     },
-    // Called by the parent when the API says the folder shares a disk with DockNest.
     sameDisk() { setLocal(previous => ({ ...previous, sameDisk: true })); },
     ready: () => (kind === 'local' ? Boolean(local.path.trim()) : true),
   }), [api, kind, folder, web, smb, local, drives, driveId]);
 
-  async function copy() { try { await navigator.clipboard.writeText(COMPOSE_SNIPPET); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the snippet is selectable text */ } }
+  async function copy() { try { await navigator.clipboard.writeText(COMPOSE_SNIPPET); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch {  } }
   const folderField = <Field label={kind === 'local' ? 'Subfolder for backups' : kind === 'smb' ? 'Folder in the share' : kind === 'webdav' ? 'Folder on the server' : 'Folder in the drive'} name="driveFolder" value={folder} onChange={e => { setFolder(e.target.value); setErrors({}); }} maxLength={200} autoComplete="off" spellCheck={false} error={errors.folder} help="DockNest keeps its backups in this folder. It is created if it is missing." />;
 
   return <div className="dr-fields">

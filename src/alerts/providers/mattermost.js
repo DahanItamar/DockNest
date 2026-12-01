@@ -1,6 +1,3 @@
-// Mattermost (docs/alert-channels.md, "Providers"). An incoming webhook URL on the user's own server is the login. The host is
-// the user's, so it is checked at every send by outbound.js: public by default, a private address only for a Connection
-// an administrator saved while "Allow private network" is on.
 import { z } from 'zod';
 import { parts, cut, markdownEscape, urlField, failure, field, freeze } from './common.js';
 

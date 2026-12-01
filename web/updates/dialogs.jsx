@@ -6,7 +6,6 @@ import {tagUrl,vv} from './model.js';
 import {toasts} from '../notifications/toast-store.js';
 
 export const UPDATED_KEY='docknest-updated-to';
-// Asked once. Closing it (Escape, X, backdrop) records nothing and asks again at the next sign-in.
 export function ConsentDialog({client,onClose,onAnswered}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[decided,setDecided]=useState(null);
  async function answer(value){
@@ -30,7 +29,6 @@ export function WhatsNewDialog({data,onClose}){
  const version=vv(data.version),link=tagUrl(version);
  return <UCDialog title={'What’s new in DockNest '+version} onClose={onClose} label="dialog"><Notes markdown={data.markdown} tag={version}/><p className="notes-foot">These notes are included with this version of DockNest.</p>{link&&<p><ExtLink href={link}>Full release notes on GitHub</ExtLink></p>}<div className="modal-foot"><button type="button" className="primary" onClick={onClose}>Got it</button></div></UCDialog>;
 }
-// First admin sign-in: consent first, then What's new (dialog, or the toast after an in-app update).
 export function UpdateGate({api}){
  const client=useMemo(()=>createUpdatesClient(api),[api]);
  const [dialog,setDialog]=useState(null),[notes,setNotes]=useState(null),updatedRef=useRef(null);

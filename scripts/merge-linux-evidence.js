@@ -1,6 +1,3 @@
-// Joins the evidence of every linux-integration-shard CI job into the one data/qa/linux-integration.json a full run
-// writes (scripts/ci-shards.js mergeLinuxShardEvidence). Usage: node scripts/merge-linux-evidence.js <shards folder> <out>
-// with one sub-folder per downloaded shard artifact. Fails closed; prints only shard numbers and scenario names.
 import {readFile,readdir,writeFile,mkdir} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {mergeLinuxShardEvidence} from './ci-shards.js';

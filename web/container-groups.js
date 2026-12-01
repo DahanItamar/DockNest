@@ -1,5 +1,4 @@
 export const containerName=container=>container.name||container.Name?.replace(/^\//,'')||container.id||container.Id;
-// The stack managers discovery recognises (backupConfiguration.manager, docs/site-setup.md); any other value is ignored.
 export const STACK_MANAGERS={portainer:'Portainer',dockge:'Dockge'};
 export const stackManager=container=>{const manager=container?.backupConfiguration?.manager;return Object.hasOwn(STACK_MANAGERS,manager)?manager:null;};
 export function containerGroups(containers){
@@ -19,8 +18,6 @@ export function containerGroups(containers){
  }
  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
-// Plain containers that share a user-defined network (discovery's `networks`), offered as one suggested app. Containers
-// joined through any chain of shared networks form one suggestion; only a pre-selection, the user can untick any of them.
 export function suggestedGroups(containers){
  const plain=containerGroups(containers).find(group=>group.kind==='standalone')?.containers||[];
  let groups=[];

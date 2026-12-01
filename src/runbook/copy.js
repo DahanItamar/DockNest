@@ -1,9 +1,3 @@
-// The automatic Recovery Guide copy (docs/recovery-guide.md "Copy next to the kit"): after each completed Self Backup,
-// a PDF of the guide for every app is written next to the recovery kit, in docknest-recovery/ on each destination that
-// got the kit, so a relative can read it before anything is decrypted. It is always made with the fixed options below:
-// never addresses, never login details, whatever the dialog last used. Where each copy lives is kept in the
-// `recovery_guide_copies` setting (paths only); a newer copy replaces the older one once it is verified. A failure is
-// audited without its text and never fails the Self Backup.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db, audit, transaction } from '../db.js';
@@ -30,8 +24,6 @@ async function removeCopy(record) {
   changeCopies(list => list.filter(item => item.path !== record.path));
 }
 
-// `targetIds`: the destinations that hold the kit just written; `keyId`: its key identifier; `temporary`: the run's
-// private staging folder. Returns how many copies were written.
 export async function writeGuideCopies({ run, targetIds, keyId, temporary }) {
   const at = new Date(), file = join(temporary, 'recovery-guide.pdf');
   let written = 0, pdf;
@@ -47,8 +39,7 @@ export async function writeGuideCopies({ run, targetIds, keyId, temporary }) {
       changeCopies(list => [...list.filter(item => item.path !== published), { targetId, path: published, createdAt: at.toISOString() }]);
       audit('worker', 'runbook.copy_written', run.id, { targetId });
       written++;
-      // An append-only destination keeps older copies: they stay listed and are never retried.
-      for (const older of guideCopies().filter(item => item.targetId === targetId && item.path !== published && !storageKeepsFiles(item.path))) try { await removeCopy(older); } catch { /* Kept; replaced after the next Self Backup. */ }
+      for (const older of guideCopies().filter(item => item.targetId === targetId && item.path !== published && !storageKeepsFiles(item.path))) try { await removeCopy(older); } catch {  }
     } catch { audit('worker', 'runbook.copy_failed', run.id, { targetId }); }
   }
   return written;

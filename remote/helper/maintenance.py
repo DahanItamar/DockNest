@@ -1,7 +1,4 @@
-# helper/maintenance.py: Maintenance page on/off, deployment and automatic nginx setup.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, emit, private_staging_base, run, sync_maintenance_flag)
@@ -19,20 +16,15 @@ def maintenance(cfg,enabled):
     if not m.get('required'):return
     directory=pathlib.Path(m['directory'])
     if not directory.is_absolute() or '..' in directory.parts:raise ValueError('Invalid maintenance directory')
-    # The maintenance page is optional: without the proxy integration a backup still runs, visitors just see the
-    # origin's own error while containers are stopped. There is then nothing to switch on or off.
     if not (directory/'ready').is_file():
         if enabled:warn(MAINTENANCE_NOT_SET_UP)
         return
     problem=maintenance_directory_problem(cfg,directory)
-    # Leaving maintenance is never blocked, so a site can always return to service.
     if enabled and maintenance_link_escape(directory):raise ValueError(problem+'. The maintenance directory links into a system folder.')
     if problem:warn(problem+'; kept because the maintenance proxy is already integrated there')
     def enable_flag():
-        # The proxy may share this directory; never follow a planted link as root.
         flag=directory/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
-        # O_NONBLOCK: a planted FIFO must fail at once instead of blocking the helper.
         try:fd=os.open(flag,os.O_WRONLY|os.O_CREAT|NOFOLLOW|getattr(os,'O_NONBLOCK',0),0o600)
         except OSError:raise ValueError('Maintenance flag must be a regular file')
         try:
@@ -76,7 +68,6 @@ def deploy_maintenance(req):
     if p.exists() and not p.is_dir():raise ValueError('Maintenance directory is not a directory')
     problem=maintenance_directory_problem(cfg,p)
     if problem:
-        # A page deployed there by an earlier release keeps working; a new location or a link into a system folder is refused.
         if maintenance_link_escape(p) or not (p/'maintenance.html').is_file():raise ValueError(problem+'. Choose a directory under the staging root or a web root.')
         warn(problem+'; kept because a maintenance page is already deployed there')
     staging=cfg.get('stagingRoot')
@@ -94,12 +85,9 @@ def deploy_maintenance(req):
     finally:temp.unlink(missing_ok=True)
     emit(result={'distributed':True,'helperVersion':VERSION,'ready':False,'proxyIntegrationRequired':True,'directory':str(p)})
 
-# Automatic maintenance page for host nginx. DockNest writes its own snippet file and adds one include line after
-# server_name in each server block that serves the site's domains. Nothing else in the site's config changes.
 MAINTENANCE_SNIPPETS=pathlib.Path('/etc/nginx/docknest')
 NGINX_SITE_FOLDERS=('/etc/nginx/sites-enabled','/etc/nginx/conf.d','/etc/nginx/http.d')
 def nginx_server_blocks(text):
-    """Server blocks in an nginx file: names, offset just after server_name's semicolon, whether it returns, body."""
     blocks=[];stack=[];i=0;n=len(text);words=[];word_start=None
     def flush_word(end):
         nonlocal word_start
@@ -140,7 +128,6 @@ def maintenance_snippet(site,directory):
         'error_page 503 /__docknest_maintenance.html;\n'
         'location = /__docknest_maintenance.html { internal; alias %s/maintenance.html; default_type text/html; add_header Retry-After 30 always; add_header Cache-Control no-store always; }\n')%(site,suffix,directory,suffix,suffix,suffix,suffix,directory)
 def maintenance_nginx_edits(domains,include_line,folders=NGINX_SITE_FOLDERS,root='/etc/nginx'):
-    """Planned edits {path: new text}. Only files under /etc/nginx; redirect-only blocks are left alone."""
     wanted={d.lower() for d in domains};edits={};found=False
     for folder in folders:
         directory=pathlib.Path(folder)
@@ -150,8 +137,6 @@ def maintenance_nginx_edits(domains,include_line,folders=NGINX_SITE_FOLDERS,root
             real=pathlib.Path(os.path.realpath(entry))
             if not real.is_file() or not real.is_relative_to(os.path.realpath(root)) or real.stat().st_size>1024*1024:continue
             text=edits.get(str(real)) or real.read_text()
-            # Other files DockNest writes (moves, ...) are left alone. A site launched by DockNest is served by a file it
-            # wrote itself, marked by this header (launch.py LAUNCH_HEADER); that file takes the include too.
             if entry.name.startswith('docknest-') and not LAUNCH_HEADER_PATTERN.match(text):continue
             blocks=[b for b in nginx_server_blocks(text) if b['names']&wanted]
             if not blocks:continue
@@ -163,8 +148,6 @@ def maintenance_nginx_edits(domains,include_line,folders=NGINX_SITE_FOLDERS,root
     if not found:raise ValueError('The site\'s domains were not found in this server\'s nginx configuration.')
     return edits
 def settled_probe(m,domains,accepted,seconds=8):
-    """public_probe, repeated for a few seconds until the answer is the expected one. `nginx -s reload` returns before the
-    new workers take over, and the flag file is seen at once, so the first probe can still meet the old configuration."""
     deadline=time.monotonic()+seconds
     while True:
         status,body=public_probe(m,domains)

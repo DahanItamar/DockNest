@@ -6,7 +6,6 @@ import { buildBugReport, buildJobReport, buildStorageReport, buildServerReport, 
 import { redact, limitExcerpt, excerptFrom, EXCERPT_LINES, EXCERPT_BYTES } from '../web/report/redact.js';
 import { storageErrorClass, s3ErrorClass, serverTestFailure, reportErrorFields } from '../src/storage-errors.js';
 
-// Planted in every input of every builder: none of these may reach any URL.
 const CANARIES = ['canary-host.example.com', '203.0.113.77', '2001:db8::77', '/home/canaryuser/site', '/srv/canary', 'C:\\canary\\path', 'canary.user@example.org', 'canaryuser', 'ghp_CANARYtoken0123456789abcdefABCDEF', 'AKIACANARY0123456789', 'Canary Site Name', 'canary-server', 'CANARY error text', 'Traceback canary', 'req-canary-1234', 'user-canary-5678', 'https://canary.example.net/x', 's3://canary-bucket'];
 const CANARY = CANARIES.join(' ');
 const env = { docker: '27.3.1', compose: '2.29.7', os: 'ubuntu', osVersion: '24.04', kernel: '6.8.0-45-generic', arch: 'x86_64', git: '2.43.0', cosign: 'v2.4.1', disk: '>50GiB' };
@@ -105,7 +104,6 @@ test('canary: planted host names, addresses, paths, emails, tokens, names, ids a
     }
     assert.ok(!/canary/i.test(decoded), r.template + ' leaks ' + decoded);
   }
-  // The real update status carries free text in error, rollbackHint and warning: only the opt-in excerpt may use it.
   const real = buildUpdateReport({ status, version: '2.3.0' });
   assert.ok(!/canary/i.test(decodeURIComponent(real.href)));
 });
@@ -125,7 +123,6 @@ test('optional excerpt: redaction of IPs, emails, URLs and host names, paths, lo
   assert.equal(excerptFrom({ error: 'Failed at /srv/app', rollbackHint: 'run on 10.0.0.5', warning: null }), 'Failed at [redacted]\nrun on [redacted]');
 });
 
-// Security review of PR #46: each of these got past the first redaction rules. [input, secret parts that must go].
 const BYPASS = [
   ['./data/alice/secret.txt', ['alice', 'secret.txt', 'data/']],
   ['../home/alice/x', ['alice', 'home/']],
@@ -143,7 +140,6 @@ const BYPASS = [
   ['github_pat_11ABCDEFG0123456789_abcdefghijklmnop and gho_abcdefghijklmnopqrstuvwx', ['github_pat_11ABCDEFG', 'gho_abcdefghijkl']],
   ['listen on 2001:db8:abcd:: now', ['2001:db8:abcd']],
   ['blob 0123456789abcdef0123456789abcdef01234567 leaked', ['0123456789abcdef0123456789abcdef01234567']],
-  // Re-review of #46: credentials in user:pass@host, space-separated secrets and names, full-width @ and :.
   ['mount bob:hunter2@nas failed', ['bob', 'hunter2', 'nas']],
   ['run --password hunter2 then -p hunter3 and --token=abc123 and password s3cret', ['hunter2', 'hunter3', 'abc123', 's3cret']],
   ['user=alice login: bobby username carol owner dave account=erin', ['alice', 'bobby', 'carol', 'dave', 'erin']],
@@ -261,7 +257,6 @@ test('access: admin-only except Report a bug, no default role, one facts cache p
 });
 
 
-// 2.4.1: "What happened?" is prefilled only from DockNest's own fixed messages, or from text the person opts into.
 import { CATALOGUE, EXPLAIN, EXPLANATIONS, catalogued, whatHappened, whatHappenedOk } from '../web/report/catalogue.js';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -340,7 +335,6 @@ test('the URL allow-list itself guarantees redaction: unredacted free text is dr
     assert.equal(whatRule(redact(raw)), true, 'redacted: ' + raw);
   }
   assert.equal(whatRule(''), false);
-  // The builders settle the text (redaction repeated until stable), so whatever they send passes the rule.
   for (const build of [buildJobReport, buildStorageReport, buildServerReport, buildSelfBackupReport]) {
     const report = build({ version: '2.4.1', installMode: 'image', message: 'x', excerpt: CANARY + ' failed at 203.0.113.77:22 for user bob in /srv/x' });
     const sent = fieldOf(report.href, 'what_happened');

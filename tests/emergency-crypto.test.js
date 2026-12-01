@@ -1,6 +1,3 @@
-// The emergency kit cryptography (docs/emergency-kit.md): SLIP-0039 against its official vectors (valid and invalid), the
-// RFC 7748 X25519 vectors, fixed envelope vectors (fixed ephemeral key and nonce, here only), the property that every
-// K-subset rebuilds the key and no (K-1)-subset matches its digest, and the one-file offline tool.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, mkdir, rm, readdir, stat } from 'node:fs/promises';
@@ -49,7 +46,6 @@ test('property: every K-subset of N rebuilds the key, and no (K-1)-subset matche
     }
     for (const subset of subsets(mnemonics, threshold - 1)) {
       assert.throws(() => combineMnemonics(subset), MnemonicError, 'fewer than K parts are refused');
-      // Interpolating the K-1 points at the secret index anyway gives some other key.
       const shares = subset.map(decodeMnemonic), [first] = shares;
       const guess = decrypt(interpolate(shares.map(share => ({ x: share.memberIndex, value: share.value })), 255), '', first.exponent, first.identifier, first.extendable);
       assert.notEqual(publicKeyDigest(publicKeyOf(guess)), digest);
@@ -89,7 +85,6 @@ test('envelope: fixed vector, built from the RFC 7748 keys with a fixed nonce, a
   assert.equal(sealed.toString('hex'), '444b453100d47b22666f726d6174223a312c22646967657374223a2237366138376165616538316436353839353965376234623930323165313761653535363037633366633634646162336430383466386166623262643934653238222c22657068656d6572616c5075626c69634b6579223a226853447743596b777031523069333363744437335767325f4f67306d4f427230363653706a717162546d6f222c22637265617465644174223a22323032362d31312d31395430303a30303a30302e3030305a222c2272656c65617365223a22332e302e30227d0101010101010101010101016370ecd77aaa21a1eed48615ff3b8f2937fc4f21558aa90e707f961d4e0e5208565a344db9ee5d270a72a2b2e88ab7eace3e');
   const header = readEnvelopeHeader(sealed);
   assert.deepEqual(header, { format: 1, digest: createHash('sha256').update('docknest emergency v1').update(hex(dh.bobPublic)).digest('hex'), ephemeralPublicKey: hex(dh.alicePublic).toString('base64url'), createdAt: '2026-11-19T00:00:00.000Z', release: '3.0.0' });
-  // Independently: key = HKDF-SHA256(RFC shared secret, ephemeral public || recipient public, info), AAD = everything before the ciphertext.
   const key = Buffer.from(hkdfSync('sha256', hex(dh.shared), Buffer.concat([hex(dh.alicePublic), hex(dh.bobPublic)]), 'docknest emergency kit v1', 32));
   const end = 6 + sealed.readUInt16BE(4), decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(end, end + 12));
   decipher.setAAD(sealed.subarray(0, end + 12)); decipher.setAuthTag(sealed.subarray(-16));
@@ -137,7 +132,6 @@ test('offline tool: the one-file build imports only offline built-ins and opens 
     assert.equal(await readFile(join(directory, 'out', 'recovery-passphrase.txt'), 'utf8'), passphrase);
     assert.deepEqual((await readdir(join(directory, 'out'))).sort(), ['docknest-recovery.dkit', 'recovery-passphrase.txt']);
     if (process.platform !== 'win32') assert.equal((await stat(join(directory, 'out', 'recovery-passphrase.txt'))).mode & 0o777, 0o600);
-    // Single words are common English and may appear in the tool's own sentences; no run of three part words may.
     const output = (opened.stdout + opened.stderr).toLowerCase().split(/\s+/).join(' ');
     for (const words of mnemonics.map(mnemonic => mnemonic.split(' '))) for (let index = 0; index + 3 <= words.length; index++) assert.ok(!output.includes(words.slice(index, index + 3).join(' ')), 'no part words are printed');
     assert.ok(!(opened.stdout + opened.stderr).includes(privateKey.toString('hex')) && !(opened.stdout + opened.stderr).includes(privateKey.toString('base64')));
@@ -151,7 +145,6 @@ test('offline tool: the one-file build imports only offline built-ins and opens 
     const typo = run(['open', kits, join(directory, 'typo')], mnemonics[0].replace(/^\S+/, 'zero') + '\n');
     assert.equal(typo.status, 1); assert.match(typo.stderr, /Part 1 has a typo/);
     assert.match(run([]).stderr, /Usage/);
-    // The repository script behaves the same.
     const repo = spawnSync(process.execPath, [new URL('../scripts/emergency-open.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'list', kits], { encoding: 'utf8' });
     assert.equal(repo.stdout, listed.stdout);
   } finally { await rm(directory, { recursive: true, force: true }); }

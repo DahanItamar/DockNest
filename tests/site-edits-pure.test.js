@@ -1,11 +1,8 @@
-// Safe Edit pure helpers (src/site-edits/diff.js, invocation.js, state.js): the review diff and its masking, inline
-// secret detection, the Compose invocation derived from container labels, the `changes` record limits and tab detection.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hunks, lineScript, reviewDiff, inlineSecretKeys, splitLines, MASK } from '../src/site-edits/diff.js';
 import { changesRecord, tabsUsed, stateFor, cancellable, SAY, reasonFor, helperCode, copySeconds, COPY } from '../src/site-edits/state.js';
 
-// invocation.js imports the database module; its pure parts are checked through a fresh import with a temp DATA_DIR.
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,12 +20,10 @@ test('line diff: hunks with 3 lines of context, CRLF and a missing final newline
   assert.deepEqual(hunk.lines.filter(line => line.type !== 'context'), [{ type: 'remove', text: 'e' }, { type: 'add', text: 'E' }]);
   assert.deepEqual(hunks('x\r\ny\r\n', 'x\ny'), [], 'line endings and the final newline are not a change');
   assert.deepEqual(splitLines(''), []);
-  // Two far-apart changes make two hunks; an added service at the end is an add-only hunk.
   const long = Array.from({ length: 30 }, (_value, index) => `line ${index}`).join('\n');
   assert.equal(hunks(long, long.replace('line 2\n', 'line two\n').replace('line 25', 'line 25b')).length, 2);
   const added = hunks('services:\n  web:\n    image: a\n', 'services:\n  web:\n    image: a\n  cache:\n    image: redis:7\n');
   assert.deepEqual(added[0].lines.filter(line => line.type === 'add').map(line => line.text), ['  cache:', '    image: redis:7']);
-  // A very large rewrite falls back to a replaced block and stays exact.
   const big = Array.from({ length: 3000 }, (_value, index) => `a${index}`), other = Array.from({ length: 3000 }, (_value, index) => `b${index}`);
   const script = lineScript(big, other);
   assert.equal(script.filter(line => line.type === 'remove').length, 3000); assert.equal(script.filter(line => line.type === 'add').length, 3000);
@@ -56,7 +51,6 @@ test('Compose invocation from container labels: one project, files, folder and e
   assert.ok(invocationFromContainers(config, [{ name: 'shop-web', labels: labels() }, { name: 'shop-db', labels: labels({ 'com.docker.compose.project.config_files': '/srv/shop/other.yaml' }) }]).problem, 'different files');
   assert.ok(invocationFromContainers(config, [{ name: 'shop-web', labels: labels({ 'com.docker.compose.project.config_files': '../etc/x.yaml' }) }, { name: 'shop-db', labels: labels({ 'com.docker.compose.project.config_files': '../etc/x.yaml' }) }]).problem, 'relative or traversing paths');
   assert.ok(invocationFromContainers({ containers: ['a', 'b'] }, [{ name: 'a', labels: {} }, { name: 'b', labels: {} }]).problem, 'not started together');
-  // An env file label may be empty: no --env-file then.
   assert.deepEqual(invocationFromContainers({ containers: ['shop-web'] }, [{ name: 'shop-web', labels: labels({ 'com.docker.compose.project.environment_file': '' }) }]).invocation.envFiles, []);
   assert.equal(validInvocation('compose', { project: 'Shop!', files: ['/a'], projectDirectory: '/a', envFiles: [] }), null);
   assert.equal(validInvocation('container', { container: 'a', extra: 1 }), null);

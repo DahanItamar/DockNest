@@ -3,8 +3,6 @@ import {IconClock,IconAlertTriangle,IconInfoCircle} from '@tabler/icons-react';
 import {phaseRows,recoveryText} from './model.js';
 import './recovery.css';
 
-// "Back in about 12 min · proven 3 days ago". A stale number (older than twice the test cadence) is muted, with the warning
-// icon and "not recent" so it is never read as current.
 export function RecoveryLine({recovery,className=''}){
  const text=recoveryText(recovery);
  if(!text)return null;
@@ -12,7 +10,6 @@ export function RecoveryLine({recovery,className=''}){
  return <span className={'rec-line'+(text.stale?' is-stale':'')+(className?' '+className:'')}><Icon size={16} stroke={1.75} className="rec-ic" aria-hidden="true"/><span>{text.line}{text.stale?', not recent':''}</span></span>;
 }
 
-// The three phases as one bar and a legend with text values; the colours are never the only carrier of the numbers.
 export function RecoveryBar({phases}){
  const rows=phaseRows(phases);
  if(!rows.length)return null;

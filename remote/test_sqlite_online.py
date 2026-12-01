@@ -1,6 +1,6 @@
 import unittest, tempfile, pathlib, sqlite3, os, shutil, json, tarfile, io
 from unittest.mock import patch
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 from helper import sqlite_checked_online, sqlite_file_proof, online_sqlite_checks
 
@@ -91,7 +91,6 @@ class UnchangedSqliteReuseTests(unittest.TestCase):
         with patch('helper.sqlite3.connect',side_effect=AssertionError('must not recheck')):
             second=sqlite_file_proof(self.service,self.container,reuse=True)
         self.assertEqual(first,second)
-        # Restore verification never reuses and still produces the same evidence.
         self.assertEqual(sqlite_file_proof(self.service,self.container),first)
 
     def test_changed_file_gets_a_full_check(self):

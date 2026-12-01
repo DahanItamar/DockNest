@@ -1,12 +1,7 @@
-"""App keys and configuration fingerprints (docs/keys-safe.md): rule checks, the keyed fingerprint (a known answer shared
-with tests/keys-safe.test.js), env, ini, php-array and file detection, keys in files outside the backup, the proof from
-the bytes written into a package (manifest env and archive members), restored-copy fingerprints, and that a key value,
-its SHA-256 and its base64 never reach helper stdout. Docker is faked; real Docker runs in scripts/integration-keys-safe.js.
-Run: python3 remote/test_keys.py"""
 import unittest, tempfile, pathlib, json, io, os, sys, tarfile, hashlib, base64, contextlib
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 SECRET=bytes(range(32))
@@ -77,7 +72,6 @@ class Rules(unittest.TestCase):
 
 @unittest.skipUnless(os.name=='posix','server paths are POSIX')
 class Scans(unittest.TestCase):
-    # Plain path strings joined with '/', as on a server.
     def setUp(self):
         self.root=tempfile.mkdtemp();app=self.root+'/srv/wiki';data=self.root+'/volumes/data'
         write(app+'/compose.yaml','services:\n  web:\n    env_file: [.env, extra.env]\n')
@@ -123,7 +117,6 @@ class Scans(unittest.TestCase):
         proof=helper.key_proof(CONTEXT,hits,written,lambda hit:packaged.get(helper.key_archive_member(hit,self.cfg,self.cs)),lambda hit:helper.key_missing_reason(hit,self.cs,{}))
         result={(item['rule'],item['inBackup'],item.get('reason')) for item in proof}
         self.assertEqual(result,{('laravel-app-key',True,None),('rails-secret-key-base',False,'not-included'),('gitea-secret-key',True,None),('nextcloud-secret',False,'not-in-package'),('vaultwarden-rsa',False,'differs')})
-        # The manifest env as written decides the env key: another value there is not this key.
         changed=[container('wiki-web-1',['APP_KEY=base64:other'])]
         env=next(item for item in helper.key_proof(CONTEXT,[hit for hit in hits if hit['source']=='env'],changed,lambda hit:None,lambda hit:None))
         self.assertEqual((env['inBackup'],env['reason']),(False,'differs'))

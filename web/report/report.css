@@ -1,4 +1,3 @@
-/* Problem reports: the review dialog and report buttons. Tokens only; type scale only; 8 px geometry. */
 .rp-button{white-space:nowrap}
 :root dialog.rp-dialog{box-sizing:border-box;width:min(760px,calc(100vw - 32px));max-width:min(760px,calc(100vw - 32px));max-height:calc(100dvh - 104px);margin:72px auto auto;padding:0;border:0;border-radius:12px;background:var(--surface);color:var(--text-primary);box-shadow:var(--dn-shadow-3);overflow:hidden;font-size:var(--fs-body);line-height:var(--lh-body)}
 .rp-dialog[open]{display:flex;flex-direction:column}
@@ -47,12 +46,9 @@
 .rp-dialog a.rp-open{border:1px solid var(--button-primary);background:var(--button-primary);color:var(--primary-foreground);text-decoration:none}
 .rp-dialog a.rp-open:hover{background:var(--button-primary-hover);border-color:var(--button-primary-hover)}
 .rp-dialog a.rp-open:focus-visible,.rp-check input:focus-visible,.rp-excerpt textarea:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
-/* Report buttons inside red failure panels sit next to the primary next action. */
 .rp-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .rp-actions>:is(button,a){min-width:120px;white-space:nowrap}
-/* App error boundary */
 @media(max-width:767px){.rp-body{grid-template-columns:minmax(0,1fr)}}
-/* Phone: a bottom sheet with full-width 44 px buttons, Open GitHub first. */
 @media(max-width:480px){
  :root dialog.rp-dialog{width:100vw;max-width:100vw;max-height:92dvh;margin:auto 0 0;border-radius:16px 16px 0 0}
  .rp-grabber{display:block;flex:none;width:40px;height:4px;margin:8px auto 0;border-radius:2px;background:var(--border-control)}

@@ -1,4 +1,3 @@
-// Presentation only: keep API timestamps and storage paths in their original formats.
 export function formatDate(value,{shortTime=false,dateOnly=false,utc=false}={}){
  if(!value)return '—';
  const date=new Date(value);if(Number.isNaN(date.getTime()))return '—';

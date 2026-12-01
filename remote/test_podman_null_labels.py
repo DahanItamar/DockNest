@@ -1,11 +1,7 @@
-"""A container record whose Labels (or Config) is null (docs/podman-rootless.md). Run: python3 remote/test_podman_null_labels.py
-Podman reports `"Labels": null` for a container from an image without labels, where Docker reports {}. The key exists with a null value,
-so a `.get('Labels', {})` default is not used and the next `.get` crashed the backup check with a Python AttributeError instead of the
-plain answer. Fake records only."""
 import pathlib, sys, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 
 def record(labels, config=True):

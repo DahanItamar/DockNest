@@ -3,8 +3,6 @@ import { detectNas, looksLikeSynology, looksLikeUnraid, dockerFacts, pythonFacts
 import { sudoPrefix } from './command.js';
 import { gateInfo } from './gate.js';
 
-// Readiness for a NAS server (backend only). `run(argv)` runs one fixed argv as the SSH user and resolves
-// { code, stdout }; `runAsRoot(argv)` runs it with `sudo -n --` (or directly for root). Each failed check names one fix.
 export const MIN_STAGING_FREE = 2 * 1024 ** 3;
 const ok = (id, message, extra = {}) => ({ id, status: 'ok', message, ...extra });
 const warn = (id, message, fix, extra = {}) => ({ id, status: 'warn', message, fix, ...extra });
@@ -24,7 +22,6 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
   if (nas.kind === 'truenas' && nas.version && !trueNasSupported(nas.version)) checks.push(fail('nas-version', TRUENAS_TOO_OLD, 'Update TrueNAS to 24.10 or newer.'));
   else checks.push(ok('nas-version', `${nas.kind} ${nas.version ?? ''}`.trim()));
 
-  // Fail closed: if sudo needs a password, nothing else runs as root.
   if (identity === 'sudo') {
     const sudo = await run([...sudoPrefix(), 'true']).catch(() => ({ code: 1 }));
     if (sudo.code !== 0) {
@@ -67,8 +64,6 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
   return { nas, identity, helperRuntime, stagingBase, ready, checks };
 }
 
-// What goes into the server capabilities JSON. Facts only; nothing secret.
 export const capabilityFacts = result => result?.nas ? { nas: result.nas, helperRuntime: result.helperRuntime ?? null, stagingBase: result.stagingBase ?? null, sshIdentity: result.identity ?? null } : {};
-// These keys come only from the NAS readiness check; a helper answer can never set them.
 export const NAS_FACT_KEYS = Object.freeze(['nas', 'helperRuntime', 'stagingBase', 'sshIdentity']);
 export const withoutNasFacts = value => Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !NAS_FACT_KEYS.includes(key)));

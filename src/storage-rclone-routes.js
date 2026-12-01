@@ -1,6 +1,3 @@
-// Cloud drives and network shares as storage destinations (docs/cloud-drives.md): the sign-in, creating a destination and
-// Reconnect. Mounted by storage-targets.js, so every route here is admin only. The API never returns a token, a client secret
-// or a password; it returns `connected`, `account` (masked), `tokenExpiresAt` and the plain status.
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, id, audit, transaction } from './db.js';
@@ -18,7 +15,6 @@ import { RECONNECT_STATUS, loadSecrets, replaceToken, saveSettings, settingsOf }
 export const rcloneRoutes = Router();
 export const CLIENT_CHANGED = 'Earlier backups on this destination will no longer be visible to DockNest.';
 
-// "ada@example.com" -> "a***@e***.com"; a plain user name keeps its first two characters.
 export function maskAccount(value) {
   const text = String(value ?? '');
   if (!text) return null;
@@ -27,7 +23,6 @@ export function maskAccount(value) {
   const domain = text.slice(at + 1), dot = domain.lastIndexOf('.');
   return `${text[0]}***@${domain[0] ?? ''}***${dot > 0 ? domain.slice(dot) : ''}`;
 }
-// What the destination list shows. `used` is the tracked bytes the caller already computed.
 export function rcloneView(row, used) {
   const settings = settingsOf(row.id) ?? {};
   const { credential, host, port, username, host_key: hostKey, auth_type: authType, ...rest } = row;
@@ -35,7 +30,6 @@ export function rcloneView(row, used) {
     ...rest, kind: 'rclone', backend: settings.backend ?? null, label: backendLabel(settings.backend), connected: row.status === 'connected',
     needsReconnect: row.status === RECONNECT_STATUS, account: maskAccount(settings.account), tokenExpiresAt: settings.tokenExpiresAt ?? null,
     hasCredential: Boolean(credential), trackedBytes: used, oauth: Boolean(BACKENDS[settings.backend]?.oauth),
-    // Shown on the destination card: these providers cannot be append-only, and deleted files go to the provider's trash.
     semantics: { appendOnly: false, trash: ['drive', 'onedrive', 'dropbox'].includes(settings.backend), uploadCheck: settings.backend === 'drive' ? 'size and MD5' : 'size' },
   };
 }
@@ -67,7 +61,6 @@ const connectSchema = z.discriminatedUnion('backend', [
 
 const optionsOf = (targetId, data, settings, secrets) => ({ id: targetId, mode: 'rclone', name: data.name, backend: data.backend, settings, root: '/' + data.root, capacity: data.capacityBytes ?? 0, persist: false, secrets });
 
-// ---- sign-in ----------------------------------------------------------------------------------------------------------
 rcloneRoutes.post('/rclone/authorize', requireRecentAuth, rateLimit('rclone-authorize', 20), async (req, res) => {
   const data = z.object({ backend: z.enum(['drive', 'onedrive', 'dropbox']), flow: z.enum(['address', 'token']).default('address'), clientId: z.string().max(400).optional(), clientSecret: z.string().max(400).optional() }).parse(req.body);
   await rclone.version();
@@ -89,7 +82,6 @@ rcloneRoutes.get('/rclone/authorize/:sessionId/drives', rateLimit('rclone-paste'
 });
 rcloneRoutes.delete('/rclone/authorize/:sessionId', rateLimit('rclone-paste', 40), (req, res) => { oauth.cancel({ sessionId: req.params.sessionId, userId: req.user.id }); res.json({ cancelled: true }); });
 
-// ---- create -----------------------------------------------------------------------------------------------------------
 rcloneRoutes.post('/rclone/connect', requireRecentAuth, rateLimit('rclone-connect', 20), async (req, res) => {
   const data = connectSchema.parse(req.body), targetId = id();
   await rclone.version();
@@ -108,10 +100,8 @@ rcloneRoutes.post('/rclone/connect', requireRecentAuth, rateLimit('rclone-connec
   }
   if (!BACKENDS[data.backend].oauth) secrets.passwordObscured = await rclone.obscure({ backend: data.backend }, data.password);
   const options = optionsOf(targetId, data, settings, secrets);
-  // Google Drive: the root folder's ID, asked once, so rclone does not ask for it before every operation.
   if (data.backend === 'drive') { const rootFolderId = await fetchRootFolderId(options.secrets.token?.access_token); if (rootFolderId) settings.rootFolderId = rootFolderId; }
   await rclone.test(options);
-  // A token rclone refreshed during the test is in options.secrets now.
   const account = BACKENDS[data.backend].oauth ? await rclone.account(options) : null;
   if (account) settings.account = account;
   const cap = data.capacityBytes ?? 0, now = new Date().toISOString();
@@ -126,8 +116,6 @@ rcloneRoutes.post('/rclone/connect', requireRecentAuth, rateLimit('rclone-connec
   res.status(201).json(rcloneView(row, 0));
 });
 
-// ---- local folder -----------------------------------------------------------------------------------------------------
-// A folder mounted into the container (USB disk, NAS share), inside a path listed in DOCKNEST_LOCAL_STORAGE.
 rcloneRoutes.post('/local/connect', requireRecentAuth, rateLimit('rclone-connect', 20), async (req, res) => {
   const data = z.object({ name, path: z.string().min(1).max(500), root: prefix, acceptSameDisk: z.boolean().default(false) }).parse(req.body), targetId = id();
   const checked = await folder.checkFolder(data.path);
@@ -144,8 +132,6 @@ rcloneRoutes.post('/local/connect', requireRecentAuth, rateLimit('rclone-connect
   res.status(201).json(folderView(db.prepare('SELECT * FROM storage_targets WHERE id=?').get(targetId), 0));
 });
 
-// ---- reconnect --------------------------------------------------------------------------------------------------------
-// Replaces only the token (and the owner's own app credentials when new ones were given); the folder, history and settings stay.
 rcloneRoutes.post('/:id/reconnect', requireRecentAuth, rateLimit('rclone-connect', 20), async (req, res) => {
   const row = db.prepare("SELECT * FROM storage_targets WHERE id=? AND auth_type='rclone'").get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Cloud drive destination not found.' });
@@ -155,18 +141,14 @@ rcloneRoutes.post('/:id/reconnect', requireRecentAuth, rateLimit('rclone-connect
   await rclone.version();
   const taken = oauth.take({ sessionId, userId: req.user.id, backend: settings.backend });
   const old = loadSecrets(row.id);
-  // Google Drive's drive.file access shows only files the same Google app (client ID) created. Another app hides every earlier
-  // backup from DockNest, so the owner confirms first. The sign-in stays open for the retry.
   if (settings.backend === 'drive' && !confirmHidden && (taken.client?.clientId ?? null) !== (old?.clientId ?? null)) {
     const usage = destinationUsage(row.id);
     if (usage.copies > 0 || usage.mainBackups > 0) return res.status(409).json({ error: CLIENT_CHANGED, code: 'client_changed' });
   }
   const options = { id: row.id, mode: 'rclone', name: row.name, backend: settings.backend, settings, root: row.root, capacity: row.capacity_bytes, persist: false,
     secrets: { ...old, token: taken.token, ...(taken.client ?? {}) } };
-  // A different account has a different root folder: the old ID is dropped and asked for again.
   if (settings.backend === 'drive') { delete options.settings.rootFolderId; const rootFolderId = await fetchRootFolderId(taken.token?.access_token); if (rootFolderId) options.settings = { ...settings, rootFolderId }; }
   await rclone.test(options);
-  // The account is asked again: a reconnect can be to another account, and the card shows it masked.
   const account = await rclone.account(options);
   transaction(() => {
     if (settings.backend === 'drive') saveSettings(row.id, { rootFolderId: options.settings.rootFolderId ?? null, ...((taken.client?.clientId ?? null) !== (old?.clientId ?? null) ? { clientChangedAt: new Date().toISOString() } : {}) });

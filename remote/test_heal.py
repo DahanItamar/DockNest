@@ -1,14 +1,7 @@
-"""Self-heal helper operations (docs/self-heal.md): the event format, the watched-container filter, the connect
-snapshot, the bounded stream and the guarded restart. Run: python3 remote/test_heal.py
-
-The fixture remote/fixtures/docker-events-health.jsonl holds lines as `docker events --format HEAL_EVENT_FORMAT` prints
-them (the helper's narrow template: ID, action, timeNano, name, Compose project and service, and the two DockNest copy
-labels; a missing label prints ""). The Linux integration run (scripts/integration-self-heal.js) captures the live
-output of the same template on its Docker and checks this parser against it."""
 import unittest, pathlib, json, io, sys, subprocess, contextlib
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it); see helper_path.py
+import helper_path
 import helper
 
 FIXTURE=pathlib.Path(__file__).parent/'fixtures'/'docker-events-health.jsonl'
@@ -46,14 +39,12 @@ class EventFormat(unittest.TestCase):
     def test_restore_test_and_move_copies_never_match(self):
         self.assertIsNone(helper.heal_event(LINES[3],[WEB]))
         self.assertIsNone(helper.heal_event(LINES[4],[WEB]))
-        # Even when the copy is watched by its exact name.
         self.assertIsNone(helper.heal_event(LINES[3],[{'name':'dbm-test-0b5e8d3c1f2a-web','project':None,'service':None}]))
     def test_single_containers_match_by_exact_name_only(self):
         self.assertEqual(helper.heal_event(LINES[5],[CACHE])['container'],'cache')
         self.assertIsNone(helper.heal_event(LINES[5],[{'name':'cache2','project':None,'service':None}]))
         self.assertIsNone(helper.heal_event(LINES[5],[WEB]))
     def test_compose_identity_follows_labels_not_the_name(self):
-        # `compose up` recreated the container: a new ID, the same project and service, still healed.
         line=json.loads(LINES[0]);line['id']=B
         self.assertEqual(helper.heal_event(json.dumps(line),[WEB])['id'],B)
         other=json.loads(LINES[0]);other['project']='blog'
@@ -100,7 +91,7 @@ class Containers(unittest.TestCase):
             if args[:2]==['docker','ps']:return subprocess.CompletedProcess(args,0,(A+'\n').encode(),b'')
             return subprocess.CompletedProcess(args,1,b'[]',b'Error')
         with patch.object(helper.subprocess,'run',side_effect=gone):
-            self.assertRaises(ValueError,helper.heal_containers)  # Docker failed: reconnect, never 'every container gone'
+            self.assertRaises(ValueError,helper.heal_containers)
         def broken(args,**kw):
             if args[:2]==['docker','ps']:return subprocess.CompletedProcess(args,0,(A+'\n').encode(),b'')
             return subprocess.CompletedProcess(args,1,b'',b'Cannot connect to the Docker daemon')
@@ -217,8 +208,6 @@ class Restart(unittest.TestCase):
             with self.subTest(bad=bad):self.assertRaises(ValueError,self.restart,container(A,'shop-web-1',COMPOSE),bad)
 
 class CleanupLock(unittest.TestCase):
-    """While a server cleanup holds its lock: Safe Edit answers SITE_BUSY (retried by the engine, so a rollback is never
-    stranded), self-heal a 'cleanup' refusal; other steps still fail. cleanup-apply watches stdin."""
     def busy(self,*args,**kw):raise ValueError('A server cleanup is running on this server. Try again when it finishes.')
     def test_edit_ops_answer_site_busy_with_copy_facts(self):
         for op in ('edit-prepare','edit-apply','edit-rollback'):

@@ -2,7 +2,6 @@ import {chromium} from '@playwright/test';
 import {readFile,writeFile,readdir,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 
-// Export the approved raster. Never redraw or independently regenerate glyphs.
 const folder='docs/design/homebird-brand';
 const manifest=JSON.parse(await readFile(folder+'/asset-manifest.json','utf8'));
 const master=await readFile(folder+'/'+manifest.filename);
@@ -10,13 +9,10 @@ const hash=createHash('sha256').update(master).digest('hex');
 if(hash!==manifest.sha256)throw Error('Source checksum mismatch');
 if(master.readUInt32BE(16)!==2172||master.readUInt32BE(20)!==724)throw Error('Approved source geometry mismatch');
 let version=hash.slice(0,10);const outputs=[];
-// 3.0.0 accents: the approved masters keep their shape; only the hue moves to each accent's logo colour from web/tokens.css
-// (--dn-brand-logo: step 9 on light, step 10 on dark). Teal is the default and also feeds the favicon and app icons.
 const ACCENTS=['teal','blue','indigo','orange','pink'];
 const tokenCss=await readFile('web/tokens.css','utf8');
 function logoColor(accent,dark){
  const selector=accent==='teal'?(dark?':root[data-theme=dark]':':root'):':root[data-accent='+accent+']'+(dark?'[data-theme=dark]':'');
- // The block of this selector that defines the logo colour (the plain :root selector also opens other blocks).
  for(let start=tokenCss.indexOf(selector+'{');start>=0;start=tokenCss.indexOf(selector+'{',start+1)){
   const match=/--dn-brand-logo:(#[0-9A-Fa-f]{6})/.exec(tokenCss.slice(start,tokenCss.indexOf('}',start)));
   if(match)return match[1];
@@ -26,8 +22,6 @@ function logoColor(accent,dark){
 const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
  const page=await browser.newPage();
- // Hue-shift the coloured pixels of a master to a target colour, keeping the alpha, so the shape is untouched. Lightness is kept, so the light and
- // dark masters keep their own contrast; saturation is scaled to the target colour.
  async function recolor(buffer,target,wordmark=false){
   const bytes=await page.evaluate(async({data,target,wordmark})=>{
    const image=new Image();image.src=data;await image.decode();
@@ -37,8 +31,6 @@ try{
    const toHsl=(r,g,b)=>{r/=255;g/=255;b/=255;const max=Math.max(r,g,b),min=Math.min(r,g,b),l=(max+min)/2,d=max-min;if(!d)return[0,0,l];const s=d/(1-Math.abs(2*l-1));let h=max===r?((g-b)/d)%6:max===g?(b-r)/d+2:(r-g)/d+4;h=(h*60+360)%360;return[h,s,l]};
    const toRgb=(h,s,l)=>{const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;const[r,g,b]=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];return[(r+m)*255,(g+m)*255,(b+m)*255]};
    const hex=target,[tr,tg,tb]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)),[th,ts,tl]=toHsl(tr,tg,tb);
-   // One flat fill: every coloured pixel of the mark and the wordmark takes exactly the target colour (--dn-brand-logo), alpha untouched,
-   // so the mark and the wordmark can never differ. Near-grey fringe pixels are left alone.
    for(let i=0;i<px.length;i+=4){
     if(!px[i+3])continue;const[,s]=toHsl(px[i],px[i+1],px[i+2]);if(s<=.12)continue;
     px[i]=tr;px[i+1]=tg;px[i+2]=tb;
@@ -98,11 +90,10 @@ try{
   for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(p[(y*c.width+x)*4+3]>=16){l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);b=Math.max(b,y)}
   return{left:Math.max(0,l-8),top:Math.max(0,t-8),width:Math.min(c.width,r+9)-Math.max(0,l-8),height:Math.min(c.height,b+9)-Math.max(0,t-8)};
  },'data:image/png;base64,'+blue.toString('base64'));
- // One light and one dark logo per accent: the light master recoloured for white surfaces, the lighter master for dark ones.
  const accentLogos={},accentIcons={};
  for(const accent of ACCENTS){
   const light=await recolor(master,logoColor(accent,false),true),dark=await recolor(blue,logoColor(accent,true));
-  if(accent==='teal')await writeFile('docs/media/logo-teal.png',dark); // README header: the lighter variant reads on both GitHub themes
+  if(accent==='teal')await writeFile('docs/media/logo-teal.png',dark);
   const lightVersion=createHash('sha256').update(light).digest('hex').slice(0,10),darkVersion=createHash('sha256').update(dark).digest('hex').slice(0,10);
   for(const width of [600,1200]){
    await exportImage('logo-'+accent+'-light-'+width+'-'+lightVersion+'.webp',{width,mime:'image/webp',sourceImage:light});
@@ -117,7 +108,6 @@ try{
  for(const size of [192,512])await exportImage('app-icon-'+size+'-'+version+'.png',{size,mark:true,background:'#FFFFFF'});
  await exportImage('app-icon-maskable-512-'+version+'.png',{size:512,mark:true,background:'#FFFFFF',maskable:true});
  await exportImage('apple-touch-icon-'+version+'.png',{size:180,mark:true,background:'#FFFFFF',fill:.8});
- // PNG-backed ICO with real 16/32/48px entries, rather than one stretched image.
  const entries=await Promise.all([16,32,48].map(async size=>({size,png:await readFile('public/brand/favicon-'+size+'-'+version+'.png')})));
  const header=Buffer.alloc(6+16*entries.length);header.writeUInt16LE(1,2);header.writeUInt16LE(entries.length,4);let offset=header.length;
  entries.forEach(({size,png},i)=>{const p=6+i*16;header[p]=size;header[p+1]=size;header.writeUInt16LE(1,p+4);header.writeUInt16LE(32,p+6);header.writeUInt32LE(png.length,p+8);header.writeUInt32LE(offset,p+12);offset+=png.length;});
@@ -127,7 +117,6 @@ try{
  await writeFile('public/brand/asset-manifest.json',JSON.stringify({identity:manifest.identity,presentation:'Light and dark',version,operation:'Native alpha preserved; transparent-margin cropping and downsampling only. Original unchanged. Blue README variant reused for dark surfaces.',sourceAlpha:source.alpha,outputs},null,2)+'\n');
  await writeFile('public/brand/site.webmanifest',JSON.stringify({id:'/',name:'DockNest',short_name:'DockNest',description:'Backup & Restore for Self-Hosted Apps',start_url:'/',scope:'/',icons:[...[192,512].map(size=>({src:'/brand/app-icon-'+size+'-'+version+'.png',sizes:size+'x'+size,type:'image/png',purpose:'any'})),{src:'/brand/app-icon-maskable-512-'+version+'.png',sizes:'512x512',type:'image/png',purpose:'maskable'}],theme_color:'#0D786C',background_color:'#F9F9FB',display:'standalone'},null,2)+'\n');
  await writeFile('web/brand-assets.json',JSON.stringify({width:600,height:Math.round(600*logo.height/logo.width),accents:accentLogos},null,2)+'\n');
- // Drop files of earlier exports (their names carry a content hash) so public/brand holds only the current set.
  const keep=new Set([...outputs.map(x=>x.filename),'asset-manifest.json','site.webmanifest','favicon-'+version+'.ico']);
  for(const name of await readdir('public/brand'))if(!keep.has(name))await rm('public/brand/'+name);
  {const t=await readFile('public/theme-init.js','utf8'),icons={teal:['favicon-'+version+'.png','apple-touch-icon-'+version+'.png'],...accentIcons};await writeFile('public/theme-init.js',t.replace(/const ICONS=.*?;[/][/]icons/,()=>'const ICONS='+JSON.stringify(icons)+';//icons'))}

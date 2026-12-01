@@ -1,8 +1,3 @@
-// Automated accessibility checks (WCAG 2.1 A and AA, axe-core) on the main pages: sign-in, Overview, Apps & Schedules,
-// an app's details, Jobs, Storage and its Add storage form, Settings and the Backup defaults dialog, Map, Update Center
-// and Notifications, in light and dark at a desktop and a phone width. Runs the real server in-process on a throwaway
-// DATA_DIR with fictional data only (no real hosts or secrets). Fails on any violation not listed in ALLOWED below.
-// Needs Chrome (TEST_BROWSER_CHANNEL to change it, e.g. msedge or chromium). Always headless.
 import { chromium } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -12,10 +7,6 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
-// Known violations that cannot be fixed safely yet: rule id + a selector pattern + why. Keep this list short; anything
-// else fails the run, and an entry that no longer matches is reported so it can be removed. Entry shape:
-// { rule: 'color-contrast', selector: /^\.some-element/, reason: 'why it cannot be fixed yet, and the follow-up' }
-// Empty today: every violation found when this check was added was fixed instead.
 const ALLOWED = [];
 
 const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await new Promise(resolve => reservation.once('listening', resolve));
@@ -40,7 +31,6 @@ db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,
 notify({ type: 'backup.failed', key: 'site:wiki', siteName: 'Wiki', serverName: 'Server 1', jobId: 'job-fail-0001' }, { at: now - 19 * MIN });
 notify({ type: 'backup.succeeded', key: 'site:shop', siteName: 'Shop', serverName: 'Server 1', jobId: 'job-ok-0001' }, { at: now - 28 * MIN });
 const server = app.listen(port, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
-// Answer the first-sign-in update question up front so it does not cover the pages.
 await fetch(base + '/api/updates/consent', { method: 'POST', headers: { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: base, 'x-csrf-token': 'fixture-csrf' }, body: JSON.stringify({ checkEnabled: false }) });
 
 const allowed = (rule, target) => ALLOWED.find(entry => entry.rule === rule && entry.selector.test(target));
@@ -66,7 +56,7 @@ try {
   const open = async (width, scheme, signedIn = true) => {
     const context = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme: scheme, reducedMotion: 'reduce' });
     if (signedIn) await context.addCookies([{ name: 'dbm_session', value: token, url: base }]);
-    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch { /* blocked storage */ } }, scheme);
+    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch {  } }, scheme);
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     page.on('pageerror', error => failures.push('pageerror: ' + error.message));
     await page.goto(base);
@@ -138,7 +128,6 @@ try {
   db.close?.();
 }
 const unused = ALLOWED.filter(entry => !used.has(entry));
-// One line per rule and element, with the scans it showed up in.
 for (const [key, names] of grouped) failures.push(`${key}\n    on: ${names.length > 4 ? names.slice(0, 4).join(', ') + ` and ${names.length - 4} more` : names.join(', ')}`);
 if (unused.length) console.warn('Allowlist entries that matched nothing (remove them):\n' + unused.map(e => `  ${e.rule} ${e.selector}`).join('\n'));
 if (failures.length) { console.error(`Accessibility violations (${failures.length}):\n` + failures.join('\n')); process.exit(1); }

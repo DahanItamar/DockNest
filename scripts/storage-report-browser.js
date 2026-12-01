@@ -1,6 +1,3 @@
-// Storage page on the real app: metric tiles (Overview compact metric), By app table, short-history Growth chart, destinations grid and cards.
-// Real backup rows feed the main run; the edge cases (no history, 12 sites, one destination, S3 without capacity, errors) mock only the two Storage GET endpoints.
-// Synthetic data only; no real storage or Docker is used.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -67,7 +64,6 @@ async function settledColumns(page, region) {
       return { left: rect(cards[0]), right: rect(cards[1]), metrics: rect(element.querySelector('.sr-metrics')) };
     };
     const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    // Wait until two reads one frame pair apart are identical (layout has stopped moving), for at most 5 s.
     let previous = JSON.stringify(read());
     for (let i = 0; i < 100; i++) { await frame(); const now = JSON.stringify(read()); if (now === previous) break; previous = now; }
     return read();
@@ -76,7 +72,6 @@ async function settledColumns(page, region) {
 try {
   browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
 
-  // Real fixture: two sites with history that started about 20 days ago, so the window is short.
   for (const [label, viewport, colorScheme] of [['desktop light', { width: 1440, height: 1000 }, 'light'], ['desktop dark', { width: 1440, height: 1000 }, 'dark'], ['phone', { width: 390, height: 844 }, 'light']]) {
     const { context, page, errors } = await openStorage(viewport, colorScheme);
     const region = page.getByLabel('Storage report');
@@ -95,21 +90,16 @@ try {
     assert.match(await region.locator('.sr-axis').innerText(), /Today/, label + ': endpoint labels');
     const info = region.getByRole('link', { name: 'About this estimate' });
     assert.match(await info.getAttribute('href'), /docs\/restore-tests-guide\.md/);
-    // The icon sits left of the value at every width, with no box or outline.
     const tile = tiles.nth(0).locator('.metric-tile'), icon = await box(tile), value = await box(tiles.nth(0).locator('strong'));
     assert.ok(icon.x + icon.width <= value.x, label + ': icon left of the text');
     assert.equal(await tile.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', label + ': bare icon');
     assert.equal(await tile.evaluate(el => getComputedStyle(el).borderTopWidth), '0px', label + ': no outline');
-    // The long site name truncates and keeps its full name in the title.
     const longName = region.locator('.sr-table tbody th').first();
     assert.match(await longName.getAttribute('title'), /^cinderbean\.example-with-a-very-long-site-name/, label);
     if (viewport.width >= 1280) assert.ok(await longName.locator('span').evaluate(el => el.scrollWidth > el.clientWidth), label + ': long name is truncated');
-    // One grid: the report and the destinations header share the same edges, and the two columns match.
     const metrics = await box(region.locator('.sr-metrics')), head = await box(page.locator('.storage-intro'));
     assert.ok(Math.abs(metrics.x - head.x) < 1 && Math.abs(metrics.width - head.width) < 1, label + ': one content width');
     if (viewport.width >= 1280) {
-      // Both cards and the metrics row are read in one script run, after web fonts and two frames have settled. Reading them
-      // with separate calls let a late font or chart layout change land between the two reads on a slow runner.
       const {left, right, metrics: row} = await settledColumns(page, region);
       assert.ok(Math.abs(left.height - right.height) < 1 && Math.abs(left.y - right.y) < 1, label + ': equal columns ' + JSON.stringify({ left, right }));
       assert.ok(Math.abs(left.width - right.width) < 1 && Math.abs(right.x + right.width - (row.x + row.width)) < 1, label + ': columns fill the width ' + JSON.stringify({ left, right, row }));
@@ -119,9 +109,8 @@ try {
     await context.close();
   }
 
-  // Edge cases on the desktop layout, with only the Storage endpoints mocked.
   const wide = { width: 1440, height: 1000 };
-  { // No history yet: no chart, no fake zero line.
+  {
     const targets = [sftpTarget(1, 'Storage box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets, days: 0 }), targets });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.equal(await region.locator('.sr-chart canvas').count(), 0, 'no history: no chart');
@@ -129,20 +118,20 @@ try {
     assert.equal(await region.locator('.berry-metric-compact').nth(2).locator('strong').innerText(), '—');
     await context.close();
   }
-  { // The first day only: the chart waits for a second day.
+  {
     const targets = [sftpTarget(1, 'Storage box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets, days: 1 }), targets });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.match(await region.locator('.sr-chart-empty').innerText(), /History starts today/);
     await context.close();
   }
-  { // A full 30 days is labelled as the last 30 days.
+  {
     const targets = [sftpTarget(1, 'Storage box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets, days: 30 }), targets });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.match(await region.locator('.sr-growth-range').innerText(), /last 30 days$/);
     assert.equal(await region.locator('.berry-metric-compact').nth(2).locator('small').innerText(), 'Last 30 days');
     await context.close();
   }
-  { // One destination spans the whole grid width and shows capacity used with a bar.
+  {
     const targets = [sftpTarget(1, 'Storage box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets }), targets });
     await page.locator('.storage-card').waitFor();
     const card = await box(page.locator('.storage-card')), metrics = await box(page.locator('.sr-metrics'));
@@ -153,7 +142,7 @@ try {
     assert.match(await page.locator('.storage-card').innerText(), /2 TB configured/, 'one unit system: 2 TB reads 2 TB');
     await context.close();
   }
-  { // Three destinations: two columns, and the odd last card stays a normal half-width cell.
+  {
     const targets = [sftpTarget(1, 'Storage box'), sftpTarget(2, 'Offsite box'), sftpTarget(3, 'Third box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets }), targets });
     await page.waitForFunction(n => document.querySelectorAll('.storage-card').length === n, targets.length);
     await page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
@@ -163,7 +152,7 @@ try {
     assert.ok(Math.abs(c.height - a.height) < 1, 'rows keep equal height');
     await context.close();
   }
-  { // S3 without reported capacity: the tile says so and the card has no bar.
+  {
     const targets = [s3Target(1, 'Cloud bucket')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets }), targets });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.equal(await region.locator('.berry-metric-compact').nth(1).locator('strong').innerText(), 'Not reported');
@@ -174,7 +163,7 @@ try {
     assert.match(await page.locator('.storage-card').innerText(), /S3 object storage/);
     await context.close();
   }
-  { // 12 sites: the list scrolls inside its card instead of stretching the page.
+  {
     const targets = [sftpTarget(1, 'Storage box')], { context, page } = await openStorage(wide, 'dark', { report: mockReport({ targets, sites: 12 }), targets });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.equal(await region.locator('.sr-table tbody tr').count(), 12);
@@ -183,14 +172,14 @@ try {
     assert.equal(await scroll.getAttribute('tabindex'), '0', 'scroll area is keyboard reachable');
     await context.close();
   }
-  { // One site and no destinations: the notice stays.
+  {
     const { context, page } = await openStorage(wide, 'light', { report: mockReport({ sites: 1 }), targets: [] });
     const region = page.getByLabel('Storage report'); await region.waitFor();
     assert.equal(await region.locator('.sr-table tbody tr').count(), 1);
     assert.match(await page.locator('.alert-panel').innerText(), /Connect your first destination/);
     await context.close();
   }
-  { // A report load error leaves the destinations usable.
+  {
     const { context, page } = await openStorage(wide, 'light', { reportStatus: 500 });
     await page.getByText('The storage report is not available right now.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Add storage destination' }).count(), 1);

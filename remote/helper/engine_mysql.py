@@ -1,7 +1,4 @@
-# helper/engine_mysql.py: MySQL and MariaDB contract, verified slow shutdown, clean-stop log proof, row-count checks and online dumps.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     run)
@@ -10,20 +7,13 @@ from .engine_base import (
 from .databases import (
     database_query)
 # </build:header>
-# A [client] socket in an image's option file overrides MYSQL_UNIX_PORT.
-# Preserve an explicitly configured container-local socket as a CLI option;
-# default option-file behavior remains in effect when the variable is absent.
 MYSQL_QUERY_SCRIPT='set -eu; export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; file="${MYSQL_ROOT_PASSWORD_FILE:-${MARIADB_ROOT_PASSWORD_FILE:-}}"; if [ -n "$file" ]; then MYSQL_PWD=$(cat -- "$file"); export MYSQL_PWD; fi; set -- "$1" --protocol=socket --batch --skip-column-names --user="$2" --execute="$3"; if [ -n "${MYSQL_UNIX_PORT:-}" ]; then case "$MYSQL_UNIX_PORT" in /*) ;; *) exit 64 ;; esac; case "$MYSQL_UNIX_PORT" in *[!a-zA-Z0-9_./-]*) exit 64 ;; esac; set -- "$@" --socket="$MYSQL_UNIX_PORT"; fi; exec "$@"'
 
-# The same credentials and socket as MYSQL_QUERY_SCRIPT for a dump or a load: "$1" is the tool, "$2" the user, the
-# remaining arguments are DockNest's fixed options. stdin and stdout are the dump file.
 MYSQL_CLIENT_SCRIPT='set -eu; export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; file="${MYSQL_ROOT_PASSWORD_FILE:-${MARIADB_ROOT_PASSWORD_FILE:-}}"; if [ -n "$file" ]; then MYSQL_PWD=$(cat -- "$file"); export MYSQL_PWD; fi; tool="$1"; user="$2"; shift 2; set -- "$tool" --protocol=socket --user="$user" "$@"; if [ -n "${MYSQL_UNIX_PORT:-}" ]; then case "$MYSQL_UNIX_PORT" in /*) ;; *) exit 64 ;; esac; case "$MYSQL_UNIX_PORT" in *[!a-zA-Z0-9_./-]*) exit 64 ;; esac; set -- "$@" --socket="$MYSQL_UNIX_PORT"; fi; exec "$@"'
-# Every database, the accounts (the mysql schema) and stored code, in one consistent InnoDB read.
 MYSQL_DUMP_OPTIONS=('--single-transaction','--quick','--routines','--events','--triggers','--hex-blob','--all-databases','--flush-privileges','--default-character-set=utf8mb4')
 MYSQL_SYSTEM_SCHEMAS="('mysql','sys','information_schema','performance_schema')"
 
 class MysqlEngine(SqlEngine):
-    """MySQL and MariaDB share one contract; they differ in the server binary and the client names."""
     version_pattern=r'Ver\s+(\d+\.\d+(?:\.\d+)?)'
     dump_format='mysqldump SQL of all databases in one transaction'
     dump_config=('mysqld-auto.cnf','.my-healthcheck.cnf')
@@ -31,7 +21,6 @@ class MysqlEngine(SqlEngine):
 
     def __init__(self,binary,client):
         self.binary=binary;self.client=client
-        # MariaDB 11 images ship only the mariadb-* names; MySQL has no GTID-free default.
         self.dumper='mariadb-dump' if client=='mariadb' else 'mysqldump'
         self.dump_options=MYSQL_DUMP_OPTIONS+(() if client=='mariadb' else ('--set-gtid-purged=OFF',))
 
@@ -47,8 +36,6 @@ class MysqlEngine(SqlEngine):
         service['slowShutdownVerified']=values[1]=='0'
 
     def prepare_stop(self,service):
-        # Read-only plans never change the server. Prepare only the running capture,
-        # after writers stop; the recovery contract restores the original value.
         cid=service['container']
         database_query(cid,service,'SET GLOBAL innodb_fast_shutdown=0;')
         if database_query(cid,service,'SELECT @@global.innodb_fast_shutdown;')!='0':raise ValueError('Could not prepare a verified slow database shutdown; capture blocked')
@@ -80,7 +67,6 @@ class MysqlEngine(SqlEngine):
         return self.transaction_blocker(c['Id'],service)
 
     def transaction_blocker(self,cid,service):
-        """Tables one InnoDB transaction cannot read consistently; checked when planning and again right before the dump."""
         count=database_query(cid,service,"SELECT COUNT(*) FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN "+MYSQL_SYSTEM_SCHEMAS+" AND COALESCE(engine,'')<>'InnoDB';")
         if count!='0':return 'tables that are not InnoDB (%s) cannot be read in one transaction'%count
         return None
@@ -94,7 +80,6 @@ class MysqlEngine(SqlEngine):
         target=directory/'all-databases.sql'
         code,_=dump_command([*self.tool(cid,service,self.dumper),*self.dump_options],time_left(deadline),stdout=target)
         if code:raise ValueError(self.dumper+' failed')
-        # A complete dump ends with this comment; anything else is a cut-off file and is never published.
         with open(target,'rb') as file:
             file.seek(max(0,target.stat().st_size-256));tail=file.read().decode(errors='replace').strip().splitlines()
         if not tail or not tail[-1].startswith('-- Dump completed'):raise ValueError(self.dumper+' did not finish the dump')

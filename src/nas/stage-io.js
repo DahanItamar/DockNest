@@ -5,12 +5,6 @@ import { helperSource } from '../helper-bundle.js';
 import { parseCapabilities, identityFor } from './command.js';
 import { prepareHelper, auditSudo } from './run.js';
 
-// Moving one staged package for a server whose SSH user is not root (a NAS with passwordless sudo). The staging folders are
-// root-only (0700) and stay that way: DockNest does not chown them or add ACLs, and SFTP runs as the SSH user. The helper, run
-// under `sudo -n` with its fixed argv, streams the package instead (remote/helper/stage_io.py): stage-read writes it to stdout,
-// stage-write reads it from stdin. Both ends count the bytes and compare a SHA-256, and the helper confines every path to
-// DockNest's own staging folders. Servers with a root SSH user never come here.
-// `deps` lets tests stand in for the SSH connection; the app never passes it.
 const real = { connect: sshConnect, withRuntime: sshWithRuntime };
 const MAX_EVENT_BYTES = 4 * 1024 * 1024;
 const stagingBaseOf = server => { const base = identityFor(server).nasKind ? parseCapabilities(server)?.stagingBase : null; return typeof base === 'string' && base.startsWith('/') ? base : undefined; };
@@ -23,12 +17,11 @@ function parseEvents(onEvent) {
     buffer += chunk.toString();
     if (buffer.length > MAX_EVENT_BYTES) throw new Error('Remote control output exceeds limit');
     let at;
-    while ((at = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, at); buffer = buffer.slice(at + 1); try { onEvent(JSON.parse(line)); } catch { /* not an event */ } }
+    while ((at = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, at); buffer = buffer.slice(at + 1); try { onEvent(JSON.parse(line)); } catch {  } }
   };
 }
 const refusal = (message, extra = {}) => Object.assign(new Error(message), extra);
 
-// Package at `remotePath` on the server -> `output`. onProgress({ done, total }) as the bytes arrive.
 export async function helperDownload(server, remotePath, output, onProgress = null, deps = real) {
   const request = requestFor(server, 'stage-read', remotePath), options = await deps.withRuntime(server, request, {}), prepared = prepareHelper(server, request, options);
   const client = await deps.connect(server).catch(error => { void auditSudo(server, prepared, 'failed'); throw error; });
@@ -36,7 +29,6 @@ export async function helperDownload(server, remotePath, output, onProgress = nu
     return await new Promise((resolve, reject) => client.exec(prepared.command, { pty: false }, (error, stream) => {
       if (error) { void auditSudo(server, prepared, 'failed'); return reject(error); }
       let total = null, result, remoteError, failure; const counted = hasher();
-      // On any failure the output is destroyed with the error, so the caller never finishes or authenticates a partial package.
       const fail = cause => { failure ??= cause; stream.destroy(); output.destroy?.(cause); reject(cause); };
       const feed = parseEvents(event => { if (Number.isSafeInteger(event.total)) { total = event.total; onProgress?.({ done: counted.size, total }); } if (event.result) result = event.result; if (event.error) remoteError = event.error; });
       stream.stderr.on('data', chunk => { try { feed(chunk); } catch (cause) { fail(cause); } });
@@ -60,7 +52,6 @@ export async function helperDownload(server, remotePath, output, onProgress = nu
   } finally { client.end(); }
 }
 
-// `input` (a readable of Buffers) -> the package at `remotePath` on the server.
 export async function helperUpload(server, input, remotePath, deps = real) {
   const request = requestFor(server, 'stage-write', remotePath), options = await deps.withRuntime(server, request, {}), prepared = prepareHelper(server, request, options);
   const client = await deps.connect(server).catch(error => { void auditSudo(server, prepared, 'failed'); throw error; });
@@ -71,7 +62,7 @@ export async function helperUpload(server, input, remotePath, deps = real) {
       const fail = cause => { failure ??= cause; stream.destroy(); reject(cause); };
       const feed = parseEvents(event => { if (event.result) result = event.result; if (event.error) remoteError = event.error; });
       stream.on('data', chunk => { try { feed(chunk); } catch (cause) { fail(cause); } });
-      stream.stderr.on('data', () => {}); // never kept: it can hold secrets
+      stream.stderr.on('data', () => {});
       stream.once('error', fail);
       stream.once('close', code => {
         void auditSudo(server, prepared, !failure && code === 0 && result ? 'ok' : 'failed');

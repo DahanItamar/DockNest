@@ -1,6 +1,3 @@
-// ntfy (docs/alert-channels.md, "Providers"). The public ntfy.sh or the user's own server; the topic is the destination and
-// the access token (optional) is the secret. JSON publish: POST to the server root with `topic`, `title`, `message`,
-// `click` and `priority` (4, "high", for failures). No tags, so no emoji.
 import { z } from 'zod';
 import { parts, plainText, cutBytes, urgent, serverUrl, topicName, failure, field, freeze } from './common.js';
 

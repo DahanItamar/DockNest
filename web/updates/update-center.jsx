@@ -10,17 +10,15 @@ import './updates.css';
 
 export const fmt=(value,dateOnly)=>{if(!value)return '—';const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toLocaleString(undefined,dateOnly?{day:'numeric',month:'short',year:'numeric'}:{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})};
 const clock=value=>{const d=new Date(value);return Number.isNaN(d.getTime())?'unknown':d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})};
-const TABS=[['overview','Overview',''],['whats-new','What’s new','/whats-new']]; // #/update-center/history (old links) falls back to the Overview
+const TABS=[['overview','Overview',''],['whats-new','What’s new','/whats-new']];
 export const ucTabFromHash=()=>{const m=/^#\/update-center(?:\/([a-z-]+))?/.exec(location.hash);return TABS.some(t=>t[0]===m?.[1])?m[1]:'overview'};
 const goTab=id=>{location.hash='#/update-center'+(TABS.find(t=>t[0]===id)?.[2]??'')};
-// Opens the Recent updates disclosure at the bottom of the Overview and moves focus to it.
 const showRecent=()=>{const t=document.getElementById('uc-recent-toggle');if(!t)return;if(t.getAttribute('aria-expanded')!=='true')t.click();t.scrollIntoView({block:'start'});t.focus();};
 const sameTag=v=>/^v\d+\.\d+\.\d+$/.test(v||'');
 
 const summaryOf=meta=>highlightChips(meta?.highlights).map(c=>c.label).join(' · ');
 const FLOW=[[IconShieldCheck,'Verify','DockNest checks the release signature. A release that fails the check is refused.'],[IconClipboardCheck,'Prepare','DockNest checks this installation and downloads the release.'],[IconShieldLock,'Protect','Backups and restores pause; running jobs finish first. DockNest then saves its own data.'],[IconPackageImport,'Install','DockNest switches to the new version, rebuilds and restarts.'],[IconCircleCheck,'Confirm','When DockNest answers a health check, paused work resumes.']];
 
-// Start update: the shared password and a fresh code (POST /api/auth/reauth), then the request (POST /api/updates/requests).
 function ConfirmUpdateDialog({client,from,version,releasedAt,jobs,retryOf,onClose,onStarted}){
  const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[authFailed,setAuthFailed]=useState(false);
  const ready=password.length>0&&code.trim().length>=6;
@@ -94,7 +92,6 @@ function Hero({data,offer,meta,up,status,openConfirm,checking,onConsent}){
  if(!offer&&st==='check-failed')return <article className="card uc-hero uc-hero-state"><span className="rel-sym warn"><IconAlertTriangle size={32} aria-hidden="true"/></span><div className="hero-main"><h2 className="rel-title t-card">DockNest could not check for new versions</h2><p>The request to GitHub did not complete{data.check?.error?': '+data.check.error:''}. Your installation is not affected and keeps running normally.{data.check?.lastSuccessAt?' The last successful check was '+fmt(data.check.lastSuccessAt)+'.':''}</p></div></article>;
  if(!offer&&data.offer?.cli)return <article className="card uc-hero uc-hero-state"><span className="rel-sym"><IconInfoCircle size={32} aria-hidden="true"/></span><div className="hero-main"><h2 className="rel-title t-card">DockNest {latest?.version||'update'} needs an earlier update first</h2><p>{latest?.minUpgradeFrom?`This release needs DockNest ${latest.minUpgradeFrom} or later. `:''}Follow the section on updating with one command in the update guide; it describes the steps without a version taken from GitHub.</p><p><ExtLink href={DOCS_UPGRADE}>Update guide</ExtLink></p></div></article>;
  if(!offer){const rel=data.current?.publishedAt||(latest&&vv(latest.version)===cur?latest.publishedAt:null);return <article className="card uc-hero uc-hero-ok"><IconCircleCheck className="uc-ok-icon" size={24} aria-hidden="true"/><div className="uc-hero-text"><h2 className="t-card">DockNest is up to date</h2>{(cur||rel)&&<span className="t-body uc-quiet">{[cur&&'Version '+cur,rel&&'released '+fmt(rel,true)].filter(Boolean).join(' · ')}</span>}</div></article>}
- // An offer exists.
  const version=offer.version,summary=summaryOf(meta);
  const needsEarlier=data.offer?.cli,tooOld=up.present&&up.supported===false,notResponding=status==='not-responding',notInstalled=status==='not-installed'||(!up.present&&status!=='connected'&&status!=='blocked');
  let alert=null,canStart=true;
@@ -104,7 +101,6 @@ function Hero({data,offer,meta,up,status,openConfirm,checking,onConsent}){
  else if(notResponding){alert=<AlertPanel variant="error" title="The host updater is not responding" action={<a href="#/update-center">Follow the steps below</a>}>Updates cannot start until it answers. Run the commands below on the DockNest host, then check the connection again.</AlertPanel>;canStart=false}
  else if(blocked?.code==='WORK_RUNNING'){alert=<AlertPanel variant="info" title="Waiting for a job to finish">{blocked.message}</AlertPanel>;canStart=false}
  else if(blocked){alert=<AlertPanel variant="error" title="Update blocked">{blocked.message||'Updates cannot start right now.'}</AlertPanel>;canStart=false}
- // 2.11.1: the last request was refused because the updater has no verified record of this version (fixed with --repair).
  const pinMissing=!alert&&data.offer?.notice?.code==='UPDATER_PIN_MISSING';
  if(pinMissing)alert=<AlertPanel variant="warning" title="Repair the host updater, then update again">The host updater has not verified the installed version yet, so it refused the last update. Nothing was changed. This usually happens after an update from the command line.</AlertPanel>;
  const date=meta?.publishedAt||latest?.publishedAt;
@@ -133,7 +129,6 @@ function FixUpdater({up}){
 
 const OUTCOME_STATE={Installed:'success','Rolled back':'needs-review','Needs manual action':'failed','Resolved on the host':'success'};
 function OutcomeIcon({outcome}){const k=HISTORY_STATUS[outcome];return <StatusLabel state={OUTCOME_STATE[k]||'queued'}>{k||(String(outcome).startsWith('updater')?'Host updater updated':'Unknown')}</StatusLabel>}
-// Recent updates: a closed-by-default disclosure at the bottom of the Overview; stacked rows, no table (readable at 320px).
 function RecentUpdates({client,version,installMode,startOpen=false}){
  const [open,setOpen]=useState(startOpen),[items,setItems]=useState(null),[error,setError]=useState('');
  useEffect(()=>{if(!open||items)return;let off=false;client.history().then(r=>{if(!off)setItems((Array.isArray(r.items)?r.items:[]).slice(0,5))},e=>{if(!off)setError(e.message)});return()=>{off=true}},[open,items,client]);
@@ -172,7 +167,6 @@ export function UpdateCenter({api,activeJobs=[],retry,onRetryHandled}){
  const offer=data?(data.offer?.update||(data.state==='update-available'&&data.check?.latest?{version:data.check.latest.version,releaseUrl:data.check.latest.releaseUrl}:null)):null;
  const offerVersion=offer?.version;
  useEffect(()=>{setMeta(null);if(!sameTag(offerVersion))return;let off=false;client.release(offerVersion).then(r=>{if(!off)setMeta(r)},()=>{if(!off)setMeta({})});return()=>{off=true}},[client,offerVersion]);
- // The setup card polls every 5 s while open, so "Connected" appears without a reload; a running first check polls too.
  useEffect(()=>{if(!data)return;const waiting=status==='not-installed',polling=data.state==='checking';if(!waiting&&!polling)return;const t=setInterval(load,waiting?5000:3000);return()=>clearInterval(t)},[data?.state,status,load]);
  useEffect(()=>{if(status==='not-installed')setSetupSeen(true)},[status]);
  useEffect(()=>{if(retry&&data&&offer&&sameTag(offer.version)){setConfirm({version:offer.version,retryOf:retry.requestId});onRetryHandled?.()}else if(retry&&data&&!offer)onRetryHandled?.()},[retry,data,offerVersion]);

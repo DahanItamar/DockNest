@@ -1,4 +1,3 @@
-// Settings > Backup defaults: the schedule builder state <-> a five-field cron expression. Pure, so tests import it.
 export const FREQUENCIES=[['hourly','Hourly'],['daily','Daily'],['weekly','Weekly'],['monthly','Monthly'],['custom','Cron']];
 export const HOUR_STEPS=[1,2,3,4,6,8,12];
 export const DAYS=[['1','Mon'],['2','Tue'],['3','Wed'],['4','Thu'],['5','Fri'],['6','Sat'],['0','Sun']];

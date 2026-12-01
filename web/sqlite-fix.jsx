@@ -4,7 +4,6 @@ import {Trash,Settings,X} from './icons.jsx';
 import {describeSchedule} from './schedule.js';
 import {sqliteFailure} from './sqlite-files.js';
 
-// Plain confirm before a path leaves the site's SQLite list.
 function ConfirmRemove({path,services,busy,error,onCancel,onConfirm}){
  const ref=useRef(null);
  useEffect(()=>{const dialog=ref.current;if(dialog&&!dialog.open)dialog.showModal();return()=>{if(dialog?.open)dialog.close()}},[]);
@@ -26,7 +25,6 @@ const CAUSE={
  legacy:['A declared database file is missing, unreadable or a link.',null,null]
 };
 
-// The failed-backup view for the SQLite file helper messages. Returns null when the error is some other failure.
 export function SqliteFix({job,site,policy,downtimeSeconds,onRemovePath,onOpenSettings,onBackup}){
  const failure=sqliteFailure(job.error);
  const [confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removed,setRemoved]=useState(false);

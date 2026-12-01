@@ -1,8 +1,4 @@
-# helper/keys.py: App encryption keys and configuration fingerprints (docs/keys-safe.md). A key value never leaves
-# this module: answers hold rule ids, locations (env:<container> or file:<path>) and keyed fingerprints only.
 # <build:header>
-# Removed when src/helper-bundle.js joins the modules into one helper.py (one namespace).
-# These imports exist only so editors and linters can resolve names.
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno,hmac,base64,configparser
 from .common import (
     NOFOLLOW, emit, inspect)
@@ -14,15 +10,12 @@ KEY_NAME=re.compile(r'[A-Za-z_][A-Za-z0-9_.]{0,127}')
 KEY_RELATIVE=re.compile(r'[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*')
 KEY_IMAGE_WORD=re.compile(r'[a-z0-9][a-z0-9._-]{0,63}')
 KEY_FIELDS={'env':('name',),'ini':('file','section','name'),'php-array':('file','name'),'file':('path',)}
-# Files larger than this are not read for keys (their whole-file fingerprint is still made).
 KEY_FILE_LIMIT=1024*1024
-# The search for key files inside a mount stops at this depth and after this many entries.
 KEY_WALK_DEPTH=4
 KEY_WALK_ENTRIES=5000
 FILE_LABEL=b'docknest-file'
 
 def key_rule_valid(rule):
-    """The checks of shared/key-rules.js keyRuleProblems: a rule the helper does not understand is never applied."""
     if not isinstance(rule,dict) or rule.get('kind') not in KEY_FIELDS:return False
     fields=KEY_FIELDS[rule['kind']]
     if set(rule)-{'id','app','kind','image',*fields}:return False
@@ -36,7 +29,6 @@ def key_rule_valid(rule):
     return image is None or (isinstance(image,list) and 0<len(image)<=20 and all(isinstance(word,str) and KEY_IMAGE_WORD.fullmatch(word) for word in image))
 
 def key_context(req):
-    """The fingerprint key and rules of this one request, or None when the request carries none or they are invalid."""
     keys=req.get('keys')
     if not isinstance(keys,dict) or not isinstance(keys.get('fingerprintKey'),str):return None
     try:secret=base64.b64decode(keys['fingerprintKey'],validate=True)
@@ -46,18 +38,14 @@ def key_context(req):
     return {'secret':secret,'rules':rules}
 
 def rule_fingerprint(context,rule,value):
-    """HMAC-SHA256(fpKey, rule id || 0x00 || value), truncated to 128 bits."""
     return hmac.new(context['secret'],rule['id'].encode()+b'\0'+value,hashlib.sha256).hexdigest()[:32]
 
 def contained(path,root=None):
-    """True when the path is its own real path (no symlinked folder on the way and no '..'; O_NOFOLLOW alone covers
-    only the last part) and, with `root`, lies inside root."""
     try:real=os.path.realpath(path)
     except (OSError,ValueError):return False
     return real==path and (root is None or path==root or path.startswith(root.rstrip('/')+'/'))
 
 def file_fingerprint(context,path):
-    """Whole-file HMAC of a Compose, env or configuration file, or None when it cannot be read as a regular file."""
     digest=hmac.new(context['secret'],FILE_LABEL+b'\0',hashlib.sha256)
     if not contained(path):return None
     try:
@@ -69,7 +57,6 @@ def file_fingerprint(context,path):
     return digest.hexdigest()[:32]
 
 def read_small(path,root=None):
-    """A regular file's bytes (no symlink anywhere on its path, inside `root` when given, at most KEY_FILE_LIMIT), or None."""
     if not contained(path,root):return None
     try:
         fd=os.open(path,os.O_RDONLY|NOFOLLOW)
@@ -92,8 +79,6 @@ def unquote(value):
     return re.split(r'\s+#',value,maxsplit=1)[0].strip()
 
 def assignment_value(text,name):
-    """The first literal `name=value` (env file) or `name: value` / `- name=value` (Compose environment) in text.
-    Interpolated values (${...}) and YAML block or anchor values are not literals and are skipped."""
     pattern=re.compile(r'(["\']?)'+re.escape(name)+r'\1\s*[:=]\s*(.*)')
     for line in text.splitlines():
         item=line.strip()
@@ -112,7 +97,7 @@ def ini_value(text,section,name):
     try:
         parser.read_string('[docknest-top]\n'+text)
         value=parser.get(section,name)
-    except Exception:return None  # parser messages can quote file lines; nothing of them is kept
+    except Exception:return None
     return value.strip() or None
 
 def php_value(text,name):
@@ -120,7 +105,6 @@ def php_value(text,name):
     return match[3] if match and match[3] else None
 
 def rule_value(rule,data):
-    """The key value of `rule` in a file's bytes, as bytes, or None."""
     text=data.decode('utf-8','surrogateescape');kind=rule['kind']
     value=assignment_value(text,rule['name']) if kind=='env' else ini_value(text,rule['section'],rule['name']) if kind=='ini' else php_value(text,rule['name']) if kind=='php-array' else text
     return value.encode('utf-8','surrogateescape') if value else None
@@ -137,7 +121,6 @@ def env_named(path):
     return name=='.env' or name.startswith('.env.') or name.endswith('.env')
 
 def compose_env_files(path,data):
-    """The env files Compose reads for this file: `.env` beside it and every `env_file:` entry, as absolute paths."""
     base=posixpath.dirname(path);found=[posixpath.join(base,'.env')];lines=(data or b'').decode('utf-8','replace').splitlines();i=0
     while i<len(lines):
         match=re.match(r'(\s*)env_file\s*:\s*(.*)$',lines[i]);i+=1
@@ -160,8 +143,6 @@ def compose_env_files(path,data):
     return result
 
 def key_sources(cfg):
-    """(path, included, env format) for the app's Compose and configuration files (in the backup) and the env files
-    Compose reads beside them (looked at too, so a key there that is not backed up is reported)."""
     compose=list(cfg.get('composeFiles',[]));config=list(cfg.get('configFiles',[]));included=set(compose+config)
     referenced=[ref for path in compose for ref in compose_env_files(path,read_small(path))]
     result=[];seen=set()
@@ -170,8 +151,6 @@ def key_sources(cfg):
     return result
 
 def mount_key_files(rules,containers,skip):
-    """Key files inside the app's mounts: (path, container index, mount index, env format). A mount's `.env` is read for
-    env keys; other rules match a path that ends with their file within a bounded walk. Protected mounts are never read."""
     targets=[rule['path' if rule['kind']=='file' else 'file'] for rule in rules if rule['kind']!='env']
     found=[];seen=set(skip)
     def add(path,i,j,env):
@@ -198,8 +177,6 @@ def mount_key_files(rules,containers,skip):
     return found
 
 def key_hits(context,cfg,containers):
-    """Every key of the app with its live fingerprint, plus the whole-file fingerprints of its Compose, env and
-    configuration files. A hit's `source` is env, config (in the backup), mount (in a mount archive) or outside."""
     images=[(c.get('Config') or {}).get('Image','') for c in containers];hits=[];files=[]
     def hit(rule,location,value,source,**extra):
         hits.append({'rule':rule,'location':location,'fingerprint':rule_fingerprint(context,rule,value),'source':source,**extra})
@@ -234,9 +211,6 @@ def key_scan(context,cfg,containers):
     return {'keys':[public_key(hit) for hit in hits],'files':files}
 
 def key_proof(context,hits,packaged_containers,member,reason_for):
-    """Each live key with inBackup: true only when the bytes written into the package give the same fingerprint.
-    packaged_containers: the containers of the manifest as written; member(hit): the packaged file's bytes or None;
-    reason_for(hit): why a key cannot be in the package (not-included, excluded) or None."""
     envs={(c.get('Name') or '').lstrip('/'):env_map(c) for c in packaged_containers}
     result=[]
     for hit in hits:
@@ -254,8 +228,6 @@ def key_proof(context,hits,packaged_containers,member,reason_for):
     return result
 
 def restored_keys(context,expected,env_of,file_of):
-    """Fingerprints of the expected keys ({rule, location}) in a restored copy: env_of(service) gives a restored
-    container's env, file_of(path) a restored file's bytes (None when absent)."""
     rules={rule['id']:rule for rule in context['rules']};result=[]
     for item in expected[:500]:
         rule=rules.get(item.get('rule')) if isinstance(item,dict) else None

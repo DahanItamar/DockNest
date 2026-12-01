@@ -1,11 +1,3 @@
-// Client report API (docs/client-reports.md "API"):
-// - GET/POST /api/clients, GET/PUT/DELETE /api/clients/:id: administrators only to change; recipients (and nothing else
-//   that sends mail anywhere new) need a recent re-verification. Other roles may list and open clients, without
-//   recipients or schedule.
-// - GET /api/clients/:id/report?from&to: the summary as JSON for the in-page preview.
-// - POST /api/clients/:id/report.pdf { from, to }: the PDF download, built in memory, `Cache-Control: no-store`, never
-//   written to disk. Audit `client.report` with the client id and period, never the content.
-// - POST /api/clients/:id/report/send-test: e-mails last month's report to the recipients now (administrators).
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAdmin, recentlyVerified, rateLimit } from '../auth.js';
@@ -47,7 +39,6 @@ clientRoutes.put('/:id', requireAdmin, rateLimit('clients-write', 60), (req, res
 });
 clientRoutes.delete('/:id', requireAdmin, (req, res) => deleteClient(req.params.id, req.user.id) ? res.json({ deleted: true }) : missing(res));
 
-// The period of a request, in the client's own time zone.
 const periodOf = (client, from, to) => resolvePeriod(from, to, { timeZone: client.timezone });
 clientRoutes.get('/:id/report', rateLimit('clients-report', 60), (req, res) => {
   const client = getClient(req.params.id); if (!client) return missing(res);

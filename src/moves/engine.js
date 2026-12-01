@@ -1,10 +1,3 @@
-// Site move engine (docs/moving-sites.md): preview, start, cancel and the worker that drives each move step by step.
-// The pure rules live in state.js (transitions, journal, rollback, crash recovery) and preflight.js (checks). This
-// module persists them in site_moves/site_move_steps and carries out each step:
-// - DB-only steps (backup, final_sync, the manual switch) run inside tickMoves(); a step that waits for a backup holds
-//   no job, so it never blocks other servers.
-// - Steps that touch a server run as one short `site-move` job each. claimJob treats both servers of the move as busy.
-// - Nothing on the source changes before final_sync. A move never deletes a backup or data it did not create.
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { readFile } from 'node:fs/promises';
@@ -25,22 +18,17 @@ import { moveDomains, checkDomains } from '../domains/check.js';
 
 export const RETENTION_DAYS = 7;
 export const DRAFT_TTL_MS = 60 * 60 * 1000;
-// Every move takes its own fresh verified backup: an older one would miss changes made since, and the test copy
-// would not show the site as it is now.
 const now = () => new Date().toISOString();
 const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 const tableReady = () => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
 
-// ---------- persistence ----------
 export function loadMove(moveId) {
   const row = db.prepare('SELECT * FROM site_moves WHERE id=?').get(moveId);
   return row ? { ...row, options: JSON.parse(row.options), preflight: JSON.parse(row.preflight), cancel_requested: !!row.cancel_requested } : null;
 }
-// Owner actions after a move add their own journaled steps to the same move.
 export const SWITCH_BACK_STEPS = Object.freeze(['sb_stop_new', 'sb_start_old', 'sb_dns', 'sb_finalize']);
 export const REMOVE_STEP = 'remove_old';
 export const RETIRE_STEP = 'retire_old';
-// Tests shrink step time limits with `moveLimits.scale`.
 export const moveLimits = { scale: 1 };
 export function loadSteps(move) {
   const order = [...planSteps(move.options).map(step => step.name), ...SWITCH_BACK_STEPS, REMOVE_STEP, RETIRE_STEP];
@@ -63,11 +51,9 @@ function transition(move, to, changes = {}) {
   return next;
 }
 
-// ---------- SSH (tests replace members) ----------
 export const moveTransport = { remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options), upload: uploadBackupTo, wait: ms => new Promise(resolve => setTimeout(resolve, ms)) };
-// Operations that change a server hold the move's lock there and stop when DockNest stops waiting (stdin closes).
 const LOCKED = new Set(['deploy-restore', 'deploy-teardown', 'move-test', 'move-resume-source', 'move-retire-source', 'move-finalize-target', 'move-certificate', 'move-stop-target', 'move-unretire-source', 'move-remove-old']);
-let activeStep = null; // the worker runs one job at a time
+let activeStep = null;
 async function remote(server, request) {
   const locked = LOCKED.has(request.operation);
   const options = locked ? { keepStdinOpen: true, signal: activeStep?.signal } : {};
@@ -86,7 +72,6 @@ async function serversIdle(move) {
 const plain = error => String(error?.remoteReported || error?.status ? error.message : `The server connection failed (${error?.code || error?.name || 'error'}). DockNest tried 3 times.`).replace(/[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@/gi, '').slice(0, 500);
 const server = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId);
 
-// ---------- facts and preview ----------
 const literal = host => (isIP(host) ? [host] : []);
 async function resolved(host) { if (isIP(host)) return [host]; try { return (await lookup(host, { all: true })).map(entry => entry.address); } catch { return []; } }
 function lastBackup(siteId) {
@@ -97,8 +82,6 @@ function lastBackup(siteId) {
 }
 function healthPath(cfg) { try { const url = new URL(cfg.healthUrl); return (url.pathname || '/') + url.search; } catch { return '/'; } }
 
-// Collects facts from both servers (read-only) and evaluates them. Returns the owner-facing result and the private
-// execution plan the worker needs. Neither holds secret values: env findings are masked by the helper and again here.
 const targetEngines = target => { try { return cleanEngines(JSON.parse(target.capabilities || '{}')?.engines); } catch { return []; } };
 export async function previewFacts(siteId, targetServerId, options, ownMove = null) {
   const { site, server: source } = siteInfo(siteId);
@@ -159,13 +142,10 @@ export async function previewFacts(siteId, targetServerId, options, ownMove = nu
     targetAddresses, recordValue, recordValue6, sourceValue, maintenanceDirectory: targetMaintenanceDirectory(site), compose: composeOverride ? sf.compose : null, handPlaced: sf.handPlaced ?? [], volumes: sf.volumes ?? [], mailBlocking, oldAddresses: [source.host, ...(sourceFacts.addresses ?? [])].filter(value => !/^127\.|^::1$/.test(value)), estimateSeconds: estimateTotal(facts, result) };
   return { site, source, target, result, plan, hash: preflightHash(result, options) };
 }
-// The domains a move breaks, from every server's stored routes (src/domains/). Their paths are checked first (DNS at most
-// once an hour), so the domain path shows the state the preview was made in. A check that fails never stops a preview.
 async function movePaths(site, source, domains, options) {
   try {
     const { own, viaProxy } = await moveDomains(site.id, source.id);
     await checkDomains([...domains, ...own, ...viaProxy.map(item => item.domain)], { trigger: 'move' });
-    // With Cloudflare switching, DockNest points the first domain at the new server itself.
     const switched = options.dnsMode === 'cloudflare' ? domains[0] : null;
     return { stopping: [...new Set([...domains, ...own])].filter(domain => domain !== switched && !viaProxy.some(item => item.domain === domain && !own.includes(domain))),
       viaProxy: viaProxy.map(item => ({ domain: item.domain, proxy: server(item.serverId)?.name ?? 'another server' })) };
@@ -178,7 +158,7 @@ function composeAtLeast(text, need) {
 function estimateTotal(facts, result) {
   const backup = facts.site.timings?.backupSeconds;
   if (!Number.isFinite(backup)) return null;
-  return Math.ceil(backup * 2 + (result.details.downtime?.seconds ?? backup) + 120); // two backups, two deploys, test and checks
+  return Math.ceil(backup * 2 + (result.details.downtime?.seconds ?? backup) + 120);
 }
 
 const MOVE_OPTIONS = ['dnsMode', 'envRewrite', 'askBeforeSwitch'];
@@ -190,10 +170,6 @@ export function normaliseOptions(options = {}) {
   return Object.fromEntries(Object.entries({ dnsMode, envRewrite, askBeforeSwitch: !!options.askBeforeSwitch }).filter(([key]) => MOVE_OPTIONS.includes(key)));
 }
 
-// POST /api/moves: a preview. It is stored as a draft so Start is bound to exactly what the owner reviewed; a newer
-// preview for the same site replaces it. Drafts block no other work and expire after an hour.
-// A move never makes a second app on the new server for a container or folder one of its apps already backs up: the
-// same refusal as adding or editing an app (src/site-coverage.js).
 function refuseCovered(siteId, targetServerId) {
   const { site } = siteInfo(siteId), conflict = coverageConflict(targetServerId, site.config, { exceptSiteId: site.id });
   if (conflict) throw httpError(409, conflict.error, { code: conflict.code });
@@ -208,7 +184,6 @@ export async function previewMove({ siteId, targetServerId, options: raw }, acto
     const active = db.prepare("SELECT id,state FROM site_moves WHERE site_id=? AND state NOT IN ('rolled_back','cancelled','failed','switched_back','cleaned')").get(siteId);
     if (active && active.state !== 'draft') throw httpError(409, 'This app is already being moved. Open the move to follow it or cancel it first.', { moveId: active.id });
     if (active) db.prepare("UPDATE site_moves SET state='cancelled',finished_at=?,updated_at=? WHERE id=?").run(at, at, active.id);
-    // A preview to the site's own server is still answered (with its reason) but never stored.
     if (preview.source.id !== preview.target.id) db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,'draft',?,?,?,?,?,?)")
       .run(moveId, siteId, preview.source.id, preview.target.id, JSON.stringify(options), JSON.stringify({ result: preview.result, plan: preview.plan }), preview.hash, actor, at, at);
     audit(actor, 'move.preview', siteId, { move: moveId, target: targetServerId, verdict: preview.result.verdict });
@@ -237,8 +212,6 @@ export function previewView(moveId, { result, plan, hash, target, site }) {
   };
 }
 
-// POST /api/moves/:id/start. The preview is re-run here (the client is never trusted) and must still match.
-// A package install or a launch on either server of a move must finish first; both touch the same host.
 function refuseWhileInstalling(move) {
   for (const serverId of [move.source_server_id, move.target_server_id]) {
     if (installActive(serverId)) throw httpError(409, `DockNest is installing software on ${server(serverId)?.name ?? 'a server'} for this move. Start the move when the install has finished.`, { code: 'INSTALL_RUNNING' });
@@ -257,7 +230,6 @@ export async function startMove(moveId, { preflightHash: reviewed, moveAnyway = 
   if (!preview.result.canStart) throw httpError(409, preview.result.sentence, { code: 'PREFLIGHT_CHANGED', preview: previewView(move.id, preview) });
   if (reviewed !== move.preflight_hash || preview.hash !== move.preflight_hash) throw httpError(409, 'Something changed since you reviewed this move. Press Save changes to check again.', { code: 'PREFLIGHT_CHANGED', preview: previewView(move.id, preview) });
   if (preview.result.needsMoveAnyway && moveAnyway !== true) throw httpError(409, 'This move has a long downtime. Confirm with Move anyway to start it.', { code: 'MOVE_ANYWAY_REQUIRED' });
-  // Fail closed: findings about owners or file permissions need the person's tick, whatever the client sent before.
   if (preview.result.needsOwnershipCheck && ownershipChecked !== true) throw httpError(409, 'Check the owner and file permission notes, then confirm "I checked these" to start this move.', { code: 'OWNERSHIP_CHECK_REQUIRED' });
   transaction(() => {
     const current = loadMove(moveId);
@@ -288,14 +260,12 @@ export function cancelMove(moveId, actor) {
   });
 }
 
-// POST /api/moves/:id/continue: "Switch now" (owner-switch) or "Check DNS now" (dns).
 export async function continueMove(moveId, gate, actor, { confirmed = false } = {}) {
   const move = loadMove(moveId);
   if (!move) throw httpError(404, 'Move not found.');
   if (move.state !== 'waiting' || move.waiting_for !== gate) throw httpError(409, 'This move is not waiting for that.');
   if (gate === 'dns') {
     const check = await dnsCheck(move);
-    // Behind Cloudflare's proxy public DNS never shows the server, so the owner confirms the change themselves.
     if (!check.ok && !(confirmed && check.proxied)) { recordDnsCheck(move, check); throw httpError(409, check.proxied ? check.reason : `${move.preflight.plan.domains[0]} does not point to the new server yet. ${check.reason}`, check.proxied ? { code: 'DNS_PROXIED' } : {}); }
   }
   passGate(move, gate);
@@ -320,7 +290,6 @@ function markDnsWait(moveId) {
   if (step?.state === 'pending') saveStep({ ...step, result: { ...step.result, waitingSince: now() } });
 }
 
-// ---------- views ----------
 const LABELS = { retire_old: 'Disable old copy', sb_stop_new: 'Stop the new copy', sb_start_old: 'Start the old copy', sb_dns: 'Switch DNS back', sb_finalize: 'Finish switching back', remove_old: 'Remove old copy', preflight: 'Check both servers', backup: 'Fresh backup', deploy_test: 'Copy to the new server', test: 'Test the copy', await_switch: 'Ready to switch', final_sync: 'Final copy', deploy_final: 'Start on the new server', switch_dns: 'Switch DNS', verify_dns: 'Wait for DNS', certificate: 'Certificate', finalize: 'Finish' };
 export function publicState(move) {
   switch (move.state) {
@@ -385,8 +354,7 @@ export function listMoves() {
   return db.prepare("SELECT id FROM site_moves WHERE state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned') ORDER BY created_at DESC LIMIT 100").all().map(row => moveView(row.id));
 }
 
-// ---------- worker ----------
-const INLINE_RUN = new Set(['backup', 'final_sync', 'switch_dns']); // switch_dns only for manual DNS
+const INLINE_RUN = new Set(['backup', 'final_sync', 'switch_dns']);
 const POLLED = new Set(['backup', 'final_sync']);
 const dnsSchedule = new Map();
 
@@ -406,7 +374,7 @@ function advance(moveId, at) {
     const action = nextAction(move, steps, { now: at });
     if (action.type === 'none' || action.type === 'owner') return;
     if (action.type === 'transition') {
-      if (action.to === 'completed') return; // only finalize completes a move, inside its transaction
+      if (action.to === 'completed') return;
       const extra = action.waiting_for ? { waiting_for: action.waiting_for } : {};
       if (action.to === 'recovery_required' && move.switched_at) {
         const target = server(move.target_server_id)?.name ?? 'the new server';
@@ -442,7 +410,6 @@ function ensureJob(move) {
     .run(id(), move.site_id, now(), JSON.stringify({ moveId: move.id, sourceServerId: move.source_server_id, targetServerId: move.target_server_id }));
 }
 
-// DB-only steps. Returns true when the move can advance again in this tick.
 function runInline(move, steps, name) {
   const step = steps.find(item => item.step === name), plan = move.preflight.plan;
   if (name === 'switch_dns') {
@@ -456,7 +423,7 @@ function runInline(move, steps, name) {
   if (deploymentHeld(db)) return false;
   let job;
   try { job = enqueueBackup(move.site_id, 'move:' + move.id, { moveId: move.id, keepStopped: name === 'final_sync' && plan.kind !== 'static' }); }
-  catch { return false; } // other work on the site first; the next tick tries again
+  catch { return false; }
   saveStep({ ...beginStep(step, now()), resources: { jobId: job.id, ...(name === 'final_sync' ? { running: plan.running } : {}) } });
   return false;
 }
@@ -477,7 +444,6 @@ function pollBackupStep(move, steps, name) {
   const error = job.status === 'recovery_required' ? 'The final copy stopped partway. Resolve the backup job on the Jobs page; then DockNest restarts the old app.' : 'The backup did not finish, so nothing was changed.';
   transaction(() => { saveStep(failStep(step, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); });
 }
-// A backup step that runs longer than its limit stops the move; the backup itself finishes on its own.
 function enforcePolledLimit(move, steps) {
   const step = steps.find(item => item.state === 'running' && POLLED.has(item.step));
   const limit = step && stepDefinition(move.options, step.step)?.limitSeconds;
@@ -496,7 +462,6 @@ function scheduleDnsCheck(move) {
     .finally(() => { entry.busy = false; entry.count++; entry.next = Date.now() + (entry.count < 20 ? 15000 : 60000); });
 }
 
-// One server step per job.
 jobRunners['site-move'] = executeMoveJob;
 export async function executeMoveJob(job) {
   const { moveId } = JSON.parse(job.details || '{}');
@@ -517,8 +482,6 @@ export async function executeMoveJob(job) {
   } catch (caught) { error = plain(caught); }
   db.prepare("UPDATE jobs SET status=?,stage=?,finished_at=?,error=? WHERE id=? AND status='move_running'").run(error ? 'failed' : 'completed', error ? 'failed' : 'completed', now(), error, job.id);
 }
-// A server step that runs past its limit: DockNest stops waiting and asks the owner. The outcome is unknown (the
-// server may still be working), so nothing is undone automatically; late results of the abandoned call are ignored.
 async function withLimit(context, name, seconds, work) {
   let timer;
   const limit = Math.max(seconds, 120) * 1000 * moveLimits.scale, controller = new AbortController();
@@ -526,8 +489,6 @@ async function withLimit(context, name, seconds, work) {
   const expired = new Promise(resolve => { timer = setTimeout(() => resolve('expired'), limit); });
   const outcome = await Promise.race([work().then(() => 'done'), expired]).finally(() => { clearTimeout(timer); activeStep = null; });
   if (outcome !== 'expired') return;
-  // Stop the work on the server (its SSH channel closes and the helper ends itself), then keep this job, and so both
-  // servers, busy until the server confirms the step is no longer running.
   context.abandoned = true;
   controller.abort();
   let stopped = false;
@@ -551,7 +512,7 @@ async function runStep(context, step) {
   try {
     const outcome = await STEPS[step.step](context) ?? {};
     if (context.abandoned) return;
-    if (step.step === 'finalize') return; // finalize journals itself inside its transaction
+    if (step.step === 'finalize') return;
     current = { ...current, resources: loadSteps(move).find(item => item.step === step.step).resources };
     current = completeStep(current, outcome, now());
     saveStep(current);
@@ -564,7 +525,6 @@ async function runStep(context, step) {
     audit('worker', 'move.step.' + step.step + '.failed', move.site_id, { move: move.id });
   }
 }
-// Switch back and Remove old copy: each step is idempotent on the server, so a crash simply runs it again.
 async function runOwnerStep(context, step) {
   const { move } = context;
   let current = step.state === 'running' ? step : beginStep(step, now());
@@ -601,7 +561,6 @@ async function runUndo(context, step, undo) {
     transaction(() => { saveStep(undoFailedStep(step, { undoError: message }, now())); saveMove({ ...loadMove(move.id), error: plainState, updated_at: now() }); });
   }
 }
-// A step the journal shows as running but whose job is gone: check the real state (state.js decides what to do).
 async function recover(context, step) {
   const { move, target } = context;
   const definition = stepDefinition(move.options, step.step);
@@ -615,7 +574,7 @@ async function recover(context, step) {
     else if (step.step === 'certificate') observed = 'absent';
   } catch { observed = 'unknown'; }
   const decision = recoverStep(move, step, observed);
-  if (decision.action === 'rerun' || decision.action === 'mark_done') return runStep(context, step); // deploys are idempotent and return their stored result
+  if (decision.action === 'rerun' || decision.action === 'mark_done') return runStep(context, step);
   if (decision.action === 'undo_then_rerun') {
     if (definition.undo === 'move-undo') await remote(target, { operation: 'deploy-teardown', moveId: move.id });
     if (definition.undo === 'revert-dns') await cloudflare.revertRecord(step.resources.records ?? []);
@@ -626,8 +585,6 @@ async function recover(context, step) {
 }
 
 const mappedPort = (plan, port) => plan.portMap.find(entry => entry.from === port)?.to ?? port;
-// On the new server the maintenance page always lives in DockNest's own folder (created and journaled by the move,
-// removed with it on undo), never in an existing web root.
 export const targetMaintenanceDirectory = site => `/var/lib/docknest/maintenance/${site.id}`;
 async function fallbackHtml() { try { return await maintenanceHtml(); } catch { return (await readFile(new URL('../../remote/maintenance.html', import.meta.url))).toString('base64'); } }
 async function deploy(context, mode, backupId) {
@@ -639,7 +596,6 @@ async function deploy(context, mode, backupId) {
   const status = await remote(target, { operation: 'deploy-status', moveId: move.id });
   if (status.deployed.includes(mode)) return remote(target, request);
   if (mode === 'live' && status.present) await remote(target, { operation: 'deploy-teardown', moveId: move.id });
-  // Moves restore through the shared path, so a chain (an increment) is sent and checked whole.
   const { plaintextChecksum, chain } = await moveTransport.upload(target, backupId, job.id);
   return remote(target, { ...request, plaintextChecksum, ...(chain ? { chain } : {}) });
 }
@@ -663,14 +619,12 @@ const STEPS = {
   deploy_final: async context => deployOutcome(await deploy(context, 'live', loadMove(context.move.id).final_backup_id)),
   async certificate({ move, target }) {
     const result = await remote(target, { operation: 'move-certificate', moveId: move.id });
-    // No certbot account: the move still finishes; the owner gets the one command to run (DockNest never installs certbot).
     return { result: { status: result.status, ...(result.reason ? { reason: result.reason } : {}), ...(result.command ? { command: result.command } : {}) } };
   },
   async switch_dns({ move, plan, current }) {
     const existing = loadSteps(move).find(step => step.step === 'switch_dns')?.resources.records ?? null;
     const journal = await cloudflare.switchRecord(plan.domains[0], { ipv4: plan.recordValue, ipv6: plan.recordValue6 }, { existing, onJournal: records => transaction(() => {
       saveStep({ ...current, resources: { ...current.resources, records } });
-      // From here on the record may already have changed, so Undo is refused even if the switch stops part-way.
       db.prepare('UPDATE site_moves SET switched_at=COALESCE(switched_at,?),updated_at=? WHERE id=?').run(now(), now(), move.id);
     }) });
     db.prepare('UPDATE site_moves SET switched_at=?,updated_at=? WHERE id=?').run(now(), now(), move.id);
@@ -680,12 +634,10 @@ const STEPS = {
     await remote(target, { operation: 'move-finalize-target', moveId: move.id });
     const latest = loadMove(move.id);
     const retired = latest.preflight.skipRetire ? { containers: [], skipped: true } : await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config });
-    // The single irreversible database change: the site record moves to the new server.
     transaction(() => {
       const current = loadMove(move.id);
       if (current.state === 'completed') return;
       db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(target.id, site.id);
-      // The maintenance folder moves to a DockNest folder on the new server when the old one is not allowed there.
       const row = db.prepare('SELECT config FROM sites WHERE id=?').get(site.id), config = JSON.parse(row.config), previousDirectory = config.maintenance?.directory ?? null;
       if (plan.maintenanceDirectory && plan.maintenanceDirectory !== site.config.maintenance.directory) db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...config, maintenance: { ...config.maintenance, directory: plan.maintenanceDirectory } }), site.id);
       const step = loadSteps(current).find(item => item.step === 'finalize');
@@ -694,19 +646,14 @@ const STEPS = {
       saveMove(applyTransition(current, 'completed', now(), { retain_until: retainUntil, error: null }));
       audit('worker', 'move.complete', site.id, { move: move.id, from: source.id, to: target.id });
     });
-    // Incremental backups: the old server's snapshot files are of no use any more; the next backup is full anyway
-    // (the site's server changed). Best effort, never fails the move.
     if (incrementalSettings(site.id).enabled) await discardIncrementalState(site.id, { server: source });
-    // Keys safe (docs/keys-safe.md): the app now runs from a restored backup, which is its known-good. Best effort.
     await confirmKnownGood(site.id, { source: 'restore', actor: 'move:' + move.id, rekey: true, remote }).catch(() => {});
   },
 };
 
-// ---------- owner actions after a move ----------
 const OWNER_STEPS = {
   async sb_stop_new({ move, target }) { const result = await remote(target, { operation: 'move-stop-target', moveId: move.id }); return { resources: { stopped: result.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })) }, result: { status: 'stopped' } }; },
   async sb_start_old({ move, site, source, plan }) {
-    // Before finalize the old copy was only stopped by the final copy; after it, it was also retired (restart off).
     const finalized = loadSteps(move).find(step => step.step === 'finalize')?.state === 'done';
     const config = { ...site.config, maintenance: { ...site.config.maintenance, directory: loadSteps(move).find(step => step.step === 'finalize')?.resources.previousMaintenanceDirectory ?? site.config.maintenance.directory } };
     await remote(source, { operation: finalized ? 'move-unretire-source' : 'move-resume-source', moveId: move.id, config, running: plan.running ?? [] });
@@ -742,7 +689,7 @@ const OWNER_STEPS = {
   async remove_old({ move, site, source }, step) {
     const keepPaths = [];
     const collect = value => { if (typeof value === 'string' && value.startsWith('/')) keepPaths.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(collect); };
-    for (const row of db.prepare('SELECT config FROM sites WHERE id<>?').all(site.id)) { try { collect(JSON.parse(row.config)); } catch { /* unreadable config: nothing to add */ } }
+    for (const row of db.prepare('SELECT config FROM sites WHERE id<>?').all(site.id)) { try { collect(JSON.parse(row.config)); } catch {  } }
     const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, keepPaths: [...new Set(keepPaths)].slice(0, 2000) });
     transaction(() => {
       const current = loadMove(move.id);
@@ -757,7 +704,6 @@ function addOwnerSteps(moveId, names, resources = {}) {
   const insert = db.prepare("INSERT INTO site_move_steps(move_id,step,attempt,state,resources,result) VALUES(?,?,0,'pending',?,'{}') ON CONFLICT(move_id,step) DO UPDATE SET state='pending',started_at=NULL,finished_at=NULL,resources=excluded.resources,result='{}'");
   for (const name of names) insert.run(moveId, name, JSON.stringify(resources));
 }
-// POST /api/moves/:id/switch-back: within the 7 days, the stopped old copy becomes the site again.
 export function switchBack(moveId, actor) {
   return transaction(() => {
     const move = loadMove(moveId);
@@ -771,8 +717,6 @@ export function switchBack(moveId, actor) {
     return moveView(moveId);
   });
 }
-// POST /api/moves/:id/disable-old-copy: after "Finish without the old server", once that server is reachable again,
-// stop the old copy and turn its restart off so it cannot run next to the moved site.
 export function disableOldCopy(moveId, actor) {
   return transaction(() => {
     const move = loadMove(moveId);
@@ -783,7 +727,6 @@ export function disableOldCopy(moveId, actor) {
     return moveView(moveId);
   });
 }
-// POST /api/moves/:id/remove-old-copy: never automatic. Data folders stay unless the owner ticks "also delete the old data".
 export function removeOldCopy(moveId, { confirmation, deleteData = false }, actor) {
   return transaction(() => {
     const move = loadMove(moveId);
@@ -798,8 +741,6 @@ export function removeOldCopy(moveId, { confirmation, deleteData = false }, acto
     return moveView(moveId);
   });
 }
-// POST /api/moves/:id/resolve: the owner's answer when a move needs attention. Try again re-runs the stopped step;
-// Undo (only before the switch) rolls the move back.
 export async function resolveMove(moveId, action, actor, { confirmation } = {}) {
   const pending = loadMove(moveId);
   if (pending?.state === 'recovery_required' && !(await serversIdle(pending))) throw httpError(409, 'A step of this move is still running on a server. Try again in a minute.');

@@ -3,10 +3,6 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-// Branded error pages against a mocked API: 404 (unknown hash route and unknown path), 403 (operator on an administrator
-// route), 401 (session ended), 500 (error boundary actions) and the static unavailable page, at 390 and 1440 px in light
-// and dark. Run against a dev server: TEST_BASE_URL=http://127.0.0.1:5203. Set SHOTS_DIR to also write screenshots
-// (1440x900 and 402x874, both themes).
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
 const stamp=new Date().toISOString();
@@ -33,7 +29,6 @@ async function fits(page,label){
  const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));
  assert.ok(o.sw<=o.cw,label+': horizontal overflow '+o.sw+' > '+o.cw);
 }
-// The decorative code is hidden from assistive technology, the heading is real, and the code fades to transparent.
 async function checkLook(page,code,heading,label){
  const page$=page.locator('.status-page[data-status="'+code+'"]');
  await page$.waitFor();
@@ -60,7 +55,6 @@ browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome
 try{
  for(const scheme of ['light','dark'])for(const [width,height] of [[390,844],[1440,900]]){
   const tag=`${width} ${scheme}`;
-  // 404: unknown hash route inside the app; both buttons work.
   {
    const {context,page,offOrigin}=await open({width,height,scheme});
    await page.locator('.dash-metrics,.dash-layout,main#content').first().waitFor();
@@ -80,7 +74,6 @@ try{
    assert.deepEqual(offOrigin,[]);
    await context.close();
   }
-  // 404: unknown path (the server answers with the app).
   {
    const {context,page}=await open({width,height,scheme,url:'/no/such/page'});
    await checkLook(page,'404','Page not found','404 path '+tag);
@@ -89,7 +82,6 @@ try{
    await page.waitForURL(u=>new URL(u).pathname==='/');
    await context.close();
   }
-  // 403: an operator opening an administrator route.
   {
    const {context,page}=await open({role:'operator',width,height,scheme,hash:'#/update-center'});
    await checkLook(page,'403','No access','403 '+tag);
@@ -100,13 +92,11 @@ try{
    await page.getByRole('button',{name:'Go to dashboard'}).click();
    await page.locator('.status-page').waitFor({state:'detached'});
    await context.close();
-   // An administrator still reaches the Update Center.
    const admin=await open({role:'admin',width,height,scheme,hash:'#/update-center'});
    await admin.page.getByRole('heading',{name:'Update Center',level:1}).waitFor();
    assert.equal(await admin.page.locator('.status-page').count(),0);
    await admin.context.close();
   }
-  // 401: the session ended.
   {
    const {context,page}=await open({width,height,scheme,stateStatus:401});
    await checkLook(page,'401','Signed out','401 '+tag);
@@ -118,7 +108,6 @@ try{
    await page.getByLabel('Password',{exact:true}).waitFor();
    await context.close();
   }
-  // 500: the error boundary keeps Reload page and Open GitHub.
   {
    const {context,page}=await open({width,height,scheme,appState:{...state,servers:[null]}});
    if(width<900)await page.getByRole('button',{name:'Open navigation',exact:true}).click();
@@ -132,7 +121,6 @@ try{
    errors.length=0;
    await context.close();
   }
-  // Static unavailable page: no external requests, no scripts, retries automatically and by button.
   {
    const context=await browser.newContext({viewport:{width,height},colorScheme:scheme,reducedMotion:'reduce'}),page=await context.newPage(),external=[];
    context.on('request',req=>{const u=new URL(req.url());if(!['data:','blob:'].includes(u.protocol)&&u.origin!==origin)external.push(u.href)});
@@ -152,7 +140,6 @@ try{
    await context.close();
   }
  }
- // The meta refresh reloads the page after 10 s; the Retry link reloads at once.
  {
   const context=await browser.newContext({viewport:{width:1440,height:900}}),page=await context.newPage();
   await page.goto(base+'/unavailable.html');

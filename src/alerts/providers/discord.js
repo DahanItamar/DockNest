@@ -1,6 +1,3 @@
-// Discord (docs/alert-channels.md, "Slack, Discord and Google Chat"). The webhook URL is the login, so it is the secret.
-// Fixed hosts only. A thread webhook keeps its `?thread_id=`; `?wait=true` makes Discord answer with the created message
-// (200) instead of an empty 204, so a refused body shows up as an error.
 import { z } from 'zod';
 import { parts, cut, markdownEscape, urgent, urlField, failure, ok, field, freeze } from './common.js';
 

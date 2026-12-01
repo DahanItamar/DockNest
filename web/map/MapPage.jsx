@@ -35,10 +35,10 @@ import {MapCoverage,CoverageLine} from '../backup-coverage/MapCoverage.jsx';
 import './map.css';
 
 const bytes=v=>v?formatBytes(v):'';
-const MIN=0.2,MAX=2,FIT_MIN=0.8; // fit never scales above 100%; below 80% the 14px node names drop under 11px, so a big map is panned instead of squeezed
+const MIN=0.2,MAX=2,FIT_MIN=0.8;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-const short=(v,n=40)=>typeof v==='string'&&v.length>n?v.slice(0,Math.ceil((n-1)/2))+'…'+v.slice(-Math.floor((n-1)/2)):v; // long names are shortened in sentences; the full name stays in the title and the details
-const HIT=16; // forgiving drop area around a server
+const short=(v,n=40)=>typeof v==='string'&&v.length>n?v.slice(0,Math.ceil((n-1)/2))+'…'+v.slice(-Math.floor((n-1)/2)):v;
+const HIT=16;
 const NO_ALERTS=Object.freeze({nodes:[],rules:[],connections:[],providers:[],role:null}),listOf=v=>Array.isArray(v)?v:[];
 
 function serverStatus(server){
@@ -52,14 +52,12 @@ function serverFacts(server,sites){
 }
 const siteFacts=site=>Array.isArray(site.config?.containers)?count(site.config.containers.length,'container'):'Docker app';
 const SiteIcon=({site,size})=>{const I=!site.config?.containers?.length&&site.config?.documentRoot?IconAppWindow:IconBox;return <I size={size} stroke={1.5} aria-hidden="true"/>};
-// What a storage destination reports: free space when it has a known size.
 function storageFacts(t){
  const cap=Number(t.capacity_bytes||t.capacityBytes||0),used=Number(t.trackedBytes||0);
  if(t.kind!=='s3'&&cap>0)return {text:`${bytes(Math.max(0,cap-used))||'0 B'} free of ${bytes(cap)}`,pct:clamp(used/cap,0,1)};
  return {text:used?`${bytes(used)} stored`:'Nothing stored yet',pct:null};
 }
 
-// Only data DockNest already holds is shown; a copy button sits next to values people paste elsewhere.
 function CopyText({text,label}){
  const [done,setDone]=useState(false),t=useRef(null);
  useEffect(()=>()=>clearTimeout(t.current),[]);
@@ -101,25 +99,19 @@ function MapList({cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveTo,onDe
 
 export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
- // Backup coverage: read for connected servers only while the toggle is on. Nothing is scanned until then.
  const [showCov,setShowCov]=useState(false),connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
  const covToggle=<button type="button" className="link-action bc-toggle" aria-pressed={showCov} onClick={()=>setShowCov(value=>!value)}><IconShieldCheck size={18} stroke={1.75} aria-hidden="true"/>Coverage</button>;
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadPositions(user?.id)),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
- // Backup storage comes from the destinations list (admins). Each site backs up to the destination its backups use; the
- // state does not name one per backup, so a site with backups or an active schedule uses the active destination.
  useEffect(()=>{if(!canMove||!api)return;let live=true;api('/storage-targets').then(r=>{if(live&&Array.isArray(r?.targets))setTargets(r)}).catch(()=>{});return()=>{live=false}},[canMove,api]);
  const storage=useMemo(()=>targets?.targets||[],[targets]);
  const backupOf=useMemo(()=>backupStorageOf({sites,backups:backups||[],policies:policies||[],activeTargetId:targets?.activeTargetId,known:new Set(storage.map(t=>t.id))}),[backups,policies,sites,targets,storage]);
- // Alerts (administrators, and operators while an administrator lets them): nodes, lines, Connections and the provider
- // list from /api/alerts. Nothing is drawn until a node exists. A 403 (the setting was turned off) hides every alert part.
  const mayAlert=user?.role==='admin'||!!alertsAccess,fail=()=>Promise.reject(new Error('Alerts are not available.'));
  const alertsClient=useMemo(()=>createAlertsClient(api||fail),[api]),connClient=useMemo(()=>createConnectionsClient(api||fail),[api]);
  const [alerts,setAlerts]=useState(NO_ALERTS),[aflow,setAflow]=useState(null),[canAlert,setCanAlert]=useState(false),[undone,setUndo]=useState(null);
  const loadAlerts=useCallback(()=>{if(!mayAlert||!api){setCanAlert(false);setAlerts(NO_ALERTS);return Promise.resolve()}return alertsClient.load().then(r=>{setCanAlert(true);setAlerts({nodes:listOf(r?.nodes),rules:listOf(r?.rules),connections:listOf(r?.connections),providers:listOf(r?.providers),role:r?.role||null})}).catch(e=>{if(e.status===403){setCanAlert(false);setAlerts(NO_ALERTS)}})},[alertsClient,mayAlert,api]);
  useEffect(()=>{loadAlerts();const t=setInterval(loadAlerts,30000);return()=>clearInterval(t)},[loadAlerts]);
  const alertsOn=canAlert&&mayAlert,alertLayout=useMemo(()=>({channels:alerts.nodes,rules:alerts.rules}),[alerts]);
-// Domains (docs/domains.md): read for operators and administrators, shown as a column on the Map and under each app. Nothing is checked until someone presses Check.
  const canDomains=!!api&&(user?.role==='admin'||user?.role==='operator'),domKey=useMemo(()=>sites.map(x=>x.id+':'+domainsOf(x).join(',')).join('|'),[sites]);
  const dom=useDomains(api,canDomains,domKey);
  const domToggleKey='docknest-map-domains:'+(user?.id||'');
@@ -128,17 +120,13 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const domRows=useMemo(()=>Object.fromEntries((dom.view?.domains||[]).map(r=>[r.domain,r])),[dom.view]);
  const serverIdSet=useMemo(()=>new Set(servers.map(x=>x.id)),[servers]);
  const [moves,setMoves]=useState([]),[edit,setEdit]=useState(null);
- // Domains follow their app: while its move is going on they show at the new server (dashed), afterwards they sit there.
  const mv=useMemo(()=>moveState(moves,edit),[moves,edit]);
  const domLayout=useMemo(()=>domOn&&dom.view?layoutDomains(dom.view,serverIdSet,{sites,pending:mv.pending,done:mv.done}):[],[domOn,dom.view,serverIdSet,sites,mv]);
  const statusOf=r=>domainStatus(r,{checking:!!dom.checking[r.domain],error:dom.errors[r.domain]});
- // One node can hold a root name and its www aliases: its status is the worst of its names.
  const domGroup=useMemo(()=>groupDomains(dom.view?.domains||[]),[dom.view]),groupOf=id=>domGroup.nodes.find(n=>n.id===id)||{id,aliases:[],names:[id]},nodeStatus=id=>groupStatus(groupOf(id).names,domRows,statusOf);
  const livePos=useMemo(()=>dragPos?{...positions,[dragPos.key]:{x:dragPos.x,y:dragPos.y}}:positions,[positions,dragPos]);
  const links=useMemo(()=>linkPairs(servers),[servers]);
  const target=useMemo(()=>layoutMap(servers,sites,{storage,backupOf,links,alerts:alertLayout,positions:livePos,domains:domLayout}),[servers,sites,storage,backupOf,links,alertLayout,livePos,domLayout]);
- // When the arrangement changes (Tidy up, Save changes, a reconnect, new data) nodes glide to their new places and the lines follow every frame.
- // A fresh page, a node being dragged by hand and "reduce motion" all place nodes at once.
  const anim=useRef(null),shown=useRef(null),[tick,setTick]=useState(0);
  useLayoutEffect(()=>{
   const next=Object.fromEntries(Object.entries(target.keys).map(([k,n])=>[k,{x:n.x,y:n.y}])),from=shown.current;
@@ -162,7 +150,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const view=useRef(null),mode=useRef('home'),pointers=useRef(new Map()),gesture=useRef(null);
  const [t,setT]=useState({x:0,y:0,k:1}),[drag,setDrag]=useState(null),[note,setNote]=useState('');
  const client=useMemo(()=>createMovesClient(api||(()=>Promise.reject(new Error('Moving is not available.')))),[api]);
- // One change at a time: edit = {siteId, targetId} (a pending move) or {siteId, targetId:null, loose:{x,y}} (line pulled off, not connected)
  const [panel,setPanel]=useState(null);
  function openPanel(p,el){opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});setPanel(p)}
  function closePanel(back=true){setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0)}
@@ -185,7 +172,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
 
  const loadMoves=useCallback(()=>{if(canMove)client.list().then(r=>setMoves(Array.isArray(r?.moves)?r.moves:[])).catch(()=>{})},[client,canMove]);
  useEffect(()=>{loadMoves();const t=setInterval(loadMoves,15000);return()=>clearInterval(t)},[loadMoves]);
- // Launches that are still going on the server whose details are open (event-driven: read when the panel opens and when a launch dialog closes).
  const [running,setRunning]=useState({id:null,list:[]}),[runTick,setRunTick]=useState(0);
  useEffect(()=>{
   if(panel?.kind!=='server'||!canMove||!api){setRunning({id:null,list:[]});return}
@@ -201,10 +187,8 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   setFlow(f=>({...f,busy:true,error:''}));
   try{
    let p=flow.preview;
-   // Advanced choices change the plan, so ask for a fresh preview that includes them.
    if(envRewrite.length||askBeforeSwitch||dnsMode==='cloudflare')p=await client.preview(flow.siteId,flow.targetId,{dnsMode,envRewrite,askBeforeSwitch});
    if(blocked(p)){setFlow(f=>({...f,preview:p,busy:false}));return;}
-   // The fresh preview names other owner or permission notes than the ones ticked: show them before anything starts.
    if(ownershipChecked&&ackNotes(p)!==ackNotes(flow.preview)){setFlow(f=>({...f,preview:p,busy:false,error:'Something changed on the servers. Please review and press Move again.'}));return;}
    await client.start(p.id,{preflightHash:p.preflightHash,moveAnyway,ownershipChecked});
    setFlow(f=>({kind:'progress',siteId:f.siteId,targetId:f.targetId,moveId:p.id}));
@@ -221,7 +205,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   if(edit&&edit.siteId!==siteId){setNote('Save or cancel the current change first.');return;}
   opener.current=button;precheck(siteId);setFlow({kind:'target',siteId});
  }
- // Connect a site to a server (drop on its port, or the keyboard / phone sheet). The same server again undoes the change.
  function connect(siteId,targetId,loose){
   pushHist();
   const name=short(byId.sites[siteId]?.name),target=short(byId.servers[targetId]?.name),r=checks[siteId]?.[targetId];
@@ -229,7 +212,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   if(r&&blocked(r)){setEdit({siteId,targetId:null,loose:loose||edit?.loose||null});setNote(`${name} cannot move to ${target}. ${why(r)} ${name} is not connected.`);return;}
   setEdit({siteId,targetId});setNote(`${name} will move to ${target}. Choose Save changes to continue.`);
  }
- // One drop handler for app ports and domain ports. A drop that is refused says why and changes nothing.
  function dropOn(g,d){
   if(g.domain){
    if(!d.over)return;
@@ -253,7 +235,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  function choose(siteId,targetId){connect(siteId,targetId);closeFlow(false);}
  function cancelEdit(){pushHist();setEdit(null);setNote('Change cancelled. Nothing was changed.')}
 
- // Alert lines. A line is a rule: source -> channel with the events it carries. One rule per source and channel.
  const sourceOf=r=>({kind:r.sourceKind,id:r.sourceId||null,name:r.sourceKind==='docknest'?'DockNest':(r.sourceKind==='server'?byId.servers[r.sourceId]:byId.sites[r.sourceId])?.name||'Something removed'});
  const sourceName=r=>sourceOf(r).name;
  const ruleFor=(source,channelId)=>alerts.rules.find(r=>r.channelId===channelId&&sameSource(r,source))||null;
@@ -262,8 +243,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const editRule=(rule,el)=>openAlert(rule.channelId,sourceOf(rule),el);
  function pickChannel(source,el){if(el)opener.current=el;setPanel(null);setFlow(null);setAflow({kind:'pick',source})}
  function addNode(el,source){if(el)opener.current=el;setFlow(null);setAflow(null);setPanel({kind:'alert-new',preselect:source||null,scrollTo:source?srcKey(source):null,n:Date.now()})}
- // Delete on the grid or in the phone list (docs/alert-channels.md, "Delete on the grid"): a node with sources asks first;
- // one without sources goes at once, with Undo.
  async function requestDelete(node,el){
   if(el)opener.current=el;
   const count=sourcesOf(alerts.rules,node.id);
@@ -275,9 +254,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  function closeAflow(){setAflow(null);focusBack()}
  const alertSource=(k,id)=>k==='docknest'?{kind:'docknest',id:null,name:'DockNest',from:layout.docknest?.alertOut}:k==='server'?{kind:'server',id,name:byId.servers[id]?.name,from:layout.servers.find(n=>n.id===id)?.alertOut}:{kind:'site',id,name:byId.sites[id]?.name,from:[...layout.sites,...layout.unassigned].find(n=>n.id===id)?.alertOut};
 
- // Free layout: moved nodes go anywhere, also left of and above the automatic layout, and are kept in this browser. Tidy up arranges everything again.
  useEffect(()=>savePositions(user?.id,positions),[user?.id,positions]);
- // Nodes that were removed lose their saved place, once their kind has loaded.
  useEffect(()=>{
   const loaded=servers.length>0||sites.length>0,ids=list=>list.map(x=>x.id);
   setPositions(p=>prunePositions(p,{server:loaded?ids(servers):null,site:loaded?ids(sites):null,storage:targets?ids(storage):null,alert:canAlert?ids(alerts.nodes):null,domain:dom.view?dom.view.domains.map(r=>r.domain):null}));
@@ -292,8 +269,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  });
  function tidy(){pushHist();setPositions({});setNote('The map is tidy again. Undo brings your layout back.')}
 
- // The opening view fits the whole map (never above 100%, never below 80%) and is centred; a map that is still too big is centred on its middle.
- // A view the person set (pan, zoom, drag) is never replaced.
  const home=useCallback(()=>{
   const el=view.current;if(!el)return;
   const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
@@ -306,20 +281,16 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   const k=clamp(Math.min(w/layout.width,h/layout.height),FIT_MIN,1);
   setT({k,...homeOffset(layout,k,w,h)});
  },[layout.x0,layout.y0,layout.width,layout.height]);
- // The map takes the height that is left on screen, so the page never scrolls and the hint below stays in view
  const [viewH,setViewH]=useState(null);
  const size=useCallback(()=>{
-  // From the map's top edge (as if the page were not scrolled) to the window bottom, minus the hint and status line below it
   const el=view.current;if(!el)return;
   const box=el.getBoundingClientRect(),last=el.closest('.map-root').querySelector('.map-live')||el;
   const below=last.getBoundingClientRect().bottom-box.bottom,top=box.top+window.scrollY;
   const next=Math.max(360,Math.floor(window.innerHeight-top-below-24));
   if(Math.abs(next-box.height)>1)setViewH(next);
  },[]);
- // Status messages are short-lived: they clear themselves after a few seconds instead of staying under the map.
  useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit]);
- // The view holds still while a node is dragged, so the canvas can grow under it without the map re-centring away from the pointer.
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
  useEffect(()=>{
@@ -341,7 +312,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const toCanvas=(e)=>{const r=view.current.getBoundingClientRect();return [(e.clientX-r.left-t.x)/t.k,(e.clientY-r.top-t.y)/t.k]};
  const alertAt=(px,py)=>layout.alerts.find(n=>px>=n.x-HIT&&px<=n.x+n.w+HIT&&py>=n.y-HIT&&py<=n.y+n.h+HIT);
  const serverAt=(px,py)=>layout.servers.find(s=>{const b=s.block;return px>=s.x-HIT&&px<=s.x+s.w+HIT&&py>=s.y-HIT&&py<=b.y+b.h+HIT&&px>=b.x&&px<=b.x+b.w});
- // Only the end of a site's own incoming line (its port, or the loose end) starts a reconnect. Databases and domains are locked to their site.
  function down(e){
   if(e.button>0)return;
   pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -351,7 +321,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   else if(port&&port.dataset.portDomain&&edit&&edit.siteId&&ownersOf(port.dataset.portDomain,dom.view?.domains||[],sites)[0]!==edit.siteId){setNote('Save or cancel the current change first.');gesture.current=null;}
   else if(port&&port.dataset.portSite&&edit&&edit.siteId!==port.dataset.portSite){setNote('Save or cancel the current change first.');gesture.current=null;}
   else if(port&&port.dataset.portDomain){
-   // A domain drag is the drag of its app: the same flow, started from the domain's own output dot.
    const name=port.dataset.portDomain,owners=ownersOf(name,dom.view?.domains||[],sites),id=owners.length===1?owners[0]:null;
    if(id)precheck(id);const [px,py]=toCanvas(e);gesture.current={type:'drag',id,domain:name,x:e.clientX,y:e.clientY,moved:false};setDrag({id,domain:name,px,py,over:null});
   }
@@ -371,7 +340,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
    const [a,b]=[...pointers.current.values()],d=Math.hypot(a.x-b.x,a.y-b.y),r=view.current.getBoundingClientRect();
    if(g.d)zoomAt(d/g.d,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top);g.d=d;
   }else if(g.type==='pan'){
-   if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<=4)return; // a click is not a drag
+   if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<=4)return;
    g.moved=true;mode.current='user';setT(p=>({...p,x:p.x+e.clientX-prev.x,y:p.y+e.clientY-prev.y}));}
   else if(g.type==='node'){
    if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<=4)return;
@@ -427,7 +396,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const checkServer=c=>byId.servers[c.serverId]||flowTo;
  const serverFlow=flow?.context==='server';
  const backToReview=()=>serverFlow?closeFlow(false):setFlow(f=>({...f,kind:'review',busy:false}));
- // Check again: after an install from a server's details, test the server again so its tools are read fresh, then show them
  async function recheckServer(){const id=flow.check.serverId;try{await api('/servers/'+encodeURIComponent(id)+'/test',{});await onRefresh?.()}catch{}closeFlow(false);setPanel({kind:'server',id})}
  const verb=unconnected&&flow?.siteId===unconnected.siteId?'Connect':'Move';
  const dialogs=<>
@@ -445,17 +413,14 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   {aflow?.kind==='delete'&&<DeleteNodeSheet node={aflow.node} count={aflow.count} client={alertsClient} onClose={closeAflow} onDeleted={async()=>{const gone=aflow.node;setAflow(null);if(panel?.kind==='alert'&&panel.id===gone.id)setPanel(null);await loadAlerts();setUndo(null);setNote(gone.name+' is deleted.');setTimeout(()=>view.current?.focus?.(),0)}}/>}
  </>;
 
- // Details and add panels (one at a time)
  const lastBackup=id=>(backups||[]).find(b=>b.siteId===id),lastJob=id=>(jobs||[]).find(j=>j.siteId===id&&/backup/i.test(j.type||'')&&j.status!=='running'&&j.status!=='queued');
  const siteWarn=s=>!byId.servers[s.serverId]||unconnected?.siteId===s.id||lastJob(s.id)?.status==='failed';
- // "Today 03:00, passed" / "Yesterday 23:00, failed"; older days use the app's date format
  const when=v=>{const d=new Date(v);if(isNaN(d))return '';const day=new Date(d).setHours(0,0,0,0),today=new Date().setHours(0,0,0,0),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return day===today?'Today '+time:day===today-864e5?'Yesterday '+time:formatDate(v,{shortTime:true})};
  const tool=(label,pkg,v,server)=>{
   if(v===undefined)return null;
   if(v)return [label,typeof v==='string'?v:'Installed'];
   return [label,<span className="map-missing"><span>Missing</span>{canMove&&<button type="button" className="link-action" onClick={e=>{opener.current=e.currentTarget;setPanel(null);setFlow({kind:'install',context:'server',check:{serverId:server.id,install:{package:pkg,command:'',supported:true}}})}}>Install {pkg}</button>}</span>];
  };
- // The rows of one app: every domain it lists, with what DockNest knows of each.
  const appDomainRows=s=>[...new Set([...domainsOf(s),...(dom.view?.domains||[]).filter(r=>r.siteId===s.id).map(r=>r.domain)])].map(d=>domRows[d]).filter(Boolean);
  function panelBody(){
   if(!panel)return null;

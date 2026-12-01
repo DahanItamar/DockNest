@@ -1,6 +1,3 @@
-// Storage per site and backup copies (2.11.0) on the real app with the new API routes mocked from the fixed contract.
-// Real server and database for the shell; /api/state is patched with `storage` and `copies`, and the storage, copy,
-// restore-plan and destination routes are fakes. Synthetic data only. SHOTS_DIR=<folder> also saves screenshots.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
@@ -19,7 +16,7 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 db.prepare("INSERT INTO settings VALUES('worker_heartbeat',?)").run(JSON.stringify({ running: true, lastSeen: now }));
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run('server-1', 'Production', 'localhost', 22, 'root', 'synthetic', '0'.repeat(64), now);
 const GB = 1e9, LONG_SITE = 'cinderbean.example-with-a-very-long-site-name-that-keeps-going.com';
-const backups = {}; // name -> id
+const backups = {};
 for (const [siteId, name, count] of [['site-1', LONG_SITE, 4], ['site-2', 'pawmeadow.com', 2]]) {
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, 'server-1', name, '{}', now);
   for (let i = 0; i < count; i++) {
@@ -41,7 +38,6 @@ const TARGETS = [target(1, 'Offsite SFTP'), target(2, 'Cloudflare R2 archive buc
 const day = n => new Date(Date.now() - n * 86400000).toISOString();
 const copyRow = (t, status, extra = {}) => ({ targetId: TARGETS[t - 1].id, name: TARGETS[t - 1].name, mode: TARGETS[t - 1].kind, status, verifiedAt: status === 'verified' ? day(1) : null, attempts: status === 'verified' ? 1 : 2, nextAttemptAt: null, lastError: null, ...extra });
 const main = { id: 't1', name: TARGETS[0].name, mode: 'sftp' };
-// Per backup (by seeded key): the copies the fake API reports. site-2 has none, like every backup made before 2.11.
 const COPIES = {
   'site-1#3': [copyRow(2, 'verified'), copyRow(3, 'copying')],
   'site-1#2': [copyRow(2, 'gave_up', { lastError: 'The destination refused the upload.' }), copyRow(3, 'failed', { lastError: 'Connection timed out.' })],
@@ -62,11 +58,11 @@ async function open(viewport, colorScheme, { copies = true, targets = TARGETS, o
     let body = null; try { body = request.postDataJSON(); } catch {}
     if (path === '/state' && method === 'GET') {
       let response, json;
-      try { response = await route.fetch(); json = await response.json(); } catch { return; } // the page closed while the state was loading
+      try { response = await route.fetch(); json = await response.json(); } catch { return; }
       if (copies) {
         for (const site of json.sites) site.storage = siteStorage[site.id];
         for (const backup of json.backups) { const key = idToKey[backup.id]; if (key?.startsWith('site-1')) { backup.mainTarget = main; backup.copies = COPIES[key] || []; if (key === 'site-1#1') backup.mainRemoved = true; } else if (key) { backup.mainTarget = main; backup.copies = []; } }
-      } else { // the real 2.11 server already adds these; strip them to look like a pre-2.11 server
+      } else {
         for (const site of json.sites) delete site.storage;
         for (const backup of json.backups) { delete backup.mainTarget; delete backup.copies; delete backup.mainRemoved; }
       }
@@ -118,7 +114,7 @@ try {
 
   for (const [label, viewport, scheme] of [['desktop light', wide, 'light'], ['desktop dark', wide, 'dark'], ['phone light', phone, 'light'], ['phone dark', phone, 'dark']]) {
     const tag = (viewport.width === 1280 ? '1280' : '390') + '-' + scheme;
-    { // Sites: the Storage row, Copy missing, and a site without storage data.
+    {
       const { context, page, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Apps & Schedules');
       const card = page.locator('.site-card', { hasText: LONG_SITE });
@@ -130,7 +126,6 @@ try {
       await shot(page, 'sites-' + tag);
       await noOverflow(page, label + ' sites');
 
-      // Site settings, Storage dialog.
       await card.getByRole('button', { name: /^Change storage for/ }).click();
       const dialog = page.getByRole('dialog', { name: 'App storage' });
       await dialog.getByLabel('Main destination').waitFor();
@@ -141,7 +136,7 @@ try {
       assert.equal(await dialog.getByLabel('Backups to keep on copy 2').inputValue(), '', label + ': empty means the site count');
       const add = dialog.getByRole('button', { name: 'Add copy' });
       await shot(page, 'storage-dialog-' + tag);
-      await add.click(); // the third copy takes the remaining free destination; nothing else is free afterwards
+      await add.click();
       assert.equal(await dialog.getByLabel(/^Destination for copy/).count(), 3);
       assert.equal(await add.isDisabled(), true, label + ': at most 3 copies');
       await shot(page, 'storage-dialog-three-' + tag);
@@ -155,7 +150,7 @@ try {
     }
   }
 
-  { // Save: body shape, API 400 codes as a red alert with reason and action, then success.
+  {
     const refused = [];
     const { context, page, calls } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
       if (/^\/sites\/site-1\/storage$/.test(path) && method === 'PUT' && refused.length) return route.fulfill({ status: 400, json: { error: 'x', code: refused.shift() } });
@@ -177,7 +172,6 @@ try {
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await dialog.waitFor({ state: 'detached' });
     }
-    // Override equal to a copy: pick the copy's destination as the main and save; the API refuses, nothing is hidden.
     refused.push('copy_equals_main');
     await page.locator('.site-card', { hasText: LONG_SITE }).getByRole('button', { name: /^Change storage for/ }).click();
     let dialog = page.getByRole('dialog', { name: 'App storage' });
@@ -187,7 +181,6 @@ try {
     await dialog.getByRole('alert').waitFor();
     assert.deepEqual(calls.filter(c => c.method === 'PUT').at(-1).body.mainTargetId, 't2');
     await shot(page, 'storage-dialog-error-1280-light');
-    // Fix and save.
     await dialog.getByLabel('Main destination').selectOption('');
     await dialog.getByLabel('Backups to keep on copy 2').fill('14');
     await dialog.getByRole('button', { name: 'Save' }).click();
@@ -198,7 +191,7 @@ try {
     await context.close();
   }
 
-  { // Only one destination: nothing to copy to, said plainly.
+  {
     const { context, page } = await open(wide, 'light', { targets: [TARGETS[0]] });
     await go(page, wide, 'Apps & Schedules');
     await page.locator('.site-card', { hasText: 'pawmeadow.com' }).getByRole('button', { name: /^Change storage for/ }).click();
@@ -209,7 +202,7 @@ try {
     await context.close();
   }
 
-  { // Server older than 2.11 (no storage or copies in the state): the pages look exactly as before.
+  {
     const { context, page } = await open(wide, 'light', { copies: false });
     await go(page, wide, 'Apps & Schedules');
     await page.locator('.site-card').first().waitFor();
@@ -223,7 +216,7 @@ try {
 
   for (const [label, viewport, scheme] of [['desktop light', wide, 'light'], ['desktop dark', wide, 'dark'], ['phone light', phone, 'light'], ['phone dark', phone, 'dark']]) {
     const tag = (viewport.width === 1280 ? '1280' : '390') + '-' + scheme;
-    { // Backups: copy labels, Retry for failed and gave_up, long destination name, backup without copies.
+    {
       const { context, page, calls, errors } = await open(viewport, scheme);
       await go(page, viewport, 'Backups');
       await page.locator('details.backup-group summary', { hasText: LONG_SITE }).click();
@@ -241,7 +234,6 @@ try {
       await noOverflow(page, label + ' backups');
       assert.deepEqual(errors, [], label);
       if (viewport.width === 1280 && scheme === 'light') {
-        // Page 1 shows the newest backups. Find the gave_up copy and retry it.
         const retry = page.getByRole('button', { name: /^Retry copy to/ });
         await retry.first().waitFor();
         await oneLine(retry, label);
@@ -258,7 +250,7 @@ try {
 
   for (const [label, viewport, scheme] of [['desktop light', wide, 'light'], ['desktop dark', wide, 'dark'], ['phone light', phone, 'light'], ['phone dark', phone, 'dark']]) {
     const tag = (viewport.width === 1280 ? '1280' : '390') + '-' + scheme;
-    { // Storage page: per-destination bytes and the in-use guard.
+    {
       const { context, page, calls, errors } = await open(viewport, scheme, { onApi: ({ path, method, route }) => {
         if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 7 * GB, mainForSites: [], copyForSites: [{ id: 'site-1', name: LONG_SITE }] } });
         if (path === '/storage-targets/t3' && method === 'DELETE') return route.fulfill({ json: { removed: true } });
@@ -294,7 +286,6 @@ try {
       await inUse.getByRole('button', { name: 'Delete copies' }).click();
       await page.waitForFunction(() => document.querySelector('.alert-panel')?.textContent.includes('Deleting 3 copies'));
       assert.deepEqual(calls.find(c => c.path === '/storage-targets/t2/copies/delete').body, {});
-      // A destination nothing uses is removed after one confirmation.
       await page.getByRole('button', { name: 'More actions for ' + TARGETS[2].name, exact: true }).click();
     await page.getByRole('menuitem', { name: 'Remove ' + TARGETS[2].name }).click();
       await page.getByRole('alert').filter({ hasText: 'Remove ' + TARGETS[2].name }).getByRole('button', { name: 'Remove', exact: true }).click();
@@ -304,7 +295,7 @@ try {
     }
   }
 
-  { // The default destination and main backups block removal: why and what to do, and no Delete copies.
+  {
     const { context, page } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
       if (path === '/storage-targets/t1' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 0, copyBackups: 0, bytes: 0, mainForSites: [], copyForSites: [], mainBackups: 4, recoveryKits: 1, isDefault: true } });
     } });
@@ -320,7 +311,7 @@ try {
     await context.close();
   }
 
-  { // Copies that are the only package left: an explicit confirm, then the request is resent with includeLastPackages.
+  {
     const { context, page, calls } = await open(wide, 'light', { onApi: ({ path, method, body, route }) => {
       if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 7 * GB, mainForSites: [], copyForSites: [], onlyPackageBackups: 2 } });
       if (path === '/storage-targets/t2/copies/delete' && method === 'POST') return body?.includeLastPackages ? route.fulfill({ status: 202, json: { deleting: 3 } }) : route.fulfill({ status: 409, json: { error: 'x', code: 'last_packages', onlyPackageBackups: 2 } });
@@ -342,7 +333,7 @@ try {
     await context.close();
   }
 
-  { // Restore: choose the source, fallback explained, sourceTargetId sent.
+  {
     const sources = [
       { targetId: 't1', name: 'Offsite SFTP', role: 'main', status: 'verified', verifiedAt: day(1) },
       { targetId: 't2', name: 'Cloudflare R2 archive bucket in Frankfurt with a long name', role: 'copy', status: 'verified', verifiedAt: day(1) },
@@ -384,7 +375,6 @@ try {
       assert.equal(restore.body.sourceTargetId, mainMissing ? undefined : 't2', label + ': sourceTargetId only when picked');
       await context.close();
     }
-    // One source only (no copies): no picker.
     const { context, page } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
       if (/\/restore-plan$/.test(path) && method === 'POST') return route.fulfill({ json: { plan: { executable: true }, sources: [sources[0]], source: { targetId: 't1', role: 'main' } } });
     } });

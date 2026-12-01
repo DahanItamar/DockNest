@@ -4,18 +4,13 @@ import {buildAppErrorReport,errorName} from './builders.js';
 import {StatusPage} from '../status-page.jsx';
 import {RefreshCw} from '../icons.jsx';
 
-// Route names as the app knows them, mapped to the fixed ids of app-error.yml.
 export const ROUTE_IDS={Overview:'overview',Servers:'servers','Apps & Schedules':'sites',Backups:'backups',Jobs:'jobs',Audit:'audit',Maintenance:'maintenance',Storage:'storage','Self Backup':'self-backup','Update Center':'update-center',Access:'access','System health':'system-health'};
 export const routeId=route=>ROUTE_IDS[route]||'other';
 
-// Full-screen 500 overlay (status-page.css, z-index 2000): only for the route-level boundary (area "page"), the only one today.
-// A boundary around a smaller area must render its own inline message instead of StatusPage.
-// "This page stopped working": catches a render error in one area. The report keeps only the route id, the area and
-// the error name (TypeError and similar). The message and the stack never leave this component.
 export class AppErrorBoundary extends React.Component{
  constructor(props){super(props);this.state={name:null}}
  static getDerivedStateFromError(error){return {name:errorName(error)}}
- componentDidCatch(){/* Nothing is logged or sent: messages and stacks can hold names, addresses or data. */}
+ componentDidCatch(){ }
  render(){
   if(this.state.name===null)return this.props.children;
   const route=routeId(this.props.route),area=this.props.area||'page',name=this.state.name;

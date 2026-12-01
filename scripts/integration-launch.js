@@ -1,17 +1,3 @@
-// Launch a new site on a real Linux Docker host (docs/launch-site.md, "Test plan" and "Security review changes" item 18).
-// Called by scripts/integration-linux.js. Drives the real launch engine and worker claim, the real helper
-// (remote/helper/launch.py) over SSH, real Docker, Compose, BuildKit, nginx and git, and real backups.
-//
-// Fixture: a dedicated Docker-in-Docker host (the "launch host") with nginx, certbot and git installed, bystander things
-// that no launch may touch, and a Git server on the second QA host: HTTPS (smart HTTP, a CA made at run time) on 8443 and
-// SSH (a host key made with ssh-keygen at run time) on 2222. DNS is /etc/hosts on the launch host. Certificates come from
-// Pebble where its images can be pulled; otherwise certbot is replaced by a recorded test double and that part is
-// reported as PARTIAL, never as passed (see evidence.partial).
-//
-// The privilege gate (edit_gate, Safe Edit, 2.15) is in the bundled helper. If it were ever missing, every launch would be
-// refused with GATE_UNAVAILABLE, so this script fails at once with a clear message. It never skips a scenario and calls it passed.
-// Keys, certificates and passwords are generated at run time; nothing secret is written to this file. Seeded
-// timestamps are in the past. Not runnable on Windows (needs the Docker-in-Docker hosts).
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { readFile, writeFile, rm } from 'node:fs/promises';
@@ -24,7 +10,6 @@ const PAST = () => new Date(Date.now() - 3 * 3600_000).toISOString();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lines = text => String(text).split('\n').map(line => line.trim()).filter(Boolean);
 
-// ---------- fixture files (written to the hosts at run time) ----------
 const GIT_HTTP_SERVER = String.raw`import http.server, os, ssl, subprocess, sys
 ROOT, CERT, KEY, TRAP = sys.argv[1:5]
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -66,7 +51,6 @@ server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
 `;
 
-// Repositories. Every commit is dated in the past. busybox httpd serves a page; the Dockerfile is built by the launch.
 const GIT_REPOS = String.raw`set -eu
 export GIT_AUTHOR_DATE='2020-01-01T00:00:00+0000' GIT_COMMITTER_DATE='2020-01-01T00:00:00+0000'
 export GIT_AUTHOR_NAME=qa GIT_AUTHOR_EMAIL=qa@example.invalid GIT_COMMITTER_NAME=qa GIT_COMMITTER_EMAIL=qa@example.invalid
@@ -122,7 +106,6 @@ const BASE_COMPOSE = 'services:\n  web:\n    image: nginx:1.27-alpine\n    expos
 const NGINX_MARK = 'Welcome to nginx!';
 
 export async function runLaunchScenario({ run, until, hosts, servers, db, record, evidence, directory }) {
-  // ---------- 0. the privilege gate must be in the helper this test ships ----------
   const bundle = await readFile(writeHelperBundle(), 'utf8');
   if (!/^\s*def edit_gate\s*\(/m.test(bundle)) throw new Error(GATE_MISSING);
   const partial = text => { evidence.partial.push(text); console.log('PARTIAL ' + text); };
@@ -151,7 +134,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
 
   let lserver, pebble = false, trigger = false;
   try {
-    // ---------- fixture: network, launch host, Git server ----------
     await run('network', 'create', '--subnet', '10.213.0.0/24', net);
     await run('run', '-d', '--privileged', '--name', lhost, '--network', net, '-e', 'DOCKER_TLS_CERTDIR=', '-p', '127.0.0.1::22', 'docknest-qa-host:local');
     await run('network', 'connect', net, gitHost);
@@ -168,7 +150,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     const lip = await ipOf(lhost), gip = await ipOf(gitHost);
     const call = request => remote(lserver, request);
 
-    // Launch host: the tools a launch needs (the install offer itself is covered elsewhere), nginx including conf.d.
     await sh(lhost, 'apk add --no-cache git openssl util-linux certbot ca-certificates >/dev/null');
     await sh(lhost, 'unshare --mount --propagation private -- true').catch(() => { throw new Error('The launch host has no unshare with mount namespaces (the Compose config sandbox needs it)'); });
     await sh(lhost, "mkdir -p /etc/nginx/conf.d /run/nginx && printf 'events {}\\nhttp {\\n include /etc/nginx/conf.d/*.conf;\\n}\\n' > /etc/nginx/nginx.conf && nginx");
@@ -176,7 +157,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await run('exec', lhost, 'docker', 'build', '-q', '-t', 'docknest-fixture:local', '/fixture-site');
     for (const image of ['nginx:1.27-alpine', 'busybox:1.36']) await run('exec', lhost, 'docker', 'pull', '-q', image);
 
-    // Git server (second QA host): HTTPS with a CA made now, SSH with a host key made now, repositories, trap.
     await sh(gitHost, 'apk add --no-cache git git-daemon openssl >/dev/null && git config --system safe.directory "*"');
     await sh(gitHost, 'test -x "$(git --exec-path)/git-http-backend"').catch(() => { throw new Error('The Git server host has no git-http-backend'); });
     await sh(gitHost, "(id git >/dev/null 2>&1 || adduser -D -s /bin/sh git) && sed -i 's/^git:!:/git:*:/' /etc/shadow && mkdir -p /home/git/.ssh && chmod 700 /home/git/.ssh && touch /home/git/.ssh/authorized_keys && chmod 600 /home/git/.ssh/authorized_keys && chown -R git:git /home/git");
@@ -189,7 +169,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await run('exec', '-d', gitHost, 'sh', '-c', `exec python3 /git-http.py /srv/git /opt/pki/srv.pem /opt/pki/srv.key http://${gip}:8099 > /tmp/git-http.log 2>&1`);
     await run('exec', '-d', gitHost, 'sh', '-c', 'cd /tmp/trap && exec python3 -m http.server 8099 --bind 0.0.0.0 > /tmp/trap.log 2>&1');
     for (const port of [2222, 8443, 8099]) await until(() => listening(gitHost, port), `The Git server did not listen on ${port}`, 60);
-    // The launch host trusts the run-time CA and finds the Git server by name (the helper resolves it like any server).
     await sh(lhost, 'mkdir -p /usr/local/share/ca-certificates');
     await run('cp', gitHost + ':/opt/pki/ca.pem', join(directory, 'qa-ca.pem'));
     await run('cp', join(directory, 'qa-ca.pem'), lhost + ':/usr/local/share/ca-certificates/docknest-qa-ca.crt');
@@ -199,12 +178,9 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await mapName(GIT_HOST, gip);
     const gitRepo = (name, extra = {}) => ({ url: `https://${GIT_HOST}:8443/${name}.git`, ref: 'main', composePath: 'compose.yaml', allowPrivate: true, ...extra });
 
-    // Certificates: Pebble where its images can be pulled, otherwise a recorded certbot double (reported as PARTIAL).
     try {
-      // Pebble 2.10.1 (tags have no leading v), pinned by the digest of the multi-arch image index.
       const digests = { pebble: 'sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199', 'pebble-challtestsrv': 'sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b' };
       const image = name => `ghcr.io/letsencrypt/${name}@${digests[name]}`;
-      // These images set the program as ENTRYPOINT; repeating its name would pass it to the program as an argument.
       const program = async name => ((await run('exec', lhost, 'docker', 'image', 'inspect', '--format', '{{json .Config.Entrypoint}}', image(name))) === 'null' ? [name] : []);
       await run('exec', lhost, 'docker', 'pull', '-q', image('pebble')); await run('exec', lhost, 'docker', 'pull', '-q', image('pebble-challtestsrv'));
       await writeTo(lhost, '/pebble-config.json', JSON.stringify({ pebble: { listenAddress: '0.0.0.0:14000', managementListenAddress: '0.0.0.0:15000', certificate: 'test/certs/localhost/cert.pem', privateKey: 'test/certs/localhost/key.pem', httpPort: 80, tlsPort: 443, ocspResponderURL: '', externalAccountBindingRequired: false } }));
@@ -215,11 +191,9 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
       await sh(lhost, 'mkdir -p /etc/letsencrypt');
       await writeTo(lhost, '/etc/letsencrypt/cli.ini', 'server = https://127.0.0.1:14000/dir\nno-verify-ssl = true\nemail = qa@example.invalid\nagree-tos = true\nno-eff-email = true\n');
       await sh(lhost, 'certbot register --non-interactive >/dev/null 2>&1');
-      // Pebble's issuing root is made at start-up; the host trusts it so the helper's verified HTTPS probe accepts the certificates.
       await sh(lhost, 'curl -sk https://127.0.0.1:15000/roots/0 > /usr/local/share/ca-certificates/docknest-qa-pebble-root.crt && update-ca-certificates >/dev/null 2>&1');
       pebble = true;
     } catch (error) {
-      // Pebble's and the test DNS server's logs hold no secrets; they say why it did not start.
       for (const container of ['qa-pebble', 'qa-pebble-chall']) console.log(`PEBBLE LOG ${container}: ` + (await sh(lhost, `docker logs --tail 40 ${container} 2>&1`).catch(e => 'none: ' + String(e.stderr || e.message).slice(0, 200))).replace(/\s+/g, ' ').slice(0, 1500));
       await sh(lhost, 'docker rm -f qa-pebble qa-pebble-chall >/dev/null 2>&1; docker network rm qa-pebble >/dev/null 2>&1; rm -f /etc/letsencrypt/cli.ini; true');
       await writeTo(lhost, '/usr/local/bin/certbot', CERTBOT_DOUBLE, '755');
@@ -229,7 +203,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     }
     const certLog = () => sh(lhost, 'cat /var/log/docknest-qa-certbot.log 2>/dev/null || true');
 
-    // Bystanders: things on the launch host that no launch created and none may change.
     await sh(lhost, "docker network create bystander-net >/dev/null && docker tag busybox:1.36 bystander-img:1 && docker volume create bystander-data >/dev/null && docker run -d --name bystander-plain --network bystander-net busybox:1.36 sleep 100000 >/dev/null");
     await sh(lhost, "docker run -d --name bystander-web -p 127.0.0.1:8070:8080 -v bystander-data:/site docknest-fixture:local >/dev/null");
     await until(async () => (await run('exec', lhost, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'bystander-web')) === 'healthy', 'Bystander site is not healthy');
@@ -238,7 +211,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     const bystander = randomUUID();
     db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(bystander, lserver.id, 'bystander-web', JSON.stringify({ containers: ['bystander-web'], domains: ['bystander.docknest.test'], healthUrl: 'http://127.0.0.1:8070/', stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false }), PAST());
 
-    // ---------- helpers ----------
     async function snapshot() {
       const list = async command => lines(await sh(lhost, command)).sort();
       return {
@@ -266,13 +238,13 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
         if (step) { await launches.executeLaunchStep(step); continue; }
         const job = claimJob();
         if (job) { await executeJob(job); continue; }
-        await sleep(500);  // nothing to claim: look at the database again
+        await sleep(500);
       }
       throw new Error(`${what} did not finish in time: ` + JSON.stringify(db.prepare("SELECT s.step,s.state,s.detail FROM site_launch_steps s JOIN site_launches l ON l.id=s.launch_id WHERE l.state IN ('queued','running','waiting_dns','needs_attention') AND s.state NOT IN ('pending','skipped','done')").all()));
     }
     const ended = launchId => () => ['done', 'waiting_dns', 'failed', 'cancelled', 'removed', 'needs_attention'].includes(launches.loadLaunch(launchId).state);
     async function start(body) {
-      db.prepare('UPDATE site_launches SET created_at=? WHERE server_id=?').run(PAST(), lserver.id);  // three launches per hour: age the earlier ones
+      db.prepare('UPDATE site_launches SET created_at=? WHERE server_id=?').run(PAST(), lserver.id);
       return (await launches.startLaunch(lserver.id, { cleanShutdownConfirmed: true, ...body }, 'qa')).launch.id;
     }
     const domainOf = tag => `${tag}.docknest.test`, slugOf = tag => `${tag}-docknest-test`;
@@ -299,15 +271,12 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     const httpsOf = tag => sh(lhost, `curl -sk --resolve ${domainOf(tag)}:443:127.0.0.1 https://${domainOf(tag)}/`);
     const trapHits = () => sh(gitHost, "grep -c trap.git /tmp/trap.log || true");
 
-    // ---------- probe: the helper's gate works, so a clean pasted file passes ----------
     const control = await check('control', BASE_COMPOSE);
     if (control.gate.refusals.some(item => item.code === 'GATE_UNAVAILABLE')) throw new Error(GATE_MISSING);
     assert.equal(control.ok, true, JSON.stringify([control.blockers, control.gate]));
     assert.deepEqual(control.services.map(service => service.name), ['web']);
     record('Launch fixture: launch host with nginx, certbot and git; HTTPS and SSH Git servers with run-time keys; bystanders; the privilege gate is in the bundled helper');
 
-    // ---------- 4. allow-list refusals (pasted Compose, at Check) ----------
-    // The exact code and field edit_gate (remote/helper/edit.py) returns for each: the service and setting only, no value.
     const unsafe = [
       ['privileged', BASE_COMPOSE + '    privileged: true\n', 'PRIVILEGE_ADDED', 'services.web.privileged'],
       ['host network', BASE_COMPOSE + '    network_mode: host\n', 'PRIVILEGE_ADDED', 'services.web.network_mode'],
@@ -334,7 +303,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await assertBystanders();
     record('Pasted Compose refusals at Check: privileged, network_mode host, docker.sock, /etc bind, cap_add, build.network host, volume and container name collisions, include and extends; the clean file passes');
 
-    // ---------- 11. compose config sandbox ----------
     await sh(lhost, "printf 'QA_OUTSIDE=1\\n' > /root/qa-outside.env && printf 'services:\\n  web:\\n    image: nginx:1.27-alpine\\n    env_file: /root/qa-outside.env\\n' > /tmp/qa-env.yaml && docker compose -f /tmp/qa-env.yaml config -q");
     result = await check('sandbox', 'services:\n  web:\n    image: nginx:1.27-alpine\n    env_file: /root/qa-outside.env\n');
     assert.deepEqual([result.ok, refusalOf(result)?.from, refusalOf(result)?.code], [false, 'check', 'COMPOSE_INVALID'], 'a file outside the launch folder is not visible to Compose (it reads fine without the sandbox)');
@@ -349,7 +317,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await sh(lhost, 'rm -f /root/qa-outside.env /tmp/qa-env.yaml');
     record('Compose config sandbox: a file outside the launch folder cannot be read (COMPOSE_INVALID), an include of one is refused, and the Compose plugin in the hidden home folder is still found');
 
-    // ---------- 10. Git redirect and DNS rebinding ----------
     const facts = (repo, extra = {}) => call({ operation: 'launch-facts', launchId: randomUUID(), slug: 'ssrf-docknest-test', domain: domainOf('ssrf'), source: 'git', repo, ...extra });
     const repoCheck = answer => answer.checks.find(item => item.id === 'repo');
     let answer = await facts(gitRepo('site'));
@@ -362,7 +329,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(repoCheck(answer).ok, false);
     assert.equal(repoCheck(answer).code, 'REDIRECT_REFUSED');
     assert.equal(await trapHits(), hitsBefore, 'the private address a redirect pointed at was never contacted');
-    // Rebinding: Check resolves the Git host to the real server, then the name moves to the metadata address before fetch.
     const rebindId = randomUUID(), rebindSlug = 'rebind-docknest-test';
     assert.equal(repoCheck(await facts(gitRepo('site'))).ok, true);
     await mapName(GIT_HOST, '169.254.169.254');
@@ -373,7 +339,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     } finally { await mapName(GIT_HOST, gip); }
     record('Git hardening: a redirect is not followed (the private target is never contacted), private and metadata addresses are refused, and DNS that changes between Check and fetch is refused at fetch with nothing created');
 
-    // ---------- direct helper runs (fetch, start, teardown) for repository content refusals ----------
     async function direct(tag, repo, body = async () => {}) {
       const launchId = randomUUID(), slug = slugOf(tag), before = await snapshot();
       const base = { launchId, slug, domain: domainOf(tag), source: 'git' };
@@ -389,8 +354,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
       assert.ok(fetched.gate.refusals.some(item => item.code === 'DOCKERFILE_REFUSED'), JSON.stringify(fetched.gate));
     });
     await direct('escape', gitRepo('escape'), async ({ slug, fetched }) => {
-      // The clone runs with core.symlinks=false, so a link arrives as a plain file; either way nothing in the site
-      // folder may be a link that leaves the repository.
       if (fetched.ok === false) assert.equal(fetched.code, 'SYMLINK_ESCAPE');
       assert.equal(await sh(lhost, `find /srv/docknest/${slug} -type l 2>/dev/null || true`), '', 'no symbolic link survives in the site folder');
     });
@@ -411,13 +374,11 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     });
     record('Repository content: RUN --network=host, a symlink leaving the repository, and a .env with COMPOSE_FILE are refused or ignored; a bind source swapped for a link to /etc is refused at start; teardown restores the server exactly. Limit: the clone runs with core.symlinks=false, so the helper SYMLINK_ESCAPE branch cannot be reached from a repository or a pasted file; the swap case covers the link-as-bind-source risk');
 
-    // ---------- 1 and 12. pasted Compose launch with nginx, certificate, first backup ----------
     const composeSite = BASE_COMPOSE + '    volumes:\n      - data:/data\nvolumes:\n  data: {}\n';
     await mapName(domainOf('shop'), lip);
     const shop = await start(composeBody('shop', composeSite));
     await drive(ended(shop), 'The pasted Compose launch');
     const { launch: shopLaunch, backup: shopBackup } = await assertLaunched(shop, 'shop', { dnsMapped: true });
-    // While the maintenance page is on (a backup), visitors get it, but a certificate challenge is still served as usual.
     {
       const flag = `/var/lib/docknest/maintenance/${shopLaunch.site_id}/enabled`, acme = `/var/lib/docknest/acme/launch-${shopLaunch.id}/.well-known/acme-challenge`;
       const http = path => sh(lhost, `curl -s -o /tmp/qa-body -w '%{http_code}' -H 'Host: ${domainOf('shop')}' http://127.0.0.1${path}; echo; cat /tmp/qa-body`);
@@ -445,7 +406,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     record('Launch from a pasted Compose file (nginx image): deployed, nginx file written, HTTP and HTTPS answer, ports on 127.0.0.1, site saved, daily backup on, first backup verified');
     await assertBystanders();
 
-    // ---------- 2. public HTTPS repository with build: ----------
     const site = await start({ source: 'git', domain: domainOf('built'), repo: { url: `https://${GIT_HOST}:8443/site.git`, ref: 'main', composePath: 'compose.yaml' }, allowPrivate: true, trustConfirmed: true, webPort: 8080 });
     await drive(ended(site), 'The public repository launch');
     const built = await assertLaunched(site, 'built', { dnsMapped: false });
@@ -460,7 +420,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(await pageOf('built'), 'launch-git-ok');
     record('Launch from a public HTTPS Git repository with build: image built by BuildKit and runnable, labelled, commit recorded, .git removed, builder removed, site served through nginx, first backup verified');
 
-    // ---------- 3. private repository over SSH with a deploy key and a pinned host key ----------
     const sshHost = `${GIT_HOST}:2222`, sshRepo = ref => ({ url: `ssh://git@${GIT_HOST}:2222/srv/git/private.git`, ref, composePath: 'compose.yaml' });
     const preview = await deployKeys.previewHostKey({ gitHost: sshHost, serverId: lserver.id, allowPrivate: true });
     assert.equal(preview.fingerprint, (await sh(gitHost, 'ssh-keygen -lf /etc/ssh/git_host_ed25519.pub')).split(/\s+/)[1], 'the host key read from the server matches the Git host');
@@ -468,7 +427,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     const keyId = created.key.id;
     await writeTo(gitHost, '/opt/deploy.pub', created.key.publicKey + '\n');
     await sh(gitHost, 'cat /opt/deploy.pub >> /home/git/.ssh/authorized_keys && rm /opt/deploy.pub');
-    // A wrong pinned host key is refused, and no key file is left behind.
     const pinned = db.prepare('SELECT host_key_line,host_key_sha256 FROM deploy_keys WHERE id=?').get(keyId);
     await sh(gitHost, 'rm -f /tmp/wrong /tmp/wrong.pub && ssh-keygen -q -t ed25519 -N "" -f /tmp/wrong');
     const wrongBlob = (await sh(gitHost, 'cat /tmp/wrong.pub')).split(' ')[1];
@@ -488,7 +446,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(await sh(lhost, `grep -rl '${marker}' /var/lib/docknest /srv/docknest 2>/dev/null || true`), '', 'the deploy key is on no disk path of the server');
     record('Private Git repository over SSH: host key read and confirmed by fingerprint, deploy key authorised, a wrong pinned host key is refused (HOST_KEY_MISMATCH), the clone works with the right one, and the key file is gone afterwards');
 
-    // ---------- 5. waiting for DNS, then Check again ----------
     assert.equal(built.launch.state, 'waiting_dns');
     assert.equal(launches.launchView(site).actions.checkDns, true);
     assert.equal(await sh(lhost, `ls /etc/letsencrypt/live | grep -c docknest-${slugOf('built')} || true`), '0', 'no certificate was asked for while DNS does not point here');
@@ -505,9 +462,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(built.launch.site_id).config).healthUrl, `https://${domainOf('built')}/`);
     record('Waiting for DNS: the site works on HTTP, no certificate is asked for, Check again with DNS still missing waits, and Check again once the domain points here issues the certificate and switches the site to https');
 
-    // ---------- 6. port 443 already in use ----------
-    // The HTTPS sites launched above make nginx listen on 443. A port held by another program needs 443 free of nginx, so
-    // their nginx files are set aside for this section (nginx keeps listening on 80 through a stand-in) and put back after.
     await sh(lhost, "mkdir -p /root/qa-held && mv /etc/nginx/conf.d/docknest-*.conf /root/qa-held/ && printf 'server { listen 80; server_name qa-standin.docknest.test; return 204; }\n' > /etc/nginx/conf.d/qa-standin.conf && nginx -t && nginx -s reload");
     await until(async () => !(await listening(lhost, 443)), 'nginx kept listening on 443', 30);
     await sh(lhost, 'mkdir -p /tmp/foreign && printf foreign-443 > /tmp/foreign/index.html');
@@ -531,7 +485,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await until(() => listening(lhost, 443), 'nginx did not listen on 443 again', 30);
     record('Port 443 held by another program: Check blocks with PORT_IN_USE naming the process, Launch is refused, the other program keeps answering and nginx stays valid');
 
-    // ---------- 9. other jobs queue behind a launch ----------
     { const queued = enqueueBackup(bystander, 'qa'), job = claimJob(); assert.equal(job.id, queued.id); await executeJob(job); assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'completed', db.prepare('SELECT error FROM jobs WHERE id=?').get(job.id).error); }
     const holdCompose = BASE_COMPOSE + '    healthcheck:\n      test: ["CMD-SHELL", "test -f /tmp/go"]\n      interval: 2s\n      timeout: 2s\n      retries: 3\n      start_period: 300s\n';
     const hold = await start(composeBody('hold', holdCompose));
@@ -557,8 +510,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.ok(['done', 'waiting_dns'].includes(launches.loadLaunch(hold).state));
     record('A backup, a restore test and a move wait behind a running launch (nothing is claimed or started, the move is refused with LAUNCH_RUNNING) and the backup runs after the launch releases the server');
 
-    // ---------- 7. failure teardown ----------
-    // 7a: build from a private repository whose container never becomes healthy.
     const beforeHealth = await snapshot();
     const sick = await start({ source: 'git', domain: domainOf('sick'), repo: sshRepo('unhealthy'), deployKeyId: keyId, allowPrivate: true, trustConfirmed: true, webPort: 8080 });
     await drive(ended(sick), 'The launch with a health check that never passes');
@@ -568,7 +519,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sites WHERE name=?').get(domainOf('sick')).n, 0, 'no site was saved');
     assert.deepEqual(await snapshot(), beforeHealth, 'no container, image, builder, network, volume, folder, nginx file, key file or certificate lineage is left, and nothing else changed');
     await assertBystanders();
-    // 7b: everything exists (nginx file, certificate lineage) when saving the site fails.
     const beforeSave = await snapshot();
     await mapName(domainOf('late'), lip);
     db.exec(`CREATE TRIGGER qa_block_launch_site BEFORE INSERT ON sites WHEN NEW.name='${domainOf('late')}' BEGIN SELECT RAISE(ABORT,'qa'); END;`); trigger = true;
@@ -583,7 +533,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     await assertBystanders();
     record('Failure teardown: a launch that fails at its health check (private repo, build, deploy key) and one that fails at Save after nginx and the certificate were made both leave the server exactly as before; bystanders and their certificate lineage are untouched');
 
-    // ---------- 8. Remove launch within 24 hours ----------
     const removeBefore = launches.launchView(shop);
     assert.equal(removeBefore.actions.remove, true);
     const shopData = await sh(lhost, `docker volume ls -q --filter label=docknest.launch=${shop}`);
@@ -599,7 +548,6 @@ export async function runLaunchScenario({ run, until, hosts, servers, db, record
     assert.equal(db.prepare('SELECT enabled FROM policies WHERE site_id=?').get(shopLaunch.site_id).enabled, 0, 'schedules are off');
     assert.equal(await verifyEncrypted(shopBackup.path), shopBackup.checksum, 'the first backup is kept and still verifies');
     await sh(lhost, 'nginx -t'); await assertBystanders();
-    // After 24 hours the offer is gone.
     db.prepare('UPDATE site_launches SET remove_until=? WHERE id=?').run(new Date(Date.now() - 60_000).toISOString(), privateId);
     assert.throws(() => launches.removeLaunch(privateId, 'qa'), error => error.code === 'REMOVE_EXPIRED');
     record('Remove launch within 24 hours: containers, volume, folder, nginx file and certbot lineage removed, site archived with schedules off, first backup kept and verified; after 24 hours the removal is refused');

@@ -8,9 +8,6 @@ import {useReauth} from './ConnectionDialog.jsx';
 import {createDeployKeysClient,whereBody,createBody,repinBody} from './deploy-keys-client.js';
 import './deploy-keys.css';
 
-// Deploy keys: one section on the Connections page, administrators only.
-// A key is created in three steps: name, Git host and the server to read the host key from; the host key's SHA-256 to
-// confirm; then the public key to add at the Git host as a read-only deploy key. The private key stays sealed in DockNest.
 function Dlg({labelId,title,onClose,foot,confirm,children}){
  const ref=useRef(null);
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();(confirm?d?.querySelector('.modal-foot button'):d?.querySelector('h2'))?.focus();return()=>{if(d?.open)d.close()}},[]);
@@ -35,14 +32,12 @@ function NewKeyDialog({client,connections,servers,onClose,onCreated}){
  const hostName=host.trim().toLowerCase(),server=servers.find(s=>s.id===serverId);
  const ready=name.trim().length>0&&hostName.length>0&&!!serverId;
  const where=whereBody({gitHost:hostName,serverId,priv});
- // Next: the server reads the Git host's key and answers its SHA-256; nothing is stored yet.
  async function next(){
   setBusy(true);setError('');
   try{const r=await client.hostKey(where);setFp(r.fingerprint);setStep('host')}
   catch(e){if(e.code==='PRIVATE_ADDRESS')setShowPriv(true);setError(e.message||'The host key could not be read.')}
   setBusy(false);
  }
- // Pin key: the server reads the key again and creates the pair only if it is still the one that was confirmed.
  async function pin(){
   setBusy(true);setError('');
   await guard.run(async()=>{const r=await client.create(createBody({name:name.trim(),where,fingerprint:fp}));setKey(r.key);setStep('pub');onCreated?.()},e=>{
@@ -74,7 +69,6 @@ function NewKeyDialog({client,connections,servers,onClose,onCreated}){
  </Dlg>;
 }
 
-// Pin the host key again: read it (from the pinned server, or another one), compare with the pinned key, confirm.
 function RepinDialog({client,connections,item,servers,onClose,onDone}){
  const guard=useReauth(connections,{verifyLabel:'Verify'}),[serverId,setServerId]=useState(item.pinnedFromServerId||servers[0]?.id||''),[state,setState]=useState({loading:true}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[priv,setPriv]=useState(false),[showPriv,setShowPriv]=useState(false),[moved,setMoved]=useState(null);
  const where=whereBody({serverId,priv});

@@ -1,6 +1,3 @@
-// Automatic restore test engine (docs/restore-tests.md) against a fake helper and a fake clock: the step machine
-// through the worker, verdicts, evidence rules, cancel, the time limit, clean-up retries, restarts, the server hold,
-// busy() and claim ordering, and the retention lease. Real Docker is covered by scripts/integration-restore-test.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -72,7 +69,6 @@ function fixture(label = 'shop', manifest) {
 const row = testId => rt.loadTest(testId);
 const steps = testId => rt.loadSteps(testId).map(step => [step.step, step.state]);
 const finished = test => test.result !== null && ['done', 'failed', 'acknowledged'].includes(test.cleanup);
-// Worker stand-in: tick, claim one job, run it; when idle, time moves on 11 seconds.
 async function drive(testId, { until = finished, rounds = 200, onRound } = {}) {
   for (let round = 0; round < rounds; round++) {
     if (until(row(testId))) return row(testId);
@@ -237,11 +233,9 @@ test('clean-up retries after 5, 15 and 60 minutes, then needs you; only the test
   assert.deepEqual(rt.loadSteps(testId).find(step => step.step === 'clean_up').state, 'failed');
   assert.equal(ops(testId).filter(item => item === 'restore-test-teardown').length, 4);
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='restore_test.cleanup_failed' AND target=?").get(f.siteId));
-  // The site is not busy: its backup on its own server is queued and claimed.
   const backup = enqueueBackup(f.siteId, 'qa');
   assert.equal(claimJob()?.id, backup.id, 'the tested site backs up on its own server');
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(backup.id);
-  // Work on the test server waits; other servers do not.
   const testSite = siteRow(f.testServer, 'on-test-server'); backupRow(testSite);
   const blocked = enqueueBackup(testSite, 'qa'), free = enqueueBackup(otherSite, 'qa');
   assert.equal(claimJob()?.id, free.id); db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(free.id);
@@ -250,7 +244,6 @@ test('clean-up retries after 5, 15 and 60 minutes, then needs you; only the test
   db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES(?,?,'nginx','queued','queued','[]','a',?)").run(randomUUID(), f.testServer, at());
   assert.equal(installs.claimInstall(), undefined, 'an install on the held test server waits');
   assert.equal(deletionBlocked(f.backupId), true, 'the lease holds the package until clean-up is resolved'); assert.equal(deletionBlocked(liveSiteBackup), false);
-  // A new test for the site is refused while clean-up is unresolved; acknowledging needs a clean server.
   assert.throws(() => rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }), error => error.code === 'TEST_ACTIVE');
   answers['restore-test-status'] = () => ({ present: true });
   await assert.rejects(rt.acknowledgeRestoreTestCleanup(testId, 'admin'), error => error.code === 'LEFTOVERS');
@@ -283,7 +276,6 @@ test('restore test jobs go after every other queued job, and a test waits for a 
   assert.equal(claimJob().id, later.id, 'a backup queued after the test step still goes first');
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(later.id);
   assert.equal(claimJob().id, queuedTest.id); db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(queuedTest.id);
-  // Backups go first: a policy on the test server due within the time limit keeps the next test from starting.
   const g = fixture('due'), testSite = siteRow(g.testServer, 'due-site');
   db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,'0 3 * * *','UTC',7,?)").run(testSite, new Date(now + 20 * 60000).toISOString());
   const waiting = rt.createRestoreTest({ siteId: g.siteId, serverId: g.testServer, actor: 'a' }).id;
@@ -292,7 +284,6 @@ test('restore test jobs go after every other queued job, and a test waits for a 
   db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(testSite);
   const done = await drive(waiting);
   assert.equal(done.result, 'passed');
-  // Leave the first test settled for the next cases.
   db.prepare("UPDATE restore_tests SET cancel_requested=1 WHERE id=?").run(testId);
   await drive(testId);
 });
@@ -365,14 +356,12 @@ test('upgrade safety: with no restore test rows the tick, claims and busy rules 
   assert.equal(claimJob().id, job.id); db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(job.id);
 });
 
-// ---------- testing a copy (docs/restore-tests.md, "Testing a copy") ----------
 function copyTarget(label) {
   const targetId = randomUUID();
   db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, label, '192.0.2.20', 22, 'docknest', 'a'.repeat(64), 'password', 'sealed-fixture', '/home/docknest', 1e12, 'connected', at(), at());
   return targetId;
 }
 const copyOf = (backupId, targetId, status = 'verified') => db.prepare('INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(backup_id,target_id) DO UPDATE SET status=excluded.status').run(backupId, targetId, `sftp:${targetId}:/home/docknest/${backupId}.enc`, status, status === 'verified' ? at() : null, at(), at());
-// A full backup and one increment that builds on it, with links the chain check accepts.
 function chainRows(siteId) {
   const chainId = randomUUID(), full = backupRow(siteId, { kind: 'docker', containers: [{ id: 'a' }], chain: { id: chainId, position: 0, parentBackupId: null, parentSha256: null } });
   now += 1000;
@@ -385,7 +374,7 @@ function chainRows(siteId) {
 test('a test from a copy picks the newest backup copied there, reads only that copy and records it; the default still tests the main package', async () => {
   const f = fixture('offsite'), target = copyTarget('Offsite SFTP');
   copyOf(f.backupId, target);
-  now += 1000; const newer = backupRow(f.siteId); // the newest main package has no copy yet
+  now += 1000; const newer = backupRow(f.siteId);
   assert.equal(rt.latestTestableBackup(f.siteId).id, newer);
   assert.equal(rt.latestTestableBackup(f.siteId, target).id, f.backupId);
   answers.upload = async ({ prepare, sourceTargetId }) => { assert.equal(sourceTargetId, target); await prepare(); return { plaintextChecksum: 'f'.repeat(64), source: { targetId: target, name: 'Offsite SFTP', role: 'copy', status: 'verified', verifiedAt: at() } }; };
@@ -398,7 +387,6 @@ test('a test from a copy picks the newest backup copied there, reads only that c
   assert.deepEqual(views.detailFor(testId).source, { role: 'copy', name: 'Offsite SFTP', chosen: true });
   assert.equal(views.cardFor(f.siteId).last.source.role, 'copy');
   assert.equal(backupVerification(f.backupId).isolatedRestore.sourceTargetId, target, 'the evidence says which storage was restored');
-  // No source: exactly as before (the newest verified main package, no source asked for).
   answers.upload = undefined; calls.length = 0;
   const plain = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'admin-1' }).id);
   assert.equal(plain.result, 'passed'); assert.equal(plain.backup_id, newer);
@@ -423,7 +411,6 @@ test('a test from a copy fails closed: a missing or unverified link is "couldn\'
     assert.equal(done.reason, `Backup ${full}, which this backup builds on, has no verified copy on Offsite bucket, so the test did not run. It never falls back to the main storage.`);
     assert.ok(!ops(testId).some(op => ['restore-test-check', 'upload'].includes(op)), 'no helper call and no upload');
   }
-  // Every link is listed as verified there, but the parent cannot be read from that storage: still no fallback.
   copyOf(full, target);
   answers.upload = async ({ prepare }) => { await prepare(); throw Object.assign(new Error('unreadable'), { code: 'copy_unavailable', backupId: full, own: false }); };
   const unreadable = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, sourceTargetId: target, actor: 'a' }).id);
@@ -435,7 +422,6 @@ test('a test from a copy fails closed: a missing or unverified link is "couldn\'
   assert.equal(own.reason, 'The copy on Offsite bucket could not be read or did not pass authentication, so the test did not run. It never falls back to the main storage.');
   assert.equal(db.prepare('SELECT verified FROM backups WHERE id=?').get(increment).verified, 1, 'the main package is never marked unverified by its copy');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backup_verification_history').get().n, historyBefore, 'couldnt_run writes no evidence');
-  // The destination is removed after the test was queued: couldn't run, never the main package.
   const queued = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, sourceTargetId: target, actor: 'a' }).id;
   db.prepare('DELETE FROM storage_targets WHERE id=?').run(target);
   const removed = await drive(queued);

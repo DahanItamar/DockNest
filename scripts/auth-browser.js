@@ -1,7 +1,6 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-// Sign-in and first-run setup: split screen, monochrome scope, one generic inline error, reduced motion.
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 const shots=process.env.TEST_SCREENSHOT_DIR||'data/auth-verification';
 await mkdir(shots,{recursive:true});
@@ -33,7 +32,6 @@ const wait=(page,fn,arg)=>page.waitForFunction(fn,arg);
 async function until(cond){for(let i=0;i<200&&!cond();i++)await new Promise(r=>setTimeout(r,25));assert.ok(cond(),'condition was not met in time')}
 const signIn=async page=>{await page.goto(base);await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor()};
 
-// 1. Desktop sign-in layout, tokens and animation, both themes.
 for(const theme of ['light','dark']){
  const {context,page}=await open({theme});
  await signIn(page);
@@ -64,7 +62,6 @@ for(const theme of ['light','dark']){
  await context.close();
 }
 
-// 2. One generic error for a wrong password (step 1) or a wrong code (step 2), inline, with a red border.
 {
  const {context,page}=await open({login:401});
  await signIn(page);await step1(page);
@@ -103,7 +100,6 @@ for(const theme of ['light','dark']){
  await noBox(page);await page.screenshot({path:`${shots}/signin-too-many-dark-1440.png`});await context.close();
 }
 
-// 3. Reduced motion stops every animation on the page.
 {
  const {context,page}=await open({reduced:true});
  await signIn(page);
@@ -111,7 +107,6 @@ for(const theme of ['light','dark']){
  await context.close();
 }
 
-// 4. Phone: form only with the small logo, no sideways scroll, 44px targets.
 for(const theme of ['light','dark']){
  const {context,page}=await open({theme,width:390,height:844,verify:401});
  await signIn(page);
@@ -140,7 +135,6 @@ for(const theme of ['light','dark']){
  assert.equal(await wide.page.locator('.lg-brandpanel').isVisible(),true,'1024 is the split screen');await wide.context.close();
 }
 
-// 5. First-run setup: same layout, short inline errors, QR and recovery codes.
 for(const [theme,width,height] of [['light',1440,900],['dark',1440,900],['light',390,844],['dark',390,844]]){
  const {context,page}=await open({theme,width,height,status:{authenticated:false,setupRequired:true}});
  await page.goto(base+'/#/setup');await page.getByRole('heading',{name:'Set up DockNest',exact:true}).waitFor();
@@ -172,7 +166,6 @@ for(const [theme,width,height] of [['light',1440,900],['dark',1440,900],['light'
  await page.getByRole('alert').getByText('Too many attempts. Try again later.',{exact:true}).waitFor();await context.close();
 }
 
-// 6. The app is unchanged: outside .auth-page the primary button keeps the accent token (teal by default).
 {
  const {context,page}=await open({status:{authenticated:false,message:'Your session ended. Sign in again.'}});
  await page.goto(base);await page.getByText('Your session ended. Sign in again.').first().waitFor();
@@ -180,9 +173,8 @@ for(const [theme,width,height] of [['light',1440,900],['dark',1440,900],['light'
  assert.equal(await colour(page,'button.primary','backgroundColor'),'rgb(13, 120, 108)','app primary button uses the default teal accent');
  await context.close();
 }
-// 7. Two-step flow: use cases.
 const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r=>{bodies.push(r.request().postDataJSON());return r.fulfill({json:{enrollmentRequired:false,csrfToken:'x',user:{id:'a',name:'Admin',role:'admin'}}})});return bodies};
-{ // paste / autofill fills all cells and submits exactly once; non-digits are dropped
+{
  const {context,page}=await open();const bodies=await track(page);
  await signIn(page);await step2(page);
  assert.equal(await page.locator('button.primary.wide').getAttribute('aria-disabled'),'true','sign-in is quiet until six digits');
@@ -192,7 +184,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(bodies[0].challenge,'c'.repeat(43));
  await context.close();
 }
-{ // typing, Backspace across cells, arrows, Home/End; only digits accepted
+{
  const {context,page}=await open({verify:401});
  await signIn(page);await step2(page);
  const input=codeInput(page),filled=()=>page.locator('.otp-box.otp-filled').count(),active=()=>page.locator('.otp-box').evaluateAll(e=>e.findIndex(x=>x.classList.contains('otp-active')));
@@ -210,7 +202,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(await input.getAttribute('autocomplete'),'one-time-code');assert.equal(await input.getAttribute('inputmode'),'numeric');
  await context.close();
 }
-{ // recovery code swap, Enter submits, swap back, Back to step 1
+{
  const {context,page}=await open();const bodies=await track(page);
  await signIn(page);await step2(page);
  await page.getByRole('button',{name:'Use a recovery code',exact:true}).click();
@@ -235,7 +227,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(await page.getByRole('button',{name:'Continue',exact:true}).count(),1);
  await context.close();
 }
-{ // keyboard only: Tab to password, Enter, type the code, nothing needs a mouse
+{
  const {context,page}=await open();const bodies=await track(page);
  await signIn(page);
  for(let i=0;i<5&&await page.evaluate(()=>document.activeElement.getAttribute('name'))!=='password';i++)await page.keyboard.press('Tab');
@@ -248,7 +240,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.deepEqual(bodies.map(b=>b.code),['123456'],'keyboard-only sign-in');
  await context.close();
 }
-{ // repeated failures offer a fresh start
+{
  const {context,page}=await open({verify:401});
  await signIn(page);await step2(page);
  for(let i=1;i<=3;i++){await codeInput(page).pressSequentially('111111');await page.getByRole('alert').waitFor();await wait(page,()=>document.querySelector('.otp-input').value===''&&!document.querySelector('.otp-input').disabled);}
@@ -256,7 +248,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor();
  await context.close();
 }
-{ // reduced motion: no digit rise, caret blink or shake
+{
  const {context,page}=await open({reduced:true,verify:401});
  await signIn(page);await step2(page);
  await codeInput(page).pressSequentially('12');
@@ -265,7 +257,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(await colour(page,'.otp-boxes','animationName'),'none','reduced motion: no shake');
  await context.close();
 }
-{ // motion on: digits rise, the caret blinks, an error shakes
+{
  const {context,page}=await open({verify:401});
  await signIn(page);await step2(page);
  await codeInput(page).pressSequentially('12');
@@ -275,7 +267,7 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(await colour(page,".otp-boxes","animationName"),"none","v2: a wrong code does not shake the boxes");
  await context.close();
 }
-{ // empty password: Continue does nothing silently, native validation flags the field and no request is sent
+{
  const {context,page}=await open();let logins=0;await page.route('**/api/auth/login',r=>{logins++;return r.fulfill({json:{challenge:'c'.repeat(43)}})});
  await signIn(page);
  assert.equal(await page.getByRole('button',{name:'Continue',exact:true}).getAttribute('aria-disabled'),'true');
@@ -285,14 +277,14 @@ const track=async page=>{const bodies=[];await page.route('**/api/auth/verify',r
  assert.equal(logins,0,'no login request for an empty password');
  await context.close();
 }
-{ // network or rate-limit errors do not count as failed codes
+{
  const {context,page}=await open({verify:429});
  await signIn(page);await step2(page);
  for(let i=0;i<3;i++){await codeInput(page).pressSequentially('111111');await page.getByRole('alert').getByText('Too many attempts. Try again later.',{exact:true}).waitFor();await wait(page,()=>document.querySelector('.otp-input').value===''&&!document.querySelector('.otp-input').disabled);}
  assert.equal(await page.getByRole('button',{name:'Back',exact:true}).count(),1,'still Back after three 429s');
  await context.close();
 }
-for(const theme of ['light','dark']){ // the primary stays readable (4.5:1) unless inactive and the swap link and Back are 44px targets on a phone
+for(const theme of ['light','dark']){
  const {context,page}=await open({theme,width:390,height:844});
  await signIn(page);await step2(page);
  const r=await page.locator('button.primary.wide').evaluate(b=>{
@@ -302,13 +294,12 @@ for(const theme of ['light','dark']){ // the primary stays readable (4.5:1) unle
   const mix=(c)=>c.map((v,i)=>v*op+surface[i]*(1-op));
   const lum=c=>{const a=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*a[0]+.7152*a[1]+.0722*a[2]};
   const l1=lum(mix(bg)),l2=lum(mix(fg));return (Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05)});
- // v2: the inactive primary uses the disabled tokens, which are WCAG-exempt; it must say so to assistive tech, and an enabled one stays readable.
  assert.ok(r>=4.5||await page.locator('button.primary.wide').getAttribute('aria-disabled')==='true',theme+': primary contrast '+r.toFixed(2)+' is only allowed while aria-disabled');
  assert.ok((await page.locator('.lg-alt button').boundingBox()).height>=44,theme+': swap link is a 44px target');
  assert.ok((await page.locator('.lg-back').boundingBox()).height>=44,theme+': Back is a 44px target');
  await context.close();
 }
-{ // number inputs show no spin buttons anywhere
+{
  const {context,page}=await open();await signIn(page);
  await page.evaluate(()=>{const i=document.createElement('input');i.type='number';i.min='1';i.max='10';i.id='probe';document.body.append(i)});
  const r=await page.locator('#probe').evaluate(el=>{const rules=[...document.styleSheets].flatMap(sh=>[...sh.cssRules]).filter(x=>x.selectorText&&x.selectorText.includes('::-webkit-inner-spin-button')&&x.selectorText.includes('::-webkit-outer-spin-button'));return {box:getComputedStyle(el).appearance,hidden:rules.some(x=>x.style.getPropertyValue('-webkit-appearance')==='none'&&x.style.margin==='0px'),type:el.type,min:el.min}});

@@ -1,7 +1,3 @@
-// Restore test limits (docs/restore-tests.md, "Resource limits"). Each limit offers presets and a custom number the
-// administrator types; DockNest stores the number, never a preset name. The same ranges are enforced by the database
-// CHECKs (migration 9) and by the helper (remote/helper/restore_test.py test_limits). The CPU limit is also refused above the test
-// server's nproc, which only the test server knows, at "Check space".
 export const LIMIT_PRESETS = Object.freeze({
   timeLimitMinutes: Object.freeze([15, 30, 60, 120]),
   memoryMb: Object.freeze([512, 1024, 2048, 4096, 8192]),
@@ -25,7 +21,6 @@ const valid = (field, value) => {
   const { min, max, step } = LIMIT_RANGES[field];
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && Number.isInteger(value / step);
 };
-// Missing fields take the defaults; anything present must be a number inside its range (strings are refused).
 export function validateLimits(input = {}) {
   const limits = { ...LIMIT_DEFAULTS };
   for (const field of Object.keys(LIMIT_DEFAULTS)) {
@@ -36,7 +31,6 @@ export function validateLimits(input = {}) {
   return limits;
 }
 export const isPreset = (field, value) => LIMIT_PRESETS[field].includes(value);
-// The test server's CPU count caps the per-container CPU limit.
 export function cpuProblem(cpus, nproc) {
   if (!Number.isInteger(nproc) || nproc < 1 || cpus <= nproc) return null;
   return `The test server has ${nproc} CPU${nproc === 1 ? '' : 's'}, so it cannot give each container ${cpus}. Lower the CPU limit.`;

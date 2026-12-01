@@ -90,7 +90,6 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 .berry-sidebar-storage progress::-webkit-progress-value,.compact-storage-details progress::-webkit-progress-value{background:var(--sidebar-storage-accent)}
 .berry-sidebar-storage progress::-moz-progress-bar,.compact-storage-details progress::-moz-progress-bar{background:var(--sidebar-storage-accent)}
 
-/* Menu motion uses the existing corporate easing and responds only to interaction. */
 .menu-symbol{display:block;flex-shrink:0;overflow:visible}
 .menu-symbol .menu-bar{transform-origin:12px 12px;transition:transform var(--dn-dur-slow) var(--dn-ease-standard),opacity var(--dn-dur-fast) var(--dn-ease-standard)}
 .menu-symbol .menu-bar-top{transform:translateY(-6px) scaleX(.75) translateX(-2px)}
@@ -115,7 +114,6 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 }
 @media(prefers-reduced-motion:reduce){.menu-symbol .menu-bar{transition:none}}
 
-/* 2.3.0 frame: header, sidebar and workspace follow the approved screen sizes. Sizes come from tokens.css/system.css. */
 :root{--header-height:88px}
 @media(max-width:767px){:root{--header-height:64px}}
 .berry-header{height:var(--header-height);padding:0 var(--edge);gap:16px;border-bottom:1px solid var(--border-subtle)}
@@ -187,7 +185,6 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 @media(max-width:599px){.berry-header{height:var(--header-height)}.berry-header .brand-lockup .brand-image{width:108px}}
 @media(prefers-reduced-motion:reduce){.berry-sidebar,.berry-shell .workspace{transition:none!important}}
 
-/* 2.3.1 phone header: [menu][logo][tools] on one row at 320-767px, nothing overlaps, every control 44px. */
 @media(max-width:767px){
  .berry-shell .berry-header{gap:4px;padding:0 4px 0 0}
  .berry-shell .berry-header>.brand{flex:1 1 0;width:auto;min-width:0;overflow:hidden;justify-content:flex-start;margin-left:4px;margin-right:4px}
@@ -199,10 +196,8 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
  .berry-shell .berry-header-tools .icon,.berry-shell .berry-header-tools .berry-bell,.berry-shell .berry-header-tools>.theme-toggle,.berry-shell .berry-profile{width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
  .berry-shell .berry-header-tools .berry-logout{display:none}
 }
-/* One close control: the header menu button closes the drawer, so the rail collapse item is desktop only. */
 @media(max-width:899px){.berry-nav-group .berry-nav-toggle{display:none}}
 
-/* 2.4.1 collapsed rail: one 44px health pulse and one 44px capacity ring. No text, no boxes at rest; details come from the tooltip and popover. */
 @media(min-width:900px){
  .berry-shell.collapsed .compact-storage{display:flex;justify-content:center;margin:0 auto}
  .berry-shell.collapsed .compact-storage-button{width:44px;height:44px;min-height:44px;padding:0;gap:0;border-radius:var(--radius);outline:0}
@@ -211,22 +206,18 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
  .berry-shell.collapsed .storage-orbit,.berry-shell.collapsed .storage-orbit>svg:first-child{width:44px;height:44px}
 }
 
-/* 2.4.1: the header holds the logo and the actions only; each page has its own filter. */
 .berry-header-tools{margin-left:auto}
 .rebrand-page .filter-bar{background:var(--surface);border:1px solid var(--border-control);color:var(--text-secondary)}
 .rebrand-page .filter-bar:has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .rebrand-page .filter-bar>svg{flex:none;color:var(--text-muted)}
 
-/* 2.4.1 several destinations: names never overlap or overflow; the full name is in the tooltip. */
 .storage-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
 .berry-sidebar-storage .storage-name{font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .compact-storage-details .storage-name{margin:0 0 8px}
 
 
-/* A long storage name truncates inside the sidebar card instead of running past its edge. */
 .berry-sidebar-storage>div>span:last-child{min-width:0;flex:1}
 
-/* v2 shell: calm sidebar and header. Blue chrome for the current item, no decorative motion. */
 .berry-sidebar{bottom:0;transition:none}
 .berry-shell .workspace{transition:none}
 .berry-nav-group h2{font-size:var(--dn-text-xs);line-height:var(--dn-leading-xs);font-weight:500;text-transform:none;letter-spacing:0;color:var(--dn-text-tertiary)}
@@ -259,14 +250,12 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 .bd-preview ol{list-style:none;margin:6px 0 0;padding:8px 0 0;border-top:1px solid var(--border-subtle);display:grid;gap:2px;font-size:var(--fs-caption);color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .bd-preview ol::before{content:"Next runs";font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin-bottom:2px}
 .bd-keep input{max-width:120px}
-/* Backup types (issue #314): Backup defaults (underline tabs, "New apps use") and the type, summary and editor of Add app
-   and an app's Schedule dialog. Setting rows are .inc-row (web/incremental/incremental.css). */
 .schedule-choice,.set-editor{display:grid;gap:var(--dn-space-4)}.schedule-choice .field,.set-editor .field{margin:0}
 .backup-defaults .bd-tabs{margin:0}.bd-tabs [role=tab].bad{color:var(--error)}
 .backup-defaults [role=tabpanel] .set-rows .inc-row:last-child{border-bottom:0}.backup-defaults>.inc-type{border-top:1px solid var(--border-subtle)}
 .choice-summary{padding:var(--dn-space-1) var(--dn-space-4) var(--dn-space-3);border:1px solid var(--border-subtle);border-radius:var(--dn-radius-md)}.choice-facts{margin:0}.choice-facts .def-row{padding:8px 0}
 .choice-auto{padding:var(--dn-space-2) 0;min-height:0;border-bottom:1px solid var(--border-subtle)}.choice-auto .sb-switch-label{color:var(--heading)}.choice-auto>span{display:grid;gap:2px}.choice-auto .t-caption{color:var(--text-muted)}.choice-auto input{accent-color:var(--accent)}
-.choice-plan{display:grid;gap:var(--dn-space-4)}/* Paused (Automatic backups off): greyed out with the theme's overlay token, so it reads as off in light and dark and with any accent. */
+.choice-plan{display:grid;gap:var(--dn-space-4)}
 .choice-plan{position:relative}.choice-plan.is-paused{opacity:.6;filter:grayscale(1);user-select:none}.choice-plan.is-paused::after{content:'';position:absolute;inset:calc(var(--dn-space-1) * -1);border-radius:var(--dn-radius-md);background:var(--backdrop);opacity:.35;pointer-events:none}
 .choice-foot{display:flex;align-items:center;gap:var(--dn-space-4);padding-top:var(--dn-space-2);border-top:1px solid var(--border-subtle)}.choice-foot .t-caption{min-width:0;color:var(--text-muted)}.choice-foot .text-link{flex:none;padding:0}
 .choice-disclose{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-height:0;margin-left:auto;padding:0;border:0;border-radius:var(--dn-radius-sm);background:transparent;color:var(--text-muted)}.choice-disclose:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}

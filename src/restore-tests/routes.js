@@ -1,7 +1,3 @@
-// Restore test API (docs/restore-tests.md, "API contract"). Mounted under /api after session, CSRF and the API rate
-// limit. Settings and clean-up are administrator only; reading, Run test and Cancel are open to operators too (as safe
-// as a manual restore). Errors carry a plain sentence and the contract's code; nothing here echoes request bodies,
-// paths or remote output.
 import express from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
@@ -42,7 +38,7 @@ restoreTestRoutes.post('/restore-tests/:id/cancel', handle((req, res) => {
   const test = testOf(req.params.id);
   if (test.result !== null) return res.status(409).json({ error: 'This test has already finished.', code: 'NOT_ACTIVE' });
   const result = cancelRestoreTest(test.id, req.user.id);
-  advanceRestoreTest(test.id); // a test that has not started ends at once
+  advanceRestoreTest(test.id);
   res.status(202).json(result);
 }));
 restoreTestRoutes.post('/restore-tests/:id/cleanup', requireAdmin, handle((req, res) => {
@@ -51,8 +47,6 @@ restoreTestRoutes.post('/restore-tests/:id/cleanup', requireAdmin, handle((req, 
   res.status(202).json(result);
 }));
 
-// The restore-test branch of POST /api/jobs/:id/recovery: acknowledge a test whose clean-up failed, only when the test
-// server reports nothing left. Administrator only, with the same site-name confirmation as other recovery reviews.
 export async function acknowledgeTestJob(req, res, job) {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Administrator access required.', code: 'ADMIN_REQUIRED' });
   let details = {}; try { details = JSON.parse(job.details || '{}'); } catch { details = {}; }
@@ -64,7 +58,6 @@ export async function acknowledgeTestJob(req, res, job) {
   try { res.json(await acknowledgeRestoreTestCleanup(test.id, req.user.id)); }
   catch (error) {
     if (error.status) return send(res, error);
-    // SSH failures stay generic: remote output never reaches the browser.
     res.status(502).json({ error: 'The test server could not be reached to check for leftovers.', code: 'UNREACHABLE' });
   }
 }

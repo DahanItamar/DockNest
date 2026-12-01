@@ -1,7 +1,6 @@
 import {count} from '../plural.js';
 export const MAX_COPIES=3;
 
-// API 400 codes for PUT /api/sites/:id/storage: what happened and what to do next.
 export const STORAGE_ERRORS={
  too_many_copies:{reason:'An app can keep up to 3 extra copies.',action:'Remove one copy, then save.'},
  duplicate_copy:{reason:'The same destination is listed twice.',action:'Keep each destination once.'},
@@ -16,7 +15,6 @@ export function storageError(error){
  return known||{reason:error?.message||'Storage could not be saved.',action:'Check the choices and try again.'};
 }
 
-// Copy status from the API -> the label shown in the backup list.
 const COPY_STATES={
  verified:{state:'success',word:'Verified'},
  copying:{state:'running',word:'Copying'},
@@ -27,7 +25,6 @@ const COPY_STATES={
 export const copyLabel=copy=>COPY_STATES[copy.status]||{state:'queued',word:'Waiting'};
 export const canRetry=copy=>copy.status==='failed'||copy.status==='gave_up';
 
-// Copy lines for a backup row. Nothing for a backup without copies (every backup made before 2.11).
 export function copyLines(backup){
  const copies=Array.isArray(backup.copies)?backup.copies:[];
  if(!copies.length)return [];
@@ -44,7 +41,6 @@ export function siteStorageSummary(site){
  return {main:storage.mainTargetId?'Own destination':'Default destination',copies:extra?count(extra,'extra copy','extra copies'):'No extra copies',missing:!!storage.copyMissing};
 }
 
-// 409 destination_in_use body -> readable lines.
 export function usageLines(usage,size){
  const lines=[];
  if(usage.copies>0)lines.push(count(usage.copies,'copy','copies')+' of '+count(usage.copyBackups,'backup')+' ('+size(usage.bytes)+')');
@@ -58,7 +54,6 @@ export function usageLines(usage,size){
  return lines;
 }
 
-// What blocks removal beyond copies: the advice for the panel, and whether Delete copies helps.
 export function removalAdvice(usage){
  const main=usage.isDefault||usage.mainBackups>0||usage.mainForSites?.length>0,copies=usage.copies>0||usage.copyForSites?.length>0;
  const steps=[];
@@ -69,6 +64,5 @@ export function removalAdvice(usage){
  return {steps:steps.join(' '),canDeleteCopies:copies,main};
 }
 
-// Restore sources: main first. A copy is only offered when it is verified.
 export const sourceText=source=>source.name+(source.role==='main'?' (main)':' (copy)')+(source.status&&source.status!=='verified'?', '+String(source.status).replace(/_/g,' '):'');
 export const sourceUsable=source=>source.status==='verified'||source.role==='main';

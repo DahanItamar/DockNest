@@ -32,7 +32,6 @@
 
 .studio-type-specimen{background:transparent;border:0;padding:16px 0}.studio-stage{background:var(--background)}
 
-/* 2.3.0 maintenance: type scale, 40px controls and equal studio columns. */
 .studio-topline{gap:var(--edge);margin:0 0 var(--edge)}
 .studio-kicker{font-family:inherit;font-size:var(--fs-caption);line-height:var(--lh-caption);letter-spacing:.04em;color:var(--text-muted)}
 .studio-topline h2{font-size:var(--fs-card);line-height:var(--lh-card);font-weight:600;letter-spacing:0;margin:4px 0}
@@ -62,7 +61,6 @@
  .studio-type-specimen strong{font-size:var(--fs-card);line-height:var(--lh-card)}
 }
 
-/* Studio refinements: plain save state, dedicated preset cards (opt out of the global 40px button height) */
 .rebrand-page .studio-presets .studio-preset{height:auto;min-height:108px;padding:12px;justify-content:flex-start;align-items:flex-start;text-align:left;white-space:normal;gap:8px;background:var(--surface-muted);border:1px solid var(--border-subtle);border-radius:var(--radius)}
 .rebrand-page .studio-presets .studio-preset:hover{border-color:var(--accent)}
 .studio-presets .studio-preset small{display:block}

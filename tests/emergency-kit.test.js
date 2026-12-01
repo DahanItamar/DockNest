@@ -1,7 +1,3 @@
-// Kit check and the optional K-of-N split (docs/emergency-kit.md) against the loopback SFTP fixture: off by default, the
-// split API (administrators, server-enforced re-verification, parts once with no-store), emergency kits after each Self
-// Backup, re-split, "Go back to one passphrase", deleting old kits, the offline tool giving a kit that restore accepts,
-// the kit check passing and failing cleanly, and no part, private key or word sequence in logs, audit, jobs or the DB.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
@@ -13,7 +9,6 @@ import { startSftpFixture } from './sftp-fixture.js';
 const root = await mkdtemp(join(tmpdir(), 'docknest-emergency-kit-'));
 Object.assign(process.env, { DATA_DIR: root, MASTER_KEY_FILE: join(root, 'master.key'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
-// Everything DockNest prints while these tests run, searched for secrets at the end.
 const printed = [];
 for (const method of ['log', 'error', 'warn', 'info']) { const original = console[method]; console[method] = (...args) => { printed.push(args.map(String).join(' ')); original.apply(console, args); }; }
 const { app } = await import('../src/server.js');
@@ -28,21 +23,17 @@ const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { emergencyToolSource } = await import('../src/emergency/bundle.js');
 const fixture = await startSftpFixture(), target = id(), copyTarget = id(), passphrase = randomBytes(32).toString('base64url');
 const now = () => new Date().toISOString();
-// The main Self Backup destination, and a copy destination that some app keeps copies on (it gets the kits too).
 for (const [targetId, name, storageRoot] of [[target, 'Kit storage', '/backups'], [copyTarget, 'Copy storage', '/copies']]) db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, fixture.options.host, fixture.options.port, fixture.options.username, fixture.options.hostKey, 'password', seal(fixture.options.password), storageRoot, 1e12, 'connected', now(), now());
 db.prepare('INSERT INTO site_storage_copies(site_id,target_id,created_at) VALUES(?,?,?)').run('fixture-app', copyTarget, now());
-// The 2.16.4 recovery kit file set: a default kit must keep it, so earlier releases still restore it.
 const earlierNames = ['master.key', 'recovery/README.md', 'recovery/boot_recovery.py', 'recovery/decrypt-backup.js', 'recovery/export_zip.py', 'recovery/helper.py', 'state.sqlite'];
 const kitNames = bytes => { const header = bytes.subarray(0, 32), key = scryptSync(passphrase, header.subarray(4, 20), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }), decipher = createDecipheriv('aes-256-gcm', key, header.subarray(20)); decipher.setAAD(header); decipher.setAuthTag(bytes.subarray(-16)); return Object.keys(JSON.parse(Buffer.concat([decipher.update(bytes.subarray(32, -16)), decipher.final()]).toString()).files).sort(); };
 db.prepare("INSERT INTO settings VALUES('backup_storage_target',?)").run(target);
 const [administrator, operator, stale] = [id(), id(), id()], csrf = 'fixture-csrf', tokens = [0, 1, 2].map(() => randomBytes(32).toString('base64url'));
 for (const [index, user] of [administrator, operator, stale].entries()) {
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, `user${index}@example.com`, 'fixture', seal('JBSWY3DPEHPK3PXP'), '[]', now(), 'Fixture', index === 1 ? 'operator' : 'admin');
-  // The third administrator signed in an hour ago and has not re-verified since.
   const verified = index === 2 ? Date.now() - 3600_000 : Date.now();
   db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(tokens[index]), user, csrf, Date.now() + 3600_000, Date.now(), verified, verified);
 }
-// Two alert channels with no rule at all, and one rule for kit check failures on a third.
 for (const name of ['phone', 'mail', 'ops']) {
   db.prepare("INSERT INTO connections(id,provider,name,secret,settings,created_at,updated_at) VALUES(?,'telegram',?,'sealed','{}',?,?)").run(name, name, now(), now());
   db.prepare("INSERT INTO alert_nodes(id,provider,name,connection_id,created_at,updated_at) VALUES(?,'telegram',?,?,?,?)").run('node-' + name, name, name, now(), now());
@@ -56,8 +47,6 @@ const status = async () => (await request('')).json();
 const emergencyFiles = (storageRoot = '/backups') => [...fixture.files.keys()].filter(name => name.startsWith(storageRoot + '/BACKUP/docknest-recovery/emergency/') && name.endsWith('.dkem')).sort();
 const kitFiles = () => [...fixture.files.keys()].filter(name => name.startsWith('/backups/') && name.endsWith('.dkit'));
 const toolFile = storageRoot => fixture.files.get(storageRoot + '/BACKUP/docknest-recovery/emergency/emergency-open.js');
-// The worker's path: run the Self Backup, then the kit check it queues.
-// A Self Backup already queued (by a passphrase change) is the one that runs.
 async function selfBackup() {
   if (!db.prepare("SELECT 1 FROM manager_backups WHERE status='queued'").get()) enqueueSelfBackup(administrator);
   let idle = false;
@@ -115,7 +104,6 @@ test('checkRecoveryKit: wrong passphrase, other master key, damaged hashes and a
   const kitFile = join(root, 'check.dkit'), live = Buffer.from((await readFile(process.env.MASTER_KEY_FILE, 'utf8')).trim(), 'base64'), parent = await selfBackupDirectory();
   await exportRecoveryKit({ database: db, masterKey: process.env.MASTER_KEY_FILE, output: kitFile, passphrase });
   const bytes = await readFile(kitFile), check = (kit, options = {}) => checkRecoveryKit({ bytes: kit, passphrase, masterKey: live, parent, ...options });
-  // Re-seals the kit's JSON after a change, as an attacker or a disk fault could not, to reach the later checks.
   const reseal = change => {
     const header = bytes.subarray(0, 32), key = scryptSync(passphrase, header.subarray(4, 20), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
     const decipher = createDecipheriv('aes-256-gcm', key, header.subarray(20)); decipher.setAAD(header); decipher.setAuthTag(bytes.subarray(-16));
@@ -129,7 +117,6 @@ test('checkRecoveryKit: wrong passphrase, other master key, damaged hashes and a
   assert.deepEqual(await check(Buffer.from('DKN2' + bytes.toString('latin1').slice(4), 'latin1')), { passed: false, reason: 'format' });
   assert.deepEqual(await check(reseal(kit => { kit.files['recovery/README.md'].sha256 = '0'.repeat(64); })), { passed: false, reason: 'hashes' });
   assert.deepEqual(await check(reseal(kit => { delete kit.files['recovery/README.md']; })), { passed: false, reason: 'contents' });
-  // A kit made while the split is on also carries the tool; it checks and restores like a default kit.
   const splitKit = join(root, 'split.dkit'); await exportRecoveryKit({ database: db, masterKey: process.env.MASTER_KEY_FILE, output: splitKit, passphrase, emergencyTool: true });
   assert.deepEqual(kitNames(await readFile(splitKit)), [...earlierNames, 'recovery/emergency-open.js'].sort());
   assert.deepEqual(await check(await readFile(splitKit)), { passed: true, reason: null });
@@ -175,11 +162,9 @@ test('a split returns 33-word parts once, stores only public material, alerts ev
   assert.equal(contents.passphrase, passphrase);
   assert.equal((await status()).kitCheck.last.result, 'passed');
   assert.ok((await status()).emergency.latestKitAt);
-  // The copy destination gets the same kit and the tool, next to its own copy of the recovery kit.
   assert.equal(emergencyFiles('/copies').length, 1); assert.deepEqual(fixture.files.get(emergencyFiles('/copies')[0]), sealed);
   for (const storageRoot of ['/backups', '/copies']) assert.deepEqual(toolFile(storageRoot), emergencyToolSource());
 
-  // A holder copies the emergency folder: the bundled tool in it, with K parts, gives a recovery kit that restore accepts.
   const work = await mkdtemp(join(tmpdir(), 'docknest-emergency-open-'));
   try {
     await writeFile(join(work, 'kit.dkem'), sealed); await writeFile(join(work, 'emergency-open.js'), toolFile('/backups'));
@@ -198,8 +183,7 @@ test('a split returns 33-word parts once, stores only public material, alerts ev
 
 test('a re-split retires the old key, keeps its kit until deleted, and old parts open only that old kit', async () => {
   const oldFile = emergencyFiles()[0], body = { k: 3, n: 4, labels: ['Dana', 'Noam', 'Lior', 'Maya'] }, keptBefore = keptPassphrase();
-  db.prepare('DELETE FROM rate_limits').run(); // the earlier tests used up the split rate limit
-  // Every earlier holder's kit carries the current recovery passphrase, so a re-split needs a new one.
+  db.prepare('DELETE FROM rate_limits').run();
   for (const bad of [{}, { passphrase: 'short' }, { passphrase: keptBefore }]) {
     const refused = await split({ ...body, ...bad }); assert.equal(refused.response.status, 400, JSON.stringify(Object.keys(bad)));
   }
@@ -218,7 +202,6 @@ test('a re-split retires the old key, keeps its kit until deleted, and old parts
   secrets.add(newKey.toString('hex')); secrets.add(newKey.toString('base64'));
   assert.throws(() => open(fixture.files.get(newFile), oldKey), /do not open/); assert.ok(open(fixture.files.get(oldFile), oldKey));
   assert.ok(open(fixture.files.get(newFile), newKey));
-  // K old holders learn the old passphrase from their old kit, and it no longer opens the plain kit made after the re-split.
   const learned = unpackKit(open(fixture.files.get(oldFile), oldKey)).passphrase, live = Buffer.from((await readFile(process.env.MASTER_KEY_FILE, 'utf8')).trim(), 'base64'), latest = await readLatestSelfBackup();
   assert.equal(learned, keptBefore);
   assert.deepEqual(await checkRecoveryKit({ bytes: latest.bytes, passphrase: learned, masterKey: live, parent: await selfBackupDirectory() }), { passed: false, reason: 'passphrase' });

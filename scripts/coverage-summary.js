@@ -1,5 +1,3 @@
-// Turns an lcov file into a short Markdown table for the CI run summary: total line coverage, then each top folder
-// under src/ from least to most covered, so untested areas stand out. Reads only the lcov file it is given.
 import { readFile } from 'node:fs/promises';
 
 const text = await readFile(process.argv[2] || 'lcov.info', 'utf8').catch(() => '');

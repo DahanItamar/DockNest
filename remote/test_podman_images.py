@@ -1,24 +1,17 @@
-"""Image archives for Podman and rootless engines (docs/podman-rootless.md). Run: python3 remote/test_podman_images.py
-A rootless engine runs as its user, so it cannot open root's private folders: root opens the archive (no link followed, a
-regular file only) and streams it to `load` on standard input, and `save` writes to standard output, which is a file root
-creates (new, 0600). Rootful Docker keeps its exact `-i` and `-o` commands. The call is watched: a stopped step ends it,
-the time allowed grows with the archive, and a failure keeps only a capped tail of the engine's error output.
-Fake engines; data flows through descriptors."""
 import os, pathlib, signal, stat, subprocess, sys, tempfile, unittest
 from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import helper_path  # the built helper.py (one file, as servers run it)
+import helper_path
 import helper
 REAL_RUNTIME_DIR_CHECK = helper.Runtime.check_runtime_dir
-helper.Runtime.check_runtime_dir = lambda self, lstat=None: None  # no /run/user in these fakes; the real check has its own tests in test_runtime.py
+helper.Runtime.check_runtime_dir = lambda self, lstat=None: None
 
 R = helper.RuntimeRefused
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
-FAKE_PID = 2 ** 31 - 2  # no real process or group has it, so a stray signal could never reach anything
+FAKE_PID = 2 ** 31 - 2
 def rootless(engine='podman'): return helper.Runtime(engine, True, 'app', 1001, '/home/app')
 
 def popen(action=None, hang=0):
-    """A fake subprocess.Popen: wait() times out `hang` times, then `action(process)` runs and its result is the exit code."""
     calls = []
     class Process:
         def __init__(self, argv, stdin=None, stdout=None, stderr=None, start_new_session=False, cwd=None):
@@ -27,7 +20,7 @@ def popen(action=None, hang=0):
             calls.append(self)
         def wait(self, timeout=None):
             self.waits += 1; self.timeouts.append(timeout)
-            if self.returncode is not None: return self.returncode  # already ended by terminate or kill
+            if self.returncode is not None: return self.returncode
             if self.waits <= hang: raise subprocess.TimeoutExpired(self.argv, timeout)
             if self.returncode is None: self.returncode = action(self) if action else 0
             return self.returncode
@@ -38,8 +31,6 @@ def popen(action=None, hang=0):
     return Process
 
 def group_signals(fake, ignore_term=False):
-    """A stand-in for os.killpg that models the process: SIGTERM ends it unless it ignores the signal, SIGKILL always does.
-    Patched in on every OS, so the tests never signal a real process or group."""
     def killpg(pid, sig):
         process = fake.calls[-1]; fake.signals.append((pid, sig))
         if sig == 9: process.killed = True; process.returncode = -9
@@ -154,7 +145,7 @@ class WatchTests(unittest.TestCase):
             helper.current_runtime().stream('load', poll=0.01, timeout=0.05)
     def test_without_process_groups_the_child_itself_is_ended(self):
         fake = popen(hang=10 ** 6); self.stop_after(fake)
-        fake.terminate = lambda self: setattr(self, 'terminated', True)  # ignores the signal: still running
+        fake.terminate = lambda self: setattr(self, 'terminated', True)
         real_wait = fake.wait
         def wait(self, timeout=None):
             if self.terminated and not self.killed and timeout == 10: raise subprocess.TimeoutExpired(self.argv, timeout)
@@ -181,7 +172,7 @@ class SaveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'images.tar'
             def action(process):
-                for _ in range(50): os.write(process.stdout, b'\0' * (1 << 20))  # 50 MB, one megabyte at a time
+                for _ in range(50): os.write(process.stdout, b'\0' * (1 << 20))
                 return 0
             fake = popen(action)
             with patch.object(subprocess, 'Popen', fake), helper.using_runtime(rootless()):

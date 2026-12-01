@@ -1,5 +1,3 @@
-// What the Map shows for a domain (docs/domains.md). Pure: GET /api/domains rows in, plain sentences and states out.
-// The API sends one state per step (ok, warn, fail, unknown), a reason code and safe parameters; the wording lives here.
 export const HOP_ORDER=['dns','proxy','app','certificate'];
 export const HOP_NAME={domain:'Domain',dns:'DNS',proxy:'Proxy',app:'App',certificate:'Certificate'};
 const STATE={ok:'success',warn:'needs-review',fail:'failed',unknown:'queued'};
@@ -10,7 +8,6 @@ const proxyName=v=>PROXY[v]||(typeof v==='string'&&v?v:'The proxy');
 const WHEN=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric'});
 const day=v=>{const d=new Date(v);return isNaN(d)?'':WHEN.format(d)};
 
-// "3 hours ago, during a backup". Old results keep their time and are never refreshed in the background.
 const TRIGGER={manual:'when you checked',discover:'during a scan',readiness:'during a readiness check',backup:'during a backup',move:'before a move preview'};
 export function checkedText(row,now=Date.now()){
  if(!row?.checkedAt)return '';
@@ -19,7 +16,6 @@ export function checkedText(row,now=Date.now()){
  return 'Checked '+ago+(TRIGGER[row.trigger]?', '+TRIGGER[row.trigger]:'');
 }
 
-// The sentence for one step: { state (the app's status word), detail, reason, next, link ('connections' | null) }.
 export function hopText(name,hop,ctx={}){
  const {serverName=()=>'the server',siteName='the app'}=ctx;
  const p=hop?.params||{},srv=serverName(p.serverId??ctx.serverId),state=STATE[hop?.state]||'queued',r=hop?.reason;
@@ -79,13 +75,11 @@ export function hopText(name,hop,ctx={}){
  return out(state==='success'?'OK':'Needs a look.');
 }
 
-// One entry per step for the path panel: the Domain row first, then the four steps.
 export function pathRows(row,ctx={}){
  const domain={k:'domain',state:'success',detail:ctx.siteName&&row.siteId?`Part of ${ctx.siteName}.`:row.domain,reason:'',next:'',link:null};
  const never=!row.hops;
  return [domain,...HOP_ORDER.map(k=>({k,...hopText(k,never?null:row.hops[k],{...ctx,serverId:row.serverId})}))];
 }
-// The status of the whole domain: its worst step (a step that was not checked does not count), "Not checked" when never checked.
 export function domainStatus(row,{checking=false,error=''}={}){
  if(checking)return 'running';
  if(!row?.hops)return 'queued';
@@ -94,16 +88,12 @@ export function domainStatus(row,{checking=false,error=''}={}){
  if(error&&RANK[worst]<RANK['needs-review'])worst='needs-review';
  return worst;
 }
-// Registrable domain (the name someone buys): the last two labels, or three under a common two-part public suffix.
-// This is a short list on purpose (no network, no big table); a suffix that is missing only means a subdomain of it is drawn
-// straight to the server, as before. Documented in docs/domains.md.
 const SUFFIX2=new Set(['co.il','org.il','net.il','ac.il','gov.il','muni.il','co.uk','org.uk','ac.uk','gov.uk','me.uk','ltd.uk','plc.uk','com.au','net.au','org.au','edu.au','gov.au','co.nz','org.nz','net.nz','co.za','org.za','co.jp','ne.jp','or.jp','co.in','net.in','org.in','com.br','net.br','org.br','com.mx','com.ar','com.tr','com.cn','net.cn','org.cn','com.hk','com.sg','com.tw','co.kr','co.id','com.ua','com.pl','com.es']);
 export function registrableOf(name){
  const labels=String(name||'').toLowerCase().split('.').filter(Boolean);
  if(labels.length<=2)return labels.join('.');
  return labels.slice(-(SUFFIX2.has(labels.slice(-2).join('.'))?3:2)).join('.');
 }
-// Apps that own a domain: the apps that list it, plus the app the API routed it to. Zero (no app), one, or several.
 export function ownersOf(name,rows,sites=[]){
  const ids=new Set(sites.filter(site=>(Array.isArray(site?.config?.domains)?site.config.domains:[]).includes(name)).map(site=>site.id));
  const row=(Array.isArray(rows)?rows.find(r=>r.domain===name):rows?.[name]);
@@ -111,9 +101,6 @@ export function ownersOf(name,rows,sites=[]){
  return [...ids].sort();
 }
 const labelsOf=name=>String(name||'').toLowerCase().split('.').filter(Boolean);
-// One node per name people think of as one domain. "www.x" is an alias of "x" when both are on the Map and the same app owns both
-// (ownerKey), so the www name is shown inside the node and moves with it; a www name of another app stays its own node.
-// Returns {nodes:[{id,aliases:[],names:[]}], nodeOf:{name:nodeId}} in the order of the rows.
 export function groupDomains(rows=[],ownerKey=()=>''){
  const names=new Set(rows.map(r=>r.domain)),nodeOf={},nodes=[],byId={};
  for(const r of rows){
@@ -126,8 +113,6 @@ export function groupDomains(rows=[],ownerKey=()=>''){
  for(const n of nodes){const t=treeParent(n.id,byId,()=>true);if(t.parent)parentOf[n.id]=t.parent}
  return {nodes,parentOf,nodeOf};
 }
-// The parent of a name on the Map: the nearest ancestor that is a node and passes sameSide(ancestor), never going above the registrable
-// domain (so a public suffix such as co.il is never a parent). partOf: the nearest ancestor that is on the Map but on another side.
 export function treeParent(id,byId,sameSide){
  const need=labelsOf(registrableOf(id)).length;let labels=labelsOf(id),partOf=null;
  while(labels.length>need){
@@ -137,17 +122,11 @@ export function treeParent(id,byId,sameSide){
  }
  return {parent:null,partOf};
 }
-// The status of a merged node: the worst of its names.
 export function groupStatus(names,rowOf,statusOf){
  let worst='queued';
  for(const n of names){const r=rowOf[n];if(!r)continue;const s=statusOf(r);if(s==='running')return s;if(RANK[s]>RANK[worst])worst=s}
  return worst;
 }
-// What the Map's layout needs: one entry per node (aliases merged), where it sits and its parent node.
-// Where: the server its DNS answers with; while its app is moving, the server the app moves to (pending, dashed); once the app has moved, the
-// app's own server. A domain with no app, or several apps, is always placed by DNS. The parent is the nearest ancestor on the SAME server
-// (so a line never crosses to another server's domain); an ancestor on another server only gives a quiet "part of" caption.
-// ctx: {sites:[], pending:{siteId:targetServerId}, done:Set(siteIds)}
 export function layoutDomains(view,serverIds,ctx={}){
  const g=view?.groups||{},place={},rows=view?.domains||[],sites=ctx.sites||[],pending=ctx.pending||{},done=ctx.done||new Set();
  for(const [id,list] of Object.entries(g.servers||{}))for(const d of list)place[d]=id;
@@ -165,7 +144,5 @@ export function layoutDomains(view,serverIds,ctx={}){
  const byId=Object.fromEntries(placed.map(d=>[d.id,d]));
  return placed.map(d=>{const t=treeParent(d.id,byId,c=>byId[c].side===d.side&&byId[c].pending===d.pending);return {id:d.id,aliases:d.aliases,parentId:t.parent,partOf:t.partOf,serverId:d.serverId,loose:d.loose,pending:d.pending,ownerSiteId:d.ownerSiteId}});
 }
-// Line classes by the worst step: st-ok, st-wn, st-er, st-nc (not checked, dashed).
 export const lineState=s=>({success:'ok','needs-review':'wn',failed:'er',queued:'nc',running:'nc'}[s]||'nc');
-// Move review (A13): the API sends the domain warnings with id "domains". Each gets its own amber note, apart from the joined warnings.
 export const isDomainWarning=w=>w?.id==='domains'&&!w.advanced;

@@ -1,5 +1,3 @@
-// What the Update Center offers (docs/update-center.md section 6). A pure function from inputs to state and offer: no files,
-// no network, no database. The first matching row wins; the broker and upgrade.sh decide again from their own records.
 import { compareSemver } from './check.js';
 
 export const messages = Object.freeze({
@@ -22,17 +20,13 @@ export function eligibility({ base, current, latest = null, minUpgradeFrom = nul
     const again = repeated || updater.blockedReason === 'repeated-rollback';
     return { state: 'updater-blocked', offer: { ...none, blocked: { code: 'UPDATER_BLOCKED', message: again ? messages.repeated : messages.blocked } }, canStart: false };
   }
-  // reason 'repaired': install-updater.sh recorded this version afterwards (2.11.1), so the refusal no longer applies.
   const mismatch = lastRequest?.state === 'refused' && lastRequest.refusal === 'state-mismatch' && lastRequest.from_version === current && lastRequest.reason !== 'repaired';
-  // 2.11.1: a refusal the broker marked pin-missing is fixed on the host with --repair, which this API cannot see. It
-  // does not block: the offer stays with a notice, and the next request is checked by the broker again.
   const pinMissing = mismatch && lastRequest.reason === 'pin-missing';
   if (mismatch && !pinMissing) {
     return { state: 'updater-state-mismatch', offer: { ...none, blocked: { code: 'UPDATER_STATE_MISMATCH', message: messages.mismatch } }, canStart: false };
   }
   if (['consent-pending', 'checks-off'].includes(base)) return { state: base, offer: none, canStart: false };
   if (!offered) return { state: base === 'check-failed' ? 'check-failed' : latest ? 'up-to-date' : base, offer: none, canStart: false };
-  // A failed check with a cached result keeps the cached offer and says check-failed.
   const shown = state => base === 'check-failed' ? 'check-failed' : state;
   if (minUpgradeFrom && newer(minUpgradeFrom, current)) return { state: shown('update-available'), offer: { ...none, cli: { reason: 'min-upgrade-from', command: null } }, canStart: false };
   if (!updater.present) return { state: shown('updater-not-installed'), offer: { ...none, cli: { reason: 'updater-not-installed', command: 'scripts/upgrade.sh' } }, canStart: false };

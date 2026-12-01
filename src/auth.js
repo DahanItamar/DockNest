@@ -18,8 +18,6 @@ const CHALLENGE_MS=5*60_000;
 export const opaque = () => randomBytes(32).toString('base64url');
 const tokenSchema=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const passwordSchema=z.string().min(1).max(256);
-// Only NEW system passwords (first-admin setup, changing it) follow this policy. Signing in accepts whatever is stored, so an
-// existing 4-16 character password keeps working until its owner changes it.
 export const newPasswordSchema=z.string().min(12,'Choose a system password of 12 to 128 characters.').max(128,'Choose a system password of 12 to 128 characters.');
 const cookieOptions={httpOnly:true,secure:config.secureCookies,sameSite:'strict',path:'/',maxAge:ABSOLUTE_MS};
 const dummyHash=passwordHash('unavailable-credential-timing-protection');
@@ -36,7 +34,6 @@ export async function qrEnrollment(user){
  const qrDataUrl=await QRCode.toDataURL(uri,{errorCorrectionLevel:'M',margin:2,width:320});
  return {secret,uri,qrDataUrl};
 }
-// IPv6 clients are limited per /64 and IPv4-mapped addresses as IPv4 (src/client-key.js).
 export { clientKey };
 export function rateLimit(scope,limit=10,windowMs=15*60_000){
  return (req,res,next)=>{
@@ -50,7 +47,6 @@ export function rateLimit(scope,limit=10,windowMs=15*60_000){
   next();
  };
 }
-// Per user, not per address: people behind one proxy must not share one budget.
 export function userRateLimit(scope,limit,windowMs,sentence){
  return (req,res,next)=>{
   const key=`${scope}:user:${req.user.id}`,now=Date.now(),previous=db.prepare('SELECT * FROM rate_limits WHERE key=?').get(key);
@@ -82,7 +78,6 @@ export function requireAdmin(req,res,next){
  if(!req.user)return requireAuth(req,res,next);
  return req.user.role==='admin'?next():res.status(403).json({error:'Administrator access required.',code:'ADMIN_REQUIRED'});
 }
-// True when this session re-verified within the last 5 minutes (the check requireRecentAuth makes).
 export const recentlyVerified=req=>Boolean(req.session&&req.session.authenticated_at+RECENT_MS>Date.now());
 export function requireRecentAuth(req,res,next){
  if(!req.user)return requireAuth(req,res,next);
@@ -175,7 +170,6 @@ auth.post('/verify',globalLoginGuard,rateLimit('verify',15),(req,res)=>{
   if(!challenge)return null;
   db.prepare('UPDATE login_challenges SET attempts=attempts+1 WHERE token_hash=?').run(challenge.token_hash);
   const users=challenge.user_id?db.prepare("SELECT * FROM users WHERE id=? AND disabled=0 AND role='admin'").all(challenge.user_id):db.prepare('SELECT * FROM users WHERE disabled=0 AND enrolled=1').all();
-  // Identify all matches BEFORE checking replay. A reused matching code remains ambiguous.
   const matches=users.map(user=>factorMatch(user,data.code,Boolean(user.enrolled))).filter(Boolean);
   if(matches.length!==1||!consumeFactor(matches[0]))return null;
   const match=matches[0],user=match.user;
