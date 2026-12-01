@@ -134,6 +134,12 @@ async function main() {
     let text = ''; await until(async () => { text = compose(['exec', '-T', 'api', 'node', 'src/worker-status.js'], { fail: false }).out; return /Lease: held/.test(text) && /Heartbeat: running/.test(text); }, 90, `worker lease (${label})`);
     check(`${label}: worker-status shows a held lease and a running heartbeat`, /Lease: held/.test(text) && /Heartbeat: running/.test(text));
     check(`${label}: no job or restore needs recovery review`, /Recovery required jobs: 0/.test(text) && !/Recovery required restores/.test(text), text.split('\n').slice(0, 5).join(' | '));
+    for (const service of ['api', 'worker']) {
+      const id = compose(['ps', '-q', service]).out.trim();
+      if (sh('docker', ['inspect', '-f', '{{if .Config.Healthcheck}}yes{{end}}', id]).out.trim() !== 'yes') { note(`${label}: ${service} image has no healthcheck; skipped`); continue; }
+      let status = ''; await until(async () => { status = sh('docker', ['inspect', '-f', '{{.State.Health.Status}}', id]).out.trim(); return status === 'healthy'; }, 180, `${service} healthcheck (${label})`).catch(() => {});
+      check(`${label}: ${service} container reports healthy`, status === 'healthy', status);
+    }
   }
   const waitReady = async (tag, seconds = 300) => {
     const legacyApi = schemaOf(tag) === 0, version = pkgVersion(tag);

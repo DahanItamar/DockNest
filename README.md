@@ -26,6 +26,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 - Discovers the Docker projects and static nginx sites on each server you connect.
 - Backs up each app on its own schedule to encrypted SFTP or S3-compatible storage. Connect storage starts with a provider (own server or NAS, Hetzner, rsync.net, MinIO, Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or another) and fills in its defaults.
 - Verifies recovery points and restores them to a separate copy. The live app is not overwritten.
+- New in 3.0.6: DockNest reports its health to Docker, so `docker ps`, Portainer and Dockge show it as healthy.
 - New in 3.0.5: Backup defaults for Full and Incremental, a Backup plan step in Add app, and one clear Backup schedule per app.
 - Fixed in 3.0.4: SFTP storage inside a NAS share root (such as UGREEN) connects, and backups work next to Docker management UIs (Arcane, Dockge, Portainer, Komodo) that mount the projects folder.
 - New in 3.0.3: Backup defaults for new apps (schedule, time zone, backups to keep), shown in Add app, and a new schedule editor with hourly, weekly on several days, monthly and cron options and the next runs.
