@@ -40,3 +40,15 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
+          upload: never
+          output: sarif-results
+      - name: Leave out reviewed findings
+        run: |
+          for file in sarif-results/*.sarif; do
+            jq --slurpfile reviewed .github/codeql/reviewed-findings.json '.runs[].results |= map(select(. as $r | ($reviewed[0] | any(.rule == $r.ruleId and .path == $r.locations[0].physicalLocation.artifactLocation.uri)) | not))' "$file" > "$file.tmp"
+            mv "$file.tmp" "$file"
+          done
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif-results
+          category: /language:${{ matrix.language }}
