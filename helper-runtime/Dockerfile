@@ -12,7 +12,7 @@ LABEL org.docknest.helper=1
 # Exact versions (Alpine 3.20 repositories). Alpine removes superseded versions, so a build that fails here on a missing version
 # is the signal to bump this line and the base digest together; their own dependencies are fixed by the base image and the
 # release build's recorded layers.
-RUN apk add --no-cache python3=3.12.13-r0 docker-cli=26.1.5-r0 tar=1.35-r2 && rm -rf /var/cache/apk/*
+RUN apk upgrade --no-cache musl musl-utils && apk add --no-cache python3=3.12.13-r0 docker-cli=26.1.5-r0 tar=1.35-r2 && rm -rf /var/cache/apk/*
 # Runs as root on purpose: the helper must read and write host folders as root and use the Docker socket, which is
 # root-equivalent already. The container has no network by default, no published ports and exits after each call.
 WORKDIR /
