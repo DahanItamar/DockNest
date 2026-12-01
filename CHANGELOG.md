@@ -13,7 +13,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Security
 
 - Alert connection settings and environment values for launched sites refuse reserved names such as `__proto__`, `constructor` and `prototype`.
-- The Docker image is built on the latest Node.js 24 base image, with current security updates.
+- The Docker image is built on the latest Node.js 24 base image and installs Debian's security updates (zlib, zstd, PAM) when it is built. npm, which DockNest does not use at runtime, is no longer in the image, which removes its bundled vulnerable libraries.
+- The NAS helper runtime image includes the fixed musl C library.
 
 ## [3.0.5] - 2026-11-29
 
