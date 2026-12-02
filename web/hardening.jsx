@@ -52,7 +52,7 @@ function useCheck(site,onCheck){
 }
 
 function CheckAgain({site,check,className}){
- return <button type="button" className={className} disabled={check.busy} aria-label={'Check hardening again for '+site.name} onClick={check.run}><IconRefresh size={16} stroke={1.75} aria-hidden="true"/>{check.busy?'Checking…':'Check again'}</button>;
+ return <button type="button" className={className} disabled={check.busy} aria-label={check.busy?undefined:'Check again, '+site.name+' hardening'} onClick={check.run}><IconRefresh size={16} stroke={1.75} aria-hidden="true"/>{check.busy?'Checking…':'Check again'}</button>;
 }
 
 export function HardeningRow({site,checking=false,onCheck}){
