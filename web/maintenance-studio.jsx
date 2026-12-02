@@ -44,7 +44,7 @@ export function MaintenanceStudio({settings,busy,onSave,children}){
     <footer className="studio-canvas-note"><span>{viewport==='phone'?'Phone / 390 px':'Desktop / 1100 px'}</span><span>Preview only</span></footer>
    </section>
   </div>
-  <div className="studio-publish-note"><BrandIcon name="deploy" size={24}/><div><b>Save first. Publish when ready.</b><p>Saving updates your design. Deploy page publishes it to a site's maintenance proxy. Enable and Disable keep their existing confirmations and health checks.</p></div></div>
+  <div className="studio-publish-note"><BrandIcon name="deploy" size={24}/><div><b>Save first. Publish when ready.</b><p>Saving updates your design. Deploy page publishes it to an app's maintenance proxy. Enable and Disable keep their existing confirmations and health checks.</p></div></div>
   {children}
  </div>;
 }

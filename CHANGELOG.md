@@ -4,6 +4,17 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.8] - 2026-12-02
+
+### New
+
+- Hardening has a Check again link on the Apps page and in the Map app panel, so you can see the result of a fix right away instead of waiting for the next backup. Admins only.
+
+### Fixed
+
+- Each Hardening finding now lists every container that fails the check, not just one, so fixing the named container no longer leaves the same finding behind.
+- The app panel and a few messages say "app" instead of "site", for example Open app. Static nginx sites keep their name.
+
 ## [3.0.7] - 2026-12-02
 
 ### Fixed

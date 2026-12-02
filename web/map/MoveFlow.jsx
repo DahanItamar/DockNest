@@ -187,7 +187,7 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
    :<><p>{d?'One last step: point your domain to the new server.':'The new copy is running.'}</p>
    {record(d)}
    <p className="map-waiting" role="status"><IconLoader2 size={18} stroke={2} aria-hidden="true" className="s-run"/>Waiting for the domain to point here{'…'}</p>
-   <p className="map-caption">The old copy keeps your site online until then. When the domain points here, DockNest gets the certificate and you are done.</p></>}
+   <p className="map-caption">The old copy keeps your app online until then. When the domain points here, DockNest gets the certificate and you are done.</p></>}
    {errNote}{guard.prompt}
   </Sheet>;
  }

@@ -51,11 +51,14 @@ export function gradeHardening(containers, checkedAt = null) {
   const findings = [];
   for (const check of CHECKS) {
     let worst = null;
+    const failing = [];
     for (const item of [...facts].sort((a, b) => a.name.localeCompare(b.name))) {
       const severity = check.fails(item);
-      if (severity && (!worst || SEVERITY_RANK[severity] > SEVERITY_RANK[worst.severity])) worst = { severity, container: item.name };
+      if (!severity) continue;
+      if (!failing.includes(item.name)) failing.push(item.name);
+      if (!worst || SEVERITY_RANK[severity] > SEVERITY_RANK[worst.severity]) worst = { severity, container: item.name };
     }
-    if (worst) findings.push({ id: check.id, severity: worst.severity, title: check.title, fix: check.fix, container: worst.container });
+    if (worst) findings.push({ id: check.id, severity: worst.severity, title: check.title, fix: check.fix, container: worst.container, containers: [worst.container, ...failing.filter(name => name !== worst.container)] });
   }
   const count = severity => findings.filter(item => item.severity === severity).length;
   const fatal = findings.some(item => item.id === 'privileged' || item.id === 'docker-socket');
