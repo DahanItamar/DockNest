@@ -98,6 +98,7 @@ export function submitMessage(error, now = new Date()) {
   const code = error?.code, status = error?.status;
   const table = {
     REAUTH_REQUIRED: 'Your sign-in check expired. Enter the password and code again.',
+    CODE_REUSED: 'This code was already used. Wait for the next code in your authenticator (up to 30 seconds), then try again.',
     UPDATE_IN_PROGRESS: 'An update is already running. This page will show its progress.',
     NOT_OFFERED: 'This version is no longer offered. Check for updates and try again.',
     RECOVERY_REVIEW_REQUIRED: 'Resolve recovery review first. The update cannot start until then.',
