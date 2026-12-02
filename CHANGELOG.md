@@ -4,6 +4,13 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.7] - 2026-12-02
+
+### Fixed
+
+- Starting an update right after signing in no longer asks for a second authenticator code. A sign-in or check from the last 5 minutes is enough, and the password and code fields appear only when a new check is needed.
+- A 2FA code that was already used now says so ("This code was already used. Wait for the next code...") instead of looking like a wrong code. A code still works only once.
+
 ## [3.0.6] - 2026-12-01
 
 ### New

@@ -60,7 +60,9 @@ test('setup, mandatory 2FA, sessions, CSRF, replay protection and one-use recove
   const login = await request('/auth/login', credentials);
   assert.equal(login.status, 200);
   assert.equal((await request('/state')).status, 401, 'password alone does not authenticate');
-  assert.equal((await request('/auth/verify', { challenge: login.data.challenge, code })).status, 401, 'TOTP cannot be reused');
+  const reused = await request('/auth/verify', { challenge: login.data.challenge, code });
+  assert.equal(reused.status, 401, 'TOTP cannot be reused');
+  assert.equal(reused.data.code, 'CODE_REUSED', 'a used code says so instead of looking wrong');
   const recovery = await request('/auth/verify', { challenge: login.data.challenge, code: setup.data.recoveryCodes[0] });
   assert.equal(recovery.status, 200);
   const secondLogin = await request('/auth/login', credentials);

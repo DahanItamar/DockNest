@@ -20,16 +20,19 @@ const summaryOf=meta=>highlightChips(meta?.highlights).map(c=>c.label).join(' ·
 const FLOW=[[IconShieldCheck,'Verify','DockNest checks the release signature. A release that fails the check is refused.'],[IconClipboardCheck,'Prepare','DockNest checks this installation and downloads the release.'],[IconShieldLock,'Protect','Backups and restores pause; running jobs finish first. DockNest then saves its own data.'],[IconPackageImport,'Install','DockNest switches to the new version, rebuilds and restarts.'],[IconCircleCheck,'Confirm','When DockNest answers a health check, paused work resumes.']];
 
 function ConfirmUpdateDialog({client,from,version,releasedAt,jobs,retryOf,onClose,onStarted}){
- const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[authFailed,setAuthFailed]=useState(false);
- const ready=password.length>0&&code.trim().length>=6;
+ const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[authFailed,setAuthFailed]=useState(false),[needAuth,setNeedAuth]=useState(false);
+ const ready=!needAuth||(password.length>0&&code.trim().length>=6);
  async function submit(e){
   e.preventDefault();if(!ready||busy)return;
   setBusy(true);setError('');setAuthFailed(false);
   try{
-   try{await client.reauth(password,code.trim())}catch(err){setAuthFailed(err.status===401);throw err}
+   if(needAuth)try{await client.reauth(password,code.trim())}catch(err){setAuthFailed(err.status===401);throw err}
    await client.submit(version,retryOf);
    onStarted();
-  }catch(err){setError(submitMessage(err))}
+  }catch(err){
+   if(err.code==='REAUTH_REQUIRED'&&!needAuth){setNeedAuth(true);return}
+   setError(submitMessage(err));
+  }
   finally{setBusy(false)}
  }
  const link=tagUrl(version);
@@ -42,12 +45,12 @@ function ConfirmUpdateDialog({client,from,version,releasedAt,jobs,retryOf,onClos
    {jobs.length>0&&<p className="jobs-note">Right now: {jobs.join(' and ')}. DockNest waits up to 10 minutes for them to finish. If they are still running, the update stops and nothing is changed.</p>}
    <p className="rollback-note">If the new version fails before DockNest changes its own data, DockNest returns to {from} by itself. If it fails after that, DockNest stops and a server administrator has to finish the rollback. Backups stay paused until then.</p>
    <p><ExtLink href={DOCS_ROLLBACK}>Manual rollback instructions</ExtLink></p>
-   <h3>Confirm it is you</h3>
+   {needAuth&&<><h3>Confirm it is you</h3>
    <p>Enter the shared password and a fresh code from your authenticator.</p>
    <div className="reauth-fields">
-    <label className="field"><span>Password</span><input type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={authFailed||undefined} aria-describedby={authFailed?'uc-confirm-error':undefined}/></label>
+    <label className="field"><span>Password</span><input type="password" name="password" autoComplete="current-password" autoFocus value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={authFailed||undefined} aria-describedby={authFailed?'uc-confirm-error':undefined}/></label>
     <label className="field"><span>Authenticator code</span><input name="code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} aria-invalid={authFailed||undefined} aria-describedby={authFailed?'uc-confirm-error':undefined}/><small>6 digits, or a saved recovery code</small></label>
-   </div>
+   </div></>}
    {error&&<div id="uc-confirm-error" className="dlg-alert"><AlertPanel variant="error">{error}</AlertPanel></div>}
    <div className="modal-foot"><button className="link-action" type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary" aria-disabled={!ready||busy||undefined} aria-describedby="uc-start-hint">{busy?'Starting…':'Start update'}</button></div>
    {!ready&&<p id="uc-start-hint" className="submit-hint">Enter your password and a 6-digit code</p>}

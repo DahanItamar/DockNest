@@ -168,6 +168,9 @@ test('sensitive administration requires recent own-factor proof and password rot
   assert.equal(stale.data.code,'REAUTH_REQUIRED');
   db.prepare('UPDATE users SET totp_last_counter=-1 WHERE id=?').run(admin.user.id);
   assert.equal((await request('/auth/reauth',{password,code:totp(initial.data.secret)},admin)).status,200);
+  const again=await request('/auth/reauth',{password,code:totp(initial.data.secret)},admin);
+  assert.equal(again.status,401,'a used code is refused for re-authentication too');
+  assert.equal(again.data.code,'CODE_REUSED');
   const invitation=await invite('Rotation Person'), enrolled=await enroll(invitation);
   const user=actor(await login(enrolled.recoveryCodes[0]));
   const pending=await invite('Rotation Pending Person');

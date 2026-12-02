@@ -16,7 +16,7 @@ const hostileNotes='---\nhighlights:\n  security: true\n---\n# Release notes\n\n
 const updateState=(over={})=>({state:'update-available',current:{version:'2.2.0',schemaVersion:4},consent:{checkEnabled:true,decidedBy:{id:'admin',name:'Fixture administrator'},decidedAt:iso()},check:{status:'ok',checkedAt:iso(),lastSuccessAt:iso(),nextCheckAt:null,error:null,latest:{version:'v2.3.0',publishedAt:iso(),releaseUrl:'https://github.com/DahanItamar/DockNest/releases/tag/v2.3.0',minUpgradeFrom:null}},updater:{present:true,version:'1.4',supported:true,selfUpdateFailed:false,blocked:false,status:'connected',lastHeartbeatAt:iso(),installMode:'source'},offer:{update:{version:'v2.3.0',releaseUrl:'https://github.com/DahanItamar/DockNest/releases/tag/v2.3.0'},cli:null,blocked:null},active:null,...over});
 const running={active:true,phase:'build',to:'v2.3.0',state:'running',stale:false,updatedAt:iso(),events:[]};
 const idle={active:false,phase:null,to:null,state:null,stale:false,updatedAt:null,events:[]};
-const newMock=(over={})=>({auth:'admin',locked:false,version:'2.2.0',schema:4,state:updateState(),progress:idle,whatsNew:{show:false},reauth:200,request:{status:202,body:{requestId:'req-1'}},consent:{status:200},calls:[],bodies:{},...over});
+const newMock=(over={})=>({auth:'admin',locked:false,version:'2.2.0',schema:4,state:updateState(),progress:idle,whatsNew:{show:false},reauth:200,recent:false,request:{status:202,body:{requestId:'req-1'}},consent:{status:200},calls:[],bodies:{},...over});
 const meta={version:'v2.3.0',publishedAt:iso(),releaseUrl:'https://github.com/DahanItamar/DockNest/releases/tag/v2.3.0',highlights:{security:true,features:3,improvements:5},highlightsVerified:true,compatibility:{minimumMet:true,updatesDatabase:'yes',fromSchema:4,toSchema:5},downtime:{seconds:240,basis:'last-run'},pauses:['Backups and restores'],notesMarkdown:hostileNotes,notesSource:'verified'};
 const baseState={servers:[],sites:[],policies:[],backups:[],jobs:[{id:'j1',siteId:'s1',type:'backup',status:'running',stage:'transferring',createdAt:iso()}],restores:[],audit:[],storage:{used:0,total:1e12},worker:{online:true},maintenance:{}};
 const EXEMPT=['/api/updates/progress','/api/version','/api/auth/status','/api/auth/logout','/api/updates','/api/updates/status'];
@@ -31,7 +31,7 @@ function handler(mock){
   if(!mock.auth)return json({error:'Sign in'},401);
   if(p==='/api/state')return json({...baseState,update:{available:mock.state.offer?.update?.version||null}});
   if(p==='/api/auth/activity')return json({});
-  if(p==='/api/auth/reauth')return json(mock.reauth===200?{reauthenticated:true}:{error:'Invalid password or code.'},mock.reauth);
+  if(p==='/api/auth/reauth'){if(mock.reauth===200)mock.recent=true;return json(mock.reauth===200?{reauthenticated:true}:mock.reauth==='reused'?{error:'raw',code:'CODE_REUSED'}:{error:'Invalid password or code.'},mock.reauth==='reused'?401:mock.reauth)}
   if(p==='/api/updates/consent'&&m==='POST')return mock.consent.status===200?json((mock.state=updateState({consent:{checkEnabled:JSON.parse(req.postData()).checkEnabled,decidedBy:null,decidedAt:iso()}}),mock.state)):json({error:'Another administrator already answered.',code:'ALREADY_DECIDED'},409);
   if(p==='/api/updates/settings'&&m==='PATCH'){mock.state={...mock.state,consent:{...mock.state.consent,checkEnabled:JSON.parse(req.postData()).checkEnabled}};return json(mock.state)}
   if(p==='/api/updates/check'&&m==='POST')return json(mock.state);
@@ -41,6 +41,7 @@ function handler(mock){
   if(p==='/api/updates/history')return json({items:[{id:'r1',version:'v2.2.0',at:iso(),outcome:'succeeded',source:'in-app'},{id:null,version:'v2.1.0',at:iso(),outcome:'succeeded',source:'cli'},{id:'r0',version:'v2.3.0',at:iso(),outcome:'rolled_back',source:'in-app'},{id:'r2',version:'v2.1.6',at:iso(),outcome:'rolled_back',source:'in-app'}],next:null});
   if(p==='/api/updates/whats-new')return json(mock.whatsNew);
   if(p==='/api/updates/whats-new/seen')return route.fulfill({status:204});
+  if(p==='/api/updates/requests'&&m==='POST'&&!mock.recent)return json({error:'Verify your own authenticator or recovery code before this change.',code:'REAUTH_REQUIRED'},403);
   if(p==='/api/updates/requests'&&m==='POST')return json(mock.request.body,mock.request.status);
   if(/\/acknowledge$/.test(p))return json(mock.state);
   if(p==='/api/updates/requests/r0'&&m==='GET')return json({requestId:'r0',requestedBy:{id:'admin',name:'Fixture admin'},from:'v2.1.0',to:'v2.1.5',state:'rolled_back',exitCode:4,phase:'rollback',startedAt:'2026-10-01T10:00:00Z',updatedAt:'2026-10-01T10:08:02Z',acceptedAt:'2026-10-01T10:00:00Z',reason:'health-timeout-api',refusal:null,installMode:'image',updaterVersion:'2.2.0',env:{docker:'27.3.1'},fromSchema:4,toSchema:4,events:[{phase:'verify',at:'2026-10-01T10:00:00Z'},{phase:'health',at:'2026-10-01T10:02:00Z'}],error:'Health check failed on 203.0.113.9 (fixture-host.example.com)',rollbackHint:null,warning:null});
@@ -94,7 +95,7 @@ try{
   assert.deepEqual(sw.track,['36px','20px','9999px'],'pill track'); assert.deepEqual(sw.thumb,['16px','16px'],'16px thumb');
   assert.equal(sw.fill,'rgba(0, 0, 0, 0)','the hit area itself is not filled');
   await toggle.click();
-  await page.locator('[role=switch][aria-checked=false]').waitFor();
+  await page.getByRole('switch',{name:'Automatic checks'}).and(page.locator('[aria-checked=false]')).waitFor();
   assert.equal(await page.getByRole('button',{name:'Check now'}).count(),0,'No Check now while checks are off');
   assert.ok(mock.calls.includes('PATCH /api/updates/settings'));
   await page.getByRole('tab',{name:'What\u2019s new'}).click();
@@ -160,6 +161,11 @@ try{
   assert.ok((await dialog.textContent()).includes('If the new version fails before DockNest changes its own data, DockNest returns to v2.2.0 by itself. If it fails after that, DockNest stops and a server administrator has to finish the rollback. Backups stay paused until then.'));
   assert.ok((await dialog.textContent()).includes('a backup of s1 is running'));
   const start=dialog.getByRole('button',{name:'Start update'});
+  assert.equal(await dialog.getByLabel('Password').count(),0,'No password step before the server asks for one');
+  await start.click();
+  await dialog.getByLabel('Password').waitFor();
+  assert.equal(await dialog.getByLabel('Password').evaluate(el=>el===document.activeElement),true,'Focus moves to the password');
+  assert.equal(await dialog.getByRole('alert').count(),0,'Asking for the password is not an error');
   assert.equal(await start.getAttribute('aria-disabled'),'true');
   await dialog.getByText('Enter your password and a 6-digit code').waitFor();
   await dialog.getByLabel('Password').fill('wrong-password');await dialog.getByLabel('Authenticator code').fill('123456');
@@ -168,7 +174,9 @@ try{
   assert.equal(await dialog.getByLabel('Password').inputValue(),'wrong-password','Values are kept');
   assert.equal(await dialog.getByLabel('Password').getAttribute('aria-invalid'),'true');
   assert.equal(await dialog.getByLabel('Authenticator code').getAttribute('aria-describedby'),'uc-confirm-error');
-  assert.equal(mock.calls.filter(c=>c==='POST /api/updates/requests').length,0,'No request without re-authentication');
+  assert.equal(mock.calls.filter(c=>c==='POST /api/updates/requests').length,1,'Only the first try, refused by the server, before re-authentication');
+  mock.reauth='reused';await start.click();
+  await dialog.getByRole('alert').getByText('This code was already used. Wait for the next code in your authenticator (up to 30 seconds), then try again.').waitFor();
   mock.reauth=200;mock.request={status:409,body:{error:'raw',code:'UPDATER_LOW_DISK'}};await start.click();
   await dialog.getByRole('alert').getByText(/too little free disk space/).waitFor();
   assert.equal(await dialog.getByLabel('Password').getAttribute('aria-invalid'),null);
@@ -184,6 +192,19 @@ try{
   await page.getByRole('heading',{name:'Updating DockNest to v2.3.0',level:1}).waitFor();
   assert.deepEqual(JSON.parse(mock.bodies['POST /api/updates/requests']),{version:'v2.3.0'});
   assert.equal(await page.locator('.berry-sidebar').count(),0,'The lock view replaces the whole app');
+  await context.close();
+ }
+
+ {
+  const mock=newMock({recent:true}),{context,page}=await open(mock,{hash:'#/update-center'});
+  await page.getByRole('button',{name:'Update now'}).click();
+  const dialog=page.getByRole('dialog',{name:'Start the update to DockNest v2.3.0?'});
+  await dialog.waitFor();
+  assert.equal(await dialog.getByLabel('Password').count(),0,'A sign-in from the last 5 minutes needs no second code');
+  mock.locked=true;mock.progress=running;
+  await dialog.getByRole('button',{name:'Start update'}).click();
+  await page.getByRole('heading',{name:'Updating DockNest to v2.3.0',level:1}).waitFor();
+  assert.equal(mock.calls.includes('POST /api/auth/reauth'),false,'No re-authentication call');
   await context.close();
  }
 

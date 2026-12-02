@@ -108,6 +108,8 @@ function factorMatch(user,code,allowRecovery=true){
  const recovery=readRecovery(user),index=hash?recovery.indexOf(hash):-1;
  return counter!==null||index!==-1?{user,counter,recovery,index}:null;
 }
+const REUSED_CODE={error:'This code was already used. Wait for the next code in your authenticator (up to 30 seconds), then try again.',code:'CODE_REUSED'};
+const reusedCode=match=>Boolean(match&&match.counter!==null&&match.counter<=match.user.totp_last_counter);
 function consumeFactor(match){
  if(match.counter!==null){
   if(match.counter<=match.user.totp_last_counter)return false;
@@ -171,6 +173,7 @@ auth.post('/verify',globalLoginGuard,rateLimit('verify',15),(req,res)=>{
   db.prepare('UPDATE login_challenges SET attempts=attempts+1 WHERE token_hash=?').run(challenge.token_hash);
   const users=challenge.user_id?db.prepare("SELECT * FROM users WHERE id=? AND disabled=0 AND role='admin'").all(challenge.user_id):db.prepare('SELECT * FROM users WHERE disabled=0 AND enrolled=1').all();
   const matches=users.map(user=>factorMatch(user,data.code,Boolean(user.enrolled))).filter(Boolean);
+  if(matches.length===1&&reusedCode(matches[0]))return {reused:true};
   if(matches.length!==1||!consumeFactor(matches[0]))return null;
   const match=matches[0],user=match.user;
   if(!user.enrolled){
@@ -182,7 +185,7 @@ auth.post('/verify',globalLoginGuard,rateLimit('verify',15),(req,res)=>{
   audit(user.id,match.index>=0?'auth.recovery_login':'auth.login',user.id);
   return result;
  });
- if(!result){recordGlobalFailure();return res.status(401).json({error:'Invalid password or code.'});}
+ if(!result||result.reused){recordGlobalFailure();return res.status(401).json(result?.reused?REUSED_CODE:{error:'Invalid password or code.'});}
  res.cookie('dbm_session',result.token,cookieOptions);
  rememberSignIn(req,res,cookieOptions);
  const {token:_token,...view}=result;res.json(view);
@@ -195,11 +198,12 @@ auth.post('/reauth',requireAuth,csrf,rateLimit('reauth',10),(req,res)=>{
   const active=db.prepare('SELECT * FROM sessions WHERE token_hash=?').get(req.session.token_hash),now=Date.now();
   if(!user||!active||active.last_activity_at+IDLE_MS<=now||active.created_at+ABSOLUTE_MS<=now||active.expires_at<=now)return false;
   const match=factorMatch(user,data.code);
+  if(reusedCode(match))return {reused:true};
   if(!match||!consumeFactor(match))return false;
   db.prepare('UPDATE sessions SET authenticated_at=?,last_activity_at=? WHERE token_hash=?').run(now,now,active.token_hash);
   audit(user.id,'auth.reauth',user.id);return {...active,authenticated_at:now,last_activity_at:now};
  });
- if(!result)return res.status(401).json({error:'Invalid password or code.'});
+ if(!result||result.reused)return res.status(401).json(result?.reused?REUSED_CODE:{error:'Invalid password or code.'});
  res.json({reauthenticated:true,...sessionTimes(result)});
 });
 auth.post('/activity',requireAuth,csrf,(req,res)=>{
