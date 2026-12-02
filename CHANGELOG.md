@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.8] - 2026-12-02
+
 ### New
 
 - Hardening has a Check again link on the Apps page and in the Map app panel, so you can see the result of a fix right away instead of waiting for the next backup. Admins only.
