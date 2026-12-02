@@ -416,7 +416,7 @@ async function panelChecks(page,scheme){
  assert.equal(await panel.locator('dd',{hasText:/^3$/}).count(),1,'containers show a count, never indexes');
  assert.equal(await panel.getByText('1, 2, 3').count(),0);
  await panel.getByText('nas-backup').waitFor();await panel.getByText('office-box').waitFor();
- assert.equal(await panel.getByRole('button',{name:'Open site'}).count(),1);assert.equal(await panel.getByRole('button',{name:'Move to…'}).count(),1);
+ assert.equal(await panel.getByRole('button',{name:'Open app'}).count(),1);assert.equal(await panel.getByRole('button',{name:'Move to…'}).count(),1);
  assert.equal(await save.isDisabled(),true,'a click is not a change');
  assert.equal(await page.locator('.map-lines path.warn, .map-lines path.pending').count(),0);
  assert.equal(await page.locator('.map-db, .map-domain').count(),0,'no database or domain nodes');
@@ -977,7 +977,7 @@ try{
    assert.equal(await page.locator('.map-storage').count(),0,'operators do not load storage');
    assert.equal(await page.getByRole('button',{name:'Add to the map'}).count()+await page.locator('.map-plus').count(),0,'operators cannot add');
    {const vp2=await page.locator('.map-viewport').boundingBox(),seen=(await boxes(page,'.map-site')).find(b=>b.y>vp2.y+8&&b.y+b.h<vp2.y+vp2.height-8);await page.locator(`.map-site[data-site="${seen.id}"]`).click();}
-   await page.locator('.map-panel').getByRole('button',{name:'Open site'}).waitFor();
+   await page.locator('.map-panel').getByRole('button',{name:'Open app'}).waitFor();
    assert.equal(await page.locator('.map-panel').getByRole('button',{name:'Move to…'}).count(),0,'operators cannot move');
    await context.close();
   }
@@ -1076,7 +1076,7 @@ try{
    await asLink(panel.getByRole('button',{name:'Move to…'}),'Move to at '+w,w);
    if(await panel.getByRole('button',{name:'Edit',exact:true}).count())await asLink(panel.getByRole('button',{name:'Edit',exact:true}),'Edit at '+w,w);
    assert.equal(await panel.locator('.map-panel-foot button.primary').count(),1,'one filled action in the footer at '+w);
-   assert.equal(await panel.locator('.map-panel-foot button.primary').innerText(),'Open site');
+   assert.equal(await panel.locator('.map-panel-foot button.primary').innerText(),'Open app');
    await context.close();
   }
  }
@@ -1103,7 +1103,7 @@ try{
     assert.equal(m.cols,'104px',L+': label column is 104px');
     assert.ok(m.quiet.length>=3,L+': link actions exist');
     for(const q of m.quiet){assert.equal(q.bw,0,L+': '+q.name+' has no border');assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(q.bg),L+': '+q.name+' has no fill: '+q.bg)}
-    assert.deepEqual(m.filled,['Open site'],L+': exactly one filled primary');
+    assert.deepEqual(m.filled,['Open app'],L+': exactly one filled primary');
     assert.ok(m.sw<=w&&m.pw<=m.cw+1,L+': no horizontal overflow');
     assert.equal(m.nested,0,L+': no cards in cards');
     if(process.env.PANEL_SHOTS)await panel.screenshot({path:path.join(process.env.PANEL_SHOTS,'app-'+w+'-'+scheme+'.png')});

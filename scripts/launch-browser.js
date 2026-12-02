@@ -108,7 +108,7 @@ async function gotoMap(page){
 async function openNew(page,server='Commerce host'){
  await gotoMap(page);
  if(phone(page))await page.locator('.map-list-group',{hasText:server}).getByRole('button',{name:'Add app'}).click();
- else await page.getByRole('button',{name:'New site on '+server}).click();
+ else await page.getByRole('button',{name:'New app on '+server}).click();
  await page.locator('.map-row',{hasText:'New site'}).click();
  await page.getByRole('heading',{name:'New site'}).waitFor();
 }
@@ -302,7 +302,7 @@ try{
    await d.getByRole('heading',{name:'shop2.example.com is ready'}).waitFor();
    await d.getByText('Waiting for DNS').waitFor();
    await d.getByText('A shop2.example.com → 192.0.2.10').waitFor();await d.getByText('AAAA shop2.example.com → 2001:db8::10').waitFor();
-   assert.equal(await d.getByRole('button',{name:'Open site'}).isDisabled(),true);
+   assert.equal(await d.getByRole('button',{name:'Open app'}).isDisabled(),true);
    await shot(page,'38-built-launch-waiting-dns',scheme);await layoutOk(page);
    await d.getByRole('button',{name:'Check again'}).click();
    await d.getByRole('heading',{name:'shop2.example.com is live'}).waitFor();
@@ -477,7 +477,7 @@ try{
   const {context,page}=await open({width:1440,height:900});
   await gotoMap(page);
   assert.equal(await page.locator('.map-plus').count(),2,'a + beside every server, also one with sites');
-  await page.getByRole('button',{name:'New site on Content host'}).click();
+  await page.getByRole('button',{name:'New app on Content host'}).click();
   await page.getByText(/Found on this server/).waitFor();
   await page.locator('.map-row',{hasText:'New site'}).click();
   await page.getByRole('heading',{name:'New site'}).waitFor();

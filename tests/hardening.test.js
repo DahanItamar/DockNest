@@ -35,10 +35,10 @@ test('every finding has a short plain-language fix and the exact response fields
   const view = gradeHardening([safe({ privileged: true, dockerSocket: true, rootUser: true, hostNetwork: true, memoryLimit: false, imagePin: 'latest', healthcheck: false, noNewPrivileges: false, extraCapabilities: ['NET_ADMIN'] })], at);
   assert.equal(view.findings.length, 9); assert.equal(view.passed, 0); assert.equal(view.grade, 'F');
   for (const finding of view.findings) {
-    assert.deepEqual(Object.keys(finding), ['id', 'severity', 'title', 'fix', 'container']);
+    assert.deepEqual(Object.keys(finding), ['id', 'severity', 'title', 'fix', 'container', 'containers']);
     assert.ok(['high', 'medium', 'low'].includes(finding.severity));
     const words = finding.fix.split(/\s+/).length; assert.ok(words >= 6 && words <= 14, finding.fix);
-    assert.equal(finding.container, 'web');
+    assert.equal(finding.container, 'web'); assert.deepEqual(finding.containers, ['web']);
   }
 });
 
@@ -96,6 +96,8 @@ test('compose multi-container: each check once, naming the worst container', () 
   const view = gradeHardening([safe({ name: 'web', rootUser: true }), safe({ name: 'db', rootUser: true, memoryLimit: false, extraCapabilities: ['NET_ADMIN'] }), safe({ name: 'worker', extraCapabilities: ['SYS_PTRACE'] })], at);
   assert.deepEqual(view.findings.map(item => [item.id, item.container, item.severity]), [
     ['extra-capabilities', 'worker', 'high'], ['root-user', 'db', 'medium'], ['memory-limit', 'db', 'low']]);
+  assert.deepEqual(view.findings.map(item => [item.id, item.containers]), [
+    ['extra-capabilities', ['worker', 'db']], ['root-user', ['db', 'web']], ['memory-limit', ['db']]], 'every failing container is listed, worst first');
   assert.equal(view.passed, 6); assert.equal(view.total, 9); assert.equal(view.grade, 'D');
 });
 
