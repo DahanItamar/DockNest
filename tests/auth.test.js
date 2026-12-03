@@ -31,8 +31,8 @@ test('setup, mandatory 2FA, sessions, CSRF, replay protection and one-use recove
   const credentials = { email: 'owner@example.org', password: 'auth-test-1234' };
   assert.equal((await request('/auth/setup', { ...credentials, setupToken: 'wrong-token' })).status, 403);
   assert.equal((await request('/auth/setup', { ...credentials, setupToken: 'integration-test-setup-token' }, { headers: { Origin: 'https://attacker.invalid' } })).status, 403);
-  const setup = await request('/auth/setup', { ...credentials, setupToken: 'integration-test-setup-token' });
-  assert.equal(setup.status, 201);
+  const setup = await request('/auth/setup', { ...credentials, setupToken: ' integration-test-setup-token\n' });
+  assert.equal(setup.status, 201, 'the setup token is accepted when it is pasted with surrounding whitespace');
   assert.equal((await request('/auth/status')).data.authenticated, false);
   const stored = db.prepare('SELECT * FROM users').get();
   assert.notEqual(stored.totp_secret, setup.data.secret);
@@ -109,4 +109,12 @@ test('authenticated secret encryption and RFC 6238 counter vector', () => {
   assert.equal(verifyTotp(secret, '287082', -1, 59000), 1);
   assert.equal(verifyTotp(secret, '287082', 1, 59000), null);
 });
+test('an unreadable setup token file is reported as a file problem instead of an invalid token', async () => {
+  await writeFile(process.env.SETUP_TOKEN_FILE, '\n');
+  const blocked = await request('/auth/setup', { email: 'second@example.org', password: 'auth-test-1234', setupToken: 'integration-test-setup-token' });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.data.code, 'SETUP_TOKEN_UNAVAILABLE');
+  await writeFile(process.env.SETUP_TOKEN_FILE, 'integration-test-setup-token');
+});
+
 test.after(async () => { await new Promise(resolve => server.close(resolve)); db.close(); await rm(temp, { recursive: true, force: true }); });
