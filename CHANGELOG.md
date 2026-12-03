@@ -8,6 +8,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - The setup token is accepted when it carries a leading or trailing space or newline, so a token copied out of `data/setup.token` no longer fails as a wrong token.
 - When the api container cannot read the setup token file, first administrator setup now names the file and the reason instead of reporting "Invalid setup token." An unreadable or empty token file is a file problem and is reported as one, together with the command that fixes the owner.
+- The "Connect your authenticator" page during first administrator setup now stays valid for 30 minutes instead of 5, which leaves time to scan the QR code, try an app and save the recovery codes.
+- When that page, or the two-factor step of sign-in, has expired or used up its attempts, DockNest now says so and returns to the start instead of rejecting every code, including correct ones, as "Invalid code." Setup returns to Resume administrator setup; your authenticator entry stays valid.
 
 ## [3.0.8] - 2026-12-02
 

@@ -15,6 +15,7 @@ export const IDLE_MS = securityPolicy.idleMinutes*60_000;
 export const INVITATION_MS = securityPolicy.invitationMinutes*60_000;
 const ABSOLUTE_MS=securityPolicy.absoluteHours*3_600_000, RECENT_MS=securityPolicy.recentAuthMinutes*60_000;
 const CHALLENGE_MS=5*60_000;
+const ENROLLMENT_CHALLENGE_MS=30*60_000;
 export const opaque = () => randomBytes(32).toString('base64url');
 const tokenSchema=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const passwordSchema=z.string().min(1).max(256);
@@ -89,11 +90,11 @@ export function csrf(req,res,next){
  if(!req.session||typeof provided!=='string'||digest(provided)!==digest(req.session.csrf_token))return res.status(403).json({error:'Your session needs to be refreshed.'});
  next();
 }
-function challengeFor(userId=null){
+function challengeFor(userId=null,lifetime=CHALLENGE_MS){
  const challenge=opaque(),now=Date.now();
  db.prepare('DELETE FROM login_challenges WHERE expires_at<=?').run(now);
  if(userId)db.prepare('DELETE FROM login_challenges WHERE user_id=?').run(userId);
- db.prepare('INSERT INTO login_challenges(token_hash,user_id,expires_at,credential_epoch) VALUES(?,?,?,?)').run(digest(challenge),userId,now+CHALLENGE_MS,credentialEpoch());
+ db.prepare('INSERT INTO login_challenges(token_hash,user_id,expires_at,credential_epoch) VALUES(?,?,?,?)').run(digest(challenge),userId,now+lifetime,credentialEpoch());
  return challenge;
 }
 function recoveryCodes(){return Array.from({length:10},()=>randomBytes(10).toString('hex'));}
@@ -108,6 +109,7 @@ function factorMatch(user,code,allowRecovery=true){
  const recovery=readRecovery(user),index=hash?recovery.indexOf(hash):-1;
  return counter!==null||index!==-1?{user,counter,recovery,index}:null;
 }
+const EXPIRED_CHALLENGE={error:'This step expired or had too many attempts. Start again from the password.',code:'CHALLENGE_EXPIRED'};
 const REUSED_CODE={error:'This code was already used. Wait for the next code in your authenticator (up to 30 seconds), then try again.',code:'CODE_REUSED'};
 const reusedCode=match=>Boolean(match&&match.counter!==null&&match.counter<=match.user.totp_last_counter);
 function consumeFactor(match){
@@ -141,7 +143,7 @@ async function firstEnrollment(user){
  if(!current)throw Object.assign(new Error('Enrollment is no longer available.'),{status:410});
  const codes=recoveryCodes();
  db.prepare('UPDATE users SET recovery_codes=? WHERE id=? AND enrolled=0 AND disabled=0').run(JSON.stringify(codes.map(digest)),user.id);
- return {...qr,enrollmentRequired:true,recoveryCodes:codes,challenge:challengeFor(user.id)};
+ return {...qr,enrollmentRequired:true,recoveryCodes:codes,challenge:challengeFor(user.id,ENROLLMENT_CHALLENGE_MS)};
 }
 auth.get('/status',(req,res)=>{
  res.json({setupRequired:!db.prepare('SELECT 1 FROM users LIMIT 1').get(),authenticated:Boolean(req.user),securityPolicy,...(req.user?{user:req.user,csrfToken:req.session.csrf_token,...sessionTimes(req.session)}:{serverTime:Date.now()})});
@@ -175,7 +177,7 @@ auth.post('/verify',globalLoginGuard,rateLimit('verify',15),(req,res)=>{
  const data=z.object({challenge:tokenSchema,code:z.string().min(6).max(32)}).parse(req.body);
  const result=transaction(()=>{
   const now=Date.now(),challenge=db.prepare('SELECT * FROM login_challenges WHERE token_hash=? AND expires_at>? AND attempts<5 AND credential_epoch=?').get(digest(data.challenge),now,credentialEpoch());
-  if(!challenge)return null;
+  if(!challenge)return {expired:true};
   db.prepare('UPDATE login_challenges SET attempts=attempts+1 WHERE token_hash=?').run(challenge.token_hash);
   const users=challenge.user_id?db.prepare("SELECT * FROM users WHERE id=? AND disabled=0 AND role='admin'").all(challenge.user_id):db.prepare('SELECT * FROM users WHERE disabled=0 AND enrolled=1').all();
   const matches=users.map(user=>factorMatch(user,data.code,Boolean(user.enrolled))).filter(Boolean);
@@ -191,7 +193,7 @@ auth.post('/verify',globalLoginGuard,rateLimit('verify',15),(req,res)=>{
   audit(user.id,match.index>=0?'auth.recovery_login':'auth.login',user.id);
   return result;
  });
- if(!result||result.reused){recordGlobalFailure();return res.status(401).json(result?.reused?REUSED_CODE:{error:'Invalid password or code.'});}
+ if(!result||result.reused||result.expired){recordGlobalFailure();return res.status(401).json(result?.reused?REUSED_CODE:result?.expired?EXPIRED_CHALLENGE:{error:'Invalid password or code.'});}
  res.cookie('dbm_session',result.token,cookieOptions);
  rememberSignIn(req,res,cookieOptions);
  const {token:_token,...view}=result;res.json(view);

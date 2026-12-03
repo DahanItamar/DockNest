@@ -37,6 +37,8 @@ test('setup, mandatory 2FA, sessions, CSRF, replay protection and one-use recove
   const stored = db.prepare('SELECT * FROM users').get();
   assert.notEqual(stored.totp_secret, setup.data.secret);
   assert.equal(passwordVerify(credentials.password, stored.password_hash), true);
+  const enrollmentLifetime = db.prepare('SELECT expires_at FROM login_challenges WHERE user_id=?').get(stored.id).expires_at - Date.now();
+  assert.ok(enrollmentLifetime > 25 * 60_000, 'the enrollment page leaves time to scan the QR code and save the recovery codes');
   assert.equal((await request('/auth/verify', { challenge: setup.data.challenge, code: setup.data.recoveryCodes[0] })).status, 401, 'recovery codes cannot bypass first enrollment');
   const code = totp(setup.data.secret);
   const verified = await request('/auth/verify', { challenge: setup.data.challenge, code });
@@ -46,7 +48,9 @@ test('setup, mandatory 2FA, sessions, CSRF, replay protection and one-use recove
   assert.match(verified.cookie, /dbm_device=[^;]+;[^,]*Max-Age=2592000/, 'a full sign-in leaves the known-device cookie for 30 days');
   cookie = verified.cookie.split(';')[0]; csrfToken = verified.data.csrfToken;
   assert.equal((await request('/state')).status, 200);
-  assert.equal((await request('/auth/verify', { challenge: setup.data.challenge, code })).status, 401);
+  const spent = await request('/auth/verify', { challenge: setup.data.challenge, code });
+  assert.equal(spent.status, 401);
+  assert.equal(spent.data.code, 'CHALLENGE_EXPIRED', 'a spent or expired challenge says so instead of looking like a wrong code');
   assert.equal((await request('/servers', {}, { headers: { 'x-csrf-token': '' } })).status, 403);
   const added = await request('/servers', { name: 'Test Linux host', host: '127.0.0.1', port: 22, username: 'root', privateKey: '-----BEGIN PRIVATE KEY-----\n' + 'x'.repeat(80) + '\n-----END PRIVATE KEY-----', hostKey: 'ab'.repeat(32) });
   assert.equal(added.status, 201);
