@@ -4,6 +4,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- The setup token is accepted when it carries a leading or trailing space or newline, so a token copied out of `data/setup.token` no longer fails as a wrong token.
+- When the api container cannot read the setup token file, first administrator setup now names the file and the reason instead of reporting "Invalid setup token." An unreadable or empty token file is a file problem and is reported as one, together with the command that fixes the owner.
+
 ## [3.0.8] - 2026-12-02
 
 ### New

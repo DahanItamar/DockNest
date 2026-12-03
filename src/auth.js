@@ -125,9 +125,15 @@ function createSession(user){
  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token),user.id,csrfToken,now+ABSOLUTE_MS,now,now,now);
  return {token,csrfToken,user:userView(user),idleExpiresAt:now+IDLE_MS,absoluteExpiresAt:now+ABSOLUTE_MS,serverTime:now};
 }
+function expectedSetupToken(){
+ let token,reason='empty';
+ try{token=fs.readFileSync(config.setupTokenFile,'utf8').trim();}catch(error){reason=error.code||'unreadable';}
+ if(token)return token;
+ throw Object.assign(new Error('DockNest cannot read the setup token at '+config.setupTokenFile+' ('+reason+'). On the host, check that data/setup.token exists, is not empty and belongs to the api container user: sudo chown 1000:1000 data/setup.token'),{status:503,publicCode:'SETUP_TOKEN_UNAVAILABLE'});
+}
 function validSetupToken(provided){
- let expected;try{expected=fs.readFileSync(config.setupTokenFile,'utf8').trim();}catch{return false;}
- return Boolean(expected&&typeof provided==='string'&&timingSafeEqual(Buffer.from(digest(provided)),Buffer.from(digest(expected))));
+ const expected=expectedSetupToken();
+ return typeof provided==='string'&&timingSafeEqual(Buffer.from(digest(provided.trim())),Buffer.from(digest(expected)));
 }
 async function firstEnrollment(user){
  const qr=await qrEnrollment(user);
