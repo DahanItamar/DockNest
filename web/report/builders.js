@@ -77,7 +77,7 @@ export function buildJobReport({ version, installMode, env, includeEnvironment =
     labels: { nas: 'System', job_type: 'Job', outcome: 'Outcome', phase: 'Failed at', ended: 'How it ended', site_kind: 'App kind', storage: 'Storage', containers: 'Containers', helper_outcome: 'Helper outcome' } }));
 }
 
-export const SFTP_CLASSES = ['host-key-mismatch', 'auth-failed', 'dns', 'refused', 'timeout', 'sftp-start', 'other'];
+export const SFTP_CLASSES = ['host-key-mismatch', 'auth-failed', 'key-encrypted', 'key-invalid', 'dns', 'refused', 'timeout', 'closed', 'ssh-compat', 'sftp-start', 'other'];
 export const S3_CLASSES = ['AccessDenied', 'NoSuchBucket', 'InvalidAccessKeyId', 'SignatureDoesNotMatch', 'AuthorizationHeaderMalformed', 'PermanentRedirect', 'InvalidBucketName', 'ObjectLockConfigurationNotFoundError', 'NotImplemented', 'MethodNotAllowed', 'NotFound', 'SlowDown', 'InternalError', 'ServiceUnavailable', 'RequestTimeTooSkewed', 'Unreachable', 'other'];
 export function buildStorageReport({ version, installMode, env, includeEnvironment = true, protocol, errorClass, message, explanation, excerpt } = {}) {
   const p = pick(['sftp', 's3'], protocol), cls = p ? pick(p === 'sftp' ? SFTP_CLASSES : S3_CLASSES, errorClass) || 'other' : null;
