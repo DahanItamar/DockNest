@@ -1,0 +1,69 @@
+name: Issue follow-up
+# Waiting-for-reporter flow, in the style of the "needs author feedback" bots of large projects. A maintainer's comment
+# on someone else's open issue adds awaiting-reply. The reporter's next comment removes it, and reopens the issue if
+# this workflow closed it. An issue still awaiting-reply after 3 days gets one reminder (no-reply) and is closed 2 days
+# later. It only edits labels, state and comments with the workflow token; it never checks out or runs issue content.
+on:
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue-followup-${{ github.event.issue.number || 'schedule' }}
+  cancel-in-progress: false
+jobs:
+  route:
+    if: >-
+      github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+    steps:
+      - name: Hand the issue to the reporter or back to the maintainers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          STATE: ${{ github.event.issue.state }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          AUTHOR: ${{ github.event.issue.user.login }}
+          ROLE: ${{ github.event.comment.author_association }}
+          AUTHOR_ROLE: ${{ github.event.issue.author_association }}
+          AWAITING: ${{ contains(github.event.issue.labels.*.name, 'awaiting-reply') }}
+          REMINDED: ${{ contains(github.event.issue.labels.*.name, 'no-reply') }}
+        run: |
+          maintainer() { case "$1" in OWNER|MEMBER|COLLABORATOR) return 0 ;; *) return 1 ;; esac; }
+          if [ "$COMMENTER" = "$AUTHOR" ] && ! maintainer "$AUTHOR_ROLE"; then
+            if [ "$AWAITING" = "true" ]; then gh issue edit "$NUMBER" --repo "$REPOSITORY" --remove-label awaiting-reply; fi
+            if [ "$REMINDED" = "true" ]; then gh issue edit "$NUMBER" --repo "$REPOSITORY" --remove-label no-reply; fi
+            if [ "$STATE" = "closed" ] && [ "$REMINDED" = "true" ]; then gh issue reopen "$NUMBER" --repo "$REPOSITORY"; fi
+          elif maintainer "$ROLE" && ! maintainer "$AUTHOR_ROLE" && [ "$STATE" = "open" ] && [ "$AWAITING" != "true" ]; then
+            gh issue edit "$NUMBER" --repo "$REPOSITORY" --add-label awaiting-reply
+          fi
+  expire:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: awaiting-reply
+          days-before-issue-stale: 3
+          days-before-issue-close: 2
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: no-reply
+          close-issue-reason: completed
+          remove-issue-stale-when-updated: true
+          operations-per-run: 100
+          stale-issue-message: >-
+            This issue is waiting for a reply from the reporter. If the answer above solved it, nothing more is
+            needed: it closes by itself in 2 days. If not, comment here and it stays open.
+          close-issue-message: >-
+            Closed because there was no reply for 5 days. If the problem is still there, the reporter can comment
+            here and the issue reopens; anyone else is welcome to open a new issue that links to this one.
