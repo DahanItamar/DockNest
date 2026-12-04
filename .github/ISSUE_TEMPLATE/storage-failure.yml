@@ -38,7 +38,7 @@ body:
     id: error_class
     attributes:
       label: Error class
-      description: "SFTP: host-key-mismatch, auth-failed, dns, refused, timeout, sftp-start or other. S3: the provider error code from a fixed list, else other."
+      description: "SFTP: host-key-mismatch, auth-failed, key-encrypted, key-invalid, dns, refused, timeout, closed, ssh-compat, sftp-start or other. S3: the provider error code from a fixed list, else other."
       placeholder: "timeout"
     validations:
       required: false

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { sftpWriteStream } from '../sftp-streams.js';
 import { sftpReadStream } from '../sftp-read-stream.js';
-import { storageConnectionError, storageErrorClass } from '../storage-errors.js';
+import { storageConnectionError, storageErrorClass, STORAGE_CLOSED_CODE } from '../storage-errors.js';
 import { filesystemCapacity } from '../storage-capacity.js';
 
 export const scheme='sftp',label='SFTP';
@@ -21,13 +21,18 @@ async function session(options){
   const privateKey=options.privateKey||(options.keyFile?await readFile(options.keyFile):undefined);
   const password=options.password||(options.passwordFile?(await readFile(options.passwordFile,'utf8')).trimEnd():undefined);
   await new Promise((resolve,reject)=>{
-   client.on('error',reject).once('ready',resolve);
+   client.on('error',reject).once('ready',resolve).once('close',()=>reject(Object.assign(new Error('Connection closed before ready'),{code:STORAGE_CLOSED_CODE})));
    client.connect({host:options.host,port:options.port,username:options.username,privateKey,password,hostHash:'sha256',hostVerifier:hash=>{const matches=hash.toLowerCase()===options.hostKey.toLowerCase();hostRejected=!matches;return matches;},readyTimeout:15000,keepaliveInterval:10000,keepaliveCountMax:10});
   });
   phase='sftp';
   const sftp=await new Promise((resolve,reject)=>client.sftp((error,value)=>error?reject(error):resolve(value)));
   return {client,sftp};
- }catch(error){client.end();throw Object.assign(new Error(storageConnectionError(error,{hostRejected,phase})),{errorClass:storageErrorClass(error,{hostRejected,phase})});}
+ }catch(error){client.end();throw connectionFailure(error,options,{hostRejected,phase});}
+}
+function connectionFailure(error,options,context){
+ const errorClass=storageErrorClass(error,context),detail=[error?.level,error?.code,typeof error?.message==='string'?error.message.slice(0,300):''].filter(Boolean).join(' ');
+ console.error(`Storage connection failed (${errorClass}, ${context.phase} phase): ${options.host?detail.replaceAll(options.host,'<host>'):detail}`);
+ return Object.assign(new Error(storageConnectionError(error,context)),{errorClass});
 }
 const call=(sftp,name,...args)=>new Promise((resolve,reject)=>sftp[name](...args,(error,result)=>error?reject(error):resolve(result)));
 async function withSession(options,fn){const {client,sftp}=await session(options);try{return await fn(sftp);}finally{client.end();}}
