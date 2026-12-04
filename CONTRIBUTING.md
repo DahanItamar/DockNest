@@ -82,4 +82,6 @@ Besides the Verify suite, every pull request gets:
 - A bundle size table and a coverage summary of the Node tests in the Coverage and size run (informational).
 - Area labels from the files it changes, a size label (size/xs to size/xl), a short acknowledgement on every new issue (not the maintainer's own), and a thank-you on someone's first pull request.
 
+Issues follow a waiting-for-reporter flow (`issue-followup.yml`). When a maintainer answers someone's open issue it gets the `awaiting-reply` label, and the reporter's next comment removes it. With no reply, the issue gets one reminder after 3 days (`no-reply`) and is closed after 5; the reporter's comment reopens it. A reporter who confirms the fix can close the issue, or a maintainer closes it.
+
 Dependabot opens one grouped update a month for npm packages, GitHub Actions and the pinned Docker base images, and security updates when an advisory appears. Minor and patch updates merge by themselves once every required check passes (`dependabot-auto-merge.yml`); major versions (and the Node.js 24 and Alpine lines of the base images) are skipped and upgraded in a planned release. OpenSSF Scorecard reviews the repository's security practices every week.
