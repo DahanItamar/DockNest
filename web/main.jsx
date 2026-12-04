@@ -115,7 +115,7 @@ function Auth({status,onAuth}) {
   if(busy)return;
   setBusy(true);setError('');setBad(false);
   try{const r=await api('/auth/verify',{challenge,code:value.trim()});csrf=r.csrfToken;onAuth({authenticated:true,...r});}
-  catch(e){setError(authErrorMessage(e));setBad(e.status===401);setCode('');if(e.status===401)setFails(n=>n+1);}
+  catch(e){if(e.code==='CHALLENGE_EXPIRED'){reset();setError(authErrorMessage(e));return;}setError(authErrorMessage(e));setBad(e.status===401);setCode('');if(e.status===401)setFails(n=>n+1);}
   finally{setBusy(false);}
  }
  const quiet=(off)=>({'aria-disabled':off?'true':undefined,className:'primary wide'+(off?' is-quiet':'')});

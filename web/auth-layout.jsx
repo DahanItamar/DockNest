@@ -4,6 +4,7 @@ import {Eye,EyeOff,CircleX} from './icons.jsx';
 import {Brand,ThemeToggle} from './brand.jsx';
 
 export function authErrorMessage(e){
+ if(e?.code==='CHALLENGE_EXPIRED')return e.message;
  if(e?.status===401)return 'Invalid password or code.';
  if(e?.status===429)return 'Too many attempts. Try again later.';
  return e?.message||'Something went wrong. Try again.';
