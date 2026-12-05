@@ -163,6 +163,7 @@ class LimitTests(unittest.TestCase):
         for value in ['', '../x', TID.upper(), '{'+TID+'}', 'urn:uuid:'+TID]:
             with self.assertRaises(ValueError):helper.test_id({'testId':value})
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class RestoreTests(unittest.TestCase):
     def test_single_container_gets_every_limit_no_network_no_ports_and_unique_labels(self):
         with tempfile.TemporaryDirectory() as t,Sandbox(t) as box:
@@ -320,6 +321,7 @@ class RestoreTests(unittest.TestCase):
             box.prepare();box.restore()
             with self.assertRaises(ValueError):box.restore()
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class PollTests(unittest.TestCase):
     def poll(self,box,states,**extra):
         with patch('helper.inspect',return_value=states):helper.restore_test_run({'testId':TID,'phase':'poll',**extra})
@@ -365,6 +367,7 @@ class PollTests(unittest.TestCase):
         with patch('helper.shutil.which',side_effect=lambda name:'/usr/bin/'+name),patch('helper.docker',return_value=b'true /var/run/docker/netns/abc123\n'),patch('helper.run',return_value=b'{"status": 500, "ms": 3}\n'):
             self.assertEqual(helper.restore_test_probe('c',{'port':8080},'web')['status'],'failed')
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class TeardownTests(unittest.TestCase):
     def test_teardown_removes_everything_it_created_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as t,Sandbox(t,manifest(True),tags=['fresh:1','shop:latest']) as box:
@@ -432,6 +435,7 @@ class TeardownTests(unittest.TestCase):
             helper.restore_test_teardown({'testId':TID})
             self.assertEqual(box.docker.containers,{});self.assertEqual(box.docker.networks,{})
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class ReaperAndStatusTests(unittest.TestCase):
     def test_reaper_exits_at_once_without_a_journal(self):
         with tempfile.TemporaryDirectory() as t,Sandbox(t) as box,patch('helper.restore_test_teardown') as teardown:
