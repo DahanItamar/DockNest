@@ -694,7 +694,7 @@ def capture(req,output=None):
             complete_recovery(root)
             emit(stage='source_ready')
           except Exception:
-            reason=restart_reason(running)
+            reason=restart_reason(running,probe_url(cfg,'health'),cfg.get('domains',()))
             raise ValueError('RESTART_FAILED: inspect remote watchdog and recovery.json' if reason is None else 'RESTART_FAILED: '+reason)
     restarted=time.time()
     emit(stage='packing')
