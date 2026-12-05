@@ -20,6 +20,7 @@ const dialog=page.locator('dialog[open]');
 await dialog.waitFor();
 assert.deepEqual(errors,[],'Review recovery opens without a page error');
 assert.match(await dialog.textContent(),/Why it is locked: RESTART_FAILED: demo-shop reports starting/);
+assert.match(await dialog.textContent(),/Last automatic check, .*: Application health has not recovered: the health URL returned HTTP 401 instead of 200/);
 assert.equal(await dialog.getByLabel('Application health URL').inputValue(),'http://127.0.0.1:3000/');
 assert.equal(await dialog.getByLabel('Public website URL').inputValue(),'https://shop.example.invalid/dashboard/');
 await dialog.getByLabel('Type the app name: DemoShop').fill('DemoShop');
