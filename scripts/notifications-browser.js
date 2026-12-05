@@ -100,8 +100,11 @@ try {
       await page.getByRole('button', { name: 'Filter' }).click(); await shot(page, 'v2-filter', scheme, width);
       const sheet = page.locator('.nc-sheet');
       await sheet.waitFor();
-      for (let step = 0; step < 6; step++) { await page.keyboard.press('Tab'); assert.ok(await sheet.evaluate(el => el.contains(document.activeElement)), 'Tab stays inside the Filter sheet'); }
-      for (let step = 0; step < 6; step++) { await page.keyboard.press('Shift+Tab'); assert.ok(await sheet.evaluate(el => el.contains(document.activeElement)), 'Shift+Tab stays inside the Filter sheet'); }
+      const focused = locator => locator.evaluate(el => el === document.activeElement);
+      await page.getByRole('button', { name: 'Done' }).focus(); await page.keyboard.press('Tab');
+      assert.ok(await focused(page.getByRole('radio', { name: 'All severities' })), 'Tab from the last control wraps to the first');
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await focused(page.getByRole('button', { name: 'Done' })), 'Shift+Tab from the first control wraps to the last');
       await page.getByRole('radio', { name: 'Error' }).click(); await page.getByRole('switch', { name: 'Unread only' }).click(); await page.getByRole('button', { name: 'Done' }).click(); await page.waitForTimeout(400);
       assert.ok(await page.getByRole('button', { name: 'Filter, active' }).count(), 'active filter is marked');
       await page.getByRole('button', { name: 'Filter, active' }).click(); await page.getByRole('radio', { name: 'All severities' }).click(); await page.getByRole('switch', { name: 'Unread only' }).click(); await page.keyboard.press('Escape'); await page.waitForTimeout(300);
