@@ -78,10 +78,16 @@ test('ci.yml runs the shard maps and keeps the required job names as fail-closed
   assert.match(linuxShard, new RegExp(`'\\[${shardNumbers(LINUX_SHARDS).map(n => `"${n}"`).join(', ')}\\]'`));
   assert.match(linuxShard, /INTEGRATION_SHARD: \$\{\{ matrix\.shard != 'only' && matrix\.shard \|\| '' \}\}/);
   assert.match(linuxShard, /name: linux-integration-shard-\$\{\{ matrix\.shard \}\}/);
-  assert.match(linux, /\n {4}if: always\(\) && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.draft == false\)\n {4}needs: \[linux-integration-shard\]\n/);
+  assert.match(linux, /\n {4}if: always\(\) && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| \(github\.event\.pull_request\.draft == false && needs\.changes\.outputs\.integration != 'false'\)\)\n {4}needs: \[changes, linux-integration-shard\]\n/);
   assert.match(linux, /pattern: linux-integration-shard-\*/);
   assert.match(linux, /node scripts\/merge-linux-evidence\.js data\/qa\/shards data\/qa\/linux-integration\.json/);
   assert.match(linux, /name: linux-integration-results\n {10}path: data\/qa\/linux-integration\.json/);
+  const changes = job('changes');
+  assert.match(changes, /\n {6}integration: \$\{\{ steps\.files\.outputs\.integration \}\}\n/);
+  assert.match(changes, /\n {10}integration=true\n/, 'integration runs unless the file check says otherwise');
+  assert.match(changes, /files=\$\(git rev-parse -q --verify HEAD\^2 > \/dev\/null && git diff --no-renames --name-only HEAD\^1 HEAD\) \|\| files=\n/, 'only a merge commit is diffed; anything else runs the suites');
+  assert.match(changes, /! grep -qE '\^docs\/releases\/' <<< "\$files" && ! grep -qvE '\^\(docs\/\.\+\|tests\/\[\^\/\]\+\\.test\\.js\|\[\^\/\]\+\\.md\)\$' <<< "\$files"; then integration=false; fi\n/);
+  for (const name of ['linux-integration-shard', 'mongo-integration']) assert.match(job(name), /\n {4}if: \$\{\{ !cancelled\(\) && \(github\.event_name == 'push' \|\|[^\n]*needs\.changes\.outputs\.integration != 'false'\)\) \}\}\n {4}needs: \[changes\]\n/, name);
   for (const aggregate of [browser, linux]) assert.match(aggregate, /NEEDS: \$\{\{ toJSON\(needs\) \}\}[^]*?job\.result!=='success'[^]*?process\.exit\(1\)/);
 });
 
