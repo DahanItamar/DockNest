@@ -4,7 +4,8 @@ name: Verify
 # One run per change: pushes to main (the release gate reads that run) and pull requests. Feature-branch pushes
 # without a PR do not run. A newer push to a pull request cancels its older run. The slow Linux integration job runs
 # on main and on pull requests that are ready for review; on drafts it reports skipped, which saves about 15 minutes
-# per push while work is in progress. Marking a PR ready runs it in full before anything can merge.
+# per push while work is in progress. Marking a PR ready runs it in full before anything can merge. A ready PR that
+# changes only docs, unit test files or top-level Markdown skips it the same way (the changes job below).
 on:
   push:
     branches: [main]
@@ -26,6 +27,30 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # Pull requests that change only docs (except docs/releases, which ships in the image), unit test files
+  # (tests/*.test.js, which no integration suite imports) or top-level Markdown skip the Linux and MongoDB
+  # integration jobs, as drafts do. Pushes to main and manual runs always run them, and anything other than an
+  # explicit "false" here, including a failure of this job, runs them too.
+  changes:
+    runs-on: ubuntu-26.04
+    outputs:
+      integration: ${{ steps.files.outputs.integration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          integration=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git rev-parse -q --verify HEAD^2 > /dev/null && git diff --no-renames --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] && ! grep -qE '^docs/releases/' <<< "$files" && ! grep -qvE '^(docs/.+|tests/[^/]+\.test\.js|[^/]+\.md)$' <<< "$files"; then integration=false; fi
+          fi
+          echo "integration=$integration" >> "$GITHUB_OUTPUT"
   privacy:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
@@ -131,7 +156,8 @@ jobs:
   # shared core (three nested Docker hosts, SFTP storage, site-a/group/static backups and restores) and then only its own
   # scenarios. A manual run with `only` runs that one scenario in a single job instead.
   linux-integration-shard:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && needs.changes.outputs.integration != 'false')) }}
+    needs: [changes]
     runs-on: ubuntu-26.04
     # Each shard is about 20-22 minutes (5 of them the shared core); the longest single scenario is Safe Edit (~17 min).
     timeout-minutes: 50
@@ -170,8 +196,8 @@ jobs:
   # passing), fails unless every shard succeeded, and joins the shard evidence into the one linux-integration-results
   # file the gate below reads (scripts/merge-linux-evidence.js: every shard for this commit, passed, every scenario once).
   linux-integration:
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
-    needs: [linux-integration-shard]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && needs.changes.outputs.integration != 'false'))
+    needs: [changes, linux-integration-shard]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -208,7 +234,8 @@ jobs:
   # MongoDB, once per tested major (shared/database-engines.js testedVersions), on the same ready-only rule as the
   # Linux suite. Each job runs only the MongoDB scenario on fresh nested hosts; the release gate needs all three.
   mongo-integration:
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: ${{ !cancelled() && (github.event_name == 'push' || (github.event.pull_request.draft == false && needs.changes.outputs.integration != 'false')) }}
+    needs: [changes]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     strategy:
@@ -262,8 +289,8 @@ jobs:
   # passing. always() makes it run anyway and its first step fails unless every need succeeded. On drafts the whole
   # integration chain is skipped by design, so this gate stays skipped there exactly as before.
   controlled-beta-gate:
-    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name == 'push' || github.event.pull_request.draft == false)
-    needs: [privacy, check, helper-runtime, browser, linux-integration, mongo-integration]
+    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name == 'push' || (github.event.pull_request.draft == false && needs.changes.outputs.integration != 'false'))
+    needs: [changes, privacy, check, helper-runtime, browser, linux-integration, mongo-integration]
     runs-on: ubuntu-26.04
     steps:
       - name: Every needed job passed
