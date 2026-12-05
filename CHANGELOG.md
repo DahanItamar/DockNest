@@ -9,6 +9,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - An app that is locked after a backup could not restart it no longer holds up the other apps on the same server: their backups, restore tests and other jobs keep running. The locked app itself stays locked until recovery is confirmed.
 - When a locked app's next backup is due, DockNest runs the Review recovery checks by itself. If every check passes, the app is unlocked and the backup runs; if not, the app stays locked and Review recovery shows the result of the last automatic check. Suggested by [@moslemaminian](https://github.com/moslemaminian) in [#337](https://github.com/DahanItamar/DockNest/issues/337).
 - A locked app now sends reminders after 6 hours, 1 day and 3 days ("App still locked"), instead of a single alert when the backup stopped.
+- A backup that was interrupted before it stopped anything (for example when DockNest restarted during the checks before a backup) no longer locks the app for good. Review recovery, and the automatic check, unlock it once the app is running, healthy and reachable; before, it always answered "Recovery journal is missing; offline review required".
 
 ### Fixed
 

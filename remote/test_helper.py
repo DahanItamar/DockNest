@@ -361,6 +361,23 @@ class RecoveryReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/','http://127.0.0.1:%d/'%port)
         self.assertEqual(str(error.exception),'Public access has not recovered: the public URL refused the connection')
+    def test_a_backup_stopped_before_its_journal_unlocks_only_a_healthy_app_with_no_other_trace(self):
+        from helper import verify_recovery
+        base=self.serve({'/':(200,{},b'ok')})
+        def run(root,trace=None,state=None):
+            if trace:(pathlib.Path(root)/self.JOB).mkdir();(pathlib.Path(root)/self.JOB/trace).write_text('{}')
+            cfg={'kind':'docker','stagingRoot':root,'containers':['shop'],'maintenance':{'required':True,'directory':str(pathlib.Path(root)/'none'),'healthUrl':base+'/','publicUrl':base+'/'}}
+            with patch('helper.inspect',return_value=[{'Id':'c1','Name':'/shop','State':state or {'Running':True}}]),patch('helper.emit') as emitted:verify_recovery({'job':self.JOB,'config':cfg})
+            return emitted.call_args.kwargs['result']
+        with tempfile.TemporaryDirectory() as d:
+            result=run(d)
+        self.assertEqual((result['nothingStopped'],result['originalStatesPreserved'],result['healthVerified']),(True,False,True))
+        for trace in ('boot-recovery.json','watchdog.done','recovery.json'):
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaisesRegex(ValueError,'^Recovery journal is missing; offline review required$'):run(d,trace)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:run(d,state={'Running':False})
+        self.assertEqual(str(error.exception),'Application health has not recovered: shop is not running')
     def test_probe_reasons_cover_refusal_maintenance_and_success(self):
         from helper import probe_reason, unhealthy_reason, restart_reason
         import socket
