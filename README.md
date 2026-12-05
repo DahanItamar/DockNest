@@ -264,6 +264,7 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 - Questions and ideas: [Discussions](https://github.com/DahanItamar/DockNest/discussions).
 - Security issues: privately, see [SECURITY.md](SECURITY.md).
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the checks every pull request runs.
+- Credits: [CREDITS.md](CREDITS.md) thanks the people whose reports and ideas shaped DockNest.
 
 ## License
 
