@@ -9,3 +9,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@moslemaminian](https://github.com/moslemaminian) | Bug reports: first administrator setup, SFTP storage diagnostics and Review recovery ([#337](https://github.com/DahanItamar/DockNest/issues/337)) |
 | [@hasan2733](https://github.com/hasan2733) | Docs: the Design records page linked from the README ([#353](https://github.com/DahanItamar/DockNest/pull/353)); tests for the audit log labels ([#364](https://github.com/DahanItamar/DockNest/pull/364)) |
 | [@lb1192176991-lab](https://github.com/lb1192176991-lab) | Fix: keyboard focus stays inside the notification sheets ([#370](https://github.com/DahanItamar/DockNest/pull/370)) |
+| [@yunushc](https://github.com/yunushc) | Docs: the Problem reports link in the 2.2.0 release notes ([#375](https://github.com/DahanItamar/DockNest/pull/375)) |
