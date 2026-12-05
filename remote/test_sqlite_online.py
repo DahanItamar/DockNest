@@ -72,6 +72,7 @@ class OnlineSqliteTests(unittest.TestCase):
     def test_online_check_timeout_bounds(self):
         with self.assertRaisesRegex(ValueError,'60..21600'):online_sqlite_checks([],[],{'sqliteOnlineCheckTimeout':5})
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class UnchangedSqliteReuseTests(unittest.TestCase):
     def setUp(self):
         self.root=pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
@@ -122,6 +123,7 @@ class UnchangedSqliteReuseTests(unittest.TestCase):
         (self.root/'cache').mkdir();(self.root/'cache'/'proof.json').write_text('{not json')
         self.assertEqual(sqlite_file_proof(self.service,self.container,reuse=True)[0]['integrity'],'ok')
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class SpooledArtifactTests(unittest.TestCase):
     def setUp(self):self.root=pathlib.Path(tempfile.mkdtemp())
     def tearDown(self):shutil.rmtree(self.root)
@@ -185,6 +187,7 @@ class SqliteCheckModeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'full or off'):helper.sqlite_check_mode({'sqliteIntegrityCheck':'quick'})
         self.assertEqual(helper.sqlite_check_mode({}),'full')
 
+@unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders and runs sh and cat as it does on the server')
 class TransferProgressTests(unittest.TestCase):
     def test_progress_reports_exact_total_and_finishes_at_total(self):
         stable=['python3','-c','import sys;sys.stdout.buffer.write(b"x"*5000)']

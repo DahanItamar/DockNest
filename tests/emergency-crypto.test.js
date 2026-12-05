@@ -142,7 +142,7 @@ test('offline tool: the one-file build imports only offline built-ins and opens 
     const foreign = generateMnemonics({ secret: generateKeyPair().privateKey, threshold: 2, count: 2 }).mnemonics;
     const unmatched = run(['open', join(kits, 'new.dkem'), join(directory, 'none')], foreign.join('\n'));
     assert.equal(unmatched.status, 1); assert.match(unmatched.stderr, /none of these kits was made for them/);
-    const typo = run(['open', kits, join(directory, 'typo')], mnemonics[0].replace(/^\S+/, 'zero') + '\n');
+    const typo = run(['open', kits, join(directory, 'typo')], mnemonics[0].replace(/^\S+/, first => first === 'zero' ? 'academic' : 'zero') + '\n');
     assert.equal(typo.status, 1); assert.match(typo.stderr, /Part 1 has a typo/);
     assert.match(run([]).stderr, /Usage/);
     const repo = spawnSync(process.execPath, [new URL('../scripts/emergency-open.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'list', kits], { encoding: 'utf8' });
