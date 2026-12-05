@@ -223,7 +223,7 @@ def service_contracts(cfg,containers):
                 raise ValueError('Configured data checks do not match the detected native engine')
         dependencies=[]
         for value in declaration.get('dependsOn',[]):
-            if value not in references:raise ValueError('Service dependency is outside the selected site')
+            if value not in references:raise ValueError('Service dependency is outside the selected app')
             dependencies.append(references[value])
         result.append({'container':c['Id'],'engine':engine,'version':version,'role':'database' if engine!='generic' else 'writer','dependsOn':dependencies,'database':declaration.get('database'),'user':declaration.get('user'),'checks':declaration.get('checks',[])})
         if declaration.get('sqliteFiles'):
@@ -376,7 +376,7 @@ def capture_static_stream(req,output):
     emit(result={'streamed':True,'root':str(root),'manifest':manifest,'certificates':certificate_facts(),'routing':proxy_routes()})
 
 SHARED_MOUNT_LABEL='docknest.shared-mount'
-SHARED_MOUNT_REFUSED="A running container outside the site shares a mount. Stop it, mount the folder read-only in it, or add the label docknest.shared-mount=ignore to it if it never changes this app's data."
+SHARED_MOUNT_REFUSED="A running container outside the app shares a mount. Stop it, mount the folder read-only in it, or add the label docknest.shared-mount=ignore to it if it never changes this app's data."
 def shared_mount_acknowledged(c):
     if ((c.get('Config') or {}).get('Labels') or {}).get(SHARED_MOUNT_LABEL)!='ignore':return False
     try:image=json.loads(docker('image','inspect',c['Image']))[0]
@@ -401,7 +401,7 @@ def preflight(cfg):
         temporary_mounts(c)
         if c.get('HostConfig',{}).get('Privileged') or c.get('HostConfig',{}).get('Devices'):raise ValueError('Privileged/device-backed containers require a capture adapter')
         if ((c.get('Config') or {}).get('Labels') or {}).get('com.docker.compose.project'):
-            if not cfg.get('composeFiles'):raise ValueError('Select this site\'s Compose project files in Edit configuration before backing up. No files have been selected for this backup.')
+            if not cfg.get('composeFiles'):raise ValueError('Select this app\'s Compose project files in Edit configuration before backing up. No files have been selected for this backup.')
             if not cfg.get('externalReferencesConfirmed'):raise ValueError('Review the Compose and environment files in Edit configuration and confirm the dependencies before backing up.')
         for m in c['Mounts']:
             if m['Type'] not in ['bind','volume']:raise ValueError('Unsupported mount: '+m['Type'])
@@ -467,7 +467,7 @@ def readiness(cfg):
         if redis_notes:checks.append({'name':'Redis and Valkey','ok':True,'required':False,'message':'; '.join(redis_notes)})
     def direct_health():
         try:healthy=health(cfg['containers'],cfg.get('healthUrl') or cfg.get('maintenance',{}).get('healthUrl'),cfg.get('domains',()))
-        except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the site's health URL."%error)
+        except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the app's health URL."%error)
         if not healthy:raise ValueError('Application health URL must return HTTP 200 from the source server. Check the URL and that all selected services are running.')
     if cfg.get('kind')!='static':
         protected=protected_mounts(selected.get('containers') or [])
@@ -490,12 +490,12 @@ def readiness(cfg):
         if not checks[-1]['ok']:checks[-1]['message']='Public website access could not be verified from this server, possibly because of its CDN. Static files can still be captured and verified without changing hosting; check visitor access separately.'
     def proxy():
         m=cfg.get('maintenance',{})
-        if not m.get('required'):raise ValueError('Enable maintenance protection before backing up a live site.')
+        if not m.get('required'):raise ValueError('Enable maintenance protection before backing up a live app.')
         directory=pathlib.Path(m.get('directory',''))
         if not (directory/'ready').is_file() or not (directory/'maintenance.html').is_file():raise MaintenanceOptional(MAINTENANCE_NOT_SET_UP)
         if (directory/'enabled').exists():raise ValueError('Maintenance is currently enabled. Restore normal access before the readiness check.')
         try:status,body=public_probe(m,cfg.get('domains',()))
-        except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the site's public maintenance URL."%error)
+        except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the app's public maintenance URL."%error)
         if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('Website probe must return HTTP 200. If a CDN blocks server probes, choose the local origin probe after verifying the source proxy.')
     if cfg.get('kind')!='static':
         check('Maintenance proxy and website',proxy)

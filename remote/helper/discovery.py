@@ -231,12 +231,12 @@ def manager_containers():
         return inspect_each(ids)[0]
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,OSError,ValueError):return []
 def list_project_files(ids,directory=None):
-    if not ids or len(ids)>30 or not all(isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}',value) for value in ids):raise ValueError('Choose valid site containers')
+    if not ids or len(ids)>30 or not all(isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}',value) for value in ids):raise ValueError('Choose valid app containers')
     selected=inspect(ids);managers=stack_managers(manager_containers()) if any(project_folders(c) for c in selected) else []
     roots=list(dict.fromkeys(root for container in selected for root in project_roots(container,managers)))
     if not roots:raise ValueError('No project configuration folder was detected. Enter the file paths manually.')
     p=pathlib.Path(directory or roots[0])
-    if not p.is_absolute() or '..' in p.parts or not any(p.is_relative_to(root) for root in roots):raise ValueError('Choose a folder inside this site\'s detected project directory')
+    if not p.is_absolute() or '..' in p.parts or not any(p.is_relative_to(root) for root in roots):raise ValueError('Choose a folder inside this app\'s detected project directory')
     if os.path.realpath(p)!=os.path.abspath(p) or not p.is_dir():raise ValueError('Choose a regular project folder, not a symbolic link')
     entries=[]
     with os.scandir(p) as items:

@@ -1329,7 +1329,7 @@ class ProtectedPathTests(unittest.TestCase):
             request={'config':{'maintenance':{'directory':str(target)}},'html':base64.b64encode(b'<p>m</p>').decode()}
             events=[]
             with patch('helper.emit',side_effect=lambda **kw:events.append(kw)):
-                with self.assertRaisesRegex(ValueError,'outside the site'):helper.deploy_maintenance(request)
+                with self.assertRaisesRegex(ValueError,'outside the app'):helper.deploy_maintenance(request)
                 self.assertFalse(target.exists())
                 target.mkdir(parents=True);(target/'maintenance.html').write_text('old')
                 helper.deploy_maintenance(request)

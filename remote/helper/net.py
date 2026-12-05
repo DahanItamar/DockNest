@@ -57,7 +57,7 @@ def probe_addresses(hostname,port,domains=()):
                 if str(address) not in chosen:chosen.append(str(address))
                 continue
             if address in METADATA_ADDRESSES or address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved or getattr(address,'is_site_local',False) or (address.version==4 and address in THIS_NETWORK):raise ProbePolicyError('the URL resolves to a link-local, cloud metadata or reserved address')
-            if not address.is_global and not (configured and local_address(address)):raise ProbePolicyError('the URL resolves to a private address that does not belong to this server; use the site domain, a loopback port or a public address')
+            if not address.is_global and not (configured and local_address(address)):raise ProbePolicyError('the URL resolves to a private address that does not belong to this server; use the app domain, a loopback port or a public address')
         if str(address) not in chosen:chosen.append(str(address))
     if not chosen:raise ValueError('Probe host could not be resolved from the source server')
     return chosen

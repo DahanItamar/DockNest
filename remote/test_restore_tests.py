@@ -306,7 +306,7 @@ class RestoreTests(unittest.TestCase):
         m=manifest();m['excludedPaths']=[{'path':'/mnt/media','source':'/mnt/media','requiredForRestore':True}]
         with tempfile.TemporaryDirectory() as t,Sandbox(t,m) as box:
             box.prepare();result=box.restore()
-            self.assertEqual(result,{'outcome':'couldnt_run','reason':'This site needs external storage that a restore test cannot attach.','checks':result['checks']})
+            self.assertEqual(result,{'outcome':'couldnt_run','reason':'This app needs external storage that a restore test cannot attach.','checks':result['checks']})
     def test_docker_errors_never_report_arguments(self):
         with tempfile.TemporaryDirectory() as t,Sandbox(t) as box:
             box.prepare()

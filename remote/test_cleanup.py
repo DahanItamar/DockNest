@@ -281,7 +281,7 @@ class Clean(unittest.TestCase):
             d=self.root/root/'3f2b8a6e-4c1d-4e5f-9a7b-0c1d2e3f4a5b';d.mkdir(parents=True)
             held=open(d/'.lock','a');fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
             try:
-                with self.assertRaisesRegex(ValueError,'site move or restore test step'):self.run_op(helper.cleanup_apply,{'items':items},fake)
+                with self.assertRaisesRegex(ValueError,'app move or restore test step'):self.run_op(helper.cleanup_apply,{'items':items},fake)
             finally:held.close()
         self.assertIn('c1',fake.containers)
     @unittest.skipIf(sys.platform=='win32','fcntl locks exist only on the Linux servers')

@@ -123,7 +123,7 @@ def restore_test_check(req):
             if need.get('grouped'):problems.append('Apps with several containers cannot be tested in Podman or rootless engines yet.')
             if current_runtime().rootless and not cgroup_delegated(current_runtime().uid):problems.append('This server cannot limit memory for user apps, so DockNest will not test there.')
         if need.get('architecture') and need['architecture']!=facts['architecture']:problems.append('The test server has a different CPU architecture (%s) than the backup (%s).'%(facts['architecture'],str(need['architecture'])[:40]))
-        if need.get('grouped') and docker_major()<28:problems.append('Sites with more than one container need Docker 28 or newer on the test server.')
+        if need.get('grouped') and docker_major()<28:problems.append('Apps with more than one container need Docker 28 or newer on the test server.')
         containers=max(1,int(need.get('containers') or 1));factor=2 if need.get('liveServer') else 1
         facts['memAvailableBytes']=mem_available()
         wanted=containers*memory*1024**2*factor
@@ -262,8 +262,8 @@ def internet_problem(containers):
         hc=c.get('HostConfig',{});mode=hc.get('NetworkMode') or ''
         caps={str(cap).upper().removeprefix('CAP_') for cap in hc.get('CapAdd') or []}&TEST_EGRESS_REFUSED
         name=c.get('Name','').lstrip('/') or 'A container'
-        if caps:return 'Allow internet is refused: %s adds %s, which could remove the mail block inside the copy. Test this site without internet.'%(name,', '.join(sorted(caps)))
-        if hc.get('Privileged') or mode=='host' or mode.startswith('container:'):return 'Allow internet is refused: %s shares the host or another container\'s network. Test this site without internet.'%name
+        if caps:return 'Allow internet is refused: %s adds %s, which could remove the mail block inside the copy. Test this app without internet.'%(name,', '.join(sorted(caps)))
+        if hc.get('Privileged') or mode=='host' or mode.startswith('container:'):return 'Allow internet is refused: %s shares the host or another container\'s network. Test this app without internet.'%name
     return None
 def sandbox_key(cid):
     info=docker('inspect','--format','{{.State.Running}} {{.NetworkSettings.SandboxKey}}',cid).decode().split()
@@ -337,7 +337,7 @@ def restore_test_restore(req):
     except ValueError as error:raise backup_side(error)
     checks=[test_check('Package complete','package',None,'passed' if artifacts_verified else 'skipped',None if artifacts_verified else 'This older backup has no artifact list.')]
     try:external_restore_plan(manifest,[])
-    except ValueError:raise TestOutcome('couldnt_run','This site needs external storage that a restore test cannot attach.',checks)
+    except ValueError:raise TestOutcome('couldnt_run','This app needs external storage that a restore test cannot attach.',checks)
     if manifest.get('kind')=='static':
         if manifest.get('containers'):raise TestOutcome('failed','Invalid static backup manifest.',checks)
         directory=root/'static-site'
@@ -374,7 +374,7 @@ def restore_test_restore(req):
     if manifest.get('runtime') is not None:plans=[{} for _ in containers]
     if len(manifest.get('snapshotImages',[]))!=len(containers):raise TestOutcome('failed','The backup is missing snapshot images.',checks)
     multi=len(containers)>1
-    if multi and docker_major()<28:raise TestOutcome('couldnt_run','Sites with more than one container need Docker 28 or newer on the test server.',checks)
+    if multi and docker_major()<28:raise TestOutcome('couldnt_run','Apps with more than one container need Docker 28 or newer on the test server.',checks)
     if shutil.disk_usage(root).free<mount_bytes(unpacked)+dump_bytes(manifest)+TEST_MIN_FREE:raise TestOutcome('couldnt_run','The test server ran low on disk.',checks)
     prefix='dbm-test-'+tid[:12]
     labels=['--label',TEST_LABEL+'='+tid,'--label','com.docker.compose.project=docknest-test-'+tid[:12],'--label','com.docker.compose.project.working_dir=','--label','com.docker.compose.project.config_files=']

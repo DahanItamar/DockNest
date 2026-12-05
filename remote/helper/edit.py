@@ -81,10 +81,10 @@ EDIT_SOCKETS={'docker.sock','containerd.sock','podman.sock','dockershim.sock','c
 EDIT_SAFE_PROPAGATION={None,'','private','rprivate'}
 EDIT_REASONS={
     'INVALID_REQUEST':'DockNest sent a request the server did not accept.',
-    'SITE_BUSY':'Another DockNest task is working on this site. Try again in a minute.',
-    'PRIVILEGE_ADDED':'This change gives the site more access to the server. Change it by hand.',
+    'SITE_BUSY':'Another DockNest task is working on this app. Try again in a minute.',
+    'PRIVILEGE_ADDED':'This change gives the app more access to the server. Change it by hand.',
     'UNKNOWN_SETTING':'This change uses a Compose setting DockNest cannot check. Change it by hand.',
-    'PATH_REFUSED':'This change uses a file or folder outside the site\'s folders.',
+    'PATH_REFUSED':'This change uses a file or folder outside the app\'s folders.',
     'SYMLINK_REFUSED':'A folder this change mounts goes through a symbolic link.',
     'FILE_CHANGED':'This file changed on the server. Reload it.',
     'FILE_CHANGED_APPLY':'The files changed during the backup.',
@@ -95,25 +95,25 @@ EDIT_REASONS={
     'ENV_REFUSED':'This environment change is not allowed.',
     'COMPOSE_TOO_OLD':'Update Docker Compose to 2.24 or newer.',
     'FILE_TOO_LARGE':'A file is larger than 256 KB.',
-    'NO_ENV_FILE':'This site has no environment file.',
-    'NOT_COMPOSE':'This site is a single container, so it has no Compose file.',
+    'NO_ENV_FILE':'This app has no environment file.',
+    'NOT_COMPOSE':'This app is a single container, so it has no Compose file.',
     'UNSUPPORTED_CONTAINER':'This container uses settings DockNest cannot recreate. Change it by hand.',
     'PULL_FAILED':'The new image could not be downloaded.',
     'DISK_FULL':'The server is too low on disk space.',
     'DATA_COPY_SPACE':'Not enough free disk space for the safety copy.',
-    'DATA_TOO_LARGE':'The site\'s data is too large to copy safely within the time limit, so an image change cannot be undone safely. Change the image by hand.',
-    'DATA_UNREADABLE':'Some of the site\'s data cannot be read, so it cannot be copied safely. Change the image by hand.',
+    'DATA_TOO_LARGE':'The app\'s data is too large to copy safely within the time limit, so an image change cannot be undone safely. Change the image by hand.',
+    'DATA_UNREADABLE':'Some of the app\'s data cannot be read, so it cannot be copied safely. Change the image by hand.',
     'EXTRA_BYTES':'The change adds characters that cannot be checked safely. Use plain ASCII or edit by hand.',
     'NODE_PROPERTY':'Compose text adds &, * or ! where an anchor, alias or tag could start. Change this line by hand.',
     'YAML_REFUSED':'This change uses YAML that DockNest cannot check safely (an escaped or complex key, a top-level merge or flow mapping). Change it by hand.',
-    'DATA_NOT_LOCAL':'This site keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
+    'DATA_NOT_LOCAL':'This app keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
     'OWN_SITE':'This is DockNest itself. Change it with the DockNest upgrade, not Safe Edit.',
     'NO_JOURNAL':'This change was not prepared on the server.',
     'MAINTENANCE_FAILED':'The maintenance page could not be switched.',
-    'APPLY_FAILED':'Docker could not start the changed site.',
+    'APPLY_FAILED':'Docker could not start the changed app.',
     'ROLLBACK_FAILED':'The previous version could not be put back.',
     'FAILED':'Safe Edit could not run on the server.',
-    'ISOLATION_FAILED':"DockNest could not read this site's Compose files in an isolated view of the server, so it cannot check a change safely. Change it by hand.",
+    'ISOLATION_FAILED':"DockNest could not read this app's Compose files in an isolated view of the server, so it cannot check a change safely. Change it by hand.",
     'COMPOSE_UNDECLARED':'Docker Compose read a service, volume, config or secret that the changed files do not list themselves (an include or extends). Change it by hand.',
 }
 class EditRefused(Exception):
@@ -1450,7 +1450,7 @@ def edit_poll(req,edit_id,site,roots,inv):
         except ProbePolicyError:waiting=True
         except Exception:waiting=True
     if not waiting:return answer('healthy')
-    if final:return answer('unhealthy','The site did not become healthy in %d minutes.'%max(1,round(limit/60)))
+    if final:return answer('unhealthy','The app did not become healthy in %d minutes.'%max(1,round(limit/60)))
     answer('waiting')
 def edit_rollback(req,edit_id,site,roots,inv):
     journal=edit_journal(edit_id)

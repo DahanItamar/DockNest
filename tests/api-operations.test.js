@@ -184,7 +184,7 @@ test('sites saved before the probe policy keep getting backups with a probe poli
  db.prepare("INSERT INTO policies VALUES (?,1,'0 2 * * *','UTC',7,?)").run(legacySite,new Date(Date.now()-60000).toISOString());
  tickScheduler();tickScheduler();
  const scheduled=db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='backup'").all(legacySite);assert.equal(scheduled.length,1,'The scheduled backup still runs after the upgrade');
- const [warning]=JSON.parse(scheduled[0].details).warnings;assert.match(warning,/^Probe URL policy: the site's health URL .*Backups continue with that probe skipped/);
+ const [warning]=JSON.parse(scheduled[0].details).warnings;assert.match(warning,/^Probe URL policy: the app's health URL .*Backups continue with that probe skipped/);
  assert.ok(Date.parse(db.prepare('SELECT next_run FROM policies WHERE site_id=?').get(legacySite).next_run)>Date.now());
  const audits=db.prepare("SELECT detail FROM audit_events WHERE action='backup.enqueue' AND target=?").all(legacySite).map(row=>JSON.parse(row.detail));
  assert.equal(audits.length,1,'One audit event per enqueued job, never per scheduler tick');assert.equal(audits[0].probePolicy,'health URL');
