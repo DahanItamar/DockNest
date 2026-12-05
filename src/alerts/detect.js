@@ -65,6 +65,27 @@ function detectRestores(since) {
   return { count, at: last };
 }
 
+const LOCK_REMINDER_HOURS = [72, 24, 6];
+let nextLockCheck = 0;
+export function detectStillLocked(at = Date.now()) {
+  if (at < nextLockCheck) return 0;
+  nextLockCheck = at + 600_000;
+  let count = 0;
+  const rows = db.prepare(`SELECT j.id,j.finished_at,j.details,s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id
+    WHERE j.type='backup' AND j.status='recovery_required' AND j.finished_at IS NOT NULL AND s.id NOT IN (SELECT site_id FROM site_archives) ORDER BY j.finished_at LIMIT 100`).all();
+  for (const job of rows) {
+    const hours = (at - Date.parse(job.finished_at)) / 3600_000, tier = LOCK_REMINDER_HOURS.find(limit => hours >= limit);
+    if (!tier) continue;
+    let details = {}; try { details = JSON.parse(job.details || '{}'); } catch {  }
+    if ((details.lockReminder ?? 0) >= tier) continue;
+    details.lockReminder = tier;
+    db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(details), job.id);
+    count += emit({ type: 'backup.failed', code: 'still_locked', lockedHours: tier, key: `occ:locked:${job.id}:${tier}`, jobId: job.id, siteId: job.site_id, serverId: job.server_id, timeZone: zoneFor(job.site_id), siteName: job.site, serverName: job.server }, { at });
+  }
+  return count;
+}
+export const resetLockCheck = () => { nextLockCheck = 0; };
+
 let nextStaleCheck = 0;
 export function detectRecoveryStale(at = Date.now()) {
   if (at < nextStaleCheck) return 0;
@@ -209,7 +230,7 @@ export const resetProbeState = () => misses.clear();
 
 const guard = (label, fn) => { try { return fn(); } catch (error) { console.error(`Alerts: ${label} skipped (${error.code ?? error.name})`); return 0; } };
 export function tickAlerts() {
-  guard('detect', detectJobsAndMoves); guard('update', detectUpdate); guard('disk', detectDisk); guard('certificates', () => detectCertificates()); guard('recovery time', () => detectRecoveryStale());
+  guard('detect', detectJobsAndMoves); guard('update', detectUpdate); guard('disk', detectDisk); guard('certificates', () => detectCertificates()); guard('recovery time', () => detectRecoveryStale()); guard('locked apps', () => detectStillLocked());
   deliverDue().catch(error => console.error(`Alerts: delivery skipped (${error.code ?? error.name})`));
 }
 let nextProbe = 0, probing = false;

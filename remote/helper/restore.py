@@ -57,17 +57,22 @@ def verify_recovery(req):
     cfg=req['config'];job=req['job'];uuid.UUID(job)
     if cfg.get('kind')=='static':emit(result={'recoveryReviewed':True,'hostingUnchanged':True});return
     root=pathlib.Path(cfg.get('stagingRoot','/var/lib/docker-backup-manager'))/job
-    if not (root/'recovery-plan.json').is_file():raise ValueError('Recovery journal is missing; offline review required')
-    plan=json.loads((root/'recovery-plan.json').read_text())
-    if not (root/'watchdog.done').exists() and not (root/'disarmed').exists():raise ValueError('Automatic recovery is still waiting on the server. Try again in a few minutes.')
-    states=inspect(plan['containers'])
-    for c in states:
-        if bool(c['State']['Running'])!=(c['Id'] in plan['running']):
-            name=(c.get('Name') or '').lstrip('/') or str(c['Id'])[:12]
-            raise ValueError('Container states do not match the pre-backup state: %s %s'%(name,'is stopped but was running before the backup. Start it, then try again.' if c['Id'] in plan['running'] else 'is running but was stopped before the backup. Stop it, then try again.'))
+    plan=None
+    if (root/'recovery-plan.json').is_file():
+        plan=json.loads((root/'recovery-plan.json').read_text())
+        if not (root/'watchdog.done').exists() and not (root/'disarmed').exists():raise ValueError('Automatic recovery is still waiting on the server. Try again in a few minutes.')
+        states=inspect(plan['containers'])
+        for c in states:
+            if bool(c['State']['Running'])!=(c['Id'] in plan['running']):
+                name=(c.get('Name') or '').lstrip('/') or str(c['Id'])[:12]
+                raise ValueError('Container states do not match the pre-backup state: %s %s'%(name,'is stopped but was running before the backup. Start it, then try again.' if c['Id'] in plan['running'] else 'is running but was stopped before the backup. Stop it, then try again.'))
+        running=plan['running']
+    else:
+        if not cfg.get('containers') or any((root/name).exists() for name in ('boot-recovery.json','watchdog.done','recovery.json')):raise ValueError('Recovery journal is missing; offline review required')
+        running=list(cfg['containers'])
     skip_refused_probes(cfg)
-    if not health(plan['running'],probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):
-        reason=unhealthy_reason(plan['running'],probe_url(cfg,'health'),cfg.get('domains',()))
+    if not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):
+        reason=unhealthy_reason(running,probe_url(cfg,'health'),cfg.get('domains',()))
         raise ValueError('Application health has not recovered' if reason is None else 'Application health has not recovered: '+reason)
     m=cfg.get('maintenance',{})
     if m.get('required'):
@@ -81,8 +86,8 @@ def verify_recovery(req):
             except Exception:raise ValueError('Public access has not recovered: the public URL could not be reached')
             if b'dbm-maintenance-v1' in body:raise ValueError('Public access has not recovered: the public URL still shows the maintenance page')
             if status!=200:raise ValueError('Public access has not recovered: the public URL returned HTTP %d instead of 200'%status)
-    complete_recovery(root)
-    emit(result={'recoveryReviewed':True,'healthVerified':True,'originalStatesPreserved':True,**({'probePolicyFallback':sorted(set(PROBE_POLICY_FALLBACKS))} if PROBE_POLICY_FALLBACKS else {})})
+    if root.is_dir():complete_recovery(root)
+    emit(result={'recoveryReviewed':True,'healthVerified':True,'originalStatesPreserved':plan is not None,**({} if plan is not None else {'nothingStopped':True}),**({'probePolicyFallback':sorted(set(PROBE_POLICY_FALLBACKS))} if PROBE_POLICY_FALLBACKS else {})})
 
 def verify_restore_recovery(req):
     job=req['job'];uuid.UUID(job)
