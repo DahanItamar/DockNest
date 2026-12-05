@@ -46,6 +46,7 @@ CI runs all of these on every pull request, plus browser tests and a Gitleaks sc
 ## Pull requests
 
 - Keep each pull request focused on one change.
+- Do not change how DockNest looks. Layout, colours, spacing, fonts and components are maintained by the project owner: use the existing design tokens and components from [docs/design/DESIGN.md](docs/design/DESIGN.md), and do not edit styles or CSS. Design ideas are welcome in [Ideas](https://github.com/DahanItamar/DockNest/discussions/categories/ideas).
 - Add or update tests for behavior you change. Recovery code needs a test that fails without your fix.
 - Use mock data only, in code, tests, docs and screenshots. Use reserved domains (`example.invalid`) and documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`).
 - Never commit `.env` files, keys, databases, backups or real server details. See [repository privacy](docs/repository-privacy.md).
