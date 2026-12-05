@@ -7,6 +7,7 @@ Thanks for helping. DockNest protects other people's data, so changes are judged
 - **Bugs:** open an issue with the bug template. Include your DockNest version, Node.js version, host OS and what you expected.
 - **Features:** open an issue first and describe the problem you want to solve. A short discussion before code saves both of us time.
 - **Security problems:** do not open a public issue. See [SECURITY.md](SECURITY.md).
+- **First contribution:** issues labelled [`good first issue`](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and self-contained. Comment on one to claim it and ask questions there.
 
 ## Development setup
 

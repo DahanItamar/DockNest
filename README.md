@@ -13,9 +13,12 @@
   <a href="#using-docknest">Using DockNest</a> ·
   <a href="#updating">Updating</a> ·
   <a href="#documentation">Documentation</a> ·
+  <a href="#support-and-contributing">Community</a> ·
   <a href="https://github.com/DahanItamar/DockNest/releases/latest">Latest release</a> ·
   <a href="https://trydocknest.com">Website</a>
 </p>
+
+<p align="center">If DockNest protects your apps, a ⭐ on GitHub helps other self-hosters find it.</p>
 
 ![DockNest dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
 
@@ -266,6 +269,7 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 - Questions and ideas: [Discussions](https://github.com/DahanItamar/DockNest/discussions).
 - Security issues: privately, see [SECURITY.md](SECURITY.md).
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the checks every pull request runs.
+- First contribution: start with a [good first issue](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22); comment on one to claim it.
 - Credits: [CREDITS.md](CREDITS.md) thanks the people whose reports and ideas shaped DockNest.
 
 ## License
