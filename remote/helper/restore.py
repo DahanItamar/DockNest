@@ -13,7 +13,7 @@ from .runtime import (
 from .incremental import (
     CHAIN_ID, FORMAT_VERSIONS, HEX64, MAX_CHAIN, manifest_snapshots)
 from .net import (
-    health, probe_url, public_probe, skip_refused_probes)
+    ProbePolicyError, health, probe_url, public_probe, skip_refused_probes, unhealthy_reason)
 from .maintenance import (
     maintenance)
 from .discovery import (
@@ -61,16 +61,26 @@ def verify_recovery(req):
     plan=json.loads((root/'recovery-plan.json').read_text())
     if not (root/'watchdog.done').exists() and not (root/'disarmed').exists():raise ValueError('Automatic recovery is still waiting on the server. Try again in a few minutes.')
     states=inspect(plan['containers'])
-    if any(bool(c['State']['Running'])!=(c['Id'] in plan['running']) for c in states):raise ValueError('Container states do not match the pre-backup state')
+    for c in states:
+        if bool(c['State']['Running'])!=(c['Id'] in plan['running']):
+            name=(c.get('Name') or '').lstrip('/') or str(c['Id'])[:12]
+            raise ValueError('Container states do not match the pre-backup state: %s %s'%(name,'is stopped but was running before the backup. Start it, then try again.' if c['Id'] in plan['running'] else 'is running but was stopped before the backup. Stop it, then try again.'))
     skip_refused_probes(cfg)
-    if not health(plan['running'],probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('Application health has not recovered')
+    if not health(plan['running'],probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):
+        reason=unhealthy_reason(plan['running'],probe_url(cfg,'health'),cfg.get('domains',()))
+        raise ValueError('Application health has not recovered' if reason is None else 'Application health has not recovered: '+reason)
     m=cfg.get('maintenance',{})
     if m.get('required'):
-        if (pathlib.Path(m['directory'])/'enabled').exists():raise ValueError('Maintenance remains enabled')
+        if (pathlib.Path(m['directory'])/'enabled').exists():raise ValueError('Maintenance remains enabled. Turn it off with Disable & check health on the Maintenance page, then try again.')
         if 'public' not in cfg['_skippedProbes']:
             if not m.get('publicUrl'):raise ValueError('Public health probe required')
-            status,body=public_probe(m,cfg.get('domains',()))
-            if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('Public access has not recovered')
+            try:status,body=public_probe(m,cfg.get('domains',()))
+            except ProbePolicyError:raise
+            except TimeoutError:raise ValueError('Public access has not recovered: the public URL did not answer within 10 seconds')
+            except ConnectionRefusedError:raise ValueError('Public access has not recovered: the public URL refused the connection')
+            except Exception:raise ValueError('Public access has not recovered: the public URL could not be reached')
+            if b'dbm-maintenance-v1' in body:raise ValueError('Public access has not recovered: the public URL still shows the maintenance page')
+            if status!=200:raise ValueError('Public access has not recovered: the public URL returned HTTP %d instead of 200'%status)
     complete_recovery(root)
     emit(result={'recoveryReviewed':True,'healthVerified':True,'originalStatesPreserved':True,**({'probePolicyFallback':sorted(set(PROBE_POLICY_FALLBACKS))} if PROBE_POLICY_FALLBACKS else {})})
 

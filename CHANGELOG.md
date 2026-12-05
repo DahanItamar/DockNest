@@ -12,6 +12,9 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - When that page, or the two-factor step of sign-in, has expired or used up its attempts, DockNest now says so and returns to the start instead of rejecting every code, including correct ones, as "Invalid code." Setup returns to Resume administrator setup; your authenticator entry stays valid.
 - Adding an SFTP storage destination now names the actual problem instead of "Storage SSH connection failed before SFTP started": an SSH key protected by a passphrase, a key that could not be read (for example the `.pub` file, or a key that lost its line breaks), a server that closed the connection before sign-in finished, or no shared SSH algorithm. Each failure is also written to the api log.
 - An SFTP storage server that closes the connection during sign-in no longer leaves the connection test waiting forever.
+- Review recovery now says why an app is still locked instead of "Application health has not recovered": which container is not running or not healthy, or what the health URL or public URL answered, for example "returned HTTP 401 instead of 200" for a page behind a login. A backup that fails to restart an app names the same cause.
+- Review recovery lets you correct the app's health URL and public URL while the app is locked, for example when the health URL now asks for a login, and checks again with the new URLs. Before, the app could not be edited until it was unlocked, so a wrong URL kept it locked. The change also applies to future backups and is recorded in Audit.
+- Review recovery names the container that is stopped or running when it should not be, says how to turn off a maintenance page that is still on, and says when the public URL refused the connection, did not answer or could not be reached.
 
 ## [3.0.8] - 2026-12-02
 

@@ -262,14 +262,32 @@ def certificate_facts():
     try:return list(PEER_CERTIFICATES.values())[:CERT_LIMIT]+certbot_certificates()
     except Exception:return []
 
-def restart_reason(containers):
+def container_reason(containers):
     try:
         for c in inspect(containers) if containers else []:
             name=(c.get('Name') or '').lstrip('/') or str(c.get('Id') or '')[:12]
             state=c.get('State') or {};health_state=state.get('Health') or {}
-            if not state.get('Running'):return '%s is not running after the restart (watchdog remains armed, maintenance retained)'%name
+            if not state.get('Running'):return '%s is not running'%name
             if health_state.get('Status')=='starting' and not health_state.get('Log'):
-                return 'the health check of %s never started, so it cannot report healthy; a rootless Podman container needs its user session (watchdog remains armed, maintenance retained)'%name
-            if health_state.get('Status') not in (None,'healthy'):return '%s reports %s (watchdog remains armed, maintenance retained)'%(name,str(health_state.get('Status'))[:20])
+                return 'the health check of %s never started, so it cannot report healthy; a rootless Podman container needs its user session'%name
+            if health_state.get('Status') not in (None,'healthy'):return '%s reports %s'%(name,str(health_state.get('Status'))[:20])
     except Exception:pass
     return None
+def probe_reason(url,domains=()):
+    try:status,body=fetch(url,5,domains)
+    except ProbePolicyError:return None
+    except TimeoutError:return 'did not answer within 5 seconds'
+    except ConnectionRefusedError:return 'refused the connection'
+    except Exception:return 'could not be reached'
+    if b'dbm-maintenance-v1' in body:return 'still shows the maintenance page'
+    if status!=200:return 'returned HTTP %d instead of 200'%status
+    return None
+def unhealthy_reason(containers,url=None,domains=()):
+    reason=container_reason(containers)
+    if reason is None and url:
+        reason=probe_reason(url,domains)
+        if reason is not None:reason='the health URL '+reason
+    return reason
+def restart_reason(containers,url=None,domains=()):
+    reason=unhealthy_reason(containers,url,domains)
+    return None if reason is None else reason+' (watchdog remains armed, maintenance retained)'

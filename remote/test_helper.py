@@ -308,6 +308,71 @@ class VerifyRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(ValueError,'pre-backup state'):self.run_verify(d,['watchdog.done'],running=False)
 
+class RecoveryReasonTests(unittest.TestCase):
+    JOB='797ba644-5277-4af4-b2ca-c966be3bcd23'
+    def serve(self,routes):
+        import http.server,threading
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status,headers,body=routes.get(self.path,(404,{},b''))
+                self.send_response(status)
+                for key,value in headers.items():self.send_header(key,value)
+                self.end_headers();self.wfile.write(body)
+            def log_message(self,*args):pass
+        server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        return 'http://127.0.0.1:%d'%server.server_port
+    def verify(self,root,health_url,public_url,record=None):
+        from helper import verify_recovery
+        folder=pathlib.Path(root)/self.JOB;folder.mkdir()
+        (folder/'recovery-plan.json').write_text(json.dumps({'running':['c1'],'containers':['c1']}));(folder/'watchdog.done').write_text('')
+        cfg={'kind':'docker','stagingRoot':root,'maintenance':{'required':True,'directory':str(pathlib.Path(root)/'none'),'healthUrl':health_url,'publicUrl':public_url}}
+        state=record or {'Running':True,'Health':{'Status':'healthy'}}
+        with patch('helper.inspect',return_value=[{'Id':'c1','Name':'/shop','State':state}]),patch('helper.emit'):verify_recovery({'job':self.JOB,'config':cfg})
+    def test_a_health_url_behind_a_login_is_named_with_its_status(self):
+        base=self.serve({'/':(302,{'Location':'/dashboard/'},b''),'/dashboard/':(401,{'WWW-Authenticate':'Basic'},b'')})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/dashboard/')
+        self.assertEqual(str(error.exception),'Application health has not recovered: the health URL returned HTTP 401 instead of 200')
+    def test_an_unhealthy_container_is_named(self):
+        base=self.serve({'/':(200,{},b'ok')})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/',{'Running':True,'Health':{'Status':'starting','Log':[{'ExitCode':1}]}})
+        self.assertEqual(str(error.exception),'Application health has not recovered: shop reports starting')
+    def test_a_public_url_behind_a_login_or_still_in_maintenance_is_named(self):
+        base=self.serve({'/':(200,{},b'ok'),'/dashboard/':(401,{},b''),'/held/':(200,{},b'<!-- dbm-maintenance-v1 -->')})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/dashboard/')
+        self.assertEqual(str(error.exception),'Public access has not recovered: the public URL returned HTTP 401 instead of 200')
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/held/')
+        self.assertEqual(str(error.exception),'Public access has not recovered: the public URL still shows the maintenance page')
+    def test_a_container_in_the_wrong_state_maintenance_left_on_and_an_unreachable_public_url_are_named(self):
+        import socket
+        base=self.serve({'/':(200,{},b'ok')})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/',{'Running':False})
+        self.assertEqual(str(error.exception),'Container states do not match the pre-backup state: shop is stopped but was running before the backup. Start it, then try again.')
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d)/'none').mkdir();(pathlib.Path(d)/'none'/'enabled').write_text('')
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/')
+        self.assertIn('Maintenance remains enabled. Turn it off with Disable & check health',str(error.exception))
+        listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/','http://127.0.0.1:%d/'%port)
+        self.assertEqual(str(error.exception),'Public access has not recovered: the public URL refused the connection')
+    def test_probe_reasons_cover_refusal_maintenance_and_success(self):
+        from helper import probe_reason, unhealthy_reason, restart_reason
+        import socket
+        listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
+        self.assertEqual(probe_reason('http://127.0.0.1:%d/'%port),'refused the connection')
+        base=self.serve({'/':(200,{},b'ok'),'/held':(200,{},b'dbm-maintenance-v1')})
+        self.assertIsNone(probe_reason(base+'/'))
+        self.assertEqual(probe_reason(base+'/held'),'still shows the maintenance page')
+        with patch('helper.inspect',return_value=[{'Id':'c1','Name':'/shop','State':{'Running':True}}]):
+            self.assertIsNone(unhealthy_reason(['c1'],base+'/'))
+            self.assertEqual(restart_reason(['c1'],base+'/missing'),'the health URL returned HTTP 404 instead of 200 (watchdog remains armed, maintenance retained)')
+
 class MaintenanceSetupTests(unittest.TestCase):
     CONF=('# server { example.com\n'
         'server { listen 80; server_name example.com; return 301 https://$host$request_uri; }\n'
