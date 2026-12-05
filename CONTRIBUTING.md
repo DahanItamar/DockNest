@@ -60,7 +60,7 @@ A release pull request (version bump) is not complete until all of these are don
 1. **Version.** Bump `package.json` (and the lockfile) so `scripts/release-manifest.js` accepts the tag.
 2. **Release notes.** Copy [docs/releases/TEMPLATE.md](docs/releases/TEMPLATE.md) to `docs/releases/YYYY-MM-DD-vX.Y.Z.md` (a `vX.Y.md` file also covers the `X.Y.0` release; the file-name suffix is how `scripts/release-manifest.js` finds the notes). Build it from the "Release note" lines of the merged pull requests: short, for dashboard users, no CI or internals. Set the four highlights in the front matter (the template explains the strict format); a malformed block fails the release before anything is built.
 3. **Changelog.** Move the [Unreleased] entries in `CHANGELOG.md` under the new version (Keep a Changelog format) and link the notes file. The changelog is the detailed, technical record.
-4. **README.** Update the features and screenshots for anything new (`npm run docs:screenshots`, synthetic data only). The version badge follows the latest GitHub release by itself.
+4. **README.** Add new features to `docs/features.md`; the screenshots stay in the README, so update them for anything new (`npm run docs:screenshots`, synthetic data only). The version badge follows the latest GitHub release by itself.
 5. **What was tested.** The release pull request description states what was tested and what was not. Backup, restore and move claims need a Linux Docker integration run.
 
 ## Safety rules for recovery code

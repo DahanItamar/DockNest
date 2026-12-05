@@ -352,9 +352,9 @@ If `git status` lists a modified file, move the change into one of these, then r
 
 ## Upgrading to 3.0.0
 
-Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is still 2.0.0, see below). 3.0.0 is not released yet; this section describes the 3.0.0 development line (`integration/2.16.5`) and is updated as it changes. Upgrade the usual way: the Update Center, or `scripts/upgrade.sh`. Take no other step: the `.env` file, secrets, Compose services and volumes are unchanged, and the only addition to the image is the bundled dashboard fonts.
+Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is still 2.0.0, see below). Upgrade the usual way: the Update Center, or `scripts/upgrade.sh`. Take no other step: the `.env` file, secrets, Compose services and volumes are unchanged, and the only addition to the image is the bundled dashboard fonts.
 
-**Database migrations.** From 2.16.4 (schema 18) the database moves to schema 27 in one start. Every one of these migrations only adds tables and is marked `compatible: true`:
+**Database migrations.** From 2.16.4 (schema 18) the database moves to schema 28 in one start. Every one of these migrations only adds tables and is marked `compatible: true`:
 
 | Migration | Adds |
 | --- | --- |
@@ -365,16 +365,9 @@ Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is s
 | 23 `domain-checks` | Domain checks |
 | 24 `keys-safe` | App keys and configuration fingerprints |
 | 25 `runbook-state` | Recovery Guide state and login notes |
-
-Open pull requests add more if they are included in 3.0.0. At the time of writing only one adds a migration:
-
-| Pull request | Migration | Adds |
-| --- | --- | --- |
-| Restore test from a backup copy (#230) | 26 `restore-test-source`, compatible | An empty-by-default "Test from" choice on restore test settings |
-| Client reports (#249) | 27 `client-reports`, compatible | Clients, their apps and report history (the tables `clients`, `client_apps`, `client_reports`) |
-| Portainer and Dockge stacks (#229), capacity auto-fill (#231), append-only SFTP (#232), online database dumps (#233) | none | These add no migration |
-
-If more migrations land before the release, they are added here. If more migrations land before the release, they are added here.
+| 26 `restore-test-source` | An empty-by-default "Test from" choice on restore test settings |
+| 27 `client-reports` | Clients, their apps and report history |
+| 28 `notifications` | The notification center |
 
 **What changes for you.**
 
@@ -384,13 +377,14 @@ If more migrations land before the release, they are added here. If more migrati
 - Keys safe: DockNest finds the encryption keys of your apps and checks they are inside the last backup. The first scan of each app is a silent baseline, so an upgrade raises no "Configuration changed" alert.
 - Domain checks, backup coverage, linked apps and the restore check's extra findings. They read your servers only when you ask or after a scan, readiness check or backup.
 - A "Backup missed" alert when a scheduled backup could not start on time. It uses your existing channels and alert lines for failed backups.
-- If included: Portainer and Dockge stacks in Add app, restore tests from a backup copy, capacity auto-fill for SFTP, append-only SFTP storage, and opt-in online dumps for PostgreSQL, MySQL and MariaDB. Each is off or unchanged until you use it.
+- Portainer and Dockge stacks in Add app, restore tests from a backup copy, capacity auto-fill for SFTP, append-only SFTP storage, and opt-in online dumps for PostgreSQL, MySQL, MariaDB, Redis and Valkey. Each is off or unchanged until you use it.
 
 **Also new in 3.0.0.**
 
 - Backup format 3 (`formatVersion: 3`) is written only for Podman and rootless apps. Docker apps keep the older format. DockNest 2.16 and older refuse to restore format 3.
 - Cloud drives use a bundled rclone, `linux/amd64` only. Other CPU architectures get no cloud drive destinations.
 - NAS servers (TrueNAS SCALE; Unraid and Synology when enabled under Settings) connect as root, or as a non-root SSH user with passwordless sudo.
+- New system passwords must be 12 to 128 characters; existing passwords keep working.
 - Moving an app between container engines is not supported yet and is blocked.
 
 **No Beta labels.** Incremental backups, launching apps and safe changes no longer carry a Beta label in 3.0.0. Nothing about how they work changes with the upgrade. Unraid and Synology support are the only early-access items: they are off by default under Settings.
