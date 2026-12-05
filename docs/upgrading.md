@@ -391,6 +391,7 @@ If more migrations land before the release, they are added here. If more migrati
 - Backup format 3 (`formatVersion: 3`) is written only for Podman and rootless apps. Docker apps keep the older format. DockNest 2.16 and older refuse to restore format 3.
 - Cloud drives use a bundled rclone, `linux/amd64` only. Other CPU architectures get no cloud drive destinations.
 - NAS servers (TrueNAS SCALE; Unraid and Synology when enabled under Settings) connect as root, or as a non-root SSH user with passwordless sudo.
+- New system passwords must be 12 to 128 characters; existing passwords keep working.
 - Moving an app between container engines is not supported yet and is blocked.
 
 **No Beta labels.** Incremental backups, launching apps and safe changes no longer carry a Beta label in 3.0.0. Nothing about how they work changes with the upgrade. Unraid and Synology support are the only early-access items: they are off by default under Settings.
