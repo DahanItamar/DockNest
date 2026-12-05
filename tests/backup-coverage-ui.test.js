@@ -6,9 +6,9 @@ test('sortItems orders by status, then kind, then name, without touching the inp
   const input = [
     { status: 'backed-up', kind: 'volume', name: 'b' },
     { status: 'not-backed-up', kind: 'container', name: 'z' },
-    { status: 'pending', kind: 'container', name: 'a' },
-    { status: 'backed-up', kind: 'volume', name: 'a' },
     { status: 'pending', kind: 'folder', name: 'a' },
+    { status: 'backed-up', kind: 'volume', name: 'a' },
+    { status: 'pending', kind: 'container', name: 'a' },
     { status: 'skipped', kind: 'container', name: 'a' },
   ];
   const before = JSON.parse(JSON.stringify(input));
@@ -70,6 +70,9 @@ test('nodeLine reports loading and scan errors', () => {
 test('nodeLine picks the text by priority: not backed up, scan incomplete, pending, all backed up', () => {
   const notBackedUp = { status: 'ok', data: { items: [{ status: 'not-backed-up' }, { status: 'backed-up' }], complete: false } };
   assert.deepEqual(nodeLine(notBackedUp), { text: '1 not backed up', tone: 'warn' });
+
+  const notBackedUpAndPending = { status: 'ok', data: { items: [{ status: 'pending' }, { status: 'not-backed-up' }], complete: true } };
+  assert.deepEqual(nodeLine(notBackedUpAndPending), { text: '1 not backed up', tone: 'warn' });
 
   const partial = { status: 'ok', data: { items: [{ status: 'backed-up' }], complete: false } };
   assert.deepEqual(nodeLine(partial), { text: 'Scan incomplete', tone: 'warn' });
