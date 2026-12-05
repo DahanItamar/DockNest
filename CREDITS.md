@@ -7,3 +7,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@rhino53150](https://github.com/rhino53150) | Idea: default backup policy ([#304](https://github.com/DahanItamar/DockNest/issues/304)) and incremental options in Backup defaults ([#314](https://github.com/DahanItamar/DockNest/issues/314)) |
 | [@dariusvorster](https://github.com/dariusvorster) | Bug reports: SFTP storage inside a NAS share root ([#306](https://github.com/DahanItamar/DockNest/issues/306)) and shared mounts with Docker management tools ([#307](https://github.com/DahanItamar/DockNest/issues/307)) |
 | [@moslemaminian](https://github.com/moslemaminian) | Bug reports: first administrator setup, SFTP storage diagnostics and Review recovery ([#337](https://github.com/DahanItamar/DockNest/issues/337)) |
+| [@hasan2733](https://github.com/hasan2733) | Docs: the Design records page linked from the README ([#353](https://github.com/DahanItamar/DockNest/pull/353)) |
