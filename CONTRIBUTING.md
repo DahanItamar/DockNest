@@ -9,6 +9,7 @@ Thanks for helping. DockNest protects other people's data, so changes are judged
 - **Security problems:** do not open a public issue. See [SECURITY.md](SECURITY.md).
 - **First contribution:** issues labelled [`good first issue`](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and self-contained. Comment on one to claim it and ask questions there.
 - **After your first merged pull request:** leave good first issues for newcomers and pick from issues labelled [`help wanted`](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+- **One at a time:** work on one claimed issue or open pull request at a time, and claim the next once it is merged or closed. A claim with no pull request after 7 days is released for someone else.
 
 ## Development setup
 
