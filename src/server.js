@@ -410,6 +410,18 @@ app.post('/api/sites/:id/plan', async (req,res)=>res.json(await planBackup(req.p
 app.get('/api/sites/:id/boot-recovery', (req,res)=>{ const bootRecovery = bootRecoveryStatus(getSite(req.params.id).id); res.json({ ...bootRecovery, bootRecoveryOutdated: bootRecovery.outdated }); });
 app.post('/api/sites/:id/boot-recovery', requireAdmin, async (req,res)=>res.json(await installBootRecovery(req.params.id)));
 app.get('/api/jobs/:id', (req, res) => res.json(parse(db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id)) || findInstall(req.params.id) || notFound('Job not found.')));
+app.put('/api/sites/:id/check-urls', (req, res) => {
+  const site = getSite(req.params.id), saved = typeof site.config === 'string' ? JSON.parse(site.config) : site.config;
+  const data = z.object({ healthUrl: healthUrl.refine(Boolean, 'Enter the application health URL.'), publicUrl: healthUrl.optional() }).strict().parse(req.body);
+  if (saved?.kind === 'static') return res.status(400).json({ error: 'Static websites have no health URL to change.' });
+  if (!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type='backup' AND status='recovery_required'").get(site.id)) return res.status(409).json({ error: 'Change these URLs in Edit app configuration. They can be changed here only while the app waits for Review recovery.' });
+  const maintenance = { ...(saved.maintenance || {}), healthUrl: data.healthUrl, ...(data.publicUrl !== undefined ? { publicUrl: data.publicUrl } : {}) };
+  if (maintenance.required && !maintenance.publicUrl) return res.status(400).json({ error: 'Enter the public website URL. DockNest checks it before unlocking the app.' });
+  const next = { ...saved, healthUrl: data.healthUrl, maintenance, ...(saved.maintenancePublicUrl !== undefined && data.publicUrl !== undefined ? { maintenancePublicUrl: data.publicUrl } : {}) };
+  const probeTargetsChanged = [['healthUrl', saved.healthUrl, next.healthUrl], ['maintenanceHealthUrl', saved.maintenance?.healthUrl, maintenance.healthUrl], ['maintenancePublicUrl', saved.maintenance?.publicUrl, maintenance.publicUrl]].filter(([, before, after]) => (before ?? '') !== (after ?? '')).map(([field]) => field);
+  db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(next), site.id);
+  audit(req.user.id, 'site.update', site.id, { probeTargetsChanged, duringRecovery: true }); res.json(getSite(site.id));
+});
 app.post('/api/jobs/:id/recovery', async (req, res) => {
   const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id) || notFound('Job not found.');
   if (job.type === 'restore-test') return acknowledgeTestJob(req, res, job);

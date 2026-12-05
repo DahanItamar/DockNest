@@ -347,6 +347,20 @@ class RecoveryReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/held/')
         self.assertEqual(str(error.exception),'Public access has not recovered: the public URL still shows the maintenance page')
+    def test_a_container_in_the_wrong_state_maintenance_left_on_and_an_unreachable_public_url_are_named(self):
+        import socket
+        base=self.serve({'/':(200,{},b'ok')})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/',{'Running':False})
+        self.assertEqual(str(error.exception),'Container states do not match the pre-backup state: shop is stopped but was running before the backup. Start it, then try again.')
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d)/'none').mkdir();(pathlib.Path(d)/'none'/'enabled').write_text('')
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/')
+        self.assertIn('Maintenance remains enabled. Turn it off with Disable & check health',str(error.exception))
+        listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as error:self.verify(d,base+'/','http://127.0.0.1:%d/'%port)
+        self.assertEqual(str(error.exception),'Public access has not recovered: the public URL refused the connection')
     def test_probe_reasons_cover_refusal_maintenance_and_success(self):
         from helper import probe_reason, unhealthy_reason, restart_reason
         import socket
