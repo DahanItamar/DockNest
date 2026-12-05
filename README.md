@@ -12,10 +12,13 @@
   <a href="#install">Install</a> ·
   <a href="#using-docknest">Using DockNest</a> ·
   <a href="#updating">Updating</a> ·
+  <a href="#community-and-contributing">Community</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="https://github.com/DahanItamar/DockNest/releases/latest">Latest release</a> ·
   <a href="https://trydocknest.com">Website</a>
 </p>
+
+<p align="center">If DockNest protects your apps, a ⭐ on GitHub helps other self-hosters find it.</p>
 
 ![DockNest dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
 
@@ -249,6 +252,13 @@ Before going back to 2.11 from 2.12, turn incremental backups off for every app,
 - Problem reports contain typed values only (no names, addresses, paths or error text), you review them first, and the server sends nothing. See [problem reports](docs/security.md#problem-reports).
 
 Full model: [docs/security.md](docs/security.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## Community and contributing
+
+- Questions, ideas and your own setups: [GitHub Discussions](https://github.com/DahanItamar/DockNest/discussions).
+- Bugs: [open an issue](https://github.com/DahanItamar/DockNest/issues/new/choose) with the bug template.
+- Want to help? Start with a [good first issue](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md).
+- People whose issues and ideas shaped DockNest are credited in the project credits.
 
 ## Documentation
 
