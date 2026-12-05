@@ -10,8 +10,19 @@ export function Sheet({ title, onClose, children }) {
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); previous?.focus?.(); };
   }, []);
+  function trap(event) {
+    if (event.key !== 'Tab') return;
+    const items = [...box.current.querySelectorAll('button,input,a[href],select,textarea,[tabindex]')]
+      .filter(element => !element.disabled && element.tabIndex >= 0 && element.offsetParent !== null);
+    if (!items.length) { event.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !box.current.contains(active))) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && (active === last || !box.current.contains(active))) { event.preventDefault(); first.focus(); }
+  }
   return <div className="nc-sheet-wrap" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="nc-sheet" role="dialog" aria-modal="true" aria-label={title} ref={box}>
+    <section className="nc-sheet" role="dialog" aria-modal="true" aria-label={title} ref={box} onKeyDown={trap}>
       <h2>{title}</h2>
       {children}
     </section>
