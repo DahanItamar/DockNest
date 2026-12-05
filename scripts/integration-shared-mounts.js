@@ -29,7 +29,7 @@ export async function runSharedMountsScenario({ run, until, hosts, servers, db, 
   const refused = async (siteId, app, why) => {
     const result = await backup(siteId);
     assert.equal(result.status, 'failed', why);
-    assert.match(result.error || '', /A running container outside the site shares a mount\..*docknest\.shared-mount=ignore/, why);
+    assert.match(result.error || '', /A running container outside the app shares a mount\..*docknest\.shared-mount=ignore/, why);
     assert.equal(result.backup, undefined, 'a refused backup publishes nothing');
     assert.equal(await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Running}}', app), 'true', 'the refusal comes before the app is stopped');
   };

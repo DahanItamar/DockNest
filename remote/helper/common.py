@@ -147,7 +147,7 @@ def hardening(c):
         elif key=='apparmor' and APPARMOR_PROFILE.fullmatch(value):found['apparmor']=value
         elif key=='label' and SELINUX_LABEL.fullmatch(value):found['labels'].append(value)
         elif item in RELAXING_OPTIONS:found['relaxed']+=[RELAXING_OPTIONS[item]] if RELAXING_OPTIONS[item] else []
-        else:raise ValueError('Container %s uses the security option %s, which DockNest cannot copy safely. Remove it, or restore this site by hand.'%(name,key[:64]))
+        else:raise ValueError('Container %s uses the security option %s, which DockNest cannot copy safely. Remove it, or restore this app by hand.'%(name,key[:64]))
     base=set() if 'ALL' in drop else DOCKER_BASE_CAPABILITIES-set(drop)
     return {'readonly':bool(hc.get('ReadonlyRootfs')),'privileged':bool(hc.get('Privileged')),'drop':drop,'add':add,'capabilities':frozenset(base|set(add)),**found,'labels':sorted(found['labels']),'relaxed':sorted(set(found['relaxed']))}
 def hardened(c):

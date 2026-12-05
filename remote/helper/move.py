@@ -417,7 +417,7 @@ def foreign_app_folder(path,state):
 def place_tree(archive,target,d,state,mid):
     target=move_path(target)
     forms=resolved(str(target))
-    if any(path.startswith('/') and not move_root_allowed(path) for path in forms):raise ValueError('%s is outside the folders a move may create (/opt, /srv, /var/www, /var/lib/<app>, a home folder or another top-level data folder); move this site by hand.'%target)
+    if any(path.startswith('/') and not move_root_allowed(path) for path in forms):raise ValueError('%s is outside the folders a move may create (/opt, /srv, /var/www, /var/lib/<app>, a home folder or another top-level data folder); move this app by hand.'%target)
     if len(forms)==2 and forms[1].startswith('/') and forms[1]!=image_based_form(forms[0]):raise ValueError('%s goes through a symbolic link on this server; DockNest only creates paths without links during a move.'%target)
     app=foreign_app_folder(forms[0],state)
     if app:raise ValueError('%s already exists on this server and belongs to another program; DockNest never writes into it during a move.'%app)
@@ -634,7 +634,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             key=(m['Type'],m.get('Name') if m['Type']=='volume' else m['Source'])
             if key in sources:continue
             if m['Type']=='bind':
-                if protected_mount(m['Source']) or any(item.get('source')==m['Source'] for item in manifest.get('protectedMounts') or [] if isinstance(item,dict)):raise ValueError('%s holds passwords, sudo rules or SSH or GPG keys, which DockNest does not copy; move this site by hand.'%m['Source'])
+                if protected_mount(m['Source']) or any(item.get('source')==m['Source'] for item in manifest.get('protectedMounts') or [] if isinstance(item,dict)):raise ValueError('%s holds passwords, sudo rules or SSH or GPG keys, which DockNest does not copy; move this app by hand.'%m['Source'])
                 for kind,existing in sources:
                     if kind!='bind':continue
                     a,b=os.path.normpath(existing),os.path.normpath(m['Source'])
@@ -710,7 +710,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         except Exception:pass
         raise
 def compose_override(compose,mid,mode,manifest,port_map,keys,tokens,target):
-    lines=['# Written by DockNest move %s. The site\'s own Compose files are unchanged.'%mid,'services:'];ports=[];rewritten=0
+    lines=['# Written by DockNest move %s. The app\'s own Compose files are unchanged.'%mid,'services:'];ports=[];rewritten=0
     for i,c in enumerate(manifest['containers']):
         name=c['Name'].lstrip('/');service=compose['services'].get(name)
         if not service or not SAFE_NAME.fullmatch(service):raise ValueError('The Compose service of %s is unknown'%name)
@@ -757,7 +757,7 @@ def compose_hardening_problem(name,service):
     return target_hardening_problem(h,name)
 COMPOSE_MOUNT_KEYS={'type','source','target','read_only','bind','volume','tmpfs','consistency'}
 def check_compose_config(config,services,manifest):
-    def refuse(text):raise ValueError(text+' DockNest does not move this site automatically.')
+    def refuse(text):raise ValueError(text+' DockNest does not move this app automatically.')
     binds={m['Source'] for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='bind'}
     volumes={m.get('Name') for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='volume'}
     networks={n for c in manifest['containers'] for n in (c.get('NetworkSettings',{}).get('Networks') or {})}
@@ -830,7 +830,7 @@ def deploy_teardown(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
-    if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved site automatically.')
+    if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
     unblock_mail(mid)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     if ids:docker('rm','-f',*ids)
@@ -891,7 +891,7 @@ def move_resume_source(req):
     cfg['_runningContainers']=running
     until=time.time()+120
     while running and time.time()<until and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
-    if running and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old site did not become healthy; its maintenance page stays on.')
+    if running and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old app did not become healthy; its maintenance page stays on.')
     if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     emit(result={'resumed':True,'running':len(running)})
 def move_retire_source(req):
@@ -955,7 +955,7 @@ def move_unretire_source(req):
         cfg['_runningContainers']=running
         until=time.time()+120
         while time.time()<until and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
-        if not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old site did not become healthy after starting it again.')
+        if not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old app did not become healthy after starting it again.')
         if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     result={'started':len(running),'containers':retired.get('containers',[])}
     atomic_json(done,result);record.unlink();emit(result=result)

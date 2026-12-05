@@ -10,7 +10,7 @@ from .move import (
     DOMAIN, nginx_reload, process_running)
 # </build:header>
 class MaintenanceOptional(ValueError):pass
-MAINTENANCE_NOT_SET_UP='The maintenance page is not set up for this site, so visitors may see an error for the few seconds its containers are stopped.'
+MAINTENANCE_NOT_SET_UP='The maintenance page is not set up for this app, so visitors may see an error for the few seconds its containers are stopped.'
 def maintenance(cfg,enabled):
     m=cfg.get('maintenance',{})
     if not m.get('required'):return
@@ -145,7 +145,7 @@ def maintenance_nginx_edits(domains,include_line,folders=NGINX_SITE_FOLDERS,root
                 if include_line in block['body'] or 'docknest/maintenance' in block['body']:continue
                 text=text[:block['insert']]+'\n    '+include_line+text[block['insert']:]
             if text!=real.read_text():edits[str(real)]=text
-    if not found:raise ValueError('The site\'s domains were not found in this server\'s nginx configuration.')
+    if not found:raise ValueError('The app\'s domains were not found in this server\'s nginx configuration.')
     return edits
 def settled_probe(m,domains,accepted,seconds=8):
     deadline=time.monotonic()+seconds
@@ -161,7 +161,7 @@ def setup_maintenance(req):
     if (directory/'ready').is_file():emit(result={'configured':True,'alreadySetUp':True});return
     if not (directory/'maintenance.html').is_file():raise ValueError('Deploy the maintenance page before setting it up')
     domains=[d for d in cfg.get('domains',[]) if isinstance(d,str) and DOMAIN.fullmatch(d)]
-    if not domains:raise ValueError('Add the site\'s domain in Edit configuration first')
+    if not domains:raise ValueError('Add the app\'s domain in Edit configuration first')
     if not m.get('publicUrl'):raise ValueError('Public maintenance probe URL required')
     if not shutil.which('nginx') or not process_running('nginx'):raise ValueError('nginx is not running on this server. Set up the maintenance page by hand under Advanced options.')
     try:run(['nginx','-t'],timeout=60)
@@ -187,7 +187,7 @@ def setup_maintenance(req):
         if status!=503 or b'dbm-maintenance-v1' not in body:raise ValueError('Visitors did not get the maintenance page during the test (HTTP %d), so DockNest put the configuration back. A CDN or another proxy in front of nginx can cause this.'%status)
         flag.unlink()
         status,body=settled_probe(m,domains,lambda code,page:code==200 and b'dbm-maintenance-v1' not in page)
-        if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('The site did not come back normally after the test (HTTP %d), so DockNest put the configuration back.'%status)
+        if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('The app did not come back normally after the test (HTTP %d), so DockNest put the configuration back.'%status)
     except BaseException:
         flag.unlink(missing_ok=True)
         for path,text in originals.items():

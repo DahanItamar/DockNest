@@ -313,7 +313,7 @@ def cleanup_apply(req,now=None):
     requested=cleanup_requested(req);protect=cleanup_protect(req);started=time.monotonic()
     lock=cleanup_lock()
     try:
-        if step_locks_held():raise ValueError('A site move or restore test step is running on this server. Clean up after it finishes.')
+        if step_locks_held():raise ValueError('An app move or restore test step is running on this server. Clean up after it finishes.')
         facts=cleanup_facts(protect,now)
         if facts['active']:raise ValueError(active_message(facts['active']))
         eligible,kept=cleanup_classify(facts,protect)

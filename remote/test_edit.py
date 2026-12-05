@@ -859,7 +859,7 @@ class Poll(EditCase):
         self.fake.containers[0]['State']={'Running':True,'Status':'running','Health':{'Status':'starting'},'StartedAt':'2020-01-01T00:00:00Z'}
         self.assertEqual(self.poll(windowStartedAt=helper.time.time()-61)['state'],'waiting')
         result=self.poll(windowStartedAt=helper.time.time()-130)
-        self.assertEqual((result['state'],result['reason']),('unhealthy','The site did not become healthy in 2 minutes.'))
+        self.assertEqual((result['state'],result['reason']),('unhealthy','The app did not become healthy in 2 minutes.'))
         self.fake.containers[0]['State']={'Running':False,'Status':'exited'}
         self.assertEqual(self.poll()['state'],'unhealthy')
         self.fake.containers[0]['State']={'Running':True,'Status':'running','Health':{'Status':'unhealthy'}}

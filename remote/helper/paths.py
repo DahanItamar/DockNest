@@ -76,7 +76,7 @@ def maintenance_directory_problem(cfg,directory):
     if system_path(path):return 'Maintenance directory %s is inside a system folder'%path
     roots=list(MAINTENANCE_ROOTS)+[cfg.get('stagingRoot') or '']+[posixpath.dirname(value) for value in cfg.get('composeFiles',[])]+([cfg['documentRoot']] if cfg.get('documentRoot') else [])
     if any(root and lexical(root)!='/' and within(path,lexical(root)) for root in roots):return None
-    return "Maintenance directory %s is outside the site's staging root, project folders and web roots (/var/www, /srv, /usr/share/nginx)"%path
+    return "Maintenance directory %s is outside the app's staging root, project folders and web roots (/var/www, /srv, /usr/share/nginx)"%path
 def warn(message):emit(warning=message)
 def mount_table(text=None):
     if text is None:

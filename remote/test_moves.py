@@ -226,7 +226,7 @@ class DeployRestoreTests(unittest.TestCase):
     def test_a_protected_mount_is_never_written_by_a_move(self):
         with tempfile.TemporaryDirectory() as temporary:
             manifest=fixture_manifest();manifest['protectedMounts']=[{'container':'web','source':str(pathlib.Path(temporary)/'srv'/'shop'/'config.txt'),'destination':'/config.txt'}]
-            with self.assertRaisesRegex(ValueError,'does not copy; move this site by hand'):self.deploy(temporary,manifest=manifest)
+            with self.assertRaisesRegex(ValueError,'does not copy; move this app by hand'):self.deploy(temporary,manifest=manifest)
             self.assertFalse((pathlib.Path(temporary)/'srv'/'shop').exists())
             self.assertFalse(any(c[0] in ['load','create'] for c in self.host.calls))
     def test_configuration_file_spellings_are_normalised_before_the_containment_test(self):

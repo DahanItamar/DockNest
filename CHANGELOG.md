@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Messages from the server helper now say "app" instead of "site", like the rest of the dashboard since 3.0.8. Static nginx sites keep their name.
+
 ## [3.0.9] - 2026-12-05
 
 ### Improved

@@ -158,7 +158,7 @@ def main(req):
     elif op=='maintenance':
         req['config'].setdefault('maintenance',{})['required']=True
         refused=skip_refused_probes(req['config'])
-        if req['enabled'] and 'public' in refused:raise ValueError("Probe URL policy: %s. Update the site's public maintenance URL before enabling maintenance."%refused['public'])
+        if req['enabled'] and 'public' in refused:raise ValueError("Probe URL policy: %s. Update the app's public maintenance URL before enabling maintenance."%refused['public'])
         maintenance(req['config'],req['enabled']);emit(result={'enabled':req['enabled']})
     elif op=='cleanup':cleanup_staging(req);emit(result={'removed':True})
     elif op=='incremental-commit':incremental_commit(req)

@@ -35,7 +35,7 @@ test('repository refusals at fetch tear down with the fixed sentence of the help
     assert.equal(calls.at(-1), 'launch-teardown', code);
   }
   const server = serverRow('gated'); calls = [];
-  script = { 'launch-fetch': { ok: false, code: 'GATE_REFUSED', reason: 'The Compose file gives the site access to the server.', commit: null, services: [{ name: 'web', ports: [80], build: false }], gate: { ok: false, refusals: [{ code: 'PRIVILEGED', service: 'web', field: 'privileged' }] } } };
+  script = { 'launch-fetch': { ok: false, code: 'GATE_REFUSED', reason: 'The Compose file gives the app access to the server.', commit: null, services: [{ name: 'web', ports: [80], build: false }], gate: { ok: false, refusals: [{ code: 'PRIVILEGED', service: 'web', field: 'privileged' }] } } };
   const { launch } = await engine.startLaunch(server, git('gate.example.com'), 'admin');
   await drive();
   assert.match(engine.launchView(launch.id).reason, /web: PRIVILEGED/);
