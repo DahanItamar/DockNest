@@ -90,7 +90,7 @@ export async function verifyRecovery(job){
   return remote(server,{operation:'verify-restore-recovery',job:job.id});
  }
  const {site,server}=siteInfo(job.site_id);
- return remote(server,{operation:'verify-recovery',job:job.id,config:site.config});
+ return transport.remote(server,{operation:'verify-recovery',job:job.id,config:site.config});
 }
 function siteInfo(siteId){const site=parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId));if(!site)throw new Error('App not found');const server=db.prepare('SELECT * FROM servers WHERE id=?').get(site.server_id);if(!server)throw new Error('Server not found');site.config.maintenance={required:site.config.maintenanceRequired!==false,directory:'/var/lib/docker-backup-manager/maintenance/'+site.id,publicUrl:site.config.domains?.[0]?'https://'+site.config.domains[0]:'',healthUrl:site.config.healthUrl||'',...site.config.maintenance};return {site,server};}
 function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required')").get(siteId);}
@@ -563,6 +563,20 @@ function noteMissed(policy,occurrence,currentDate){
   missedChecked.set(policy.site_id,due);
  }catch{ }
 }
+const rechecking=new Set();
+export function recheckLockedSite(siteId,due){
+ const job=db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='backup' AND status='recovery_required' ORDER BY created_at DESC LIMIT 1").get(siteId);
+ if(!job||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
+ let details={};try{details=JSON.parse(job.details||'{}');}catch{}
+ if(details.recoveryCheck?.due===due)return null;
+ rechecking.add(job.id);
+ const record=check=>{const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let current={};try{current=JSON.parse(row?.details||'{}');}catch{}current.recoveryCheck=check;db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(current),job.id);};
+ return verifyRecovery(job).then(()=>{
+  record({due,at:now(),passed:true});
+  if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required'").run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
+  return true;
+ },error=>{record({due,at:now(),passed:false,reason:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
+}
 export function tickScheduler(currentDate=new Date()){
  if(deploymentHeld(db))return;
  const policies=db.prepare('SELECT * FROM policies WHERE enabled=1 AND site_id NOT IN (SELECT site_id FROM site_archives)').all();
@@ -570,7 +584,7 @@ export function tickScheduler(currentDate=new Date()){
   try{
    const next=policy.next_run?new Date(policy.next_run):null;
    if(next&&next<=currentDate)noteMissed(policy,next,currentDate);
-   if(next&&next<=currentDate){if(busy(policy.site_id)||movingSite(policy.site_id)||editingSite(policy.site_id))continue;enqueueBackup(policy.site_id);}
+   if(next&&next<=currentDate){if(busy(policy.site_id)||movingSite(policy.site_id)||editingSite(policy.site_id)){recheckLockedSite(policy.site_id,next.toISOString());continue;}enqueueBackup(policy.site_id);}
    if(!next||next<=currentDate){
     const upcoming=CronExpressionParser.parse(policy.schedule,{tz:policy.timezone||'UTC',currentDate}).next().toISOString();
     db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run(upcoming,policy.site_id);

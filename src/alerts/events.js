@@ -21,10 +21,12 @@ const clock = (iso, timeZone) => { const time = timeOf(iso, timeZone); return ti
 const gb = formatBytes;
 const daysText = value => { const days = Math.max(0, Math.floor(Number(value) || 0)); return days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`; };
 
+const lockedText = hours => { const value = Math.max(1, Math.floor(Number(hours) || 0)); return value < 24 ? `${value} hours` : value < 48 ? '1 day' : `${Math.floor(value / 24)} days`; };
 export function messageFor(event) {
   const site = clean(event.siteName), server = clean(event.serverName, 'your server'), target = clean(event.targetName, 'the new server'), when = clock(event.at, event.timeZone);
   switch (event.type) {
     case 'backup.failed':
+      if (event.code === 'still_locked') return `App still locked: ${site} on ${server} has waited for Review recovery for ${lockedText(event.lockedHours)}, so its backups are not running. Open DockNest to check it.`;
       if (event.code === 'missed') return `Backup missed: ${site} on ${server} did not run when it was due${when}. Open DockNest to check it.`;
       return `Backup failed: ${site} on ${server}${when}. Open DockNest to see why.`;
     case 'backup.succeeded': return `${clean(event.kind, 'Backup')} finished: ${site} on ${server}${when}.`;
@@ -87,7 +89,7 @@ export function jobLink(jobId, origin = config.origin) {
 export function templateFor(event, { origin = config.origin } = {}) {
   const at = event.at ?? new Date().toISOString();
   if (event.type === 'move.finished' && !event.detail) event = { ...event, detail: 'completed' };
-  const title = event.type === 'move.finished' ? ({ rolled_back: 'Move undone', failed: 'Move stopped' }[event.detail] ?? 'Move finished') : event.type === 'update.available' ? 'Update available' : event.type === 'test' ? 'DockNest test message' : event.type === 'certificate.expiring' && event.code === 'expired' ? 'Certificate expired' : event.type === 'backup.failed' && event.code === 'missed' ? 'Backup missed' : TITLES[event.type];
+  const title = event.type === 'move.finished' ? ({ rolled_back: 'Move undone', failed: 'Move stopped' }[event.detail] ?? 'Move finished') : event.type === 'update.available' ? 'Update available' : event.type === 'test' ? 'DockNest test message' : event.type === 'certificate.expiring' && event.code === 'expired' ? 'Certificate expired' : event.type === 'backup.failed' && event.code === 'missed' ? 'Backup missed' : event.type === 'backup.failed' && event.code === 'still_locked' ? 'App still locked' : TITLES[event.type];
   if (!title) return null;
   const reason = reasonFor(event.type, event.code ?? event.detail, { target: clean(event.targetName, 'the new server'), version: event.type === 'update.available' ? clean(event.version, 'update') : '', destination: clean(event.destinationName, 'the copy destination'), free: event.freeBytes === undefined ? '' : gb(event.freeBytes), used: Math.round(Number(event.usedPercent) || 0), days: event.type === 'certificate.expiring' ? daysText(event.daysLeft) : '' });
   return {

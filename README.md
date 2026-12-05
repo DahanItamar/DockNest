@@ -55,6 +55,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 
 **Operation**
 - Jobs page with transfer progress, a step timeline and plain-language error explanations.
+- When a backup cannot restart an app, the app stays locked behind the maintenance page until it is healthy again, and other apps on the same server keep backing up. Review recovery names what is still wrong and lets you correct the app's health and public URL. When the next backup is due, DockNest checks the app again by itself and unlocks it once every check passes; reminders follow after 6 hours, 1 day and 3 days.
 - DockNest can back up its own data to your storage. See [self-backup](docs/docknest-self-backup.md).
 - A recovery kit restores DockNest and rebuilds backups without it. See [independent recovery](docs/independent-recovery.md).
 - After every Self Backup, DockNest checks that the new recovery kit opens and holds the right key, and alerts you if it does not. See [kit check](docs/emergency-kit.md#kit-check).
