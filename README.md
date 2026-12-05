@@ -259,7 +259,7 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 | Internals | [Backup format](docs/backup-format.md) · [Remote helper](docs/remote-helper.md) · [Security](docs/security.md) · [History API](docs/history-api.md) · [Interface design](docs/design/DESIGN.md) |
 | Upgrades | [Upgrading and rollback](docs/upgrading.md) · [Update Center design](docs/update-center.md) · [Host updater threat model](docs/updater-threat-model.md) · [Release validation](docs/release-validation.md) |
 | Quality | [Acceptance and limits](docs/acceptance.md) · [Repository privacy](docs/repository-privacy.md) |
-| Design records | [Alert channels](docs/alert-channels.md) · [Backup copies](docs/backup-copies.md) · [Client reports](docs/client-reports-adr.md) · [Cloud drives](docs/cloud-drives-adr.md) · [Linked apps](docs/linked-apps-adr.md) · [MongoDB](docs/mongodb-adr.md) · [NAS servers](docs/nas-servers-adr.md) · [Podman and rootless Docker](docs/podman-rootless-adr.md) · [Recovery time](docs/recovery-time-adr.md) · [Restore tests design](docs/restore-tests.md) · [Safe Edit design](docs/safe-edit.md) · [Self-heal design](docs/self-heal.md) · [Launch a site design](docs/launch-site.md) · [Coverage and restore check](docs/coverage-and-restore-check.md) |
+| Design records | [Why DockNest works the way it does](docs/design-records.md) |
 
 ## Support and contributing
 
