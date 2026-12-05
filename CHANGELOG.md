@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.9] - 2026-12-05
+
 ### Improved
 
 - An app that is locked after a backup could not restart it no longer holds up the other apps on the same server: their backups, restore tests and other jobs keep running. The locked app itself stays locked until recovery is confirmed.
