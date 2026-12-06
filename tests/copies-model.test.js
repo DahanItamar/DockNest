@@ -1,0 +1,266 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  STORAGE_ERRORS,
+  storageError,
+  copyLines,
+  siteStorageSummary,
+  usageLines,
+  removalAdvice,
+  sourceText,
+  sourceUsable
+} from '../web/copies/model.js';
+
+test('storageError maps known error codes and falls back cleanly', () => {
+  for (const [code, expected] of Object.entries(STORAGE_ERRORS)) {
+    assert.deepEqual(storageError({ code, message: 'ignored' }), expected);
+  }
+  assert.deepEqual(storageError({ code: 'other', message: 'Disk full' }), {
+    reason: 'Disk full',
+    action: 'Check the choices and try again.'
+  });
+  for (const input of [{ code: 'other' }, { message: '' }, {}, null, undefined]) {
+    assert.deepEqual(storageError(input), {
+      reason: 'Storage could not be saved.',
+      action: 'Check the choices and try again.'
+    });
+  }
+});
+
+test('copyLines returns empty when copies are missing or empty', () => {
+  const mainTarget = { id: 'm1', name: 'Local', mode: 'local' };
+  assert.deepEqual(copyLines({ mainTarget, copies: [] }), []);
+  assert.deepEqual(copyLines({ mainTarget, copies: null }), []);
+  assert.deepEqual(copyLines({ mainTarget }), []);
+});
+
+test('copyLines formats main target, copy statuses, and removed destinations', () => {
+  const backup = {
+    mainTarget: { id: 'm1', name: 'Primary', mode: 'local' },
+    mainRemoved: false,
+    copies: [
+      { targetId: 't1', name: 'Vault', mode: 's3', status: 'verified' },
+      { targetId: 't2', name: 'NAS', mode: 'sftp', status: 'copying' },
+      { targetId: 't3', name: 'Cold', mode: 's3', status: 'pending' },
+      { targetId: 't4', name: 'Mirror', mode: 'sftp', status: 'failed' },
+      { targetId: 't5', name: 'Old', mode: null, status: 'gave_up' },
+      { targetId: 't6', name: 'Other', mode: 'local', status: 'unexpected' }
+    ]
+  };
+  const lines = copyLines(backup);
+  assert.deepEqual(lines[0], {
+    key: 'main:m1',
+    name: 'Primary',
+    state: 'success',
+    word: 'Main'
+  });
+  assert.deepEqual(
+    lines.slice(1).map(({ key, name, state, word }) => ({ key, name, state, word })),
+    [
+      { key: 't1', name: 'Vault', state: 'success', word: 'Verified' },
+      { key: 't2', name: 'NAS', state: 'running', word: 'Copying' },
+      { key: 't3', name: 'Cold', state: 'queued', word: 'Waiting' },
+      { key: 't4', name: 'Mirror', state: 'needs-review', word: 'Missing, retrying' },
+      { key: 't5', name: 'Old (removed)', state: 'failed', word: 'Missing, gave up' },
+      { key: 't6', name: 'Other', state: 'queued', word: 'Waiting' }
+    ]
+  );
+  assert.equal(lines[1].copy, backup.copies[0]);
+
+  const removedMain = copyLines({
+    mainTarget: { id: 'm2', name: 'Gone', mode: null },
+    mainRemoved: true,
+    copies: [{ targetId: 't1', name: 'Vault', mode: 's3', status: 'verified' }]
+  });
+  assert.deepEqual(removedMain[0], {
+    key: 'main:m2',
+    name: 'Gone (removed)',
+    state: 'queued',
+    word: 'Main removed'
+  });
+
+  const withoutMain = copyLines({
+    copies: [{ targetId: 't1', name: 'Vault', mode: 's3', status: 'verified' }]
+  });
+  assert.equal(withoutMain.length, 1);
+  assert.equal(withoutMain[0].key, 't1');
+});
+
+test('siteStorageSummary summarizes storage configuration and missing state', () => {
+  assert.equal(siteStorageSummary({}), null);
+  assert.equal(siteStorageSummary({ storage: null }), null);
+  assert.deepEqual(siteStorageSummary({ storage: {} }), {
+    main: 'Default destination',
+    copies: 'No extra copies',
+    missing: false
+  });
+  assert.deepEqual(
+    siteStorageSummary({
+      storage: { mainTargetId: null, copyTargetIds: 'bad', copyMissing: 0 }
+    }),
+    {
+      main: 'Default destination',
+      copies: 'No extra copies',
+      missing: false
+    }
+  );
+  assert.deepEqual(
+    siteStorageSummary({
+      storage: { mainTargetId: 't1', copyTargetIds: ['c1'], copyMissing: true }
+    }),
+    {
+      main: 'Own destination',
+      copies: '1 extra copy',
+      missing: true
+    }
+  );
+  assert.deepEqual(
+    siteStorageSummary({
+      storage: { mainTargetId: 't1', copyTargetIds: ['c1', 'c2'], copyMissing: 1 }
+    }),
+    {
+      main: 'Own destination',
+      copies: '2 extra copies',
+      missing: true
+    }
+  );
+});
+
+test('usageLines formats singular, plural, and empty usage details in order', () => {
+  let sizeCalls = 0;
+  const size = bytes => {
+    sizeCalls += 1;
+    return bytes + ' B';
+  };
+  assert.deepEqual(usageLines({}, size), []);
+  assert.equal(sizeCalls, 0);
+
+  assert.deepEqual(
+    usageLines(
+      {
+        copies: 1,
+        copyBackups: 1,
+        bytes: 512,
+        copyForSites: [{ name: 'App' }],
+        onlyPackageBackups: 1,
+        isDefault: true,
+        mainBackups: 1,
+        recoveryKits: 1,
+        mainForSites: [{ name: 'App' }]
+      },
+      size
+    ),
+    [
+      '1 copy of 1 backup (512 B)',
+      'Extra copy destination for 1 app: App',
+      '1 backup exist only here and will be lost',
+      'This is the default destination.',
+      '1 backup keep their main copy here',
+      '1 recovery kit stored here',
+      'Main destination for 1 app: App'
+    ]
+  );
+  assert.equal(sizeCalls, 1);
+
+  assert.deepEqual(
+    usageLines(
+      {
+        copies: 2,
+        copyBackups: 3,
+        bytes: 2048,
+        copyForSites: [{ name: 'Alpha' }, { name: 'Beta' }],
+        onlyPackageBackups: 2,
+        isDefault: false,
+        mainBackups: 4,
+        recoveryKits: 2,
+        mainForSites: [{ name: 'Gamma' }, { name: 'Delta' }]
+      },
+      size
+    ),
+    [
+      '2 copies of 3 backups (2048 B)',
+      'Extra copy destination for 2 apps: Alpha, Beta',
+      '2 backups exist only here and will be lost',
+      '4 backups keep their main copy here',
+      '2 recovery kits stored here',
+      'Main destination for 2 apps: Gamma, Delta'
+    ]
+  );
+});
+
+test('removalAdvice builds ordered steps and main/copies flags', () => {
+  assert.deepEqual(
+    removalAdvice({
+      isDefault: false,
+      mainBackups: 0,
+      mainForSites: [],
+      copies: 0,
+      copyForSites: []
+    }),
+    { steps: '', canDeleteCopies: false, main: false }
+  );
+  assert.deepEqual(removalAdvice({}), {
+    steps: '',
+    canDeleteCopies: false,
+    main: false
+  });
+  assert.deepEqual(removalAdvice({ isDefault: true }), {
+    steps: 'Choose another default destination first (Use for backups).',
+    canDeleteCopies: false,
+    main: true
+  });
+  assert.deepEqual(removalAdvice({ mainForSites: [{ name: 'App' }] }), {
+    steps: 'Change those apps to another main destination.',
+    canDeleteCopies: false,
+    main: true
+  });
+  assert.deepEqual(removalAdvice({ mainBackups: 2 }), {
+    steps: 'Backups with their main copy here are removed by retention; they are not touched.',
+    canDeleteCopies: false,
+    main: true
+  });
+  assert.deepEqual(removalAdvice({ copies: 1 }), {
+    steps: 'Deleting copies keeps each backup’s main copy.',
+    canDeleteCopies: true,
+    main: false
+  });
+  assert.deepEqual(removalAdvice({ copyForSites: [{ name: 'App' }] }), {
+    steps: 'Deleting copies keeps each backup’s main copy.',
+    canDeleteCopies: true,
+    main: false
+  });
+  assert.deepEqual(
+    removalAdvice({
+      isDefault: true,
+      mainForSites: [{ name: 'App' }],
+      mainBackups: 2,
+      copies: 3
+    }),
+    {
+      steps:
+        'Choose another default destination first (Use for backups). Change those apps to another main destination. Backups with their main copy here are removed by retention; they are not touched. Deleting copies keeps each backup’s main copy.',
+      canDeleteCopies: true,
+      main: true
+    }
+  );
+});
+
+test('sourceText formats role and non-verified status', () => {
+  assert.equal(sourceText({ name: 'Local', role: 'main', status: 'verified' }), 'Local (main)');
+  assert.equal(sourceText({ name: 'Local', role: 'main' }), 'Local (main)');
+  assert.equal(sourceText({ name: 'Offsite', role: 'copy', status: 'verified' }), 'Offsite (copy)');
+  assert.equal(sourceText({ name: 'Offsite', role: 'copy', status: 'failed' }), 'Offsite (copy), failed');
+  assert.equal(sourceText({ name: 'Offsite', role: 'copy', status: 'gave_up' }), 'Offsite (copy), gave up');
+  assert.equal(sourceText({ name: 'Local', role: 'main', status: 'needs_check' }), 'Local (main), needs check');
+});
+
+test('sourceUsable allows verified sources and main role sources', () => {
+  assert.equal(sourceUsable({ role: 'main', status: 'verified' }), true);
+  assert.equal(sourceUsable({ role: 'main', status: 'failed' }), true);
+  assert.equal(sourceUsable({ role: 'main' }), true);
+  assert.equal(sourceUsable({ role: 'copy', status: 'verified' }), true);
+  for (const status of ['pending', 'copying', 'failed', 'gave_up', undefined]) {
+    assert.equal(sourceUsable({ role: 'copy', status }), false);
+  }
+});
