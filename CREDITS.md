@@ -13,3 +13,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@Prakash-codeMaker](https://github.com/Prakash-codeMaker) | Fix: the Map says "New app" for the Compose and Git launch ([#380](https://github.com/DahanItamar/DockNest/pull/380)); tests for the date, plural and time-zone helpers ([#379](https://github.com/DahanItamar/DockNest/pull/379)) |
 | [@rishav-raj-genx](https://github.com/rishav-raj-genx) | Fix: the Domains field of an app refuses malformed names ([#389](https://github.com/DahanItamar/DockNest/pull/389)) |
 | [@hedigrrr1](https://github.com/hedigrrr1) | Tests: how server routing facts are cleaned and stored ([#397](https://github.com/DahanItamar/DockNest/pull/397)) |
+| [@AGGARWALUDAY](https://github.com/AGGARWALUDAY) | Tests: the Connections page and Restore tests dialog in the accessibility check ([#399](https://github.com/DahanItamar/DockNest/pull/399)) |
