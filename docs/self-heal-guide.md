@@ -73,15 +73,15 @@ Existing alert lines do not get these events automatically. Add them to a line i
 
 The setting shows whether DockNest is watching (`connected`), trying to (`connecting`), or not (`off`), and why:
 
-- *the DockNest worker is not running*: start it.
-- *the server cannot be reached; DockNest keeps trying*: it reconnects on its own, waiting 5 seconds at first and up
-  to 5 minutes between tries.
-- *the server SSH host key does not match the pinned key*: DockNest stops trying. Check the server and confirm the
-  new key on the server page if the change is expected.
-- *Docker events could not be read on the server*: check that Docker runs and that the server's Docker is supported.
-- *this server already has 50 watched containers*: turn self-heal off for another app on that server.
-- *container recreated*: a watched container is gone. Turn self-heal off and on again to pick up the app's
-  current containers.
+- `Not watching: container recreated.`: Turn self-heal off and on again to pick up the app's current containers.
+- `Not watching: server key changed.`: Check the server and confirm the new key on the server page if the change is expected.
+- `Not watching: server unreachable. Retrying.`: DockNest reconnects on its own, waiting 5 seconds at first and up to 5 minutes between tries.
+- `Not watching: Docker events unreadable.`: Check that Docker runs and that the server's Docker is supported.
+- `Not watching: stream ended. Reconnecting.`: DockNest reconnects on its own.
+- `Not watching: DockNest worker is off.`: Start the worker.
+- `Not watching: no health check.`: Add a Docker health check to the app's container.
+- `Not watching: no containers.`: Add a container to the app.
+- `Not watching: this server already watches 50 containers.`: Turn self-heal off for another app on that server.
 
 ## Server settings to check
 
