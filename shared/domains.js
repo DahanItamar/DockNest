@@ -4,8 +4,8 @@ export function normalizeDomain(value) {
   try{
    const url=new URL(input);
    if(url.username||url.password)return input;
-   return url.hostname.toLowerCase();
+   return url.hostname.replace(/\.$/,'').toLowerCase();
   }catch{return input;}
  }
- return input.replace(/\/$/,'').toLowerCase();
+ return input.replace(/\/$/,'').replace(/\.$/,'').toLowerCase();
 }
