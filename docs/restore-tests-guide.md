@@ -165,9 +165,8 @@ A safety timer on the test server removes leftovers if DockNest itself is down. 
 test server. Test containers do not restart on their own, and the next DockNest check cleans up.
 
 ## Storage report
+The Storage page shows four tiles: **Stored**, **Capacity used**, **Growth** and **Possible saving** (or **Space saved** when incremental backup savings are available). The **Possible saving** tile shows an estimate such as "About 60%" with the note "With incremental backups, best case". When incremental backup savings are available, the tile shows the space actually saved instead.
 
-The Storage page shows **By app**, **By storage** and **Last 30 days** (growth). A line like
-"Incremental backups could save about 60% (estimate)" shows what incremental backups might save.
+The page also shows **By app**, **Growth** and **By destination** cards. The By destination card appears when storage destination details are available.
 
-This is a rough best case. DockNest reads package sizes only and cannot see inside encrypted backups. It treats only
-growth as new data, so real savings can differ. Nothing here changes how your backups work today.
+This is a rough best case. DockNest reads package sizes only and cannot see inside encrypted backups. It treats only growth as new data, so real savings can differ. Nothing here changes how your backups work today.
