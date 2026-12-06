@@ -30,7 +30,7 @@ function Source({server,form,set,keys,narrow,err,privateHint,onCancel,onCheck}){
  const keyItems=[['','No key (public)'],...keys.map(k=>[k.id,k.name])];
  const keySelect=<label className="map-field">Deploy key<select value={form.keyId} disabled={!!form.repo.trim()&&!sshUrl(form.repo)} onChange={e=>set({keyId:e.target.value})}>{keyItems.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>;
  const addVar=()=>{if(!nk||keyErr||!ENV_KEY.test(nk))return;set({env:[...form.env,{key:nk,value:nv}]});setNk('');setNv('');setAdding(false)};
- return <Sheet className="ln-dialog" title="New site" labelId="ln-source-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={!ready} onClick={onCheck}>Check</button></>}>
+ return <Sheet className="ln-dialog" title="New app" labelId="ln-source-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={!ready} onClick={onCheck}>Check</button></>}>
   <div className="map-tabs" role="tablist" aria-label="Source">{[['compose','Compose file'],['git','Git repository']].map(([id,l])=><button key={id} type="button" role="tab" aria-selected={form.tab===id} className={form.tab===id?'on':''} onClick={()=>set({tab:id})}>{l}</button>)}</div>
   {err&&<AlertPanel variant="error">{err}</AlertPanel>}
   {git?<>
