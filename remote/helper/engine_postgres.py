@@ -16,6 +16,7 @@ POSTGRES_ROLE_EXISTS=re.compile(r'ERROR:\s+role ".{1,63}" already exists')
 
 class PostgresEngine(SqlEngine):
     binary='postgres'
+    servers=('postgres','postmaster')
     dump_format='pg_dump custom archive per database and pg_dumpall globals'
     dump_config=('postgresql.conf','postgresql.auto.conf','pg_hba.conf','pg_ident.conf')
     init_marker='PostgreSQL init process complete'

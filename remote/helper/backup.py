@@ -196,6 +196,18 @@ def image_looks_like_database(image):
     if any(word in name for word in DATABASE_IMAGE_WORDS) and set(re.split(r'[-_.]+',name))&DATABASE_TOOL_WORDS:return False
     return True
 
+def running_processes(cid):
+    try:lines=run(current_runtime().argv('top',cid),timeout=10).decode(errors='replace').splitlines()
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired):return None
+    header=lines[0].split() if lines else []
+    if not header or header[-1] not in ['CMD','COMMAND']:return None
+    names=set()
+    for line in lines[1:]:
+        parts=line.split(None,len(header)-1)
+        if len(parts)!=len(header):return None
+        names.update(posixpath.basename(word).rstrip(':') for word in parts[-1].split())
+    return names
+
 def service_contracts(cfg,containers):
     references={value:c['Id'] for c in containers for value in [c['Id'],c['Name'].lstrip('/')]}
     declarations={};result=[]
@@ -208,9 +220,12 @@ def service_contracts(cfg,containers):
         engine=declaration.get('engine','auto');detected=None;version=None
         hint=c['Config'].get('Image','')
         if c['State']['Running']:
+            processes=False
             for name,native in ENGINES.items():
                 version=native.detect(c['Id']) if native.detectable(hint,engine) else None
-                if version:detected=name;break
+                if version and processes is False:processes=running_processes(c['Id'])
+                if version and (processes is None or processes&set(native.servers)):detected=name;break
+            if not detected:version=None
         if detected and engine not in ['auto',detected]:raise ValueError('Declared database engine does not match the installed binary')
         engine=detected or ('generic' if engine=='auto' else engine)
         if engine=='generic' and image_looks_like_database(hint):raise ValueError('Stateful service requires a supported per-service database contract')

@@ -10,6 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The Map now labels the Compose and Git launch action and dialog "New app".
 - The Notification center's Folder and Filter sheets keep keyboard focus inside, so Tab and Shift+Tab move between their controls instead of into the page behind the overlay.
 - Messages from the server helper now say "app" instead of "site", like the rest of the dashboard since 3.0.8. Static nginx sites keep their name.
+- An app whose image only ships a database program that is not running (for example Redis in an all-in-one image, or MariaDB in an app that stores its data in SQLite) is now backed up as a normal app, and an app set to `generic` is accepted, instead of failing in Preflight with "Redis local native query failed" or "Declared database engine does not match the installed binary". A database that is running in the container is still refused as a plain file copy. Reported by [@moslemaminian](https://github.com/moslemaminian) in [#337](https://github.com/DahanItamar/DockNest/issues/337).
 
 ## [3.0.9] - 2026-12-05
 
