@@ -33,6 +33,32 @@ def protected_mounts(containers):
     return [{'container':c.get('Name','').lstrip('/'),'source':m['Source'],'destination':m.get('Destination','')} for c in containers for m in c.get('Mounts') or [] if m.get('Type')=='bind' and protected_mount(m.get('Source'))]
 def protected_mount_warning(items):
     return 'Not copied: %s. These mounts hold passwords, sudo rules or SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.'%'; '.join('%s (mounted into %s)'%(item['source'],item['container'] or 'a container') for item in items)
+RUNTIME_SOCKETS=('/var/run/docker.sock','/run/docker.sock','/run/podman/podman.sock','/var/run/podman/podman.sock')
+RUNTIME_USER_SOCKET=re.compile(r'/run/user/[0-9]+/(?:docker|podman)\.sock')
+RUNTIME_SOCKET_NOT_ATTACHED='Docker socket not attached in the isolated copy'
+def runtime_socket_path(source):
+    return isinstance(source,str) and (source in RUNTIME_SOCKETS or bool(RUNTIME_USER_SOCKET.fullmatch(source)))
+def socket_present(source):
+    try:return stat.S_ISSOCK(os.lstat(source).st_mode)
+    except (OSError,ValueError,TypeError):return False
+def runtime_socket(m):
+    return isinstance(m,dict) and m.get('Type')=='bind' and runtime_socket_path(m.get('Source')) and socket_present(m['Source'])
+def runtime_sockets(containers):
+    return [{'container':c.get('Name','').lstrip('/'),'source':m['Source'],'destination':m.get('Destination',''),'readOnly':not m.get('RW',True)} for c in containers for m in c.get('Mounts') or [] if runtime_socket(m)]
+def without_runtime_sockets(containers):
+    return [{**c,'Mounts':[m for m in c.get('Mounts') or [] if not runtime_socket(m)]} for c in containers]
+def with_runtime_sockets(c,dependencies):
+    name=c.get('Name','').lstrip('/')
+    return {**c,'Mounts':list(c.get('Mounts') or [])+[{'Type':'bind','Source':item['source'],'Destination':item['destination'],'RW':not item['readOnly']} for item in dependencies if item['container']==name]}
+def manifest_runtime_sockets(manifest):
+    items=manifest.get('runtimeDependencies') or []
+    names={c.get('Name','').lstrip('/') for c in manifest.get('containers') or [] if isinstance(c,dict)}
+    if not isinstance(items,list):raise ValueError('The backup lists runtime dependencies DockNest cannot read')
+    for item in items:
+        if not isinstance(item,dict) or item.get('container') not in names or not runtime_socket_path(item.get('source')) or not isinstance(item.get('destination'),str) or not SITE_PATH.fullmatch(item['destination']) or '..' in item['destination'].split('/') or not isinstance(item.get('readOnly'),bool):raise ValueError('The backup lists runtime dependencies DockNest cannot read')
+    return items
+def runtime_dependency_warning(items):
+    return 'Not copied: %s. This is the container engine socket, which DockNest never copies. An isolated restore copy runs without it; a move or a restore by hand mounts the target server\'s own socket.'%'; '.join('%s (mounted into %s)'%(item['source'],item['container'] or 'a container') for item in items)
 READINESS_SCAN_ENTRIES=200000
 def protected_subpaths(source,excluded=(),limit=None):
     found=[];seen=0

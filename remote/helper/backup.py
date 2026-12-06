@@ -9,7 +9,8 @@ from .guides import (
 from .paths import (
     READINESS_SCAN_ENTRIES, classify_source, excluded_path, guarded_mount, lexical, mount_exclusions, mount_table,
     protected_mount, protected_mount_warning, protected_mounts, protected_path_warning, protected_paths,
-    refuse_protected_sources, scoped_classify, source_archive, source_archive_command, within)
+    refuse_protected_sources, runtime_dependency_warning, runtime_sockets, scoped_classify, source_archive, source_archive_command,
+    with_runtime_sockets, within, without_runtime_sockets)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
 from .databases import (
@@ -393,7 +394,8 @@ def preflight(cfg):
     profile=cfg.get('shutdownProfile','generic')
     if profile not in ['generic','postgres','mysql']:raise ValueError('Unsupported shutdown profile')
     if profile=='generic' and not cfg.get('cleanShutdownConfirmed'):raise ValueError('Generic shutdown requires explicit application clean-shutdown confirmation')
-    cs=inspect(ids); selected={c['Id'] for c in cs};exclusions=mount_exclusions(cfg,cs)
+    cs=inspect(ids);cfg['_runtimeDependencies']=runtime_sockets(cs);cs=without_runtime_sockets(cs)
+    selected={c['Id'] for c in cs};exclusions=mount_exclusions(cfg,cs)
     if not runtime_is_default(current_runtime()) and any(systemd_unit(c) for c in cs):raise ValueError('A container managed by a systemd unit (a quadlet) cannot be backed up yet. Its unit would have to be stopped and started by DockNest.')
     others=docker('ps','-q').decode().split()
     mounts=[]
@@ -470,8 +472,8 @@ def readiness(cfg):
         except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the app's health URL."%error)
         if not healthy:raise ValueError('Application health URL must return HTTP 200 from the source server. Check the URL and that all selected services are running.')
     if cfg.get('kind')!='static':
-        protected=protected_mounts(selected.get('containers') or [])
-        if protected:checks.append({'name':'Mounts that are not copied','ok':False,'required':False,'message':protected_mount_warning(protected)})
+        protected=protected_mounts(selected.get('containers') or []);dependencies=cfg.get('_runtimeDependencies') or []
+        if protected or dependencies:checks.append({'name':'Mounts that are not copied','ok':False,'required':False,'message':' '.join(([protected_mount_warning(protected)] if protected else [])+([runtime_dependency_warning(dependencies)] if dependencies else []))})
         try:keys,unscanned=protected_paths(selected.get('containers') or [],mount_exclusions(cfg,selected.get('containers') or []),READINESS_SCAN_ENTRIES)
         except ValueError:keys,unscanned=[],[]
         if keys or unscanned:checks.append({'name':'Key folders that are not copied','ok':False,'required':False,'message':protected_path_warning(keys,unscanned)})
@@ -718,9 +720,11 @@ def capture(req,output=None):
         manifest['excludedPaths']=cfg['mountExclusions']
     protected=protected_mounts(cs)
     if protected:manifest['protectedMounts']=protected
+    dependencies=cfg.get('_runtimeDependencies') or []
+    if dependencies:manifest['runtimeDependencies']=dependencies
     if keys_left_out:manifest['protectedPaths']=keys_left_out
     manifest['artifacts']=inventory if output is not None else artifact_inventory(root)
-    definition=package_run_definition(cs,images)
+    definition=package_run_definition([with_runtime_sockets(c,dependencies) for c in cs],images)
     if definition:manifest['runDefinition']={name:document_record(data) for name,data in definition.items()}
     manifest['deliveryMode']='direct' if output is not None else 'staged'
     dumped_any=any(s.get('dump') for s in plan['services'])
@@ -745,6 +749,9 @@ def capture(req,output=None):
     if protected:
         with (root/'restore-guide.md').open('a') as guide:
             guide.write('\n# Mounts that were not copied\nThe bind mounts listed in manifest.protectedMounts hold passwords, sudo rules or SSH or GPG keys. DockNest never copies them; their archives hold an empty placeholder. Recover them separately and never restore the placeholder over the real files.\n')
+    if dependencies:
+        with (root/'restore-guide.md').open('a') as guide:
+            guide.write('\n# Container engine socket\nThe bind mounts listed in manifest.runtimeDependencies are the container engine socket, such as /var/run/docker.sock. DockNest never copies it and this package holds no archive for it. When you restore by hand, mount the target server\'s own socket at the same destination; the Compose files and the run definition already do. An isolated restore copy runs without it.\n')
     if keys_left_out:
         with (root/'restore-guide.md').open('a') as guide:
             guide.write('\n# Key folders that were not copied\nThe .ssh and .gnupg entries listed in manifest.protectedPaths sit inside copied bind mounts and hold SSH or GPG keys. DockNest never copies them; the restored mount has no such entry. Recover them separately and never delete the real folders when putting restored data back.\n')

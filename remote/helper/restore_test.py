@@ -10,6 +10,8 @@ from .backup import (
     archive_scan, tree_digest)
 from .discovery import (
     cgroup_delegated, temporary_mounts, tmpfs_argument)
+from .paths import (
+    RUNTIME_SOCKET_NOT_ATTACHED, manifest_runtime_sockets)
 from .restore import (
     MountLayoutError, chain_length, chain_paths, external_restore_plan, extract_mount, image_archives,
     mount_bytes, network_peers, refuse_restored_links, restore_network_plan, safe_extract, unpack_verified)
@@ -338,6 +340,9 @@ def restore_test_restore(req):
     checks=[test_check('Package complete','package',None,'passed' if artifacts_verified else 'skipped',None if artifacts_verified else 'This older backup has no artifact list.')]
     try:external_restore_plan(manifest,[])
     except ValueError:raise TestOutcome('couldnt_run','This app needs external storage that a restore test cannot attach.',checks)
+    try:
+        if manifest_runtime_sockets(manifest):checks.append(test_check('Docker socket','runtime-socket',None,'skipped',RUNTIME_SOCKET_NOT_ATTACHED))
+    except ValueError as error:raise TestOutcome('failed',str(error),checks)
     if manifest.get('kind')=='static':
         if manifest.get('containers'):raise TestOutcome('failed','Invalid static backup manifest.',checks)
         directory=root/'static-site'

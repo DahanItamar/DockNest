@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     atomic_json, complete_recovery, docker, emit, extra_capabilities, hardening_args, inspect, mount_field, run, verify_hardening)
 from .paths import (
-    excluded_path, mount_table)
+    RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table)
 from .databases import (
     cached_sqlite_file_proof, data_checks, file_sha256, restart_services, sqlite_file_source)
 from .backup import (
@@ -542,6 +542,7 @@ def restore_copy(req):
         RUNTIME=target
         if len(manifest.get('containers') or [])!=1:raise ValueError('Restoring an app with several containers into Podman or a rootless engine is not available yet.')
         if target.rootless:data_root=pathlib.Path(rootless_data_root(target,req['job']))
+    dependencies=manifest_runtime_sockets(manifest)
     if manifest['architecture']!=engine_architecture():raise ValueError('Architecture mismatch')
     containers=manifest['containers'];plans=restore_network_plan(containers)
     if len(manifest.get('snapshotImages',[]))!=len(containers):raise ValueError('Missing snapshot images')
@@ -619,5 +620,5 @@ def restore_copy(req):
             if created:docker('stop','--time','30',*created)
         except Exception:pass
         raise
-    application_complete=bool(contracts) and all(s['engine']!='generic' and s.get('expectedChecks') for s in contracts)
-    emit(result={**({'runtime':current_runtime().describe(),'dataRoot':str(data_root)} if foreign else {}),'containerId':created[0],'containerIds':created,'name':definitions[0][0],'networkMode':'isolated-internal' if networks else 'none','networks':list(networks.values()),'root':str(root),'access':'docker exec '+definitions[0][0]+' sh','externallyAccessible':False,'restoreTested':application_complete,'containerHealthVerified':True,'originalStatesPreserved':True,'externalReferences':external,'verification':{'isolatedRestore':{'status':'passed','method':'fresh mounts and isolated networks','artifactsVerified':artifacts_verified,'externalDataReadOnly':bool(external['references'])},'application':{'status':'passed' if application_complete else 'partial' if checks else 'not-tested','method':'named read-only native database checks','checks':checks,'scope':'configured database checks; application workflows require separate review'}}})
+    application_complete=bool(contracts) and not dependencies and all(s['engine']!='generic' and s.get('expectedChecks') for s in contracts)
+    emit(result={**({'runtime':current_runtime().describe(),'dataRoot':str(data_root)} if foreign else {}),'containerId':created[0],'containerIds':created,'name':definitions[0][0],'networkMode':'isolated-internal' if networks else 'none','networks':list(networks.values()),'root':str(root),'access':'docker exec '+definitions[0][0]+' sh','externallyAccessible':False,'restoreTested':application_complete,'containerHealthVerified':True,'originalStatesPreserved':True,'externalReferences':external,'verification':{'isolatedRestore':{'status':'passed','method':'fresh mounts and isolated networks','artifactsVerified':artifacts_verified,'externalDataReadOnly':bool(external['references']),**({'notAttached':RUNTIME_SOCKET_NOT_ATTACHED} if dependencies else {})},'application':{'status':'passed' if application_complete else 'partial' if checks else 'not-tested','method':'named read-only native database checks','checks':checks,'scope':'configured database checks; application workflows require separate review'}}})

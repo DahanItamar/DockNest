@@ -245,7 +245,11 @@ Collapsed by default and pre-filled; most moves need no changes here.
   `/nix`, `~/.config` or `~/bin`, is refused, and the app is moved by hand.
 
   A bind mount of password files, sudo rules or SSH or GPG keys is not copied by backups, so a move refuses an app that
-  has one. `.ssh` and `.gnupg` folders inside a copied bind mount are left out of backups (2.12.1), so the moved copy
+  has one. A bind of the Docker socket (`/var/run/docker.sock` or another engine socket) is not copied either: the
+  moved app mounts the new server's own socket again, from its Compose files or from the mount recorded in the
+  backup, and nothing is written at the socket path. A move to a server that has no such socket is refused: "This app mounts the container
+  engine socket /var/run/docker.sock, which this server does not have. Start Docker on this server, or move this app
+  by hand." `.ssh` and `.gnupg` folders inside a copied bind mount are left out of backups (2.12.1), so the moved copy
   has none; the backup's warning names them. Restored files never keep setuid or setgid bits (2.12.1). A backup that
   names the host network or another container's network, or a relative or `..` configuration path, is refused. Other
   spellings (`//`, `./`, a trailing `/`) are normalised first. Settings are rewritten only in files the move placed.

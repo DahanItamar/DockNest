@@ -1340,6 +1340,91 @@ class ProtectedPathTests(unittest.TestCase):
             with patch('helper.emit'):helper.deploy_maintenance({'config':{'stagingRoot':str(pathlib.Path(temp)/'staging'),'maintenance':{'directory':str(staged)}},'html':request['html']})
             self.assertTrue((staged/'maintenance.html').is_file())
 
+SOCKET_MODE=0o140755;FILE_MODE=0o100644;FOLDER_MODE=0o040755
+class RuntimeSocketTests(unittest.TestCase):
+    def portainer(self,source='/var/run/docker.sock',destination='/var/run/docker.sock',rw=True):
+        return [{'Id':'portainer','Name':'/portainer','Image':'sha256:portainer','Config':{},'HostConfig':{},'State':{'Running':True},
+            'Mounts':[{'Type':'volume','Name':'portainer_data','Source':'/var/lib/docker/volumes/portainer_data/_data','Destination':'/data','RW':True},{'Type':'bind','Source':source,'Destination':destination,'RW':rw}]}]
+    def preflight_with(self,containers,mode=SOCKET_MODE,missing=False):
+        import os,helper
+        from unittest.mock import Mock
+        cfg={'containers':['portainer'],'exclusiveSourcesConfirmed':True,'cleanShutdownConfirmed':True}
+        def docker(*args,**_):
+            if args[:2]==('volume','inspect'):return json.dumps([{'Driver':'local'}]).encode()
+            return b''
+        looked=[]
+        def lstat(path,*_,**__):
+            looked.append(path)
+            if missing:raise FileNotFoundError(path)
+            return os.stat_result((mode,0,0,1,0,0,0,0,0,0))
+        self.access=Mock(return_value=True);self.looked=looked
+        with patch.multiple('helper',inspect=Mock(return_value=containers),docker=Mock(side_effect=docker),scoped_classify=Mock(),mount_table=Mock(return_value=[]),refuse_protected_sources=Mock()),\
+             patch('helper.os.lstat',side_effect=lstat),patch('helper.os.path.exists',return_value=True),patch('helper.os.access',self.access),patch('helper.os.path.islink',return_value=False),patch('helper.os.path.isdir',return_value=False),patch('helper.os.geteuid',return_value=0,create=True),\
+             patch('builtins.open',side_effect=AssertionError('the socket is never opened')):
+            return preflight(cfg),cfg
+
+    def test_portainer_socket_bind_is_left_out_of_the_capture_and_recorded_as_a_runtime_dependency(self):
+        selected,cfg=self.preflight_with(self.portainer())
+        self.assertEqual([m['Destination'] for m in selected[0]['Mounts']],['/data'])
+        self.assertEqual(cfg['_runtimeDependencies'],[{'container':'portainer','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}])
+        self.assertFalse(any(call.args[0]=='/var/run/docker.sock' for call in self.access.call_args_list),'the socket is never read')
+
+    def test_the_known_engine_socket_paths_qualify(self):
+        for source in ['/var/run/docker.sock','/run/docker.sock','/run/podman/podman.sock','/var/run/podman/podman.sock','/run/user/1000/docker.sock','/run/user/1000/podman.sock']:
+            selected,cfg=self.preflight_with(self.portainer(source,'/var/run/docker.sock',False))
+            self.assertEqual(len(selected[0]['Mounts']),1,source)
+            self.assertEqual(cfg['_runtimeDependencies'][0]['source'],source);self.assertTrue(cfg['_runtimeDependencies'][0]['readOnly'])
+
+    def test_every_other_system_mount_is_still_refused(self):
+        for source in ['/proc/1/root','/proc','/sys/fs/cgroup','/dev/shm','/dev/kvm','/run/containerd/containerd.sock','/run/mysqld/mysqld.sock','/run','/run/user/1000','/run/user/x/docker.sock','/var/run//docker.sock']:
+            with self.assertRaisesRegex(ValueError,'^System mount is not portable$',msg=source):self.preflight_with(self.portainer(source))
+
+    def test_a_docker_sock_that_is_not_a_socket_or_is_missing_is_still_refused(self):
+        for mode in [FILE_MODE,FOLDER_MODE,0o120777]:
+            with self.assertRaisesRegex(ValueError,'^System mount is not portable$',msg=oct(mode)):self.preflight_with(self.portainer(),mode=mode)
+        with self.assertRaisesRegex(ValueError,'^System mount is not portable$'):self.preflight_with(self.portainer(),missing=True)
+
+    def test_a_socket_at_an_unexpected_path_is_still_refused(self):
+        for source in ['/srv/portainer/docker.sock','/opt/docker.sock','/home/deploy/.docker/run/docker.sock','/var/lib/docker.sock']:
+            with self.assertRaisesRegex(ValueError,'^System mount is not portable$',msg=source):self.preflight_with(self.portainer(source))
+
+    def test_readiness_lists_the_socket_as_not_copied_without_blocking(self):
+        from unittest.mock import Mock
+        def fake_preflight(cfg):
+            cfg['_runtimeDependencies']=[{'container':'portainer','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}]
+            return []
+        with patch.multiple('helper',preflight=Mock(side_effect=fake_preflight),backup_plan=Mock(),health=Mock(return_value=True)):
+            result=readiness({'containers':['portainer'],'maintenance':{}})
+        found=[c for c in result['checks'] if c['name']=='Mounts that are not copied']
+        self.assertEqual(len(found),1);self.assertFalse(found[0]['required'])
+        self.assertIn('/var/run/docker.sock (mounted into portainer)',found[0]['message']);self.assertIn('never copies',found[0]['message'])
+
+    def test_capture_never_archives_the_socket_and_records_it_in_the_manifest(self):
+        import os,collections,helper
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d);cfg={'containers':['portainer'],'stagingRoot':str(base/'staging'),'cleanShutdownConfirmed':True,'maintenance':{}}
+            container={**self.portainer()[0],'SizeRw':0};container['Mounts']=[{**container['Mounts'][0],'Source':str(base/'data')}];container['Config']={'Image':'portainer/portainer-ce:2'}
+            dependency={'container':'portainer','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}
+            def fake_preflight(given):
+                given['_runtimeDependencies']=[dependency];return [container]
+            plan={'fingerprint':'plan','services':[{'container':'portainer','engine':'generic'}],'restartOrder':['portainer']}
+            tars=[];emitted=Mock();definitions=Mock(return_value={})
+            def run(args,**_):
+                if args[0]=='tar':tars.append(list(args))
+                return b'0\tx' if args[0]=='du' else b''
+            def docker(*args):return b'[]' if args[:2]==('image','inspect') else b'snapshot' if args[0]=='commit' else b''
+            with patch.multiple('helper',preflight=Mock(side_effect=fake_preflight),backup_plan=Mock(return_value=plan),online_sqlite_checks=Mock(),create_staging_root=Mock(side_effect=lambda p:pathlib.Path(p).mkdir(parents=True)),docker=Mock(side_effect=docker),mount_exclusions=Mock(return_value={}),atomic_json=Mock(),prepare_database_shutdown=Mock(),shutdown_evidence=Mock(return_value=[]),revalidate_sources=Mock(),restart_services=Mock(),inspect=Mock(return_value=[container]),complete_recovery=Mock(),sync_maintenance_flag=Mock(),artifact_inventory=Mock(return_value={}),run=Mock(side_effect=run),maintenance=Mock(),health=Mock(return_value=True),emit=emitted,package_run_definition=definitions),\
+                 patch('helper.shutil.disk_usage',return_value=collections.namedtuple('Usage','total used free')(1,0,1<<50)),\
+                 patch.object(pathlib.Path,'read_text',return_value='boot'),patch('helper.os.getpgrp',return_value=os.getpid(),create=True),patch('helper.os.fork',return_value=4242,create=True),patch('helper.os.path.commonpath',return_value='/'):
+                capture({'config':cfg,'job':'00000000-0000-4000-8000-000000000000','planFingerprint':'plan'})
+            self.assertFalse(any('docker.sock' in ' '.join(t) for t in tars),'the socket is never archived')
+            manifest=emitted.call_args.kwargs['result']['manifest']
+            self.assertEqual(manifest['runtimeDependencies'],[dependency])
+            self.assertEqual([m['Destination'] for m in manifest['containers'][0]['Mounts']],['/data'])
+            recreated=definitions.call_args.args[0][0]['Mounts']
+            self.assertIn({'Type':'bind','Source':'/var/run/docker.sock','Destination':'/var/run/docker.sock','RW':True},recreated,'the run definition mounts the socket again')
+
 POSIX=__import__('os').name=='posix'
 class PrivilegeBitTests(unittest.TestCase):
     @unittest.skipUnless(POSIX,'Mode bits need a POSIX host')

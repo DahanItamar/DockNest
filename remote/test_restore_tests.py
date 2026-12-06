@@ -177,6 +177,18 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(c['labels'][helper.TEST_LABEL],TID);self.assertEqual(c['labels']['com.docker.compose.project'],'docknest-test-'+TID[:12])
             self.assertEqual(args[-1],'sha256:snap0','created from the snapshot image ID, never a tag')
             self.assertEqual(box.docker.networks,{})
+    def test_a_docker_socket_dependency_is_never_attached_and_is_reported(self):
+        m=manifest();m['runtimeDependencies']=[{'container':'web','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}]
+        with tempfile.TemporaryDirectory() as t,Sandbox(t,m) as box:
+            box.prepare();result=box.restore()
+            self.assertEqual(result['outcome'],'ok',result)
+            [(cid,c)]=box.docker.containers.items()
+            self.assertFalse(any('docker.sock' in part for part in c['args']),'the isolated copy never gets the socket')
+            self.assertIn({'name':'Docker socket','kind':'runtime-socket','target':None,'status':'skipped','detail':'Docker socket not attached in the isolated copy'},result['checks'])
+        m['runtimeDependencies']=[{'container':'web','source':'/etc','destination':'/x','readOnly':False}]
+        with tempfile.TemporaryDirectory() as t,Sandbox(t,m) as box:
+            box.prepare();result=box.restore()
+            self.assertEqual(result['outcome'],'failed',result);self.assertFalse(box.docker.containers)
     def test_grouped_site_uses_fresh_isolated_internal_networks_with_aliases(self):
         with tempfile.TemporaryDirectory() as t,Sandbox(t,manifest(True)) as box:
             box.prepare();result=box.restore()

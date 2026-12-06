@@ -108,6 +108,8 @@
 
 tmpfs, mounts מערכתיים, Docker socket ושירותים חיצוניים אינם נתוני אתר ניידים אוטומטית. המערכת מסווגת אותם ומציגה את התלויות במקום להעתיקם באופן עיוור.
 
+Docker socket: bind מדויק של `/var/run/docker.sock`, `/run/docker.sock` או socket ידוע של Podman או של rootless, שהמקור שלו הוא socket אמיתי, נרשם ב־`manifest.runtimeDependencies` כתלות הרצה. הוא לעולם אינו נפתח, נקרא או מועתק, ואינו חוסם את הגיבוי. שחזור מבודד ובדיקת שחזור אוטומטית לעולם אינם מחברים אותו ומציינים "Docker socket not attached in the isolated copy". העברה לשרת אחר מחברת מחדש את ה־socket של השרת החדש, ונדחית אם אין לו כזה. כל mount אחר תחת `/proc`, `/sys`, `/dev` או `/run`, קובץ בשם `docker.sock` שאינו socket ו־socket בנתיב אחר עדיין נדחים.
+
 ## 7. תהליך גיבוי — העותק המקומי
 
 ### שלב א׳: בדיקות מקדימות כשהאתר עדיין פעיל

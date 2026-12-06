@@ -577,4 +577,73 @@ class OwnershipProbeTests(unittest.TestCase):
         self.assertEqual(target,{'engine':{'mode':'userns'},'filesystem':{'mounts':[]}});fs.assert_called_once_with(['/srv/a'],'/var/lib')
         self.assertEqual(neither,{'engine':{'mode':'userns'}})
 
+SOCKET={'container':'web','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}
+def socket_manifest(dependencies=None):
+    manifest=fixture_manifest();manifest['runtimeDependencies']=[SOCKET] if dependencies is None else dependencies
+    return manifest
+
+@unittest.skipUnless(os.name=='posix','Deploy places files at absolute POSIX paths')
+class RuntimeSocketMoveTests(unittest.TestCase):
+    deploy=DeployRestoreTests.deploy
+    def test_a_move_mounts_the_target_servers_own_socket_and_never_places_an_archive_there(self):
+        for mode in ['test','live']:
+            with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',side_effect=lambda path:path=='/var/run/docker.sock') as present:
+                host,_,_=self.deploy(temporary,mode=mode,manifest=socket_manifest())
+                creates={c[c.index('--name')+1]:c for c in host.calls if c[0]=='create'}
+                self.assertIn('type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock',creates['web'],mode)
+                self.assertFalse(any('docker.sock' in part for part in creates['db']),mode)
+                present.assert_any_call('/var/run/docker.sock')
+                state=json.loads((pathlib.Path(temporary)/'moves'/MOVE/'resources.json').read_text())
+                self.assertFalse(any('docker.sock' in path for path in state['created']['paths']),mode)
+
+    def test_a_move_to_a_server_without_the_socket_is_refused_before_anything_is_placed(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',return_value=False):
+            with self.assertRaisesRegex(ValueError,'/var/run/docker.sock, which this server does not have'):self.deploy(temporary,manifest=socket_manifest())
+            self.assertFalse((pathlib.Path(temporary)/'srv'/'shop').exists())
+            self.assertFalse(any(c[0] in ['load','create','volume'] for c in self.host.calls))
+
+    def test_a_forged_runtime_dependency_is_refused(self):
+        for forged in [{**SOCKET,'source':'/etc'},{**SOCKET,'source':'/srv/docker.sock'},{**SOCKET,'container':'other'},{**SOCKET,'destination':'relative'},{**SOCKET,'readOnly':'no'},'x']:
+            with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',return_value=True):
+                with self.assertRaisesRegex(ValueError,'runtime dependencies',msg=json.dumps(forged)):self.deploy(temporary,manifest=socket_manifest([forged]))
+                self.assertFalse(any(c[0] in ['load','create'] for c in self.host.calls))
+
+    def test_compose_may_mount_only_the_recorded_socket(self):
+        config={'services':{'web':{'volumes':[{'type':'volume','source':'data0'},{'type':'bind','source':'/var/run/docker.sock','target':'/var/run/docker.sock'}]}},'volumes':{'data0':{'name':'shop_data0'}}}
+        helper.check_compose_config(config,['web'],socket_manifest())
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config(config,['web'],fixture_manifest())
+        other={'services':{'web':{'volumes':[{'type':'bind','source':'/run/containerd/containerd.sock','target':'/x'}]}}}
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config(other,['web'],socket_manifest())
+
+    def test_move_facts_never_ask_the_target_for_a_folder_at_the_socket_path(self):
+        container={'Id':'c0','Name':'/web','State':{'Running':True},'Config':{'Labels':{}},'HostConfig':{},'NetworkSettings':{'Networks':{}},
+            'Mounts':[{'Type':'bind','Source':'/srv/web/data','Destination':'/data','RW':True},{'Type':'bind','Source':'/var/run/docker.sock','Destination':'/var/run/docker.sock','RW':True}]}
+        with patch('helper.socket_present',side_effect=lambda path:path=='/var/run/docker.sock'):
+            self.assertEqual(helper.move_bind_sources([container]),['/srv/web/data'])
+
+class RuntimeSocketRestoreTests(unittest.TestCase):
+    def restore(self,manifest):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=pathlib.Path(temporary)/JOB;root.mkdir()
+            (root/'payload.tar.gz').write_bytes(b'payload')
+            host=FakeHost(temporary,manifest)
+            with patch('helper.owned_job_root',return_value=root),patch('helper.shutil.disk_usage',return_value=type('U',(),{'free':10**15})()):
+                patches=host.patches()
+                for item in patches:item.start()
+                try:helper.restore({'job':JOB,'plaintextChecksum':hashlib.sha256(b'payload').hexdigest()})
+                finally:
+                    for item in patches:item.stop()
+            return host
+    def test_an_isolated_restore_never_attaches_the_socket_and_says_so(self):
+        host=self.restore(socket_manifest())
+        self.assertFalse(any('docker.sock' in part for call in host.calls for part in call),'the isolated copy never gets the socket')
+        result=host.result()[-1]['result']
+        self.assertEqual(result['verification']['isolatedRestore']['notAttached'],'Docker socket not attached in the isolated copy')
+        self.assertFalse(result['restoreTested'])
+    def test_a_restore_without_a_socket_dependency_is_unchanged(self):
+        result=self.restore(fixture_manifest()).result()[-1]['result']
+        self.assertNotIn('notAttached',result['verification']['isolatedRestore'])
+    def test_a_forged_runtime_dependency_stops_the_restore(self):
+        with self.assertRaisesRegex(ValueError,'runtime dependencies'):self.restore(socket_manifest([{**SOCKET,'source':'/etc/shadow'}]))
+
 if __name__=='__main__':unittest.main()
