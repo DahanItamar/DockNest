@@ -115,6 +115,17 @@ test('site domains accept copied website URLs and reject credentials or invalid 
   const error=(await rejected.json()).error;assert.ok(error.includes('Enter a domain'));assert.ok(!error.includes('must match pattern'));assert.ok(!error.includes('fixture@example.org'));
  }
 });
+test('site domains strip one trailing dot and refuse malformed domain labels',async()=>{
+ const payload={serverId:host,name:'Malformed domain fixture',config:{containers:['malformed-domain-fixture'],domains:['shop.example.com.','www.shop.example.com','intranet','https://portal.example.com/login']}};
+ const response=await request('/sites',{method:'POST',body:JSON.stringify(payload)});
+ assert.equal(response.status,201);const created=await response.json();
+ assert.deepEqual(created.config.domains,['shop.example.com','www.shop.example.com','intranet','portal.example.com']);
+ for(const domain of ['shop..example.com','.example.com','-','shop-.example.com','-shop.example.com']){
+  const rejected=await request('/sites',{method:'POST',body:JSON.stringify({...payload,config:{...payload.config,domains:[domain]}})});
+  assert.equal(rejected.status,400,domain);
+  const error=(await rejected.json()).error;assert.ok(error.includes('Enter a domain'),domain);
+ }
+});
 test('project file browser rejects malformed paths and operator access before contacting SSH',async()=>{
  const route='/servers/'+host+'/project-files';
  assert.equal((await request(route+'?containers=fixture&path=/tmp/../outside')).status,400);
