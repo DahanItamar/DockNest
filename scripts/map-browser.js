@@ -470,7 +470,7 @@ async function panelChecks(page,scheme){
  assert.equal(await panel.getByText('Discover again').count(),1);
  await size();await shot(page,scheme,'1440-2d-add-server');
  await panel.getByRole('searchbox',{name:'Search'}).fill('crm');
- assert.equal(await panel.locator('.map-row').filter({hasNotText:'New site'}).count(),1,'search filters sites');
+ assert.equal(await panel.locator('.map-row').filter({hasNotText:'New app'}).count(),1,'search filters sites');
  await panel.getByRole('searchbox',{name:'Search'}).fill('');
  const pb=await panel.boundingBox(),nl=await panel.getByText('Not listed?').boundingBox(),da=await panel.getByRole('button',{name:'Discover again'}).boundingBox();
  assert.ok(nl.x-pb.x<=32,'Not listed? on the left');assert.ok(pb.x+pb.width-(da.x+da.width)<=32,'Discover again on the right edge');
