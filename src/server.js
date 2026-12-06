@@ -168,7 +168,7 @@ const siteSchema = z.object({
     maintenanceRequired: z.boolean().default(true),
     maintenanceProbeOrigin:z.boolean().optional(),
     maintenancePublicUrl:healthUrl.optional(),
-    domains: z.array(z.string().max(2048).transform(normalizeDomain).pipe(z.string().max(253).regex(/^[a-zA-Z0-9.-]+$/, 'Enter a domain such as www.blog.example.invalid, or paste an HTTP(S) website URL without login details.'))).max(20).default([]),
+    domains: z.array(z.string().max(2048).transform(normalizeDomain).pipe(z.string().max(253).regex(/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/, 'Enter a domain such as www.blog.example.invalid, or paste an HTTP(S) website URL without login details.'))).max(20).default([]),
     healthUrl: healthUrl.default(''),
     maintenance: z.object({ required: z.boolean(), directory: linuxPath, publicUrl: healthUrl, healthUrl, probeOrigin:z.boolean().default(false),readableFlag:z.boolean().default(false) }).optional(),
   }).superRefine((value,context)=>{
