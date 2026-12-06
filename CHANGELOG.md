@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.10] - 2026-12-06
+
 ### Fixed
 
 - The Domains field of an app now refuses malformed names such as `shop..example.com` or `-`, and strips a trailing dot when saving.
