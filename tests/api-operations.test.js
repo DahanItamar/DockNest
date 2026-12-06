@@ -115,6 +115,26 @@ test('site domains accept copied website URLs and reject credentials or invalid 
   const error=(await rejected.json()).error;assert.ok(error.includes('Enter a domain'));assert.ok(!error.includes('must match pattern'));assert.ok(!error.includes('fixture@example.org'));
  }
 });
+test('site domains accept valid labels and save names and URLs without a trailing dot',async()=>{
+ const maxLabel='a'.repeat(63);
+ const domains=['shop.example.com','www.shop.example.com','intranet','https://shop.example.com/login','Shop.Example.com.','https://www.shop.example.com./login',maxLabel+'.example.com','shop-1.example.com'];
+ const response=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'Valid domains fixture',config:{containers:['valid-domains'],domains}})});
+ assert.equal(response.status,201);
+ assert.deepEqual((await response.json()).config.domains,['shop.example.com','www.shop.example.com','intranet','shop.example.com','shop.example.com','www.shop.example.com',maxLabel+'.example.com','shop-1.example.com']);
+});
+test('site creation and editing reject malformed domain labels with plain guidance',async()=>{
+ const payload={serverId:host,name:'Malformed domains fixture',config:{containers:['malformed-domains'],domains:['shop.example.com']}};
+ const created=await request('/sites',{method:'POST',body:JSON.stringify(payload)});
+ assert.equal(created.status,201);
+ const saved=await created.json();
+ for(const [method,route,container] of [['POST','/sites','invalid-domains'],['PATCH','/sites/'+saved.id,'malformed-domains']]){
+  for(const domain of ['shop..example.com','.example.com','-','shop-.example.com','-shop.example.com','shop.example.com..','a'.repeat(64)+'.example.com']){
+   const response=await request(route,{method,body:JSON.stringify({...payload,config:{containers:[container],domains:['shop.example.com',domain]}})});
+   assert.equal(response.status,400,`${method} ${domain}`);
+   assert.equal((await response.json()).error,'config.domains.1: Enter a domain such as www.blog.example.invalid, or paste an HTTP(S) website URL without login details.');
+  }
+ }
+});
 test('project file browser rejects malformed paths and operator access before contacting SSH',async()=>{
  const route='/servers/'+host+'/project-files';
  assert.equal((await request(route+'?containers=fixture&path=/tmp/../outside')).status,400);
