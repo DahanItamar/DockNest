@@ -71,17 +71,25 @@ Existing alert lines do not get these events automatically. Add them to a line i
 
 ## "Not watching"
 
-The setting shows whether DockNest is watching (`connected`), trying to (`connecting`), or not (`off`), and why:
+The setting shows whether DockNest is watching (`connected`), trying to
+(`connecting`), or not (`off`), and why:
 
-- `Not watching: container recreated.`: Turn self-heal off and on again to pick up the app's current containers.
-- `Not watching: server key changed.`: Check the server and confirm the new key on the server page if the change is expected.
-- `Not watching: server unreachable. Retrying.`: DockNest reconnects on its own, waiting 5 seconds at first and up to 5 minutes between tries.
-- `Not watching: Docker events unreadable.`: Check that Docker runs and that the server's Docker is supported.
+- `Not watching: container recreated.`: Turn self-heal off and on again to pick
+  up the app's current containers.
+- `Not watching: server key changed.`: Check the server and confirm the new key
+  on the server page if the change is expected.
+- `Not watching: server unreachable. Retrying.`: DockNest reconnects on its
+  own, waiting 5 seconds at first and up to 5 minutes between tries.
+- `Not watching: Docker events unreadable.`: Check that Docker runs and that
+  the server's Docker is supported.
 - `Not watching: stream ended. Reconnecting.`: DockNest reconnects on its own.
 - `Not watching: DockNest worker is off.`: Start the worker.
-- `Not watching: no health check.`: Add a Docker health check to the app's container.
-- `Not watching: no containers.`: Add a container to the app.
-- `Not watching: this server already watches 50 containers.`: Turn self-heal off for another app on that server.
+- `Not watching: no health check.`: Add a Docker health check to the app's
+  container.
+- `Not watching: no containers.`: This app is a static site. Self-heal watches
+  containers, so it does not apply here.
+- `Not watching: this server already watches 50 containers.`: Turn self-heal
+  off for another app on that server.
 
 ## Server settings to check
 
