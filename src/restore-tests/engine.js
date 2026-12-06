@@ -38,7 +38,7 @@ export function plainReason(text, fallback = 'The test could not finish.') {
   value = value.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]').replace(/(?:\/[\w.@%+-]+){2,}\/?/g, '[path]');
   return value.length > 300 ? value.slice(0, 297) + '...' : value;
 }
-const CHECK_KINDS = new Set(['package', 'authentic', 'running', 'health', 'stable', 'database', 'sqlite', 'dump', 'http', 'static-files', 'keys']);
+const CHECK_KINDS = new Set(['package', 'authentic', 'running', 'health', 'stable', 'database', 'sqlite', 'dump', 'http', 'static-files', 'keys', 'runtime-socket']);
 const CHECK_STATUS = new Set(['passed', 'failed', 'skipped', 'not-configured']);
 function cleanChecks(list) {
   const checks = [];
@@ -138,10 +138,11 @@ function evidenceFor(test, result, failedStep, checks) {
   const evidence = [];
   const authentic = checks.find(item => item.kind === 'authentic');
   if (authentic?.status === 'passed') evidence.push(['integrity', { ...base, status: 'passed' }]);
-  if (result === 'passed') evidence.push(['isolatedRestore', { ...base, status: 'passed' }]);
+  const socketless = checks.some(item => item.kind === 'runtime-socket');
+  if (result === 'passed') evidence.push(['isolatedRestore', { ...base, status: 'passed', ...(socketless ? { notAttached: 'Docker socket not attached in the isolated copy' } : {}) }]);
   else if (failedStep !== 'copy_backup') evidence.push(['isolatedRestore', { ...base, status: 'failed', failedStep }]);
   const data = checks.filter(item => ['database', 'sqlite'].includes(item.kind));
-  if (data.length) evidence.push(['application', { ...base, status: data.every(item => item.status === 'passed') ? (result === 'passed' ? 'passed' : 'partial') : 'failed', scope: 'configured database checks; application workflows need separate review' }]);
+  if (data.length) evidence.push(['application', { ...base, status: data.every(item => item.status === 'passed') ? (result === 'passed' && !socketless ? 'passed' : 'partial') : 'failed', scope: 'configured database checks; application workflows need separate review' }]);
   return evidence;
 }
 function conclude(test, result, { step = test.step, reason = null, checks = [] } = {}) {

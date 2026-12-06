@@ -124,6 +124,10 @@ export function evaluateMove(facts, options = {}) {
     const sameServer = source.id === target.id;
     const dockerBlocked = checks.some(item => item.id === 'docker' && item.status === 'block');
     const unverified = (id, title, what, where = target.name) => add(id, 'block', title, `DockNest could not check ${what} on ${where}. Update DockNest on both servers, then check again.`);
+    if (docker && !sameServer && site.runtimeSockets?.length) {
+      if (!Array.isArray(target.socketProblems)) unverified('runtime-socket', 'Container engine socket', 'the container engine socket');
+      else for (const item of target.socketProblems) add('runtime-socket', 'block', 'Container engine socket', `${site.name} mounts the container engine socket ${item.source}, which ${target.name} cannot provide for it. Start the container engine on ${target.name}, or move this app by hand.`);
+    }
     const MODES = ['none', 'userns', 'rootless'], sourceMode = source.ownership?.engine?.mode, targetMode = target.ownership?.engine?.mode;
     if (docker && !dockerBlocked && !sameServer) {
       if (!MODES.includes(sourceMode)) unverified('owner-map', 'Owners and groups', 'which user IDs Docker uses', source.name);

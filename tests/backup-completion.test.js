@@ -103,6 +103,13 @@ test('a backup that did not copy protected mounts says so in plain words on the 
  assert.match(text,/^Not copied: \/home\/git\/\.ssh \(mounted into gitea\); \/etc\/ssh\. /);assert.match(text,/recover them separately/);
  assert.ok(protectedMountWarning([{source:'/x'.repeat(2000),container:'c'.repeat(500)}]).length<1000,'source-supplied names are bounded');
 });
+test('a backup that left out the container engine socket says so on the job result',async()=>{
+ const {runtimeDependencyWarning}=await import('../src/engine.js');
+ assert.equal(runtimeDependencyWarning(undefined),null);assert.equal(runtimeDependencyWarning([]),null);
+ const text=runtimeDependencyWarning([{container:'portainer',source:'/var/run/docker.sock',destination:'/var/run/docker.sock',readOnly:false}]);
+ assert.match(text,/^Not copied: \/var\/run\/docker\.sock \(mounted into portainer\)\. This is the container engine socket, which DockNest never copies\./);
+ assert.match(text,/isolated restore copy runs without it/);
+});
 test('key folders left out of a copied mount are named on the job result',async()=>{
  const {protectedPathWarning}=await import('../src/engine.js');
  assert.equal(protectedPathWarning(undefined),null);assert.equal(protectedPathWarning([]),null);assert.equal(protectedPathWarning([{path:7}]),null);

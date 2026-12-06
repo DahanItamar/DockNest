@@ -127,6 +127,18 @@ test('a Docker test runs every step as short jobs, passes, writes evidence and c
   assert.throws(() => db.prepare('DELETE FROM restore_test_steps WHERE test_id=?').run(testId), /append-only/);
 });
 
+test('an app that mounts the Docker socket is tested without it, says so and is not counted as fully tested', async () => {
+  const f = fixture('socket');
+  answers['restore-test-run:restore'] = () => ({ outcome: 'ok', kind: 'docker', containers: 2, running: 2, networkMode: 'isolated-internal', mailBlocked: false, checks: [{ name: 'Package complete', kind: 'package', target: null, status: 'passed', detail: null }, { name: 'Docker socket', kind: 'runtime-socket', target: null, status: 'skipped', detail: 'Docker socket not attached in the isolated copy' }] });
+  const { id: testId } = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'admin-1' });
+  const done = await drive(testId);
+  assert.equal(done.result, 'passed');
+  assert.deepEqual(done.checks.find(check => check.kind === 'runtime-socket'), { name: 'Docker socket', kind: 'runtime-socket', target: null, status: 'skipped', detail: 'Docker socket not attached in the isolated copy' });
+  const evidence = backupVerification(f.backupId);
+  assert.equal(evidence.isolatedRestore.notAttached, 'Docker socket not attached in the isolated copy');
+  assert.equal(evidence.application.status, 'partial', 'database checks alone do not make a socket app fully tested');
+});
+
 test('a static site passes on its digest and skips the container steps', async () => {
   const f = fixture('static', { kind: 'static', containers: [] });
   answers['restore-test-run:restore'] = () => ({ outcome: 'ok', kind: 'static', checks: [{ name: 'Static files', kind: 'static-files', target: null, status: 'passed', detail: '12 files match' }] });

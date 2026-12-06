@@ -309,3 +309,14 @@ test('a partly scanned folder is a warning that says so', () => {
   const result = evaluateMove(facts(f => { f.source.ownership.modes.truncated = true; f.source.ownership.modes.scanned = 20000; }));
   assert.deepEqual(own(result).map(item => [item.id, item.status]), [['file-mode', 'warn']]); assert.match(own(result)[0].text, /first 20000 files/);
 });
+
+test('an app that mounts the container engine socket is checked on the new server before the move starts', () => {
+  const socket = [{ container: 'shop-web', source: '/var/run/docker.sock', destination: '/var/run/docker.sock', readOnly: false }];
+  assert.equal(only(evaluateMove(facts(f => { f.site.runtimeSockets = socket; f.target.socketProblems = []; })), 'runtime-socket').length, 0);
+  const missing = evaluateMove(facts(f => { f.site.runtimeSockets = socket; f.target.socketProblems = [{ source: '/var/run/docker.sock', problem: 'This app mounts the container engine socket /var/run/docker.sock, which this server does not have. Start the container engine on this server, or move this app by hand.' }]; }));
+  assert.equal(missing.verdict, 'blocked');
+  assert.deepEqual(only(missing, 'runtime-socket').map(item => [item.status, item.text]), [['block', 'Shop mounts the container engine socket /var/run/docker.sock, which new-srv cannot provide for it. Start the container engine on new-srv, or move this app by hand.']]);
+  const older = evaluateMove(facts(f => { f.site.runtimeSockets = socket; }));
+  assert.deepEqual(only(older, 'runtime-socket').map(item => item.status), ['block'], 'a target helper that cannot check the socket blocks the move');
+  assert.equal(only(evaluateMove(facts()), 'runtime-socket').length, 0);
+});

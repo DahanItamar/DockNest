@@ -45,6 +45,10 @@ the feature was not claimed as validated at first. It was validated in 2.13.1 on
 - Apps whose backup excludes paths marked `requiredForRestore` (external storage) are skipped with the reason "This
   app needs external storage that a restore test cannot attach." Reviewed read-only external mappings are out of scope
   for 2.9.0.
+- An app that mounts the Docker socket (`/var/run/docker.sock` or another engine socket, see
+  [backup format](backup-format.md)) is tested without it, because the socket would give the copy control of the test
+  server's containers. The test lists a skipped check "Docker socket not attached in the isolated copy", and the
+  backup is not counted as fully tested: the application check is at most partial.
 
 ## Which backup and when
 

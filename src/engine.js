@@ -310,6 +310,10 @@ export function protectedMountWarning(items){
  const list=notCopiedList(items,'source');
  return list&&`${list} These mounts hold passwords, sudo rules or SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.`;
 }
+export function runtimeDependencyWarning(items){
+ const list=notCopiedList(items,'source');
+ return list&&`${list} This is the container engine socket, which DockNest never copies. An isolated restore copy runs without it; a move or a restore by hand mounts the target server's own socket.`;
+}
 export function protectedPathWarning(items){
  const list=notCopiedList(items,'path');
  return list&&`${list} These folders hold SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.`;
@@ -498,6 +502,7 @@ export async function executeJob(job){
   if(result.manifest.restoreReferences)manifest.restoreReferences=result.manifest.restoreReferences;
   if(result.manifest.probePolicyFallback)manifest.probePolicyFallback=result.manifest.probePolicyFallback;
   if(result.manifest.onlineDumpFallbacks)manifest.onlineDumpFallbacks=result.manifest.onlineDumpFallbacks;
+  if(Array.isArray(result.manifest.runtimeDependencies)&&result.manifest.runtimeDependencies.length)manifest.runtimeDependencies=result.manifest.runtimeDependencies.slice(0,90).filter(item=>item&&typeof item.source==='string'&&typeof item.destination==='string').map(item=>({container:String(item.container??'').slice(0,128),source:item.source.slice(0,512),destination:item.destination.slice(0,4096),readOnly:item.readOnly===true}));
   if(keyProof){manifest.keys=keyProof.keys;manifest.keysServerId=server.id;manifest.keysCheck=fingerprintKeyCheck(server.id);}
   if(captured.adjusted)manifest.sourceClock={reportedCapturedAt:Number.isFinite(result.manifest.capturedAt)?result.manifest.capturedAt:null,adjusted:true};
   const chain=chainRecord(decision,result.manifest,{serverId:site.server_id,mainTargetId:targetIdOfPath(directory),plan});
@@ -517,6 +522,7 @@ export async function executeJob(job){
   const warnings=probeWarnings(job.id,manifest.probePolicyFallback);
   const notCopied=protectedMountWarning(manifest.protectedMounts);if(notCopied)warnings.push(notCopied);
   const keysNotCopied=protectedPathWarning(manifest.protectedPaths);if(keysNotCopied)warnings.push(keysNotCopied);
+  const socketNotCopied=runtimeDependencyWarning(manifest.runtimeDependencies);if(socketNotCopied)warnings.push(socketNotCopied);
   if(captured.adjusted)warnings.push('Source server clock: the reported capture time was outside this job\'s run, so the DockNest server time was recorded. Check the source server clock (NTP).');
   if(decision&&!chain)warnings.push('Incremental backups: the server made a standard full backup. Check that the app server can run the current helper.');
   warnings.push(...onlineDumpWarnings(site.config,{incremental:!!decision,move:!!jobDetails.moveId,fallbacks:manifest.onlineDumpFallbacks}));
