@@ -14,6 +14,7 @@ MYSQL_DUMP_OPTIONS=('--single-transaction','--quick','--routines','--events','--
 MYSQL_SYSTEM_SCHEMAS="('mysql','sys','information_schema','performance_schema')"
 
 class MysqlEngine(SqlEngine):
+    servers=('mysqld','mariadbd')
     version_pattern=r'Ver\s+(\d+\.\d+(?:\.\d+)?)'
     dump_format='mysqldump SQL of all databases in one transaction'
     dump_config=('mysqld-auto.cnf','.my-healthcheck.cnf')
