@@ -5,7 +5,7 @@ Builds on [moving-sites.md](moving-sites.md) (deploy journal, Compose allow-list
 on server), [restore-tests.md](restore-tests.md), [safe-edit.md](safe-edit.md) (the privilege gate) and
 [alert-channels.md](alert-channels.md) (Connections, sealed secrets).
 
-The "+" beside a server on the Map offers **New site**. The owner gives a Compose file or a Git repository and a domain.
+The "+" beside a server on the Map offers **New app**. The owner gives a Compose file or a Git repository and a domain.
 DockNest checks the server, deploys the site, sets up nginx and a certificate (offering to install missing tools with
 the existing install flow), and turns on backups and restore tests from the first day.
 
