@@ -192,6 +192,14 @@ class ServiceContractTests(unittest.TestCase):
             with patch('helper.run',side_effect=fake):
                 self.assertEqual(service_contracts({},[c])[0]['engine'],engine)
                 with self.assertRaisesRegex(ValueError,'does not match the installed binary'):service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])
+    def test_starting_container_counts_an_installed_engine_as_running(self):
+        c,fake=self.installed_engine('example/allinone:1.0','redis-server',b'Redis server v=7.4.7 sha=0 bits=64',['/usr/bin/python3 /usr/bin/supervisord -c /etc/supervisor.conf'])
+        c['State']['Health']={'Status':'starting'}
+        with patch('helper.run',side_effect=fake):
+            self.assertEqual(service_contracts({},[c])[0]['engine'],'redis')
+            with self.assertRaisesRegex(ValueError,'does not match the installed binary'):service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])
+        c['State']['Health']={'Status':'healthy'}
+        with patch('helper.run',side_effect=fake):self.assertEqual(service_contracts({},[c])[0]['engine'],'generic')
     def test_database_image_names_fail_closed(self):
         from helper import image_looks_like_database as db
         tools=['postgres-exporter','quay.io/prometheuscommunity/postgres-exporter:v0.15.0','oliver006/redis_exporter:v1.58','rediscommander/redis-commander:latest','ghcr.io/joeferner/redis-commander@sha256:'+'a'*64,'mongo-express:1.0','prom/mysqld-exporter','registry.local:5000/team/mysql-backup:1.2','prodrigestivill/postgres-backup-local:16','redis/redisinsight:2.4','mariadb-backup','elasticsearch-exporter','Postgres-Exporter:LATEST','tiredofit/db-backup:4','adminer','nginx:1.27','']

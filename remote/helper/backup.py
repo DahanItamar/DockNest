@@ -223,7 +223,7 @@ def service_contracts(cfg,containers):
             processes=False
             for name,native in ENGINES.items():
                 version=native.detect(c['Id']) if native.detectable(hint,engine) else None
-                if version and processes is False:processes=running_processes(c['Id'])
+                if version and processes is False:processes=None if (c['State'].get('Health') or {}).get('Status')=='starting' else running_processes(c['Id'])
                 if version and (processes is None or processes&set(native.servers)):detected=name;break
             if not detected:version=None
         if detected and engine not in ['auto',detected]:raise ValueError('Declared database engine does not match the installed binary')
