@@ -56,7 +56,7 @@ try {
   const open = async (width, scheme, signedIn = true) => {
     const context = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme: scheme, reducedMotion: 'reduce' });
     if (signedIn) await context.addCookies([{ name: 'dbm_session', value: token, url: base }]);
-    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch {  } }, scheme);
+    await context.addInitScript(value => { try { localStorage.setItem('docknest-theme', value); } catch { } }, scheme);
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     page.on('pageerror', error => failures.push('pageerror: ' + error.message));
     await page.goto(base);
@@ -84,7 +84,13 @@ try {
     await go(page, 'Apps & Schedules');
     await page.getByRole('button', { name: 'Add app', exact: true }).waitFor();
     await scan(page, `Apps & Schedules (${pass})`);
-
+    await page.getByRole('button', { name: 'More actions for Shop', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Restore tests', exact: true }).click();
+    const restoreTests = page.getByRole('dialog', { name: 'Restore tests' });
+    await restoreTests.locator('form.rt-form').waitFor();
+    await scan(page, `Restore tests (${pass})`);
+    await page.keyboard.press('Escape');
+    await restoreTests.waitFor({ state: 'detached' });
     await go(page, 'Map');
     if (width >= 768) { const site = page.locator('.map-site[data-site="site-1"]'); await site.waitFor(); await scan(page, `Map (${pass})`); await site.focus(); await page.keyboard.press('Enter'); await page.locator('.map-panel').waitFor(); }
     else { await page.locator('.map-list').waitFor(); await scan(page, `Map (${pass})`); await page.getByRole('listitem').filter({ hasText: 'Shop' }).getByRole('button', { name: 'Details' }).first().click(); await page.getByRole('dialog').waitFor(); }
@@ -112,6 +118,19 @@ try {
     await go(page, 'Update Center');
     await page.getByRole('heading', { name: /Update Center/ }).first().waitFor();
     await scan(page, `Update Center (${pass})`);
+
+    await go(page, 'Connections');
+    await page.locator('.cx-page').waitFor();
+    await scan(page, `Connections (${pass})`);
+    const newConnection = page.getByRole('button', { name: 'New connection', exact: true }).first();
+    await newConnection.waitFor();
+    await newConnection.click();
+    const connectionDialog = page.getByRole('dialog', { name: 'New connection' });
+    await connectionDialog.waitFor();
+    await connectionDialog.locator('form.cx-form').waitFor();
+    await scan(page, `New connection (${pass})`);
+    await page.keyboard.press('Escape');
+    await connectionDialog.waitFor({ state: 'detached' });
 
     await page.getByRole('button', { name: 'Open account preferences' }).click();
     const row = page.locator('.bd-row');
