@@ -245,11 +245,14 @@ Collapsed by default and pre-filled; most moves need no changes here.
   `/nix`, `~/.config` or `~/bin`, is refused, and the app is moved by hand.
 
   A bind mount of password files, sudo rules or SSH or GPG keys is not copied by backups, so a move refuses an app that
-  has one. A bind of the Docker socket (`/var/run/docker.sock` or another engine socket) is not copied either: the
-  moved app mounts the new server's own socket again, from its Compose files or from the mount recorded in the
-  backup, and nothing is written at the socket path. A move to a server that has no such socket is refused: "This app mounts the container
-  engine socket /var/run/docker.sock, which this server does not have. Start Docker on this server, or move this app
-  by hand." `.ssh` and `.gnupg` folders inside a copied bind mount are left out of backups (2.12.1), so the moved copy
+  has one. A bind of the Docker socket (`/var/run/docker.sock` or another engine socket) is not copied either. The
+  test copy runs without it, and the move result says "Docker socket not attached in the test copy"; a Compose app's
+  test copy is then created from the backup instead of its Compose files. The live copy mounts the new server's own
+  socket again, from its Compose files (only on the service that had it) or from the mount recorded in the backup.
+  Nothing is written at the socket path. The preview checks the new server first: a server without that socket, or
+  a rootless socket under `/run/user/<uid>/` that does not belong to that user's own rootless engine, is refused with
+  "Start the container engine on the new server, or move this app by hand." The deploy checks the socket again
+  before it creates the containers. `.ssh` and `.gnupg` folders inside a copied bind mount are left out of backups (2.12.1), so the moved copy
   has none; the backup's warning names them. Restored files never keep setuid or setgid bits (2.12.1). A backup that
   names the host network or another container's network, or a relative or `..` configuration path, is refused. Other
   spellings (`//`, `./`, a trailing `/`) are normalised first. Settings are rewritten only in files the move placed.

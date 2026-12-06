@@ -10,7 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The Map now labels the Compose and Git launch action and dialog "New app".
 - The Notification center's Folder and Filter sheets keep keyboard focus inside, so Tab and Shift+Tab move between their controls instead of into the page behind the overlay.
 - Messages from the server helper now say "app" instead of "site", like the rest of the dashboard since 3.0.8. Static nginx sites keep their name.
-- Apps that mount the Docker socket, such as Portainer, can now be backed up. The socket is a runtime dependency: it is never copied, and the backup and readiness check say so. A move mounts the new server's own socket again, and an isolated restore or restore test runs without it and says "Docker socket not attached in the isolated copy". Every other system mount is still refused. Reported by [@moslemaminian](https://github.com/moslemaminian) in [#337](https://github.com/DahanItamar/DockNest/issues/337).
+- Apps that mount the Docker socket, such as Portainer, can now be backed up. The socket is a runtime dependency: it is never copied, and the backup and readiness check say so. A move checks the new server for the socket first and mounts that server's own socket in the live copy only; the move's test copy, an isolated restore and a restore test run without it and say so. Every other system mount is still refused. Reported by [@moslemaminian](https://github.com/moslemaminian) in [#337](https://github.com/DahanItamar/DockNest/issues/337).
 
 ## [3.0.9] - 2026-12-05
 

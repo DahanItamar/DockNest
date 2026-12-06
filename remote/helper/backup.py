@@ -9,8 +9,8 @@ from .guides import (
 from .paths import (
     READINESS_SCAN_ENTRIES, classify_source, excluded_path, guarded_mount, lexical, mount_exclusions, mount_table,
     protected_mount, protected_mount_warning, protected_mounts, protected_path_warning, protected_paths,
-    refuse_protected_sources, runtime_dependency_warning, runtime_sockets, scoped_classify, source_archive, source_archive_command,
-    with_runtime_sockets, within, without_runtime_sockets)
+    refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
+    split_runtime_sockets, with_runtime_sockets, within)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
 from .databases import (
@@ -394,7 +394,7 @@ def preflight(cfg):
     profile=cfg.get('shutdownProfile','generic')
     if profile not in ['generic','postgres','mysql']:raise ValueError('Unsupported shutdown profile')
     if profile=='generic' and not cfg.get('cleanShutdownConfirmed'):raise ValueError('Generic shutdown requires explicit application clean-shutdown confirmation')
-    cs=inspect(ids);cfg['_runtimeDependencies']=runtime_sockets(cs);cs=without_runtime_sockets(cs)
+    cs,cfg['_runtimeDependencies']=split_runtime_sockets(inspect(ids))
     selected={c['Id'] for c in cs};exclusions=mount_exclusions(cfg,cs)
     if not runtime_is_default(current_runtime()) and any(systemd_unit(c) for c in cs):raise ValueError('A container managed by a systemd unit (a quadlet) cannot be backed up yet. Its unit would have to be stopped and started by DockNest.')
     others=docker('ps','-q').decode().split()

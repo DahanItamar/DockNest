@@ -36,6 +36,7 @@ def protected_mount_warning(items):
 RUNTIME_SOCKETS=('/var/run/docker.sock','/run/docker.sock','/run/podman/podman.sock','/var/run/podman/podman.sock')
 RUNTIME_USER_SOCKET=re.compile(r'/run/user/[0-9]+/(?:docker|podman)\.sock')
 RUNTIME_SOCKET_NOT_ATTACHED='Docker socket not attached in the isolated copy'
+RUNTIME_SOCKET_NOT_IN_TEST='Docker socket not attached in the test copy'
 def runtime_socket_path(source):
     return isinstance(source,str) and (source in RUNTIME_SOCKETS or bool(RUNTIME_USER_SOCKET.fullmatch(source)))
 def socket_present(source):
@@ -43,10 +44,19 @@ def socket_present(source):
     except (OSError,ValueError,TypeError):return False
 def runtime_socket(m):
     return isinstance(m,dict) and m.get('Type')=='bind' and runtime_socket_path(m.get('Source')) and socket_present(m['Source'])
+def known_socket_mount(m):
+    return isinstance(m,dict) and m.get('Type')=='bind' and runtime_socket_path(m.get('Source'))
+def split_runtime_sockets(containers):
+    kept=[];found=[]
+    for c in containers:
+        mounts=[]
+        for m in c.get('Mounts') or []:
+            if runtime_socket(m):found.append({'container':c.get('Name','').lstrip('/'),'source':m['Source'],'destination':m.get('Destination',''),'readOnly':not m.get('RW',True)})
+            else:mounts.append(m)
+        kept.append({**c,'Mounts':mounts})
+    return kept,found
 def runtime_sockets(containers):
-    return [{'container':c.get('Name','').lstrip('/'),'source':m['Source'],'destination':m.get('Destination',''),'readOnly':not m.get('RW',True)} for c in containers for m in c.get('Mounts') or [] if runtime_socket(m)]
-def without_runtime_sockets(containers):
-    return [{**c,'Mounts':[m for m in c.get('Mounts') or [] if not runtime_socket(m)]} for c in containers]
+    return split_runtime_sockets(containers)[1]
 def with_runtime_sockets(c,dependencies):
     name=c.get('Name','').lstrip('/')
     return {**c,'Mounts':list(c.get('Mounts') or [])+[{'Type':'bind','Source':item['source'],'Destination':item['destination'],'RW':not item['readOnly']} for item in dependencies if item['container']==name]}

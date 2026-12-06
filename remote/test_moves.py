@@ -580,46 +580,131 @@ class OwnershipProbeTests(unittest.TestCase):
 SOCKET={'container':'web','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}
 def socket_manifest(dependencies=None):
     manifest=fixture_manifest();manifest['runtimeDependencies']=[SOCKET] if dependencies is None else dependencies
+    for c in manifest['containers']:c['Config']['Labels']['com.docker.compose.service']=c['Name'].lstrip('/')
     return manifest
+def socket_stat(mode=0o140660,uid=0):return os.stat_result((mode,0,0,1,uid,0,0,0,0,0))
+REAL_SOCKET_PROBLEM=getattr(helper,'target_socket_problem',None)
+def no_socket(path,*_):raise FileNotFoundError(path)
+COMPOSE={'project':'shop','workingDir':'/srv/shop','files':['/srv/shop/compose.yaml'],'services':{'web':'web','db':'db'}}
 
 @unittest.skipUnless(os.name=='posix','Deploy places files at absolute POSIX paths')
 class RuntimeSocketMoveTests(unittest.TestCase):
-    deploy=DeployRestoreTests.deploy
-    def test_a_move_mounts_the_target_servers_own_socket_and_never_places_an_archive_there(self):
-        for mode in ['test','live']:
-            with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',side_effect=lambda path:path=='/var/run/docker.sock') as present:
-                host,_,_=self.deploy(temporary,mode=mode,manifest=socket_manifest())
-                creates={c[c.index('--name')+1]:c for c in host.calls if c[0]=='create'}
-                self.assertIn('type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock',creates['web'],mode)
-                self.assertFalse(any('docker.sock' in part for part in creates['db']),mode)
-                present.assert_any_call('/var/run/docker.sock')
-                state=json.loads((pathlib.Path(temporary)/'moves'/MOVE/'resources.json').read_text())
-                self.assertFalse(any('docker.sock' in path for path in state['created']['paths']),mode)
+    def deploy(self,temporary,mode='test',manifest=None,extra=None):
+        base=pathlib.Path(temporary);manifest=manifest or socket_manifest()
+        for c in manifest['containers']:
+            for m in c['Mounts']:
+                if m['Type']=='bind':m['Source']=str(base/'srv'/'shop'/'config.txt')
+        root=base/'staging'/JOB;root.mkdir(parents=True);(root/'payload.tar.gz').write_bytes(b'payload')
+        host=FakeHost(temporary,manifest);self.host=host;self.compose_runs=[]
+        def compose_up(*args,**_):self.compose_runs.append(args);raise AssertionError('docker compose must not run')
+        with patch('helper.owned_job_root',return_value=root),patch('helper.MOVES_ROOT',base/'moves'),patch('helper.shutil.disk_usage',return_value=type('U',(),{'free':10**15})()),patch('helper.shutil.which',return_value=None),patch('helper.move_root_allowed',return_value=True),patch('helper.compose_up',side_effect=compose_up):
+            patches=host.patches()
+            for item in patches:item.start()
+            try:helper.deploy_restore({'moveId':MOVE,'job':JOB,'mode':mode,'plaintextChecksum':hashlib.sha256(b'payload').hexdigest(),'portMap':[{'from':8080,'to':8081,'containerPort':8080,'protocol':'tcp'}],
+                'networks':[{'name':'shop_default','driver':'bridge','labels':{'com.docker.compose.project':'shop'}}],**(extra or {})})
+            finally:
+                for item in patches:item.stop()
+        state=json.loads((base/'moves'/MOVE/'resources.json').read_text())
+        return {c[c.index('--name')+1]:c for c in host.calls if c[0]=='create'},state
+
+    def test_a_live_move_mounts_the_target_servers_own_socket_and_never_places_an_archive_there(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',return_value=None) as checked:
+            creates,state=self.deploy(temporary,mode='live')
+            self.assertIn('type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock',creates['web'])
+            self.assertFalse(any('docker.sock' in part for part in creates['db']))
+            self.assertGreaterEqual(checked.call_count,2,'checked before placing anything and again right before the containers are created')
+            self.assertFalse(any('docker.sock' in path for path in state['created']['paths']))
+            self.assertNotIn('notAttached',state['deployed']['live'])
+
+    def test_a_test_copy_never_gets_the_socket_and_says_so(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',return_value=None):
+            creates,state=self.deploy(temporary,mode='test')
+            self.assertFalse(any('docker.sock' in part for call in creates.values() for part in call))
+            self.assertEqual(state['deployed']['test']['notAttached'],'Docker socket not attached in the test copy')
+
+    def test_a_compose_test_copy_of_a_socket_app_is_created_without_the_compose_files(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',return_value=None):
+            creates,state=self.deploy(temporary,mode='test',extra={'compose':COMPOSE})
+            self.assertEqual(self.compose_runs,[])
+            self.assertEqual(sorted(creates),['db','web'])
+            self.assertFalse(any('docker.sock' in part for call in creates.values() for part in call))
+            self.assertEqual(state['deployed']['test']['method'],'docker-create')
 
     def test_a_move_to_a_server_without_the_socket_is_refused_before_anything_is_placed(self):
-        with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',return_value=False):
-            with self.assertRaisesRegex(ValueError,'/var/run/docker.sock, which this server does not have'):self.deploy(temporary,manifest=socket_manifest())
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',side_effect=lambda source:REAL_SOCKET_PROBLEM(source,lstat=no_socket)):
+            with self.assertRaisesRegex(ValueError,'/var/run/docker.sock, which this server does not have. Start the container engine on this server'):self.deploy(temporary,mode='live')
             self.assertFalse((pathlib.Path(temporary)/'srv'/'shop').exists())
             self.assertFalse(any(c[0] in ['load','create','volume'] for c in self.host.calls))
 
+    def test_a_socket_that_disappears_during_the_move_stops_it_before_the_containers_are_created(self):
+        answers=iter([None,'gone'])
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',side_effect=lambda source:next(answers)):
+            with self.assertRaisesRegex(ValueError,'gone'):self.deploy(temporary,mode='live')
+            self.assertFalse(any(c[0]=='create' for c in self.host.calls))
+
     def test_a_forged_runtime_dependency_is_refused(self):
         for forged in [{**SOCKET,'source':'/etc'},{**SOCKET,'source':'/srv/docker.sock'},{**SOCKET,'container':'other'},{**SOCKET,'destination':'relative'},{**SOCKET,'readOnly':'no'},'x']:
-            with tempfile.TemporaryDirectory() as temporary,patch('helper.socket_present',return_value=True):
-                with self.assertRaisesRegex(ValueError,'runtime dependencies',msg=json.dumps(forged)):self.deploy(temporary,manifest=socket_manifest([forged]))
+            with tempfile.TemporaryDirectory() as temporary,patch('helper.target_socket_problem',return_value=None):
+                with self.assertRaisesRegex(ValueError,'runtime dependencies',msg=json.dumps(forged)):self.deploy(temporary,mode='live',manifest=socket_manifest([forged]))
                 self.assertFalse(any(c[0] in ['load','create'] for c in self.host.calls))
 
-    def test_compose_may_mount_only_the_recorded_socket(self):
-        config={'services':{'web':{'volumes':[{'type':'volume','source':'data0'},{'type':'bind','source':'/var/run/docker.sock','target':'/var/run/docker.sock'}]}},'volumes':{'data0':{'name':'shop_data0'}}}
-        helper.check_compose_config(config,['web'],socket_manifest())
-        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config(config,['web'],fixture_manifest())
-        other={'services':{'web':{'volumes':[{'type':'bind','source':'/run/containerd/containerd.sock','target':'/x'}]}}}
-        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config(other,['web'],socket_manifest())
+class RuntimeSocketMoveUnitTests(unittest.TestCase):
+    def test_compose_may_mount_the_recorded_socket_only_on_the_recorded_service(self):
+        web={'volumes':[{'type':'volume','source':'data0'},{'type':'bind','source':'/var/run/docker.sock','target':'/var/run/docker.sock'}]}
+        helper.check_compose_config({'services':{'web':web},'volumes':{'data0':{'name':'shop_data0'}}},['web'],socket_manifest())
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config({'services':{'web':web},'volumes':{'data0':{'name':'shop_data0'}}},['web'],fixture_manifest())
+        db={'volumes':[{'type':'volume','source':'data1'},{'type':'bind','source':'/var/run/docker.sock','target':'/var/run/docker.sock'}]}
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config({'services':{'db':db},'volumes':{'data1':{'name':'shop_data1'}}},['db'],socket_manifest())
+        elsewhere={'volumes':[{'type':'bind','source':'/var/run/docker.sock','target':'/elsewhere.sock'}]}
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config({'services':{'web':elsewhere}},['web'],socket_manifest())
+        other={'volumes':[{'type':'bind','source':'/run/containerd/containerd.sock','target':'/x'}]}
+        with self.assertRaisesRegex(ValueError,'not in the backup'):helper.check_compose_config({'services':{'web':other}},['web'],socket_manifest())
 
-    def test_move_facts_never_ask_the_target_for_a_folder_at_the_socket_path(self):
-        container={'Id':'c0','Name':'/web','State':{'Running':True},'Config':{'Labels':{}},'HostConfig':{},'NetworkSettings':{'Networks':{}},
-            'Mounts':[{'Type':'bind','Source':'/srv/web/data','Destination':'/data','RW':True},{'Type':'bind','Source':'/var/run/docker.sock','Destination':'/var/run/docker.sock','RW':True}]}
+    def test_known_socket_paths_are_never_offered_as_folders_even_when_they_are_not_sockets_now(self):
+        mounts=[{'Type':'bind','Source':'/srv/web/data','Destination':'/data','RW':True}]+[{'Type':'bind','Source':source,'Destination':'/s','RW':True} for source in ['/var/run/docker.sock','/run/docker.sock','/run/user/1000/podman.sock']]
+        container={'Id':'c0','Name':'/web','Mounts':mounts}
+        with patch('helper.socket_present',return_value=False):self.assertEqual(helper.move_bind_sources([container]),['/srv/web/data'])
+
+    @unittest.skipUnless(os.name=='posix','Removes real folders at POSIX paths')
+    def test_removing_the_old_copy_never_considers_a_known_socket_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base=pathlib.Path(temporary);d=base/'moves'/MOVE;d.mkdir(parents=True);data=base/'srv'/'data';data.mkdir(parents=True)
+            (d/'retired.json').write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'always'}]}))
+            old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'bind','Source':str(data),'RW':True},{'Type':'bind','Source':'/var/run/docker.sock','RW':True}]}]
+            outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
+            with patch('helper.nginx_sites',return_value=[]),patch('helper.socket_present',return_value=False):
+                _,result=SwitchBackAndRemovalTests.run_op(self,helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,str(base/'moves'))
+            self.assertEqual(result['paths'],[str(data)]);self.assertNotIn('/var/run/docker.sock',result['kept'])
+
+    def test_the_target_socket_must_be_a_socket_and_a_rootless_one_must_belong_to_that_users_own_engine(self):
+        rootful=helper.Runtime();rootless=helper.Runtime('docker',True,'deploy',1000,'/home/deploy');podman=helper.Runtime('podman',True,'deploy',1000,'/home/deploy')
+        def check(source,runtime,info=None,missing=False):
+            def lstat(path):
+                if missing:raise FileNotFoundError(path)
+                return info
+            with patch('helper.current_runtime',return_value=runtime):return REAL_SOCKET_PROBLEM(source,lstat=lstat)
+        self.assertIsNone(check('/var/run/docker.sock',rootful,socket_stat()))
+        self.assertIsNone(check('/run/user/1000/docker.sock',rootless,socket_stat(uid=1000)))
+        self.assertIsNone(check('/run/user/1000/podman.sock',podman,socket_stat(uid=1000)))
+        self.assertRegex(check('/var/run/docker.sock',rootful,missing=True),'^This app mounts the container engine socket /var/run/docker.sock, which this server does not have. Start the container engine on this server, or move this app by hand.$')
+        self.assertRegex(check('/run/podman/podman.sock',rootful,socket_stat(0o100644)),'socket /run/podman/podman.sock, which this server does not have')
+        for source,runtime,info in [('/run/user/1000/docker.sock',rootful,socket_stat(uid=1000)),('/run/user/1000/docker.sock',rootless,socket_stat(uid=0)),('/run/user/1000/docker.sock',podman,socket_stat(uid=1000)),('/run/user/1001/docker.sock',rootless,socket_stat(uid=1001))]:
+            self.assertRegex(check(source,runtime,info),'move this app by hand',msg=source)
+        self.assertRegex(check('/etc/passwd',rootful,socket_stat()),'move this app by hand')
+
+    def test_the_target_probe_reports_each_socket_problem_before_the_move_starts(self):
+        answers={'/var/run/docker.sock':None,'/run/user/1000/docker.sock':'This app mounts the rootless container engine socket ... Move this app by hand.'}
+        with patch('helper.docker',return_value=b''),patch('helper.target_socket_problem',side_effect=lambda source:answers[source]):
+            probe=helper.target_probe({'paths':[],'names':{},'sockets':['/var/run/docker.sock','/run/user/1000/docker.sock']})
+        self.assertEqual(probe['socketProblems'],[{'source':'/run/user/1000/docker.sock','problem':answers['/run/user/1000/docker.sock']}])
+        with patch('helper.docker',return_value=b''):
+            self.assertEqual(helper.target_probe({'paths':[],'names':{},'sockets':['/etc/passwd']})['socketProblems'][0]['source'],'/etc/passwd')
+            self.assertEqual(helper.target_probe({'paths':[],'names':{}})['socketProblems'],[])
+
+    def test_source_facts_list_the_socket_mounts(self):
+        container={'Id':'c0','Name':'/web','Mounts':[{'Type':'bind','Source':'/srv/web/data','Destination':'/data','RW':True},{'Type':'bind','Source':'/var/run/docker.sock','Destination':'/var/run/docker.sock','RW':False}]}
         with patch('helper.socket_present',side_effect=lambda path:path=='/var/run/docker.sock'):
-            self.assertEqual(helper.move_bind_sources([container]),['/srv/web/data'])
+            self.assertEqual(helper.runtime_sockets([container]),[{'container':'web','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':True}])
 
 class RuntimeSocketRestoreTests(unittest.TestCase):
     def restore(self,manifest):

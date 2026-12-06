@@ -4,8 +4,8 @@ from .common import (
     APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, emit, extra_capabilities, hardened, hardening,
     hardening_args, inspect, run, target_hardening_problem, verify_hardening)
 from .paths import (
-    SYSTEM_TREES, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved, runtime_socket, socket_present, with_runtime_sockets,
-    within)
+    RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
+    runtime_socket_path, runtime_sockets, with_runtime_sockets, within)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -234,9 +234,23 @@ def source_site_facts(cfg,tokens):
         'ports':ports,'bindPaths':[b for b in binds if b not in hand],'handPlaced':hand,'names':{'containers':[c['Name'].lstrip('/') for c in cs],'volumes':list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume')),'networks':list(networks)},
         'networks':list(networks.values()),'running':[c['Id'] for c in cs if c['State'].get('Running')],'nginxDirectives':nginx['directives'],'web':web,'maintenanceReady':ready if m.get('required',True) else None,
         'env':env_findings(cs,cfg.get('composeFiles',[])+cfg.get('configFiles',[]),tokens),'hardening':{**hardening_facts(cs),'seccomp':compose_seccomp_paths(project['files']) if project else []},
-        **run_spec_facts(cs)}
+        'runtimeSockets':runtime_sockets(cs),**run_spec_facts(cs)}
 def move_bind_sources(cs):
-    return [m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and not runtime_socket(m)]
+    return [m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and not known_socket_mount(m)]
+def target_socket_problem(source,lstat=None):
+    if not runtime_socket_path(source):return 'This app mounts the container engine socket %s, which DockNest cannot recreate on this server, so move this app by hand.'%source
+    try:info=(lstat or os.lstat)(source)
+    except OSError:info=None
+    if info is None or not stat.S_ISSOCK(info.st_mode):return 'This app mounts the container engine socket %s, which this server does not have. Start the container engine on this server, or move this app by hand.'%source
+    user=re.fullmatch(r'/run/user/([0-9]+)/(docker|podman)\.sock',source)
+    if user:
+        runtime=current_runtime()
+        if info.st_uid!=int(user[1]) or not runtime.rootless or runtime.uid!=int(user[1]) or runtime.engine!=user[2]:return 'This app mounts the rootless container engine socket %s, which DockNest can recreate only for that user\'s own engine on this server, so move this app by hand.'%source
+    return None
+def check_target_sockets(dependencies):
+    for item in dependencies:
+        problem=target_socket_problem(item['source'])
+        if problem:raise ValueError(problem)
 def run_spec_facts(cs):
     specs=[run_spec(c) for c in cs]
     return {'unsupported':[{'container':s['name'],'settings':settings} for s in specs for settings in [[x for x in s['unsupported'] if x!=UNREADABLE_MOUNTS]] if settings],
@@ -274,7 +288,8 @@ def target_probe(probe):
     if isinstance(project,str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}',project):conflicts['composeProjects']=[project] if docker('ps','-aq','--filter','label=com.docker.compose.project='+project).decode().split() else []
     wanted=[str(p) for p in (probe.get('apparmor') or [])[:30] if isinstance(p,str) and APPARMOR_PROFILE.fullmatch(p)]
     seccomp=[p for p in (probe.get('seccomp') or [])[:30] if isinstance(p,str) and COMPOSE_SECCOMP.fullmatch('seccomp='+p) and '..' not in pathlib.PurePosixPath(p).parts]
-    return {'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
+    sockets=[value for value in (probe.get('sockets') or [])[:20] if isinstance(value,str)]
+    return {'socketProblems':[{'source':value,'problem':problem} for value in sockets for problem in [target_socket_problem(value)] if problem],'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
         'seccompPresent':[p for p in seccomp if os.path.isfile(p) and not os.path.islink(p)]}
 OWNERSHIP_SCAN_LIMIT=20000
 OWNERSHIP_FINDINGS=20
@@ -625,9 +640,8 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             status,_=wait_probe(80,n['domains'][0],'/',30)
             if status is None or status>=400:raise ValueError('nginx on this server did not serve the copied website')
         return result
-    dependencies=manifest_runtime_sockets(manifest)
-    missing=[item['source'] for item in dependencies if not socket_present(item['source'])]
-    if missing:raise ValueError('This app mounts the container engine socket %s, which this server does not have. Start Docker on this server, or move this app by hand.'%missing[0])
+    dependencies=manifest_runtime_sockets(manifest);check_target_sockets(dependencies)
+    attached=dependencies if mode=='live' else []
     if manifest['architecture']!=docker('info','--format','{{.Architecture}}').decode().strip():raise ValueError('Architecture mismatch')
     containers=manifest['containers']
     if not 1<=len(containers)<=30:raise ValueError('Deploy requires 1 to 30 containers')
@@ -666,12 +680,13 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     for archive in image_archives(unpacked):load_images_keeping_tags(archive)
     created=[];ports=[];names=[];adjusted=[]
     try:
-        compose=req.get('compose')
+        compose=None if dependencies and mode!='live' else req.get('compose')
+        check_target_sockets(dependencies)
         if compose:created,names,ports,rewritten=compose_up(compose,mid,mode,d,state,manifest,port_map,keys,tokens,target,rewritten)
         for i,c in enumerate([] if compose else containers):
             name=c['Name'].lstrip('/')
             if not SAFE_NAME.fullmatch(name):raise ValueError('Unsupported container name')
-            spec,notes=fit_host(run_spec(with_runtime_sockets(c,dependencies)),cpu_count())
+            spec,notes=fit_host(run_spec(with_runtime_sockets(c,attached)),cpu_count())
             if notes:adjusted.append({'container':name,'settings':notes})
             primary=test_network if spec['network']=='bridge' and mode=='test' else spec['network']
             published=[]
@@ -702,7 +717,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         until=time.time()+120
         while time.time()<until and not health(running):time.sleep(2)
         if not health(running):raise ValueError('The copied containers did not become healthy')
-        result={'mode':mode,'kind':'docker','containers':names,'running':[names[created.index(cid)] for cid in running],'ports':ports,'paths':placed,'envRewritten':rewritten,'method':'compose-override' if compose else 'docker-create','mailBlocked':mail_blocked,'adjusted':adjusted}
+        result={'mode':mode,'kind':'docker','containers':names,'running':[names[created.index(cid)] for cid in running],'ports':ports,'paths':placed,'envRewritten':rewritten,'method':'compose-override' if compose else 'docker-create','mailBlocked':mail_blocked,'adjusted':adjusted,**({'notAttached':RUNTIME_SOCKET_NOT_IN_TEST} if dependencies and mode!='live' else {})}
         if mode=='live' and req.get('nginx'):
             n=req['nginx'];deploy_maintenance_dir(d,state,n)
             result['nginx']=write_nginx(d,state,mid,n)
@@ -765,7 +780,11 @@ COMPOSE_MOUNT_KEYS={'type','source','target','read_only','bind','volume','tmpfs'
 def check_compose_config(config,services,manifest):
     def refuse(text):raise ValueError(text+' DockNest does not move this app automatically.')
     binds={m['Source'] for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='bind'}
-    sockets={item['source'] for item in manifest_runtime_sockets(manifest)}
+    sockets={}
+    for item in manifest_runtime_sockets(manifest):
+        for c in manifest['containers']:
+            service=((c.get('Config') or {}).get('Labels') or {}).get('com.docker.compose.service')
+            if c.get('Name','').lstrip('/')==item['container'] and service:sockets.setdefault(service,set()).add((item['source'],item['destination']))
     volumes={m.get('Name') for c in manifest['containers'] for m in c['Mounts'] if m['Type']=='volume'}
     networks={n for c in manifest['containers'] for n in (c.get('NetworkSettings',{}).get('Networks') or {})}
     unknown=set(config)-COMPOSE_TOP_KEYS
@@ -796,7 +815,7 @@ def check_compose_config(config,services,manifest):
         for volume in service.get('volumes') or []:
             kind=volume.get('type');source=volume.get('source')
             if set(volume)-COMPOSE_MOUNT_KEYS:refuse('The Compose service %s uses mount settings DockNest cannot move.'%name)
-            if kind=='bind' and source in sockets:continue
+            if kind=='bind' and (source,volume.get('target')) in sockets.get(name,set()):continue
             if kind=='bind':
                 if source not in binds:raise ValueError('The Compose service %s mounts %s, which is not in the backup.'%(name,source))
                 move_path(source)
@@ -978,7 +997,7 @@ def move_remove_old(req):
     cs=inspect(existing) if existing else []
     if any(c['State'].get('Running') for c in cs):raise ValueError('The old copy is running again, so DockNest does not remove it.')
     volumes=list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume'))
-    binds=list(dict.fromkeys(m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and m.get('RW',True) and not runtime_socket(m)))
+    binds=list(dict.fromkeys(m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and m.get('RW',True) and not known_socket_mount(m)))
     if cfg.get('kind')=='static' and cfg.get('documentRoot'):binds.append(cfg['documentRoot'])
     keep=[lexical(value) for value in req.get('keepPaths') or [] if isinstance(value,str) and value.startswith('/')]
     try:keep+=[lexical(site['documentRoot']) for site in nginx_sites() if site.get('documentRoot')]

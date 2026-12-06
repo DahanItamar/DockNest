@@ -1345,7 +1345,7 @@ class RuntimeSocketTests(unittest.TestCase):
     def portainer(self,source='/var/run/docker.sock',destination='/var/run/docker.sock',rw=True):
         return [{'Id':'portainer','Name':'/portainer','Image':'sha256:portainer','Config':{},'HostConfig':{},'State':{'Running':True},
             'Mounts':[{'Type':'volume','Name':'portainer_data','Source':'/var/lib/docker/volumes/portainer_data/_data','Destination':'/data','RW':True},{'Type':'bind','Source':source,'Destination':destination,'RW':rw}]}]
-    def preflight_with(self,containers,mode=SOCKET_MODE,missing=False):
+    def preflight_with(self,containers,mode=SOCKET_MODE,missing=False,modes=None):
         import os,helper
         from unittest.mock import Mock
         cfg={'containers':['portainer'],'exclusiveSourcesConfirmed':True,'cleanShutdownConfirmed':True}
@@ -1356,7 +1356,7 @@ class RuntimeSocketTests(unittest.TestCase):
         def lstat(path,*_,**__):
             looked.append(path)
             if missing:raise FileNotFoundError(path)
-            return os.stat_result((mode,0,0,1,0,0,0,0,0,0))
+            return os.stat_result((modes.pop(0) if modes else mode,0,0,1,0,0,0,0,0,0))
         self.access=Mock(return_value=True);self.looked=looked
         with patch.multiple('helper',inspect=Mock(return_value=containers),docker=Mock(side_effect=docker),scoped_classify=Mock(),mount_table=Mock(return_value=[]),refuse_protected_sources=Mock()),\
              patch('helper.os.lstat',side_effect=lstat),patch('helper.os.path.exists',return_value=True),patch('helper.os.access',self.access),patch('helper.os.path.islink',return_value=False),patch('helper.os.path.isdir',return_value=False),patch('helper.os.geteuid',return_value=0,create=True),\
@@ -1383,6 +1383,17 @@ class RuntimeSocketTests(unittest.TestCase):
         for mode in [FILE_MODE,FOLDER_MODE,0o120777]:
             with self.assertRaisesRegex(ValueError,'^System mount is not portable$',msg=oct(mode)):self.preflight_with(self.portainer(),mode=mode)
         with self.assertRaisesRegex(ValueError,'^System mount is not portable$'):self.preflight_with(self.portainer(),missing=True)
+
+    def test_each_mount_is_looked_at_once_so_a_changing_path_cannot_drop_out_of_both_lists(self):
+        for modes in [[FILE_MODE,SOCKET_MODE,SOCKET_MODE],[SOCKET_MODE,FILE_MODE,FILE_MODE]]:
+            first=modes[0]
+            try:selected,cfg=self.preflight_with(self.portainer(),modes=list(modes))
+            except ValueError as error:
+                self.assertEqual(str(error),'System mount is not portable');self.assertEqual(first,FILE_MODE);continue
+            self.assertEqual(first,SOCKET_MODE)
+            self.assertEqual([m['Destination'] for m in selected[0]['Mounts']],['/data'])
+            self.assertEqual([item['source'] for item in cfg['_runtimeDependencies']],['/var/run/docker.sock'])
+            self.assertEqual(self.looked.count('/var/run/docker.sock'),1)
 
     def test_a_socket_at_an_unexpected_path_is_still_refused(self):
         for source in ['/srv/portainer/docker.sock','/opt/docker.sock','/home/deploy/.docker/run/docker.sock','/var/lib/docker.sock']:
