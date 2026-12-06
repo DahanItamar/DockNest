@@ -92,6 +92,7 @@ REDIS_FILE_NAME=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}')
 
 class RedisEngine(DatabaseEngine):
     binary='redis-server'
+    servers=REDIS_BINARIES
     version_pattern=r'\bv=(\d+\.\d+\.\d+)\b'
     check_field='key'
     dump_format='Redis RDB snapshot (BGSAVE)'

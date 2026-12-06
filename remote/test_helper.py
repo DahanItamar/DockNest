@@ -1,4 +1,4 @@
-import unittest, tempfile, pathlib, tarfile, io, urllib.error
+import unittest, tempfile, pathlib, tarfile, io, urllib.error, subprocess
 import json,zipfile
 from export_zip import export_zip
 from unittest.mock import patch
@@ -164,6 +164,42 @@ class ServiceContractTests(unittest.TestCase):
         with patch('helper.run',return_value=b'postgres (PostgreSQL) 16.13'):
             self.assertEqual(service_contracts({},[c])[0]['version'],'16.13')
             with self.assertRaises(ValueError):service_contracts({'services':[{'container':'database','engine':'mysql'}]},[c])
+    def installed_engine(self,image,binary,version,processes):
+        c={'Id':'app','Name':'/demo-app','Config':{'Image':image},'State':{'Running':True}}
+        def fake(args,**_):
+            if 'top' in args:
+                if processes is None:raise subprocess.CalledProcessError(1,args)
+                return ('UID PID PPID C STIME TTY TIME CMD\n'+''.join('app %d 1 0 10:00 ? 00:00:01 %s\n'%(i+1,p) for i,p in enumerate(processes))).encode()
+            if args[-2]==binary and args[-1]=='--version':return version
+            raise subprocess.CalledProcessError(127,args)
+        return c,fake
+    def test_installed_but_stopped_redis_is_a_generic_writer(self):
+        c,fake=self.installed_engine('example/allinone:1.0','redis-server',b'Redis server v=8.0.3 sha=00000000:0 malloc=jemalloc bits=64 build=fixture',['/usr/bin/python3 /usr/bin/supervisord -c /etc/supervisor.conf','gunicorn: master [app]','node /app/web/server.js'])
+        with patch('helper.run',side_effect=fake):
+            self.assertEqual(service_contracts({},[c])[0]['engine'],'generic')
+            self.assertEqual(service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])[0]['role'],'writer')
+    def test_installed_but_stopped_mariadb_with_sqlite_is_a_generic_writer(self):
+        c,fake=self.installed_engine('example/monitor:2','mariadbd',b'mariadbd  Ver 10.11.6-MariaDB-0+deb12u1 for debian-linux-gnu on x86_64',['node server/server.js'])
+        with patch('helper.run',side_effect=fake):
+            contract=service_contracts({},[c])[0]
+            self.assertEqual((contract['engine'],contract['version']),('generic',None))
+            self.assertEqual(service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])[0]['engine'],'generic')
+    def test_running_bundled_database_still_refuses_generic(self):
+        cases=[('redis-server',b'Redis server v=7.4.7 sha=0 bits=64',['redis-server *:6379'],'redis'),('mariadbd',b'mariadbd  Ver 10.11.6-MariaDB',['/usr/sbin/mariadbd --user=mysql'],'mariadb'),('postgres',b'postgres (PostgreSQL) 16.13',['postgres: checkpointer'],'postgres'),('redis-server',b'Redis server v=7.4.7 sha=0 bits=64',None,'redis'),('redis-server',b'Redis server v=7.4.7 sha=0 bits=64',[],'redis')]
+        for binary,version,processes,engine in cases:
+            c,fake=self.installed_engine('example/allinone:1.0',binary,version,processes)
+            if processes==[]:fake=lambda args,_f=fake,**k:b'unexpected\n' if 'top' in args else _f(args,**k)
+            with patch('helper.run',side_effect=fake):
+                self.assertEqual(service_contracts({},[c])[0]['engine'],engine)
+                with self.assertRaisesRegex(ValueError,'does not match the installed binary'):service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])
+    def test_starting_container_counts_an_installed_engine_as_running(self):
+        c,fake=self.installed_engine('example/allinone:1.0','redis-server',b'Redis server v=7.4.7 sha=0 bits=64',['/usr/bin/python3 /usr/bin/supervisord -c /etc/supervisor.conf'])
+        c['State']['Health']={'Status':'starting'}
+        with patch('helper.run',side_effect=fake):
+            self.assertEqual(service_contracts({},[c])[0]['engine'],'redis')
+            with self.assertRaisesRegex(ValueError,'does not match the installed binary'):service_contracts({'services':[{'container':'demo-app','engine':'generic'}]},[c])
+        c['State']['Health']={'Status':'healthy'}
+        with patch('helper.run',side_effect=fake):self.assertEqual(service_contracts({},[c])[0]['engine'],'generic')
     def test_database_image_names_fail_closed(self):
         from helper import image_looks_like_database as db
         tools=['postgres-exporter','quay.io/prometheuscommunity/postgres-exporter:v0.15.0','oliver006/redis_exporter:v1.58','rediscommander/redis-commander:latest','ghcr.io/joeferner/redis-commander@sha256:'+'a'*64,'mongo-express:1.0','prom/mysqld-exporter','registry.local:5000/team/mysql-backup:1.2','prodrigestivill/postgres-backup-local:16','redis/redisinsight:2.4','mariadb-backup','elasticsearch-exporter','Postgres-Exporter:LATEST','tiredofit/db-backup:4','adminer','nginx:1.27','']
