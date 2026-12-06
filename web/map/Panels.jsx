@@ -53,7 +53,7 @@ export function AddToServer({found,onPick,onDragItem,onNewSite}){
  const rows=found.choices.filter(c=>c.name.toLowerCase().includes(q.trim().toLowerCase()));
  return <>
   <Search value={q} onChange={setQ}/>
-  {onNewSite&&<ul className="map-rows"><Row icon={IconPlus} title="New site" caption="From a Compose file or a Git repository" onClick={onNewSite}/></ul>}
+  {onNewSite&&<ul className="map-rows"><Row icon={IconPlus} title="New app" caption="From a Compose file or a Git repository" onClick={onNewSite}/></ul>}
   <h3 className="map-group-title">Found on this server ({found.choices.length})</h3>
   {!found.loading&&!found.error&&found.hidden.length>0&&<p className="map-caption" role="note">{hiddenCaption(found.hidden)}</p>}
   <div role="status" aria-live="polite">{found.loading&&<p className="map-caption">Looking for apps{'…'}</p>}{found.error&&<Note kind="error" icon={IconInfoCircle}>{found.error}</Note>}
