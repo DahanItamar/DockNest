@@ -39,6 +39,10 @@ def stop_window_gap(cid,stopped_at,gap,timed_out,unreadable):
 class DatabaseEngine:
     check_field='table'
 
+    @property
+    def servers(self):
+        return (self.binary,)
+
     def detect(self,cid):
         try:output=run(['docker','exec',cid,self.binary,'--version'],timeout=10).decode(errors='replace')
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):return None
