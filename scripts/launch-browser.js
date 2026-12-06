@@ -109,8 +109,8 @@ async function openNew(page,server='Commerce host'){
  await gotoMap(page);
  if(phone(page))await page.locator('.map-list-group',{hasText:server}).getByRole('button',{name:'Add app'}).click();
  else await page.getByRole('button',{name:'New app on '+server}).click();
- await page.locator('.map-row',{hasText:'New site'}).click();
- await page.getByRole('heading',{name:'New site'}).waitFor();
+ await page.locator('.map-row',{hasText:'New app'}).click();
+ await page.getByRole('heading',{name:'New app'}).waitFor();
 }
 const dialog=page=>page.locator('dialog[open]').last();
 async function shot(page,name,scheme){if(!shots)return;await page.mouse.move(2,2);await page.waitForTimeout(80);await page.screenshot({path:`${shots}/${name}-${phone(page)?'phone':'desktop'}-${scheme}.png`,animations:'disabled'})}
@@ -321,7 +321,7 @@ try{
    await d.getByText('The image did not build. Everything was removed.').waitFor();
    await shot(page,'40-built-launch-failed',scheme);await layoutOk(page);
    await d.getByRole('button',{name:'Back'}).click();
-   await page.getByRole('heading',{name:'New site'}).waitFor();
+   await page.getByRole('heading',{name:'New app'}).waitFor();
    assert.equal(await page.getByLabel('Domain').inputValue(),'shop2.example.com','the form is kept');
    await context.close();
   });
@@ -479,8 +479,8 @@ try{
   assert.equal(await page.locator('.map-plus').count(),2,'a + beside every server, also one with sites');
   await page.getByRole('button',{name:'New app on Content host'}).click();
   await page.getByText(/Found on this server/).waitFor();
-  await page.locator('.map-row',{hasText:'New site'}).click();
-  await page.getByRole('heading',{name:'New site'}).waitFor();
+  await page.locator('.map-row',{hasText:'New app'}).click();
+  await page.getByRole('heading',{name:'New app'}).waitFor();
   await context.close();
  });
  if(errors.length)throw new Error('Page errors: '+errors.join(' | '));
