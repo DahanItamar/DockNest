@@ -164,11 +164,10 @@ server stays blocked for new tests. Your apps keep working.
 A safety timer on the test server removes leftovers if DockNest itself is down. It does not survive a reboot of the
 test server. Test containers do not restart on their own, and the next DockNest check cleans up.
 
-
 ## Storage report
 
 The Storage page shows four tiles: **Stored**, **Capacity used**, **Growth** and **Possible saving** (or **Space saved** when incremental backup savings are available). The **Possible saving** tile shows an estimate such as "About 60%" with the note "With incremental backups, best case". When incremental backup savings are available, the tile shows the space actually saved instead.
 
-The page also shows **By app**, **Growth** and **By destination** cards. The By destination card appears when backups go to more than one destination or keep copies.
+The page also shows **By app**, **Growth** and **By destination** cards **By. destination** card appears when backups go to more than one destination or keep copies.
 
 This is a rough best case. DockNest reads package sizes only and cannot see inside encrypted backups. It treats only growth as new data, so real savings can differ. Nothing here changes how your backups work today.
