@@ -17,3 +17,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@Swathi-88](https://github.com/Swathi-88) | Tests: the helpers in web/copies/model.js ([#404](https://github.com/DahanItamar/DockNest/pull/404)) |
 | [@perarasu2713](https://github.com/perarasu2713) | Docs: the self-heal "Not watching" reasons match what the app shows ([#400](https://github.com/DahanItamar/DockNest/pull/400)) |
 | [@AshutoshSingh840](https://github.com/AshutoshSingh840) | Fix: a duplicated persistence check removed from the Map layout ([#405](https://github.com/DahanItamar/DockNest/pull/405)) |
+| [@chiraag-ps](https://github.com/chiraag-ps) | Tests: the restore test helpers ([#408](https://github.com/DahanItamar/DockNest/pull/408)) |
