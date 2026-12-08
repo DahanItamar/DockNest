@@ -36,6 +36,15 @@ Recovery after a crash re-authenticates whichever file exists before adopting it
 - Host keys are pinned by SHA256 fingerprint. Capacity comes from `statvfs@openssh.com` when the server offers it.
 - Since 3.0.0, the Add storage destination form fills the Capacity field from that same reading once the connection details are complete (`POST /api/storage-targets/capacity`, which saves nothing and returns only a size or `null`). The field says "Reported by the server", stays editable, and what you type always wins. If the server reports nothing the field stays empty; leaving it empty saves what the server reports, else 1 TB. Saved destinations are never changed.
 
+### Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| SSH key is protected by a passphrase | Create a separate key for DockNest with an empty passphrase, or remove the passphrase from a copy using `ssh-keygen -p`. |
+| SSH private key could not be read | Paste the whole private key file, not the `.pub` file. Include the BEGIN and END lines and preserve the line breaks. |
+| Server closed the connection before sign-in finished | Check the SSH log on `backup.example.com` for the reason, such as `AllowUsers`, `Match` rules, `MaxStartups` or `fail2ban`. |
+| No shared SSH algorithm | Check the SSH server's `KexAlgorithms`, `HostKeyAlgorithms`, `Ciphers` and `MACs` settings for the selected port. |
+
 ### Append-only SFTP (since 3.0.0)
 
 An append-only SFTP account lets DockNest add new backups but not delete or overwrite them. If ransomware or an intruder
