@@ -95,7 +95,7 @@ export const CATALOGUE=Object.freeze([
  "External sources require a capture adapter",
  "Finish active work before installing boot recovery",
  "Finish active work or resolve recovery before checking readiness.",
- "Finish the active job or resolve recovery before removing this site.",
+ "Finish the active job or resolve recovery before removing this app.",
  "Generic services require a reviewed application-check adapter",
  "Generic shutdown requires explicit application clean-shutdown confirmation",
  "Grouped isolated restores require Docker 28 or newer",

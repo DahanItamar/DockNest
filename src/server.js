@@ -396,7 +396,7 @@ app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
   const site=getSite(req.params.id);
   requireNotMoving(site.id);
   transaction(()=>{
-    if(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id))throw Object.assign(new Error('Finish the active job or resolve recovery before removing this site.'),{status:409});
+    if(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id))throw Object.assign(new Error('Finish the active job or resolve recovery before removing this app.'),{status:409});
     db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) VALUES (?,?)').run(site.id,now());
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     audit(req.user.id,'site.removed',site.id,{backupsPreserved:true});
