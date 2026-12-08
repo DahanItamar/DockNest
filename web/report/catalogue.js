@@ -21,6 +21,7 @@ const LEGACY=Object.freeze([
  "Service dependency is outside the selected site",
  "The maintenance page is not set up for this site, so visitors may see an error for the few seconds its containers are stopped.",
  "the URL resolves to a private address that does not belong to this server; use the site domain, a loopback port or a public address",
+ "Finish the active job or resolve recovery before removing this site.",
 ]);
 export const EXPLAIN=Object.freeze({
  plan:'The capture plan no longer matched the plan checked before capture.',

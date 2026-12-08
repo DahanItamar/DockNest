@@ -6,6 +6,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Refusing to remove an app with an active job or unresolved recovery now says "app" instead of "site" ([#354](https://github.com/DahanItamar/DockNest/issues/354)).
 - The Domains field of an app now refuses malformed names such as `shop..example.com` or `-`, and strips a trailing dot when saving.
 - The Map now labels the Compose and Git launch action and dialog "New app".
 - The Notification center's Folder and Filter sheets keep keyboard focus inside, so Tab and Shift+Tab move between their controls instead of into the page behind the overlay.

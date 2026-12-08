@@ -293,7 +293,7 @@ test('job errors stored before the sites -> apps rename still map through the ca
   assert.equal(catalogued(legacy), legacy); assert.equal(whatHappened(legacy, EXPLAIN.generic), EXPLAIN.generic + ' ' + legacy);
   assert.equal(whatHappenedOk(EXPLAIN.generic + ' ' + legacy), true); assert.equal(whatHappenedOk(legacy), true);
   assert.equal(catalogued('This app was removed from active apps.'), 'This app was removed from active apps.');
-  for (const [old, now] of [['Choose valid site containers', 'Choose valid app containers'], ['Enable maintenance protection before backing up a live site.', 'Enable maintenance protection before backing up a live app.']]) { assert.ok(!(await sourceText()).includes(old)); assert.equal(catalogued(old), old); assert.equal(catalogued(now), now); }
+  for (const [old, now] of [['Choose valid site containers', 'Choose valid app containers'], ['Enable maintenance protection before backing up a live site.', 'Enable maintenance protection before backing up a live app.'], ['Finish the active job or resolve recovery before removing this site.', 'Finish the active job or resolve recovery before removing this app.']]) { assert.ok(!(await sourceText()).includes(old)); assert.equal(catalogued(old), old); assert.equal(catalogued(now), now); }
 });
 test('a message that is not in the catalogue never reaches the URL unless the excerpt is ticked', () => {
   const free = 'Could not connect to canary-host.example.com at 203.0.113.77 as user canaryuser: /home/canaryuser/site is missing';
