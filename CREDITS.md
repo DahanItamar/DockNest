@@ -19,3 +19,5 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@AshutoshSingh840](https://github.com/AshutoshSingh840) | Fix: a duplicated persistence check removed from the Map layout ([#405](https://github.com/DahanItamar/DockNest/pull/405)) |
 | [@chiraag-ps](https://github.com/chiraag-ps) | Tests: the restore test helpers ([#408](https://github.com/DahanItamar/DockNest/pull/408)) |
 | [@jenilsoni01](https://github.com/jenilsoni01) | Fix: the remove-app error says "app" instead of "site" ([#416](https://github.com/DahanItamar/DockNest/pull/416)) |
+| [@Vedant-Patel2212](https://github.com/Vedant-Patel2212) | Docs: SFTP troubleshooting in storage-backends.md ([#417](https://github.com/DahanItamar/DockNest/pull/417)) |
+| [@aniKet0753](https://github.com/aniKet0753) | Docs: the Storage report names match the app ([#419](https://github.com/DahanItamar/DockNest/pull/419)) |
