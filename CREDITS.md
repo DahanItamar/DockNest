@@ -18,3 +18,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@perarasu2713](https://github.com/perarasu2713) | Docs: the self-heal "Not watching" reasons match what the app shows ([#400](https://github.com/DahanItamar/DockNest/pull/400)) |
 | [@AshutoshSingh840](https://github.com/AshutoshSingh840) | Fix: a duplicated persistence check removed from the Map layout ([#405](https://github.com/DahanItamar/DockNest/pull/405)) |
 | [@chiraag-ps](https://github.com/chiraag-ps) | Tests: the restore test helpers ([#408](https://github.com/DahanItamar/DockNest/pull/408)) |
+| [@jenilsoni01](https://github.com/jenilsoni01) | Fix: the remove-app error says "app" instead of "site" ([#416](https://github.com/DahanItamar/DockNest/pull/416)) |
