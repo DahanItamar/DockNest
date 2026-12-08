@@ -36,7 +36,6 @@ Recovery after a crash re-authenticates whichever file exists before adopting it
 - Host keys are pinned by SHA256 fingerprint. Capacity comes from `statvfs@openssh.com` when the server offers it.
 - Since 3.0.0, the Add storage destination form fills the Capacity field from that same reading once the connection details are complete (`POST /api/storage-targets/capacity`, which saves nothing and returns only a size or `null`). The field says "Reported by the server", stays editable, and what you type always wins. If the server reports nothing the field stays empty; leaving it empty saves what the server reports, else 1 TB. Saved destinations are never changed.
 
-
 ### Troubleshooting
 
 | Problem | Fix |
