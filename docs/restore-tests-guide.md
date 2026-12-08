@@ -166,8 +166,12 @@ test server. Test containers do not restart on their own, and the next DockNest 
 
 ## Storage report
 
-The Storage page shows **By app**, **By storage** and **Last 30 days** (growth). A line like
-"Incremental backups could save about 60% (estimate)" shows what incremental backups might save.
+The Storage page shows four tiles: **Stored**, **Capacity used**, **Growth** and **Possible saving**. **Possible saving**
+shows an estimate such as "About 60%" with the note "With incremental backups, best case". When incremental backup
+savings are available, the tile is named **Space saved** and shows the space actually saved instead.
+
+Below the tiles, the page shows the **By app** and **Growth** cards. A **By destination** card also appears when
+backups go to more than one destination or keep copies.
 
 This is a rough best case. DockNest reads package sizes only and cannot see inside encrypted backups. It treats only
 growth as new data, so real savings can differ. Nothing here changes how your backups work today.
