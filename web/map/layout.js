@@ -11,7 +11,7 @@ export function groupForList(servers=[],sites=[]){
  return groups;
 }
 
-const dbMode=(site,s)=>site?.config?.onlineDumps===true&&engineOnlineCopy(s.engine)&&s.persistence!=='cache'&&s.persistence!=='cache'&&site?.incremental?.enabled!==true?'Online copy, stays running':'Stopped file copy';
+const dbMode=(site,s)=>site?.config?.onlineDumps===true&&engineOnlineCopy(s.engine)&&s.persistence!=='cache'&&site?.incremental?.enabled!==true?'Online copy, stays running':'Stopped file copy';
 export function databasesOf(site){
  const list=Array.isArray(site?.config?.services)?site.config.services:[];
  return list.filter(s=>engineLabel(s?.engine)).map(s=>({id:site.id+':'+s.container,siteId:site.id,container:s.container,engine:s.engine,mode:dbMode(site,s),

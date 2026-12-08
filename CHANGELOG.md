@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.10] - 2026-12-06
+
 ### Fixed
 
 - Refusing to remove an app with an active job or unresolved recovery now says "app" instead of "site" ([#354](https://github.com/DahanItamar/DockNest/issues/354)).

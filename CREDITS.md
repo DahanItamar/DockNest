@@ -6,7 +6,7 @@ Thank you to the people whose reports and ideas shaped DockNest.
 |---|---|
 | [@rhino53150](https://github.com/rhino53150) | Idea: default backup policy ([#304](https://github.com/DahanItamar/DockNest/issues/304)) and incremental options in Backup defaults ([#314](https://github.com/DahanItamar/DockNest/issues/314)) |
 | [@dariusvorster](https://github.com/dariusvorster) | Bug reports: SFTP storage inside a NAS share root ([#306](https://github.com/DahanItamar/DockNest/issues/306)) and shared mounts with Docker management tools ([#307](https://github.com/DahanItamar/DockNest/issues/307)) |
-| [@moslemaminian](https://github.com/moslemaminian) | Bug reports: first administrator setup, SFTP storage diagnostics and Review recovery ([#337](https://github.com/DahanItamar/DockNest/issues/337)) |
+| [@moslemaminian](https://github.com/moslemaminian) | Bug reports: first administrator setup, SFTP storage diagnostics and Review recovery, and backups of apps with unused database programs and the Docker socket ([#337](https://github.com/DahanItamar/DockNest/issues/337)) |
 | [@hasan2733](https://github.com/hasan2733) | Docs: the Design records page linked from the README ([#353](https://github.com/DahanItamar/DockNest/pull/353)); tests for the audit log labels ([#364](https://github.com/DahanItamar/DockNest/pull/364)) |
 | [@lb1192176991-lab](https://github.com/lb1192176991-lab) | Fix: keyboard focus stays inside the notification sheets ([#370](https://github.com/DahanItamar/DockNest/pull/370)); tests for the Move app helpers ([#393](https://github.com/DahanItamar/DockNest/pull/393)) |
 | [@yunushc](https://github.com/yunushc) | Docs: the Problem reports link in the 2.2.0 release notes ([#375](https://github.com/DahanItamar/DockNest/pull/375)); tests for the self-heal screen ([#377](https://github.com/DahanItamar/DockNest/pull/377)) |
@@ -14,3 +14,7 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@rishav-raj-genx](https://github.com/rishav-raj-genx) | Fix: the Domains field of an app refuses malformed names ([#389](https://github.com/DahanItamar/DockNest/pull/389)) |
 | [@hedigrrr1](https://github.com/hedigrrr1) | Tests: how server routing facts are cleaned and stored ([#397](https://github.com/DahanItamar/DockNest/pull/397)) |
 | [@AGGARWALUDAY](https://github.com/AGGARWALUDAY) | Tests: the Connections page and Restore tests dialog in the accessibility check ([#399](https://github.com/DahanItamar/DockNest/pull/399)) |
+| [@Swathi-88](https://github.com/Swathi-88) | Tests: the helpers in web/copies/model.js ([#404](https://github.com/DahanItamar/DockNest/pull/404)) |
+| [@perarasu2713](https://github.com/perarasu2713) | Docs: the self-heal "Not watching" reasons match what the app shows ([#400](https://github.com/DahanItamar/DockNest/pull/400)) |
+| [@AshutoshSingh840](https://github.com/AshutoshSingh840) | Fix: a duplicated persistence check removed from the Map layout ([#405](https://github.com/DahanItamar/DockNest/pull/405)) |
+| [@chiraag-ps](https://github.com/chiraag-ps) | Tests: the restore test helpers ([#408](https://github.com/DahanItamar/DockNest/pull/408)) |
