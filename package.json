@@ -34,6 +34,7 @@
     "maintenance:export": "node scripts/export-maintenance-assets.js",
     "test:design": "node scripts/berry-browser.js",
     "docs:screenshots": "node scripts/readme-screenshots.js",
+    "docs:demo": "node scripts/readme-demo.js",
     "test:self-backup": "node scripts/self-backup-browser.js",
     "test:storage": "node scripts/storage-browser.js",
     "test:notifications": "node --no-addons scripts/notifications-browser.js",
