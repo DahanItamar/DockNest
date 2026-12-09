@@ -9,6 +9,7 @@
 </div>
 
 <p align="center">
+  <a href="#quick-start">Quick start</a> ·
   <a href="#install">Install</a> ·
   <a href="#using-docknest">Using DockNest</a> ·
   <a href="#updating">Updating</a> ·
@@ -18,36 +19,62 @@
   <a href="https://trydocknest.com">Website</a>
 </p>
 
+<p align="center"><b>Back up the Docker apps and static sites on your Linux servers to storage you own, encrypted, and prove that each backup restores.</b></p>
+
+<p align="center">
+  <img src="docs/media/demo.gif" alt="A short tour with synthetic data: the dashboard, the Map of three servers with their apps and backup storage, a server's details, a running backup with live progress and steps, and the Backup Library" width="100%" />
+</p>
+
 <p align="center">If DockNest protects your apps, a ⭐ on GitHub helps other self-hosters find it.</p>
 
-![DockNest dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
+## Why DockNest
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>Backups you can prove</b><br />Restore any backup to a separate copy and see that it works, with automatic restore tests and the recovery time of the last test. The live app is not overwritten.</td>
+    <td width="50%" valign="top"><b>Your storage, encrypted</b><br />SFTP, S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO), a NAS, Google Drive, OneDrive, Dropbox, WebDAV or SMB. Backups are encrypted.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>See everything on one map</b><br />Servers, their apps and your backup storage on one Map. Open any node, launch apps and move an app to another server.</td>
+    <td width="50%" valign="top"><b>Knows when something is wrong</b><br />Live progress and the steps of every job, plain-language errors, and alerts to Telegram, email, WhatsApp, Discord, Slack and other channels.</td>
+  </tr>
+</table>
+
+## Quick start
+
+```sh
+git clone https://github.com/DahanItamar/DockNest.git
+cd DockNest
+npm ci
+npm run setup
+docker compose --profile https up -d --build
+```
+
+Set your domain in `.env` before the last step. The full steps, the published image and a local trial are under [Install](#install).
 
 ## What it does
 
 DockNest is a self-hosted web app. It connects to your Linux servers over SSH, backs up each Docker or static nginx site to storage you own, and lets you restore any backup to a separate copy to check that it works.
 
-- Discovers the Docker projects and static nginx sites on each server you connect.
-- Backs up each app on its own schedule to encrypted SFTP or S3-compatible storage. Connect storage starts with a provider (own server or NAS, Hetzner, rsync.net, MinIO, Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or another) and fills in its defaults.
-- Verifies recovery points and restores them to a separate copy. The live app is not overwritten.
-- Shows live progress, the steps of each job and the reason when one fails.
+| | |
+| :-- | :-- |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage and optional incremental backups. Podman, rootless Docker and TrueNAS. |
+| **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, and a restore check before a move. |
+| **Watch** | Jobs page with progress, a step timeline and plain-language errors. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
+| **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
+| **Run your servers** | Map, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps and client PDF reports. |
+| **Stay secure** | Encrypted backups, S3 Object Lock, append-only SFTP, pinned SSH host keys and sign-in with an authenticator app. |
 
-What changed in each version: [changelog](CHANGELOG.md) and [release notes](https://github.com/DahanItamar/DockNest/releases).
+Full list: [Features](docs/features.md). What changed in each version: [changelog](CHANGELOG.md) and [release notes](https://github.com/DahanItamar/DockNest/releases).
 
 > [!NOTE]
 > DockNest runs real Docker and static sites in production, and every release passes real Linux Docker tests. The [support matrix](docs/support-matrix.md) lists the tested configurations.
 
-## Features
+<details>
+<summary><b>Screenshots</b> (synthetic data)</summary>
+<br />
 
-- Backs up images, volumes, bind mounts, writable layers and databases, with per-app schedules, retention, pinned backups, extra copies on other storage and optional incremental backups.
-- Restores to a separate copy, with automatic restore tests and a restore check before a move.
-- Jobs page with progress, a step timeline and plain-language errors; an app that could not restart stays locked behind the maintenance page and other apps keep backing up.
-- Recovery tools: DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server.
-- Storage page, cloud drives, NAS servers, client reports, notification center, server cleanup, hardening score, backup coverage and linked apps.
-- A Map of your servers, apps and storage, where administrators launch apps and move them to another server.
-- Safe Edit for Compose, environment, port and image changes, and opt-in self-heal.
-- Alerts to Telegram, email, WhatsApp, Discord, Slack and other channels, and security features such as encrypted backups, S3 Object Lock, append-only SFTP, pinned SSH host keys and sign-in with an authenticator app.
-
-Full list: [Features](docs/features.md).
+![Dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
 
 ![Map page with three synthetic servers and the apps on each one](docs/media/map.png)
 
@@ -57,37 +84,32 @@ Full list: [Features](docs/features.md).
     <td width="50%"><img src="docs/media/backups.png" width="100%" alt="Backup library listing recovery points per synthetic app" /></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/media/update-center.png" width="100%" alt="Update Center showing an available update and the host updater status" /></td>
+    <td width="50%"><img src="docs/media/recovery-time.png" width="100%" alt="Dashboard apps list with a recovery time line under each last test" /></td>
     <td width="50%"><img src="docs/media/job-details.png" width="100%" alt="Job details for a running backup of a synthetic app, with transfer progress and a step timeline" /></td>
   </tr>
   <tr>
+    <td width="50%"><img src="docs/media/cloud-drives.png" width="100%" alt="Storage page with a Google Drive destination card" /></td>
+    <td width="50%"><img src="docs/media/client-report.png" width="100%" alt="Client report preview with one row per app and a Download PDF button" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/nas-server.png" width="100%" alt="Map panel of a NAS with its readiness list" /></td>
+    <td width="50%"><img src="docs/media/podman-app.png" width="100%" alt="Apps page with a Podman rootless engine badge on an app" /></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/media/self-backup.png" width="100%" alt="Self Backup page with the latest recovery kit and recovery settings" /></td>
-    <td width="50%"><img src="docs/media/login.png" width="100%" alt="Sign-in page with a password field showing typed dots" /></td>
+    <td width="50%"><img src="docs/media/update-center.png" width="100%" alt="Update Center showing an available update and the host updater status" /></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/media/dashboard-dark.png" width="100%" alt="Dashboard in the dark theme" /></td>
     <td width="50%"><img src="docs/media/self-backup-dark.png" width="100%" alt="Self Backup page in the dark theme" /></td>
   </tr>
-</table>
-
-New in 3.0.0, with synthetic data:
-
-<table>
   <tr>
-    <td width="50%"><img src="docs/media/recovery-time.png" width="100%" alt="Dashboard apps list with a recovery time line under each last test" /></td>
-    <td width="50%"><img src="docs/media/client-report.png" width="100%" alt="Client report preview with one row per app and a Download PDF button" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/cloud-drives.png" width="100%" alt="Storage page with a Google Drive destination card" /></td>
-    <td width="50%"><img src="docs/media/nas-server.png" width="100%" alt="Map panel of a NAS with its readiness list" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/podman-app.png" width="100%" alt="Apps page with a Podman rootless engine badge on an app" /></td>
     <td width="50%"><img src="docs/media/accent-colours.png" width="100%" alt="Settings with the five accent colours, Teal selected" /></td>
+    <td width="50%"><img src="docs/media/login.png" width="100%" alt="Sign-in page with a password field showing typed dots" /></td>
   </tr>
 </table>
 
-<!-- Screenshots for Recovery Guide, Keys safe and Domains are added when their pages land. -->
+</details>
 
 ## Requirements
 
@@ -208,6 +230,8 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the checks every pull request runs.
 - First contribution: start with a [good first issue](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22); comment on one to claim it.
 - Credits: [CREDITS.md](CREDITS.md) thanks the people whose reports and ideas shaped DockNest.
+
+If DockNest saves you a bad day, a ⭐ helps other self-hosters find it.
 
 ## License
 
