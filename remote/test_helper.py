@@ -225,6 +225,32 @@ class ServiceContractTests(unittest.TestCase):
         with patch('helper.inspect',return_value=[{'Id':'db','State':{'Running':False,'ExitCode':0}}]),patch('helper.subprocess.run',return_value=CompletedProcess([],0,b'old startup',b'')) as logs:
             with self.assertRaises(ValueError):shutdown_evidence([service],[{'Id':'db'}],123)
             self.assertIn('123',logs.call_args[0][0])
+    def test_confirmed_stop_exit_code_is_accepted_only_when_exact(self):
+        def check(service,state,config=None):
+            box={'Id':'app','Config':config or {},'State':{'Running':False,'ExitCode':0,'OOMKilled':False,**state}}
+            with patch('helper.inspect',return_value=[box]):return shutdown_evidence([{'container':'app','engine':'generic','version':None,**service}],[{'Id':'app'}],123)
+        evidence=check({'stopExitCodeConfirmed':2},{'ExitCode':2})[0]
+        self.assertEqual((evidence['confirmedStopExitCode'],evidence['zeroExitCodeVerified']),(2,False))
+        self.assertNotIn('confirmedStopExitCode',check({'stopExitCodeConfirmed':2},{'ExitCode':0})[0])
+        refused=[({},{'ExitCode':2}),({'stopExitCodeConfirmed':None},{'ExitCode':2}),({'stopExitCodeConfirmed':2},{'ExitCode':3}),({'stopExitCodeConfirmed':2},{'ExitCode':2,'Running':True}),({'stopExitCodeConfirmed':2},{'ExitCode':2,'OOMKilled':True}),({'stopExitCodeConfirmed':137},{'ExitCode':137}),({'stopExitCodeConfirmed':True},{'ExitCode':1}),({'stopExitCodeConfirmed':2,'engine':'mysql'},{'ExitCode':2})]
+        for service,state in refused:
+            with self.assertRaisesRegex(ValueError,'Clean shutdown failed'):check(service,state)
+        with self.assertRaisesRegex(ValueError,'Clean shutdown failed'):check({'stopExitCodeConfirmed':2},{'ExitCode':2},{'StopSignal':'SIGKILL'})
+        self.assertEqual(check({'stopExitCodeConfirmed':2},{'ExitCode':2},{'StopSignal':'15'})[0]['confirmedStopExitCode'],2)
+    def test_sigterm_143_confirmation_is_unchanged(self):
+        box={'Id':'app','Config':{},'State':{'Running':False,'ExitCode':143,'OOMKilled':False}}
+        with patch('helper.inspect',return_value=[box]),patch('helper.cached_sqlite_file_proof',return_value=[{'integrity':'ok'}]):
+            item=shutdown_evidence([{'container':'app','engine':'generic','version':None,'sqliteFiles':['/d.db'],'sqliteSigtermConfirmed':True}],[{'Id':'app'}],123)[0]
+        self.assertTrue(item['sigtermExit143Verified']);self.assertNotIn('confirmedStopExitCode',item)
+        with patch('helper.inspect',return_value=[box]),self.assertRaises(ValueError):shutdown_evidence([{'container':'app','engine':'generic','version':None,'stopExitCodeConfirmed':2}],[{'Id':'app'}],123)
+    def test_contract_validates_the_confirmed_stop_exit_code(self):
+        c={'Id':'app','Name':'/app','Config':{'Image':'example/app:1'},'State':{'Running':False},'Mounts':[]}
+        def declare(**extra):return service_contracts({'services':[{'container':'app','engine':'generic',**extra}]},[c])[0]
+        self.assertEqual(declare(stopExitCodeConfirmed=2)['stopExitCodeConfirmed'],2)
+        self.assertNotIn('stopExitCodeConfirmed',declare())
+        self.assertNotIn('stopExitCodeConfirmed',declare(stopExitCodeConfirmed=None))
+        for bad in [0,137,256,-1,True,'2',2.5]:
+            with self.assertRaisesRegex(ValueError,'1-255'):declare(stopExitCodeConfirmed=bad)
     def test_restart_waits_for_database_before_writer(self):
         with patch('helper.docker') as command,patch('helper.health',return_value=True),patch('helper.database_query',return_value='1'):
             restart_services(['db','web'],[{'container':'db','engine':'postgres'},{'container':'web','engine':'generic','dependsOn':['db']}])

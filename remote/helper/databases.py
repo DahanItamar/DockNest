@@ -167,8 +167,11 @@ def shutdown_evidence(services,containers,stopped_at,staging_root=None):
             continue
         c=inspect([service['container']])[0];state=c['State']
         sqlite_term=service['engine']=='generic' and service.get('sqliteFiles') and service.get('sqliteSigtermConfirmed') and state['ExitCode']==143 and c['Config'].get('StopSignal','SIGTERM') in ['SIGTERM','TERM','15']
-        if state['Running'] or (state['ExitCode']!=0 and not sqlite_term) or state.get('OOMKilled'):raise ValueError('Clean shutdown failed: running, nonzero exit or OOM')
+        confirmed=service.get('stopExitCodeConfirmed')
+        code_term=service['engine']=='generic' and isinstance(confirmed,int) and not isinstance(confirmed,bool) and 1<=confirmed<=255 and confirmed!=137 and state['ExitCode']==confirmed and c['Config'].get('StopSignal','SIGTERM') in ['SIGTERM','TERM','15']
+        if state['Running'] or (state['ExitCode']!=0 and not sqlite_term and not code_term) or state.get('OOMKilled'):raise ValueError('Clean shutdown failed: running, nonzero exit or OOM')
         item={'container':c['Id'],'engine':service['engine'],'version':service['version'],'zeroExitCodeVerified':state['ExitCode']==0}
+        if code_term:item['confirmedStopExitCode']=confirmed
         if service.get('sqliteFiles'):
             proof=cached_sqlite_file_proof(sqlite_cache,service,c,reuse=True)
             service['expectedSqliteChecks']=proof
