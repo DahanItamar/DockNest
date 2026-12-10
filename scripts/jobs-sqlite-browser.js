@@ -23,9 +23,10 @@ try{
  const failedBackup={id:'job-bad',siteId:'site',type:'backup',status:'failed',stage:'preflight',createdAt:iso(60),error:'SQLite database file is missing or not a regular file: /data/app.db',details:{}};
  const linkBackup={id:'job-link',siteId:'site',type:'backup',status:'failed',stage:'preflight',createdAt:iso(120),error:'SQLite database path contains a symbolic link: /data/queue.db',details:{}};
  const oldBackup={id:'job-old',siteId:'site',type:'backup',status:'failed',stage:'preflight',createdAt:iso(180),error:'SQLite database path is unreadable or contains a symbolic link',details:{}};
+ const exitBackup={id:'job-exit',siteId:'site',type:'backup',status:'failed',stage:'stop',createdAt:iso(240),error:'Clean shutdown failed: running, nonzero exit or OOM',details:{}};
  const state={servers:[{id:'host',name:'Source host'}],sites:[site],policies:[{siteId:'site',enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7}],audit:[],storage:{used:0,total:1e12},
   backups:[{id:'bk',siteId:'site',capturedAt:iso(1500),size:1000,manifest:{downtimeSeconds:1320}}],
-  jobs:[failedBackup,linkBackup,oldBackup,
+  jobs:[failedBackup,linkBackup,oldBackup,exitBackup,
    stepJob('t2f','T2','completed','clean_up',300),stepJob('t2e','T2','completed','check_health',305),stepJob('t2a','T2','completed','check_space',310),
    stepJob('t1b','T1','completed','clean_up',1500),stepJob('t1a','T1','completed','check_space',1510),
    {id:'ok',siteId:'site',type:'backup',status:'completed',stage:'completed',createdAt:iso(1600),details:{}}]};
@@ -54,6 +55,16 @@ try{
  assert.equal(await dialog.locator('.sq-group',{hasText:'Shared list'}).locator('.sq-tag').allTextContents().then(x=>x.join()),'web,worker');
  assert.equal(await dialog.locator('.sq-group',{hasText:'proxy'}).count(),0,'no card without a recorded SQLite version');
  await page.screenshot({path:shots+'/site-form-1440.png'});
+ const exit=dialog.getByLabel('Expected exit code on stop (proxy)');
+ assert.equal(await dialog.getByLabel(/Expected exit code on stop/).count(),5,'one field per service');
+ await exit.fill('137');
+ await dialog.getByText('Exit code 137 means the app was killed and cannot be confirmed.').waitFor();
+ assert.equal(await exit.getAttribute('aria-invalid'),'true');
+ assert.equal((await exit.getAttribute('aria-describedby')).split(' ').length,2,'help and error are both associated');
+ await dialog.getByRole('button',{name:'Continue',exact:true}).click();
+ await dialog.getByText(/proxy: Exit code 137/).waitFor();
+ await exit.fill('2');
+ await page.screenshot({path:shots+'/site-exit-code-1440.png'});
  const shared=dialog.getByLabel('Database files for web, worker');
  assert.equal(await shared.inputValue(),'/data/app.db\n/data/sessions.db');
  await shared.fill('/data/app.db\n/data/extra.db');
@@ -67,6 +78,7 @@ try{
  await dialog.waitFor({state:'hidden'});
  const first=saved.at(-1).config.services;
  assert.deepEqual(first.map(x=>x.sqliteFiles),[['/data/app.db','/data/extra.db'],['/data/app.db','/data/extra.db'],['/data/queue.db'],['/data/cache.db'],[]]);
+ assert.deepEqual(first.map(x=>x.stopExitCodeConfirmed),[undefined,undefined,undefined,undefined,2]);
  assert.equal(first[0].sqliteVersion,'3.45.1');assert.equal(first[0].sqliteSigtermConfirmed,true);assert.equal(first[4].sqliteVersion,undefined);assert.equal(first[0].engine,'generic');
  site.config.services=services();
  await page.getByRole('button',{name:/^Edit configuration/}).click();
@@ -123,6 +135,13 @@ try{
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
 
  await nav('Jobs');
+ await page.getByRole('button',{name:'View job'}).nth(3).click();
+ await alert.getByText(/Expected exit code on stop in the app settings/).waitFor();
+ assert.equal(await alert.locator('.path-box').count(),0);
+ await page.screenshot({path:shots+'/job-exit-code-1440.png'});
+ await dialog.getByRole('button',{name:'Close dialog'}).first().click();
+
+ await nav('Jobs');
  await page.locator('tbody tr').first().waitFor();
  assert.equal(await page.locator('tbody tr',{hasText:'restore test'}).count(),2,'two tests, five step jobs');
  const failedRow=page.locator('tbody tr',{hasText:'restore test'}).filter({hasText:'Failed at check health'});
@@ -153,5 +172,5 @@ try{
   await page.waitForTimeout(300);await page.locator('.cx-settings').screenshot({path:`${shots}/connections-${width}-${theme}.png`});
  }
  assert.deepEqual(errors,[]);
- console.log('Jobs and SQLite passed: per-service SQLite editor with shared group, failed-backup fix view with confirmed removal, one row per restore test.');
+ console.log('Jobs and SQLite passed: per-service SQLite editor with shared group, expected stop exit code field and failed-backup hint, failed-backup fix view with confirmed removal, one row per restore test.');
 }finally{await browser.close();}

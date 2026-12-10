@@ -28,6 +28,7 @@ function Elapsed({from}){useTick(1000);return duration((Date.now()-Date.parse(fr
 export function explainError(error){
  if(/Backup plan changed; review configuration before capture/i.test(error||''))return {meaning:EXPLAIN.plan,next:'Review the app configuration and current Docker mounts, then run readiness checks before retrying.'};
  if(/Redis current graceful-shutdown proof is missing/i.test(error||''))return {meaning:EXPLAIN.redis,next:'Review Redis shutdown logs and logging configuration before retrying. A previous shutdown log is not proof for this run.'};
+ if(/Clean shutdown failed: running, nonzero exit or OOM/i.test(error||''))return {meaning:EXPLAIN.generic,next:'If the app always exits with the same non-zero code after a normal stop, set Expected exit code on stop in the app settings (Advanced backup settings). A timeout kill or out-of-memory always fails.'};
  if(/Online SQLite integrity check exceeded/i.test(error||''))return {meaning:EXPLAIN.sqlite,next:'Raise sqliteIntegrityCheck time (sqliteOnlineCheckTimeout) or switch the app to sqliteIntegrityCheck "off".'};
  return {meaning:EXPLAIN.generic,next:'Review the recorded details and relevant server logs before retrying.'};
 }
