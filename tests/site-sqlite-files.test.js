@@ -56,3 +56,15 @@ test('a stored list that was already odd does not block an unrelated edit, but c
 });
 
 test.after(async () => { await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); });
+
+test('a confirmed stop exit code saves for a generic service and 137, zero, out-of-range and native engines are refused', async () => {
+  const created = await call('/sites', 'POST', body([service('web', { sqliteFiles: [], stopExitCodeConfirmed: 2 }), service('worker', { sqliteFiles: [], stopExitCodeConfirmed: null })]));
+  assert.equal(created.status, 201);
+  const site = await created.json();
+  assert.equal(site.config.services[0].stopExitCodeConfirmed, 2);
+  assert.ok(!site.config.services[1].stopExitCodeConfirmed);
+  const patch = services => call('/sites/' + site.id, 'PATCH', { serverId: host, name: 'Edit fixture', config: { ...site.config, services } });
+  for (const bad of [137, 0, 256, 1.5, '2']) assert.equal((await patch([service('web', { stopExitCodeConfirmed: bad }), service('worker')])).status, 400, String(bad));
+  assert.equal((await patch([service('web', { engine: 'postgres', sqliteFiles: [], stopExitCodeConfirmed: 2 }), service('worker')])).status, 400);
+  assert.equal((await patch([service('web', { stopExitCodeConfirmed: 143 }), service('worker')])).status, 200);
+});

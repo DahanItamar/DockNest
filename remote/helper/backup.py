@@ -242,6 +242,11 @@ def service_contracts(cfg,containers):
             if value not in references:raise ValueError('Service dependency is outside the selected app')
             dependencies.append(references[value])
         result.append({'container':c['Id'],'engine':engine,'version':version,'role':'database' if engine!='generic' else 'writer','dependsOn':dependencies,'database':declaration.get('database'),'user':declaration.get('user'),'checks':declaration.get('checks',[])})
+        code=declaration.get('stopExitCodeConfirmed')
+        if code is not None:
+            if engine!='generic':raise ValueError('A confirmed stop exit code only applies to generic applications')
+            if isinstance(code,bool) or not isinstance(code,int) or not 1<=code<=255 or code==137:raise ValueError('The confirmed stop exit code must be 1-255 and cannot be 137 (killed)')
+            result[-1]['stopExitCodeConfirmed']=code
         if declaration.get('sqliteFiles'):
             if engine!='generic':raise ValueError('SQLite file proof is limited to declared generic applications')
             installed=run(current_runtime().argv('exec',c['Id'],'python3','-c','import sqlite3;print(sqlite3.sqlite_version)'),timeout=10).decode().strip()
