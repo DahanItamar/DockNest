@@ -21,3 +21,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@jenilsoni01](https://github.com/jenilsoni01) | Fix: the remove-app error says "app" instead of "site" ([#416](https://github.com/DahanItamar/DockNest/pull/416)) |
 | [@Vedant-Patel2212](https://github.com/Vedant-Patel2212) | Docs: SFTP troubleshooting in storage-backends.md ([#417](https://github.com/DahanItamar/DockNest/pull/417)) |
 | [@aniKet0753](https://github.com/aniKet0753) | Docs: the Storage report names match the app ([#419](https://github.com/DahanItamar/DockNest/pull/419)) |
+| [@itsjobangrewal](https://github.com/itsjobangrewal) | Tests: the copies, incremental and self-heal API clients ([#422](https://github.com/DahanItamar/DockNest/pull/422)) |
