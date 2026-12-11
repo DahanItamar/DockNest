@@ -25,8 +25,6 @@
   <img src="docs/media/demo.gif" alt="A short tour with synthetic data: the dashboard, the Map of three servers with their apps and backup storage, a server's details, a running backup with live progress and steps, and the Backup Library" width="100%" />
 </p>
 
-<p align="center">If DockNest protects your apps, a ⭐ on GitHub helps other self-hosters find it.</p>
-
 ## Why DockNest
 
 <table>
