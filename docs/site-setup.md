@@ -30,7 +30,7 @@ If any step fails, DockNest puts every file back and reloads nginx. The app is s
 
 Coverage shows, per server, every container and volume and whether an app backs it up.
 
-1. Open **Apps & schedules** and the **Coverage** panel, then pick a server. DockNest scans it when you open the
+1. Open **Apps & Schedules** and the **Coverage** panel, then pick a server. DockNest scans it when you open the
    panel; **Scan again** checks it again. Nothing runs in the background.
 2. Each item is **Backed up** (with its app), **First backup pending** (it is in an app whose latest verified backup
    does not hold it yet), **Not backed up**, or **Skipped**. A volume follows the app whose container mounts it.

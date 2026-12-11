@@ -371,7 +371,7 @@ Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is s
 
 **What changes for you.**
 
-- Sites are called Apps (menu entry **Apps & schedules**), and DockNest's own backup is called **Self Backup**. Settings, links, bookmarks and existing backups are untouched.
+- Sites are called Apps (menu entry **Apps & Schedules**), and DockNest's own backup is called **Self Backup**. Settings, links, bookmarks and existing backups are untouched.
 - A new look (design system v2): colours, fonts, dialogs, tabs, lists with an actions menu, and an animated sign-in. Nothing to configure. Reduced motion is respected.
 - Recovery Guide: numbered steps to rebuild every app on a new server, with an optional PDF. It starts as "never made".
 - Keys safe: DockNest finds the encryption keys of your apps and checks they are inside the last backup. The first scan of each app is a silent baseline, so an upgrade raises no "Configuration changed" alert.
