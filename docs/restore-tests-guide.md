@@ -21,7 +21,7 @@ ports.
 
 ## Turn it on
 
-Open **Apps & schedules**, find the app and select **Restore tests** on its row. Only administrators can change
+Open **Apps & Schedules**, find the app and select **Restore tests** on its row. Only administrators can change
 the settings.
 
 - **Auto tests.** The switch that turns scheduled tests on. It is off by default.
