@@ -72,7 +72,7 @@ An app that was never scanned returns `grade: null`, `checkedAt: null`, `passed:
 
 ## Where you see it
 
-- **Apps & schedules:** every app card has a Hardening row: `Grade B` with the number of findings to fix and a **Findings** button, `All passed` for an A with nothing to fix, or `Not checked yet. Next backup checks it.` until the first scan or backup. While a backup of an ungraded app runs, the row says `Checking…`. A static website shows `Static site, nothing to check.`
+- **Apps & Schedules:** every app card has a Hardening row: `Grade B` with the number of findings to fix and a **Findings** button, `All passed` for an A with nothing to fix, or `Not checked yet. Next backup checks it.` until the first scan or backup. While a backup of an ungraded app runs, the row says `Checking…`. A static website shows `Static site, nothing to check.`
 - **Findings dialog:** a red alert for grade F, an amber one for D and none for A to C. The table lists each finding with its container and fix, five per page. On a phone the fix sits under the finding.
 - **Map:** the details panel of an app shows the grade, the first three findings and **See all**, which opens the same dialog.
 
