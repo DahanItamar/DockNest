@@ -22,3 +22,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@Vedant-Patel2212](https://github.com/Vedant-Patel2212) | Docs: SFTP troubleshooting in storage-backends.md ([#417](https://github.com/DahanItamar/DockNest/pull/417)) |
 | [@aniKet0753](https://github.com/aniKet0753) | Docs: the Storage report names match the app ([#419](https://github.com/DahanItamar/DockNest/pull/419)) |
 | [@itsjobangrewal](https://github.com/itsjobangrewal) | Tests: the copies, incremental and self-heal API clients ([#422](https://github.com/DahanItamar/DockNest/pull/422)) |
+| [@AlirezaM19999](https://github.com/AlirezaM19999) | Docs: the Apps & Schedules menu label in four guides ([#430](https://github.com/DahanItamar/DockNest/pull/430)) |
