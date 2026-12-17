@@ -122,7 +122,7 @@ test also appears as a red alert on the Overview, and every test appears in **Jo
 
 ## Alerts
 
-Administrators turn these on under **Alerts** on the Map page (Telegram or email):
+On the Map, draw a line from the app to an alert node for your [chosen provider](alerts.md) and tick these four restore test events on the line.
 
 - **Restore test failed.**
 - **Restore test couldn’t run.**
