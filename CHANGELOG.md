@@ -15,6 +15,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Long app names written right to left, such as Hebrew, keep their start when they are shortened in the Storage page's By app list, the Jobs list and the Map.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
 
 ## [3.0.10] - 2026-12-06
