@@ -811,7 +811,7 @@ docker compose stop worker
 if [ -n "$SNAPSHOT" ]; then
   phase restore-snapshot "Restoring metadata snapshot $SNAPSHOT"
   docker compose stop api
-  in_data 'cd /data; keep="upgrade-snapshots/pre-downgrade-$1"; mkdir -m 700 "$keep"; for f in state.sqlite state.sqlite-wal state.sqlite-shm; do if [ -e "$f" ]; then mv "$f" "$keep/"; fi; done; cp "upgrade-snapshots/$2" state.sqlite.restoring; chmod 600 state.sqlite.restoring; mv state.sqlite.restoring state.sqlite; echo "Previous metadata kept in /data/$keep"' "$(date -u +%Y%m%dT%H%M%SZ)" "$SNAPSHOT" \
+  in_data 'cd /data; keep="upgrade-snapshots/pre-downgrade-$1"; mkdir -m 700 "$keep"; for f in state.sqlite state.sqlite-wal state.sqlite-shm; do if [ -e "$f" ]; then mv "$f" "$keep/"; fi; done; cp "upgrade-snapshots/$2" state.sqlite.restoring; chmod 600 state.sqlite.restoring; mv state.sqlite.restoring state.sqlite; node -e '"'"'const {DatabaseSync}=require("node:sqlite");for(const f of process.argv.slice(1)){const d=new DatabaseSync(f);try{if(d.prepare("SELECT 1 FROM sqlite_master WHERE type=? AND name=?").get("table","api_tokens"))d.prepare("UPDATE api_tokens SET revoked_at=?,revoked_by=NULL WHERE revoked_at IS NULL").run(new Date().toISOString())}finally{d.close()}}'"'"' state.sqlite "$keep/state.sqlite"; echo "Previous metadata kept in /data/$keep; API tokens in both copies are revoked"' "$(date -u +%Y%m%dT%H%M%SZ)" "$SNAPSHOT" \
     || fail 5 'Restoring the snapshot failed; the services are stopped. Inspect /data/upgrade-snapshots before starting anything.'
 fi
 

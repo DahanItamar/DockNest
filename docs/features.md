@@ -25,6 +25,7 @@
 - Recovery Guide: plain steps and the exact commands to bring every app back on a new server, as a PDF to print or keep with the emergency kit, also in Hebrew. Open it from Recovery Guide in the menu, choose the apps and what goes in, and download. A copy without logins is saved next to the recovery kit after every Self Backup. See [Recovery Guide](recovery-guide.md).
 - Optional emergency kit: split access between trusted people, so that K of N of them together can open the kit with their 33-word parts, offline. Off by default; one passphrase stays the default. See [emergency kit](emergency-kit.md).
 - Storage page with space per app and per destination, and growth over time. Backups can also go to Google Drive, OneDrive, Dropbox, WebDAV, an SMB share or a mounted local folder. See [cloud drives](cloud-drives.md).
+- Storage check: on a weekly or monthly schedule, or on demand, DockNest reads every backup and copy on your storage and reports any that are damaged or missing. An optional space limit per storage destination removes the oldest backups DockNest no longer needs, and never the newest backup of an app or a pinned one. See [storage check](storage-check.md).
 - Notification center: a bell and a Notifications page for backups, restores, restore tests, storage and system events, with unread counts, filters, Archive, and toasts for new problems. See [notifications](notifications.md).
 - Clients: group apps per client and make a monthly PDF proof page, downloaded or emailed on day 1 to up to 3 recipients. See [client reports](client-reports.md).
 - Server cleanup: preview the space unused Docker images, stopped containers, anonymous volumes and old build cache take, then clean after you confirm. Anything an app, backup, restore test or move still needs is kept. See [server cleanup](server-cleanup.md).
@@ -66,4 +67,5 @@
 - Append-only SFTP: DockNest detects a storage account that refuses deletes and overwrites and keeps working with it. While the storage server enforces this, ransomware that reaches DockNest cannot delete or overwrite backups already stored there (files written before need to be made read-only on the server).
 - SSH host keys are pinned and checked before connecting.
 - Every user signs in with a password and an authenticator app.
+- API tokens: let a script start a backup or a restore test of the apps you pick, without sharing your login. Each token always expires (1 to 365 days), is shown once, works only from the `Authorization` header and cannot read backups or change anything else. See [API tokens](api-tokens.md).
 - The dashboard never uses the Docker socket.

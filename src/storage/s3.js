@@ -109,6 +109,7 @@ export async function renameFile(options,fromValue,toValue,{lock=true}={}){
  if(published.size!==source.size)throw new Error('S3 published object size does not match the authenticated upload');
  if(extra['x-amz-object-lock-mode']&&(published.lockMode!==extra['x-amz-object-lock-mode']||!(Date.parse(published.retainUntil)>=Date.parse(extra['x-amz-object-lock-retain-until-date'])-1000)))throw new Error('S3 Object Lock retention was not applied to the published object');
  try{await deleteVersion(options,from,source.versionId);}catch{ }
+ return published;
 }
 export async function removeFile(options,value){
  const key=keyOf(value),attrs=await head(options,key);
@@ -140,7 +141,7 @@ async function lockConfiguration(options){
 }
 export async function test(options){
  const lock=await lockConfiguration(options);
- if(options.objectLock&&!lock?.enabled)throw Object.assign(new Error(lock?'Object Lock is not enabled on this bucket. Create the bucket with Object Lock enabled or turn off immutable copies.':'Object Lock configuration could not be verified for this bucket.'),{status:400});
+ if(options.objectLock&&!lock?.enabled)throw Object.assign(new Error(lock?'Object Lock is not enabled on this bucket. Create the bucket with Object Lock enabled or turn off immutable copies.':'Object Lock configuration could not be verified for this bucket.'),{status:400,bucketLock:lock?'disabled':'unreadable'});
  if(lock?.defaultRetention)throw Object.assign(new Error('Remove the bucket default retention rule. DockNest applies Object Lock retention to published backups only.'),{status:400});
  const temporary=rootDir(options)+'/.docknest-probe-'+randomUUID(),published=temporary+'.verified',content=Buffer.from('DockNest storage probe');
  try{
@@ -152,7 +153,7 @@ export async function test(options){
   if(await read({start:9,end:15})!=='storage')throw new Error('Storage ranged read verification failed');
   await removeFile(options,published);
   if(!await absent(options,keyOf(published)))throw new Error('Storage delete verification failed');
-  return {connected:true,writeVerified:true,multipartVerified:true,copyVerified:true,readVerified:true,rangeVerified:true,deleteVerified:true,objectLock:options.objectLock?'enabled':lock?.enabled?'available':'not-requested'};
+  return {connected:true,writeVerified:true,multipartVerified:true,copyVerified:true,readVerified:true,rangeVerified:true,deleteVerified:true,objectLock:options.objectLock?'enabled':lock?.enabled?'available':'not-requested',bucketLock:lock===null?'unreadable':lock.enabled?'enabled':'disabled'};
  }finally{for(const value of [temporary,published]){try{await removeFile(options,value);}catch(error){if(!missing(error))throw error;}}}
 }
 export async function capacity(options,{managedBytes=0}={}){

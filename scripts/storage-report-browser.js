@@ -191,6 +191,20 @@ try {
     await context.close();
   }
   {
+    const report = mockReport({ sites: 3 });
+    report.sites[0].name = 'אפליקציית-ניהול-המלאי-של-החנות-המרכזית-עם-שם-ארוך-מאוד-שממשיך-וממשיך-ועוד-קצת';
+    const { context, page } = await openStorage(wide, 'light', { report, targets: [] });
+    const name = page.getByLabel('Storage report').locator('.sr-table tbody th span').first(); await name.waitFor();
+    const probe = await name.evaluate(element => {
+      const text = element.firstChild, box = element.getBoundingClientRect();
+      const at = index => { const range = document.createRange(); range.setStart(text, index); range.setEnd(text, index + 1); return range.getBoundingClientRect(); };
+      const inside = rect => rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
+      return { truncated: element.scrollWidth > element.clientWidth, startShown: inside(at(0)), endShown: inside(at(text.length - 1)) };
+    });
+    assert.deepEqual(probe, { truncated: true, startShown: true, endShown: false }, 'a long right-to-left name keeps its start when shortened');
+    await context.close();
+  }
+  {
     const { context, page } = await openStorage(wide, 'light', { reportStatus: 500 });
     await page.getByText('The storage report is not available right now.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Add storage destination' }).count(), 1);

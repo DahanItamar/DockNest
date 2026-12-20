@@ -3,11 +3,13 @@ import { ChevronLeft, ChevronRight, CheckCircle2, CircleX, AlertTriangle, Clock,
 import { EmptyState, IconButton } from '../system.jsx';
 import { describeSchedule } from '../schedule.js';
 import { duration, byteSize } from '../job-details.jsx';
-import { WEEKDAYS, WEEKDAY_INITIALS, WORDS, STATE_NAMES, todayIn, shiftMonth, monthGrid, monthTitle, dateTitle, dayState, dayAnnouncement, monthIsEmpty } from './calendar-model.js';
+import { WEEKDAYS, WEEKDAY_INITIALS, WORDS, STATE_NAMES, todayIn, shiftMonth, addDays, monthGrid, monthTitle, dateTitle, dayState, dayAnnouncement, monthIsEmpty, daySummary } from './calendar-model.js';
 import './calendar.css';
 
 const ICONS = { succeeded: CheckCircle2, failed: CircleX, review: AlertTriangle, scheduled: Clock };
 const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
+const city = name => name.split('/').pop().replace(/_/g, ' ');
+const safeClock = (at, tz) => { try { return clock(at, tz); } catch { return null; } };
 const clock = (at, tz) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: tz });
 const query = params => new URLSearchParams(params).toString();
 const useLatest = value => { const ref = useRef(value); ref.current = value; return ref; };
@@ -28,10 +30,10 @@ export function JobsTabs({ tab, onChange }) {
   </div>;
 }
 
-function Cell({ cell, day, today, selected, onSelect }) {
+function Cell({ cell, day, today, selected, roving, onSelect, onFocus }) {
   const info = dayState(day, today), Icon = ICONS[info.state];
   const classes = ['cal-cell', 'is-' + info.state, cell.inMonth ? '' : 'is-outside', cell.date === today ? 'is-today' : '', selected ? 'is-selected' : ''].filter(Boolean).join(' ');
-  return <button type="button" className={classes} aria-pressed={selected} data-date={cell.date} onClick={() => onSelect(cell.date)}>
+  return <button type="button" className={classes} tabIndex={roving ? 0 : -1} data-date={cell.date} onFocus={() => onFocus(cell.date)} onClick={() => onSelect(cell.date)}>
     <span className="cal-sr">{day ? dayAnnouncement(day, today) : cell.date}</span>
     <span className="cal-num" aria-hidden="true">{Number(cell.date.slice(8))}</span>
     {Icon && <span className="cal-result" aria-hidden="true"><Icon size={16} stroke={1.75} /><span className="cal-count">{info.count}</span><span className="cal-word">{WORDS[info.state]}</span></span>}
@@ -40,7 +42,9 @@ function Cell({ cell, day, today, selected, onSelect }) {
 
 function Item({ item, tz, onOpenJob }) {
   const Icon = ICONS[item.state], test = item.kind === 'restore-test';
-  const facts = [item.serverName, test && 'Restore test', item.state === 'scheduled' && (test ? item.cadence : describeSchedule(item.schedule)), item.sizeBytes != null && byteSize(item.sizeBytes), item.durationSeconds != null && duration(item.durationSeconds), item.reason].filter(Boolean);
+  const there = item.timezone ? safeClock(item.at, item.timezone) : null;
+  const away = there && there !== clock(item.at, tz) ? `schedule ${there} ${city(item.timezone)}` : null;
+  const facts = [item.serverName, test && 'Restore test', item.state === 'scheduled' && (test ? item.cadence : describeSchedule(item.schedule)), away, item.sizeBytes != null && byteSize(item.sizeBytes), item.durationSeconds != null && duration(item.durationSeconds), item.reason].filter(Boolean);
   const body = <>
     <span className="cal-time">{clock(item.at, tz)}</span>
     <span className="cal-what"><b>{item.siteName}</b><small>{facts.join(' · ')}</small></span>
@@ -62,9 +66,8 @@ function DayPanel({ date, tz, today, reveal, onClose, onOpenJob, onOpenJobs, onE
     if (!reveal || !(data || error) || !window.matchMedia('(max-width: 599px)').matches) return;
     panel.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }, [reveal, data, error]);
-  const failed = data?.items.filter(item => item.state === 'failed').length || 0;
   const history = data?.items.filter(item => item.state !== 'scheduled').length || 0, planned = (data?.items.length || 0) - history;
-  const summary = !data ? '' : !data.items.length ? 'No backups' : failed ? `${failed} of ${data.total} failed` : history ? `${data.total} ${data.total === 1 ? 'item' : 'items'}` : `${data.total} scheduled`;
+  const summary = data ? daySummary(data.items) : '';
   return <aside ref={panel} className="cal-day panel" aria-label={dateTitle(date, { weekday: 'long', day: 'numeric', month: 'long' })}>
     <header className="cal-day-head">
       <div><h3>{dateTitle(date, { weekday: 'short', day: 'numeric', month: 'long' })}</h3><p>{summary}</p></div>
@@ -85,7 +88,7 @@ function DayPanel({ date, tz, today, reveal, onClose, onOpenJob, onOpenJobs, onE
 export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSchedule, onEditSchedules, onSessionExpired }) {
   const tz = useRef(zone()).current, today = todayIn(tz);
   const [month, setMonth] = useState(today.slice(0, 7)), [selected, setSelected] = useState(today), [reveal, setReveal] = useState(false), [data, setData] = useState(null), [error, setError] = useState(''), expired = useLatest(onSessionExpired), latest = useRef(0);
-  const grid = monthGrid(month);
+  const grid = monthGrid(month), layout = useRef(null), pending = useRef(null), [focused, setFocused] = useState(today);
   const load = useCallback(() => {
     const mine = ++latest.current;
     setData(null); setError('');
@@ -95,10 +98,28 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
   useEffect(() => { load(); }, [load]);
   const days = new Map((data?.days || []).map(day => [day.date, day]));
   const choose = date => { setSelected(date); setReveal(true); };
+  const cellFor = date => layout.current?.querySelector(`.cal-cell[data-date="${date}"]`);
+  const closeDay = () => { const date = selected; setSelected(null); setFocused(date); cellFor(date)?.focus(); };
+  const dates = grid.cells.map(cell => cell.date);
+  const roving = dates.includes(focused) ? focused : dates.includes(selected) ? selected : dates.includes(today) ? today : grid.cells.find(cell => cell.inMonth).date;
+  useEffect(() => { if (pending.current && cellFor(pending.current)) { cellFor(pending.current).focus(); pending.current = null; } }, [month]);
+  const onGridKey = event => {
+    const from = event.target.closest?.('[data-date]')?.dataset.date;
+    if (!from) return;
+    const weekday = dates.indexOf(from) % 7;
+    const target = { ArrowLeft: addDays(from, -1), ArrowRight: addDays(from, 1), ArrowUp: addDays(from, -7), ArrowDown: addDays(from, 7), Home: addDays(from, -weekday), End: addDays(from, 6 - weekday) }[event.key];
+    if (!target) return;
+    event.preventDefault();
+    setFocused(target);
+    if (cellFor(target)) { cellFor(target).focus(); return; }
+    pending.current = target;
+    setMonth(target.slice(0, 7)); setReveal(false); setSelected(null);
+  };
+  const onLayoutKey = event => { if (event.key === 'Escape' && selected && !event.defaultPrevented) { event.preventDefault(); closeDay(); } };
   const move = count => { const next = shiftMonth(month, count); setMonth(next); setReveal(false); setSelected(next === today.slice(0, 7) ? today : null); };
   const goToday = () => { setMonth(today.slice(0, 7)); setReveal(false); setSelected(today); };
   const empty = data && monthIsEmpty(data.days, today);
-  return <div className="cal-layout">
+  return <div className="cal-layout" ref={layout} onKeyDown={onLayoutKey}>
     <section className="cal panel" aria-label="Backup calendar">
       <div className="cal-bar">
         <div className="cal-nav">
@@ -110,19 +131,21 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
       </div>
       {error ? <EmptyState tone="error" icon={IconCalendarOff} title="Could not load the calendar" action={<button type="button" onClick={load}>Try again</button>}>{error}</EmptyState> : <>
         <div className="cal-week" aria-hidden="true">{WEEKDAYS.map((name, index) => <span key={name}><span className="cal-long">{name}</span><span className="cal-short">{WEEKDAY_INITIALS[index]}</span></span>)}</div>
-        <div className="cal-grid" role="group" aria-label={monthTitle(month)} aria-busy={!data}>
-          {grid.cells.map(cell => <Cell key={cell.date} cell={cell} day={days.get(cell.date)} today={today} selected={selected === cell.date} onSelect={choose} />)}
+        <div className="cal-grid" role="grid" aria-label={monthTitle(month)} aria-busy={!data} onKeyDown={onGridKey}>
+          {Array.from({ length: grid.cells.length / 7 }, (_, week) => <div key={week} role="row" className="cal-row">
+            {grid.cells.slice(week * 7, week * 7 + 7).map(cell => <div key={cell.date} role="gridcell" className="cal-gridcell" aria-selected={selected === cell.date}><Cell cell={cell} day={days.get(cell.date)} today={today} selected={selected === cell.date} roving={roving === cell.date} onSelect={choose} onFocus={setFocused} /></div>)}
+          </div>)}
         </div>
         <ul className="cal-legend" aria-label="Legend">
           {['succeeded', 'failed', 'review', 'scheduled'].map(state => { const Icon = ICONS[state]; return <li key={state}><span className={'cal-key is-' + state}><Icon size={16} stroke={1.75} aria-hidden="true" /></span>{{ succeeded: 'All succeeded', failed: 'Failed', review: 'Needs review', scheduled: 'Scheduled' }[state]}</li>; })}
           <li><span className="cal-key is-none" aria-hidden="true" />Nothing</li>
         </ul>
-        {data?.truncated && <p className="cal-note">Some planned runs are not shown because an app runs very often.</p>}
+        {data?.truncated && <p className="cal-note">Some planned runs are not shown.</p>}
         {empty && (hasJobs
           ? <EmptyState icon={IconCalendarOff} title="Nothing in this month">No backup ran and none is scheduled.</EmptyState>
           : <EmptyState icon={IconCalendarOff} title="No backups yet" action={<button type="button" className="primary" onClick={onSchedule}>Schedule a backup</button>}>The calendar fills in after the first backup runs, and shows what is scheduled next.</EmptyState>)}
       </>}
     </section>
-    {selected && <DayPanel key={selected} date={selected} tz={tz} today={today} reveal={reveal} api={api} onClose={() => setSelected(null)} onOpenJob={onOpenJob} onOpenJobs={onOpenJobs} onEditSchedules={onEditSchedules} onSessionExpired={onSessionExpired} />}
+    {selected && <DayPanel key={selected} date={selected} tz={tz} today={today} reveal={reveal} api={api} onClose={closeDay} onOpenJob={onOpenJob} onOpenJobs={onOpenJobs} onEditSchedules={onEditSchedules} onSessionExpired={onSessionExpired} />}
   </div>;
 }
