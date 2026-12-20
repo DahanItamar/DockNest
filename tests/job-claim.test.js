@@ -15,6 +15,9 @@ const { claimInstall } = await import('../src/installs.js');
 const { claimLaunch } = await import('../src/launches/claim.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
+const { retain } = await import('../src/engine.js');
+const { limitsDirty } = await import('../src/storage-limit.js');
+const { seal } = await import('../src/crypto.js');
 const at = () => new Date().toISOString();
 
 const serverRow = name => { const serverId = randomUUID(); db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, name, 'h', 22, 'root', 'k', '0'.repeat(64), at()); return serverId; };
@@ -33,7 +36,7 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 const until = async check => { for (let round = 0; round < 500 && !check(); round++) await new Promise(resolve => setTimeout(resolve, 2)); assert.ok(check(), 'condition reached'); };
 
 test('every running kind of job occupies its server: a queued backup there waits, one on another server is claimed', () => {
-  for (const [status, type] of [['running', 'backup'], ['move_running', 'site-move'], ['edit_running', 'site-edit'], ['test_running', 'restore-test'], ['domain_running', 'domain-check'], ['heal_running', 'self-heal']]) {
+  for (const [status, type] of [['running', 'backup'], ['move_running', 'site-move'], ['edit_running', 'site-edit'], ['test_running', 'restore-test'], ['domain_running', 'domain-check']]) {
     reset();
     const busy = serverRow('busy-' + status), free = serverRow('free-' + status);
     job(siteRow(busy, 'held'), status, type);
@@ -60,6 +63,42 @@ test('a running install occupies its server for site jobs, and a running test st
     assert.equal(claimInstall(), undefined, `${status} holds the server for an install`);
     assert.equal(claimLaunch(), null, `${status} holds the server for a launch step`);
   }
+});
+
+test('a restart holds only its own app, as in 3.0.10: another app on the same server still backs up', () => {
+  reset();
+  const server = serverRow('healing'), healing = siteRow(server, 'healing');
+  job(healing, 'heal_running', 'self-heal');
+  const sameApp = job(healing), otherApp = job(siteRow(server, 'other'));
+  assert.equal(claimJob()?.id, otherApp);
+  assert.equal(claimJob(), undefined, 'the app being restarted waits');
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(sameApp).status, 'queued');
+});
+
+test('a running install holds its server for a second install there; an install on another server starts', () => {
+  reset();
+  const busy = serverRow('install-busy'), free = serverRow('install-free');
+  install(busy, 'running');
+  const waiting = install(busy), other = install(free);
+  assert.equal(claimInstall()?.id, other);
+  assert.equal(claimInstall(), undefined, 'one install per server at a time');
+  assert.equal(db.prepare('SELECT status FROM server_installs WHERE id=?').get(waiting).status, 'queued');
+});
+
+test('a finished backup flags space limits only when a limit is set', async () => {
+  reset();
+  db.prepare("DELETE FROM settings WHERE key='storage_limits_dirty'").run();
+  const siteId = siteRow(serverRow('retain'), 'retain');
+  await retain(siteId);
+  assert.equal(limitsDirty(), false, 'with no limit nothing waits for the space limit');
+  const targetId = randomUUID(), stamp = at();
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'limited', 'storage.example.invalid', 22, 'backup', '', 'password', seal('fixture'), '/docknest', 0, 'connected', stamp, stamp);
+  db.prepare('INSERT INTO storage_target_limits(target_id,limit_bytes,updated_at) VALUES(?,?,?)').run(targetId, 2 * 1024 ** 3, stamp);
+  await retain(siteId);
+  assert.equal(limitsDirty(), true, 'with a limit the worker enforces it at its next pause');
+  db.prepare('DELETE FROM storage_target_limits WHERE target_id=?').run(targetId);
+  db.prepare('DELETE FROM storage_targets WHERE id=?').run(targetId);
+  db.prepare("DELETE FROM settings WHERE key='storage_limits_dirty'").run();
 });
 
 test('a move holds both of its servers while a backup elsewhere still runs', () => {
@@ -95,7 +134,7 @@ test('real lanes never run two jobs on one server, and fill up to the limit acro
   const running = new Map(), gates = [];
   let peak = 0, overlap = false, finished = 0;
   const loop = runWorkerLoop({
-    active: () => finished < queued.length, maxJobs: () => 2, maintenanceDue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
+    active: () => finished < queued.length, maxJobs: () => 2, maintenanceOverdue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
     claimJob: () => claimJob(),
     executeJob: async claimed => {
       const serverId = serverOf(claimed.id);

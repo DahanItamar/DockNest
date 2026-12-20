@@ -62,7 +62,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((done,fail)=>{r
 const until=async check=>{for(let round=0;round<500&&!check();round++)await new Promise(r=>setTimeout(r,2));assert.ok(check(),'condition reached');};
 const laneSteps=({max=2,jobs,active})=>{
  const {calls,steps}=loopSteps(active,async()=>{});const gates={};const state={running:0,peak:0};
- steps.maxJobs=typeof max==='function'?max:()=>max;steps.maintenanceDue=()=>false;
+ steps.maxJobs=typeof max==='function'?max:()=>max;steps.maintenanceOverdue=()=>false;
  steps.claimJob=()=>{const job=jobs.shift()??null;if(job)calls.push('claim:'+job.id);return job;};
  steps.executeJob=async job=>{state.running++;state.peak=Math.max(state.peak,state.running);gates[job.id]=deferred();try{await gates[job.id].promise;}finally{state.running--;calls.push('done:'+job.id);}};
  steps.idle=()=>new Promise(r=>setTimeout(r,2));
@@ -89,7 +89,7 @@ test('lowering the limit while lanes run starts nothing new until the lanes drop
 });
 test('maintenance waits for every lane to finish and nothing new is claimed meanwhile',async()=>{
  let stopping=false,due=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'}],active:()=>!stopping});
- steps.maintenanceDue=()=>due;steps.maintain=async()=>{calls.push('maintain');due=false;};
+ steps.maintenanceOverdue=()=>due;steps.maintain=async()=>{calls.push('maintain');due=false;};
  const executeJob=steps.executeJob;steps.executeJob=async job=>{if(job.id==='a')due=true;await executeJob(job);};
  const loop=runWorkerLoop(steps);
  await until(()=>gates.a);await new Promise(r=>setTimeout(r,10));
@@ -142,4 +142,23 @@ test('a lane that fails stops claiming, waits for the other lanes, then reports 
  gates.b.resolve();
  assert.equal((await loop).message,'lane failed');
  assert.ok(!calls.includes('claim:c'));
+});
+test('a finished lane does not pause the others: with maintenance not overdue a free lane claims right away',async()=>{
+ let stopping=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'},{id:'c'}],active:()=>!stopping});
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a&&gates.b);const before=calls.filter(call=>call==='maintain').length;
+ gates.b.resolve();await until(()=>gates.c);
+ assert.equal(calls.filter(call=>call==='maintain').length,before,'maintenance waits until the lanes are empty on their own');
+ stopping=true;gates.a.resolve();gates.c.resolve();await loop;
+});
+test('a space limit flagged by a finished backup is enforced before the next claim',async()=>{
+ let stopping=false,pending=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'},{id:'c'}],active:()=>!stopping});
+ steps.maintenanceOverdue=()=>pending;steps.maintain=async()=>{calls.push('maintain');if(pending){calls.push('enforce');pending=false;}};
+ const executeJob=steps.executeJob;steps.executeJob=async job=>{await executeJob(job);if(job.id==='b')pending=true;};
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a&&gates.b);gates.b.resolve();await new Promise(r=>setTimeout(r,20));
+ assert.equal(gates.c,undefined,'nothing new starts while the limit waits');
+ gates.a.resolve();await until(()=>gates.c);
+ assert.ok(calls.indexOf('enforce')>calls.indexOf('done:a'));assert.ok(calls.indexOf('claim:c')>calls.indexOf('enforce'));
+ stopping=true;gates.c.resolve();await loop;
 });

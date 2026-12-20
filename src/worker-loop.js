@@ -1,4 +1,5 @@
-export async function runWorkerLoop({active,maintain,maintenanceDue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,maxJobs=()=>1}){
+export const MAINTENANCE_OVERDUE_MS=3600000;
+export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,maxJobs=()=>1}){
  const lanes=new Set();let failure=null;
  const start=work=>{const lane=(async()=>work())().catch(error=>{failure??={error};}).finally(()=>lanes.delete(lane));lanes.add(lane);};
  const claimLane=()=>{
@@ -11,7 +12,7 @@ export async function runWorkerLoop({active,maintain,maintenanceDue=()=>true,tic
  };
  try{
   while(active()&&!failure){
-   if(lanes.size&&(maintenanceDue()||selfBackupDue())){await Promise.all(lanes);continue;}
+   if(lanes.size&&(maintenanceOverdue()||selfBackupDue())){await Promise.all(lanes);continue;}
    if(!lanes.size){await maintain();if(!active())break;}
    tick();
    if(!active())break;

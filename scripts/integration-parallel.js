@@ -32,7 +32,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     const deadline = Date.now() + 900000;
     await runWorkerLoop({
       active: () => moveClaimedAt === null && Date.now() < deadline,
-      maxJobs: () => parallelJobs(db), maintenanceDue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
+      maxJobs: () => parallelJobs(db), maintenanceOverdue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
       claimJob: () => {
         const job = claimJob();
         if (job?.id !== moveJob) return job;
