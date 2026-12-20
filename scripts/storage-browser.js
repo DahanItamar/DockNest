@@ -1,6 +1,6 @@
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { mkdtemp,writeFile,rm,stat } from 'node:fs/promises';
+import { mkdtemp,mkdir,readFile,writeFile,rm,stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -203,6 +203,22 @@ try{
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backups WHERE id='backup-lost'").get().n,0);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.lost_files_forgotten'").get().n,1);
  await assert.rejects(stat(missingPath),error=>error.code==='ENOENT','Removing the records never creates the folder');
+ await mkdir(missingPath);
+ db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('backup-cleaned','site-1','job-lost',now,`folder:${missingFolder}:/docknest/shop/backup-cleaned.enc`,4096,'b'.repeat(64),'{}',0,1,now);
+ await page.reload();
+ await page.getByRole('button',{name:'Storage',exact:true}).first().click();
+ await missingCard.getByText('Folder looks unmounted',{exact:true}).waitFor();
+ await missingCard.getByText('Check that the right disk is mounted at this folder',{exact:false}).waitFor();
+ await missingCard.getByRole('button',{name:'This is the right disk'}).click();
+ const diskPanel=missingCard.locator('[data-phase="right_disk"]');
+ await diskPanel.getByText('Is this the right disk?',{exact:true}).waitFor();
+ if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-right-disk.png')});
+ await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
+ await page.getByText('DockNest uses the folder of Unmounted USB disk again. Select Test to check it.',{exact:true}).waitFor();
+ assert.equal(await missingCard.getByText('Folder looks unmounted',{exact:true}).count(),0);
+ assert.equal((await readFile(join(missingPath,'.docknest-destination'),'utf8')).trim(),missingFolder);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backups WHERE id='backup-cleaned'").get().n,1,'Confirming the disk keeps every record');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.folder_confirmed'").get().n,1);
  assert.deepEqual(errors,[]);
- console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions, a missing or silent local folder, and removing the records of a lost folder. Fake S3 endpoint only.');
+ console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions, a missing or silent local folder, removing the records of a lost folder, and confirming the right disk. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}

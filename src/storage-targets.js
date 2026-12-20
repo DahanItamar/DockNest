@@ -12,7 +12,7 @@ import { fetchRootFolderId } from './storage/drive-root.js';
 import { fetchAccount } from './storage/account-info.js';
 import { loadSecrets, saveSettings, settingsOf } from './storage/rclone-state.js';
 import { rcloneRoutes, rcloneView, folderView } from './storage-rclone-routes.js';
-import { folderState } from './storage/folder.js';
+import { folderState, confirmFolder } from './storage/folder.js';
 import { forgetLostFiles } from './artifact-journal.js';
 import { defaultTargetId } from './site-storage.js';
 import { trimTrailing } from '../shared/trim.js';
@@ -170,6 +170,17 @@ storageTargets.post('/:id/lost-files/forget',requireRecentAuth,rateLimit('storag
  const state=await folderState({id:row.id,folder:settingsOf(row.id)?.path,root:row.root});
  if(!['missing','unmounted','other_disk'].includes(state))return res.status(409).json({error:'DockNest can reach this folder, so it removes files the normal way. Use Delete copies, or let retention remove old backups.',code:'folder_reachable',folderState:state});
  res.json(forgetLostFiles(row.id,targetPrefix({mode:'folder',id:row.id}),req.user.id));
+});
+storageTargets.post('/:id/folder/confirm',requireRecentAuth,rateLimit('storage-folder-confirm',10,10*60_000),async(req,res)=>{
+ const target=knownTarget(req);
+ z.object({confirm:z.literal(true)}).strict().parse(req.body??{});
+ const row=db.prepare('SELECT id,root,auth_type FROM storage_targets WHERE id=?').get(target.id);
+ if(targetMode(row)!=='folder')return res.status(409).json({error:'Only a local folder destination can be confirmed.',code:'not_a_folder'});
+ const options={id:row.id,folder:settingsOf(row.id)?.path,root:row.root},state=await folderState(options);
+ if(!['unmounted','other_disk'].includes(state))return res.status(409).json({error:'This folder does not need to be confirmed. Select Test to check it.',code:'folder_not_held',folderState:state});
+ await confirmFolder(options);
+ audit(req.user.id,'storage.folder_confirmed',row.id,{previousState:state});
+ res.json({folderState:await folderState(options)});
 });
 storageTargets.post('/:id/copies/delete',requireRecentAuth,(req,res)=>{
  const target=knownTarget(req),data=z.object({includePinned:z.boolean().default(false),includeLastPackages:z.boolean().default(false)}).parse(req.body??{});

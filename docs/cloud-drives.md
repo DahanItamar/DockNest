@@ -101,11 +101,16 @@ Before every folder operation DockNest checks that file, so a disk that is not m
 - The file names this destination: the folder is used.
 - The file is missing and DockNest has nothing recorded on this destination: the folder is new and is used.
 - The file is missing or names other destinations, and DockNest has backups, copies or recovery kits recorded here: the folder is
-  used only if at least one of the newest recorded files is really there. Otherwise every operation stops with "The folder looks
-  unmounted" or "a different disk looks mounted", and retention, copy recovery and Self Backup cleanup keep their records.
+  used only if at least one of the 10 newest recorded files is really there. Otherwise every operation stops with "The folder
+  looks unmounted" or "a different disk looks mounted", and retention, copy recovery and Self Backup cleanup keep their records.
 
 Folders set up with an older version have no file yet. They keep working because their backups are present, and get the file on
 the next write. Every folder read gives up after 5 seconds and reports the folder as not responding.
+
+If the folder is refused but it is the right disk (for example, the newest backup files were deleted by hand, or two destinations
+share the folder), check the mount first. Then select **This is the right disk** on its card on the Storage page (administrators,
+after a recent sign-in, with a confirmation). DockNest adds this destination to the file and uses the folder again. No record is
+removed; backups whose files are missing are treated as gone from then on. The confirmation is recorded in the audit log.
 
 If a folder is gone for good, remove the destination on the Storage page. The "still in use" panel then offers **Remove the
 records only** (administrators, after a recent sign-in, with a confirmation). It forgets the backups, copies and recovery kits

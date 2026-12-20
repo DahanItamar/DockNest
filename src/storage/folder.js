@@ -11,10 +11,10 @@ export const scheme = 'folder', label = 'Local folder';
 const fail = (message, extra = {}) => Object.assign(new Error(message), { status: 400, expose: true, ...extra });
 export const FOLDER_MISSING = 'Folder not found. If it is on a separate disk, check that the disk is mounted, then select Test. Nothing stored here was changed or removed.';
 export const FOLDER_NOT_RESPONDING = 'The folder is not responding. If it is on a network or USB disk, check the disk and its connection, then select Test. Nothing stored here was changed or removed.';
-export const FOLDER_UNMOUNTED = 'The folder looks unmounted. It is empty, but DockNest has backups recorded there. Check that the disk is mounted, then select Test. Nothing stored here was changed or removed.';
-export const FOLDER_OTHER_DISK = 'This folder belongs to another DockNest destination, so a different disk looks mounted. Mount the right disk, then select Test. Nothing stored here was changed or removed.';
+export const FOLDER_UNMOUNTED = 'The folder looks unmounted: none of the latest backups DockNest recorded there are in it. Check that the right disk is mounted at this folder, then select Test. If it is the right disk and those files were removed, an administrator can select This is the right disk on the Storage page. Nothing stored here was changed or removed.';
+export const FOLDER_OTHER_DISK = 'This folder belongs to another DockNest destination, so a different disk looks mounted. Mount the right disk, then select Test. If both destinations really share this folder, an administrator can select This is the right disk on the Storage page. Nothing stored here was changed or removed.';
 export const FOLDER_MARKER = '.docknest-destination';
-export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, realpath, stat, statfs, readFile: value => readFile(value, 'utf8'), appendFile };
+export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, recordedChecks: 10, realpath, stat, statfs, readFile: value => readFile(value, 'utf8'), appendFile };
 const folderError = (message, status, publicCode, code) => Object.assign(new Error(message), { status, expose: true, publicCode, code });
 const folderMissing = () => folderError(FOLDER_MISSING, 409, 'folder_missing', 'FOLDER_MISSING');
 const folderNotResponding = () => folderError(FOLDER_NOT_RESPONDING, 503, 'folder_not_responding', 'FOLDER_NOT_RESPONDING');
@@ -39,16 +39,18 @@ function shared(operation, value, run = () => folderReads[operation](value)) {
   }
   return bounded(reading.get(key));
 }
-const newestRecorded = targetId => db.prepare("SELECT path FROM (SELECT path FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed) ORDER BY captured_at DESC,id DESC LIMIT 1) UNION ALL SELECT path FROM (SELECT path FROM backup_copies WHERE target_id=? AND status='verified' ORDER BY verified_at DESC LIMIT 1) UNION ALL SELECT path FROM (SELECT path FROM manager_backups WHERE target_id=? AND status='completed' AND path IS NOT NULL ORDER BY finished_at DESC,rowid DESC LIMIT 1)").all('folder:' + targetId + ':%', targetId, targetId).map(row => row.path);
+const newestRecorded = targetId => db.prepare("SELECT path FROM (SELECT path,captured_at AS at FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed) UNION ALL SELECT path,verified_at FROM backup_copies WHERE target_id=? AND status='verified' UNION ALL SELECT path,finished_at FROM manager_backups WHERE target_id=? AND status='completed' AND path IS NOT NULL) ORDER BY at DESC LIMIT ?").all('folder:' + targetId + ':%', targetId, targetId, folderReads.recordedChecks).map(row => row.path);
 async function recordedFilePresent(options, base) {
   const files = newestRecorded(options.id), prefix = 'folder:' + options.id + ':';
   if (!files.length) return null;
-  for (const file of files) {
+  const checks = await Promise.allSettled(files.map(file => {
     let value;
-    try { value = resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : ''); } catch { continue; }
-    const found = await shared('stat', path.join(base, ...value.split('/').filter(Boolean))).then(attrs => attrs.isFile(), error => { if (missingCodes.has(error?.code)) return false; throw error; });
-    if (found) return true;
-  }
+    try { value = resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : ''); } catch { return false; }
+    return shared('stat', path.join(base, ...value.split('/').filter(Boolean))).then(attrs => attrs.isFile(), error => { if (missingCodes.has(error?.code)) return false; throw error; });
+  }));
+  if (checks.some(check => check.value === true)) return true;
+  const failed = checks.find(check => check.status === 'rejected');
+  if (failed) throw failed.reason;
   return false;
 }
 const markFailures = new Map();
@@ -64,12 +66,23 @@ async function mounted(options, base, write) {
   if (await recordedFilePresent(options, base) === false) throw owners ? folderOtherDisk() : folderUnmounted();
   if (write) await markFolder(file, options.id);
 }
-async function baseFolder(options, { write = false } = {}) {
-  let base;
-  try { base = await shared('realpath', String(options.folder ?? '')); }
+async function realBase(options) {
+  try { return await shared('realpath', String(options.folder ?? '')); }
   catch (error) { if (missingCodes.has(error?.code)) throw folderMissing(); throw error; }
+}
+async function baseFolder(options, { write = false } = {}) {
+  const base = await realBase(options);
   await mounted(options, base, write);
   return base;
+}
+export async function confirmFolder(options) {
+  try {
+    const base = await realBase(options);
+    if (!(await shared('stat', base)).isDirectory()) throw folderMissing();
+    const file = path.join(base, FOLDER_MARKER), key = file + '\u0000' + options.id;
+    await shared('mark', key, () => folderReads.appendFile(file, options.id + '\n', { mode: 0o600 }));
+    markFailures.delete(key);
+  } catch (error) { throw safeTestError(error); }
 }
 export async function folderState(options) {
   try { return (await shared('stat', await baseFolder(options))).isDirectory() ? 'ready' : 'missing'; }

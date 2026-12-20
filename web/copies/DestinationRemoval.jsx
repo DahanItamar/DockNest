@@ -23,9 +23,11 @@ export function useDestinationRemoval(client,{onDone,onSessionExpired}){
   removal,busy,prompt:guard.prompt,waiting:guard.waiting,
   ask:target=>setRemoval({target,phase:'confirm',usage:null,error:''}),
   askForget:()=>setRemoval(r=>({...r,phase:'forget',error:''})),
+  askConfirmFolder:target=>setRemoval({target,phase:'right_disk',usage:null,error:''}),
   cancel:()=>setRemoval(null),
   remove:()=>run(async()=>{const target=removal.target;await client.removeDestination(target.id);setRemoval(null);await onDone('Destination removed. Files already stored there were not touched.')}),
   forget:()=>run(async()=>{const target=removal.target,result=await client.forgetLostFiles(target.id);setRemoval(null);await onDone('Removed the records of '+count(result.backupsRemoved,'backup')+', '+count(result.copiesRemoved,'copy','copies')+' and '+count(result.recoveryKitsRemoved,'recovery kit')+' on '+target.name+'.'+(result.backupsKeptByCopy?' '+count(result.backupsKeptByCopy,'backup')+(result.backupsKeptByCopy===1?' stays':' stay')+' available from a copy.':'')+' No files were touched.')}),
+  confirmFolder:()=>run(async()=>{const target=removal.target;await client.confirmFolder(target.id);setRemoval(null);await onDone('DockNest uses the folder of '+target.name+' again. Select Test to check it.')}),
   deleteCopies:(includePinned,includeLastPackages)=>run(async()=>{const target=removal.target,keep=includePinned||removal.includePinned;setRemoval(r=>({...r,includePinned:keep}));const result=await client.deleteCopies(target.id,{includePinned:keep,includeLastPackages});setRemoval(null);await onDone('Deleting '+count(result?.deleting??0,'copy','copies')+' on '+target.name+'. Remove the destination again when it finishes.')})
  };
 }
@@ -46,6 +48,7 @@ export function RemovalPanel({state,target}){
    {filesLost(target)?'DockNest cannot reach the files in this folder, so it cannot delete them. You can remove its records of them instead.':advice?.steps}
   </AlertPanel>}
   {removal.phase==='forget'&&<AlertPanel variant="error" title="Remove the records only?" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.forget}>Remove records</button>)}>DockNest forgets the backups, copies and recovery kits it stored in this folder. The files are not touched. Backups that also have a copy on another destination stay available from that copy. The others can no longer be restored from DockNest. This cannot be undone.</AlertPanel>}
+  {removal.phase==='right_disk'&&<AlertPanel variant="warning" title="Is this the right disk?" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.confirmFolder}>Confirm right disk</button>)}>Confirm only after checking that the right disk is mounted at this folder. DockNest then marks the folder as this destination and uses it again. Backups whose files are missing from it are treated as gone: they cannot be restored, and retention removes their records later.</AlertPanel>}
   {removal.phase==='pinned'&&<AlertPanel variant="warning" title="Some backups are pinned" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(true)}>Delete pinned too</button>)}>Pinned backups keep their copies unless you include them.</AlertPanel>}
   {removal.phase==='last_packages'&&<AlertPanel variant="error" title="Backups would be lost" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false,true)}>Delete anyway</button>)}>{count(removal.only,'backup')} exist only here and will be lost. This cannot be undone.</AlertPanel>}
   {removal.error&&<AlertPanel variant="error">{removal.error}</AlertPanel>}

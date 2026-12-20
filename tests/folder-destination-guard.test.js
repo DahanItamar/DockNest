@@ -178,6 +178,66 @@ test('an empty mount point where DockNest recorded files is refused as unmounted
   assert.equal(await fileExists(file), false, 'with its marker back, the folder is the real disk again');
 });
 
+test('an upgraded folder whose newest backup file was removed by hand is still the real disk when an older recorded file is there', async () => {
+  const disk = await freshFolder('newest-removed'), targetId = addFolderTarget('Newest removed', disk);
+  await mkdir(join(disk, 'docknest', 'site'), { recursive: true });
+  await writeFile(join(disk, 'docknest', 'site', 'older.enc'), 'backup');
+  const older = addBackup(targetId, { name: 'older' });
+  db.prepare("UPDATE backups SET captured_at='2026-01-01T00:00:00.000Z' WHERE id=?").run(older);
+  addBackup(targetId, { name: 'newest-removed' });
+  const prefix = storage.targetPrefix(storage.targetOptions(targetId));
+  assert.equal(await fileExists(prefix + '/docknest/site/older.enc'), true);
+  assert.equal(await fileExists(prefix + '/docknest/site/newest-removed.enc'), false);
+  assert.equal((await (await call('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'ready');
+  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), false, 'reads never write the marker');
+  await storage.makeDirectory(prefix + '/docknest/next');
+  assert.deepEqual(await owners(disk), [targetId]);
+});
+
+test('a real disk whose latest recorded files are all gone stays refused until an administrator confirms it, and confirming keeps every record', async () => {
+  const disk = await freshFolder('all-latest-gone'), targetId = addFolderTarget('Cleaned disk', disk);
+  await mkdir(join(disk, 'docknest', 'site'), { recursive: true });
+  await writeFile(join(disk, 'docknest', 'site', 'oldest.enc'), 'backup');
+  const oldest = addBackup(targetId, { name: 'oldest' });
+  db.prepare("UPDATE backups SET captured_at='2025-01-01T00:00:00.000Z' WHERE id=?").run(oldest);
+  const removed = Array.from({ length: folder.folderReads.recordedChecks }, (_, index) => addBackup(targetId, { name: 'removed-' + index }));
+  const prefix = storage.targetPrefix(storage.targetOptions(targetId));
+  await assert.rejects(fileExists(prefix + '/docknest/site/oldest.enc'), error => error.code === 'FOLDER_UNMOUNTED');
+  assert.ok(folder.FOLDER_UNMOUNTED.includes('Check that the right disk is mounted') && folder.FOLDER_UNMOUNTED.includes('This is the right disk'));
+  const route = `/storage-targets/${targetId}/folder/confirm`;
+  assert.equal((await call(route, { method: 'POST', body: { confirm: true }, token: session('operator') })).status, 403);
+  const stale = await call(route, { method: 'POST', body: { confirm: true }, token: session('admin', { recent: false }) });
+  assert.deepEqual([stale.status, (await stale.json()).code], [403, 'REAUTH_REQUIRED']);
+  assert.equal((await call(route, { method: 'POST', body: {} })).status, 400);
+  assert.equal((await call(route, { method: 'POST', body: { confirm: true, extra: 1 } })).status, 400);
+  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), false);
+  const confirmed = await call(route, { method: 'POST', body: { confirm: true } }), text = await confirmed.text();
+  assert.deepEqual([confirmed.status, JSON.parse(text)], [200, { folderState: 'ready' }]);
+  assert.ok(!text.includes(disk) && !text.includes('all-latest-gone'));
+  assert.deepEqual(await owners(disk), [targetId]);
+  for (const backupId of [oldest, ...removed]) assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId), 'confirming removes no record');
+  assert.equal(await fileExists(prefix + '/docknest/site/oldest.enc'), true);
+  const event = db.prepare("SELECT detail FROM audit_events WHERE action='storage.folder_confirmed' AND target=?").get(targetId);
+  assert.deepEqual(JSON.parse(event.detail), { previousState: 'unmounted' });
+  const again = await call(route, { method: 'POST', body: { confirm: true } });
+  assert.deepEqual([again.status, (await again.json()).code], [409, 'folder_not_held']);
+  const gone = addFolderTarget('Gone disk', join(mounts, 'gone-disk'));
+  addBackup(gone, { name: 'gone' });
+  const missing = await call(`/storage-targets/${gone}/folder/confirm`, { method: 'POST', body: { confirm: true } });
+  assert.deepEqual([missing.status, (await missing.json()).code], [409, 'folder_not_held']);
+  assert.equal(await exists(join(mounts, 'gone-disk')), false, 'confirming never creates a missing folder');
+});
+
+test('an administrator can confirm a folder that two destinations share', async () => {
+  const disk = await freshFolder('shared-disk'), firstId = randomUUID(), targetId = addFolderTarget('Second destination', disk, '/second');
+  await writeFile(join(disk, folder.FOLDER_MARKER), firstId + '\n');
+  addBackup(targetId, { name: 'second', rootPath: '/second/site' });
+  assert.equal((await (await call('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'other_disk');
+  const confirmed = await call(`/storage-targets/${targetId}/folder/confirm`, { method: 'POST', body: { confirm: true } });
+  assert.deepEqual([confirmed.status, await confirmed.json()], [200, { folderState: 'ready' }]);
+  assert.deepEqual(await owners(disk), [firstId, targetId]);
+});
+
 test('only an administrator who signed in recently can remove the records of files in a lost folder, after confirming', async () => {
   const other = await freshFolder('other-disk'), otherId = addFolderTarget('Other disk', other);
   await writeFile(join(other, folder.FOLDER_MARKER), otherId + '\n');
