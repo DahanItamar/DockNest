@@ -23,6 +23,9 @@ test('restore test files check: passed, skipped, missing and unknown statuses st
   assert.equal(ok.summary, '12 files compared with the backup. Owners and permissions match.');
   assert.equal(ok.warning, null);
   assert.equal(ownershipView({ kind: 'ownership', status: 'skipped' }, null).summary, 'Owners and permissions could not be compared.');
+  const stopped = ownershipView({ kind: 'ownership', status: 'noted' }, { ...ownership, differences: 0, counts: {}, findings: [], stripped: {} });
+  assert.deepEqual([stopped.tone, stopped.summary, stopped.warning, stopped.partial], ['noted', '12 files compared with the backup. No differences in the files compared.', null, true]);
+  assert.doesNotMatch(ownershipView({ kind: 'ownership', status: 'passed' }, { ...ownership, differences: 0, findings: [], stripped: {} }).summary, /match/);
   const later = ownershipView({ kind: 'ownership', status: 'reviewed', detail: 'Checked by a newer version' }, ownership);
   assert.deepEqual([later.tone, later.summary, later.findings.length], ['other', 'Checked by a newer version', 0]);
   const old = ownershipView({ kind: 'ownership', status: 'noted', detail: '3 differences' }, null);

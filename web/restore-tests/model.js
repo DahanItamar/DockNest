@@ -79,10 +79,10 @@ export function ownershipView(check,ownership){
  const strips=o?[['setuid','setuid removed on'],['setgid','setgid removed on'],['capability','file capabilities removed on']].filter(([k])=>o.stripped?.[k]>0).map(([k,t])=>t+' '+filesText(o.stripped[k])+' (expected)'):[];
  const summary=o?filesText(o.compared)+' compared with the backup.':check.detail||'';
  if(known==='skipped')return {tone:'skipped',summary:check.detail||'Owners and permissions could not be compared.',strips:[],warning:null,findings:[],partial:false};
- if(known==='ok')return {tone:'ok',summary:o?summary+' Owners and permissions match.':summary,strips,warning:null,findings:[],partial:false};
+ if(known==='ok')return {tone:'ok',summary:o?summary+(o.partial?' No differences in the files compared.':' Owners and permissions match.'):summary,strips,warning:null,findings:[],partial:!!o?.partial};
  if(known==='other')return {tone:'other',summary:check.detail||'',strips:[],warning:null,findings:[],partial:false};
  const parts=o?Object.entries(OWNERSHIP_WORDS).filter(([k])=>o.counts?.[k]>0).map(([k,w])=>plural(o.counts[k],w)):[];
  const first=o?.findings?.[0];
  const warning=o&&o.differences>0?{title:plural(o.differences,['difference','differences'])+': '+parts.join(', '),example:first?'For example '+first.path+': '+findingText(first)+'.':''}:null;
- return {tone:'noted',summary,strips,warning,findings:o?.findings||[],partial:!!o?.partial,more:o?Math.max(0,o.differences-(o.findings||[]).length):0};
+ return {tone:'noted',summary:o&&!o.differences?summary+' No differences in the files compared.':summary,strips,warning,findings:o?.findings||[],partial:!!o?.partial,more:o?Math.max(0,o.differences-(o.findings||[]).length):0};
 }

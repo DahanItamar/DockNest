@@ -135,7 +135,7 @@ def ownership_detail(summary):
     if summary['differences']:
         words=['%d %s'%(n,OWNERSHIP_WORDS[name][0 if n==1 else 1]) for name,n in summary['counts'].items() if n]
         parts.append('%d %s: %s'%(summary['differences'],'difference' if summary['differences']==1 else 'differences',', '.join(words)))
-    else:parts.append('owners and permissions match')
+    else:parts.append('no differences in the files compared' if summary['partial'] else 'owners and permissions match')
     for key,word in (('setuid','setuid removed'),('setgid','setgid removed'),('capability','capabilities removed')):
         if summary['stripped'][key]:parts.append('%s %d'%(word,summary['stripped'][key]))
     if summary['partial']:parts.append('stopped at the size or time limit')

@@ -127,6 +127,9 @@ class Ownership(unittest.TestCase):
         with patch.object(helper,'OWNERSHIP_LIMIT',2):summary=self.compare(APP)
         self.assertTrue(summary['partial']);self.assertEqual(summary['compared'],2);self.assertEqual(helper.ownership_status(summary),'noted')
         self.assertTrue(helper.ownership_detail(summary).endswith('stopped at the size or time limit'))
+        quiet={'compared':5,'differences':0,'partial':True,'counts':{name:0 for name in helper.OWNERSHIP_CATEGORIES},'stripped':{'setuid':0,'setgid':0,'capability':0},'samples':[]}
+        self.assertEqual(helper.ownership_detail(quiet),'5 files compared; no differences in the files compared; stopped at the size or time limit')
+        self.assertNotIn('match',helper.ownership_detail(quiet))
         ticks=iter([0,0,0,999,999,999,999,999,999,999])
         summary=self.compare(APP,state=helper.ownership_state(clock=lambda:next(ticks)))
         self.assertTrue(summary['partial']);self.assertEqual(summary['compared'],1)
