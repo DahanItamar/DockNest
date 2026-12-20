@@ -1,9 +1,10 @@
 import { db } from '../db.js';
 import { messageFor, templateFor } from '../alerts/events.js';
 import { profileOf, linkFor, NOTIFY_ONLY, NEEDS_ACTION, FOLD_WINDOW_MS, RETENTION_DAYS } from './catalog.js';
+import { hideApiTokens } from '../../shared/api-token-pattern.js';
 
 export function scrub(text, max) {
-  return String(text ?? '')
+  return hideApiTokens(text)
     .replace(/[‪-‮⁦-⁩]/g, '').replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\S+@\S+\.\S+/g, '[email]')
     .replace(/\bhttps?:\/\/\S+/gi, '[link]').replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[address]').replace(/\b(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4}\b/gi, '[address]')

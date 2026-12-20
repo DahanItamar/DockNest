@@ -286,6 +286,14 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id,archived_
 CREATE INDEX IF NOT EXISTS notifications_dedupe ON notifications(user_id,dedupe_key,last_at);
 CREATE INDEX IF NOT EXISTS notifications_age ON notifications(last_at);
 `;
+export const apiTokensSchema = `
+CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY CHECK (length(id) = 16),name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),salt TEXT NOT NULL CHECK (length(salt) = 32),secret_hash TEXT NOT NULL CHECK (length(secret_hash) = 64),can_backup INTEGER NOT NULL DEFAULT 0 CHECK (can_backup IN (0,1)),can_test INTEGER NOT NULL DEFAULT 0 CHECK (can_test IN (0,1)),created_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,expires_at TEXT NOT NULL,revoked_at TEXT,revoked_by TEXT REFERENCES users(id),last_used_at TEXT,reminded_at TEXT,CHECK (can_backup + can_test >= 1));
+CREATE INDEX IF NOT EXISTS api_tokens_expiry ON api_tokens(expires_at) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS api_token_sites (token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,site_id TEXT NOT NULL REFERENCES sites(id),PRIMARY KEY (token_id,site_id));
+CREATE TABLE IF NOT EXISTS api_token_runs (id INTEGER PRIMARY KEY,token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK (kind IN ('backup','restore-test')),job_id TEXT CHECK (job_id IS NULL OR length(job_id) <= 64),test_id TEXT CHECK (test_id IS NULL OR length(test_id) <= 64),site_id TEXT NOT NULL REFERENCES sites(id),created_at TEXT NOT NULL,CHECK (job_id IS NOT NULL OR test_id IS NOT NULL));
+CREATE INDEX IF NOT EXISTS api_token_runs_token ON api_token_runs(token_id,job_id);
+CREATE INDEX IF NOT EXISTS api_token_runs_test ON api_token_runs(token_id,test_id);
+`;
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -324,6 +332,7 @@ export const migrations = [
   { version: 26, name: 'restore-test-source', compatible: true, up: restoreTestSource },
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
+  { version: 30, name: 'api-tokens', compatible: true, up: db => db.exec(apiTokensSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

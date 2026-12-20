@@ -69,6 +69,10 @@ import { forgetRuntime } from './nas/runtime-prepare.js';
 import { nasWizard, loginHint } from './nas/guidance.js';
 import { nasEnabled, nasGates, setNasEnabled, withoutGated, GATED_KINDS } from './nas/gate.js';
 import { backupDefaults, saveBackupDefaults, newAppPolicy, previewRuns, validCron } from './backup-defaults.js';
+import { apiTokenGate, createTokenGuards, AUTOMATION_PATH } from './api-tokens/gate.js';
+import { automationRoutes } from './api-tokens/automation.js';
+import { apiTokenRoutes } from './api-tokens/routes.js';
+import { tokenNames } from './api-tokens/tokens.js';
 await clearInterruptedExports();
 
 export const app = express();
@@ -76,10 +80,12 @@ app.disable('x-powered-by');
 app.set('trust proxy', config.trustProxy);
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"] } }, strictTransportSecurity: config.secureCookies ? undefined : false }));
 const jsonBody = express.json({ limit: '128kb' });
-app.use((req, res, next) => (REVIEW_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
+const tokenGuards = createTokenGuards();
+app.use('/api', apiTokenGate(tokenGuards));
+app.use((req, res, next) => (REVIEW_PATH.test(req.path) || AUTOMATION_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !trustedOrigins.has(req.headers.origin)) return res.status(403).json({ error: 'Request origin does not match APP_ORIGIN. Open the configured application address.' });
+  if (!req.apiToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !trustedOrigins.has(req.headers.origin)) return res.status(403).json({ error: 'Request origin does not match APP_ORIGIN. Open the configured application address.' });
   next();
 });
 app.get('/healthz', (_req, res) => { db.prepare('SELECT 1').get(); res.json({ status: 'ok' }); });
@@ -90,6 +96,7 @@ export const updates = createUpdateService({ release });
 if (process.env.NODE_ENV !== 'test') updates.start(); else updates.rebuild();
 app.get('/api/updates/progress', progressHandler(updates));
 app.use('/api', lockMiddleware(updates));
+app.use('/api/automation', automationRoutes(tokenGuards));
 app.use('/api', session);
 app.use('/api/auth', auth);
 app.use('/api', requireAuth, csrf, rateLimit('api', 600, 60 * 1000));
@@ -99,6 +106,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.use('/api/access', access);
+app.use('/api/api-tokens', apiTokenRoutes);
 app.use('/api/storage-targets',storageTargets);
 app.use('/api/self-backup',selfBackupRoutes);
 app.use('/api/runbook', runbookRoutes);
@@ -188,7 +196,7 @@ const fingerprint = value => value.startsWith('SHA256:') ? Buffer.from(value.sli
 const actorNames = rows => {
   const ids = [...new Set(rows.map(row => row.actor).filter(actor => typeof actor === 'string' && actor))];
   if (!ids.length) return {};
-  return Object.fromEntries(db.prepare(`SELECT id,name FROM users WHERE name IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map(user => [user.id, user.name]));
+  return { ...tokenNames(ids.filter(actor => /^token:[0-9a-f]{16}$/.test(actor)).map(actor => actor.slice(6))), ...Object.fromEntries(db.prepare(`SELECT id,name FROM users WHERE name IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map(user => [user.id, user.name])) };
 };
 app.get('/api/state', async (req, res) => {
   const backups = db.prepare('SELECT * FROM backups ORDER BY captured_at DESC,id DESC LIMIT 1000').all().map(parse), verifications = backupVerifications(backups.map(backup => backup.id));
