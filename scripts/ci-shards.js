@@ -1,9 +1,9 @@
 
-export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'keys-safe', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'capture-failures', 'self-heal']);
+export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'keys-safe', 'parallel', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'capture-failures', 'self-heal']);
 export const LINUX_SHARDS = Object.freeze({
   1: ['restore-check', 'stack-managers', 'helper-runtime', 'safe-edit'],
   2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
-  3: ['redis', 'milestones', 'online-dumps', 'keys-safe'],
+  3: ['redis', 'milestones', 'online-dumps', 'keys-safe', 'parallel'],
   4: ['move', 'incremental'],
   5: ['emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],
 });
@@ -12,7 +12,7 @@ export const BROWSER_SHARDS = Object.freeze({
   1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal'],
   2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit'],
   3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests'],
-  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery'],
+  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'jobs-lanes'],
 });
 export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas', 'a11y']);
 

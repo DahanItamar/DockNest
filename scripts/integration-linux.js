@@ -338,6 +338,10 @@ try {
       const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
       await runKeysSafeScenario({run,until,hosts,servers,db,record});
     },
+    'parallel':async()=>{
+      const {runParallelScenario}=await import('./integration-parallel.js');
+      await runParallelScenario({run,until,hosts,servers,db,record});
+    },
     'safe-edit':async()=>{
       const {runSafeEditScenario}=await import('./integration-safe-edit.js');
       await runSafeEditScenario({run,until,hosts,servers,db,record});
