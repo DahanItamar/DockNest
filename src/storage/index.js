@@ -147,3 +147,19 @@ export async function storageCapacity({maxAgeMs=0,options=activeStorage()}={}){
  const bytes=managedBytes(options);
  return {...await remoteOf(options).capacity(options,{maxAgeMs,managedBytes:bytes}),managedBytes:bytes};
 }
+function unavailableCapacity(options){
+ let bytes=null;try{bytes=managedBytes(options);}catch{}
+ return {used:null,total:null,available:null,managedBytes:bytes,backend:options.mode,targetId:options.id,...(options.name?{name:options.name}:{}),capacitySource:'unavailable',estimated:false,unavailable:true};
+}
+export async function storageCapacityView({maxAgeMs=0}={}){
+ let options;
+ try{options=activeStorage();}
+ catch{
+  const row=db.prepare("SELECT t.id,t.name,t.auth_type FROM settings s JOIN storage_targets t ON t.id=s.value WHERE s.key='backup_storage_target'").get();
+  return row?unavailableCapacity({id:row.id,mode:targetMode(row),name:row.name}):{used:null,total:null,available:null,managedBytes:null,backend:'unknown',capacitySource:'unavailable',estimated:false,unavailable:true,name:'Removed destination'};
+ }
+ try{
+  const capacity=await storageCapacity({maxAgeMs,options});
+  return capacity.capacitySource==='unavailable'?{...capacity,unavailable:true}:capacity;
+ }catch{return unavailableCapacity(options);}
+}

@@ -25,6 +25,7 @@ export function DriveCardBody({ target, used }) {
       {target.capacity_bytes > 0 ? <div className="def-row"><dt>Capacity</dt><dd>{formatBytes(target.capacity_bytes)} configured</dd></div> : <div className="def-row"><dt>Capacity</dt><dd>{facts.capacity}</dd></div>}
     </dl>
     {target.needsReconnect && <AlertPanel variant="error" title={`${label} needs you to sign in again`}>Backups to this destination are paused until you reconnect. Nothing stored here was changed.</AlertPanel>}
+    {local && target.folderMissing && <AlertPanel variant="error" title="Folder not found">DockNest cannot find this folder. If it is on a separate disk, check that the disk is mounted, then select Test. Backups to this destination fail until the folder is back. Nothing stored here was changed or removed.</AlertPanel>}
     {local && target.sameDisk && <AlertPanel variant="warning" title="Same disk as DockNest">A disk failure would lose these backups together with DockNest.</AlertPanel>}
     {facts.trashNote && <p className="dr-trash t-caption">{facts.trashNote}</p>}
     <Usage used={used} capacity={target.capacity_bytes} />

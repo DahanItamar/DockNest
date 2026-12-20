@@ -48,6 +48,7 @@ const syncDirectory = async directory => {
   const handle = await openFile(directory, 'r');
   try { await handle.sync(); } finally { await handle.close(); }
 };
+export async function folderPresent(value) { try { return (await stat(String(value ?? ''))).isDirectory(); } catch { return false; } }
 export async function readiness(options) { const attrs = await stat(await realpath(options.folder)); if (!attrs.isDirectory()) throw new Error('The folder is missing. Check that it is still mounted.'); }
 export async function makeDirectory(options, value) { await mkdir(await place(options, value), { recursive: true, mode: 0o700 }); }
 export async function statFile(options, value) { const attrs = await stat(await place(options, value)); if (!attrs.isFile()) throw new Error('Backup path is not a file'); return attrs; }

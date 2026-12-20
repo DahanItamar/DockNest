@@ -1,6 +1,6 @@
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { mkdtemp,writeFile,rm } from 'node:fs/promises';
+import { mkdtemp,writeFile,rm,stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -160,6 +160,21 @@ try{
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
  await page.getByRole('heading',{name:'Remote backup destinations'}).waitFor();
+ const missingFolder=id(),missingPath=join(directory,'unmounted-disk'),stateStatuses=[];
+ db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(missingFolder,'Unmounted USB disk','folder.invalid',443,'','0'.repeat(64),'local',seal('{}'),'/docknest',0,'connected',now);
+ db.prepare("INSERT INTO storage_target_settings VALUES(?,'folder',?)").run(missingFolder,JSON.stringify({path:missingPath,sameDisk:false}));
+ db.prepare("INSERT INTO settings(key,value) VALUES('backup_storage_target',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(missingFolder);
+ page.on('response',response=>{if(new URL(response.url()).pathname==='/api/state')stateStatuses.push(response.status());});
+ await page.reload();
+ await page.getByRole('button',{name:'Storage',exact:true}).first().click();
+ const missingCard=page.locator('.storage-card',{hasText:'Unmounted USB disk'});
+ await missingCard.getByText('Folder not found',{exact:true}).waitFor();
+ await missingCard.getByText('check that the disk is mounted',{exact:false}).waitFor();
+ assert.equal(await page.getByText('Loading infrastructure…').count(),0,'The app loads while the folder is missing');
+ assert.ok(stateStatuses.length>0&&stateStatuses.every(status=>status===200),'App state loads: '+stateStatuses.join(','));
+ assert.match(await page.locator('.compact-storage-button').getAttribute('aria-label'),/Unmounted USB disk: .*destination unavailable/);
+ await page.locator('.berry-sidebar-storage').getByText('Destination unavailable',{exact:true}).waitFor();
+ await assert.rejects(stat(missingPath),error=>error.code==='ENOENT','The missing folder is never created');
  assert.deepEqual(errors,[]);
- console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout and SFTP regressions. Fake S3 endpoint only.');
+ console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions and a missing local folder. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}

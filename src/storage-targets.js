@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db, id, audit, transaction } from './db.js';
 import { seal } from './crypto.js';
 import { requireAdmin, requireRecentAuth, rateLimit } from './auth.js';
-import { testStorageTarget, probeTargetCapacity, targetOptions, activeStorage, targetMode, targetPrefix, copyBytesOn, parseRemote } from './storage.js';
+import { testStorageTarget, probeTargetCapacity, targetOptions, targetMode, targetPrefix, copyBytesOn, parseRemote } from './storage.js';
 import { writeMode, recordWriteMode, markUnverified, releaseKept, keptSummary, holdsFiles, leftovers, recordLeftovers, forgetLeftovers } from './storage/write-mode.js';
 import { destinationUsage, destinationInUse, requestDestinationCopyDeletion } from './backup-copies.js';
 import { isLoopback } from './storage/s3-client.js';
@@ -12,6 +12,8 @@ import { fetchRootFolderId } from './storage/drive-root.js';
 import { fetchAccount } from './storage/account-info.js';
 import { loadSecrets, saveSettings, settingsOf } from './storage/rclone-state.js';
 import { rcloneRoutes, rcloneView, folderView } from './storage-rclone-routes.js';
+import { folderPresent } from './storage/folder.js';
+import { defaultTargetId } from './site-storage.js';
 import { trimTrailing } from '../shared/trim.js';
 
 export const storageTargets=Router();
@@ -73,7 +75,11 @@ export async function testSaved(targetId,actor){
  catch(error){recordFailedProbe(targetId,error,actor);throw error;}
 }
 const testView=result=>{const {probeLeftovers,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
-storageTargets.get('/',(_req,res)=>res.json({targets:db.prepare('SELECT * FROM storage_targets ORDER BY created_at').all().map(safe),activeTargetId:activeStorage().id}));
+storageTargets.get('/',async(_req,res)=>{
+ const targets=db.prepare('SELECT * FROM storage_targets ORDER BY created_at').all().map(safe);
+ await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderMissing=!await folderPresent(target.path);}));
+ res.json({targets,activeTargetId:defaultTargetId()});
+});
 storageTargets.get('/:id/tree',(req,res)=>{
  const target=db.prepare('SELECT id,root,auth_type FROM storage_targets WHERE id=?').get(req.params.id);
  if(!target)return res.status(404).json({error:'Storage destination not found.'});

@@ -11,6 +11,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Fixed
 
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
+- DockNest now loads when the folder of a local folder destination is missing, for example on an unmounted disk. The Storage page shows "Folder not found" on that destination and the sidebar shows the destination as unavailable. Nothing is created or removed.
 
 ## [3.0.10] - 2026-12-06
 
