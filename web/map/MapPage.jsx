@@ -538,7 +538,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    <SiteIcon site={s} size={32}/>
    <Padlock state={keyState(s)}/>
    {warn?<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>:<IconCircleCheck className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>}
-   <span className="map-label"><b className="map-name">{s.name}</b><span className={'map-caption'+(lost||bw?.warn?' warn':'')}>{lost||!home?'Not connected':bw?bw.text:siteFacts(s)}</span></span>
+   <span className="map-label"><b className="map-name" dir="auto">{s.name}</b><span className={'map-caption'+(lost||bw?.warn?' warn':'')}>{lost||!home?'Not connected':bw?bw.text:siteFacts(s)}</span></span>
   </article>;
  };
  return <section className="map-root" aria-label="Infrastructure map">

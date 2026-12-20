@@ -304,16 +304,22 @@ export async function test(options) {
   }
 }
 
-const readings = new Map();
+const readings = new Map(), aboutReads = new Map();
+async function readAbout(options) {
+  let about;
+  try {
+    const data = JSON.parse(await run(options, ['about', '--json', REMOTE + ':' + (options.backend === 'smb' ? options.settings?.share + '/' : '')]));
+    about = Number.isFinite(data.total) && Number.isFinite(data.free) && data.total > 0 ? { total: Number(data.total), free: Number(data.free), used: Number.isFinite(data.used) ? Number(data.used) : null } : null;
+  } catch { about = null; }
+  readings.set(options.id, { at: Date.now(), about });
+  return about;
+}
 export async function capacity(options, { maxAgeMs = 0, managedBytes = 0 } = {}) {
   const cached = readings.get(options.id);
   let about = cached && Date.now() - cached.at < maxAgeMs ? cached.about : undefined;
   if (about === undefined) {
-    try {
-      const data = JSON.parse(await run(options, ['about', '--json', REMOTE + ':' + (options.backend === 'smb' ? options.settings?.share + '/' : '')]));
-      about = Number.isFinite(data.total) && Number.isFinite(data.free) && data.total > 0 ? { total: Number(data.total), free: Number(data.free), used: Number.isFinite(data.used) ? Number(data.used) : null } : null;
-    } catch { about = null; }
-    readings.set(options.id, { at: Date.now(), about });
+    if (!aboutReads.has(options.id)) aboutReads.set(options.id, readAbout(options).finally(() => aboutReads.delete(options.id)));
+    about = await aboutReads.get(options.id);
   }
   const common = { backend: 'rclone', cloud: options.backend, targetId: options.id, name: options.name || backendLabel(options.backend), managedBytes };
   if (about) return { ...common, used: about.used ?? about.total - about.free, total: about.total, available: about.free, capacitySource: 'provider', estimated: false };
