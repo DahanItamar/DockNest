@@ -259,6 +259,7 @@ try{
   assert.equal(await page.locator('.map-gframe img').count(),0);
   assert.equal(await page.evaluate(()=>window.__xss),undefined);
   assert.ok((await page.locator('.map-gname').allTextContents()).some(t=>t.startsWith('<img src=x')),'hostile names show as plain text');
+  for(const dir of await page.locator('.map-gname').evaluateAll(list=>list.map(e=>e.getAttribute('dir'))))assert.equal(dir,'auto','group names follow the text direction');
   await context.close();
  }
  assert.deepEqual(errors,[],'page errors');

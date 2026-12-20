@@ -72,11 +72,13 @@ try{
   await edit.getByRole('button',{name:'No date'}).click();
 
   const hostile='# Title\n[click](https://example.invalid) <script>window.__xss=1</script> <img src=x onerror="window.__xss=2"> "q" \'s\' & שלום';
+  assert.equal(await edit.getByLabel('Note').getAttribute('dir'),'auto',L+': the note editor follows the text direction');
   await edit.getByLabel('Note').fill(hostile);
   await edit.getByRole('button',{name:'In 6 months'}).click();
   await edit.getByRole('button',{name:'Save note'}).click();
   await panel.locator('.map-note-text').waitFor();
   assert.equal(await panel.locator('.map-note-text').textContent(),hostile);
+  assert.equal(await panel.locator('.map-note-text').getAttribute('dir'),'auto',L+': the saved note follows the text direction');
   assert.equal(await panel.locator('.map-note-text a, .map-note-text img, .map-note-text script, .map-note-text h1').count(),0,L+': plain text only');
   assert.equal(await page.evaluate(()=>window.__xss),undefined);
   const sent=mock.noteWrites.at(-1);

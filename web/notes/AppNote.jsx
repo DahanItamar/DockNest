@@ -29,7 +29,7 @@ export function AppNote({site,api,canEdit,onSaved}){
  }
  if(edit)return <section className="map-sec"><div className="map-note-head"><h3 className="map-group-title">Notes</h3></div>
   <form className="map-note-edit" onSubmit={save}>
-   <label className="map-field">Note<textarea value={edit.text} rows={6} onChange={e=>setEdit({...edit,text:e.target.value})} aria-describedby="note-hint note-count" aria-invalid={!!problem}/></label>
+   <label className="map-field">Note<textarea dir="auto" value={edit.text} rows={6} onChange={e=>setEdit({...edit,text:e.target.value})} aria-describedby="note-hint note-count" aria-invalid={!!problem}/></label>
    <div className="map-note-counter"><span id="note-hint" className="map-caption">Plain text. {HINT}</span><span id="note-count" className={'map-caption'+(length(edit.text)>MAX_NOTE?' warn':'')}>{length(edit.text).toLocaleString('en-US')} of {MAX_NOTE.toLocaleString('en-US')}</span></div>
    <label className="map-field">Review by<input type="date" value={edit.reviewBy} min={today} max={latest} onChange={e=>setEdit({...edit,reviewBy:e.target.value})}/></label>
    <div className="map-note-presets">{PRESETS.map(([label,months])=><button key={label} type="button" className="link-action" onClick={()=>setEdit({...edit,reviewBy:addMonths(today,months)})}>{label}</button>)}<button type="button" className="link-action" onClick={()=>setEdit({...edit,reviewBy:''})}>No date</button></div>
@@ -37,7 +37,7 @@ export function AppNote({site,api,canEdit,onSaved}){
    <div className="map-note-presets"><button type="submit" className="primary" disabled={!!problem||busy}>Save note</button><button type="button" disabled={busy} onClick={()=>{setEdit(null);setError('');client.load(site.id).then(setState).catch(()=>{})}}>Cancel</button></div>
   </form></section>;
  return <section className="map-sec"><div className="map-note-head"><h3 className="map-group-title">Notes</h3>{canEdit&&<button type="button" className="link-action" aria-label={note.text?'Edit note':'Add note'} onClick={()=>start(false)}><Pencil size={16} stroke={1.75} aria-hidden="true"/>{note.text?'Edit':'Add note'}</button>}</div>
-  {note.text?<p className="map-note-text">{note.text}</p>:<p className="map-caption">No note yet. {HINT}</p>}
+  {note.text?<p className="map-note-text" dir="auto">{note.text}</p>:<p className="map-caption">No note yet. {HINT}</p>}
   {note.reviewBy&&<div className="map-note-meta"><span><Calendar size={16} stroke={1.75} aria-hidden="true"/> Review by {dayLabel(note.reviewBy)}</span>{note.reviewDue&&<span className="warn"><AlertTriangle size={16} stroke={2} aria-hidden="true"/>Needs review</span>}</div>}
   {note.reviewDue&&canEdit&&<button type="button" onClick={()=>start(true)}>Mark as reviewed</button>}
  </section>;

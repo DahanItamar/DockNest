@@ -39,7 +39,7 @@ function AppPage({app}){
  const verified=app.status==='verified';
  return <>
   <section><h2>What {app.name} is</h2><p>{app.about}</p></section>
-  {app.note&&<section><h2>Notes from your team</h2>{app.note.reviewDue&&<p><StatusLabel state="needs-review">Needs review</StatusLabel> The review date, {app.note.reviewBy}, has passed.</p>}<p className="rg-note">{app.note.text}</p>{app.note.reviewBy&&!app.note.reviewDue&&<p>Review by {app.note.reviewBy}.</p>}</section>}
+  {app.note&&<section><h2>Notes from your team</h2>{app.note.reviewDue&&<p><StatusLabel state="needs-review">Needs review</StatusLabel> The review date, {app.note.reviewBy}, has passed.</p>}<p className="rg-note" dir="auto">{app.note.text}</p>{app.note.reviewBy&&!app.note.reviewDue&&<p>Review by {app.note.reviewBy}.</p>}</section>}
   <section><h2>How to tell it is working</h2><Steps items={app.works.steps}/>{app.works.command&&<pre className="rg-cmd"><code>{app.works.command}</code></pre>}</section>
   <section><h2>If it is down</h2><Steps items={app.down}/></section>
   <section><h2>Restore it from a backup</h2><Steps items={app.restore.steps}/>{app.restore.note&&<p>{app.restore.note}</p>}

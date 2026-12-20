@@ -14,7 +14,7 @@ export function GroupFrames({frames,dimmed,collapsedIds,canEdit,onRename,onToggl
   ];
   return <div key={f.id+'|'+(f.serverId||'')} role="group" aria-label={`Group ${f.name}, ${count(f.count,'app')}`} className={'map-gframe'+(dimmed(f.id)?' dim':'')} style={{left:f.x,top:f.y,width:f.w,height:f.h}}>
    <div className="map-gtitle" onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()}>
-    <Folders size={14} stroke={1.75} aria-hidden="true"/><span className="map-gname" title={f.name}>{f.name}</span><span className="map-caption">{count(f.count,'app')}</span>
+    <Folders size={14} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto" title={f.name}>{f.name}</span><span className="map-caption">{count(f.count,'app')}</span>
     <OverflowMenu label={'Group menu for '+f.name} items={items} note={canEdit?'Removing a group never removes its apps.':undefined}/>
    </div>
   </div>;
@@ -27,7 +27,7 @@ export function CollapsedGroup({node,rect,warn,dimmed,picked,className,onOpen,ho
   <Folders size={32} stroke={1.5} aria-hidden="true"/>
   <span className="map-gcount" aria-hidden="true">{node.memberIds.length}</span>
   {warn?<AlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>:<CheckCircle2 className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>}
-  <span className="map-label"><b className="map-name">{node.name}</b><span className={'map-caption'+(warn?' warn':'')}>{count(node.memberIds.length,'app')}, collapsed</span></span>
+  <span className="map-label"><b className="map-name" dir="auto">{node.name}</b><span className={'map-caption'+(warn?' warn':'')}>{count(node.memberIds.length,'app')}, collapsed</span></span>
  </article>;
 }
 
@@ -52,7 +52,7 @@ export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
  return <Sheet title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
   <form id="map-group-form" onSubmit={save} className="map-gform">
    {apps?.length>0&&<p className="map-caption">{count(apps.length,'app')}: {apps.join(', ')}</p>}
-   <label className="map-field">Group name<input type="text" value={name} maxLength={MAX_NAME} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>
+   <label className="map-field">Group name<input type="text" dir="auto" value={name} maxLength={MAX_NAME} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>
    <p id="map-group-hint" className={'map-caption'+(name&&problem?' warn':'')}>{name&&problem?problem:'A group only tidies the map. It does not change backups, schedules or how the apps run.'}</p>
    {error&&<p className="map-caption warn" role="alert">{error}</p>}
   </form>
@@ -66,7 +66,7 @@ export function GroupField({groups,current,onPick,onNew,busy,error}){
 export function ListGroupHead({group,total,collapsed,onToggle}){
  if(!group)return <li className="map-list-sub"><span className="map-list-sub-plain"><span className="map-gname">Not in a group</span><span className="map-caption">{count(total,'app')}</span></span></li>;
  const Chevron=collapsed?ChevronRight:ChevronDown;
- return <li className="map-list-sub"><button type="button" aria-expanded={!collapsed} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname">{group.name}</span><span className="map-caption">{count(total,'app')}</span></button></li>;
+ return <li className="map-list-sub"><button type="button" aria-expanded={!collapsed} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto">{group.name}</span><span className="map-caption">{count(total,'app')}</span></button></li>;
 }
 
 export const GroupUndo=({undone,onUndo,onDismiss})=>undone&&<div className="map-undo" role="status"><span>{undone.name} is removed. Its apps are untouched.</span><span className="map-undo-actions"><button type="button" onClick={onUndo}>Undo</button><button type="button" className="icon-button small" aria-label="Dismiss" onClick={onDismiss}><X size={16} stroke={1.75} aria-hidden="true"/></button></span></div>;
