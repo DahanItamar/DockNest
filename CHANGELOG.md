@@ -16,7 +16,9 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Fixed
 
 - A daily backup in a time zone with a half-hour clock change (for example Lord Howe, Australia) no longer stops being planned around the change. Before, the next run could not be worked out for a day, so the same backup was started again each time the previous run finished, for up to about a day, and the schedule was reported as invalid.
+- Long app names written right to left, such as Hebrew, keep their start when they are shortened in the Storage page's By app list, the Jobs list and the Map.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
+- DockNest now loads when the folder of a local folder destination is missing, unmounted, on a different disk or does not answer. The Storage page says which, and Test and backups explain the fix in plain words instead of a system error. DockNest never creates the missing folder and never drops backup records because the disk is away: when the folder looks empty or belongs to another destination, retention and cleanup wait. Test and backups now add a small `.docknest-destination` file to the folder, naming the destination, so DockNest can tell the real disk from an empty mount point. If it is the right disk but its latest backup files were removed, an administrator can select "This is the right disk" on the Storage page. If the folder is gone for good, an administrator can remove the destination and choose "Remove the records only".
 
 ## [3.0.10] - 2026-12-06
 
