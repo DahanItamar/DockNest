@@ -6,6 +6,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Added
 
+- Map groups: put apps into named groups such as a client or a project. Groups show as frames on the Map and as headings in the phone list, collapse to one node, and can be filtered. Administrators manage groups; deleting a group never touches its apps and has an Undo.
+- Notes per app: administrators can keep a plain-text note on an app, with an optional review date. Operators can read it. An app whose review date has passed shows Needs review. The Recovery Guide prints the notes. Notes are not for passwords.
 - The Map has layers: Apps, Backups, Domains and Alerts, chosen with one control above the Map. Servers and apps are always shown. The Backups layer replaces the Coverage button, the Domains layer replaces the Domains button, and your choice is remembered in this browser.
 - Export on the desktop Map saves it as a PNG or SVG file. The file holds names and links only, and only the layer you are looking at.
 - The Map now opens on Apps; pick Backups, Domains or Alerts above it.

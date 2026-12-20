@@ -1,6 +1,6 @@
 import {engineLabel,engineOnlineCopy} from '../../shared/database-engines.js';
 export const METRICS={pad:40,serverS:96,siteS:64,storageS:96,label:44,serverGap:140,rowGap:24,groupGap:32,storageGap:60,storagePitch:168,
- linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28,frameTop:40,framePad:16,frameSide:16};
+ linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28,frameTop:48,framePad:16,frameSide:16};
 const byName=(a,b)=>{const x=String(a.name||'').toLowerCase(),y=String(b.name||'').toLowerCase();return x<y?-1:x>y?1:String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0};
 
 const groupName=(siteGroup,s)=>siteGroup[s.id]?String(siteGroup[s.id].name).toLowerCase():'';

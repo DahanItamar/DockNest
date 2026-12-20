@@ -17,7 +17,7 @@ The guide is made from the database each time you ask for it. In this order:
 3. **Fleet overview:** what DockNest is for, who to ask (your note), the servers and what runs there, the apps with their
    last good backup and last restore test, where the backups are, and the emergency kit.
 4. **One page per app:** what it is, how to tell it works, what to do if it is down, how to restore it with DockNest,
-   and, for someone who knows Linux, the same restore without DockNest.
+   and, for someone who knows Linux, the same restore without DockNest. When an app has a team note, the page also carries it under "Notes from your team", and says NEEDS REVIEW in words once its review date has passed. Turn this off with the notes option when you export.
 
 Every step is one short sentence that starts with a verb. Where a step has a command, the exact command follows in a
 monospaced box, made from DockNest's own records: the real backup file of that app on its storage, its Compose files,

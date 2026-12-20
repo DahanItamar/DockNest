@@ -17,7 +17,8 @@ export function problemWith({text,reviewBy,today,latest,kept}){
  if(reviewBy&&latest&&reviewBy>latest)return 'Choose a review date within 5 years.';
  return '';
 }
+const checked=answer=>{if(!answer||typeof answer.note!=='object'||answer.note===null)throw new Error('The note could not be loaded.');return answer};
 export function createNotesClient(api){
  const id=x=>encodeURIComponent(x);
- return {load:siteId=>api('/sites/'+id(siteId)+'/note'),save:(siteId,body)=>api('/sites/'+id(siteId)+'/note',body,'PUT')};
+ return {load:siteId=>api('/sites/'+id(siteId)+'/note').then(checked),save:(siteId,body)=>api('/sites/'+id(siteId)+'/note',body,'PUT').then(checked)};
 }

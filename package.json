@@ -52,6 +52,8 @@
     "test:reports": "node scripts/problem-reports-browser.js",
     "test:status-pages": "node scripts/status-pages-browser.js",
     "test:map": "node scripts/map-browser.js",
+    "test:map-groups": "node scripts/map-groups-browser.js",
+    "test:app-notes": "node scripts/app-notes-browser.js",
     "test:domains": "node scripts/domains-browser.js",
     "test:connections": "node scripts/connections-browser.js",
     "test:zip": "node scripts/zip-dialog-browser.js",

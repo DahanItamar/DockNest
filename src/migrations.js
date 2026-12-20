@@ -332,8 +332,8 @@ export const migrations = [
   { version: 26, name: 'restore-test-source', compatible: true, up: restoreTestSource },
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
-  { version: 33, name: 'map-groups', compatible: true, up: db => db.exec(mapGroupsSchema) },
-  { version: 34, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
+  { version: 29, name: 'map-groups', compatible: true, up: db => db.exec(mapGroupsSchema) },
+  { version: 30, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

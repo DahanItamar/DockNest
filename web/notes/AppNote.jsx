@@ -36,7 +36,7 @@ export function AppNote({site,api,canEdit,onSaved,refreshKey}){
    {(problem||error)&&<p className="map-caption warn" role="alert">{problem||error}</p>}
    <div className="map-note-presets"><button type="submit" className="primary" disabled={!!problem||busy}>Save note</button><button type="button" disabled={busy} onClick={()=>{setEdit(null);setError('');client.load(site.id).then(setState).catch(()=>{})}}>Cancel</button></div>
   </form></section>;
- return <section className="map-sec"><div className="map-note-head"><h3 className="map-group-title">Notes</h3>{canEdit&&<button type="button" className="link-action" onClick={()=>start(false)}><Pencil size={16} stroke={1.75} aria-hidden="true"/>{note.text?'Edit':'Add note'}</button>}</div>
+ return <section className="map-sec"><div className="map-note-head"><h3 className="map-group-title">Notes</h3>{canEdit&&<button type="button" className="link-action" aria-label={note.text?'Edit note':'Add note'} onClick={()=>start(false)}><Pencil size={16} stroke={1.75} aria-hidden="true"/>{note.text?'Edit':'Add note'}</button>}</div>
   {note.text?<p className="map-note-text">{note.text}</p>:<p className="map-caption">No note yet. {HINT}</p>}
   {note.reviewBy&&<div className="map-note-meta"><span><Calendar size={16} stroke={1.75} aria-hidden="true"/> Review by {dayLabel(note.reviewBy)}</span>{note.reviewDue&&<span className="warn"><AlertTriangle size={16} stroke={2} aria-hidden="true"/>Needs review</span>}</div>}
   {note.reviewDue&&canEdit&&<button type="button" onClick={()=>start(true)}>Mark as reviewed</button>}

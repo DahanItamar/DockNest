@@ -35,7 +35,7 @@ const clear = () => db.exec('DELETE FROM notifications');
 const failed = (extra = {}) => ({ type: 'backup.failed', key: 'site:one', siteName: 'Shop', serverName: 'Main', jobId: 'job-0001-aaaa', ...extra });
 
 test('migration 28 is additive and compatible: a v27 database upgrades in place and keeps its rows', () => {
-  assert.equal(schemaVersion, 28);
+  assert.ok(schemaVersion >= 28);
   const m28 = migrations.find(item => item.version === 28); assert.deepEqual(m28, { version: 28, name: 'notifications', compatible: true, up: m28.up });
   assert.equal(compatFloor(migrations), compatFloor(migrations, 27), 'compat floor is unchanged, so 2.16 code keeps running on a v28 database');
   const old = new DatabaseSync(':memory:');
@@ -44,7 +44,7 @@ test('migration 28 is additive and compatible: a v27 database upgrades in place 
   old.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,role) VALUES('u','x@example.com','h','s','[]',1,'2026-01-01','admin')").run();
   assert.equal(old.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='notifications'").get().n, 0);
   migrate(old, { file: join(root, 'old.sqlite'), now: () => new Date('2026-11-02T00:00:00Z'), log: () => {} });
-  assert.equal(old.prepare('PRAGMA user_version').get().user_version, 28);
+  assert.equal(old.prepare('PRAGMA user_version').get().user_version, schemaVersion);
   assert.equal(old.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1, 'existing rows are kept');
   assert.equal(old.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='notifications'").get().n, 1);
   old.prepare("INSERT INTO notifications(user_id,event_key,dedupe_key,severity,category,title,body,first_at,last_at) VALUES('u','e','d','error','backups','t','b','x','x')").run();

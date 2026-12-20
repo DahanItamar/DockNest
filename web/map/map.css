@@ -348,7 +348,7 @@
 @media(max-width:767px){.map-root .map-drows .map-row{min-height:44px}}
 .map-root .map-gframe{position:absolute;box-sizing:border-box;border:1px dashed var(--accent);border-radius:var(--radius);background:var(--dn-map-domain-fill);pointer-events:none;transition:opacity var(--dur-base) var(--ease)}
 .map-root .map-gframe.dim,.map-root .map-site.dim{opacity:.4}
-.map-root .map-gtitle{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;min-width:0;padding:2px 4px 2px 10px;pointer-events:auto;cursor:default;color:var(--accent)}
+.map-root .map-gtitle{position:absolute;top:0;left:0;right:0;height:32px;box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;padding:0 4px 0 10px;pointer-events:auto;cursor:default;color:var(--accent)}
 .map-root .map-gtitle .map-gname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:600;color:var(--heading)}
 .map-root .map-gtitle .map-caption{flex:none;white-space:nowrap}
 .map-root .map-gtitle .overflow-menu{margin-left:auto}
