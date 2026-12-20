@@ -58,7 +58,7 @@ export function readLeaseHeld(backupId){
   ||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='copying'").get(backupId));
 }
 export function claimDeletion(backupId){
- return transaction(()=>{if(deletionBlocked(backupId))return false;db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId,now());return true;});
+ return transaction(()=>{if(deletionBlocked(backupId))return false;return db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId,now()).changes===1;});
 }
 export function deferDeletion(backupId,retainUntil=null,at=Date.now()){
  const until=Date.parse(retainUntil),retryAfter=Number.isFinite(until)&&until>at?until:at+86400000;
