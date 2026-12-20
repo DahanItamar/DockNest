@@ -36,7 +36,7 @@
     "docs:screenshots": "node scripts/readme-screenshots.js",
     "docs:demo": "node scripts/readme-demo.js",
     "test:self-backup": "node scripts/self-backup-browser.js",
-    "test:storage": "node scripts/storage-browser.js",
+    "test:storage": "node scripts/storage-browser.js && node scripts/storage-check-browser.js",
     "test:notifications": "node --no-addons scripts/notifications-browser.js",
     "test:clients-drives": "node --no-addons scripts/clients-drives-browser.js",
     "test:storage-report": "node scripts/storage-report-browser.js",

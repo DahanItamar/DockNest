@@ -158,7 +158,7 @@ storageTargets.delete('/:id',requireRecentAuth,(req,res)=>{
  res.json({id:target.id,removed:true});
 });
 const keepsFiles=targetId=>{try{return Boolean(targetOptions(targetId).keepsFiles);}catch{return false;}};
-const limitBytes=z.number().int().min(MIN_LIMIT_BYTES,'Choose a limit of at least 1 GB.').max(Number.MAX_SAFE_INTEGER);
+const limitBytes=z.number().int().min(MIN_LIMIT_BYTES,'Choose a limit of at least 1.1 GB.').max(Number.MAX_SAFE_INTEGER);
 const limitInput=z.object({limitBytes:limitBytes.nullable(),confirmDeletes:z.object({backups:z.number().int().min(0),bytes:z.number().int().min(0),token:z.string().regex(/^[a-f0-9]{32}$/)}).strict().nullable().default(null)}).strict();
 const preview=(plan,targetId)=>({usageBytes:plan.usageBytes,limitBytes:plan.limitBytes,protectedBytes:plan.protectedBytes,canBeMet:plan.canBeMet,wouldDelete:plan.wouldDelete,keptByStorage:keepsFiles(targetId),limit:limitView(targetId)});
 storageTargets.get('/:id/limit',(req,res)=>{

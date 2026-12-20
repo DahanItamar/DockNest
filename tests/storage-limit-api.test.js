@@ -72,7 +72,7 @@ test('preview, confirm and save a limit: the server re-plans and refuses a stale
   assert.deepEqual(db.prepare("SELECT action FROM audit_events WHERE action LIKE 'storage.limit_%' ORDER BY created_at,id").all().map(row => row.action), ['storage.limit_set', 'storage.limit_set', 'storage.limit_removed']);
 });
 
-test('a limit needs an administrator who signed in recently, at least 1 GB, and a destination that allows deletes', async () => {
+test('a limit needs an administrator who signed in recently, at least 1.1 GB, and a destination that allows deletes', async () => {
   assert.equal((await session('operator')('PUT', `/storage-targets/${bucketId}/limit`, { limitBytes: 20 * GiB })).status, 403);
   const stale = await session('admin', { recent: false })('PUT', `/storage-targets/${bucketId}/limit`, { limitBytes: 20 * GiB });
   assert.equal(stale.status, 403); assert.equal(stale.body.code, 'REAUTH_REQUIRED');
