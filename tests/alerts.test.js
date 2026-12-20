@@ -573,7 +573,7 @@ test('storage check and space limit events: one damaged alert per run and app, c
   assert.deepEqual(rows.map(row => row.event).sort(), ['backup.damaged', 'backup.damaged', 'storage.check_couldnt_run', 'storage.limit_unmet']);
   const damaged = rows.filter(row => row.event === 'backup.damaged');
   assert.ok(damaged.some(row => row.dedupe_key === `backup.damaged:occ:damaged:${runId}:${siteId}` && /^Backup damaged: a backup of checked\.example\.com on check-srv on Offsite box no longer matches/.test(row.message)), JSON.stringify(damaged));
-  assert.ok(damaged.some(row => row.dedupe_key === `backup.damaged:occ:damaged:${other}:${siteId}` && /breaks the backups that build on it/.test(row.message)), JSON.stringify(damaged));
+  assert.ok(damaged.some(row => row.dedupe_key === `backup.damaged:occ:damaged-chain:${other}:${siteId}` && /breaks the backups that build on it/.test(row.message)), JSON.stringify(damaged));
   assert.match(rows.find(row => row.event === 'storage.check_couldnt_run').message, /^Storage check couldn't run: DockNest could not reach Offsite box/);
   assert.match(rows.find(row => row.event === 'storage.limit_unmet').message, /already need more than its limit\. DockNest deleted nothing/);
   assert.ok(!rows.some(row => /203\.0\.113|example\.invalid|[0-9a-f]{8}-[0-9a-f]{4}/.test(row.message)), 'no addresses or ids');
@@ -581,5 +581,24 @@ test('storage check and space limit events: one damaged alert per run and app, c
   assert.ok(notes.length > 0);
   assert.equal(new Set(notes.map(note => note.user_id)).size, notes.length, 'one note per person');
   assert.ok(notes.every(note => /^3 oldest backups removed from Offsite box/.test(note.body)), JSON.stringify(notes));
+});
+test('chain damage found later in the same storage check still alerts after the plain damage alert', () => {
+  reset(); db.exec("DELETE FROM settings WHERE key='alerts_cursor';DELETE FROM notifications;DELETE FROM audit_events");
+  const srv = server('chain-srv', '203.0.113.12'), siteId = site(srv, 'chained.example.com');
+  const channel = store.createChannel(tgNode(), 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: [...events.EVENTS] }, 'test');
+  const start = Date.now(), later = minutes => new Date(start + minutes * 60000).toISOString();
+  detect.detectJobsAndMoves(new Date(start).toISOString());
+  const runId = randomUUID(), targetId = randomUUID();
+  const audit = (detail, created) => db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'worker', 'backup.damaged', detail.siteId, JSON.stringify(detail), created);
+  audit({ runId, siteId, targetId, role: 'main', code: 'damaged' }, later(1));
+  assert.equal(detect.detectJobsAndMoves(), 1);
+  audit({ runId, siteId, targetId, role: 'copy', code: 'damaged' }, later(2));
+  assert.equal(detect.detectJobsAndMoves(), 0, 'more plain damage in the same run is the same alert');
+  audit({ runId, siteId, targetId, code: 'chain_broken', dependents: 2 }, later(3));
+  assert.equal(detect.detectJobsAndMoves(), 1, 'chain damage is a new alert');
+  const messages = db.prepare("SELECT message FROM alert_outbox WHERE event='backup.damaged' ORDER BY created_at").all().map(row => row.message);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /breaks the backups that build on it/);
 });
 test.after(() => { listener.close(); listener.closeAllConnections?.(); });

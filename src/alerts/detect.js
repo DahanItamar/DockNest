@@ -192,8 +192,9 @@ function detectStorage(since) {
     if (row.action === 'storage_check.couldnt_run') { count += emit({ type: 'storage.check_couldnt_run', key: `occ:check:${detail.runId}:${detail.targetId}`, at: row.created_at, timeZone: selfBackupZone() || 'UTC', destinationName: detail.targetName }); continue; }
     const info = db.prepare('SELECT s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM sites s JOIN servers v ON v.id=s.server_id WHERE s.id=?').get(detail.siteId ?? '');
     if (!info) continue;
-    const chained = db.prepare("SELECT 1 FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.runId')=? AND json_extract(detail,'$.siteId')=? AND json_extract(detail,'$.code')='chain_broken'").get(detail.runId ?? '', info.site_id);
-    count += emit({ type: 'backup.damaged', key: `occ:damaged:${detail.runId}:${info.site_id}`, at: row.created_at, code: chained ? 'chain_broken' : detail.code, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server, destinationName: targetSummary(detail.targetId)?.name });
+    const chain = detail.code === 'chain_broken';
+    if (!chain && db.prepare("SELECT 1 FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.runId')=? AND json_extract(detail,'$.siteId')=? AND json_extract(detail,'$.code')='chain_broken' AND created_at<=?").get(detail.runId ?? '', info.site_id, row.created_at)) continue;
+    count += emit({ type: 'backup.damaged', key: `occ:${chain ? 'damaged-chain' : 'damaged'}:${detail.runId}:${info.site_id}`, at: row.created_at, code: detail.code, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server, destinationName: targetSummary(detail.targetId)?.name });
   }
   return { count, at: last };
 }
