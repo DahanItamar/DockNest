@@ -60,3 +60,29 @@ export function stepDuration(step){
  return s<60?s+' s':Math.round(s/60)+' min';
 }
 export const clockOf=iso=>{const d=new Date(iso);return Number.isNaN(d.getTime())?'':d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})};
+
+const OWNERSHIP_WORDS={owner:['owner','owners'],group:['group','groups'],mode:['permission change','permission changes'],type:['type change','type changes'],symlink:['link target','link targets'],hardlink:['hard link','hard links'],missing:['missing file','missing files']};
+const plural=(n,[one,many])=>n.toLocaleString()+' '+(n===1?one:many);
+const filesText=n=>plural(n,['file','files']);
+export function findingText({category,expected,actual}){
+ if(category==='missing')return 'not restored';
+ if(category==='hardlink')return 'restored as a separate copy, not a hard link';
+ if(category==='type')return 'was a '+expected+', now a '+actual;
+ if(category==='symlink')return 'link pointed to '+expected+', now to '+actual;
+ if(category==='mode')return 'permissions were '+expected+', now '+actual;
+ return category+' was '+expected+', now '+actual;
+}
+export function ownershipView(check,ownership){
+ if(!check)return null;
+ const known={passed:'ok',noted:'noted',skipped:'skipped'}[check.status]||'other';
+ const o=ownership&&typeof ownership==='object'?ownership:null;
+ const strips=o?[['setuid','setuid removed on'],['setgid','setgid removed on'],['capability','file capabilities removed on']].filter(([k])=>o.stripped?.[k]>0).map(([k,t])=>t+' '+filesText(o.stripped[k])+' (expected)'):[];
+ const summary=o?filesText(o.compared)+' compared with the backup.':check.detail||'';
+ if(known==='skipped')return {tone:'skipped',summary:check.detail||'Owners and permissions could not be compared.',strips:[],warning:null,findings:[],partial:false};
+ if(known==='ok')return {tone:'ok',summary:o?summary+' Owners and permissions match.':summary,strips,warning:null,findings:[],partial:false};
+ if(known==='other')return {tone:'other',summary:check.detail||'',strips:[],warning:null,findings:[],partial:false};
+ const parts=o?Object.entries(OWNERSHIP_WORDS).filter(([k])=>o.counts?.[k]>0).map(([k,w])=>plural(o.counts[k],w)):[];
+ const first=o?.findings?.[0];
+ const warning=o&&o.differences>0?{title:plural(o.differences,['difference','differences'])+': '+parts.join(', '),example:first?'For example '+first.path+': '+findingText(first)+'.':''}:null;
+ return {tone:'noted',summary,strips,warning,findings:o?.findings||[],partial:!!o?.partial,more:o?Math.max(0,o.differences-(o.findings||[]).length):0};
+}

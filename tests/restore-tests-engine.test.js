@@ -449,3 +449,32 @@ test('a test from a copy ignores copies queued for deletion on that storage', as
   assert.equal(done.result, 'couldnt_run'); assert.equal(done.failed_step, 'check_space');
   assert.match(done.reason, new RegExp(`^Backup ${full}, which this backup builds on, has no verified copy on Offsite deleting`));
 });
+
+test('a noted ownership check never changes the result: the test passes and the differences are kept for the details view', async () => {
+  const f = fixture('owners');
+  const samples = Array.from({ length: 25 }, (_, index) => ({ category: 'owner', path: 'data/f' + index + '\u202e\u0007', expected: '1000', actual: '0' }));
+  const noted = { name: 'Files and permissions', kind: 'ownership', target: null, status: 'noted', detail: '1,284 files compared; 25 differences: 25 owners; setuid removed 1' };
+  answers['restore-test-run:restore'] = () => ({ outcome: 'ok', kind: 'docker', containers: 2, running: 2, networkMode: 'isolated-internal', mailBlocked: false, checks: [{ name: 'Package complete', kind: 'package', target: null, status: 'passed', detail: null }, noted], ownership: { compared: 1284, differences: 1, partial: false, counts: { owner: 25, group: 'x', mode: -1 }, stripped: { setuid: 1 }, samples: [...samples, { category: 'secret', path: 'x', expected: 'y', actual: 'z' }] } });
+  const { id: testId } = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'admin-1' });
+  const done = await drive(testId);
+  assert.equal(done.result, 'passed'); assert.equal(done.failed_step, null); assert.equal(done.reason, null);
+  assert.deepEqual(done.checks.find(check => check.kind === 'ownership'), noted);
+  assert.equal(backupVerification(f.backupId).isolatedRestore.status, 'passed');
+  const detail = views.detailFor(testId);
+  assert.deepEqual(detail.checks.find(check => check.kind === 'ownership').status, 'noted');
+  assert.equal(detail.ownership.compared, 1284); assert.equal(detail.ownership.differences, 25, 'differences are counted from the categories, not taken from the helper');
+  assert.deepEqual(detail.ownership.counts, { owner: 25, group: 0, mode: 0, type: 0, symlink: 0, hardlink: 0, missing: 0 });
+  assert.deepEqual(detail.ownership.stripped, { setuid: 1, setgid: 0, capability: 0 });
+  assert.equal(detail.ownership.findings.length, 20);
+  assert.deepEqual(detail.ownership.findings[0], { category: 'owner', path: 'data/f0', expected: '1000', actual: '0' });
+  assert.throws(() => db.prepare('DELETE FROM restore_test_findings WHERE test_id=?').run(testId), /append-only/);
+  assert.throws(() => db.prepare('DELETE FROM restore_test_ownership WHERE test_id=?').run(testId), /append-only/);
+});
+
+test('an older helper answer without the ownership check still passes and has no ownership details', async () => {
+  const f = fixture('owners-old');
+  const done = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'admin-1' }).id);
+  assert.equal(done.result, 'passed');
+  assert.equal(views.detailFor(done.id).ownership, null);
+  assert.equal(done.checks.some(check => check.kind === 'ownership'), false);
+});

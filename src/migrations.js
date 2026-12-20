@@ -286,6 +286,15 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id,archived_
 CREATE INDEX IF NOT EXISTS notifications_dedupe ON notifications(user_id,dedupe_key,last_at);
 CREATE INDEX IF NOT EXISTS notifications_age ON notifications(last_at);
 `;
+export const restoreTestOwnershipSchema = `
+CREATE TABLE IF NOT EXISTS restore_test_ownership (test_id TEXT PRIMARY KEY REFERENCES restore_tests(id),compared INTEGER NOT NULL CHECK (typeof(compared) = 'integer' AND compared >= 0),differences INTEGER NOT NULL CHECK (typeof(differences) = 'integer' AND differences >= 0),stripped INTEGER NOT NULL CHECK (typeof(stripped) = 'integer' AND stripped >= 0),counts TEXT NOT NULL CHECK (length(counts) <= 1024),truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0,1)));
+CREATE TABLE IF NOT EXISTS restore_test_findings (test_id TEXT NOT NULL REFERENCES restore_tests(id),seq INTEGER NOT NULL CHECK (seq BETWEEN 0 AND 19),category TEXT NOT NULL CHECK (category IN ('owner','group','mode','type','symlink','hardlink','missing')),path TEXT NOT NULL CHECK (length(path) <= 200),expected TEXT NOT NULL CHECK (length(expected) <= 40),actual TEXT NOT NULL CHECK (length(actual) <= 40),PRIMARY KEY (test_id,seq));
+CREATE TRIGGER IF NOT EXISTS restore_test_ownership_no_delete BEFORE DELETE ON restore_test_ownership BEGIN SELECT RAISE(ABORT,'restore test history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS restore_test_findings_no_delete BEFORE DELETE ON restore_test_findings BEGIN SELECT RAISE(ABORT,'restore test history is append-only'); END;
+`;
+export const storageLockEvidenceSchema = `
+CREATE TABLE IF NOT EXISTS storage_lock_evidence (target_id TEXT PRIMARY KEY REFERENCES storage_targets(id) ON DELETE CASCADE,bucket_lock TEXT CHECK (bucket_lock IS NULL OR bucket_lock IN ('enabled','disabled','unreadable')),object_mode TEXT CHECK (object_mode IS NULL OR object_mode IN ('GOVERNANCE','COMPLIANCE')),object_retain_until TEXT CHECK (object_retain_until IS NULL OR length(object_retain_until) <= 40),object_checked_at TEXT,bucket_checked_at TEXT,last_state TEXT CHECK (last_state IS NULL OR last_state IN ('protected','not-protected','unknown','not-applicable')));
+`;
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -324,6 +333,8 @@ export const migrations = [
   { version: 26, name: 'restore-test-source', compatible: true, up: restoreTestSource },
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
+  { version: 31, name: 'restore-test-ownership', compatible: true, up: db => db.exec(restoreTestOwnershipSchema) },
+  { version: 32, name: 'storage-lock-evidence', compatible: true, up: db => db.exec(storageLockEvidenceSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;
