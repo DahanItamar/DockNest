@@ -35,6 +35,9 @@ const ENDING={
  backup:{link:', so back up both to keep the copies matching.',unowned:', so its data is not in this copy.'},
  move:{link:', so moving only one can break it.',unowned:', so it stays behind when this app moves.'},
  restore:{link:', so the test copy may not work without it.',unowned:', so the test copy may not work without it.'},
+ edit:{link:', so a change here may affect it.',unowned:', so a change here may affect it.'},
+ remove:{link:', so removing this app may break it.',unowned:', so removing it may affect what uses it.'},
+ heal:{link:', so restarting it may briefly interrupt it.',unowned:', so restarting it may affect it.'},
 };
 const tie=({kind,via})=>kind==='volume'?`shares the ${folderOrVolume(via)} ${via} with`:kind==='database'?`shares the database ${via} with`:`is connected through ${via} to`;
 export function warningsFor(appLinks,site,nameOf,action){
@@ -44,3 +47,19 @@ export function warningsFor(appLinks,site,nameOf,action){
   ...unowned.map(entry=>({id:'unowned:'+entry.container,before:`${site.name} uses ${entry.container}, which no app backs up`,app:null,after:end.unowned})),
  ].filter(item=>!item.app||item.app.name);
 }
+
+export function networkLines(appLinks,site,nameOf){
+ const {links,hubs}=linksOfApp(appLinks,site.id);
+ return [
+  ...links.filter(link=>!link.warns).map(link=>({id:link.appIds.join('~'),before:`${site.name} is on the network ${link.via} with `,app:{id:link.otherAppId,name:nameOf(link.otherAppId)},after:'.'})),
+  ...hubs.map(hub=>({id:'hub:'+hub.network,before:hubLine(hub),app:null,after:'.'})),
+ ].filter(item=>!item.app||item.app.name);
+}
+
+export const SCAN_NOTE='Linked apps unknown, scan the server.';
+export const scanNoteFor=appLinks=>scanState(appLinks)==='ok'?'':SCAN_NOTE;
+
+export const impactFor=(servers,site,nameOf,action)=>{
+ const appLinks=appLinksOf(servers,site);
+ return {items:warningsFor(appLinks,site,nameOf,action),info:networkLines(appLinks,site,nameOf),scan:scanNoteFor(appLinks)};
+};

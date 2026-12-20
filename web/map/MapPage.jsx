@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} fro
 import {formatBytes} from '../../shared/format-bytes.js';
 import {backupStorageOf} from './backup-storage.js';
 import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink} from '@tabler/icons-react';
+import {Apps as IconApps,Download as IconDownload,Photo as IconPhoto,VectorTriangle as IconVectorTriangle} from '../icons.jsx';
 import {StatusLabel,IconButton,RowOpen,OverflowMenu} from '../system.jsx';
 import {IconTrash,IconBell,IconWorld,IconWorldOff} from '@tabler/icons-react';
 import {useDomains} from './domains-client.js';
@@ -28,10 +29,12 @@ import {labelOf} from '../storage-drives/drive-model.js';
 import {SidePanel,AddToMap,AddToServer,DiscoverFooter,useDiscovery,Defs} from './Panels.jsx';
 import {createAlertsClient,sourcesOf,sameSource} from './alerts-client.js';
 import {AlertPanel,PickSheet,DeleteNodeSheet,SourceAlerts,AlertsList,NodeIcon,DockNestIcon,srcKey,providerOf} from './Alerts.jsx';
-import {appNameOf,linkPairs,linksOf,warningsFor,appLinksOf,linkSummary} from '../linked/linked.js';
+import {appNameOf,linkPairs,linksOf,warningsFor,appLinksOf,linkSummary,impactFor} from '../linked/linked.js';
 import {LinkedSection} from '../linked/LinkedSection.jsx';
 import {useCoverage} from '../backup-coverage/use-coverage.js';
 import {MapCoverage,CoverageLine} from '../backup-coverage/MapCoverage.jsx';
+import {mapScene,renderSvg,renderPng,readColors,iconUrl,fileName,download} from './export.js';
+import {LAYERS,NOTES,loadLayer,saveLayer,availableLayers,effectiveLayer,layerInputs,backupLine} from './layers.js';
 import './map.css';
 
 const bytes=v=>v?formatBytes(v):'';
@@ -70,11 +73,14 @@ function useNarrow(){
  return narrow;
 }
 
+function BackupCaption({line}){
+ return line?<p className={'map-caption lk-line'+(line.warn?' warn':'')}><IconShieldCheck size={14} stroke={1.75} aria-hidden="true"/>{line.text}</p>:null;
+}
 function LinkCaption({links,nameOf}){
  const text=linkSummary(links,nameOf);
  return text?<p className="map-caption lk-line"><IconLink size={14} stroke={1.75} aria-hidden="true"/>{text}</p>:null;
 }
-function MapList({cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveTo,onDetails,onAddSite,onAdd,alertsList,undo,domainsOf:appDomains,statusOf,looseDomains=[],onDomain}){
+function MapList({layer,cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveTo,onDetails,onAddSite,onAdd,alertsList,backupOf:backupWord,undo,domainsOf:appDomains,statusOf,looseDomains=[],onDomain}){
  return <div className="map-list">
  {undo}
  {canAdd&&<div className="map-list-top"><button type="button" onClick={e=>onAdd(e.currentTarget)}><IconPlus size={18} stroke={1.75} aria-hidden="true"/>Add to the map</button></div>}
@@ -84,7 +90,7 @@ function MapList({cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveTo,onDe
    <div className="map-list-head">{server?<h2><RowOpen chip icon={IconServer} label={'Details for '+server.name} onClick={e=>onDetails({kind:'server',id:server.id},e.currentTarget)}><span className="row-title" id={id}>{server.name}</span></RowOpen></h2>:<><span className="icon-chip"><IconServer size={20} stroke={1.75} aria-hidden="true"/></span><h2 id={id}>Not on a server</h2></>}</div>
    {server&&<div className="map-list-meta">{serverStatus(server)}<span className="map-caption">{serverFacts(server,sites.length)}</span>{cov&&server.status==='connected'&&<CoverageLine entry={cov[server.id]}/>}</div>}
    {server&&canMove&&<div className="map-list-actions"><button type="button" className="text-link" onClick={e=>onAddSite(server.id,e.currentTarget)}><IconPlus size={16} stroke={2} aria-hidden="true"/>Add app</button></div>}
-   {sites.length?<ul>{sites.map(s=><li key={s.id}><RowOpen icon={props=><SiteIcon site={s} size={props.size}/>} label={'Details for '+s.name+', '+(server?siteFacts(s):'Not connected')} onClick={e=>onDetails({kind:'site',id:s.id},e.currentTarget)}><span className="map-name">{s.name}</span>{' '}<span className="map-caption">{server?siteFacts(s):'Not connected'}</span></RowOpen>{canMove&&server&&<OverflowMenu label={'More actions for '+s.name} items={[{label:'Move to…',onSelect:()=>onMoveTo(s.id,document.activeElement)}]}/>}<LinkCaption links={linksOf(servers,s).links} nameOf={nameOf}/>{appDomains&&<DomainRows list={appDomains(s)} statusOf={statusOf} onOpen={onDomain}/>}</li>)}</ul>:<p className="map-caption map-none">No apps on this server yet.</p>}
+   {sites.length?<ul>{sites.map(s=><li key={s.id}><RowOpen icon={props=><SiteIcon site={s} size={props.size}/>} label={'Details for '+s.name+', '+(server?siteFacts(s):'Not connected')} onClick={e=>onDetails({kind:'site',id:s.id},e.currentTarget)}><span className="map-name">{s.name}</span>{' '}<span className="map-caption">{server?siteFacts(s):'Not connected'}</span></RowOpen>{canMove&&server&&<OverflowMenu label={'More actions for '+s.name} items={[{label:'Move to…',onSelect:()=>onMoveTo(s.id,document.activeElement)}]}/>}{layer==='apps'&&<LinkCaption links={linksOf(servers,s).links} nameOf={nameOf}/>}{backupWord&&<BackupCaption line={backupWord(s)}/>}{appDomains&&<DomainRows list={appDomains(s)} statusOf={statusOf} onOpen={onDomain}/>}</li>)}</ul>:<p className="map-caption map-none">No apps on this server yet.</p>}
   </section>;
  })}
  {storage.length>0&&<section className="map-list-group" aria-labelledby="map-list-storage">
@@ -97,10 +103,8 @@ function MapList({cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveTo,onDe
  </div>;
 }
 
-export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
+export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
- const [showCov,setShowCov]=useState(false),connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
- const covToggle=<button type="button" className="link-action bc-toggle" aria-pressed={showCov} onClick={()=>setShowCov(value=>!value)}><IconShieldCheck size={18} stroke={1.75} aria-hidden="true"/>Coverage</button>;
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadPositions(user?.id)),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
  useEffect(()=>{if(!canMove||!api)return;let live=true;api('/storage-targets').then(r=>{if(live&&Array.isArray(r?.targets))setTargets(r)}).catch(()=>{});return()=>{live=false}},[canMove,api]);
@@ -114,19 +118,20 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const alertsOn=canAlert&&mayAlert,alertLayout=useMemo(()=>({channels:alerts.nodes,rules:alerts.rules}),[alerts]);
  const canDomains=!!api&&(user?.role==='admin'||user?.role==='operator'),domKey=useMemo(()=>sites.map(x=>x.id+':'+domainsOf(x).join(',')).join('|'),[sites]);
  const dom=useDomains(api,canDomains,domKey);
- const domToggleKey='docknest-map-domains:'+(user?.id||'');
- const [domOn,setDomOn]=useState(()=>{try{return localStorage.getItem(domToggleKey)!=='off'}catch{return true}});
- const toggleDomains=()=>setDomOn(v=>{try{localStorage.setItem(domToggleKey,v?'off':'on')}catch{}return !v});
+ const [layerPref,setLayerPref]=useState(()=>loadLayer(user?.id)),[forcedApps,setForcedApps]=useState(false);
+ const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),layer=forcedApps?'apps':effectiveLayer(layerPref,layers),showCov=layer==='backups';
+ const connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
  const domRows=useMemo(()=>Object.fromEntries((dom.view?.domains||[]).map(r=>[r.domain,r])),[dom.view]);
  const serverIdSet=useMemo(()=>new Set(servers.map(x=>x.id)),[servers]);
  const [moves,setMoves]=useState([]),[edit,setEdit]=useState(null);
  const mv=useMemo(()=>moveState(moves,edit),[moves,edit]);
- const domLayout=useMemo(()=>domOn&&dom.view?layoutDomains(dom.view,serverIdSet,{sites,pending:mv.pending,done:mv.done}):[],[domOn,dom.view,serverIdSet,sites,mv]);
+ const domLayout=useMemo(()=>dom.view?layoutDomains(dom.view,serverIdSet,{sites,pending:mv.pending,done:mv.done}):[],[dom.view,serverIdSet,sites,mv]);
  const statusOf=r=>domainStatus(r,{checking:!!dom.checking[r.domain],error:dom.errors[r.domain]});
  const domGroup=useMemo(()=>groupDomains(dom.view?.domains||[]),[dom.view]),groupOf=id=>domGroup.nodes.find(n=>n.id===id)||{id,aliases:[],names:[id]},nodeStatus=id=>groupStatus(groupOf(id).names,domRows,statusOf);
  const livePos=useMemo(()=>dragPos?{...positions,[dragPos.key]:{x:dragPos.x,y:dragPos.y}}:positions,[positions,dragPos]);
  const links=useMemo(()=>linkPairs(servers),[servers]);
- const target=useMemo(()=>layoutMap(servers,sites,{storage,backupOf,links,alerts:alertLayout,positions:livePos,domains:domLayout}),[servers,sites,storage,backupOf,links,alertLayout,livePos,domLayout]);
+ const shownInputs=useMemo(()=>layerInputs(layer,{storage,backupOf,links,alerts:alertLayout,domains:domLayout}),[layer,storage,backupOf,links,alertLayout,domLayout]);
+ const target=useMemo(()=>layoutMap(servers,sites,{...shownInputs,positions:livePos}),[servers,sites,shownInputs,livePos]);
  const anim=useRef(null),shown=useRef(null),[tick,setTick]=useState(0);
  useLayoutEffect(()=>{
   const next=Object.fromEntries(Object.entries(target.keys).map(([k,n])=>[k,{x:n.x,y:n.y}])),from=shown.current;
@@ -143,7 +148,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   raf=requestAnimationFrame(step);
   return()=>cancelAnimationFrame(raf);
  },[target]);
- const layout=useMemo(()=>anim.current?layoutMap(servers,sites,{storage,backupOf,links,alerts:alertLayout,positions:shown.current,domains:domLayout}):target,[target,tick]);
+ const layout=useMemo(()=>anim.current?layoutMap(servers,sites,{...shownInputs,positions:shown.current}):target,[target,tick]);
  const groups=useMemo(()=>groupForList(servers,sites),[servers,sites]);
  const nameOf=useMemo(()=>appNameOf(sites),[sites]);
  const byId=useMemo(()=>({servers:Object.fromEntries(servers.map(s=>[s.id,s])),sites:Object.fromEntries(sites.map(s=>[s.id,s])),storage:Object.fromEntries(storage.map(s=>[s.id,s]))}),[servers,sites,storage]);
@@ -254,6 +259,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  function closeAflow(){setAflow(null);focusBack()}
  const alertSource=(k,id)=>k==='docknest'?{kind:'docknest',id:null,name:'DockNest',from:layout.docknest?.alertOut}:k==='server'?{kind:'server',id,name:byId.servers[id]?.name,from:layout.servers.find(n=>n.id===id)?.alertOut}:{kind:'site',id,name:byId.sites[id]?.name,from:[...layout.sites,...layout.unassigned].find(n=>n.id===id)?.alertOut};
 
+ useEffect(()=>{if(!focus?.siteId)return;if(byId.sites[focus.siteId]){setForcedApps(true);setSel({type:'node',key:'site:'+focus.siteId})}onFocused?.()},[focus]);
  useEffect(()=>savePositions(user?.id,positions),[user?.id,positions]);
  useEffect(()=>{
   const loaded=servers.length>0||sites.length>0,ids=list=>list.map(x=>x.id);
@@ -290,7 +296,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
   if(Math.abs(next-box.height)>1)setViewH(next);
  },[]);
  useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
- useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit]);
+ useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer]);
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
  useEffect(()=>{
@@ -400,15 +406,15 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const verb=unconnected&&flow?.siteId===unconnected.siteId?'Connect':'Move';
  const dialogs=<>
   {flow?.kind==='target'&&<TargetDialog verb={verb} site={flowSite} servers={servers.filter(s=>s.id!==flowSite.serverId||verb==='Connect')} results={verb==='Connect'?{...(checks[flow.siteId]||{}),[flowSite.serverId]:{ok:true}}:checks[flow.siteId]||{}} onCancel={()=>closeFlow(false)} onPick={id=>narrow?openReview(flow.siteId,id):choose(flow.siteId,id)}/>}
-  {flow?.kind==='review'&&flow.preview&&<ReviewDialog key={flow.preview.id||'p'} site={flowSite} linked={warningsFor(appLinksOf(servers,flowSite),flowSite,nameOf,'move')} onOpenApp={id=>openPanel({kind:'site',id},null)} from={flowFrom} to={flowTo} preview={flow.preview} busy={flow.busy} error={flow.error} client={client} onCancel={()=>closeFlow(false)} onMove={startMove} onInstall={c=>setFlow(f=>({...f,kind:'install',check:c}))} onCommand={c=>setFlow(f=>({...f,kind:'command',check:c}))}/>}
+  {flow?.kind==='review'&&flow.preview&&<ReviewDialog key={flow.preview.id||'p'} site={flowSite} linked={warningsFor(appLinksOf(servers,flowSite),flowSite,nameOf,'move')} impact={impactFor(servers,flowSite,nameOf,'move')} onOpenApp={id=>openPanel({kind:'site',id},null)} from={flowFrom} to={flowTo} preview={flow.preview} busy={flow.busy} error={flow.error} client={client} onCancel={()=>closeFlow(false)} onMove={startMove} onInstall={c=>setFlow(f=>({...f,kind:'install',check:c}))} onCommand={c=>setFlow(f=>({...f,kind:'command',check:c}))}/>}
   {flow?.kind==='install'&&<InstallConfirmDialog server={checkServer(flow.check)} siteId={serverFlow?undefined:flow.siteId} check={flow.check} client={client} onCancel={backToReview} onStarted={jobId=>setFlow(f=>({...f,kind:'install-run',jobId}))} onCheckAgain={serverFlow?recheckServer:()=>openReview(flow.siteId,flow.targetId)}/>}
   {flow?.kind==='install-run'&&<InstallProgressDialog server={checkServer(flow.check)} pkg={flow.check.install.package} client={client} jobId={flow.jobId} onClose={backToReview} onCheckAgain={serverFlow?recheckServer:()=>openReview(flow.siteId,flow.targetId)}/>}
   {flow?.kind==='command'&&<CommandDialog server={checkServer(flow.check)} check={flow.check} onClose={backToReview} onCheckAgain={()=>openReview(flow.siteId,flow.targetId)}/>}
   {flow?.kind==='launch'&&byId.servers[flow.serverId]&&<LaunchFlow server={byId.servers[flow.serverId]} api={api} narrow={narrow} onClose={finished=>{closeFlow(false);if(finished)onRefresh?.()}}/>}
   {flow?.kind==='launch-open'&&byId.servers[flow.serverId]&&<OpenLaunch server={byId.servers[flow.serverId]} api={api} launchId={flow.launchId} onClose={finished=>{closeFlow(false);if(finished)onRefresh?.()}}/>}
-  {flow?.kind==='remove-launch'&&byId.sites[flow.siteId]&&byId.sites[flow.siteId].launch&&<RemoveLaunchDialog launch={byId.sites[flow.siteId].launch} server={byId.servers[byId.sites[flow.siteId].serverId]} api={api} onClose={finished=>{closeFlow(false);if(finished)onRefresh?.()}}/>}
+  {flow?.kind==='remove-launch'&&byId.sites[flow.siteId]&&byId.sites[flow.siteId].launch&&<RemoveLaunchDialog impact={impactFor(servers,byId.sites[flow.siteId],nameOf,'remove')} launch={byId.sites[flow.siteId].launch} server={byId.servers[byId.sites[flow.siteId].serverId]} api={api} onClose={finished=>{closeFlow(false);if(finished)onRefresh?.()}}/>}
   {flow?.kind==='progress'&&<ProgressDialog site={flowSite} to={flowTo} client={client} moveId={flow.moveId} onClose={()=>closeFlow(true)}/>}
-  {shFlow&&byId.sites[shFlow]&&<SelfHealSheet client={shClient} site={byId.sites[shFlow]} onSessionExpired={onSessionExpired} narrow={narrow} onClose={()=>{setShFlow(null);focusBack()}} onSaved={m=>{setShFlow(null);setNote(m);focusBack()}}/>}
+  {shFlow&&byId.sites[shFlow]&&<SelfHealSheet client={shClient} impact={impactFor(servers,byId.sites[shFlow],nameOf,'heal')} site={byId.sites[shFlow]} onSessionExpired={onSessionExpired} narrow={narrow} onClose={()=>{setShFlow(null);focusBack()}} onSaved={m=>{setShFlow(null);setNote(m);focusBack()}}/>}
   {aflow?.kind==='pick'&&<PickSheet source={aflow.source} nodes={alerts.nodes} rules={alerts.rules} providers={alerts.providers} onClose={closeAflow} onAdd={()=>addNode(null,aflow.source)} onPick={c=>openAlert(c.id,aflow.source)}/>}
   {aflow?.kind==='delete'&&<DeleteNodeSheet node={aflow.node} count={aflow.count} client={alertsClient} onClose={closeAflow} onDeleted={async()=>{const gone=aflow.node;setAflow(null);if(panel?.kind==='alert'&&panel.id===gone.id)setPanel(null);await loadAlerts();setUndo(null);setNote(gone.name+' is deleted.');setTimeout(()=>view.current?.focus?.(),0)}}/>}
  </>;
@@ -485,13 +491,36 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const actKey=hot||(sel?.type==='node'?sel.key:null),actLine=!hot&&sel?.type==='line'?sel.id:null,lit=new Set(),litNodes=new Set();
  if(actLine){const e=ends.find(x=>x[0]===actLine);if(e){lit.add(e[0]);litNodes.add(e[1]);litNodes.add(e[2])}}
  else if(actKey){litNodes.add(actKey);for(const [id,a,b] of ends)if(a===actKey||b===actKey){lit.add(id);litNodes.add(a);litNodes.add(b)}}
+ const impactKey=sel?.type==='node'&&sel.key.startsWith('site:')&&(!hot||hot===sel.key)?sel.key:null,focused=!!impactKey&&layout.linkPaths.some(p=>'site:'+p.a===impactKey||'site:'+p.b===impactKey);
  const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>litNodes.has(k)?' lit':'';
  const hov=(h)=>({onPointerEnter:()=>setHot(h),onPointerLeave:()=>setHot(null)});
  const sourceList=[{kind:'docknest',id:null,name:'DockNest'},...servers.map(x=>({kind:'server',id:x.id,name:x.name})),...sites.map(x=>({kind:'site',id:x.id,name:x.name}))];
+ const backupWordOf=s=>backupLine(layer,{failed:lastJob(s.id)?.status==='failed',capturedAt:lastBackup(s.id)?.capturedAt});
+ const chooseLayer=id=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);closePanel(false)};
+ const layerIcon={apps:IconApps,backups:IconShieldCheck,domains:IconWorld,alerts:IconBell};
+ const layerControl=layers.length>1&&<div className="bd-segment map-layers" role="radiogroup" aria-label="Map layer">{LAYERS.filter(([id])=>layers.includes(id)).map(([id,name])=>{const I=layerIcon[id];return <label key={id} className={layer===id?'selected':''}><input type="radio" name="map-layer" value={id} checked={layer===id} onChange={()=>chooseLayer(id)}/><I size={16} stroke={1.75} aria-hidden="true"/><span>{name}</span></label>})}</div>;
+ const layerNote=layer!=='apps'&&<p className="map-layer-note map-caption"><IconInfoCircle size={16} stroke={1.75} aria-hidden="true"/><span>{NOTES[layer]}</span></p>;
+ const exportLabels=()=>Object.fromEntries([
+  ...layout.servers.map(n=>{const s=byId.servers[n.id];return ['server:'+n.id,{name:s.name,caption:serverFacts(s,sites.filter(x=>x.serverId===s.id).length)}]}),
+  ...[...layout.sites,...layout.unassigned].map(n=>{const s=byId.sites[n.id],bw=backupWordOf(s);return ['site:'+n.id,{name:s.name,caption:!byId.servers[s.serverId]||unconnected?.siteId===s.id?'Not connected':bw?bw.text:siteFacts(s)}]}),
+  ...layout.storage.map(n=>{const t=byId.storage[n.id];return ['storage:'+n.id,{name:t.name,caption:storageFacts(t).text}]}),
+  ...layout.alerts.map(n=>{const c=alerts.nodes.find(x=>x.id===n.id);return ['alert:'+n.id,{name:c.name,caption:providerOf(alerts.providers,c.provider)?.label||c.provider}]}),
+  ...layout.domains.map(n=>['domain:'+n.id,{name:n.id,caption:DOMAIN_WORD[nodeStatus(n.id)]}]),
+  ...(layout.docknest?[['docknest:root',{name:'DockNest',caption:'Whole installation'}]]:[]),
+ ]);
+ async function exportMap(kind){
+  try{
+   const scene=mapScene(layout,exportLabels()),colors=readColors(view.current),nodes=[...view.current.querySelectorAll('[data-node]')];
+   const icons=Object.fromEntries(scene.nodes.map(n=>[n.key,iconUrl(nodes.find(el=>el.dataset.node===n.key),colors.accent)]).filter(([,url])=>url));
+   const blob=kind==='png'?await renderPng(scene,colors,icons):new Blob([renderSvg(scene,colors,icons)],{type:'image/svg+xml'}),name=fileName(kind);
+   download(blob,name);setNote('Map saved as '+name+'.');
+  }catch{setNote('The map could not be saved. Try again.')}
+ }
+ const exportMenu=<OverflowMenu label="Export map" icon={IconDownload} text="Export" note="Saves the map as you see it. Names and links only." items={[{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
  const alertsList=alertsOn&&<AlertsList nodes={alerts.nodes} rules={alerts.rules} providers={alerts.providers} sourceName={sourceName} onOpen={(n,el)=>openPanel({kind:'alert',id:n.id},el)} onEditRule={editRule} onDelete={requestDelete} onAdd={el=>addNode(el)} onDocknest={el=>pickChannel({kind:'docknest',id:null,name:'DockNest'},el)}/>;
  const undoBar=undone&&<div className="map-undo" role="status"><span>{undone.name} is deleted.</span><button type="button" onClick={undoDelete}>Undo</button></div>;
  const claimed=new Set(sites.flatMap(x=>appDomainRows(x).map(r=>r.domain))),nowhereSet=new Set(dom.view?.groups?.pointsNowhere||[]),looseRows=canDomains&&dom.view?dom.view.domains.filter(r=>!claimed.has(r.domain)).map(r=>({...r,nowhere:nowhereSet.has(r.domain)})):[];
- if(narrow)return <div className="map-root">{strip}{api&&<div className="map-toolbar">{covToggle}</div>}<MapList cov={showCov?coverage.byServer:null} servers={servers} nameOf={nameOf} groups={groups} storage={storage} canMove={canMove} canAdd={canMove||alertsOn} undo={undoBar} onMoveTo={moveTo} onDetails={(p,el)=>openPanel(p,el)} onAddSite={(id,el)=>openPanel({kind:'add-server',id},el)} onAdd={el=>openPanel({kind:'add'},el)} alertsList={alertsList} domainsOf={canDomains&&dom.view?appDomainRows:undefined} statusOf={statusOf} looseDomains={looseRows} onDomain={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>{panelBody()}{dialogs}</div>;
+ if(narrow)return <div className="map-root">{strip}{layerControl&&<div className="map-toolbar">{layerControl}</div>}{layerNote}<MapList layer={layer} backupOf={layer==='backups'?backupWordOf:undefined} cov={showCov?coverage.byServer:null} servers={servers} nameOf={nameOf} groups={groups} storage={layer==='backups'?storage:[]} canMove={canMove} canAdd={canMove||alertsOn} undo={undoBar} onMoveTo={moveTo} onDetails={(p,el)=>openPanel(p,el)} onAddSite={(id,el)=>openPanel({kind:'add-server',id},el)} onAdd={el=>openPanel({kind:'add'},el)} alertsList={layer==='alerts'?alertsList:null} domainsOf={layer==='domains'&&canDomains&&dom.view?appDomainRows:undefined} statusOf={statusOf} looseDomains={layer==='domains'?looseRows:[]} onDomain={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>{panelBody()}{dialogs}</div>;
 
  const M=METRICS,item=(r)=>({left:r.x,top:r.y,width:r.w,height:r.h});
  const at=(x,y)=>({left:x,top:y});
@@ -503,26 +532,27 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
  const enter=(e,p)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();openPanel(p,e.currentTarget);return true}return false};
  const renderSite=r=>{
   const s=byId.sites[r.id],lost=unconnected?.siteId===r.id,moving=pending?.siteId===r.id;
-  const home=byId.servers[s.serverId],warn=siteWarn(s);
+  const home=byId.servers[s.serverId],warn=siteWarn(s),bw=backupWordOf(s);
   const label=`${s.name}. ${siteFacts(s)}. ${lost?'Not connected.':moving?`Will move to ${byId.servers[pending.targetId]?.name}.`:home?`Connected to ${home.name}.`:'Not on a server.'} Press Enter for details${canMove&&home?', or Delete to disconnect it':''}.`;
   return <article key={r.id} {...hov('site:'+r.id)} data-node={'site:'+r.id} data-site={r.id} tabIndex={0} aria-label={label} onKeyDown={e=>{if(enter(e,{kind:'site',id:r.id}))return;if(canMove&&home&&(e.key==='Delete'||e.key==='Backspace')&&!edit){e.preventDefault();e.stopPropagation();disconnect(r.id)}}} className={'map-site'+nodeCls('site:'+r.id)+(canMove&&home?' movable':'')+(lost?' lost':'')+(moving?' chosen':'')+(drag?.id===r.id?' lifted':'')} style={item(r)} title={s.name}>
    <SiteIcon site={s} size={32}/>
    <Padlock state={keyState(s)}/>
    {warn?<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>:<IconCircleCheck className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>}
-   <span className="map-label"><b className="map-name">{s.name}</b><span className={'map-caption'+(lost?' warn':'')}>{lost||!home?'Not connected':siteFacts(s)}</span></span>
+   <span className="map-label"><b className="map-name">{s.name}</b><span className={'map-caption'+(lost||bw?.warn?' warn':'')}>{lost||!home?'Not connected':bw?bw.text:siteFacts(s)}</span></span>
   </article>;
  };
  return <section className="map-root" aria-label="Infrastructure map">
-  {api&&<div className="map-toolbar">{covToggle}{canMove&&<>
+  {api&&<div className="map-toolbar">{layerControl}{canMove&&<>
    {unconnected&&<span className="map-warn" role="status"><IconAlertTriangle size={18} stroke={1.75} aria-hidden="true"/>Connect every app to a server to save</span>}
    <button type="button" className="link-action" disabled={!H.current.past.length} onClick={undo}>Undo</button><button type="button" className="link-action" disabled={!H.current.future.length} onClick={redo}>Redo</button><button type="button" className="link-action" onClick={tidy}>Tidy up</button>
-   {edit&&<button type="button" className="link-action" onClick={cancelEdit}>Cancel</button>}
-   <button type="button" className="primary" disabled={!pending||!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}>Save changes</button></>}
+   {edit&&<button type="button" className="link-action" onClick={cancelEdit}>Cancel</button>}</>}
+   {exportMenu}{canMove&&<button type="button" className="primary" disabled={!pending||!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}>Save changes</button>}
   </div>}
+  {layerNote}
   {strip}
   <div className="map-stage">
   <div ref={view} className="map-viewport" style={viewH?{height:viewH}:undefined} tabIndex={0} role="group" aria-label="Map. Use arrow keys to move, plus and minus to zoom, 0 to fit to screen." onKeyDown={key} onDragOver={e=>{if(dragItem.current)e.preventDefault()}} onDrop={drop} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-   <div className="map-canvas" style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
+   <div className={'map-canvas'+(focused?' impact':'')} style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
     <svg className="map-lines" width={layout.width} height={layout.height} style={{left:layout.x0,top:layout.y0}} viewBox={`${layout.x0} ${layout.y0} ${layout.width} ${layout.height}`}>
      <defs>
       {['','-warn','-pending','-rule','-dok','-dwn','-der','-dnc'].map(k=><marker key={k} id={'map-arrow'+k} viewBox="0 0 8 8" refX="0" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L8 4 L0 8 Z" className={'arr'+k}/></marker>)}
@@ -573,7 +603,7 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
     {layout.sites.map(r=>{const lost=!!drag&&!drag.domain&&drag.id===r.id||unconnected?.siteId===r.id;const grab=canMove&&!lost;const out=r.out;return <React.Fragment key={'p'+r.id}>
      <span aria-hidden="true" data-handle={'in:'+r.id} data-port-site={grab?r.id:undefined} className={'map-port in'+(grab?' grab':'')+(lost?' lost':'')} style={at(r.x,r.y+r.h/2)}/>
      <span aria-hidden="true" data-handle={'out:'+r.id} data-alert-src={alertsOn&&layout.docknest?'site:'+r.id:undefined} className={'map-port out'+(alertsOn&&layout.docknest?' grab':'')+(adrag?.src.kind==='site'&&adrag.src.id===r.id?' active':'')} style={at(out.x,out.y)}/>
-     {!r.backupId&&!alerts.rules.some(x=>x.sourceKind==='site'&&x.sourceId===r.id)&&(canMove||alertsOn)&&<button type="button" className="map-stub" aria-label={'Add backup storage or alerts for '+r.name} style={at(out.x+8,out.y)} onPointerDown={e=>e.stopPropagation()} onClick={e=>openPanel({kind:'add'},e.currentTarget)}><IconPlus size={14} stroke={2} aria-hidden="true"/></button>}
+     {(layer==='backups'&&!r.backupId&&canMove||layer==='alerts'&&alertsOn&&!alerts.rules.some(x=>x.sourceKind==='site'&&x.sourceId===r.id))&&<button type="button" className="map-stub" aria-label={'Add backup storage or alerts for '+r.name} style={at(out.x+8,out.y)} onPointerDown={e=>e.stopPropagation()} onClick={e=>openPanel({kind:'add'},e.currentTarget)}><IconPlus size={14} stroke={2} aria-hidden="true"/></button>}
     </React.Fragment>})}
     {unconnected?.loose&&!drag&&<span aria-hidden="true" data-port-site={canMove?unconnected.siteId:undefined} className="map-port grab loose" style={at(unconnected.loose.x,unconnected.loose.y)}/>}
     {drag&&<span aria-hidden="true" className="map-port loose active" style={at(drag.px,drag.py)}/>}
@@ -597,7 +627,6 @@ export function MapPage({servers=[],sites=[],backups=[],policies=[],jobs=[],user
      <span className="map-label"><b className="map-name" title={tg.name}>{tg.name}</b><span className="map-caption">{f.text}</span></span></div>})}
    </div>
    {clipped&&<div className="map-fade" aria-hidden="true"/>}
-   {canDomains&&dom.view?.domains?.length>0&&<button type="button" className="map-domtoggle" aria-pressed={domOn} onPointerDown={e=>e.stopPropagation()} onClick={toggleDomains}><IconWorld size={18} stroke={1.75} aria-hidden="true"/>Domains</button>}
    <div className="map-controls" onPointerDown={e=>e.stopPropagation()}>
     <IconButton label="Zoom in" icon={IconPlus} onClick={()=>zoomCentre(1.25)}/>
     <IconButton label="Zoom out" icon={IconMinus} onClick={()=>zoomCentre(0.8)}/>

@@ -38,7 +38,7 @@ Coverage shows, per server, every container and volume and whether an app backs 
 3. For something not backed up, **Add app** opens the add flow with it already selected. For something you leave out
    on purpose, **Skip** asks for an optional note (one line, up to 200 characters); **Unskip** brings it back. A server
    holds up to 1000 skipped items. Skips are kept in the audit log, without the note.
-4. On the **Map**, the **Coverage** toggle adds the counts to each server and the list to the server panel.
+4. On the **Map**, the **Backups** layer adds the counts to each server and the list to the server panel.
 
 If the scan could not read everything (volumes, or a container that disappeared), the panel says so and never shows
 "everything is backed up". The endpoints are in [the design](coverage-and-restore-check.md#a4-coverage-view).

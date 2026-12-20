@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {IconCheck,IconLoader2,IconClock,IconCopy,IconChevronDown,IconCircleX,IconAlertTriangle,IconCircleCheck,IconInfoCircle,IconMinus} from '@tabler/icons-react';
-import {LinkedLines} from '../linked/LinkedWarning.jsx';
+import {LinkedLines,LinkedImpact} from '../linked/LinkedWarning.jsx';
 import {FINISHED,STOP_POLLING,BUSY_WORD,duration,why,warningText,friendly,ackNotes,PACKAGE_NAME,installChecks,jobSteps,jobState} from './moves-client.js';
 import {isDomainWarning} from './domains-model.js';
 
@@ -55,7 +55,7 @@ const CHECK_WORD={ok:'Fine',info:'Note',warn:'Warning',block:'Needs fixing'};
 
 const OWNERSHIP=new Set(['owner-map','file-mode','target-filesystem']);
 const ownershipChecks=p=>[...(p?.advanced?.checks||[]),...(p?.checks||[])].filter(c=>OWNERSHIP.has(c?.id)&&c.text).filter((c,i,all)=>all.findIndex(x=>x.id===c.id&&x.text===c.text)===i);
-export function ReviewDialog({linked=[],onOpenApp,site,from,to,preview,onCancel,onMove,error,busy,client,onInstall,onCommand}){
+export function ReviewDialog({linked=[],impact,onOpenApp,site,from,to,preview,onCancel,onMove,error,busy,client,onInstall,onCommand}){
  const guard=useGuard(client),[cfConfigured,setCfConfigured]=useState(false);
  const [cf,setCf]=useState(false),[token,setToken]=useState(''),[tokenSaved,setTokenSaved]=useState(false),[tokenErr,setTokenErr]=useState(''),[tokenBusy,setTokenBusy]=useState(false);
  const blocked=!preview.ok||preview.verdict==='blocked',long=!blocked&&preview.needsMoveAnyway;
@@ -85,6 +85,7 @@ export function ReviewDialog({linked=[],onOpenApp,site,from,to,preview,onCancel,
    <div className="map-inline-actions">{i.supported&&<button type="button" className="primary" onClick={()=>onInstall?.(c)}>Install {name}</button>}{i.command&&<button type="button" onClick={()=>onCommand?.(c)}>Show command</button>}</div>
   </div>})}
   {!blocked&&linked.length>0&&<Note kind="warn" icon={IconAlertTriangle}><LinkedLines items={linked} onOpenApp={onOpenApp}/></Note>}
+  {!blocked&&<LinkedImpact impact={{info:impact?.info,scan:impact?.scan}} onOpenApp={onOpenApp}/>}
   {!blocked&&<div className="map-facts">
    <Fact label="Takes about" value={duration(preview.estimateSeconds)||unknown}/>
    <Fact label="App offline about" value={duration(preview.downtimeSeconds)||unknown}/>

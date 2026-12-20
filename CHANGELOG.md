@@ -6,6 +6,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Added
 
+- The Map has layers: Apps, Backups, Domains and Alerts, chosen with one control above the Map. Servers and apps are always shown. The Backups layer replaces the Coverage button, the Domains layer replaces the Domains button, and your choice is remembered in this browser.
+- Export on the desktop Map saves it as a PNG or SVG file. The file holds names and links only, and only the layer you are looking at.
+- The Map now opens on Apps; pick Backups, Domains or Alerts above it.
+- Select an app on the Map and its linked apps stay lit while the rest dims.
+- Safe Edit (including undo), removing a launched app and turning on self-heal now list the linked apps that may be affected, and say "Linked apps unknown, scan the server." when the server was never scanned. A move lists network links as information too, and the Back up now confirmation still opens only when there is a warning.
 - A Calendar tab on the Jobs page shows each day of the month coloured by its worst result, with an icon and a short word, and lists the backups and restore tests planned next. Select a day to see its jobs and open their details. See [docs/backup-calendar.md](docs/backup-calendar.md).
 
 ### Fixed

@@ -59,6 +59,8 @@ main#content{padding-inline:var(--edge);max-width:var(--content-max);margin-inli
 .overflow-menu-list button[role=menuitem]:hover,.overflow-menu-list button[role=menuitem]:focus-visible{background:var(--surface-hover);color:var(--heading)}
 .overflow-menu-list button[role=menuitem]:focus-visible{outline:var(--dn-focus-ring);outline-offset:-2px}
 .overflow-menu-list button[role=menuitem]:disabled{color:var(--text-muted);background:var(--transparent)}
+.overflow-menu-list [role=menu]{display:flex;flex-direction:column}
+.overflow-menu-note{margin:var(--dn-space-1) 0 0;padding:var(--dn-space-2) var(--dn-space-3) var(--dn-space-1);border-top:1px solid var(--border-subtle);max-width:240px;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted)}
 
 .row-open{display:flex;align-items:center;justify-content:flex-start;gap:var(--dn-space-3);width:100%;min-width:0;height:auto;min-height:var(--dn-control-h);padding:var(--dn-space-2) var(--dn-space-3);border:0;border-radius:var(--dn-radius-md);background:transparent;color:var(--dn-text-primary);text-align:left;white-space:normal}
 .row-open-text{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:var(--dn-space-1)}
