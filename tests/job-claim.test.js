@@ -15,11 +15,16 @@ const { claimInstall } = await import('../src/installs.js');
 const { claimLaunch } = await import('../src/launches/claim.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
-const { holdingJob } = await import('../src/lane-holds.js');
+const { holdingJob, laneHeld, clearLaneHolds } = await import('../src/lane-holds.js');
+const { acquireLease, releaseLease } = await import('../src/worker-lease.js');
+const { busyReason } = await import('../src/server-cleanup.js');
 const { retain } = await import('../src/engine.js');
 const { limitsDirty } = await import('../src/storage-limit.js');
 const { seal } = await import('../src/crypto.js');
-const at = () => new Date().toISOString();
+let clock = Date.UTC(2026, 0, 1);
+const at = () => new Date(clock += 1000).toISOString();
+const holder = randomUUID();
+acquireLease(db, holder, { ttl: 3600000 });
 
 const serverRow = name => { const serverId = randomUUID(); db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, name, 'h', 22, 'root', 'k', '0'.repeat(64), at()); return serverId; };
 const siteRow = (serverId, name) => { const siteId = randomUUID(); db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, name, JSON.stringify({ kind: 'compose', containers: ['app'] }), at()); return siteId; };
@@ -114,7 +119,7 @@ test('a backup that is marked completed but still cleaning up on its server keep
   const lane = holdingJob(async running => {
     db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(at(), running.id);
     await cleanup.promise;
-  })(claimed);
+  }, holder)(claimed);
   assert.equal(claimJob(), undefined, 'no job reaches the server while the finished backup still cleans up there');
   assert.equal(claimInstall(), undefined, 'no install starts there meanwhile');
   assert.equal(claimLaunch(), null, 'no launch step starts there meanwhile');
@@ -130,7 +135,7 @@ test('a lane that fails still releases its server', async () => {
   const serverId = serverRow('lane-error'), queued = job(siteRow(serverId, 'broken'));
   const claimed = claimJob();
   assert.equal(claimed.id, queued);
-  await assert.rejects(holdingJob(async running => { db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(running.id); throw new Error('lost connection'); })(claimed), /lost connection/);
+  await assert.rejects(holdingJob(async running => { db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(running.id); throw new Error('lost connection'); }, holder)(claimed), /lost connection/);
   const next = job(siteRow(serverId, 'next'));
   assert.equal(claimJob()?.id, next);
 });
@@ -188,4 +193,74 @@ test('real lanes never run two jobs on one server, and fill up to the limit acro
   assert.equal(overlap, false, 'two lanes never share a server');
   assert.equal(peak, 2, 'the limit of two lanes is used');
   assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE id IN (${queued.map(() => '?').join()}) AND status='completed'`).get(...queued).n, queued.length);
+});
+
+test('a waiting move reserves its servers: newer backups there do not overtake it, so it starts once the jobs already running finish', () => {
+  reset();
+  const a = serverRow('reserve-a'), b = serverRow('reserve-b');
+  job(siteRow(a, 'a0')); job(siteRow(b, 'b0'));
+  const first = claimJob(), second = claimJob();
+  const move = job(siteRow(a, 'mover'), 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: a, targetServerId: b });
+  for (let index = 1; index < 6; index++) { job(siteRow(a, 'a' + index)); job(siteRow(b, 'b' + index)); }
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(first.id);
+  assert.equal(claimJob(), undefined, 'the freed server waits for the older move instead of starting a newer backup');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(second.id);
+  assert.equal(claimJob()?.id, move, 'the move starts as soon as both servers are free');
+});
+
+test('a reservation never slows older work and never holds a server for a move that cannot start', () => {
+  reset();
+  const a = serverRow('fair-a'), b = serverRow('fair-b'), c = serverRow('fair-c');
+  const older = job(siteRow(a, 'older'));
+  job(siteRow(b, 'busy-b'), 'running');
+  const moveSite = siteRow(a, 'mover');
+  job(moveSite, 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: a, targetServerId: b });
+  assert.equal(claimJob()?.id, older, 'a backup queued before the move still starts');
+  reset();
+  const stuckSite = siteRow(a, 'stuck');
+  job(stuckSite, 'recovery_required');
+  job(stuckSite, 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: a, targetServerId: b });
+  const afterStuck = job(siteRow(a, 'after-stuck'));
+  assert.equal(claimJob()?.id, afterStuck, 'a move held by its own app recovery reserves nothing');
+  reset();
+  db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('cleanup_hold:' + b, JSON.stringify({ expiresAt: Date.now() + 3600000 }));
+  job(siteRow(a, 'held-mover'), 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: a, targetServerId: b });
+  const besideCleanup = job(siteRow(a, 'beside-cleanup'));
+  assert.equal(claimJob()?.id, besideCleanup, 'a move held by a cleanup on its other server reserves nothing');
+  db.prepare("DELETE FROM settings WHERE key=?").run('cleanup_hold:' + b);
+  reset();
+  const runningOnB = job(siteRow(b, 'running-b'), 'running');
+  const earlyInstall = install(a);
+  job(siteRow(a, 'late-mover'), 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: a, targetServerId: b });
+  const lateInstall = install(a), elsewhere = install(c);
+  launch(a);
+  assert.equal(claimInstall()?.id, earlyInstall, 'an install queued before the move still starts');
+  db.prepare("UPDATE server_installs SET status='completed' WHERE id=?").run(earlyInstall);
+  assert.equal(claimInstall()?.id, elsewhere, 'an install queued after the move waits on its servers but not elsewhere');
+  assert.equal(claimLaunch(), null, 'a launch made after the move waits too');
+  assert.equal(db.prepare('SELECT status FROM server_installs WHERE id=?').get(lateInstall).status, 'queued');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(runningOnB);
+});
+
+test('server cleanup refuses while a finished job still works on the server, and a crashed worker leaves no lasting hold', async () => {
+  reset();
+  const serverId = serverRow('cleanup-window');
+  job(siteRow(serverId, 'finishing'));
+  const claimed = claimJob(), cleanup = deferred();
+  const lane = holdingJob(async running => { db.prepare("UPDATE jobs SET status='completed',finished_at=? WHERE id=?").run(at(), running.id); await cleanup.promise; }, holder)(claimed);
+  assert.equal(busyReason(serverId), 'A job is still finishing on this server.');
+  cleanup.resolve(); await lane;
+  assert.equal(busyReason(serverId), null);
+  const crashed = deferred();
+  const stale = holdingJob(async () => { await crashed.promise; }, 'crashed-worker')({ site_id: siteRow(serverId, 'stale'), details: '{}' });
+  assert.equal(laneHeld(serverId), false, 'a hold whose worker no longer has the lease does not count');
+  assert.equal(busyReason(serverId), null);
+  assert.equal(clearLaneHolds(), 1, 'the next worker clears it at start');
+  crashed.resolve(); await stale;
+  releaseLease(db, holder);
+  const unleased = deferred();
+  const orphan = holdingJob(async () => { await unleased.promise; }, holder)({ site_id: siteRow(serverId, 'orphan'), details: '{}' });
+  assert.equal(busyReason(serverId), null, 'once the lease is gone its holds stop counting');
+  unleased.resolve(); await orphan;
+  acquireLease(db, holder, { ttl: 3600000 });
 });

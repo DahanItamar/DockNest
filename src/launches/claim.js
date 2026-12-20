@@ -3,6 +3,7 @@ import { deploymentHeld } from '../deployment-hold.js';
 import { HELD as TEST_HELD } from '../restore-tests/hold.js';
 import { CLEANUP_HELD } from '../cleanup-hold.js';
 import { LANE_HELD } from '../lane-holds.js';
+import { RESERVED } from '../job-claim.js';
 
 const ENDED_MOVE = "('draft','rolled_back','cancelled','failed','switched_back','cleaned')";
 export const CLAIMABLE_LAUNCH_SQL = `SELECT st.launch_id,st.step,st.attempt,l.server_id FROM site_launch_steps st JOIN site_launches l ON l.id=st.launch_id
@@ -13,6 +14,7 @@ export const CLAIMABLE_LAUNCH_SQL = `SELECT st.launch_id,st.step,st.attempt,l.se
  AND NOT EXISTS(SELECT 1 FROM restore_tests t WHERE t.server_id=l.server_id AND ${TEST_HELD})
  AND NOT ${CLEANUP_HELD('l.server_id')}
  AND NOT ${LANE_HELD('l.server_id')}
+ AND NOT ${RESERVED('l.server_id','l.created_at')}
  AND NOT EXISTS(SELECT 1 FROM site_launch_steps o JOIN site_launches ol ON ol.id=o.launch_id WHERE ol.server_id=l.server_id AND o.state='launch_running')
  ORDER BY l.created_at,l.id LIMIT 1`;
 

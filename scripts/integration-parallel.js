@@ -3,10 +3,11 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 export async function runParallelScenario({ run, until, hosts, servers, db, record }) {
-  const { enqueueBackup, claimJob, executeJob } = await import('../src/engine.js');
+  const { enqueueBackup } = await import('../src/engine.js');
   const { runWorkerLoop } = await import('../src/worker-loop.js');
   const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
-  const { holdingJob } = await import('../src/lane-holds.js');
+  const { laneWork } = await import('../src/worker-lanes.js');
+  const { acquireLease, releaseLease } = await import('../src/worker-lease.js');
   const iso = () => new Date().toISOString();
   const placed = [['par-a', 0, 8110], ['par-b', 1, 8111], ['par-c', 0, 8112]];
   await run('cp', 'tests/integration/site', hosts[1] + ':/parallel-fixture');
@@ -19,8 +20,9 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     sites[name] = randomUUID();
     db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(sites[name], servers[index].id, name, JSON.stringify({ containers: [name], healthUrl: `http://127.0.0.1:${port}/`, stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false }), iso());
   }
-  const holder = randomUUID();
+  const holder = randomUUID(), lateSite = randomUUID(), lease = randomUUID();
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(holder, servers[0].id, 'par-move', JSON.stringify({ containers: ['par-move'] }), iso());
+  db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(lateSite, servers[1].id, 'par-late', JSON.stringify({ containers: ['par-late'] }), iso());
   const serverOf = siteId => db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id;
   const statusOf = jobId => db.prepare('SELECT status,error FROM jobs WHERE id=?').get(jobId);
   try {
@@ -28,15 +30,19 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     saveParallelJobs(db, { maxJobs: 2 });
     const jobs = Object.fromEntries(['par-a', 'par-b', 'par-c'].map(name => [name, enqueueBackup(sites[name], 'qa').id]));
     const moveJob = randomUUID();
-    db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'site-move','move_queued','queued',?,?)").run(moveJob, holder, iso(), JSON.stringify({ moveId: randomUUID(), sourceServerId: servers[0].id, targetServerId: servers[1].id }));
-    const spans = {}, running = new Map();
-    let moveClaimedAt = null, overlap = false;
+    db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'site-move','move_queued','queued',?,?)").run(moveJob, holder, new Date(Date.now() + 1000).toISOString(), JSON.stringify({ moveId: randomUUID(), sourceServerId: servers[0].id, targetServerId: servers[1].id }));
+    const lateJob = randomUUID();
+    db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,'{}')").run(lateJob, lateSite, new Date(Date.now() + 2000).toISOString());
+    assert.ok(acquireLease(db, lease).acquired, 'the scenario holds the worker lease');
+    const spans = {}, running = new Map(), lanes = laneWork(lease);
+    let moveClaimedAt = null, overlap = false, lateClaimed = false;
     const deadline = Date.now() + 900000;
     await runWorkerLoop({
       active: () => moveClaimedAt === null && Date.now() < deadline,
       maxJobs: () => parallelJobs(db), maintenanceOverdue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
       claimJob: () => {
-        const job = claimJob();
+        const job = lanes.claimJob();
+        if (job?.id === lateJob) { lateClaimed = true; db.prepare("UPDATE jobs SET status='failed',stage='failed',finished_at=? WHERE id=?").run(iso(), lateJob); return null; }
         if (job?.id !== moveJob) return job;
         moveClaimedAt = Date.now();
         db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(iso(), moveJob);
@@ -46,7 +52,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
         const serverId = serverOf(job.site_id);
         if (running.has(serverId)) overlap = true;
         running.set(serverId, job.id); spans[job.id] = { start: Date.now() };
-        try { await holdingJob(executeJob)(job); } finally { spans[job.id].end = Date.now(); running.delete(serverId); }
+        try { await lanes.executeJob(job); } finally { spans[job.id].end = Date.now(); running.delete(serverId); }
       },
       idle: () => new Promise(resolve => setTimeout(resolve, 200)),
     });
@@ -56,7 +62,10 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     assert.ok(a.start < b.end && b.start < a.end, 'the backups on the two servers overlapped');
     assert.ok(c.start >= a.end, 'the second backup on the first server waited for the first');
     assert.ok(moveClaimedAt !== null && moveClaimedAt >= Math.max(a.end, b.end, c.end), 'the move holding both servers started only after every backup on them');
-    record('Parallel backups: with 2 at the same time, real backups on two servers overlap, a second backup on the same server waits, and a move that needs both servers starts only after every backup on them finished');
+    assert.equal(lateClaimed, false, 'a backup queued after the move did not overtake it');
+    db.prepare("UPDATE jobs SET status='failed',stage='failed',finished_at=? WHERE id=? AND status='queued'").run(iso(), lateJob);
+    assert.ok(releaseLease(db, lease), 'the scenario hands the lease back before the real worker starts');
+    record('Parallel backups: with 2 at the same time, real backups on two servers overlap, a second backup on the same server waits, a backup queued after a waiting move does not overtake it, and the move that needs both servers starts only after every backup on them finished');
 
     const drained = ['par-a', 'par-b'].map(name => enqueueBackup(sites[name], 'qa').id);
     let output = '';
@@ -77,6 +86,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     assert.match(output, /draining/); assert.match(output, /Worker drained; lease released\./);
     record('Parallel backups: a stop signal while two backups run on two servers lets both finish and verify before the worker exits');
   } finally {
+    releaseLease(db, lease);
     db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
     for (const [name, index] of placed) await run('exec', hosts[index], 'docker', 'rm', '-f', '-v', name).catch(() => {});
   }

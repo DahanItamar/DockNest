@@ -3,7 +3,7 @@ import { config } from './config.js';
 import { mkdir, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { claimJob, executeJob, tickScheduler,verifyEncrypted,finishReconciledBackup } from './engine.js';
+import { tickScheduler,verifyEncrypted,finishReconciledBackup } from './engine.js';
 import { reconcileArtifacts,claimCopy,recoverInterruptedCopies } from './artifact-journal.js';
 import { executeCopy,maintainCopies } from './backup-copies.js';
 import { tickSelfBackup,selfBackupDue,claimSelfBackup,executeSelfBackup,recoverInterruptedSelfBackups,pruneSelfBackups } from './self-backup.js';
@@ -16,11 +16,11 @@ import { tickRestoreTests, recoverInterruptedRestoreTests } from './restore-test
 import { tickRestoreTestSchedule } from './restore-tests/scheduler.js';
 import { tickClientReports } from './reports/send.js';
 import { tickSiteEdits, recoverInterruptedSiteEdits } from './site-edits/engine.js';
-import { claimInstall, executeInstall, failInterruptedInstalls } from './installs.js';
+import { failInterruptedInstalls } from './installs.js';
 import { tickAlerts, tickReachability } from './alerts/detect.js';
 import { purge as purgeNotifications } from './notifications/store.js';
-import { claimLaunch, interruptLaunchSteps } from './launches/claim.js';
-import { tickLaunches, executeLaunchStep } from './launches/engine.js';
+import { interruptLaunchSteps } from './launches/claim.js';
+import { tickLaunches } from './launches/engine.js';
 import { tickSelfHeal, recoverInterruptedHeals, purgeSelfHealEvents, healRunner, cancelRechecks, haltSelfHeal } from './self-heal/engine.js';
 import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
@@ -29,7 +29,8 @@ import { tickApiTokenReminders } from './api-tokens/reminders.js';
 import { enforceLimits, limitsDirty, limitsSet, recoverLimitOperations } from './storage-limit.js';
 import { tickStorageCheck, claimStorageCheckItem, executeStorageCheckItem, recoverInterruptedStorageChecks } from './storage-check/engine.js';
 import { parallelJobs } from './parallel-jobs.js';
-import { holdingJob, holdingServer } from './lane-holds.js';
+import { clearLaneHolds } from './lane-holds.js';
+import { laneWork } from './worker-lanes.js';
 if(config.storage.mode==='local')await mkdir(config.backupDir,{recursive:true,mode:0o700});
 try{await access(join(config.dataDir,'worker.lock'));console.warn('Ignoring legacy worker.lock: single-worker exclusion now uses the SQLite worker lease. Delete it once no pre-lease worker or migration runs.');}catch{ }
 const holder=randomUUID();
@@ -37,6 +38,7 @@ let lease,waiting=false;
 while(!(lease=acquireLease(db,holder)).acquired){if(!waiting){console.log(`Worker lease held by another process until ${new Date(lease.lease.expires_at).toISOString()}; waiting.`);waiting=true;}await new Promise(r=>setTimeout(r,5000));}
 if(lease.takeover)console.warn(`Took over expired worker lease (last renewed ${lease.previous.renewed_at}); interrupted jobs become recovery_required.`);
 db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Worker interrupted; the move resumes from its journal.',finished_at=? WHERE status='move_running'").run(new Date().toISOString());
+clearLaneHolds();
 recoverInterruptedRestoreTests();
 recoverInterruptedSiteEdits();
 failInterruptedInstalls();
@@ -61,6 +63,6 @@ for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){co
 try{
  let reconcileAt=0;
  const maintain=async()=>{if(Date.now()<reconcileAt){if(limitsDirty()&&!stopping)try{await enforceLimits();}catch{ }return;}const reconciliation=await reconcileArtifacts(verifyEncrypted,{checkCompleted:true,onJobCompleted:finishReconciledBackup});db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({...reconciliation,checkedAt:new Date().toISOString()}));if(!stopping)try{await pruneSelfBackups();}catch{ }if(!stopping)try{await maintainCopies(Date.now(),verifyEncrypted);}catch{ }if(!stopping)try{await recoverLimitOperations();await enforceLimits();}catch{ }try{purgeSelfHealEvents();}catch{ }try{purgeNotifications();}catch{ }reconcileAt=Date.now()+300000;};
- await runWorkerLoop({active:()=>!stopping&&renew(),maxJobs:()=>parallelJobs(db),maintain,maintenanceOverdue:()=>Date.now()>=reconcileAt+MAINTENANCE_OVERDUE_MS||limitsDirty()&&limitsSet(),selfBackupDue,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();tickApiTokenReminders();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,claimJob,executeJob:holdingJob(executeJob),claimInstall,executeInstall:holdingServer(executeInstall,install=>install.server_id),claimLaunch:()=>claimLaunch(),executeLaunch:holdingServer(executeLaunchStep,step=>step.serverId),claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,idle:()=>new Promise(r=>setTimeout(r,3000))});
+ await runWorkerLoop({active:()=>!stopping&&renew(),maxJobs:()=>parallelJobs(db),maintain,maintenanceOverdue:()=>Date.now()>=reconcileAt+MAINTENANCE_OVERDUE_MS||limitsDirty()&&limitsSet(),selfBackupDue,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();tickApiTokenReminders();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,...laneWork(holder),claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,idle:()=>new Promise(r=>setTimeout(r,3000))});
 }finally{clearInterval(heartbeatTimer);stopStreams();cancelRechecks();await healRunner.running;if(!lost){heartbeat(false);releaseLease(db,holder);console.log('Worker drained; lease released.');}}
 process.exit(lost?1:0);
