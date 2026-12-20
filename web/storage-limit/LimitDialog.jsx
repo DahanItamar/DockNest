@@ -11,7 +11,7 @@ const backupsText=count=>count===1?'1 backup':count.toLocaleString()+' backups';
 export const limitTone=percent=>percent>100?'is-over':percent>=NEAR_LIMIT_PERCENT?'is-near':'is-ok';
 const roundUpGb=bytes=>Math.ceil(bytes/GB*10)/10;
 const UNMET={
- protected:limit=>`The newest backup of each app already uses ${formatBytes(limit.protectedBytes)}. DockNest will not delete them, so new backups keep going and this storage stays over the limit.`,
+ protected:limit=>`The newest backup of each app already uses ${limit.protectedBytes!=null?formatBytes(limit.protectedBytes):'more than the limit'}. DockNest will not delete them, so new backups keep going and this storage stays over the limit.`,
  unreachable:()=>'DockNest could not reach this storage, so it removed nothing. It tries again after the next backup.',
  refused:()=>'The storage refused a delete, so DockNest stopped removing backups here. Test the connection, then check the storage server.'
 };
@@ -24,7 +24,7 @@ export function LimitUsage({limit,onRaise}){
   <progress className={'sl-bar '+tone} value={shown} max="100" aria-label="Space limit used" aria-valuetext={percent+'% of the limit'}/>
   <div className="storage-usage-text"><span>{percent}% of the limit</span><b>{formatBytes(limit.usageBytes)} used</b></div>
   {limit.state==='unmet'?<AlertPanel variant="warning" title="Can't stay under the limit safely" action={limit.reason==='protected'&&onRaise?<div className="sl-actions"><button type="button" onClick={onRaise}>Raise the limit</button></div>:undefined}>{(UNMET[limit.reason]||UNMET.protected)(limit)}</AlertPanel>:percent>=NEAR_LIMIT_PERCENT&&<AlertPanel variant="warning" title={percent>100?'Over the limit':'Close to the limit'}>{percent>100?'The oldest backups DockNest no longer needs are removed shortly.':'The oldest backups are removed when a new backup goes over the limit.'}</AlertPanel>}
-  <dl className="def-list"><div className="def-row"><dt>Newest backups kept</dt><dd>{formatBytes(limit.protectedBytes)}</dd></div></dl>
+  {limit.protectedBytes!=null&&<dl className="def-list"><div className="def-row"><dt>Newest backups kept</dt><dd>{formatBytes(limit.protectedBytes)}</dd></div></dl>}
  </div>;
 }
 

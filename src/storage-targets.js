@@ -161,7 +161,7 @@ const keepsFiles=targetId=>{try{return Boolean(targetOptions(targetId).keepsFile
 const limitBytes=z.number().int().min(MIN_LIMIT_BYTES,'Choose a limit of at least 1.1 GB.').max(Number.MAX_SAFE_INTEGER);
 const limitInput=z.object({limitBytes:limitBytes.nullable(),confirmDeletes:z.object({backups:z.number().int().min(0),bytes:z.number().int().min(0),token:z.string().regex(/^[a-f0-9]{32}$/)}).strict().nullable().default(null)}).strict();
 const preview=(plan,targetId)=>({usageBytes:plan.usageBytes,limitBytes:plan.limitBytes,protectedBytes:plan.protectedBytes,canBeMet:plan.canBeMet,wouldDelete:plan.wouldDelete,keptByStorage:keepsFiles(targetId),limit:limitView(targetId)});
-storageTargets.get('/:id/limit',(req,res)=>{
+storageTargets.get('/:id/limit',rateLimit('storage-limit-preview',60,60_000),(req,res)=>{
  const target=knownTarget(req),bytes=req.query.bytes===undefined?undefined:z.coerce.number().pipe(limitBytes).parse(req.query.bytes);
  res.json(preview(planLimit(target.id,bytes),target.id));
 });
@@ -176,7 +176,7 @@ storageTargets.put('/:id/limit',requireRecentAuth,rateLimit('storage-limit',20),
  const plan=planLimit(target.id,data.limitBytes),wanted=plan.wouldDelete;
  if(wanted.backups&&(data.confirmDeletes?.backups!==wanted.backups||data.confirmDeletes?.bytes!==wanted.bytes||data.confirmDeletes?.token!==wanted.token))return res.status(409).json({error:`This limit removes the ${wanted.backups===1?'oldest backup':wanted.backups+' oldest backups'} from ${target.name}. Review and confirm again.`,code:'confirm_deletes',...preview(plan,target.id)});
  transaction(()=>{
-  db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,checked_at,updated_at) VALUES(?,?,'ok',NULL,NULL,?) ON CONFLICT(target_id) DO UPDATE SET limit_bytes=excluded.limit_bytes,state='ok',reason=NULL,checked_at=NULL,updated_at=excluded.updated_at").run(target.id,data.limitBytes,new Date().toISOString());
+  db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,protected_bytes,checked_at,updated_at) VALUES(?,?,'ok',NULL,?,NULL,?) ON CONFLICT(target_id) DO UPDATE SET limit_bytes=excluded.limit_bytes,state='ok',reason=NULL,protected_bytes=excluded.protected_bytes,checked_at=NULL,updated_at=excluded.updated_at").run(target.id,data.limitBytes,plan.protectedBytes,new Date().toISOString());
   markLimitsDirty();
   audit(req.user.id,'storage.limit_set',target.id,{limitBytes:data.limitBytes,wouldDelete:wanted.backups,wouldDeleteBytes:wanted.bytes});
  });

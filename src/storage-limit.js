@@ -68,14 +68,14 @@ export function planLimit(targetId, limitBytes = limitRow(targetId)?.limit_bytes
 export function limitView(targetId) {
   const row = limitRow(targetId);
   if (!row) return null;
-  const plan = planLimit(targetId, row.limit_bytes);
-  return { limitBytes: row.limit_bytes, state: row.state, reason: row.reason, checkedAt: row.checked_at, usageBytes: plan.usageBytes, protectedBytes: plan.protectedBytes, percent: Math.round(plan.usageBytes / row.limit_bytes * 100) };
+  const target = targetRow(targetId), usage = target ? managedBytes({ mode: targetMode(target), id: target.id }) : 0;
+  return { limitBytes: row.limit_bytes, state: row.state, reason: row.reason, checkedAt: row.checked_at, usageBytes: usage, protectedBytes: row.protected_bytes ?? null, percent: Math.round(usage / row.limit_bytes * 100) };
 }
 
-function settle(targetId, state, reason, detail = {}) {
+function settle(targetId, state, reason, detail = {}, protectedBytes = null) {
   const previous = limitRow(targetId);
   if (!previous) return;
-  db.prepare('UPDATE storage_target_limits SET state=?,reason=?,checked_at=? WHERE target_id=?').run(state, reason, now(), targetId);
+  db.prepare('UPDATE storage_target_limits SET state=?,reason=?,protected_bytes=COALESCE(?,protected_bytes),checked_at=? WHERE target_id=?').run(state, reason, protectedBytes, now(), targetId);
   if (state === 'unmet' && (previous.state !== 'unmet' || previous.reason !== reason)) audit('worker', 'storage.limit_unmet', targetId, { targetId, targetName: targetRow(targetId)?.name ?? 'Removed destination', reason, ...detail });
 }
 async function step(action, targetId, prefix) {
@@ -107,8 +107,8 @@ async function enforce(targetId) {
   const limit = limitRow(targetId);
   if (!limit) return { state: 'none' };
   const plan = planLimit(targetId, limit.limit_bytes), detail = { usageBytes: plan.usageBytes, limitBytes: limit.limit_bytes };
-  if (plan.usageBytes <= limit.limit_bytes) { settle(targetId, 'ok', null); return { state: 'ok', removed: 0 }; }
-  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail); return { state: 'unmet', reason: 'protected', removed: 0 }; }
+  if (plan.usageBytes <= limit.limit_bytes) { settle(targetId, 'ok', null, {}, plan.protectedBytes); return { state: 'ok', removed: 0 }; }
+  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail, plan.protectedBytes); return { state: 'unmet', reason: 'protected', removed: 0 }; }
   let options;
   try { options = targetOptions(targetId); await managedRootReachable(options); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
   if (options.keepsFiles) { settle(targetId, 'unmet', 'refused', detail); return { state: 'unmet', reason: 'refused', removed: 0 }; }
@@ -132,9 +132,9 @@ async function enforce(targetId) {
   const latest = limitRow(targetId);
   if (!latest) return { state: 'none', removed };
   const after = planLimit(targetId, latest.limit_bytes);
-  if (stopped) { settle(targetId, 'unmet', stopped, { usageBytes: after.usageBytes, limitBytes: latest.limit_bytes }); return { state: 'unmet', reason: stopped, removed }; }
+  if (stopped) { settle(targetId, 'unmet', stopped, { usageBytes: after.usageBytes, limitBytes: latest.limit_bytes }, after.protectedBytes); return { state: 'unmet', reason: stopped, removed }; }
   const met = after.usageBytes <= latest.limit_bytes;
-  settle(targetId, met ? 'ok' : 'unmet', met ? null : 'protected', { usageBytes: after.usageBytes, limitBytes: latest.limit_bytes });
+  settle(targetId, met ? 'ok' : 'unmet', met ? null : 'protected', { usageBytes: after.usageBytes, limitBytes: latest.limit_bytes }, after.protectedBytes);
   return { state: met ? 'ok' : 'unmet', removed };
 }
 export async function enforceLimits() {

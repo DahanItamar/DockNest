@@ -88,3 +88,25 @@ test('a limit needs an administrator who signed in recently, at least 1.1 GB, an
   assert.equal((await admin('GET', `/storage-targets/${sftpId}/limit?bytes=${20 * GiB}`)).body.keptByStorage, true);
   db.prepare('DELETE FROM storage_targets WHERE id=?').run(sftpId);
 });
+
+test('the destination list shows the figures from the last limit check instead of planning deletions on every request', async () => {
+  const admin = session('admin');
+  const preview = await admin('GET', `/storage-targets/${bucketId}/limit?bytes=${5 * GiB}`);
+  assert.equal((await admin('PUT', `/storage-targets/${bucketId}/limit`, { limitBytes: 5 * GiB, confirmDeletes: preview.body.wouldDelete })).status, 200);
+  db.prepare('UPDATE backups SET pinned=1').run();
+  const listed = async () => (await admin('GET', '/storage-targets')).body.targets.find(target => target.id === bucketId).limit;
+  assert.deepEqual([(await listed()).usageBytes, (await listed()).protectedBytes], [8 * GiB, 2 * GiB], 'pinning alone does not re-plan the list');
+  await limits.enforceLimits();
+  const checked = await listed();
+  assert.deepEqual([checked.state, checked.reason, checked.protectedBytes], ['unmet', 'protected', 8 * GiB]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups').get().n, 4);
+  db.prepare('UPDATE backups SET pinned=0').run();
+  await admin('PUT', `/storage-targets/${bucketId}/limit`, { limitBytes: null });
+});
+
+test('the limit preview is rate limited', async () => {
+  const admin = session('admin');
+  let refused = 0;
+  for (let index = 0; index < 70 && !refused; index++) if ((await admin('GET', `/storage-targets/${bucketId}/limit?bytes=${5 * GiB}`)).status === 429) refused = index + 1;
+  assert.ok(refused > 0 && refused <= 61, String(refused));
+});
