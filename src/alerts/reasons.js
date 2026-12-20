@@ -43,6 +43,8 @@ const catalogue = Object.freeze({
   'emergency.key_changed': 'New emergency kits now open only with the parts of the latest split. If you did not split the kit, open DockNest now.',
   'emergency.key_changed:retired': 'The split was turned off: the kit opens with one recovery passphrase again. If you did not do this, open DockNest now.',
   'storage.reconnect_needed': 'Sign in again to {destination}. Backups to it fail until you press Reconnect in DockNest.',
+  'storage.protection_lost': 'DockNest can no longer prove that backups on {destination} cannot be deleted. Open DockNest to check the storage.',
+  'storage.protection_lost:not-protected': 'Backups on {destination} are no longer protected from deletion. Open DockNest to check the storage.',
   'runbook.outdated': 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.',
   'report.failed': 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.',
   'test': 'Your alerts are connected.',
