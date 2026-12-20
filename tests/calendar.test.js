@@ -258,26 +258,6 @@ test('a half-hour daylight saving change does not stop the planned runs', () => 
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
-test('daily runs across a half-hour clock change are all planned, quickly, and repeat calls are cheap', () => {
-  db.prepare('UPDATE policies SET schedule=?,timezone=? WHERE site_id=?').run('15 2 * * *', 'Australia/Lord_Howe', sites.photos);
-  policy('blog', '0 2 * * *', 'Australia/Lord_Howe');
-  const now = Date.parse('2027-03-31T00:00:00Z'), range = { from: '2027-03-30', to: '2027-04-12', tz: 'UTC' };
-  const started = performance.now();
-  const body = calendarRange(range, now);
-  assert.ok(performance.now() - started < 6000, 'planning across the change stays short');
-  assert.equal(body.truncated, false);
-  const again = performance.now();
-  calendarRange(range, now);
-  assert.ok(performance.now() - again < 250, 'a repeated request is answered from memory');
-  for (const date of ['2027-04-03', '2027-04-04', '2027-04-05', '2027-04-12']) {
-    const listed = calendarDay({ date, tz: 'UTC' }, now).items;
-    assert.equal(day(body, date).planned, listed.length, date);
-    for (const name of ['photos', 'blog']) assert.equal(listed.filter(item => item.siteName === name && item.kind === 'backup').length, 1, date + ' ' + name);
-  }
-  db.prepare('UPDATE policies SET schedule=?,timezone=? WHERE site_id=?').run('10 2 * * *', 'UTC', sites.photos);
-  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
-});
-
 test('a stored schedule zone this server does not know is planned in UTC and reported as UTC', () => {
   policy('blog', '0 3 * * *', 'Mars/Base');
   const blog = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW).items.find(item => item.siteName === 'blog');
@@ -350,6 +330,26 @@ test('the calendar is rate limited on its own', async () => {
   for (let call = 0; call < 140 && !blocked; call++) { const response = await admin('/calendar/day?date=2026-12-14&tz=UTC'); if (response.status === 429) blocked = response; }
   assert.ok(blocked, 'a flood of calendar calls is refused');
   assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+});
+
+test('daily runs across a half-hour clock change are all planned, quickly, and repeat calls are cheap', () => {
+  db.prepare('UPDATE policies SET schedule=?,timezone=? WHERE site_id=?').run('15 2 * * *', 'Australia/Lord_Howe', sites.photos);
+  policy('blog', '0 2 * * *', 'Australia/Lord_Howe');
+  const now = Date.parse('2027-03-31T00:00:00Z'), range = { from: '2027-03-30', to: '2027-04-12', tz: 'UTC' };
+  const started = performance.now();
+  const body = calendarRange(range, now);
+  assert.ok(performance.now() - started < 6000, 'planning across the change stays short');
+  assert.equal(body.truncated, false);
+  const again = performance.now();
+  calendarRange(range, now);
+  assert.ok(performance.now() - again < 250, 'a repeated request is answered from memory');
+  for (const date of ['2027-04-03', '2027-04-04', '2027-04-05', '2027-04-12']) {
+    const listed = calendarDay({ date, tz: 'UTC' }, now).items;
+    assert.equal(day(body, date).planned, listed.length, date);
+    for (const name of ['photos', 'blog']) assert.equal(listed.filter(item => item.siteName === name && item.kind === 'backup').length, 1, date + ' ' + name);
+  }
+  db.prepare('UPDATE policies SET schedule=?,timezone=? WHERE site_id=?').run('10 2 * * *', 'UTC', sites.photos);
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
 test('fifty daily apps in a half-hour clock change zone cost a bounded amount of work and say so', () => {
