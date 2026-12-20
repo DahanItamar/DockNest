@@ -24,6 +24,9 @@ import { tickLaunches, executeLaunchStep } from './launches/engine.js';
 import { tickSelfHeal, recoverInterruptedHeals, purgeSelfHealEvents, healRunner, cancelRechecks, haltSelfHeal } from './self-heal/engine.js';
 import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
+import { tickApiTokenReminders } from './api-tokens/reminders.js';
+import { enforceLimits, limitsDirty, recoverLimitOperations } from './storage-limit.js';
+import { tickStorageCheck, claimStorageCheckItem, executeStorageCheckItem, recoverInterruptedStorageChecks } from './storage-check/engine.js';
 if(config.storage.mode==='local')await mkdir(config.backupDir,{recursive:true,mode:0o700});
 try{await access(join(config.dataDir,'worker.lock'));console.warn('Ignoring legacy worker.lock: single-worker exclusion now uses the SQLite worker lease. Delete it once no pre-lease worker or migration runs.');}catch{ }
 const holder=randomUUID();
@@ -37,10 +40,12 @@ failInterruptedInstalls();
 interruptLaunchSteps();
 recoverInterruptedHeals();
 recoverInterruptedDomainChecks();
+recoverInterruptedStorageChecks();
 db.prepare("UPDATE jobs SET status='recovery_required',stage='recovery_required',error='Worker interrupted. Inspect remote recovery.json and health before clearing recovery.',finished_at=? WHERE status='running'").run(new Date().toISOString());
 let stopping=false,lost=false;
 await recoverInterruptedSelfBackups();
 requeueInterruptedKitChecks();
+try{await recoverLimitOperations();}catch{console.error('Space limit recovery is pending; it is retried by maintenance.');}
 try{await recoverInterruptedCopies(verifyEncrypted);}catch{console.error('Backup copy recovery is pending; it is retried by the copy step.');}
 healRunner.active=()=>!stopping&&!lost;
 function heartbeat(running=true){db.prepare("INSERT INTO settings VALUES ('worker_heartbeat',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({running,lastSeen:new Date().toISOString()}));}
@@ -51,7 +56,7 @@ let signals=0;
 for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){console.error(`${event} received again; exiting without draining. The lease expires in ${LEASE_TTL_MS/1000}s and interrupted jobs become recovery_required on next start.`);process.exit(1);}stopping=true;console.log(`${event} received; draining: no new jobs will be claimed, waiting for the current job to finish.`);});
 try{
  let reconcileAt=0;
- const maintain=async()=>{if(Date.now()<reconcileAt)return;const reconciliation=await reconcileArtifacts(verifyEncrypted,{checkCompleted:true,onJobCompleted:finishReconciledBackup});db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({...reconciliation,checkedAt:new Date().toISOString()}));if(!stopping)try{await pruneSelfBackups();}catch{ }if(!stopping)try{await maintainCopies(Date.now(),verifyEncrypted);}catch{ }try{purgeSelfHealEvents();}catch{ }try{purgeNotifications();}catch{ }reconcileAt=Date.now()+300000;};
- await runWorkerLoop({active:()=>!stopping&&renew(),maintain,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,claimJob,executeJob,claimInstall,executeInstall,claimLaunch:()=>claimLaunch(),executeLaunch:executeLaunchStep,claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),idle:()=>new Promise(r=>setTimeout(r,3000))});
+ const maintain=async()=>{if(Date.now()<reconcileAt){if(limitsDirty()&&!stopping)try{await enforceLimits();}catch{ }return;}const reconciliation=await reconcileArtifacts(verifyEncrypted,{checkCompleted:true,onJobCompleted:finishReconciledBackup});db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({...reconciliation,checkedAt:new Date().toISOString()}));if(!stopping)try{await pruneSelfBackups();}catch{ }if(!stopping)try{await maintainCopies(Date.now(),verifyEncrypted);}catch{ }if(!stopping)try{await recoverLimitOperations();await enforceLimits();}catch{ }try{purgeSelfHealEvents();}catch{ }try{purgeNotifications();}catch{ }reconcileAt=Date.now()+300000;};
+ await runWorkerLoop({active:()=>!stopping&&renew(),maintain,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();tickApiTokenReminders();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,claimJob,executeJob,claimInstall,executeInstall,claimLaunch:()=>claimLaunch(),executeLaunch:executeLaunchStep,claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,idle:()=>new Promise(r=>setTimeout(r,3000))});
 }finally{clearInterval(heartbeatTimer);stopStreams();cancelRechecks();await healRunner.running;if(!lost){heartbeat(false);releaseLease(db,holder);console.log('Worker drained; lease released.');}}
 process.exit(lost?1:0);

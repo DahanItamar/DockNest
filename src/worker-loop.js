@@ -1,4 +1,4 @@
-export async function runWorkerLoop({active,maintain,tick,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy}){
+export async function runWorkerLoop({active,maintain,tick,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck}){
  while(active()){
   await maintain();
   if(!active())break;
@@ -16,6 +16,8 @@ export async function runWorkerLoop({active,maintain,tick,claimSelfBackup,execut
   const job=claimJob();
   if(job){await executeJob(job);continue;}
   const copy=active()?claimCopy?.():null;
-  if(copy)await executeCopy(copy);else await idle();
+  if(copy){await executeCopy(copy);continue;}
+  const check=active()?claimStorageCheck?.():null;
+  if(check)await executeStorageCheck(check);else await idle();
  }
 }

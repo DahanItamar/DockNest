@@ -75,6 +75,22 @@ export async function runAppendOnlyScenario({ run, until, hosts, servers, db, re
     assert.equal(await verifyEncrypted(first.path), first.checksum, 'the kept package is unchanged');
     record('Retention on an append-only SFTP account keeps the aged-out package (no delete sent, no space reported freed, audited once); OpenSSH itself refuses delete and rename-over');
 
+    const limits = await import('../src/storage-limit.js'), GiB = 1024 ** 3, sizes = [first, second].map(row => [row.id, row.size]);
+    try {
+      for (const [id] of sizes) db.prepare('UPDATE backups SET size=? WHERE id=?').run(2 * GiB, id);
+      db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,updated_at) VALUES(?,?,'ok',?)").run(targetId, 3 * GiB, new Date().toISOString());
+      assert.equal(limits.planLimit(targetId).canBeMet, false, 'the package retention already kept on the append-only storage is not removable by the limit');
+      await limits.enforceLimit(targetId);
+      assert.deepEqual([limits.limitRow(targetId).state, limits.limitRow(targetId).reason], ['unmet', 'refused']);
+      assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(first.id) && db.prepare('SELECT 1 FROM backups WHERE id=?').get(second.id), 'the space limit deletes nothing on append-only storage');
+      assert.equal(await verifyEncrypted(first.path), first.checksum);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.limit_unmet' AND target=?").get(targetId).n, 1);
+      record('A space limit on the append-only SFTP account is marked as not met (the storage refuses deletes): no delete is sent, both packages stay and the alert is raised once');
+    } finally {
+      db.prepare('DELETE FROM storage_target_limits WHERE target_id=?').run(targetId);
+      for (const [id, size] of sizes) db.prepare('UPDATE backups SET size=? WHERE id=?').run(size, id);
+    }
+
     const plan = await planRestore(first.id, { serverId: servers[1].id }); assert.equal(plan.executable, true, JSON.stringify(plan.blockers));
     const queued = await enqueueRestore(first.id, plan, 'qa'), restoreJob = claimJob(); assert.equal(restoreJob.id, queued.id); await executeJob(restoreJob);
     const restored = db.prepare('SELECT * FROM jobs WHERE id=?').get(restoreJob.id); assert.equal(restored.status, 'completed', restored.error);

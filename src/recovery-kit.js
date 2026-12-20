@@ -5,6 +5,7 @@ import { join,resolve,dirname } from 'node:path';
 import { requireNoDeploymentHold } from './deployment-hold.js';
 import { helperSource } from './helper-bundle.js';
 import { emergencyToolSource } from './emergency/bundle.js';
+import { revokeAllApiTokens } from './migrations.js';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const earlierNames=['state.sqlite','master.key','recovery/decrypt-backup.js','recovery/helper.py','recovery/boot_recovery.py','recovery/export_zip.py','recovery/README.md'];
 const names=[...earlierNames,'recovery/emergency-open.js'];
@@ -98,10 +99,11 @@ export async function restoreRecoveryKit({input,directory,passphrase,updaterStat
   }
   for(const table of ['sessions','challenges','login_challenges','enrollment_challenges','downloads','leases'])if(hasTable(state,table))state.exec('DELETE FROM '+table);
   if(hasTable(state,'invitations'))state.prepare('UPDATE invitations SET revoked_at=? WHERE consumed_at IS NULL AND revoked_at IS NULL').run(Date.now());
+  const apiTokensRevoked=revokeAllApiTokens(state);
   if(hasTable(state,'update_requests'))state.prepare("UPDATE update_requests SET state='lost',finished_at=COALESCE(finished_at,?) WHERE state IN ('submitted','running','needs_action')").run(new Date().toISOString());
   if(hasTable(state,'restore_tests'))state.prepare('UPDATE restore_tests SET cancel_requested=1 WHERE result IS NULL').run();
   state.exec("UPDATE policies SET enabled=0,next_run=NULL; UPDATE jobs SET status='failed',stage='failed',error='Queued work cancelled during independent manager recovery' WHERE status='queued'; UPDATE jobs SET status='recovery_required',stage='recovery_required',error='Independent manager recovery: review source state before unlocking' WHERE status='running'; UPDATE restores SET status='failed' WHERE status='queued'; UPDATE restores SET status='recovery_required' WHERE status='running'; DELETE FROM settings WHERE key IN ('worker_heartbeat','artifact_reconciliation','deployment_hold');");
   state.exec('COMMIT');state.close();state=null;
-  return {restored:true,release:decoded.release,keyId:decoded.keyId,schedulesPaused:true,sessionsRevoked:true,sourceRecoveryReviewRequired:true};
+  return {restored:true,release:decoded.release,keyId:decoded.keyId,schedulesPaused:true,sessionsRevoked:true,apiTokensRevoked,sourceRecoveryReviewRequired:true};
  }catch(error){state?.close();await rm(target,{recursive:true,force:true});throw error;}
 }

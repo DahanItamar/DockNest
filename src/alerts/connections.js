@@ -1,6 +1,7 @@
 import { db, audit } from '../db.js';
 import { open } from '../crypto.js';
 import { provider, sealedView } from './providers/index.js';
+import { hideApiTokens } from '../../shared/api-token-pattern.js';
 
 export const PRIVATE_NETWORK_KEY = 'alerts_private_network';
 export const allowPrivateNetwork = () => db.prepare('SELECT value FROM settings WHERE key=?').get(PRIVATE_NETWORK_KEY)?.value === 'true';
@@ -71,10 +72,10 @@ export function sealedWrite(fn) {
   try { return fn(); } finally { db.exec(`PRAGMA secure_delete=${Number(before) === 1 ? 'ON' : Number(before) === 2 ? 'FAST' : 'OFF'}`); }
 }
 export function recordConnectionTest(connectionId, ok, error = null) {
-  sealedWrite(() => db.prepare("UPDATE connections SET last_test=?,last_test_at=?,last_error=CASE WHEN ?=1 THEN (CASE WHEN last_send='failed' AND COALESCE(last_send_at,'')>=COALESCE(last_test_at,'') THEN last_error END) ELSE ? END WHERE id=?").run(ok ? 'ok' : 'failed', new Date().toISOString(), ok ? 1 : 0, ok ? null : String(error ?? 'The check failed.').slice(0, 200), connectionId));
+  sealedWrite(() => db.prepare("UPDATE connections SET last_test=?,last_test_at=?,last_error=CASE WHEN ?=1 THEN (CASE WHEN last_send='failed' AND COALESCE(last_send_at,'')>=COALESCE(last_test_at,'') THEN last_error END) ELSE ? END WHERE id=?").run(ok ? 'ok' : 'failed', new Date().toISOString(), ok ? 1 : 0, ok ? null : hideApiTokens(error ?? 'The check failed.').slice(0, 200), connectionId));
 }
 export function recordConnectionSend(connectionId, ok, error = null) {
-  sealedWrite(() => db.prepare("UPDATE connections SET last_send=?,last_send_at=?,last_error=CASE WHEN ?=1 THEN (CASE WHEN last_test='failed' AND COALESCE(last_test_at,'')>=COALESCE(last_send_at,'') THEN last_error END) ELSE ? END WHERE id=?").run(ok ? 'ok' : 'failed', new Date().toISOString(), ok ? 1 : 0, ok ? null : String(error ?? 'The message could not be sent.').slice(0, 200), connectionId));
+  sealedWrite(() => db.prepare("UPDATE connections SET last_send=?,last_send_at=?,last_error=CASE WHEN ?=1 THEN (CASE WHEN last_test='failed' AND COALESCE(last_test_at,'')>=COALESCE(last_send_at,'') THEN last_error END) ELSE ? END WHERE id=?").run(ok ? 'ok' : 'failed', new Date().toISOString(), ok ? 1 : 0, ok ? null : hideApiTokens(error ?? 'The message could not be sent.').slice(0, 200), connectionId));
 }
 
 export function scrubbing(fn) {

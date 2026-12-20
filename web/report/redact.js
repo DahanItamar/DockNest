@@ -13,6 +13,7 @@ function decodeTokens(text) {
 }
 const SECRET_KEY = /([A-Za-z0-9_.-]*(?:pass|passwd|password|pwd|token|secret|key|auth|credential|cookie|session)[^=:\s]*\s*[=:]\s*)("[^"]*"?|'[^']*'?|[^\s"']+)/gi;
 const SECRET_TOKENS = [
+  /\bdnt_[0-9A-Za-z]{4,}(?:_[A-Za-z0-9_-]*)?/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\beyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]+)*/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/g,
