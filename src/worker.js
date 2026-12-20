@@ -24,6 +24,7 @@ import { tickLaunches, executeLaunchStep } from './launches/engine.js';
 import { tickSelfHeal, recoverInterruptedHeals, purgeSelfHealEvents, healRunner, cancelRechecks, haltSelfHeal } from './self-heal/engine.js';
 import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
+import { settleAllProtection } from './storage/protection.js';
 import { tickApiTokenReminders } from './api-tokens/reminders.js';
 import { enforceLimits, limitsDirty, recoverLimitOperations } from './storage-limit.js';
 import { tickStorageCheck, claimStorageCheckItem, executeStorageCheckItem, recoverInterruptedStorageChecks } from './storage-check/engine.js';
@@ -40,6 +41,7 @@ failInterruptedInstalls();
 interruptLaunchSteps();
 recoverInterruptedHeals();
 recoverInterruptedDomainChecks();
+try{settleAllProtection();}catch{console.error('Delete protection states could not be recorded at start; they are recorded at the next storage test.');}
 recoverInterruptedStorageChecks();
 db.prepare("UPDATE jobs SET status='recovery_required',stage='recovery_required',error='Worker interrupted. Inspect remote recovery.json and health before clearing recovery.',finished_at=? WHERE status='running'").run(new Date().toISOString());
 let stopping=false,lost=false;

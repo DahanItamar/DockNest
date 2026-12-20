@@ -13,6 +13,7 @@ import * as rclone from './rclone.js';
 import * as folder from './folder.js';
 import { settingsOf,loadSecrets } from './rclone-state.js';
 import { writeMode,keptError,markDeletesRefused,recordLeftovers } from './write-mode.js';
+import { recordObjectLock,settleProtection } from './protection.js';
 export { keptByStorage,KEPT_BY_STORAGE,KEPT_UNTIL_RETEST } from './write-mode.js';
 
 export const adapters={sftp,s3,rclone,folder};
@@ -110,7 +111,7 @@ export async function removeFile(file){
  try{return await adapter.removeFile(options,value);}
  catch(error){
   if(options.mode!=='sftp'||options.id==='env'||error?.code!==3)throw error;
-  markDeletesRefused(options.id);if(temporaryName(value))recordLeftovers(options.id,[file]);
+  markDeletesRefused(options.id);settleProtection(options.id);if(temporaryName(value))recordLeftovers(options.id,[file]);
   throw keptError();
  }
 }
@@ -123,7 +124,13 @@ export async function removeDirectory(directory){
 export async function renameFile(from,to){
  if(!isRemoteFile(from)&&!isRemoteFile(to))return local.renameFile(from,to);
  const a=parseRemote(from),b=parseRemote(to);if(a.options.id!==b.options.id)throw new Error('Cannot publish across storage destinations');
- return a.adapter.renameFile(a.options,a.value,b.value);
+ const published=await a.adapter.renameFile(a.options,a.value,b.value);
+ if(a.options.mode==='s3'&&a.options.id!=='env')notePublished(a.options.id,published);
+ return published;
+}
+function notePublished(targetId,published){
+ try{recordObjectLock(targetId,published);settleProtection(targetId);}
+ catch(error){console.error(`Storage: lock evidence not saved (${error.code??error.name})`);}
 }
 export async function storedHash(file){const hash=createHash('sha256');for await(const chunk of await openRead(file))hash.update(chunk);return hash.digest('hex');}
 export async function publishVerified(file,published,sha256){

@@ -4,6 +4,7 @@ import { loadTest, loadSteps, testState, LABELS } from './engine.js';
 import { settingsRow, settingsView } from './settings.js';
 import { recoveryTime } from '../../shared/recovery-time.js';
 import { siteCopyTargets, targetSummary } from '../site-storage.js';
+import { ownershipOf } from './ownership.js';
 
 const PAGE = 20;
 const serverName = serverId => db.prepare('SELECT name FROM servers WHERE id=?').get(serverId)?.name ?? null;
@@ -58,6 +59,7 @@ export function detailFor(testId) {
     source: sourceOf(test.limits, test.progress),
     steps: loadSteps(test.id).map(step => ({ step: step.step, label: LABELS[step.step], state: step.state, startedAt: step.started_at, finishedAt: step.finished_at, detail: step.detail })),
     checks: (Array.isArray(test.checks) ? test.checks : []).map(check => ({ name: check.name, kind: check.kind, target: check.target ?? null, status: check.status, detail: check.detail ?? null })),
+    ownership: ownershipOf(test.id),
   };
 }
 

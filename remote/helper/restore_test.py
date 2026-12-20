@@ -14,13 +14,15 @@ from .paths import (
     RUNTIME_SOCKET_NOT_ATTACHED, manifest_runtime_sockets)
 from .restore import (
     MountLayoutError, chain_length, chain_paths, external_restore_plan, extract_mount, image_archives,
-    mount_bytes, network_peers, refuse_restored_links, restore_network_plan, safe_extract, unpack_verified)
+    mount_archive, mount_bytes, network_peers, refuse_restored_links, restore_network_plan, safe_extract, unpack_verified)
 from .move import (
     save_state)
 from .dumps import (
     dump_bytes, dumped_services, load_dumps)
 from .install import (
     systemd_present)
+from .ownership import (
+    ownership_compare, ownership_detail, ownership_state, ownership_status, ownership_summary)
 from .runtime import (
     RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_tree)
 # </build:header>
@@ -354,8 +356,10 @@ def restore_test_restore(req):
             checks.append(test_check('Static files','static-files',None,'failed','The restored files differ from the captured website.'))
             raise TestOutcome('failed','The restored static files differ from the captured website.',checks)
         checks.append(test_check('Static files','static-files',None,'passed','%s files match'%(manifest.get('staticFiles') or {}).get('files','All')))
+        ownership=restored_ownership([(unpacked/'static-files.tar',directory,'')])
+        checks.append(ownership_check(ownership))
         state['restored']={'kind':'static'};save_state(d,state)
-        emit(result={'outcome':'ok','kind':'static','checks':checks});return
+        emit(result={'outcome':'ok','kind':'static','checks':checks,'ownership':ownership});return
     data_root=root;translation=None
     if manifest.get('runtime') is not None:
         try:target,translation=restore_target(manifest,req.get('runtime'))
@@ -383,7 +387,7 @@ def restore_test_restore(req):
     if shutil.disk_usage(root).free<mount_bytes(unpacked)+dump_bytes(manifest)+TEST_MIN_FREE:raise TestOutcome('couldnt_run','The test server ran low on disk.',checks)
     prefix='dbm-test-'+tid[:12]
     labels=['--label',TEST_LABEL+'='+tid,'--label','com.docker.compose.project=docknest-test-'+tid[:12],'--label','com.docker.compose.project.working_dir=','--label','com.docker.compose.project.config_files=']
-    definitions=[];sources={};owned=set()
+    definitions=[];sources={};owned=set();compared={}
     for i,c in enumerate(containers):
         name=prefix+('-'+str(i) if multi else '')
         args=['create','--name',name,'--network','none',*labels,*limit_args(memory,cpus)]
@@ -401,6 +405,7 @@ def restore_test_restore(req):
                 if error.kind=='overlap':raise TestOutcome('couldnt_run','Overlapping mount paths need a reviewed offline restore.',checks)
                 raise TestOutcome('failed','A mount archive must hold exactly one entry.',checks)
             except ValueError as error:raise backup_side(error)
+            compared.setdefault(source,(mount_archive(unpacked,i,j),source.parent,m['Destination']))
             if data_root!=root and source not in owned:
                 chmod_folder(source.parent,0o711)
                 try:translate_tree(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
@@ -410,6 +415,8 @@ def restore_test_restore(req):
             except ValueError as error:raise TestOutcome('couldnt_run',str(error),checks)
             args+=['--mount',mount]
         definitions.append((name,args+[manifest['snapshotImages'][i]]))
+    ownership=restored_ownership(compared.values(),(translation or (manifest.get('idMap'),manifest.get('idMap'))) if data_root!=root else None)
+    checks.append(ownership_check(ownership))
     sqlite_cache={}
     for service in manifest.get('backupPlan',{}).get('services',[]):
         if not service.get('sqliteFiles'):continue
@@ -483,7 +490,16 @@ def restore_test_restore(req):
     keys=restored_test_keys(req,manifest,unpacked,sources,created)
     state['restored']={'kind':'docker','containers':[{'name':definitions[i][0],'id':cid,'original':c['Name'].lstrip('/')} for i,(c,cid) in enumerate(zip(containers,created))],'running':running,'networks':list(networks.values()),'internet':internet,'egress':egress}
     save_state(d,state)
-    emit(result={'outcome':'ok','kind':'docker','containers':len(created),'running':len(running),'networkMode':'internet' if internet else 'isolated-internal' if networks else 'none','mailBlocked':internet,'checks':checks,**({'keys':keys} if keys is not None else {})})
+    emit(result={'outcome':'ok','kind':'docker','ownership':ownership,'containers':len(created),'running':len(running),'networkMode':'internet' if internet else 'isolated-internal' if networks else 'none','mailBlocked':internet,'checks':checks,**({'keys':keys} if keys is not None else {})})
+def restored_ownership(items,translation=None):
+    state=ownership_state()
+    try:
+        for archives,root,destination in items:ownership_compare(state,archives,root,destination,translation)
+    except (OSError,tarfile.TarError,ValueError,KeyError,TypeError):return None
+    return ownership_summary(state)
+def ownership_check(summary):
+    if summary is None:return test_check('Files and permissions','ownership',None,'skipped','Owners and permissions could not be compared.')
+    return test_check('Files and permissions','ownership',None,ownership_status(summary),ownership_detail(summary))
 def restored_test_keys(req,manifest,unpacked,sources,created):
     context=key_context(req);expected=(req.get('keys') or {}).get('expect')
     if context is None or not isinstance(expected,list):return None

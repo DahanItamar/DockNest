@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { db, id, audit, transaction } from './db.js';
 import { seal } from './crypto.js';
 import { requireAdmin, requireRecentAuth, rateLimit } from './auth.js';
-import { testStorageTarget, probeTargetCapacity, targetOptions, targetMode, targetPrefix, managedBytes, parseRemote } from './storage.js';
+import { testStorageTarget, probeTargetCapacity, targetOptions, targetMode, targetPrefix, managedBytes, parseRemote, statFile } from './storage.js';
 import { planLimit, limitView, markLimitsDirty, MIN_LIMIT_BYTES } from './storage-limit.js';
+import { protectionOf, recordBucketLock, recordObjectLock, newestStored, settleProtection } from './storage/protection.js';
 import { writeMode, recordWriteMode, markUnverified, releaseKept, keptSummary, holdsFiles, leftovers, recordLeftovers, forgetLeftovers } from './storage/write-mode.js';
 import { destinationUsage, destinationInUse, requestDestinationCopyDeletion } from './backup-copies.js';
 import { isLoopback } from './storage/s3-client.js';
@@ -45,15 +46,15 @@ const s3Schema=z.object({
 function safe(row){return {...view(row),limit:limitView(row.id)};}
 function view(row){
  const {credential,...rest}=row,mode=targetMode(row);
- const used=managedBytes({mode,id:row.id});
- if(mode==='rclone')return rcloneView(row,used);
- if(mode==='folder')return folderView(row,used);
+ const used=managedBytes({mode,id:row.id}),protection=protectionOf(row);
+ if(mode==='rclone')return {...rcloneView(row,used),protection};
+ if(mode==='folder')return {...folderView(row,used),protection};
  if(mode==='s3'){
   const settings=JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(row.id)?.settings||'{}');
-  return {id:row.id,name:row.name,kind:'s3',status:row.status,created_at:row.created_at,last_tested_at:row.last_tested_at,endpoint:settings.endpoint,region:settings.region,bucket:settings.bucket,pathStyle:Boolean(settings.pathStyle),objectLock:settings.objectLock||null,root:row.root,hasCredential:Boolean(credential),trackedBytes:used};
+  return {id:row.id,name:row.name,kind:'s3',status:row.status,created_at:row.created_at,last_tested_at:row.last_tested_at,endpoint:settings.endpoint,region:settings.region,bucket:settings.bucket,pathStyle:Boolean(settings.pathStyle),objectLock:settings.objectLock||null,root:row.root,hasCredential:Boolean(credential),trackedBytes:used,protection};
  }
  const write=writeMode(row.id);
- return {...rest,kind:'sftp',hasCredential:Boolean(credential),trackedBytes:used,writeMode:write.writeMode,writeModeCheckedAt:write.checkedAt,deletesRefusedAt:write.deletesRefusedAt,writeModeUnverifiedAt:write.unverifiedAt,unprotectedBefore:write.unprotectedBefore,keptByStorage:keptSummary(row.id,targetPrefix({mode,id:row.id}))};
+ return {...rest,kind:'sftp',hasCredential:Boolean(credential),trackedBytes:used,writeMode:write.writeMode,writeModeCheckedAt:write.checkedAt,deletesRefusedAt:write.deletesRefusedAt,writeModeUnverifiedAt:write.unverifiedAt,unprotectedBefore:write.unprotectedBefore,keptByStorage:keptSummary(row.id,targetPrefix({mode,id:row.id})),protection};
 }
 const probeRefs=(targetId,files=[])=>files.map(file=>targetPrefix({mode:'sftp',id:targetId})+file);
 async function settleWriteMode(targetId,result,actor){
@@ -73,11 +74,17 @@ function recordFailedProbe(targetId,error,actor){
  if(error?.probeLeftovers?.length)recordLeftovers(targetId,probeRefs(targetId,error.probeLeftovers));
  if(error?.writeMode==='broken')markUnverified(targetId,actor);
 }
-export async function testSaved(targetId,actor){
- try{const result=await testStorageTarget(targetOptions(targetId));await settleWriteMode(targetId,result,actor);return result;}
- catch(error){recordFailedProbe(targetId,error,actor);throw error;}
+async function settleLock(targetId,result){
+ if(targetMode(db.prepare('SELECT auth_type FROM storage_targets WHERE id=?').get(targetId)??{})!=='s3')return;
+ recordBucketLock(targetId,result?.bucketLock);
+ const newest=newestStored(targetId,targetPrefix({mode:'s3',id:targetId}));
+ if(newest)recordObjectLock(targetId,await statFile(newest).catch(()=>null));
 }
-const testView=result=>{const {probeLeftovers,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
+export async function testSaved(targetId,actor){
+ try{const result=await testStorageTarget(targetOptions(targetId));await settleWriteMode(targetId,result,actor);await settleLock(targetId,result);settleProtection(targetId);return result;}
+ catch(error){recordFailedProbe(targetId,error,actor);if(error?.bucketLock)recordBucketLock(targetId,error.bucketLock);settleProtection(targetId);throw error;}
+}
+const testView=result=>{const {probeLeftovers,bucketLock,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
 storageTargets.get('/',async(_req,res)=>{
  const targets=db.prepare('SELECT * FROM storage_targets ORDER BY created_at').all().map(safe);
  await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderState=await folderState({id:target.id,folder:target.path,root:target.root});}));
@@ -130,6 +137,7 @@ storageTargets.post('/connect',rateLimit('storage-connect',10),async(req,res)=>{
   db.prepare("INSERT OR IGNORE INTO settings VALUES('backup_storage_target',?)").run(targetId);
   recordWriteMode(targetId,result.writeMode,req.user.id,now);
   recordLeftovers(targetId,probeRefs(targetId,result.probeLeftovers));
+  settleProtection(targetId);
   audit(req.user.id,'storage.connected',targetId,{authType:data.authType,writeMode:result.writeMode});
  });
  res.status(201).json(safe(db.prepare('SELECT * FROM storage_targets WHERE id=?').get(targetId)));
@@ -137,11 +145,13 @@ storageTargets.post('/connect',rateLimit('storage-connect',10),async(req,res)=>{
 storageTargets.post('/s3/connect',rateLimit('storage-connect',10),async(req,res)=>{
  const data=s3Schema.parse(req.body),targetId=id(),url=new URL(data.endpoint),root='/'+data.prefix;
  const settings={endpoint:data.endpoint,region:data.region,bucket:data.bucket,pathStyle:data.pathStyle,objectLock:data.objectLock};
- await testStorageTarget({mode:'s3',id:targetId,name:data.name,...settings,root,accessKeyId:data.accessKeyId,secretAccessKey:data.secretAccessKey});
+ const tested=await testStorageTarget({mode:'s3',id:targetId,name:data.name,...settings,root,accessKeyId:data.accessKeyId,secretAccessKey:data.secretAccessKey});
  const credential=seal(JSON.stringify({accessKeyId:data.accessKeyId,secretAccessKey:data.secretAccessKey})),now=new Date().toISOString();
  transaction(()=>{
   db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId,data.name,url.hostname,Number(url.port)||(url.protocol==='https:'?443:80),data.bucket,'','s3-access-key',credential,root,0,'connected',now,now);
   db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(targetId,JSON.stringify(settings));
+  recordBucketLock(targetId,tested.bucketLock,now);
+  settleProtection(targetId);
   db.prepare("INSERT OR IGNORE INTO settings VALUES('backup_storage_target',?)").run(targetId);
   audit(req.user.id,'storage.connected',targetId,{authType:'s3-access-key',objectLock:data.objectLock?.mode||null});
  });

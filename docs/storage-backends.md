@@ -206,6 +206,28 @@ When you turn on immutable copies, backups cannot be deleted or overwritten unti
 
 Object Lock protects published objects from deletion by DockNest or by anyone holding its key. It does not replace an independently administered copy (see [independent recovery](independent-recovery.md)). The bucket owner account can still close the account or change bucket policy.
 
+### Delete protection
+
+Each storage card, and each storage node on the Map, shows **Delete protection**. It shows only what DockNest has
+proven, never what a setting promises.
+
+| Storage | Protected when | Otherwise |
+| :-- | :-- | :-- |
+| S3 | The bucket has Object Lock turned on, and the newest stored backup has a lock that has not ended yet. DockNest reads that backup's lock (mode and date) after each publish, each connection test and each finished storage check, so a lock that ends is noticed. | **Not protected** when Object Lock is off in DockNest or on the bucket, or the newest lock has ended. **Unknown** when it is not checked yet, no backup is stored yet, or the keys cannot read the bucket or backup lock. |
+| SFTP | The last connection test found the account append-only. DockNest never probes this on a schedule; test the destination after you change the server. | **Not protected** when the last test allowed deletes. **Unknown** when not tested, not fully append-only, or a delete was refused without a test. |
+| Cloud drives (rclone) | Never. Anyone with access to the account can delete backups. | **Not protected.** |
+| Local folder | Not applicable. Protect it on the disk or server. | **Not applicable.** |
+
+A bucket default retention rule does not count: DockNest refuses such buckets (see above). The evidence table
+`storage_lock_evidence` keeps only the bucket lock state, the newest backup's lock mode and date, the check times
+and the last state shown. It never keeps keys or passwords.
+
+When a destination goes from **Protected** to anything else, DockNest writes a `storage.protection_lost` audit entry
+and shows a **Delete protection lost** alert to admins in the app. To also send it to email, chat or a webhook, tick
+**Delete protection lost** on a DockNest alert line on the Map. Moving between Not protected and Unknown, or
+connecting a destination for the first time, does not alert. When the worker starts, it records the current state of
+each destination without alerting, so after an upgrade the first loss still alerts.
+
 ### Provider notes
 
 These notes are not verified against each live provider. Confirm them with the connection test and an isolated restore.

@@ -9,10 +9,11 @@ import { targetIdOfPath, targetSummary } from '../site-storage.js';
 import { dependentsOf, loadChain, verifyChainLinks } from '../incremental.js';
 import { notVisibleOnProvider } from '../storage/rclone-errors.js';
 import { hiddenByClientChange } from '../storage/rclone-state.js';
+import { recheckProtection } from '../storage/protection-check.js';
 
 export const CADENCES = Object.freeze(['weekly', 'monthly']);
 export const KEEP_ITEM_RUNS = 3, KEEP_RUNS = 50;
-export const checkHooks = { pollMs: 2000, maxYields: 3, now: () => Date.now() };
+export const checkHooks = { pollMs: 2000, maxYields: 3, now: () => Date.now(), protection: Promise.resolve() };
 const BAD = new Set(['damaged', 'missing']);
 const DAMAGED_ERROR = /unable to authenticate|Unsupported backup format|Truncated backup/;
 const iso = ms => new Date(ms).toISOString();
@@ -103,7 +104,11 @@ export function stopRun(runId, actor, at = checkHooks.now()) {
 export function tickStorageCheck(at = checkHooks.now()) {
   const active = activeRun();
   if (active) {
-    if (!db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND state IN ('pending','checking') LIMIT 1").get(active.id)) finishRun(active.id, 'completed', 'worker', at);
+    if (db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND state IN ('pending','checking') LIMIT 1").get(active.id)) return;
+    const targets = db.prepare('SELECT DISTINCT target_id FROM storage_check_items WHERE run_id=?').all(active.id).map(row => row.target_id);
+    if (finishRun(active.id, 'completed', 'worker', at)) {
+      checkHooks.protection = recheckProtection(targets).catch(() => console.error('Delete protection re-check after the storage check failed; it runs again after the next check.'));
+    }
     return;
   }
   const row = settingsRow();

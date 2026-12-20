@@ -28,7 +28,7 @@ const state={
  ],
  jobs:[],backups:[{id:'bk1',siteId:SHOP,capturedAt:new Date().toISOString()},{id:'bk2',siteId:'2'}],policies:[{siteId:'3',enabled:true},{siteId:'4',enabled:false}],audit:[],storage:{used:0,total:1e12},worker:{online:true}
 };
-const targets={targets:[{id:'t1',name:'nas-backup',kind:'sftp',status:'connected',capacity_bytes:2e12,trackedBytes:8e11},{id:'t2',name:'offsite-s3',kind:'s3',status:'connected',trackedBytes:5e9}],activeTargetId:'t1'};
+const targets={targets:[{id:'t1',name:'nas-backup',kind:'sftp',status:'connected',capacity_bytes:2e12,trackedBytes:8e11,protection:{state:'protected',reason:'append-only',checkedAt:'2026-12-01T00:00:00.000Z',mode:null,days:null}},{id:'t2',name:'offsite-s3',kind:'s3',status:'connected',trackedBytes:5e9,protection:{state:'not-protected',reason:'lock-off',checkedAt:null,mode:null,days:null}}],activeTargetId:'t1'};
 let browser;const errors=[];
 const alertState={...state,
  servers:[
@@ -756,7 +756,7 @@ async function layoutFlow(scheme){
  await panel.getByRole('button',{name:'Copy address'}).waitFor();await panel.getByRole('button',{name:'Copy host key'}).waitFor();await shot(page,scheme,'1440-details-server');await panelShot(panel,scheme,'server-1440');await copyLayout(panel);
  await page.keyboard.press('Escape');await page.locator('[data-node="site:s1"]').focus();await page.keyboard.press('Enter');
  await panel.getByRole('link',{name:'cinderbean.com',exact:true}).waitFor();await panel.getByRole('button',{name:'Copy cinderbean.com',exact:true}).waitFor();await panel.getByText('432 MB').waitFor();await panelShot(panel,scheme,'site-1440');await copyLayout(panel);await panel.getByText(/Next run/).waitFor();await shot(page,scheme,'1440-details-site');
- await page.keyboard.press('Escape');await pick(page,'Backups');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();await panel.getByText('Last upload').waitFor();
+ await page.keyboard.press('Escape');await pick(page,'Backups');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();assert.match(await panel.locator('.map-defs>div',{hasText:'Delete protection'}).innerText(),/Protected \(append-only\)/);assert.equal(await page.locator('[data-node="storage:t1"] .map-badge.ok').count(),1);assert.equal(await page.locator('[data-node="storage:t2"] .map-badge.warn').count(),1);assert.match(await page.locator('[data-node="storage:t2"]').getAttribute('aria-label'),/Delete protection: Not protected/);await panel.getByText('Last upload').waitFor();
  await context.close();
  {const {context:c2,page:p2}=await open({role:'operator',appState:alertState});await p2.locator('.map-site[data-site="s2"]').waitFor();assert.equal(await p2.getByRole('button',{name:'Tidy up'}).count(),0,'no layout buttons for operators');
   const b0=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s0=await p2.locator('.map-server').first().boundingBox();await p2.mouse.move(b0.x+30,b0.y+30);await p2.mouse.down();await p2.mouse.move(b0.x+130,b0.y+130,{steps:4});await p2.mouse.up();

@@ -180,6 +180,7 @@ Checks run in order. The first failure ends the test at that step.
 | Still running | Docker apps | All of the above still hold 60 seconds later. Catches crash loops, since restart is `no`. |
 | Database checks | configured services | Existing `data_checks` row counts and SQLite proofs match the values recorded at capture. |
 | Internal web check | optional, Docker apps | GET `http://127.0.0.1:{port}{path}` in the chosen container's network namespace returns 200-399 within 10 seconds. |
+| Files and permissions | all, report only | Never fails the test. After Restore copy, `lstat` of each restored path is compared with its tar header (owner, group, mode, type, symlink target, hard link). Stored as `passed` or `noted`. |
 
 - The web check runs `nsenter --net=<SandboxKey> setpriv --reuid 65534 --regid 65534 --clear-groups
   --no-new-privs python3 -I -c '<inline probe>'`, only while Docker reports the container running; the namespace
@@ -187,7 +188,13 @@ Checks run in order. The first failure ends the test at that step.
   most 64 KiB, follows no redirects and stores only the status code and time. If `nsenter` or `setpriv` (util-linux)
   is missing, the check is `skipped` with that reason.
 - The port defaults to the first web port `web_hints` finds; the owner can set service, port and path.
-- Each check is stored as `passed`, `failed`, `skipped` or `not-configured`.
+- Each check is stored as `passed`, `failed`, `skipped` or `not-configured`. The files and permissions check is
+  `passed`, `noted` (differences, or it stopped at 2 million entries or 120 seconds) or `skipped` (an archive could not
+  be read); `noted` never changes the result. It uses `lstat` and `readlink` only: no file is opened, no link
+  followed, nothing changed. Owners in rootless installs are mapped with the same id maps as the restore. Setuid,
+  setgid and `security.capability` that `strip_privileges` removes from regular files are counted as expected, not as
+  differences. Incremental chains use the newest member of each path and drop paths a later `GNU.dumpdir` no longer
+  lists.
 - Test-side, not backup-side (`couldnt_run`): the container was `OOMKilled`, a pids or memory limit was hit, the disk
   check fired, the time limit ran out, the test server was unreachable or full, or (with internet) the mail block
   could not be set inside the copy. The card says, for example, "Test couldn't finish: memory limit. Raise it in Advanced."
@@ -450,6 +457,11 @@ The number is the next free one at merge time (currently 9). New objects only; n
   `(backup_id, created_at)`, `restore_test_settings(next_due_at) WHERE enabled = 1`.
 - Triggers: refuse `DELETE` on both tables; refuse changing `result`, `failed_step`, `reason`, `checks`,
   `restore_seconds`, `total_seconds` once `result` is set.
+- Migration `restore-test-ownership` (`compatible: true`) adds `restore_test_ownership(test_id PK → restore_tests,
+  compared, differences, stripped, counts JSON <= 1024, truncated 0/1)` and `restore_test_findings(test_id,
+  seq 0..19, category CHECK owner|group|mode|type|symlink|hardlink|missing, path <= 200, expected <= 40, actual <= 40,
+  PRIMARY KEY(test_id, seq))`, both append-only. Paths are relative to the container folder; owners and modes are
+  numbers. The server recomputes `differences` from the counts and drops findings with unknown categories.
 
 ## Helper version
 
