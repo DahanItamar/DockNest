@@ -109,7 +109,7 @@ test('create, use, misuse and revoke tokens: the token and its secret never appe
 });
 
 test('the dnt_ pattern is hidden by problem reports, notification text, alert errors and the shared helper', () => {
-  const token = 'dnt_0123456789abcdef_' + 'Ab1-_'.repeat(8) + 'xyz';
+  const token = ['dnt', '0123456789abcdef', 'Ab1-_'.repeat(8) + 'xyz'].join('_');
   for (const [name, text] of [['redact', redact(`curl -H "Authorization: Bearer ${token}"`)], ['redact bare', redact(`failed with ${token} today`)], ['excerpt', excerptFrom({ error: `token ${token}` })], ['scrub', scrub(`see ${token}`, 400)], ['helper', hideApiTokens(`x ${token} y`)]]) {
     assert.ok(!text.includes(token) && !text.includes(token.slice(21)) && !text.includes('0123456789abcdef_'), `${name}: ${text}`);
   }

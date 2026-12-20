@@ -26,4 +26,4 @@ export function problems({ name, apps, actions, preset, date }, now = Date.now()
 }
 export const daysLeft = (expiresAt, now = Date.now()) => Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / DAY_MS));
 export const countLabel = (count, word) => `${count === 0 ? 'No' : count} ${word}${count === 1 ? '' : 's'}`;
-export const exampleCommand = (origin, appId = '<app id>') => `curl -X POST ${origin}/api/automation/apps/${appId}/backup \\\n  -H "Authorization: Bearer YOUR_TOKEN"`;
+export const exampleCommand = (origin, appId = '<app id>') => `curl -X POST ${origin}/api/automation/apps/${appId}/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"`;

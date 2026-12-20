@@ -95,7 +95,7 @@ function ShownOnce({ created, onClose }) {
         <div className="def-row"><dt>Allowed</dt><dd>{item.actions.map(action => ACTION_LABELS[action]).join(', ')}</dd></div>
         <div className="def-row"><dt>Expires</dt><dd>{day(item.expiresAt)}</dd></div>
       </dl>
-      <div className="field" role="group" aria-labelledby="at-once-example"><span id="at-once-example">Start a backup of <bdi>{item.apps[0]?.name}</bdi></span><pre className="command-preview cx-wrap" tabIndex={0} aria-labelledby="at-once-example">{command}</pre>
+      <div className="field" role="group" aria-labelledby="at-once-example"><span id="at-once-example">Start a backup of <bdi>{item.apps[0]?.name}</bdi></span><small className="t-caption">Keep the token in the DOCKNEST_TOKEN environment variable or your tool’s secret store; the command reads it from there.</small><pre className="command-preview cx-wrap" tabIndex={0} aria-labelledby="at-once-example">{command}</pre>
         <div><button type="button" onClick={() => copy(command, 'command')}><Copy size={18} stroke={1.75} aria-hidden="true" />{copied === 'command' ? 'Copied' : 'Copy command'}</button></div></div>
       <label className="check"><input type="checkbox" checked={stored} onChange={e => setStored(e.target.checked)} /> I copied the token and stored it safely</label>
       <div className="modal-foot"><button type="button" className="primary" disabled={!stored} onClick={onClose}>Done</button></div>

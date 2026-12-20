@@ -45,7 +45,7 @@ try {
   await card.getByRole('heading', { name: 'API tokens' }).waitFor();
   await card.getByText('No API tokens yet', { exact: true }).waitFor();
   const example = await card.getByLabel('Example command').textContent();
-  assert.equal(example, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer YOUR_TOKEN"`);
+  assert.equal(example, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"`);
   assert.doesNotMatch(example, /\?|token=/i);
   await card.screenshot({ path: join(shots, 'empty-light.png'), animations: 'disabled' });
 
@@ -85,7 +85,7 @@ try {
   await once.getByRole('button', { name: 'Copied', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), token, 'Copy puts the token on the clipboard');
   const command = await once.locator('pre').nth(1).textContent();
-  assert.equal(command, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer YOUR_TOKEN"`);
+  assert.equal(command, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"`);
   await once.getByRole('checkbox', { name: 'I copied the token and stored it safely' }).check();
   assert.equal(await done.isEnabled(), true);
   await once.getByTestId('api-token-value').evaluate(element => { element.textContent = 'dnt_0123456789abcdef_EXAMPLExONLYxNOTxAxREALxTOKENx0123456789abc'; });

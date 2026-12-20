@@ -41,7 +41,7 @@ test('labels and the example command', () => {
   assert.equal(countLabel(1, 'token'), '1 token');
   assert.equal(countLabel(4, 'token'), '4 tokens');
   const command = exampleCommand('https://docknest.example.com', '5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70');
-  assert.equal(command, 'curl -X POST https://docknest.example.com/api/automation/apps/5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70/backup \\\n  -H "Authorization: Bearer YOUR_TOKEN"');
+  assert.equal(command, 'curl -X POST https://docknest.example.com/api/automation/apps/5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"');
   assert.doesNotMatch(command, /[?&]token=|Cookie|Origin/i, 'the token goes in the header only');
   assert.match(exampleCommand('https://docknest.example.com'), /apps\/<app id>\/backup/);
 });

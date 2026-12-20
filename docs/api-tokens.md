@@ -20,12 +20,13 @@ Seven days before a token expires, DockNest adds a notification so you can make 
 
 ## Start a backup
 
-Send the token in the `Authorization` header. The example uses a fake address and app id: use your own DockNest
-address and the command the dialog shows.
+Send the token in the `Authorization` header. The examples read it from the `DOCKNEST_TOKEN` environment variable, so
+keep it there or in your tool's secret store, not in the command itself. They use a fake address and app id: use your
+own DockNest address and the command the dialog shows.
 
 ```sh
 curl -X POST https://docknest.example.com/api/automation/apps/5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70/backup \
-  -H "Authorization: Bearer YOUR_TOKEN"
+  -H "Authorization: Bearer $DOCKNEST_TOKEN"
 ```
 
 DockNest answers `202 Accepted` with the job and the address to check it:
@@ -43,7 +44,7 @@ The app needs a test server first: open **Apps & Schedules**, find the app and s
 
 ```sh
 curl -X POST https://docknest.example.com/api/automation/apps/5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70/restore-test \
-  -H "Authorization: Bearer YOUR_TOKEN"
+  -H "Authorization: Bearer $DOCKNEST_TOKEN"
 ```
 
 The answer is `202 Accepted` with `testId`, `jobId` and `statusUrl`. Use the `statusUrl`.
@@ -52,7 +53,7 @@ The answer is `202 Accepted` with `testId`, `jobId` and `statusUrl`. Use the `st
 
 ```sh
 curl https://docknest.example.com/api/automation/jobs/0b7d2c1e-3f4a-4b5c-8d6e-7f8091a2b3c4 \
-  -H "Authorization: Bearer YOUR_TOKEN"
+  -H "Authorization: Bearer $DOCKNEST_TOKEN"
 ```
 
 ```json
@@ -75,7 +76,6 @@ until curl -fsS "$base$status" -H "$auth" | grep -q '"done":true'; do sleep 15; 
 curl -fsS "$base$status" -H "$auth" | grep -q '"result":"passed"'
 ```
 
-Keep the token in an environment variable or your tool's secret store, not in the script file.
 
 ## What a token can and cannot do
 

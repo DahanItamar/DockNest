@@ -379,6 +379,7 @@ test('administrators get one in-app reminder seven days before a token expires',
 test('audit labels name token events and token actors without showing ids', () => {
   assert.equal(auditActionLabel('api_token.created'), 'API token created');
   assert.equal(auditActionLabel('api_token.denied'), 'API token refused');
-  assert.equal(auditActorLabel('token:0123456789abcdef', { 'token:0123456789abcdef': 'nightly-script' }), 'API token nightly-script');
-  assert.equal(auditActorLabel('token:0123456789abcdef', {}), 'API token');
+  const actor = 'token:' + 'ab'.repeat(8);
+  assert.equal(auditActorLabel(actor, { [actor]: 'nightly-script' }), 'API token nightly-script');
+  assert.equal(auditActorLabel(actor, {}), 'API token');
 });
