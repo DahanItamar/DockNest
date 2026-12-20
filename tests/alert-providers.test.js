@@ -606,7 +606,7 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'storage.reconnect_needed': ['Storage needs you', 'Sign in again to the copy destination. Backups to it fail until you press Reconnect in DockNest.'],
     'runbook.outdated': ['Recovery Guide out of date', 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.'],
     'report.failed': ['Client report failed', 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.'],
-    'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups are not affected. Open DockNest to back up again.'],
+    'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],
     'storage.check_couldnt_run': ["Storage check couldn't run", 'The storage check could not reach the copy destination, so it checked and changed nothing there. Open DockNest to check the connection.'],
     'storage.limit_unmet': ['Space limit not met', 'The newest backup of each app on the copy destination already needs more than its space limit. DockNest deleted nothing. Raise the limit or add storage.'],
   };
