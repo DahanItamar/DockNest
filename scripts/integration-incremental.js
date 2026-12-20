@@ -275,7 +275,7 @@ ${listing}`);
     record('After the damaged package is put back, the end of the longest chain restores again and equals the source');
 
     const check = await import('../src/storage-check/engine.js'), detect = await import('../src/alerts/detect.js'), alertStore = await import('../src/alerts/store.js');
-    const { fileExists } = await import('../src/storage.js');
+    const { fileExists } = await import('../src/artifact-journal.js');
     const full = points[5].backup, dependent = points[6].backup;
     assert.equal(points[5].link.backup_kind, 'full'); assert.equal(linkOf(dependent.id).parent_id, full.id, 'Point 6 builds on the full backup at point 5');
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backup_copies WHERE backup_id IN (?,?) AND status='verified'").get(full.id, dependent.id).n, 0, 'No copy exists yet, so the main package is the only one');
