@@ -2,13 +2,15 @@ import express from 'express';
 import { z } from 'zod';
 import { CronExpressionParser } from 'cron-parser';
 import { db } from './db.js';
+import { rateLimit } from './auth.js';
 import { CADENCE_DAYS, followingDueAt } from './restore-tests/settings.js';
 
 export const MAX_DAYS = 42;
 const DAY_MS = 86_400_000;
 const CREATED_MARGIN_MS = 3 * DAY_MS;
 const PLANNED_PER_APP = 1500;
-const PLANNED_TOTAL = 6000;
+const NEXT_BUDGET = 6000;
+const RESUME_GAPS = [60_000, 3_600_000, 7_200_000];
 const DAY_ITEMS = 500;
 const REASON_LENGTH = 160;
 
@@ -53,21 +55,42 @@ function history(fromMs, endMs) {
   return [...jobs, ...tests];
 }
 
+function resume(parseFrom, last) {
+  for (const gap of RESUME_GAPS) {
+    try {
+      const parsed = parseFrom(last + gap), next = parsed.next().toDate().getTime();
+      if (next > last) return { parsed, next };
+    } catch { continue; }
+  }
+  return null;
+}
+
 function upcoming(fromMs, endMs, nowMs) {
   const start = Math.max(fromMs, nowMs), items = [];
   let truncated = false;
   if (endMs <= start) return { items, truncated };
   const policies = db.prepare(`SELECT p.site_id,p.schedule,p.timezone,s.name AS site_name,v.name AS server_name FROM policies p JOIN sites s ON s.id=p.site_id JOIN servers v ON v.id=s.server_id
     WHERE p.enabled=1 AND p.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,p.site_id`).all();
-  for (const policy of policies) {
-    let parsed;
-    try { parsed = CronExpressionParser.parse(policy.schedule, { tz: validZone(policy.timezone) ? policy.timezone : 'UTC', currentDate: new Date(start - 1) }); } catch { continue; }
+  let spent = 0;
+  for (const [index, policy] of policies.entries()) {
+    const zone = validZone(policy.timezone) ? new Intl.DateTimeFormat('en', { timeZone: policy.timezone }).resolvedOptions().timeZone : 'UTC';
+    const share = Math.min(PLANNED_PER_APP, Math.floor((NEXT_BUDGET - spent) / (policies.length - index)));
+    const parseFrom = at => CronExpressionParser.parse(policy.schedule, { tz: zone, currentDate: new Date(at) });
+    let parsed, last = start - 1;
+    try { parsed = parseFrom(last); } catch { continue; }
     for (let count = 0; ; count++) {
       let next;
-      try { next = parsed.next().toDate().getTime(); } catch { break; }
+      spent++;
+      try { next = parsed.next().toDate().getTime(); } catch {
+        const resumed = resume(parseFrom, last);
+        spent += RESUME_GAPS.length;
+        if (!resumed) { if (count > 0) truncated = true; break; }
+        ({ parsed, next } = resumed);
+      }
       if (next >= endMs) break;
-      if (count >= PLANNED_PER_APP || items.length >= PLANNED_TOTAL) { truncated = true; break; }
-      items.push({ kind: 'backup', state: 'scheduled', at: new Date(next).toISOString(), jobId: null, siteId: policy.site_id, siteName: policy.site_name, serverName: policy.server_name, sizeBytes: null, durationSeconds: null, reason: null, schedule: policy.schedule, timezone: policy.timezone });
+      if (count >= share) { truncated = true; break; }
+      last = next;
+      items.push({ kind: 'backup', state: 'scheduled', at: new Date(next).toISOString(), jobId: null, siteId: policy.site_id, siteName: policy.site_name, serverName: policy.server_name, sizeBytes: null, durationSeconds: null, reason: null, schedule: policy.schedule, timezone: zone });
     }
   }
   const settings = db.prepare(`SELECT r.site_id,r.cadence,r.next_due_at,s.name AS site_name,v.name AS server_name FROM restore_test_settings r JOIN sites s ON s.id=r.site_id JOIN servers v ON v.id=s.server_id
@@ -79,7 +102,7 @@ function upcoming(fromMs, endMs, nowMs) {
     if (due <= nowMs) due = Date.parse(followingDueAt(row.next_due_at, row.cadence, nowMs));
     for (let count = 0; due < endMs; due += step, count++) {
       if (due < start) continue;
-      if (count >= PLANNED_PER_APP || items.length >= PLANNED_TOTAL) { truncated = true; break; }
+      if (count >= PLANNED_PER_APP) { truncated = true; break; }
       items.push({ kind: 'restore-test', state: 'scheduled', at: new Date(due).toISOString(), jobId: null, siteId: row.site_id, siteName: row.site_name, serverName: row.server_name, sizeBytes: null, durationSeconds: null, reason: null, cadence: row.cadence });
     }
   }
@@ -112,5 +135,6 @@ const answer = (schema, build) => (req, res) => {
   }
   res.json(build(parsed.data));
 };
-calendarRoutes.get('/calendar', answer(rangeQuery, calendarRange));
-calendarRoutes.get('/calendar/day', answer(dayQuery, calendarDay));
+const limited = rateLimit('calendar', 120, 60_000);
+calendarRoutes.get('/calendar', limited, answer(rangeQuery, calendarRange));
+calendarRoutes.get('/calendar/day', limited, answer(dayQuery, calendarDay));

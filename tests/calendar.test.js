@@ -245,6 +245,42 @@ test('an unknown option gets a plain message', async () => {
   assert.doesNotMatch(bad.error, /^:/);
 });
 
+test('a half-hour daylight saving change does not stop the planned runs', () => {
+  policy('blog', '0 * * * *', 'Australia/Lord_Howe');
+  const now = Date.parse('2027-03-31T00:00:00Z');
+  const body = calendarRange({ from: '2027-03-30', to: '2027-04-12', tz: 'UTC' }, now);
+  assert.equal(body.truncated, false);
+  for (const date of ['2027-04-03', '2027-04-04', '2027-04-05', '2027-04-08', '2027-04-12']) {
+    const listed = calendarDay({ date, tz: 'UTC' }, now).items;
+    assert.equal(day(body, date).planned, listed.length, date);
+    assert.ok(listed.filter(item => item.siteName === 'blog').length >= 24, date);
+  }
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('a stored schedule zone this server does not know is planned in UTC and reported as UTC', () => {
+  policy('blog', '0 3 * * *', 'Mars/Base');
+  const blog = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW).items.find(item => item.siteName === 'blog');
+  assert.equal(blog.at, '2026-12-21T03:00:00.000Z');
+  assert.equal(blog.timezone, 'UTC');
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('the planning budget is shared, so every app is listed and the page says when some runs are left out', () => {
+  const extra = [];
+  for (let index = 1; index <= 8; index++) {
+    const siteId = randomUUID(); extra.push(siteId);
+    db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverA, `zz-busy-${index}`, '{}', iso(NOW - 90 * 86400_000));
+    db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, '*/5 * * * *', 'UTC');
+  }
+  const body = calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW);
+  assert.equal(body.truncated, true);
+  const listed = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW).items;
+  for (const name of ['wiki', 'photos', 'zz-busy-1', 'zz-busy-8']) assert.ok(listed.some(item => item.siteName === name), name);
+  assert.equal(listed.filter(item => item.siteName === 'wiki').length, 1);
+  for (const siteId of extra) db.prepare('DELETE FROM policies WHERE site_id=?').run(siteId);
+});
+
 test('both signed-in roles read the calendar and the day list', async () => {
   for (const who of [admin, operator]) {
     const response = await who('/calendar?from=2026-12-01&to=2026-12-31&tz=Asia%2FJerusalem');
@@ -287,6 +323,13 @@ test('bad input is rejected with 400', async () => {
 test('the 42 day limit counts days, not hours, across a daylight saving change', async () => {
   assert.equal((await admin('/calendar?from=2027-03-01&to=2027-04-11&tz=America%2FNew_York')).status, 200);
   assert.equal((await admin('/calendar?from=2027-03-01&to=2027-04-12&tz=America%2FNew_York')).status, 400);
+});
+
+test('the calendar is rate limited on its own', async () => {
+  let blocked = null;
+  for (let call = 0; call < 140 && !blocked; call++) { const response = await admin('/calendar/day?date=2026-12-14&tz=UTC'); if (response.status === 429) blocked = response; }
+  assert.ok(blocked, 'a flood of calendar calls is refused');
+  assert.ok(Number(blocked.headers.get('retry-after')) > 0);
 });
 
 test.after(() => { listener.close(); db.close?.(); });

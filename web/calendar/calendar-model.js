@@ -58,3 +58,10 @@ export function dayAnnouncement(day, today) {
 export function monthIsEmpty(days, today) {
   return days.every(day => dayState(day, today).state === 'none');
 }
+
+export function daySummary(items) {
+  if (!items.length) return 'No backups';
+  const finished = items.filter(item => item.state !== 'scheduled'), failed = finished.filter(item => item.state === 'failed').length;
+  if (failed) return `${failed} of ${finished.length} failed`;
+  return finished.length ? `${finished.length} finished` : `${items.length} scheduled`;
+}

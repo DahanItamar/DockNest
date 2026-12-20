@@ -157,6 +157,13 @@ try {
 
     await pick(page, dateOf(1));
     assert.match(await page.locator('.cal-day').innerText(), /schedule 03:00 New York/, 'a schedule in another zone says so');
+    assert.match(await page.locator('.cal-day-head').innerText(), /4 scheduled/);
+    await page.route('**/api/calendar/day?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, items: body.items.map(item => ({ ...item, timezone: 'Not/AZone' })) } }); });
+    await pick(page, dateOf(2));
+    await pick(page, dateOf(1));
+    assert.equal(await page.locator('.cal-day .cal-item').count(), 4, 'a schedule zone this browser does not know does not break the page');
+    assert.doesNotMatch(await page.locator('.cal-day').innerText(), /schedule \d\d:\d\d/);
+    await page.unroute('**/api/calendar/day?*');
     assert.equal(await page.locator('.cal-day .cal-item').count(), 4);
     assert.match(await page.locator('.cal-day').innerText(), /Scheduled/);
     assert.equal(await page.locator('button.cal-item').count(), 0, 'planned runs are not clickable');

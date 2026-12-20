@@ -10,7 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- The backup calendar now plans runs scheduled at exactly midnight, and counts the same planned runs in a day cell as in its list, even for apps that run every hour.
+- The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of both and a note says so.
 - In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.
 - The calendar grid works with the keyboard: arrow keys move between days and Escape closes the day list and returns to the day.
 - A planned run of an app scheduled in another time zone shows that zone's time next to the time in yours.

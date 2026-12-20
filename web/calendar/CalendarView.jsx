@@ -3,12 +3,13 @@ import { ChevronLeft, ChevronRight, CheckCircle2, CircleX, AlertTriangle, Clock,
 import { EmptyState, IconButton } from '../system.jsx';
 import { describeSchedule } from '../schedule.js';
 import { duration, byteSize } from '../job-details.jsx';
-import { WEEKDAYS, WEEKDAY_INITIALS, WORDS, STATE_NAMES, todayIn, shiftMonth, addDays, monthGrid, monthTitle, dateTitle, dayState, dayAnnouncement, monthIsEmpty } from './calendar-model.js';
+import { WEEKDAYS, WEEKDAY_INITIALS, WORDS, STATE_NAMES, todayIn, shiftMonth, addDays, monthGrid, monthTitle, dateTitle, dayState, dayAnnouncement, monthIsEmpty, daySummary } from './calendar-model.js';
 import './calendar.css';
 
 const ICONS = { succeeded: CheckCircle2, failed: CircleX, review: AlertTriangle, scheduled: Clock };
 const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const city = name => name.split('/').pop().replace(/_/g, ' ');
+const safeClock = (at, tz) => { try { return clock(at, tz); } catch { return null; } };
 const clock = (at, tz) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: tz });
 const query = params => new URLSearchParams(params).toString();
 const useLatest = value => { const ref = useRef(value); ref.current = value; return ref; };
@@ -41,7 +42,8 @@ function Cell({ cell, day, today, selected, roving, onSelect, onFocus }) {
 
 function Item({ item, tz, onOpenJob }) {
   const Icon = ICONS[item.state], test = item.kind === 'restore-test';
-  const away = item.timezone && clock(item.at, item.timezone) !== clock(item.at, tz) ? `schedule ${clock(item.at, item.timezone)} ${city(item.timezone)}` : null;
+  const there = item.timezone ? safeClock(item.at, item.timezone) : null;
+  const away = there && there !== clock(item.at, tz) ? `schedule ${there} ${city(item.timezone)}` : null;
   const facts = [item.serverName, test && 'Restore test', item.state === 'scheduled' && (test ? item.cadence : describeSchedule(item.schedule)), away, item.sizeBytes != null && byteSize(item.sizeBytes), item.durationSeconds != null && duration(item.durationSeconds), item.reason].filter(Boolean);
   const body = <>
     <span className="cal-time">{clock(item.at, tz)}</span>
@@ -64,9 +66,8 @@ function DayPanel({ date, tz, today, reveal, onClose, onOpenJob, onOpenJobs, onE
     if (!reveal || !(data || error) || !window.matchMedia('(max-width: 599px)').matches) return;
     panel.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }, [reveal, data, error]);
-  const failed = data?.items.filter(item => item.state === 'failed').length || 0;
   const history = data?.items.filter(item => item.state !== 'scheduled').length || 0, planned = (data?.items.length || 0) - history;
-  const summary = !data ? '' : !data.items.length ? 'No backups' : failed ? `${failed} of ${history} failed` : history ? `${data.total} ${data.total === 1 ? 'item' : 'items'}` : `${data.total} scheduled`;
+  const summary = data ? daySummary(data.items) : '';
   return <aside ref={panel} className="cal-day panel" aria-label={dateTitle(date, { weekday: 'long', day: 'numeric', month: 'long' })}>
     <header className="cal-day-head">
       <div><h3>{dateTitle(date, { weekday: 'short', day: 'numeric', month: 'long' })}</h3><p>{summary}</p></div>
