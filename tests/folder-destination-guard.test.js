@@ -228,6 +228,37 @@ test('a real disk whose latest recorded files are all gone stays refused until a
   assert.equal(await exists(join(mounts, 'gone-disk')), false, 'confirming never creates a missing folder');
 });
 
+for (const [label, prepare] of [['an empty mount point', async () => {}], ['a mount point with an empty DockNest folder and lost+found', async disk => { await mkdir(join(disk, 'docknest'), { recursive: true }); await mkdir(join(disk, 'lost+found')); }]]) {
+  test(`confirming the right disk is refused on ${label}, and nothing is written or dropped`, async () => {
+    const disk = await freshFolder(randomUUID()), targetId = addFolderTarget('Wrong disk', disk);
+    await prepare(disk);
+    const backupId = addBackup(targetId, { name: 'on-real-disk' }), before = await readdir(disk);
+    const refused = await call(`/storage-targets/${targetId}/folder/confirm`, { method: 'POST', body: { confirm: true } }), text = await refused.text();
+    assert.deepEqual([refused.status, JSON.parse(text).code, JSON.parse(text).error], [409, 'folder_empty', folder.FOLDER_EMPTY]);
+    assert.ok(folder.FOLDER_EMPTY.includes('Remove the records only') && !text.includes(disk));
+    await assert.rejects(folder.confirmFolder({ id: targetId, folder: disk, root: '/docknest' }), error => error.code === 'FOLDER_EMPTY');
+    assert.deepEqual(await readdir(disk), before, 'no marker is written');
+    assert.equal(await folder.folderState({ id: targetId, folder: disk, root: '/docknest' }), 'unmounted');
+    db.prepare("INSERT INTO retention_operations VALUES(?,'pending',?)").run(backupId, at);
+    await assert.rejects(finishDeletion(backupId), error => error.code === 'FOLDER_UNMOUNTED');
+    assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId));
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.folder_confirmed' AND target=?").get(targetId).n, 0);
+  });
+}
+
+test('a folder whose recorded files hang is checked at most two files at a time, within one deadline', async () => {
+  const disk = await freshFolder('hanging-files'), targetId = addFolderTarget('Hanging files', disk);
+  await mkdir(join(disk, 'docknest', 'site'), { recursive: true });
+  for (let index = 0; index < folder.folderReads.recordedChecks; index++) addBackup(targetId, { name: 'hanging-' + index });
+  let started = 0;
+  const hangFiles = value => { if (String(value).includes('hanging-')) { started++; return never(); } return stat(value); };
+  await withReads({ timeoutMs: 50, stat: hangFiles }, async () => {
+    assert.equal(await folder.folderState({ id: targetId, folder: disk, root: '/docknest' }), 'not_responding');
+  });
+  assert.equal(started, 2);
+  db.prepare('DELETE FROM storage_targets WHERE id=?').run(targetId);
+});
+
 test('an administrator can confirm a folder that two destinations share', async () => {
   const disk = await freshFolder('shared-disk'), firstId = randomUUID(), targetId = addFolderTarget('Second destination', disk, '/second');
   await writeFile(join(disk, folder.FOLDER_MARKER), firstId + '\n');

@@ -110,7 +110,11 @@ the next write. Every folder read gives up after 5 seconds and reports the folde
 If the folder is refused but it is the right disk (for example, the newest backup files were deleted by hand, or two destinations
 share the folder), check the mount first. Then select **This is the right disk** on its card on the Storage page (administrators,
 after a recent sign-in, with a confirmation). DockNest adds this destination to the file and uses the folder again. No record is
-removed; backups whose files are missing are treated as gone from then on. The confirmation is recorded in the audit log.
+removed: backups whose files are missing stay listed but cannot be restored, retention removes their records when they expire,
+and new backups are written to this folder. The confirmation is recorded in the audit log. DockNest refuses it when the folder
+has no marker and its DockNest folder is missing or empty, because that is what an unmounted disk looks like; if the backups are
+gone for good, use **Remove the records only** instead. While a folder has no marker yet, DockNest checks at most two of its
+recorded files at a time, within the same 5 second limit.
 
 If a folder is gone for good, remove the destination on the Storage page. The "still in use" panel then offers **Remove the
 records only** (administrators, after a recent sign-in, with a confirmation). It forgets the backups, copies and recovery kits

@@ -214,6 +214,12 @@ try{
  await diskPanel.getByText('Is this the right disk?',{exact:true}).waitFor();
  if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-right-disk.png')});
  await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
+ await diskPanel.getByText('This folder holds no DockNest backups, so it does not look like the right disk.',{exact:false}).waitFor();
+ await assert.rejects(stat(join(missingPath,'.docknest-destination')),error=>error.code==='ENOENT','An empty folder is never confirmed');
+ if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-empty-refused.png')});
+ await mkdir(join(missingPath,'docknest','shop'),{recursive:true});
+ await writeFile(join(missingPath,'docknest','shop','older-backup.enc'),'synthetic');
+ await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
  await page.getByText('DockNest uses the folder of Unmounted USB disk again. Select Test to check it.',{exact:true}).waitFor();
  assert.equal(await missingCard.getByText('Folder looks unmounted',{exact:true}).count(),0);
  assert.equal((await readFile(join(missingPath,'.docknest-destination'),'utf8')).trim(),missingFolder);

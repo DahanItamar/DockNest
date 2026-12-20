@@ -13,13 +13,15 @@ export const FOLDER_MISSING = 'Folder not found. If it is on a separate disk, ch
 export const FOLDER_NOT_RESPONDING = 'The folder is not responding. If it is on a network or USB disk, check the disk and its connection, then select Test. Nothing stored here was changed or removed.';
 export const FOLDER_UNMOUNTED = 'The folder looks unmounted: none of the latest backups DockNest recorded there are in it. Check that the right disk is mounted at this folder, then select Test. If it is the right disk and those files were removed, an administrator can select This is the right disk on the Storage page. Nothing stored here was changed or removed.';
 export const FOLDER_OTHER_DISK = 'This folder belongs to another DockNest destination, so a different disk looks mounted. Mount the right disk, then select Test. If both destinations really share this folder, an administrator can select This is the right disk on the Storage page. Nothing stored here was changed or removed.';
+export const FOLDER_EMPTY = 'This folder holds no DockNest backups, so it does not look like the right disk. Check that the disk is mounted, then select Test. If the backups on it are gone for good, remove the destination and choose Remove the records only. Nothing was changed.';
 export const FOLDER_MARKER = '.docknest-destination';
-export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, recordedChecks: 10, realpath, stat, statfs, readFile: value => readFile(value, 'utf8'), appendFile };
+export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, recordedChecks: 10, recordedParallel: 2, realpath, stat, statfs, readdir, readFile: value => readFile(value, 'utf8'), appendFile };
 const folderError = (message, status, publicCode, code) => Object.assign(new Error(message), { status, expose: true, publicCode, code });
 const folderMissing = () => folderError(FOLDER_MISSING, 409, 'folder_missing', 'FOLDER_MISSING');
 const folderNotResponding = () => folderError(FOLDER_NOT_RESPONDING, 503, 'folder_not_responding', 'FOLDER_NOT_RESPONDING');
 const folderUnmounted = () => folderError(FOLDER_UNMOUNTED, 409, 'folder_unmounted', 'FOLDER_UNMOUNTED');
 const folderOtherDisk = () => folderError(FOLDER_OTHER_DISK, 409, 'folder_other_disk', 'FOLDER_OTHER_DISK');
+const folderEmpty = () => folderError(FOLDER_EMPTY, 409, 'folder_empty', 'FOLDER_EMPTY');
 const missingCodes = new Set(['ENOENT', 'ENOTDIR']);
 const writeRefused = 'DockNest cannot write to this folder. Check its permissions, then select Test.';
 const safeFolderErrors = { EACCES: writeRefused, EPERM: writeRefused, EROFS: 'The folder is read-only. Mount it with write access, then select Test.', ENOSPC: 'The disk of this folder is full. Free some space, then select Test.' };
@@ -41,17 +43,22 @@ function shared(operation, value, run = () => folderReads[operation](value)) {
 }
 const newestRecorded = targetId => db.prepare("SELECT path FROM (SELECT path,captured_at AS at FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed) UNION ALL SELECT path,verified_at FROM backup_copies WHERE target_id=? AND status='verified' UNION ALL SELECT path,finished_at FROM manager_backups WHERE target_id=? AND status='completed' AND path IS NOT NULL) ORDER BY at DESC LIMIT ?").all('folder:' + targetId + ':%', targetId, targetId, folderReads.recordedChecks).map(row => row.path);
 async function recordedFilePresent(options, base) {
-  const files = newestRecorded(options.id), prefix = 'folder:' + options.id + ':';
-  if (!files.length) return null;
-  const checks = await Promise.allSettled(files.map(file => {
-    let value;
-    try { value = resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : ''); } catch { return false; }
-    return shared('stat', path.join(base, ...value.split('/').filter(Boolean))).then(attrs => attrs.isFile(), error => { if (missingCodes.has(error?.code)) return false; throw error; });
-  }));
-  if (checks.some(check => check.value === true)) return true;
-  const failed = checks.find(check => check.status === 'rejected');
-  if (failed) throw failed.reason;
-  return false;
+  const recorded = newestRecorded(options.id), prefix = 'folder:' + options.id + ':';
+  if (!recorded.length) return null;
+  const files = recorded.flatMap(file => { try { return [path.join(base, ...resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : '').split('/').filter(Boolean))]; } catch { return []; } });
+  let next = 0, running = 0, settled = false;
+  const checks = new Promise((done, fail) => {
+    const finish = (settle, value) => { if (!settled) { settled = true; settle(value); } };
+    const launch = () => {
+      if (settled) return;
+      if (next >= files.length) { if (!running) finish(done, false); return; }
+      const file = files[next++];
+      running++;
+      shared('stat', file).then(attrs => { running--; if (attrs.isFile()) finish(done, true); else launch(); }, error => { running--; if (missingCodes.has(error?.code)) launch(); else finish(fail, error); });
+    };
+    for (let slot = 0; slot < folderReads.recordedParallel; slot++) launch();
+  });
+  try { return await bounded(checks); } finally { settled = true; }
 }
 const markFailures = new Map();
 async function markFolder(file, targetId) {
@@ -59,9 +66,11 @@ async function markFolder(file, targetId) {
   if (failedAt && Date.now() - failedAt < folderReads.markRetryMs) return;
   await shared('mark', key, () => folderReads.appendFile(file, targetId + '\n', { mode: 0o600 })).then(() => markFailures.delete(key), () => markFailures.set(key, Date.now()));
 }
+const markedBy = file => shared('readFile', file).then(text => String(text).split(/\r?\n/).map(line => line.trim()).filter(Boolean), error => { if (error?.code === 'ENOTDIR') throw folderMissing(); if (error?.code === 'ENOENT') return null; throw error; });
+const setupEntry = name => name === FOLDER_MARKER || name === 'lost+found' || name.startsWith('.docknest-probe');
 async function mounted(options, base, write) {
   const file = path.join(base, FOLDER_MARKER);
-  const owners = await shared('readFile', file).then(text => String(text).split(/\r?\n/).map(line => line.trim()).filter(Boolean), error => { if (error?.code === 'ENOTDIR') throw folderMissing(); if (error?.code === 'ENOENT') return null; throw error; });
+  const owners = await markedBy(file);
   if (owners?.includes(options.id)) return;
   if (await recordedFilePresent(options, base) === false) throw owners ? folderOtherDisk() : folderUnmounted();
   if (write) await markFolder(file, options.id);
@@ -80,6 +89,10 @@ export async function confirmFolder(options) {
     const base = await realBase(options);
     if (!(await shared('stat', base)).isDirectory()) throw folderMissing();
     const file = path.join(base, FOLDER_MARKER), key = file + '\u0000' + options.id;
+    if (!(await markedBy(file))?.length) {
+      const entries = await shared('readdir', path.join(base, ...rootDir(options).split('/').filter(Boolean))).catch(error => { if (missingCodes.has(error?.code)) return []; throw error; });
+      if (!entries.some(name => !setupEntry(String(name)))) throw folderEmpty();
+    }
     await shared('mark', key, () => folderReads.appendFile(file, options.id + '\n', { mode: 0o600 }));
     markFailures.delete(key);
   } catch (error) { throw safeTestError(error); }
