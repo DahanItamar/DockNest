@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { startS3Fixture } from './integration-s3.js';
 
 export async function runCopiesScenario({run,until,hosts,servers,db,record,siteId}){
- const {targetId:copyTargetId,stop}=await startS3Fixture({run,until,db,label:'QA copy S3'});
+ const {targetId:copyTargetId,stop,pause,restart}=await startS3Fixture({run,until,db,label:'QA copy S3'});
  const {enqueueBackup,claimJob,executeJob,planRestore,enqueueRestore,verifyEncrypted}=await import('../src/engine.js');
  const {updateSiteStorage,siteStorageView}=await import('../src/site-storage.js');
  const {claimCopy}=await import('../src/artifact-journal.js');
@@ -64,6 +64,18 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   assert.equal(copyRow(backup.id).status,'verified','Retry copies the missing package again');
   assert.equal(await verifyEncrypted(copyRow(backup.id).path),backup.checksum);
   record('Storage check: a byte flipped in the SFTP main package is found damaged and unverified, then passes once repaired; a copy deleted from S3 is reported missing, gives up and is copied again on retry');
+
+  const couldntRun=()=>db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage_check.couldnt_run' AND target=?").get(copyTargetId).n,before=couldntRun(),damagedBefore=db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.damaged'").get().n;
+  await pause();
+  try{
+   assert.deepEqual(await runCheck(),{main:'passed',copy:'unreachable'});
+   assert.equal(copyRow(backup.id).status,'verified','A stopped S3 server changes nothing about the copy');
+   assert.equal(verifiedNow(),1);
+   assert.equal(couldntRun()-before,1,'One could-not-run alert for the stopped destination');
+   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.damaged'").get().n,damagedBefore,'Nothing is reported damaged or missing');
+  }finally{await restart();}
+  assert.deepEqual(await runCheck(),{main:'passed',copy:'passed'});
+  record('Storage check with the S3 copy server stopped: the copy is not reached, nothing is marked damaged or missing, the copy stays verified and one could-not-run alert is raised; after the server is back the copy passes');
 
   await removeFile(backup.path);
   await run('exec',hosts[0],'docker','exec','site-a','python','-c',"import sqlite3;db=sqlite3.connect('/site/database.sqlite');db.execute(\"UPDATE records SET value='after-copy-backup'\");db.commit()");
