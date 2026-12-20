@@ -20,6 +20,7 @@ const copies = await import('../src/backup-copies.js');
 const siteStorage = await import('../src/site-storage.js');
 const storage = await import('../src/storage.js');
 const limits = await import('../src/storage-limit.js');
+const writeModes = await import('../src/storage/write-mode.js');
 const { backupFilename } = await import('../src/backup-layout.js');
 const GiB = 1024 ** 3;
 const fixtures = [];
@@ -230,6 +231,23 @@ test('a delete refused by S3 Object Lock leaves nothing deferred, so nothing is 
   assert.equal(objectCount(main.fixture), 2); assert.equal(objectCount(offsite.fixture), 2);
 });
 
+test('on append-only storage that already kept an aged-out backup, the limit reports refused deletes, not a limit to raise, and reads nothing', async () => {
+  const targetId = randomUUID(), siteId = site('ledger', { mainTargetId: null, copies: [] });
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'append-box', 'sftp.example.invalid', 22, 'docknest', '0'.repeat(64), 'password', seal('fixture-password'), '/home/docknest', 0, 'connected', stamp(), stamp());
+  writeModes.recordWriteMode(targetId, 'append-only', 'test');
+  const [kept, newest] = [0, 1].map(index => {
+    const backupId = randomUUID(), capturedAt = new Date(clock += 3600_000).toISOString();
+    db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','completed',?)").run(backupId, siteId, capturedAt);
+    db.prepare("INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,'{}',0,1,?)").run(backupId, siteId, backupId, capturedAt, `sftp:${targetId}:/home/docknest/ledger/${index}.enc`, 2 * GiB, 'a'.repeat(64), capturedAt);
+    return backupId;
+  });
+  journal.keepForStorage(kept);
+  setLimit(targetId, 3 * GiB);
+  assert.deepEqual(await limits.enforceLimit(targetId), { state: 'unmet', reason: 'refused', removed: 0 });
+  assert.deepEqual([kept, newest].map(exists), [true, true]);
+  assert.deepEqual(audits('storage.limit_unmet', targetId).map(detail => detail.reason), ['refused']);
+});
+
 test('a backup another deletion already owns or deferred is not planned, and a lost claim stops the run as changed', async () => {
   const { targetId } = await bucket('owned');
   const siteId = site('forum', { mainTargetId: targetId, copies: [] });
@@ -268,10 +286,35 @@ test('the main file is removed only when the copy it relies on is really there w
   offsite.fixture.objects.delete(keyOf(copyOf(first, offsite.targetId).path));
   setLimit(main.targetId, GiB);
   const result = await limits.enforceLimit(main.targetId);
-  assert.equal(result.removed, 0); assert.equal(result.state, 'unmet');
+  assert.equal(result.removed, 0); assert.deepEqual([result.state, result.reason], ['unmet', 'mismatch']);
   assert.equal(journal.mainRemoved(first), false);
   assert.equal(await journal.fileExists(db.prepare('SELECT path FROM backups WHERE id=?').get(first).path), true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM storage_limit_operations').get().n, 0);
+  assert.deepEqual(audits('storage.limit_unmet', main.targetId).map(detail => detail.reason), ['mismatch']);
+});
+
+test('a size mismatch or a missing main file is reported as a mismatch, a storage error as unreachable, and nothing is deleted', async () => {
+  const main = await bucket('mismatch-main'), offsite = await bucket('mismatch-copy');
+  const siteId = site('wiki3', { mainTargetId: main.targetId, copies: [{ targetId: offsite.targetId, retention: null }] });
+  const first = await publish(siteId), second = await publish(siteId);
+  await runCopies();
+  inflate([first, second]);
+  const mainKey = keyOf(db.prepare('SELECT path FROM backups WHERE id=?').get(first).path), copyKey = keyOf(copyOf(first, offsite.targetId).path);
+  const enforce = async () => { setLimit(main.targetId, GiB); return limits.enforceLimit(main.targetId); };
+  const copyObject = offsite.fixture.objects.get(copyKey), copyBody = copyObject.body;
+  copyObject.body = copyBody.subarray(0, copyBody.length - 1);
+  assert.deepEqual(await enforce().then(result => [result.reason, result.removed]), ['mismatch', 0]);
+  copyObject.body = copyBody;
+  offsite.fixture.faults.status = { status: 503, code: 'ServiceUnavailable' };
+  try { assert.deepEqual(await enforce().then(result => [result.reason, result.removed]), ['unreachable', 0]); }
+  finally { offsite.fixture.faults.status = null; }
+  const mainObject = main.fixture.objects.get(mainKey);
+  main.fixture.objects.delete(mainKey);
+  assert.deepEqual(await enforce().then(result => [result.reason, result.removed]), ['mismatch', 0]);
+  main.fixture.objects.set(mainKey, mainObject);
+  assert.equal(journal.mainRemoved(first), false);
+  assert.ok(offsite.fixture.objects.get(copyKey), 'the copy is never touched');
+  assert.equal(exists(first), true);
 });
 
 test('enforceLimits clears the dirty flag and runs every limited destination', async () => {

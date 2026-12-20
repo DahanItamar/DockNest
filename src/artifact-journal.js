@@ -108,6 +108,41 @@ function dropBackupRow(backupId){
  db.prepare('DELETE FROM backup_main_removed WHERE backup_id=?').run(backupId);
  db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND status<>'deleted'").run(now(),backupId);
 }
+const lostFilesBusy=()=>Object.assign(new Error('A restore, download or job is using files on this destination. Try again when it finishes.'),{status:409,publicCode:'lost_files_busy'});
+export function forgetLostFiles(targetId,prefix,actor){
+ return transaction(()=>{
+  const main=db.prepare('SELECT * FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').all(prefix+'%');
+  const copies=db.prepare("SELECT backup_id FROM backup_copies WHERE target_id=? AND status<>'deleted'").all(targetId).map(row=>row.backup_id);
+  const kits=db.prepare('SELECT id,status FROM manager_backups WHERE target_id=?').all(targetId);
+  if([...main.map(backup=>backup.id),...copies].some(readLeaseHeld)||kits.some(kit=>['queued','running'].includes(kit.status))||db.prepare('SELECT 1 FROM manager_backup_downloads d JOIN manager_backups m ON m.id=d.backup_id WHERE m.target_id=? AND d.expires_at>?').get(targetId,Date.now()))throw lostFilesBusy();
+  const elsewhere=db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY verified_at DESC,target_id LIMIT 1");
+  const onLost=new Set(main.map(backup=>backup.id)),parentOf=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?'),decided=new Map();
+  const usable=backupId=>{
+   if(decided.has(backupId))return decided.get(backupId);
+   decided.set(backupId,false);
+   const reachable=Boolean(elsewhere.get(backupId,targetId))||(!onLost.has(backupId)&&Boolean(db.prepare('SELECT 1 FROM backups WHERE id=? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').get(backupId)));
+   const parent=parentOf.get(backupId)?.parent_id,value=reachable&&(!parent||usable(parent));
+   decided.set(backupId,value);
+   return value;
+  };
+  const keep=new Set(main.filter(backup=>usable(backup.id)).map(backup=>backup.id));
+  let kept=0,dropped=0;
+  for(const backup of main){
+   if(keep.has(backup.id)){
+    db.prepare('INSERT INTO backup_main_removed(backup_id,original_path,removed_at) VALUES(?,?,?) ON CONFLICT(backup_id) DO NOTHING').run(backup.id,backup.path,now());
+    db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backup.id);
+    db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backup.id);
+    kept++;
+   }else{dropBackupRow(backup.id);dropped++;}
+  }
+  const forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(now(),targetId).changes;
+  for(const backupId of copies)if(db.prepare("SELECT 1 FROM backups WHERE id=? AND id IN (SELECT backup_id FROM backup_main_removed) AND NOT EXISTS(SELECT 1 FROM backup_copies WHERE backup_id=backups.id AND status='verified')").get(backupId)){dropBackupRow(backupId);dropped++;}
+  const recoveryKits=db.prepare('DELETE FROM manager_backup_copies WHERE target_id=?').run(targetId).changes+db.prepare("DELETE FROM manager_backups WHERE target_id=? AND status IN ('completed','failed')").run(targetId).changes;
+  const result={backupsRemoved:dropped,backupsKeptByCopy:kept,copiesRemoved:forgottenCopies,recoveryKitsRemoved:recoveryKits};
+  audit(actor,'storage.lost_files_forgotten',targetId,result);
+  return result;
+ });
+}
 function markMainRemoved(backup,keptOn){
  transaction(()=>{
   db.prepare('INSERT INTO backup_main_removed(backup_id,original_path,removed_at) VALUES(?,?,?) ON CONFLICT(backup_id) DO NOTHING').run(backup.id,backup.path,now());
@@ -119,8 +154,9 @@ function markMainRemoved(backup,keptOn){
 export async function removeMainPackage(backupId,keptOn){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId),kept=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn);
  if(!backup||mainRemoved(backupId)||!kept)return {removed:false};
- let sizes;try{sizes=[Number((await statFile(backup.path)).size),Number((await statFile(kept.path)).size)];}catch{return {removed:false};}
- if(sizes[0]!==sizes[1])return {removed:false};
+ const sizes=[];
+ for(const file of [backup.path,kept.path]){try{sizes.push(Number((await statFile(file)).size));}catch(error){return missing(error)?{removed:false,mismatch:true}:{removed:false};}}
+ if(sizes[0]!==sizes[1])return {removed:false,mismatch:true};
  if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
  try{if(await fileExists(backup.path))await removeFile(backup.path);}
  catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}

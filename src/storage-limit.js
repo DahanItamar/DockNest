@@ -84,7 +84,7 @@ async function step(action, targetId, prefix) {
   if (!backup) return 'gone';
   const current = actionFor(backup, targetId, prefix);
   if (current.kind !== action.kind || owned(backup.id) || guarded(backup, newestOn(targetId, prefix))) return 'changed';
-  if (action.kind === 'main') { const result = await removeMainPackage(backup.id, current.keptOn); return result.removed ? 'done' : result.refused ? 'refused' : 'unreachable'; }
+  if (action.kind === 'main') { const result = await removeMainPackage(backup.id, current.keptOn); return result.removed ? 'done' : result.refused ? 'refused' : result.mismatch ? 'mismatch' : 'unreachable'; }
   if (action.kind === 'copy') {
     const copy = db.prepare("SELECT * FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backup.id, targetId);
     if ((await deleteCopyFiles(copy)).deferred) { restoreCopyDeletion(copy); return 'refused'; }
@@ -109,10 +109,11 @@ async function enforce(targetId) {
   if (!limit) return { state: 'none' };
   const plan = planLimit(targetId, limit.limit_bytes), detail = { usageBytes: plan.usageBytes, limitBytes: limit.limit_bytes };
   if (plan.usageBytes <= limit.limit_bytes) { settle(targetId, 'ok', null, {}, plan.protectedBytes); return { state: 'ok', removed: 0 }; }
-  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail, plan.protectedBytes); return { state: 'unmet', reason: 'protected', removed: 0 }; }
   let options;
-  try { options = targetOptions(targetId); await managedRootReachable(options); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
-  if (options.keepsFiles) { settle(targetId, 'unmet', 'refused', detail); return { state: 'unmet', reason: 'refused', removed: 0 }; }
+  try { options = targetOptions(targetId); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
+  if (options.keepsFiles) { settle(targetId, 'unmet', 'refused', detail, plan.protectedBytes); return { state: 'unmet', reason: 'refused', removed: 0 }; }
+  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail, plan.protectedBytes); return { state: 'unmet', reason: 'protected', removed: 0 }; }
+  try { await managedRootReachable(options); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
   const prefix = targetPrefix(options);
   let removed = 0, bytes = 0, stopped = null;
   for (const unit of plan.units) {

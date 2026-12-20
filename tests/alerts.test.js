@@ -582,6 +582,20 @@ test('storage check and space limit events: one damaged alert per run and app, c
   assert.equal(new Set(notes.map(note => note.user_id)).size, notes.length, 'one note per person');
   assert.ok(notes.every(note => /^3 oldest backups removed from Offsite box/.test(note.body)), JSON.stringify(notes));
 });
+test('damage and the chain damage it causes, recorded before the alerts run, give one alert even when written a moment apart', () => {
+  reset(); db.exec("DELETE FROM settings WHERE key='alerts_cursor';DELETE FROM notifications;DELETE FROM audit_events");
+  const srv = server('apart-srv', '203.0.113.13'), siteId = site(srv, 'apart.example.com');
+  const channel = store.createChannel(tgNode(), 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: [...events.EVENTS] }, 'test');
+  const start = Date.now(), later = minutes => new Date(start + minutes * 60000).toISOString();
+  detect.detectJobsAndMoves(new Date(start).toISOString());
+  const runId = randomUUID(), targetId = randomUUID();
+  const audit = (detail, created) => db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'worker', 'backup.damaged', detail.siteId, JSON.stringify(detail), created);
+  audit({ runId, siteId, targetId, role: 'main', code: 'damaged' }, later(1));
+  audit({ runId, siteId, targetId, code: 'chain_broken', dependents: 1 }, later(1.01));
+  assert.equal(detect.detectJobsAndMoves(), 1);
+  assert.match(db.prepare("SELECT message FROM alert_outbox WHERE event='backup.damaged'").get().message, /breaks the backups that build on it/);
+});
 test('chain damage found later in the same storage check still alerts after the plain damage alert', () => {
   reset(); db.exec("DELETE FROM settings WHERE key='alerts_cursor';DELETE FROM notifications;DELETE FROM audit_events");
   const srv = server('chain-srv', '203.0.113.12'), siteId = site(srv, 'chained.example.com');

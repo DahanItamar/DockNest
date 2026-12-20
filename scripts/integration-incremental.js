@@ -274,6 +274,50 @@ ${listing}`);
     await restoreAndCompare(longest, 4);
     record('After the damaged package is put back, the end of the longest chain restores again and equals the source');
 
+    const check = await import('../src/storage-check/engine.js'), detect = await import('../src/alerts/detect.js'), alertStore = await import('../src/alerts/store.js');
+    const { fileExists } = await import('../src/artifact-journal.js');
+    const full = points[5].backup, dependent = points[6].backup;
+    assert.equal(points[5].link.backup_kind, 'full'); assert.equal(linkOf(dependent.id).parent_id, full.id, 'Point 6 builds on the full backup at point 5');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backup_copies WHERE backup_id IN (?,?) AND status='verified'").get(full.id, dependent.id).n, 0, 'No copy exists yet, so the main package is the only one');
+    const verifiedOf = id => db.prepare('SELECT verified FROM backups WHERE id=?').get(id).verified;
+    const checkChain = async () => {
+      const started = check.startRun('manual', 'qa');
+      db.prepare('DELETE FROM storage_check_items WHERE run_id=? AND backup_id NOT IN (?,?)').run(started.id, full.id, dependent.id);
+      for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+      check.tickStorageCheck();
+      return { runId: started.id, states: Object.fromEntries(db.prepare('SELECT backup_id,state FROM storage_check_items WHERE run_id=?').all(started.id).map(row => [row.backup_id, row.state])) };
+    };
+    detect.detectJobsAndMoves();
+    const credential = alertStore.createCredential({ kind: 'telegram', name: 'QA chain bot', config: { token: '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35) } }, 'qa');
+    const channel = alertStore.createChannel({ kind: 'telegram', name: 'QA chain phone', credentialId: credential.id, config: { chatId: '-1001234567890' } }, 'qa');
+    const rule = alertStore.createRule({ channelId: channel.id, sourceKind: 'site', sourceId: siteId, events: ['backup.damaged'] }, 'qa');
+    const backupsBefore = db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n;
+    const fullBytes = await readAll(full.path), damagedFull = Buffer.from(fullBytes); damagedFull[damagedFull.length >> 1] ^= 1;
+    await put(full.path, damagedFull);
+    try {
+      const damagedRun = await checkChain();
+      assert.deepEqual([damagedRun.states[full.id], damagedRun.states[dependent.id]], ['damaged', 'passed'], 'The full package is damaged; the increment file itself still reads');
+      assert.deepEqual([verifiedOf(full.id), verifiedOf(dependent.id)], [0, 0], 'The damaged full backup and the increment that builds on it are no longer verified');
+      const evidence = JSON.parse(db.prepare("SELECT evidence FROM backup_verifications WHERE backup_id=? AND kind='integrity'").get(dependent.id).evidence);
+      assert.match(evidence.method, /chain link it depends on is missing or does not match, found during the storage check/);
+      assert.deepEqual([full.id, dependent.id].map(id => db.prepare("SELECT status FROM backup_verifications WHERE backup_id=? AND kind='integrity'").get(id)?.status), ['failed', 'failed']);
+      const audited = db.prepare("SELECT json_extract(detail,'$.code') AS code,json_extract(detail,'$.dependents') AS dependents FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.runId')=? ORDER BY code").all(damagedRun.runId);
+      assert.deepEqual(audited.map(row => [row.code, row.dependents]), [['chain_broken', 1], ['damaged', null]]);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n, backupsBefore, 'Nothing is deleted');
+      assert.deepEqual([await fileExists(full.path), await fileExists(dependent.path)], [true, true]);
+      detect.detectJobsAndMoves(); detect.detectJobsAndMoves();
+      const alerts = db.prepare("SELECT message FROM alert_outbox WHERE event='backup.damaged' AND dedupe_key LIKE ?").all('%' + damagedRun.runId + '%');
+      assert.equal(alerts.length, 1, 'One alert for the damaged full backup and the chain it breaks');
+      assert.match(alerts[0].message, /breaks the backups that build on it/);
+    } finally {
+      await put(full.path, fullBytes);
+      alertStore.deleteRule(rule.id, 'qa'); alertStore.deleteChannel(channel.id, 'qa'); alertStore.deleteCredential(credential.id, 'qa');
+    }
+    const repaired = await checkChain();
+    assert.deepEqual([repaired.states[full.id], repaired.states[dependent.id]], ['passed', 'passed']);
+    assert.deepEqual([verifiedOf(full.id), verifiedOf(dependent.id)], [1, 1], 'Once the full package is repaired, the next check verifies the chain again');
+    record('Storage check on an incremental chain: a byte flipped in the full package on SFTP marks it damaged and its increment unverified as chain broken, deletes nothing and raises one alert; after repair the next check verifies both again');
+
     rt.testTiming.scale = 0.25; rt.testTiming.cancelPollMs = 200;
     const driveTest = async testId => {
       const testDeadline = Date.now() + 20 * 60 * 1000;

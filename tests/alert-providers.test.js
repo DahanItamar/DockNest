@@ -589,6 +589,14 @@ test('use case: a provider down for hours: three tries, then failed; one that as
   } finally { restore(); }
 });
 
+test('space limit not met: every reason has its own plain sentence', () => {
+  const event = code => ({ type: 'storage.limit_unmet', code, at: '2026-10-27T03:00:00Z', destinationName: 'offsite-box' });
+  assert.equal(events.templateFor(event('mismatch')).reason, 'A backup on offsite-box does not match its copy, so DockNest removed nothing to stay under the space limit. Open DockNest and run a storage check.');
+  assert.equal(events.messageFor(event('mismatch')), 'Space limit not met: a backup on offsite-box does not match its copy, so DockNest removed nothing. Open DockNest and run a storage check.');
+  assert.match(events.templateFor(event('unreachable')).reason, /could not reach offsite-box/);
+  assert.match(events.templateFor(event('refused')).reason, /offsite-box refused a delete/);
+});
+
 test('template: every event has a title, a catalogue reason, the names the owner typed and the job link; unknown codes give the generic sentence', () => {
   const base = { at: '2026-10-27T03:00:00Z', siteName: 'shop', serverName: 'srv', targetName: 'new-srv', jobId: 'job-0001-aaaa', version: '2.10.0', freeBytes: 2 * 1024 ** 3, usedPercent: 95.4, daysLeft: 5 };
   const expected = {

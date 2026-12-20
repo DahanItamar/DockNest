@@ -329,6 +329,48 @@ test('missing files are reported once another file on the same destination is fo
   journal.retryCopy(gone, bucketId); await runCopies();
 });
 
+test('a file parked as not found and then removed by retention during the check is skipped, not reported missing', async () => {
+  const siteId = site('pruned-meanwhile');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const deleted = await publish(siteId), deleting = await publish(siteId), there = await publish(siteId);
+  await runCopies();
+  for (const backupId of [deleted, deleting]) s3.objects.delete(keyOfCopy(backupId));
+  const before = audits('backup.damaged').length;
+  const run = check.startRun('manual', 'admin');
+  restrict(run.id, `role='copy' AND backup_id IN ('${deleted}','${deleting}','${there}')`);
+  const states = [];
+  for (let item; (item = check.claimStorageCheckItem());) {
+    if (item.backup_id === there) {
+      db.prepare('DELETE FROM backup_copies WHERE backup_id=?').run(deleted); db.prepare('DELETE FROM backups WHERE id=?').run(deleted);
+      db.prepare("UPDATE backup_copies SET delete_state='pending' WHERE backup_id=? AND target_id=?").run(deleting, bucketId);
+    }
+    states.push((await check.executeStorageCheckItem(item)).state);
+  }
+  check.tickStorageCheck();
+  const stateOf = backupId => db.prepare("SELECT state FROM storage_check_items WHERE run_id=? AND role='copy' AND backup_id=?").get(run.id, backupId).state;
+  assert.deepEqual([stateOf(deleted), stateOf(deleting), stateOf(there)], ['skipped', 'skipped', 'passed']);
+  assert.equal(audits('backup.damaged').length, before, 'nothing is reported damaged or missing');
+  assert.equal(copyRow(deleting).status, 'verified');
+  db.prepare('UPDATE backup_copies SET delete_state=NULL WHERE backup_id=? AND target_id=?').run(deleting, bucketId);
+});
+
+test('at the end of a check, a parked file whose backup retention removed meanwhile is skipped and raises no alert', async () => {
+  const siteId = site('pruned-at-end');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const deleted = await publish(siteId);
+  await runCopies();
+  s3.objects.delete(keyOfCopy(deleted));
+  const couldnt = audits('storage_check.couldnt_run').length;
+  const run = check.startRun('manual', 'admin');
+  restrict(run.id, `role='copy' AND backup_id='${deleted}'`);
+  for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+  db.prepare('DELETE FROM backup_copies WHERE backup_id=?').run(deleted); db.prepare('DELETE FROM backups WHERE id=?').run(deleted);
+  check.tickStorageCheck();
+  assert.equal(db.prepare("SELECT state FROM storage_check_items WHERE run_id=? AND role='copy' AND backup_id=?").get(run.id, deleted).state, 'skipped');
+  assert.equal(db.prepare('SELECT state FROM storage_check_runs WHERE id=?').get(run.id).state, 'completed');
+  assert.equal(audits('storage_check.couldnt_run').length, couldnt);
+});
+
 test('a read error is classified: a file hidden by a changed Google client is skipped, a missing file is missing, anything else is unreachable', () => {
   const driveId = randomUUID();
   db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(driveId, 'drive', 'drive', 0, 'drive', '', 'rclone', seal('{}'), 'docknest', 0, 'connected', stamp(), stamp());

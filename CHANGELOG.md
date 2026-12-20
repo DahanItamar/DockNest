@@ -9,10 +9,19 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Scheduled storage check: DockNest can read every backup and copy on your storage, weekly or monthly or with Check now, and compare it with its saved fingerprint. A damaged or missing backup is shown on the Storage page with Back up again, a damaged copy can be replaced with Retry copy, and new alerts report it. Off by default. See [storage check](docs/storage-check.md).
 - Backups on different servers can run at the same time. Set Backups at the same time (1 to 4) in Backup defaults; each server still runs one backup at a time, and the Jobs page shows how many run and wait. The default stays 1, so nothing changes until you raise it.
 - Optional space limit per storage destination. DockNest removes the oldest backups it no longer needs to stay under it, never a pinned backup or the newest backup of an app on that storage, shows what a new limit removes before you save it, and alerts you instead of deleting when the limit cannot be met safely.
+- The Map has layers: Apps, Backups, Domains and Alerts, chosen with one control above the Map. Servers and apps are always shown. The Backups layer replaces the Coverage button, the Domains layer replaces the Domains button, and your choice is remembered in this browser.
+- Export on the desktop Map saves it as a PNG or SVG file. The file holds names and links only, and only the layer you are looking at.
+- The Map now opens on Apps; pick Backups, Domains or Alerts above it.
+- Select an app on the Map and its linked apps stay lit while the rest dims.
+- Safe Edit (including undo), removing a launched app and turning on self-heal now list the linked apps that may be affected, and say "Linked apps unknown, scan the server." when the server was never scanned. A move lists network links as information too, and the Back up now confirmation still opens only when there is a warning.
+- A Calendar tab on the Jobs page shows each day of the month coloured by its worst result, with an icon and a short word, and lists the backups and restore tests planned next. Select a day to see its jobs and open their details. See [docs/backup-calendar.md](docs/backup-calendar.md).
 
 ### Fixed
 
+- A daily backup in a time zone with a half-hour clock change (for example Lord Howe, Australia) no longer stops being planned around the change. Before, the next run could not be worked out for a day, so the same backup was started again each time the previous run finished, for up to about a day, and the schedule was reported as invalid.
+- Long app names written right to left, such as Hebrew, keep their start when they are shortened in the Storage page's By app list, the Jobs list and the Map.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
+- DockNest now loads when the folder of a local folder destination is missing, unmounted, on a different disk or does not answer. The Storage page says which, and Test and backups explain the fix in plain words instead of a system error. DockNest never creates the missing folder and never drops backup records because the disk is away: when the folder looks empty or belongs to another destination, retention and cleanup wait. Test and backups now add a small `.docknest-destination` file to the folder, naming the destination, so DockNest can tell the real disk from an empty mount point. If it is the right disk but its latest backup files were removed, an administrator can select "This is the right disk" on the Storage page. If the folder is gone for good, an administrator can remove the destination and choose "Remove the records only".
 
 ## [3.0.10] - 2026-12-06
 

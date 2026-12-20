@@ -13,7 +13,8 @@ const roundUpGb=bytes=>Math.ceil(bytes/GB*10)/10;
 const UNMET={
  protected:limit=>`The newest backup of each app already uses ${limit.protectedBytes!=null?formatBytes(limit.protectedBytes):'more than the limit'}. DockNest will not delete them, so new backups keep going and this storage stays over the limit.`,
  unreachable:()=>'DockNest could not reach this storage, so it removed nothing. It tries again after the next backup.',
- refused:()=>'The storage refused a delete, so DockNest stopped removing backups here. Test the connection, then check the storage server.'
+ refused:()=>'The storage refused a delete, so DockNest stopped removing backups here. Test the connection, then check the storage server.',
+ mismatch:()=>'A backup here does not match its copy, so DockNest removed nothing. Run a storage check to find it.'
 };
 
 export function LimitUsage({limit,onRaise}){

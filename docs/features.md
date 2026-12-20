@@ -8,6 +8,7 @@
 - Apps started with plain `docker run` are backed up too, with a readable Compose file and env files in the encrypted backup that recreate them with the same settings.
 - Restore copies, restore tests and moves keep the original's protections (read-only root, dropped capabilities, no-new-privileges, seccomp and AppArmor), or refuse with a clear reason.
 - Automatic restore tests: on a schedule, DockNest restores the latest verified backup onto a test server, starts it in isolation, checks it and removes it. It can also test the copy on your second storage, never falling back to the main backup. See [restore tests](restore-tests-guide.md).
+- Backup calendar: the Calendar tab on the Jobs page shows each day of the month coloured by its worst result, always with an icon and a short word, and lists what is planned next. Select a day to see its backups and restore tests; details in [backup-calendar.md](backup-calendar.md).
 - Restore check: Check readiness also lists what a restore on a new server would miss, such as cron jobs and systemd timers that use the app, Docker networks it does not create itself and its certificates. Commands and values from those files are never shown. See [restore check](restore-check.md).
 - Keep up to three extra copies of each backup on other storage, for example SFTP plus S3, each with its own retention.
 - Download a backup as an encrypted file or as a ZIP. An increment downloads as a chain (encrypted packages plus an order file) from the backup library.
@@ -39,6 +40,9 @@
 
 ## Map and moving apps
 - A Map page shows your servers, their apps and your backup storage as connected nodes. Click any node for its details, such as the databases that move with an app.
+- The layer control above the Map picks what it emphasises: **Apps** (servers, apps and the lines between linked apps, the default), **Backups** (where each app's backup is kept and when it last ran, with the coverage counts), **Domains** or **Alerts**. Servers and apps are always shown, and nodes you moved stay where you put them. The Map opens on Apps; pick Backups, Domains or Alerts above it. The choice is kept per person in this browser.
+- **Export** on a desktop Map saves the map as you see it, as a PNG or SVG file. The file holds names and links only, with no addresses or secrets, and only the layer you are looking at.
+- Select an app that has linked apps and the Map dims everything else. Editing an app with Safe Edit, removing a launched app or turning on self-heal lists the apps that may be affected first; see [linked apps](linked-apps.md).
 - The "+" on a server lists apps DockNest found there that you have not added yet.
 - Administrators can launch a new Docker app from a server on the Map from a Compose file or Git repository, with backups from the first day. See [launch a site](launch-site-guide.md).
 - Administrators move an app to another server by dragging it to that server and pressing Save changes. DockNest shows how long the move takes and how long the app is offline, then backs up the app, tests a copy on the new server and waits for your DNS change before switching.

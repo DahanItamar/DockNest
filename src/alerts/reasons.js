@@ -50,6 +50,7 @@ const catalogue = Object.freeze({
   'storage.limit_unmet': 'The newest backup of each app on {destination} already needs more than its space limit. DockNest deleted nothing. Raise the limit or add storage.',
   'storage.limit_unmet:unreachable': 'DockNest could not reach {destination}, so it removed nothing to stay under the space limit. Open DockNest to check the connection.',
   'storage.limit_unmet:refused': '{destination} refused a delete, so DockNest stopped removing backups to stay under the space limit. Open DockNest to check it.',
+  'storage.limit_unmet:mismatch': 'A backup on {destination} does not match its copy, so DockNest removed nothing to stay under the space limit. Open DockNest and run a storage check.',
   'runbook.outdated': 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.',
   'report.failed': 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.',
   'test': 'Your alerts are connected.',

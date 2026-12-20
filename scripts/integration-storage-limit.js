@@ -8,7 +8,7 @@ export async function runStorageLimitScenario({run,until,servers,db,record,siteI
  const {updateSiteStorage}=await import('../src/site-storage.js');
  const journal=await import('../src/artifact-journal.js');
  const {executeCopy,maintainCopies}=await import('../src/backup-copies.js');
- const {removeFile,fileExists}=await import('../src/storage.js');
+ const {removeFile}=await import('../src/storage.js');
  const limits=await import('../src/storage-limit.js');
  const policy=db.prepare('SELECT * FROM policies WHERE site_id=?').get(siteId);
  const fixtures=[],made=[];
@@ -63,9 +63,9 @@ export async function runStorageLimitScenario({run,until,servers,db,record,siteI
   const mained=await limits.enforceLimit(main.targetId);
   assert.deepEqual([mained.state,mained.removed],['ok',2]);
   assert.equal(exists(old.id),false,'The oldest backup, with no copy left, is removed in full');
-  assert.equal(await fileExists(old.path),false);
+  assert.equal(await journal.fileExists(old.path),false);
   assert.equal(journal.mainRemoved(middle.id),true,'A backup with a verified copy elsewhere only loses its main package');
-  assert.equal(await fileExists(middle.path),false);
+  assert.equal(await journal.fileExists(middle.path),false);
   assert.equal(await verifyEncrypted(copyOf(middle.id,spare.targetId).path),middle.checksum);
   for(const row of [pinned,newest])assert.equal(await verifyEncrypted(row.path),row.checksum);
   assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM retention_deferrals WHERE backup_id IN (${made.map(()=>'?').join(',')})`).get(...made).n,0);

@@ -69,6 +69,7 @@ export function messageFor(event) {
     case 'storage.check_couldnt_run': return `Storage check couldn't run: DockNest could not reach ${clean(event.destinationName, 'a storage destination')}${when}, so nothing was changed. Open DockNest to check it.`;
     case 'storage.limit_unmet':
       if (event.code === 'unreachable') return `Space limit not met: DockNest could not reach ${clean(event.destinationName, 'a storage destination')}, so it removed nothing. Open DockNest to check it.`;
+      if (event.code === 'mismatch') return `Space limit not met: a backup on ${clean(event.destinationName, 'a storage destination')} does not match its copy, so DockNest removed nothing. Open DockNest and run a storage check.`;
       if (event.code === 'refused') return `Space limit not met: ${clean(event.destinationName, 'a storage destination')} refused a delete, so DockNest stopped removing backups. Open DockNest to check it.`;
       return `Space limit not met: the newest backups on ${clean(event.destinationName, 'a storage destination')} already need more than its limit. DockNest deleted nothing. Open DockNest to raise the limit.`;
     case 'runbook.outdated': return 'The Recovery Guide is out of date: apps, servers, storage or the emergency kit changed since it was made. Open DockNest to make a new one.';

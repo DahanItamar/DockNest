@@ -1,6 +1,7 @@
 ﻿import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
+import {idleStorageCheck} from './storage-check-fixture.js';
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const directory='data/theme-verification/routes';
 await mkdir(directory,{recursive:true});
@@ -15,6 +16,7 @@ try{
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.route('**/api/storage-targets',r=>r.fulfill({json:{targets,activeTargetId:'primary'}}));
+ await page.route('**/api/storage-checks',r=>r.fulfill({json:idleStorageCheck}));
  await page.route('**/api/storage-report',r=>r.fulfill({json:{generatedAt:new Date().toISOString(),storages:[],sites:[],totals:{packages:0,bytes:0,estimateUpToBytes:0,estimateUpToPercent:0},growth:{days:30,points:[],fromBytes:0,toBytes:0,changeBytes:0},method:''}}));
  await page.route('**/api/access',r=>r.fulfill({json:{users:[{id:'admin',name:'Administrator',email:'admin@example.invalid',role:'admin',status:'active',activeSessions:1},{id:'operator',name:'Sam Operator',email:'sam@example.invalid',role:'operator',status:'active',activeSessions:0}],security:{idleMinutes:30,invitationMinutes:15,absoluteHours:8}}}));
  await page.addInitScript(()=>localStorage.setItem('docknest-theme','light'));
@@ -27,7 +29,7 @@ try{
   for(const [route,slug] of routes){
    await page.setViewportSize({width:1440,height:1000});await navigate(route);
    if(route==='Apps & Schedules')await equalCards('.site-card');
-   if(route==='Storage'){await equalCards('.storage-card');const bars=await page.locator('.storage-card-actions').evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height})));assert.ok(Math.abs(bars[0].y-bars[1].y)<1,'Storage action baselines');assert.ok(Math.abs(bars[0].height-bars[1].height)<1,'Storage action heights');}
+   if(route==='Storage'){await equalCards('.storage-card');const bars=await page.locator('.storage-card .storage-card-actions').evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height})));assert.ok(Math.abs(bars[0].y-bars[1].y)<1,'Storage action baselines');assert.ok(Math.abs(bars[0].height-bars[1].height)<1,'Storage action heights');}
    if(route==='Access')await equalCards('.access-grid>.panel');
    if(route==='Backups'){await page.locator('.backup-group>summary').first().click();assert.equal(await page.locator('.backup-group[open] .recovery-row').count(),2);await page.getByRole('button',{name:'More actions for backup acme-latest'}).click();assert.equal(await page.getByRole('menuitem',{name:'Download full ZIP acme-latest'}).count(),1);await page.keyboard.press('Escape');}
    await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:`${directory}/${slug}-${theme}.png`,fullPage:true});

@@ -191,11 +191,11 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
 for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',390]]){
  const phone=width<500;
  const {page,calls}=await open(theme,width,{route:'Map'});
- await page.getByRole('button',{name:'Coverage',exact:true}).waitFor();
+ await page.getByRole('radio',{name:'Backups',exact:true}).waitFor({state:'attached'});
  await page.waitForTimeout(300);
- assert.equal(calls.filter(c=>/coverage/.test(c.path)).length,0,'the Map does not scan until Coverage is on');
- await page.getByRole('button',{name:'Coverage',exact:true}).click();
- assert.equal(await page.getByRole('button',{name:'Coverage',exact:true}).getAttribute('aria-pressed'),'true');
+ assert.equal(calls.filter(c=>/coverage/.test(c.path)).length,0,'the Map does not scan until the Backups layer is on');
+ await page.getByRole('radio',{name:'Backups',exact:true}).check();
+ assert.equal(await page.getByRole('radio',{name:'Backups',exact:true}).isChecked(),true);
  await page.getByText('4 not backed up').first().waitFor();
  await page.getByText('1 waiting for a first backup').first().waitFor();
  assert.equal(await page.getByText('All backed up').count(),0,'pending never reads as all backed up');

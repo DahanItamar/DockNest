@@ -13,8 +13,9 @@ function Usage({ used, capacity }) {
     {percent != null && <progress value={percent} max="100" aria-label="Capacity used" />}</div>;
 }
 
-export function DriveCardBody({ target, used }) {
+export function DriveCardBody({ target, used, onConfirmFolder }) {
   const facts = driveFacts(target), label = SENTENCE_LABELS[target.backend] || 'The destination', local = target.kind === 'local';
+  const rightDisk = onConfirmFolder && <button type="button" onClick={onConfirmFolder}>This is the right disk</button>;
   return <>
     <dl className="def-list">
       {local ? <div className="def-row"><dt>Folder</dt><dd><code>{target.path}</code></dd></div> : <>
@@ -25,6 +26,11 @@ export function DriveCardBody({ target, used }) {
       {target.capacity_bytes > 0 ? <div className="def-row"><dt>Capacity</dt><dd>{formatBytes(target.capacity_bytes)} configured</dd></div> : <div className="def-row"><dt>Capacity</dt><dd>{facts.capacity}</dd></div>}
     </dl>
     {target.needsReconnect && <AlertPanel variant="error" title={`${label} needs you to sign in again`}>Backups to this destination are paused until you reconnect. Nothing stored here was changed.</AlertPanel>}
+    {local && target.folderState === 'missing' && <AlertPanel variant="error" title="Folder not found">DockNest cannot find this folder. If it is on a separate disk, check that the disk is mounted, then select Test. Backups to this destination fail until the folder is back. Nothing stored here was changed or removed.</AlertPanel>}
+    {local && target.folderState === 'not_responding' && <AlertPanel variant="error" title="Folder not responding">DockNest asked for this folder and got no answer. If it is on a network or USB disk, check the disk and its connection, then select Test. Backups to this destination fail until it answers. Nothing stored here was changed or removed.</AlertPanel>}
+    {local && target.folderState === 'unmounted' && <AlertPanel variant="error" title="Folder looks unmounted" action={rightDisk}>None of the latest backups DockNest recorded in this folder are there. Check that the right disk is mounted at this folder, then select Test. If it is the right disk and those files were removed, select This is the right disk. Backups to this destination fail until then. Nothing stored here was changed or removed.</AlertPanel>}
+    {local && target.folderState === 'other_disk' && <AlertPanel variant="error" title="A different disk looks mounted" action={rightDisk}>This folder belongs to another DockNest destination. Mount the right disk, then select Test. If both destinations really share this folder, select This is the right disk. Backups to this destination fail until then. Nothing stored here was changed or removed.</AlertPanel>}
+    {local && target.folderState === 'unreachable' && <AlertPanel variant="error" title="Folder cannot be read">DockNest cannot open this folder. Check its permissions and that the disk is healthy, then select Test. Backups to this destination fail until it can be read. Nothing stored here was changed or removed.</AlertPanel>}
     {local && target.sameDisk && <AlertPanel variant="warning" title="Same disk as DockNest">A disk failure would lose these backups together with DockNest.</AlertPanel>}
     {facts.trashNote && <p className="dr-trash t-caption">{facts.trashNote}</p>}
     <Usage used={used} capacity={target.capacity_bytes} />
