@@ -152,6 +152,8 @@ test('a damaged main package fails closed, a damaged copy gives up and is replac
   journal.retryCopy(missingCopy, bucketId); await runCopies();
   assert.equal(copyRow(missingCopy).status, 'verified');
   assert.equal(storageCheckView().problems.count, 1, 'repaired copies leave the list; the damaged main stays');
+  const stopped = check.startRun('manual', 'admin'); check.stopRun(stopped.id, 'admin');
+  assert.equal(storageCheckView().problems.count, 1, 'a stopped check that read nothing does not hide known damage');
 });
 
 test('a conflicting copy file that the check never called damaged is still never overwritten', async () => {
@@ -171,7 +173,7 @@ test('an unreachable destination or a missing managed folder changes nothing and
   siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
   const backupId = await publish(siteId);
   await runCopies();
-  const before = audits('storage_check.couldnt_run').length;
+  const before = audits('storage_check.couldnt_run').length, known = storageCheckView().problems.count;
   s3.faults.status = { status: 503, code: 'ServiceUnavailable' };
   await rename(process.env.BACKUP_DIR, process.env.BACKUP_DIR + '-unmounted');
   try {
@@ -184,7 +186,7 @@ test('an unreachable destination or a missing managed folder changes nothing and
   assert.deepEqual(raised.map(row => row.detail.targetId).sort(), ['env', bucketId].sort());
   assert.equal(raised.find(row => row.detail.targetId === bucketId).detail.targetName, 'offsite-bucket');
   const view = storageCheckView();
-  assert.equal(view.last.unreachable, view.last.total); assert.equal(view.problems.count, 0);
+  assert.equal(view.last.unreachable, view.last.total); assert.equal(view.problems.count, known, 'an unreachable run neither adds problems nor hides known damage');
 });
 
 test('a damaged full backup with no other copy marks every increment that builds on it unverified', async () => {

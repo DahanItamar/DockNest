@@ -19,7 +19,8 @@ function targetViews() {
   return result;
 }
 const PROBLEM_SQL = `FROM storage_check_items i JOIN backups b ON b.id=i.backup_id JOIN sites s ON s.id=b.site_id JOIN servers v ON v.id=s.server_id
-  WHERE i.state IN ('damaged','missing') AND i.run_id IN (SELECT id FROM storage_check_runs WHERE state='running' UNION SELECT id FROM (SELECT id FROM storage_check_runs WHERE state<>'running' ORDER BY finished_at DESC,id DESC LIMIT 1))
+  WHERE i.state IN ('damaged','missing') AND i.checked_at IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM storage_check_items n WHERE n.backup_id=i.backup_id AND n.target_id=i.target_id AND n.role=i.role AND n.state IN ('passed','damaged','missing') AND n.checked_at>i.checked_at)
   AND (i.role='main' AND b.verified=0 AND b.id NOT IN (SELECT backup_id FROM backup_main_removed) OR i.role='copy' AND EXISTS(SELECT 1 FROM backup_copies c WHERE c.backup_id=i.backup_id AND c.target_id=i.target_id AND c.status='gave_up'))`;
 function problems() {
   const count = db.prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT i.backup_id,i.target_id ${PROBLEM_SQL})`).get().n;
