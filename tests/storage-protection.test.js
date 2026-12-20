@@ -21,6 +21,7 @@ const writeModes = await import('../src/storage/write-mode.js');
 const { detectJobsAndMoves } = await import('../src/alerts/detect.js');
 const { messageFor, templateFor } = await import('../src/alerts/events.js');
 const connections = await import('../src/alerts/connections.js');
+const checks = await import('../src/storage-check/engine.js');
 const locking = await startS3Fixture({ bucket: 'docknest-locked', objectLock: true }), plain = await startS3Fixture({ bucket: 'docknest-plain' });
 const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
 after(async () => { listener.close(); await locking.close(); await plain.close(); db.close(); await rm(root, { recursive: true, force: true }); });
@@ -156,6 +157,27 @@ test('after an upgrade the start of the worker records each state once, so the f
   assert.deepEqual(lost(targetId), [], 'recording the state at start never alerts');
   writeModes.recordWriteMode(targetId, 'normal'); protection.settleProtection(targetId);
   assert.deepEqual(lost(targetId), [{ to: 'not-protected', reason: 'deletes-allowed' }]);
+});
+
+test('a finished storage check re-reads the newest S3 backup lock, so an ended lock alerts; SFTP is never probed', async () => {
+  const targetId = s3Target(locking, { mode: 'GOVERNANCE', days: 1 }, 'ended-lock-bucket');
+  await testSaved(targetId, admin); const published = await publish(targetId);
+  assert.equal(state(targetId).state, 'protected');
+  const vault = plainTarget('password', 'vault-not-probed'); writeModes.recordWriteMode(vault, 'append-only');
+  const key = [...locking.objects.keys()].find(name => name.endsWith(published.split('/').pop()));
+  assert.ok(key, 'the published object is in the fake bucket');
+  locking.objects.get(key).retainUntil = new Date(Date.now() - 60000).toISOString();
+  const runId = randomUUID(), backupId = db.prepare('SELECT id FROM backups WHERE path=?').get(published).id;
+  db.prepare("INSERT INTO storage_check_runs(id,trigger,state,total,bytes,requested_by,started_at) VALUES(?,'manual','running',2,0,?,?)").run(runId, admin, stamp());
+  db.prepare("INSERT INTO storage_check_items(run_id,backup_id,target_id,role,path,size,state,checked_at) VALUES(?,?,?,'main',?,1000,'passed',?)").run(runId, backupId, targetId, published, stamp());
+  db.prepare("INSERT INTO storage_check_items(run_id,backup_id,target_id,role,path,size,state,checked_at) VALUES(?,?,?,'main','sftp:x:/f',1,'passed',?)").run(runId, randomUUID(), vault, stamp());
+  const before = locking.requests.length;
+  checks.tickStorageCheck(); await checks.checkHooks.protection;
+  assert.equal(db.prepare('SELECT state FROM storage_check_runs WHERE id=?').get(runId).state, 'completed');
+  assert.ok(locking.requests.slice(before).some(request => request.method === 'HEAD'), 'the newest backup lock is read again');
+  assert.deepEqual([state(targetId).state, state(targetId).reason], ['not-protected', 'lock-ended']);
+  assert.deepEqual(lost(targetId), [{ to: 'not-protected', reason: 'lock-ended' }]);
+  assert.equal(db.prepare('SELECT 1 FROM storage_lock_evidence WHERE target_id=?').get(vault), undefined, 'an SFTP destination is never re-probed or settled by the check');
 });
 
 test('cloud drives are Not protected and local folders Not applicable, with no checks', async () => {
