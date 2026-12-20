@@ -68,7 +68,7 @@ test('missing and outside-storage backup files do not leave retention leases',as
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM downloads').get().n,0);
 });
 test('storage accounting includes backups beyond the displayed 1000 rows and metadata excludes paths',async()=>{
- for(let i=0;i<1001;i++)backup('count-'+i,join(process.env.BACKUP_DIR,'fixture'),100);
+ db.exec('BEGIN');try{for(let i=0;i<1001;i++)backup('count-'+i,join(process.env.BACKUP_DIR,'fixture'),100);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
  const response=await request('/state');assert.equal(response.status,200);const state=await response.json();
  assert.equal(state.backups.length,1000);assert.equal(state.storage.managedBytes,100310);
  assert.equal(state.backups.some(backup=>'path' in backup),false);
