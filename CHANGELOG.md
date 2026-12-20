@@ -18,6 +18,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of the month view and a note says so.
+- In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.
+- The calendar grid works with the keyboard: arrow keys move between days and Escape closes the day list and returns to the day.
+- A planned run of an app scheduled in another time zone shows that zone's time next to the time in yours.
+- Double-clicking a job in the calendar keeps it open, and closing a job dialog returns focus to the button that opened it.
 - A daily backup in a time zone with a half-hour clock change (for example Lord Howe, Australia) no longer stops being planned around the change. Before, the next run could not be worked out for a day, so the same backup was started again each time the previous run finished, for up to about a day, and the schedule was reported as invalid.
 - Long app names written right to left, such as Hebrew, keep their start when they are shortened in the Storage page's By app list, the Jobs list and the Map.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
