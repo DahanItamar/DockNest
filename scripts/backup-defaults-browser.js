@@ -137,7 +137,9 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   const together = card.getByRole('radiogroup', { name: 'Backups at the same time' });
   await card.getByText('How many servers can back up at once. Each server runs one backup at a time.').waitFor();
   assert.equal(await together.getByRole('radio', { name: '1' }).isChecked(), true, 'one at a time by default');
+  assert.equal(await card.getByText('Stopping DockNest waits for every running backup.').count(), 0, 'one at a time needs no stop note');
   await together.getByRole('radio', { name: '2' }).check();
+  await card.getByText('How many servers can back up at once. Each server runs one backup at a time. Stopping DockNest waits for every running backup.').waitFor();
   await together.scrollIntoViewIfNeeded();
   await shot(card, 'section-lanes');
   await card.getByRole('button', { name: 'Save defaults' }).click();

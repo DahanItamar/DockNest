@@ -35,10 +35,14 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   if (maxJobs === 2) {
     await notice.getByText('2 running, 2 waiting').waitFor();
     await notice.getByText('Backups at the same time is set to 2. Each server runs one job at a time. Change it in Backup defaults.').waitFor();
+    await page.getByText('After wiki on server-a', { exact: true }).waitFor();
+    await page.getByText('After shop-db on server-b', { exact: true }).waitFor();
+    assert.equal(await page.getByText(/^After /).count(), 2, 'only waiting jobs name what they wait for');
     if (shots) await page.screenshot({ path: path.join(shots, `jobs-notice-${width}-${scheme}.png`) });
   } else {
     await page.waitForTimeout(200);
     assert.equal(await notice.count(), 0, 'with one at a time the Jobs page looks as before');
+    assert.equal(await page.getByText(/^After /).count(), 0);
   }
   await context.close();
 }

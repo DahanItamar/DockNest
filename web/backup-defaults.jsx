@@ -12,7 +12,7 @@ const LANES=[1,2,3,4];
 function LanesSegment({value,onChange,disabled}){
  const uid=useId();
  return <div className="inc-row inc-type">
-  <div className="inc-row-text"><span id="bd-lanes-label" className="inc-row-label">Backups at the same time</span><span id="bd-lanes-help" className="t-caption">How many servers can back up at once. Each server runs one backup at a time.</span></div>
+  <div className="inc-row-text"><span id="bd-lanes-label" className="inc-row-label">Backups at the same time</span><span id="bd-lanes-help" className="t-caption">How many servers can back up at once. Each server runs one backup at a time.{value>1&&' Stopping DockNest waits for every running backup.'}</span></div>
   <div className="bd-segment inc-segment bd-lanes" role="radiogroup" aria-labelledby="bd-lanes-label" aria-describedby="bd-lanes-help">
    {LANES.map(count=><label key={count} className={value===count?'selected':''}><input type="radio" name={uid} value={count} checked={value===count} disabled={disabled||value===null} onChange={()=>onChange(count)}/><span>{count}</span></label>)}
   </div>
