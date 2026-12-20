@@ -168,7 +168,7 @@ storageTargets.post('/:id/lost-files/forget',requireRecentAuth,rateLimit('storag
  const row=db.prepare('SELECT id,root,auth_type FROM storage_targets WHERE id=?').get(target.id);
  if(targetMode(row)!=='folder')return res.status(409).json({error:'Only a local folder destination can remove the records of files it cannot reach.',code:'not_a_folder'});
  const state=await folderState({id:row.id,folder:settingsOf(row.id)?.path,root:row.root});
- if(!['missing','unmounted'].includes(state))return res.status(409).json({error:'DockNest can reach this folder, so it removes files the normal way. Use Delete copies, or let retention remove old backups.',code:'folder_reachable',folderState:state});
+ if(!['missing','unmounted','other_disk'].includes(state))return res.status(409).json({error:'DockNest can reach this folder, so it removes files the normal way. Use Delete copies, or let retention remove old backups.',code:'folder_reachable',folderState:state});
  res.json(forgetLostFiles(row.id,targetPrefix({mode:'folder',id:row.id}),req.user.id));
 });
 storageTargets.post('/:id/copies/delete',requireRecentAuth,(req,res)=>{

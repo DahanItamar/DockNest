@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, stat, statfs, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -27,6 +27,7 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 const get = route => fetch(base + route, { headers: { Cookie: 'dbm_session=' + token } });
 const post = route => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'fixture-csrf' }, body: '{}' });
 const never = () => new Promise(() => {});
+const hangsUnder = (folderPath, read) => value => String(value).startsWith(folderPath) ? never() : read(value);
 const freshFolder = async name => { const value = join(mounts, name); await mkdir(value, { recursive: true }); return value; };
 async function withReads(changes, run) { const saved = { ...folder.folderReads }; Object.assign(folder.folderReads, changes); try { return await run(); } finally { Object.assign(folder.folderReads, saved); } }
 const closedPort = async () => { const probe = createServer(); probe.listen(0, '127.0.0.1'); await new Promise(resolve => probe.once('listening', resolve)); const { port } = probe.address(); await new Promise(resolve => probe.close(resolve)); return port; };
@@ -143,7 +144,8 @@ test('a folder that does not answer is reported as not responding within the tim
   const share = await freshFolder('share-silent'), targetId = addTarget('Network share', 'local', { settings: { kind: 'folder', value: { path: share, sameDisk: false } } });
   useTarget(targetId);
   const options = storage.targetOptions(targetId);
-  await withReads({ timeoutMs: 50, statfs: never, stat: never }, async () => {
+  const shareReal = await realpath(share);
+  await withReads({ timeoutMs: 50, statfs: hangsUnder(shareReal, statfs), stat: hangsUnder(shareReal, stat) }, async () => {
     const started = Date.now(), body = await state();
     assert.ok(Date.now() - started < 3000, 'the app state does not wait for the folder');
     assert.equal(body.storage.targetId, targetId);
@@ -159,6 +161,7 @@ test('a folder that does not answer is reported as not responding within the tim
     assert.deepEqual([result.error, result.code], [folder.FOLDER_NOT_RESPONDING, 'folder_not_responding']);
   });
   assert.equal((await stat(share)).isDirectory(), true);
+  db.prepare('DELETE FROM storage_targets WHERE id=?').run(targetId);
 });
 
 test('the app state stays bounded when a destination takes too long to report its capacity', async () => {
@@ -167,7 +170,7 @@ test('the app state stays bounded when a destination takes too long to report it
   useTarget(targetId);
   capacityViewLimits.timeoutMs = 50;
   try {
-    await withReads({ timeoutMs: 60000, statfs: never }, async () => {
+    await withReads({ timeoutMs: 60000, statfs: hangsUnder(await realpath(share), statfs) }, async () => {
       const started = Date.now(), body = await state();
       assert.ok(Date.now() - started < 3000);
       assert.equal(body.storage.unavailable, true);

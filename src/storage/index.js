@@ -148,7 +148,7 @@ export async function storageCapacity({maxAgeMs=0,options=activeStorage()}={}){
  return {...await remoteOf(options).capacity(options,{maxAgeMs,managedBytes:bytes}),managedBytes:bytes};
 }
 export const capacityViewLimits={timeoutMs:8000};
-const problemOf=error=>error?.code==='FOLDER_UNMOUNTED'?'unmounted':['FOLDER_MISSING','ENOENT','ENOTDIR'].includes(error?.code)?'missing':['FOLDER_NOT_RESPONDING','STORAGE_NOT_RESPONDING'].includes(error?.code)?'not_responding':'unreachable';
+const problemOf=error=>error?.code==='FOLDER_UNMOUNTED'?'unmounted':error?.code==='FOLDER_OTHER_DISK'?'other_disk':['FOLDER_MISSING','ENOENT','ENOTDIR'].includes(error?.code)?'missing':['FOLDER_NOT_RESPONDING','STORAGE_NOT_RESPONDING'].includes(error?.code)?'not_responding':'unreachable';
 function unavailableCapacity(options,problem){
  let bytes=null;try{bytes=managedBytes(options);}catch{}
  return {used:null,total:null,available:null,managedBytes:bytes,backend:options.mode,targetId:options.id,...(options.name?{name:options.name}:{}),capacitySource:'unavailable',estimated:false,unavailable:true,problem};

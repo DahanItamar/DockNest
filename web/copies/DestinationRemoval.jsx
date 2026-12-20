@@ -25,12 +25,12 @@ export function useDestinationRemoval(client,{onDone,onSessionExpired}){
   askForget:()=>setRemoval(r=>({...r,phase:'forget',error:''})),
   cancel:()=>setRemoval(null),
   remove:()=>run(async()=>{const target=removal.target;await client.removeDestination(target.id);setRemoval(null);await onDone('Destination removed. Files already stored there were not touched.')}),
-  forget:()=>run(async()=>{const target=removal.target,result=await client.forgetLostFiles(target.id);setRemoval(null);await onDone('Removed the records of '+count(result.backupsRemoved+result.backupsKeptByCopy,'backup')+', '+count(result.copiesRemoved,'copy','copies')+' and '+count(result.recoveryKitsRemoved,'recovery kit')+' on '+target.name+'. No files were touched.')}),
+  forget:()=>run(async()=>{const target=removal.target,result=await client.forgetLostFiles(target.id);setRemoval(null);await onDone('Removed the records of '+count(result.backupsRemoved,'backup')+', '+count(result.copiesRemoved,'copy','copies')+' and '+count(result.recoveryKitsRemoved,'recovery kit')+' on '+target.name+'.'+(result.backupsKeptByCopy?' '+count(result.backupsKeptByCopy,'backup')+(result.backupsKeptByCopy===1?' stays':' stay')+' available from a copy.':'')+' No files were touched.')}),
   deleteCopies:(includePinned,includeLastPackages)=>run(async()=>{const target=removal.target,keep=includePinned||removal.includePinned;setRemoval(r=>({...r,includePinned:keep}));const result=await client.deleteCopies(target.id,{includePinned:keep,includeLastPackages});setRemoval(null);await onDone('Deleting '+count(result?.deleting??0,'copy','copies')+' on '+target.name+'. Remove the destination again when it finishes.')})
  };
 }
 
-export const filesLost=target=>target.kind==='local'&&['missing','unmounted'].includes(target.folderState);
+export const filesLost=target=>target.kind==='local'&&['missing','unmounted','other_disk'].includes(target.folderState);
 
 export function RemovalPanel({state,target}){
  const {removal,busy,waiting}=state;

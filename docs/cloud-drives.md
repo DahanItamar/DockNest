@@ -93,3 +93,21 @@ a listed parent, is not inside (or around) the DockNest data folder, exists and 
 `/data` the answer is `409 { code: "same_disk" }` and the folder is added only after the owner repeats the request with
 `acceptSameDisk: true`. Every path is resolved against the real folder, so a symbolic link cannot lead out of it. A destination is a
 `storage_targets` row with `auth_type = 'local'` and settings `{ path, sameDisk }`; it is not append-only.
+
+When DockNest writes to the folder (Test, connect, a backup, a copy or a Self Backup) it adds a small `.docknest-destination` file
+at the top of the folder with the destination's ID, one ID per line. Reading the Storage page or the dashboard never writes it.
+Before every folder operation DockNest checks that file, so a disk that is not mounted cannot be mistaken for the real one:
+
+- The file names this destination: the folder is used.
+- The file is missing and DockNest has nothing recorded on this destination: the folder is new and is used.
+- The file is missing or names other destinations, and DockNest has backups, copies or recovery kits recorded here: the folder is
+  used only if at least one of the newest recorded files is really there. Otherwise every operation stops with "The folder looks
+  unmounted" or "a different disk looks mounted", and retention, copy recovery and Self Backup cleanup keep their records.
+
+Folders set up with an older version have no file yet. They keep working because their backups are present, and get the file on
+the next write. Every folder read gives up after 5 seconds and reports the folder as not responding.
+
+If a folder is gone for good, remove the destination on the Storage page. The "still in use" panel then offers **Remove the
+records only** (administrators, after a recent sign-in, with a confirmation). It forgets the backups, copies and recovery kits
+recorded there without touching any file. A backup stays available only if it, and every backup it builds on, can still be
+read from another destination.

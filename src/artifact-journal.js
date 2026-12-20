@@ -110,9 +110,19 @@ export function forgetLostFiles(targetId,prefix,actor){
   const kits=db.prepare('SELECT id,status FROM manager_backups WHERE target_id=?').all(targetId);
   if([...main.map(backup=>backup.id),...copies].some(readLeaseHeld)||kits.some(kit=>['queued','running'].includes(kit.status))||db.prepare('SELECT 1 FROM manager_backup_downloads d JOIN manager_backups m ON m.id=d.backup_id WHERE m.target_id=? AND d.expires_at>?').get(targetId,Date.now()))throw lostFilesBusy();
   const elsewhere=db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY verified_at DESC,target_id LIMIT 1");
+  const onLost=new Set(main.map(backup=>backup.id)),parentOf=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?'),decided=new Map();
+  const usable=backupId=>{
+   if(decided.has(backupId))return decided.get(backupId);
+   decided.set(backupId,false);
+   const reachable=Boolean(elsewhere.get(backupId,targetId))||(!onLost.has(backupId)&&Boolean(db.prepare('SELECT 1 FROM backups WHERE id=? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').get(backupId)));
+   const parent=parentOf.get(backupId)?.parent_id,value=reachable&&(!parent||usable(parent));
+   decided.set(backupId,value);
+   return value;
+  };
+  const keep=new Set(main.filter(backup=>usable(backup.id)).map(backup=>backup.id));
   let kept=0,dropped=0;
   for(const backup of main){
-   if(elsewhere.get(backup.id,targetId)){
+   if(keep.has(backup.id)){
     db.prepare('INSERT INTO backup_main_removed(backup_id,original_path,removed_at) VALUES(?,?,?) ON CONFLICT(backup_id) DO NOTHING').run(backup.id,backup.path,now());
     db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backup.id);
     db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backup.id);

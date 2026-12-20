@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, stat, realpath, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, realpath, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -31,9 +31,10 @@ const never = () => new Promise(() => {});
 async function withReads(changes, run) { const saved = { ...folder.folderReads }; Object.assign(folder.folderReads, changes); try { return await run(); } finally { Object.assign(folder.folderReads, saved); } }
 const freshFolder = async name => { const value = join(mounts, name); await mkdir(value, { recursive: true }); return value; };
 const exists = value => stat(value).then(() => true, () => false);
-function addFolderTarget(name, path) {
+const owners = async value => (await readFile(join(value, folder.FOLDER_MARKER), 'utf8')).split(/\r?\n/).filter(Boolean);
+function addFolderTarget(name, path, root = '/docknest') {
   const targetId = id();
-  db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, 'folder.invalid', 1, '', 'not-sftp', 'local', seal('{}'), '/docknest', 0, 'connected', at);
+  db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, 'folder.invalid', 1, '', 'not-sftp', 'local', seal('{}'), root, 0, 'connected', at);
   db.prepare("INSERT INTO storage_target_settings VALUES(?,'folder',?)").run(targetId, JSON.stringify({ path, sameDisk: false }));
   return targetId;
 }
@@ -41,10 +42,10 @@ const useTarget = targetId => db.prepare("INSERT INTO settings(key,value) VALUES
 const serverId = id(), siteId = id();
 db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, 'server-a', 'server-a.example.invalid', 22, 'root', 'synthetic', '0'.repeat(64), at);
 db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverId, 'Blog', JSON.stringify({ containers: ['app'] }), at);
-function addBackup(targetId, { pinned = 0, name = randomUUID() } = {}) {
+function addBackup(targetId, { pinned = 0, name = randomUUID(), rootPath = '/docknest/site' } = {}) {
   const jobId = id(), backupId = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at) VALUES(?,?,'backup','completed','completed',?,?,?)").run(jobId, siteId, at, at, at);
-  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId, siteId, jobId, at, `folder:${targetId}:/docknest/site/${name}.enc`, 1234, 'a'.repeat(64), '{}', pinned, 1, at);
+  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId, siteId, jobId, at, `folder:${targetId}:${rootPath}/${name}.enc`, 1234, 'a'.repeat(64), '{}', pinned, 1, at);
   return backupId;
 }
 const addCopy = (backupId, targetId, status = 'verified') => db.prepare('INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(backupId, targetId, `folder:${targetId}:/docknest/site/${backupId}.enc`, status, status === 'verified' ? at : null, at, at);
@@ -83,23 +84,70 @@ test('a folder that hangs is read once, however often the app polls it and howev
   db.prepare('DELETE FROM storage_targets WHERE id IN (?,?)').run(targetId, stalledId);
 });
 
-test('an existing folder from an older version, with backups and no marker, keeps working and gets the marker', async () => {
+test('an existing folder from an older version, with its backups present and no marker, keeps working and is marked on the next write only', async () => {
   const disk = await freshFolder('upgraded-disk'), targetId = addFolderTarget('Upgraded disk', disk);
   await mkdir(join(disk, 'docknest', 'site'), { recursive: true });
   await writeFile(join(disk, 'docknest', 'site', 'old.enc'), 'backup');
   addBackup(targetId, { name: 'old' });
   const prefix = storage.targetPrefix(storage.targetOptions(targetId));
   assert.equal(await fileExists(prefix + '/docknest/site/old.enc'), true);
-  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), true);
   assert.equal((await (await call('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'ready');
+  useTarget(targetId);
+  assert.equal((await (await call('/state')).json()).storage.unavailable, undefined);
+  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), false, 'reads never write the marker');
+  await storage.makeDirectory(prefix + '/docknest/next');
+  assert.deepEqual(await owners(disk), [targetId]);
 });
 
-test('a new empty folder with nothing recorded is ready and gets the marker', async () => {
+test('a new empty folder with nothing recorded is ready, and the first write marks it with the destination', async () => {
   const disk = await freshFolder('new-disk'), targetId = addFolderTarget('New disk', disk);
   const prefix = storage.targetPrefix(storage.targetOptions(targetId));
-  await storage.makeDirectory(prefix + '/docknest/site');
-  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), true);
   assert.equal(await fileExists(prefix + '/docknest/site/none.enc'), false);
+  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), false);
+  await storage.makeDirectory(prefix + '/docknest/site');
+  assert.deepEqual(await owners(disk), [targetId]);
+});
+
+for (const [label, root, stray, rootPath] of [['a shadow DockNest folder left in the empty mount point', '/docknest', ['docknest', 'site', 'shadow.enc'], '/docknest/site'], ['a destination at the folder root with only a lost+found folder', '/', ['lost+found', 'note.txt'], '/site']]) {
+  test(`an unmounted disk is refused even with ${label}, and retention keeps the record`, async () => {
+    const mountPoint = await freshFolder(randomUUID()), targetId = addFolderTarget('Shadowed disk', mountPoint, root);
+    await mkdir(join(mountPoint, ...stray.slice(0, -1)), { recursive: true }); await writeFile(join(mountPoint, ...stray), 'not a backup');
+    const backupId = addBackup(targetId, { name: 'real', rootPath }), file = storage.targetPrefix(storage.targetOptions(targetId)) + rootPath + '/real.enc';
+    await assert.rejects(fileExists(file), error => error.code === 'FOLDER_UNMOUNTED');
+    await assert.rejects(storage.makeDirectory(storage.targetPrefix(storage.targetOptions(targetId)) + rootPath), error => error.code === 'FOLDER_UNMOUNTED');
+    db.prepare("INSERT INTO retention_operations VALUES(?,'pending',?)").run(backupId, at);
+    await assert.rejects(finishDeletion(backupId), error => error.code === 'FOLDER_UNMOUNTED');
+    assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId));
+    assert.equal(await exists(join(mountPoint, folder.FOLDER_MARKER)), false);
+  });
+}
+
+test('a folder marked by another destination is refused as a different disk', async () => {
+  const disk = await freshFolder('swapped-disk'), targetId = addFolderTarget('Swapped disk', disk);
+  await mkdir(join(disk, 'docknest', 'site'), { recursive: true });
+  await writeFile(join(disk, 'docknest', 'site', 'other.enc'), 'another destination');
+  await writeFile(join(disk, folder.FOLDER_MARKER), randomUUID() + '\n');
+  const backupId = addBackup(targetId, { name: 'mine' }), options = storage.targetOptions(targetId), prefix = storage.targetPrefix(options);
+  const otherDisk = error => error.code === 'FOLDER_OTHER_DISK' && error.message === folder.FOLDER_OTHER_DISK;
+  await assert.rejects(fileExists(prefix + '/docknest/site/mine.enc'), otherDisk);
+  await assert.rejects(storage.makeDirectory(prefix + '/docknest/site'), otherDisk);
+  assert.equal((await (await call('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'other_disk');
+  const tested = await call(`/storage-targets/${targetId}/test`, { method: 'POST', body: {} }), text = await tested.text();
+  assert.deepEqual([tested.status, JSON.parse(text).code], [409, 'folder_other_disk']);
+  assert.ok(!text.includes(disk) && !text.includes('swapped-disk'));
+  assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId));
+  assert.equal((await owners(disk)).includes(targetId), false);
+});
+
+test('a folder that refuses the marker is still used, and the write is not retried on every step', async () => {
+  const disk = await freshFolder('read-only-marker'), targetId = addFolderTarget('Read-only marker', disk), prefix = storage.targetPrefix(storage.targetOptions(targetId));
+  let writes = 0;
+  const refused = () => { writes++; return Promise.reject(Object.assign(new Error('read-only'), { code: 'EROFS' })); };
+  await withReads({ appendFile: refused }, async () => {
+    for (let step = 0; step < 4; step++) await storage.makeDirectory(prefix + '/docknest/site');
+  });
+  assert.equal(writes, 1);
+  assert.equal(await exists(join(disk, folder.FOLDER_MARKER)), false);
 });
 
 test('an empty mount point where DockNest recorded files is refused as unmounted, and nothing is dropped', async () => {
@@ -126,13 +174,13 @@ test('an empty mount point where DockNest recorded files is refused as unmounted
   assert.deepEqual([JSON.parse(text).error, JSON.parse(text).code], [folder.FOLDER_UNMOUNTED, 'folder_unmounted']);
   assert.ok(!text.includes(mountPoint) && !text.includes('empty-mount-point'));
   assert.deepEqual(await readdir(mountPoint), [], 'nothing is written to the empty mount point');
-  await writeFile(join(mountPoint, folder.FOLDER_MARKER), 'DockNest storage destination\n');
-  assert.equal(await fileExists(file), false, 'with the marker back, the folder is the real disk again');
+  await writeFile(join(mountPoint, folder.FOLDER_MARKER), targetId + '\n');
+  assert.equal(await fileExists(file), false, 'with its marker back, the folder is the real disk again');
 });
 
 test('only an administrator who signed in recently can remove the records of files in a lost folder, after confirming', async () => {
   const other = await freshFolder('other-disk'), otherId = addFolderTarget('Other disk', other);
-  await writeFile(join(other, folder.FOLDER_MARKER), 'DockNest storage destination\n');
+  await writeFile(join(other, folder.FOLDER_MARKER), otherId + '\n');
   const lostId = addFolderTarget('Lost disk', join(mounts, 'lost-disk'));
   useTarget(otherId);
   const onlyHere = addBackup(lostId, { pinned: 1, name: 'only-here' }), alsoCopied = addBackup(lostId, { name: 'also-copied' }), mainElsewhere = addBackup(otherId, { name: 'main-elsewhere' });
@@ -163,4 +211,20 @@ test('only an administrator who signed in recently can remove the records of fil
   assert.ok(!event.detail.includes('lost-disk') && !event.detail.includes('.enc'));
   assert.equal(await exists(join(mounts, 'lost-disk')), false, 'the lost folder is never created');
   assert.equal((await call(`/storage-targets/${lostId}`, { method: 'DELETE' })).status, 200, 'the destination can now be removed');
+});
+
+test('removing the records of a lost folder keeps a backup only when its whole chain stays available', async () => {
+  const spare = await freshFolder('spare-disk'), spareId = addFolderTarget('Spare disk', spare), lostId = addFolderTarget('Lost chain disk', join(mounts, 'lost-chain-disk'));
+  await writeFile(join(spare, folder.FOLDER_MARKER), spareId + '\n');
+  const link = (backupId, parent, position) => db.prepare('INSERT INTO backup_chain_links(backup_id,backup_kind,chain_id,parent_id,chain_position) VALUES(?,?,?,?,?)').run(backupId, parent ? 'incremental' : 'full', 'chain-' + (parent ?? backupId), parent, position);
+  const brokenFull = addBackup(lostId, { name: 'broken-full' }), brokenIncrement = addBackup(lostId, { name: 'broken-increment' });
+  link(brokenFull, null, 0); link(brokenIncrement, brokenFull, 1); addCopy(brokenIncrement, spareId);
+  const safeFull = addBackup(lostId, { name: 'safe-full' }), safeIncrement = addBackup(lostId, { name: 'safe-increment' });
+  link(safeFull, null, 0); db.prepare('INSERT INTO backup_chain_links(backup_id,backup_kind,chain_id,parent_id,chain_position) VALUES(?,?,?,?,?)').run(safeIncrement, 'incremental', 'chain-' + safeFull, safeFull, 1);
+  addCopy(safeFull, spareId); addCopy(safeIncrement, spareId);
+  const done = await call(`/storage-targets/${lostId}/lost-files/forget`, { method: 'POST', body: { confirm: true } });
+  assert.equal(done.status, 200);
+  assert.deepEqual(await done.json(), { backupsRemoved: 2, backupsKeptByCopy: 2, copiesRemoved: 0, recoveryKitsRemoved: 0 });
+  for (const gone of [brokenFull, brokenIncrement]) assert.equal(db.prepare('SELECT 1 FROM backups WHERE id=?').get(gone), undefined);
+  for (const kept of [safeFull, safeIncrement]) assert.ok(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(kept));
 });
