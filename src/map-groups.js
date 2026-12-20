@@ -18,6 +18,7 @@ const active = 'site_id NOT IN (SELECT site_id FROM site_archives)';
 
 const view = row => ({ id: row.id, name: row.name, siteIds: db.prepare(`SELECT site_id FROM map_group_members WHERE group_id=? AND ${active} ORDER BY site_id`).all(row.id).map(member => member.site_id), updatedAt: row.updated_at });
 export const listGroups = () => db.prepare('SELECT * FROM map_groups ORDER BY name_key,id').all().map(view).filter(group => group.siteIds.length);
+export const groupFlags = () => new Map(listGroups().flatMap(group => group.siteIds.map(siteId => [siteId, { name: group.name, others: group.siteIds.length - 1 }])));
 const existingSites = ids => {
   if (!ids.length) return;
   const known = new Set(db.prepare(`SELECT id FROM sites WHERE id IN (${ids.map(() => '?').join(',')}) AND id NOT IN (SELECT site_id FROM site_archives)`).all(...ids).map(row => row.id));
@@ -34,7 +35,7 @@ const touch = (groupId, at) => db.prepare('UPDATE map_groups SET updated_at=? WH
 const nextStamp = previous => { const now = new Date().toISOString(); return now > previous ? now : new Date(Date.parse(previous) + 1).toISOString(); };
 
 function dropEmpty(actor, reason) {
-  for (const row of db.prepare('SELECT id,name FROM map_groups WHERE id NOT IN (SELECT group_id FROM map_group_members)').all()) {
+  for (const row of db.prepare(`SELECT id,name FROM map_groups WHERE id NOT IN (SELECT group_id FROM map_group_members WHERE ${active})`).all()) {
     db.prepare('DELETE FROM map_groups WHERE id=?').run(row.id);
     audit(actor, 'map_group.removed', row.id, { name: row.name, reason });
   }
@@ -56,6 +57,7 @@ mapGroupRoutes.use(requireAdmin, rateLimit('map-groups', 30, 60_000));
 mapGroupRoutes.post('/', guard((req, res) => {
   const input = createSchema.parse(req.body), at = new Date().toISOString(), groupId = id();
   const group = transaction(() => {
+    dropEmpty(req.user.id, 'no apps');
     if (db.prepare('SELECT COUNT(*) AS count FROM map_groups').get().count >= MAX_GROUPS) fail(409, `You can have up to ${MAX_GROUPS} groups.`, 'TOO_MANY');
     if (db.prepare('SELECT 1 FROM map_groups WHERE name_key=?').get(keyOf(input.name))) fail(409, 'A group with that name already exists.', 'NAME_TAKEN');
     existingSites(input.siteIds);
@@ -72,6 +74,7 @@ mapGroupRoutes.post('/', guard((req, res) => {
 mapGroupRoutes.patch('/:id', guard((req, res) => {
   const input = patchSchema.parse(req.body);
   const result = transaction(() => {
+    dropEmpty(req.user.id, 'no apps');
     const row = db.prepare('SELECT * FROM map_groups WHERE id=?').get(req.params.id) || fail(404, 'Group not found.', 'NOT_FOUND');
     if (row.updated_at !== input.expectedUpdatedAt) stale(row);
     const at = nextStamp(row.updated_at), before = view(row);

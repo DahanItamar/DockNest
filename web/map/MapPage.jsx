@@ -113,7 +113,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadPositions(user?.id)),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
  const gClient=useMemo(()=>createGroupsClient(api||(()=>Promise.reject(new Error('Groups are not available.')))),[api]);
- const [groupData,setGroupData]=useState(null),[gview,setGview]=useState(()=>loadView(user?.id)),[gflow,setGflow]=useState(null),[gundo,setGundo]=useState(null),[picked,setPicked]=useState([]),[box,setBox]=useState(null);
+ const [groupData,setGroupData]=useState(null),[gview,setGview]=useState(()=>loadView(user?.id)),[gflow,setGflow]=useState(null),[gundo,setGundo]=useState(null),[gerr,setGerr]=useState(''),[picked,setPicked]=useState([]),[box,setBox]=useState(null);
  const groupList=useMemo(()=>groupData||[],[groupData]),siteKey=useMemo(()=>sites.map(x=>x.id).join(','),[sites]);
  const loadGroups=useCallback(()=>{if(!api)return Promise.resolve();return gClient.list().then(r=>setGroupData(cleanGroups(r?.groups))).catch(()=>{})},[gClient,api]);
  useEffect(()=>{loadGroups()},[loadGroups,siteKey]);
@@ -272,11 +272,12 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  async function assignGroup(siteId,groupId){
   const current=siteGroup[siteId]?.id||null;if(current===groupId)return;
   const g=groupId&&groupById(groupId),from=current&&groupById(current);
+  setGerr('');
   try{
    if(g)await gClient.update(g.id,{expectedUpdatedAt:g.updatedAt,siteIds:[...g.siteIds,siteId]});
    else await gClient.update(from.id,{expectedUpdatedAt:from.updatedAt,siteIds:from.siteIds.filter(x=>x!==siteId)});
-   await loadGroups();setNote(g?short(byId.sites[siteId]?.name)+' is in '+g.name+'.':short(byId.sites[siteId]?.name)+' is not in a group.');
-  }catch(e){try{await staleGroups(e)}catch(err){setNote(err.message||'The group could not be saved.')}}
+   await loadGroups();if(from&&from.siteIds.length===1)setGundo({name:from.name,siteIds:from.siteIds});setNote(g?short(byId.sites[siteId]?.name)+' is in '+g.name+'.':short(byId.sites[siteId]?.name)+' is not in a group.');
+  }catch(e){try{await staleGroups(e)}catch(err){const m=err.message||'The group could not be saved.';setGerr(m);setNote(m)}}
  }
  async function removeGroup(id){
   const g=groupById(id);if(!g)return;
@@ -343,7 +344,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const next=Math.max(360,Math.floor(window.innerHeight-top-below-24));
   if(Math.abs(next-box.height)>1)setViewH(next);
  },[]);
- useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
+ useEffect(()=>{setGerr('')},[panel]);
+  useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer]);
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
@@ -504,7 +506,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     {canMove&&offerOpen(s.launch)&&<LaunchOffer launch={s.launch} onRemove={e=>{opener.current=e.currentTarget;setPanel(null);setFlow({kind:'remove-launch',siteId:s.id})}}/>}
     {s.recovery&&<section className="map-sec"><h3 className="map-group-title">Recovery</h3><RecoveryLine recovery={s.recovery}/><RecoveryBar phases={s.recovery.phases}/>{s.recovery.mayBeLow&&<MayBeLow/>}</section>}
     <section className="map-sec"><h3 className="map-group-title">Details</h3><Defs rows={[['Server',home?home.name:'Not connected'],['Type',s.config?.kind==='static'?'Static nginx site':'Docker app'],doms.length>0&&!appRows.length&&['Domains',<span className="map-vals">{doms.map(d=><Val key={d} text={d} label={d}><a href={'https://'+d} target="_blank" rel="noreferrer">{d}</a></Val>)}</span>],names&&['Containers',names],ports.length>0&&['Ports',ports.join(', ')],['Schedule',sched],['Backup storage',target?target.name:'Not backed up yet'],lb?.size>0&&['Backup size',bytes(lb.size)]]}/></section>
-    {mayGroup&&<section className="map-sec"><GroupField groups={groupList} current={siteGroup[s.id]?.id||null} onPick={id=>assignGroup(s.id,id)} onNew={()=>setGflow({kind:'create',siteIds:[s.id]})}/></section>}
+    {mayGroup&&<section className="map-sec"><GroupField error={gerr} groups={groupList} current={siteGroup[s.id]?.id||null} onPick={id=>assignGroup(s.id,id)} onNew={()=>setGflow({kind:'create',siteIds:[s.id]})}/></section>}
     {api&&['admin','operator'].includes(user?.role)&&<AppNote key={s.id} site={s} api={api} canEdit={canMove} onSaved={onRefresh}/>}
     <AppDomains list={appRows} statusOf={statusOf} onOpen={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>
     <LinkedSection site={s} servers={servers} nameOf={nameOf} onOpen={(id,el)=>openPanel({kind:'site',id},el)}/>

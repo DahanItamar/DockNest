@@ -187,7 +187,44 @@ try{
   await panel.getByLabel('Group').selectOption({label:'Media'});
   await page.getByRole('dialog').getByLabel('Group').evaluate(el=>el.value).then(v=>assert.equal(v,'g-media'));
   assert.ok(mock.groups.find(g=>g.name==='Media').siteIds.includes(ids.wiki));
+  mock.failNext={status:500,json:{error:'The group could not be saved right now.'}};
+  await panel.getByLabel('Group').selectOption('');
+  await panel.getByRole('alert').getByText('The group could not be saved right now.').waitFor();
+  assert.equal(await panel.getByLabel('Group').evaluate(el=>el.value),'g-media','the group stays as it was after a failed save');
+  mock.groups.find(g=>g.name==='Media').updatedAt='2026-12-02T00:00:00.000Z';
+  await panel.getByLabel('Group').selectOption('');
+  await panel.getByRole('alert').getByText(/changed by someone else/).waitFor();
+  await panel.getByLabel('Group').selectOption('');
+  await page.waitForFunction(()=>!document.querySelector('[role=dialog] [role=alert]'));
+  assert.ok(!mock.groups.find(g=>g.name==='Media').siteIds.includes(ids.wiki),'the next change goes through after the reload');
   await noOverflow(page,scheme+' sheet');
+  await context.close();
+ }
+ {
+  const mock=createMock();mock.groups=[{id:'g-solo',name:'Solo',siteIds:[ids.wiki],updatedAt:'2026-12-01T00:00:00.000Z'}];
+  const {context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin});
+  await page.locator('.map-gframe').first().waitFor();
+  await page.locator(`.map-site[data-site="${ids.wiki}"]`).focus();await page.keyboard.press('Enter');
+  await page.locator('.map-panel').getByLabel('Group').selectOption('');
+  await page.getByText('Solo is removed. Its apps are untouched.').waitFor();
+  assert.equal(mock.groups.length,0,'the last app leaving removes the group');
+  await page.locator('.map-undo').getByRole('button',{name:'Undo'}).click();
+  await page.locator('.map-gframe').first().waitFor();
+  assert.deepEqual(mock.groups.map(g=>[g.name,g.siteIds]),[['Solo',[ids.wiki]]]);
+  await context.close();
+ }
+
+ {
+  const mock=createMock();mock.groups=[{id:'g-solo',name:'Solo',siteIds:[ids.wiki],updatedAt:'2026-12-01T00:00:00.000Z'}];
+  const {context,page}=await openMap(browser,mock,{width:390,height:844,touch:true,errors,offOrigin});
+  await page.locator('.map-list').waitFor();
+  await page.getByRole('button',{name:/^Details for wiki/}).click();
+  await page.getByRole('dialog').getByLabel('Group').selectOption('');
+  await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
+  await page.getByText('Solo is removed. Its apps are untouched.').waitFor();
+  await page.locator('.map-undo').getByRole('button',{name:'Undo'}).click();
+  await page.locator('.map-list-sub button',{hasText:'Solo'}).waitFor();
+  assert.deepEqual(mock.groups.map(g=>[g.name,g.siteIds]),[['Solo',[ids.wiki]]]);
   await context.close();
  }
 

@@ -1,5 +1,6 @@
+import {looksLikeKey} from '../../shared/plain-text.js';
 export const MAX_NOTE=4000;
-export const HINT='Not for passwords; use the sealed login note.';
+export const HINT='Not for passwords; use the sealed login note. Notes are printed in the Recovery Guide and its copies on your backup storage.';
 export const PRESETS=[['In 3 months',3],['In 6 months',6],['In a year',12]];
 const pad=n=>String(n).padStart(2,'0');
 export function addMonths(day,months){
@@ -8,7 +9,6 @@ export function addMonths(day,months){
 }
 export const dayLabel=day=>{const d=new Date(day+'T12:00:00');return Number.isNaN(d.getTime())?day:d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})};
 export const length=text=>[...String(text)].length;
-export const looksLikeKey=text=>/-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/i.test(text);
 export function problemWith({text,reviewBy,today,latest,kept}){
  if(length(text)>MAX_NOTE)return `Keep the note under ${MAX_NOTE.toLocaleString('en-US')} characters.`;
  if(looksLikeKey(text))return 'This looks like a private key. Keys do not belong in notes.';

@@ -2,14 +2,14 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {Pencil,Calendar,AlertTriangle} from '../icons.jsx';
 import {MAX_NOTE,HINT,PRESETS,addMonths,dayLabel,length,problemWith,createNotesClient} from './note-model.js';
 
-export function AppNote({site,api,canEdit,onSaved,refreshKey}){
+export function AppNote({site,api,canEdit,onSaved}){
  const client=useMemo(()=>createNotesClient(api),[api]);
  const [state,setState]=useState(null),[loadError,setLoadError]=useState(false),[edit,setEdit]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{
   let live=true;setState(null);setEdit(null);setError('');setLoadError(false);
   client.load(site.id).then(r=>{if(live)setState(r)}).catch(()=>{if(live)setLoadError(true)});
   return()=>{live=false};
- },[client,site.id,refreshKey]);
+ },[client,site.id]);
  if(loadError)return <section className="map-sec"><h3 className="map-group-title">Notes</h3><p className="map-caption">The note could not be loaded.</p></section>;
  if(!state)return null;
  const {note,today,latest}=state;

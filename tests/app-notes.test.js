@@ -79,6 +79,8 @@ test('bad input is refused: too long, private keys, dates, unknown keys, wrong t
   const dashes = '-'.repeat(5), pem = ['BEGIN RSA PRIVATE KEY', 'BEGIN OPENSSH PRIVATE KEY', 'begin private key', 'BEGIN PGP PRIVATE KEY BLOCK', 'BEGIN EC PRIVATE KEY'].map(label => dashes + label + dashes);
   for (const header of pem) { response = await again({ text: `notes\n${header}\nabc\n` }); assert.equal(response.status, 400, header); assert.equal(response.body.code, 'LOOKS_LIKE_KEY'); }
   assert.equal((await again({ text: '-----BEGIN CERTIFICATE-----\nabc' })).status, 200, 'a public certificate is fine');
+  for (const spacer of ['\u00a0', '\u2003', '\u202f', '\n', '  ']) { response = await again({ text: dashes + 'BEGIN' + spacer + 'RSA' + spacer + 'PRIVATE' + spacer + 'KEY' + dashes + '\nabc' }); assert.equal(response.status, 400, JSON.stringify(spacer)); assert.equal(response.body.code, 'LOOKS_LIKE_KEY'); }
+  assert.equal((await again({ text: 'Run the BEGIN PRIVATE KEY step of the guide, then rotate the key.' })).status, 200, 'prose that mentions the words is fine');
   const dated = async body => put(apps.shop, { text: 'x', expectedUpdatedAt: await stamp(), ...body });
   for (const [reviewBy, code] of [[day(-1), 'DATE_PAST'], ['2026-02-30', 'BAD_DATE'], ['soon', 'BAD_DATE'], ['2026-1-1', 'BAD_DATE'], [day(366 * 5 + 5), 'DATE_FAR']]) {
     response = await dated({ reviewBy }); assert.equal(response.status, 400, reviewBy); assert.equal(response.body.code, code, reviewBy);

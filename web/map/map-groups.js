@@ -31,7 +31,6 @@ export function saveView(userId,view){
 }
 export const toggleCollapsed=(view,id)=>({...view,collapsed:view.collapsed.includes(id)?view.collapsed.filter(x=>x!==id):[...view.collapsed,id]});
 export const showsSite=(filter,siteGroup,siteId)=>filter===ALL||(filter===NONE?!siteGroup[siteId]:siteGroup[siteId]?.id===filter);
-export const filterLabel=(filter,groups)=>filter===ALL?'All groups':filter===NONE?'Not in a group':groups.find(g=>g.id===filter)?.name||'All groups';
 
 export function listRows(sites,siteGroup,collapsed){
  if(!sites.some(s=>siteGroup[s.id]))return sites.map(site=>({site,key:site.id}));

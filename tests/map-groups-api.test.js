@@ -139,9 +139,40 @@ test('apps that are removed from the install do not show in a group', async () =
   db.prepare('DELETE FROM map_group_members WHERE site_id=?').run(apps.old);
 });
 
+test('a group whose apps were all removed from the install is deleted on the next change, frees its name and its place', async () => {
+  const ghostApp = randomUUID(), ghostId = randomUUID();
+  db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(ghostApp, 'srv', 'ghost-app', '{}', at);
+  db.prepare('INSERT INTO map_groups(id,name,name_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(ghostId, 'Client A', 'client a', 'test', at, at);
+  db.prepare('INSERT INTO map_group_members(group_id,site_id) VALUES(?,?)').run(ghostId, ghostApp);
+  db.prepare('INSERT INTO site_archives VALUES(?,?)').run(ghostApp, at);
+  assert.equal((await operator('GET', '/map-groups')).body.groups.some(group => group.name === 'Client A'), false);
+  const fresh = randomUUID();
+  db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(fresh, 'srv', 'fresh-app', '{}', at);
+  const created = await admin('POST', '/map-groups', { name: 'client a', siteIds: [fresh] });
+  assert.equal(created.status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM map_groups WHERE id=?').get(ghostId).n, 0);
+  assert.ok(audits('map_group.removed').some(row => row.target === ghostId && row.detail.reason === 'no apps'));
+  await admin('DELETE', '/map-groups/' + created.body.group.id + '?expectedUpdatedAt=' + encodeURIComponent(created.body.group.updatedAt));
+  db.prepare('DELETE FROM sites WHERE id=?').run(fresh);
+});
+
+test('the state tells each app its group and how many others share it, for the impact previews', async () => {
+  const pair = [randomUUID(), randomUUID()];
+  for (const siteId of pair) db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, 'srv', 'pair-' + siteId.slice(0, 4), '{}', at);
+  assert.equal((await admin('POST', '/map-groups', { name: 'Pair', siteIds: pair })).status, 201);
+  const { groups } = (await admin('GET', '/map-groups')).body, group = groups.find(item => item.name === 'Pair');
+  const state = (await admin('GET', '/state')).body, first = state.sites.find(site => site.id === group.siteIds[0]);
+  assert.deepEqual(first.group, { name: group.name, others: group.siteIds.length - 1 });
+  assert.equal(state.sites.find(site => !groups.some(item => item.siteIds.includes(site.id))).group, null);
+});
 test('there are at most 50 groups', async () => {
   const have = db.prepare('SELECT COUNT(*) AS n FROM map_groups').get().n;
-  for (let index = have; index < 50; index++) db.prepare('INSERT INTO map_groups(id,name,name_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(randomUUID(), 'Filler ' + index, 'filler ' + index, 'test', at, at);
+  for (let index = have; index < 50; index++) {
+    const groupId = randomUUID(), siteId = randomUUID();
+    db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, 'srv', 'filler-' + index, '{}', at);
+    db.prepare('INSERT INTO map_groups(id,name,name_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(groupId, 'Filler ' + index, 'filler ' + index, 'test', at, at);
+    db.prepare('INSERT INTO map_group_members(group_id,site_id) VALUES(?,?)').run(groupId, siteId);
+  }
   const response = await admin('POST', '/map-groups', { name: 'One too many', siteIds: [apps.shop] });
   assert.equal(response.status, 409); assert.equal(response.body.code, 'TOO_MANY');
   assert.throws(() => db.prepare('INSERT INTO map_groups(id,name,name_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(randomUUID(), 'Direct', 'direct', 'test', at, at), /At most 50 groups/);

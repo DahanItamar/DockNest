@@ -380,6 +380,5 @@
 .map-root .map-note-edit textarea{min-height:128px;resize:vertical;font:inherit}
 .map-root .map-note-counter{display:flex;justify-content:space-between;gap:var(--edge)}
 .map-root .map-note-presets{display:flex;flex-wrap:wrap;gap:var(--edge)}
-.map-root .map-site .map-review{color:var(--warning)}
 .map-root .map-review-flag{display:inline-flex;align-items:center;gap:4px;color:var(--warning)}
 .map-root .map-list-sub .map-list-sub-plain{display:flex;align-items:center;gap:8px;flex:1;min-height:44px;padding:0 4px}

@@ -247,7 +247,7 @@ function jobFixProps(job){
 }
 const siteName=appNameOf(s.sites);
 const linkedFor=(site,kind)=>warningsFor(appLinksOf(s.servers,site),site,siteName,kind);
-const impactOf=(site,kind)=>impactFor(s.servers,site,siteName,kind);
+const impactOf=(site,kind)=>impactFor(s.servers,site,siteName,kind,site.group||null);
 const showOnMap=id=>{setModal(null);setMapFocus({siteId:id,n:Date.now()});setRoute('Map')};
 function openNotification(item){const target=linkTarget(item.link);if(!target)return;setModal(null);if(target.type==='job'){setJobLink(target.id);return}if(routes.some(([n])=>n===target.name)||navRoutes.some(([n])=>n===target.name)){setQuery('');setRoute(target.name)}}
 function openApp(id){setModal(null);setQuery(siteName(id));setRoute('Apps & Schedules')}

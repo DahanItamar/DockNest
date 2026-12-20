@@ -3,12 +3,11 @@ import { z } from 'zod';
 import { db, audit, transaction } from './db.js';
 import { requireAdmin, rateLimit } from './auth.js';
 import { backupDefaults } from './backup-defaults.js';
-import { cleanBlock, codePoints } from '../shared/plain-text.js';
+import { cleanBlock, codePoints, looksLikeKey } from '../shared/plain-text.js';
 
 export const MAX_NOTE = 4000;
 export const appNoteRoutes = express.Router();
 const fail = (status, message, code, extra) => { throw Object.assign(new Error(message), { status, publicCode: code, extra }); };
-const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function today(now = new Date(), zone = backupDefaults(db).full.timezone) {
@@ -40,7 +39,7 @@ appNoteRoutes.get('/sites/:id/note', mayRead, (req, res) => {
 appNoteRoutes.put('/sites/:id/note', requireAdmin, rateLimit('app-notes', 30, 10 * 60_000), (req, res) => {
   const input = schema.parse(req.body), site = activeSite(req.params.id), day = today(), stored = db.prepare('SELECT review_by FROM app_notes WHERE site_id=?').get(site.id)?.review_by ?? null;
   if (codePoints(input.text) > MAX_NOTE) fail(400, `Keep the note under ${MAX_NOTE.toLocaleString('en-US')} characters.`, 'TOO_LONG');
-  if (PRIVATE_KEY.test(input.text)) fail(400, 'This looks like a private key. Keys do not belong in notes. Use the sealed login note or your password manager.', 'LOOKS_LIKE_KEY');
+  if (looksLikeKey(input.text)) fail(400, 'This looks like a private key. Keys do not belong in notes. Use the sealed login note or your password manager.', 'LOOKS_LIKE_KEY');
   if (input.reviewBy !== null) {
     if (!isReal(input.reviewBy)) fail(400, 'Choose a real review date.', 'BAD_DATE');
     if (input.reviewBy < day && input.reviewBy !== stored) fail(400, 'Choose a review date from today on.', 'DATE_PAST');

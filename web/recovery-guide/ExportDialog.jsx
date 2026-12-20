@@ -10,7 +10,7 @@ const OPTIONS=[
  ['tests','Restore test history',null],
  ['schedules','Schedules',null],
  ['notes','Your notes',null],
- ['appNotes','Notes on each app','The plain-text note of each app, as written. Do not put passwords in notes.']
+ ['appNotes','Notes on each app','The plain-text note of each app, as written. Scheduled copies on your backup storage always include them. Keep secrets out of notes.']
 ];
 export function ExportDialog({api,apps,only,onClose,onMade}){
  const ref=useRef(null),ids=apps.map(a=>a.id);

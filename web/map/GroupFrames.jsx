@@ -43,7 +43,7 @@ export function SelectionBar({total,onGroup,onClear}){
 export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
  const [name,setName]=useState(group?group.name:''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const clean=cleanName(name),taken=groups.some(g=>g.id!==group?.id&&sameName(g.name,clean)),full=mode==='create'&&groups.length>=MAX_GROUPS;
- const problem=!clean?'Write a name for the group.':taken?'A group with that name already exists.':full?`You can have up to ${MAX_GROUPS} groups.`:'';
+ const problem=!clean?`Use 1 to ${MAX_NAME} characters for the group name.`:taken?'A group with that name already exists.':full?`You can have up to ${MAX_GROUPS} groups.`:'';
  async function save(e){
   e?.preventDefault();if(problem||busy)return;
   setBusy(true);setError('');
@@ -52,15 +52,15 @@ export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
  return <Sheet title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
   <form id="map-group-form" onSubmit={save} className="map-gform">
    {apps?.length>0&&<p className="map-caption">{count(apps.length,'app')}: {apps.join(', ')}</p>}
-   <label className="map-field">Group name<input type="text" value={name} maxLength={MAX_NAME*2} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>
+   <label className="map-field">Group name<input type="text" value={name} maxLength={MAX_NAME} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>
    <p id="map-group-hint" className={'map-caption'+(name&&problem?' warn':'')}>{name&&problem?problem:'A group only tidies the map. It does not change backups, schedules or how the apps run.'}</p>
    {error&&<p className="map-caption warn" role="alert">{error}</p>}
   </form>
  </Sheet>;
 }
 
-export function GroupField({groups,current,onPick,onNew,busy}){
- return <label className="map-field map-gfield">Group<select value={current||''} disabled={busy} onChange={e=>e.target.value==='__new'?onNew():onPick(e.target.value||null)}><option value="">Not in a group</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}<option value={'__new'} disabled={groups.length>=MAX_GROUPS}>New group…</option></select><span className="map-caption">A group only tidies the map.</span></label>;
+export function GroupField({groups,current,onPick,onNew,busy,error}){
+ return <><label className="map-field map-gfield">Group<select value={current||''} disabled={busy} onChange={e=>e.target.value==='__new'?onNew():onPick(e.target.value||null)}><option value="">Not in a group</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}<option value={'__new'} disabled={groups.length>=MAX_GROUPS}>New group…</option></select><span className="map-caption">A group only tidies the map.</span></label>{error&&<p className="map-caption warn" role="alert">{error}</p>}</>;
 }
 
 export function ListGroupHead({group,total,collapsed,onToggle}){
