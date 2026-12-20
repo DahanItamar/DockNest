@@ -15,6 +15,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Adding an app from a NAS server shows each app's manager (for example "Unraid template · the Docker page keeps managing it") and its web page setting again.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
 
 ## [3.0.10] - 2026-12-06
