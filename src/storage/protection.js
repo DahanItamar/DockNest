@@ -1,7 +1,6 @@
 import { db, audit, transaction } from '../db.js';
 import { writeMode } from './write-mode.js';
 
-export const PROTECTION_STATES = Object.freeze(['protected', 'not-protected', 'unknown', 'not-applicable']);
 const BUCKET_LOCK = Object.freeze(['enabled', 'disabled', 'unreadable']);
 const LOCK_MODES = Object.freeze(['GOVERNANCE', 'COMPLIANCE']);
 const atomic = fn => db.isTransaction ? fn() : transaction(fn);
@@ -66,4 +65,7 @@ export function settleProtection(targetId, now = Date.now()) {
     if (previous === 'protected') audit('system', 'storage.protection_lost', targetId, { to: current.state, reason: current.reason });
     return current;
   });
+}
+export function settleAllProtection(now = Date.now()) {
+  for (const { id } of db.prepare('SELECT id FROM storage_targets ORDER BY id').all()) settleProtection(id, now);
 }

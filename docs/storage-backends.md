@@ -225,7 +225,8 @@ and the last state shown. It never keeps keys or passwords.
 When a destination goes from **Protected** to anything else, DockNest writes a `storage.protection_lost` audit entry
 and shows a **Delete protection lost** alert to admins in the app. To also send it to email, chat or a webhook, tick
 **Delete protection lost** on a DockNest alert line on the Map. Moving between Not protected and Unknown, or
-connecting a destination for the first time, does not alert.
+connecting a destination for the first time, does not alert. When the worker starts, it records the current state of
+each destination without alerting, so after an upgrade the first loss still alerts.
 
 ### Provider notes
 

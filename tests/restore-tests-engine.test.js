@@ -452,7 +452,7 @@ test('a test from a copy ignores copies queued for deletion on that storage', as
 
 test('a noted ownership check never changes the result: the test passes and the differences are kept for the details view', async () => {
   const f = fixture('owners');
-  const samples = Array.from({ length: 25 }, (_, index) => ({ category: 'owner', path: 'data/f' + index + '\u202e\u0007', expected: '1000', actual: '0' }));
+  const samples = Array.from({ length: 25 }, (_, index) => ({ category: 'owner', path: 'data/f' + index + '\u202e\u0007\u061c\u2028\u2029', expected: '1000', actual: '0' }));
   const noted = { name: 'Files and permissions', kind: 'ownership', target: null, status: 'noted', detail: '1,284 files compared; 25 differences: 25 owners; setuid removed 1' };
   answers['restore-test-run:restore'] = () => ({ outcome: 'ok', kind: 'docker', containers: 2, running: 2, networkMode: 'isolated-internal', mailBlocked: false, checks: [{ name: 'Package complete', kind: 'package', target: null, status: 'passed', detail: null }, noted], ownership: { compared: 1284, differences: 1, partial: false, counts: { owner: 25, group: 'x', mode: -1 }, stripped: { setuid: 1 }, samples: [...samples, { category: 'secret', path: 'x', expected: 'y', actual: 'z' }] } });
   const { id: testId } = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'admin-1' });

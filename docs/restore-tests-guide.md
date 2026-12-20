@@ -130,7 +130,10 @@ changes anything.
   restore.
 - **Removed on purpose:** DockNest removes setuid, setgid and file capabilities from restored files for safety. The
   step lists them as expected, for example "setuid removed on 1 file (expected)". They are not differences.
-- **Very large apps:** the check stops after 2 million entries or 2 minutes and says so.
+- **Very large apps:** the check stops after 2 million entries or 2 minutes, counting the time to read the backup's
+  file list, and says so.
+- **Replaced folders:** when a folder in the backup is a link or a file after the restore, the files that were inside
+  it count as missing. DockNest never looks through the link.
 - **Rootless Docker:** owners are compared after DockNest maps them to the test server, so a rootless server does
   not show every file as a difference.
 

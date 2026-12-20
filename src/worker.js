@@ -24,6 +24,7 @@ import { tickLaunches, executeLaunchStep } from './launches/engine.js';
 import { tickSelfHeal, recoverInterruptedHeals, purgeSelfHealEvents, healRunner, cancelRechecks, haltSelfHeal } from './self-heal/engine.js';
 import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
+import { settleAllProtection } from './storage/protection.js';
 if(config.storage.mode==='local')await mkdir(config.backupDir,{recursive:true,mode:0o700});
 try{await access(join(config.dataDir,'worker.lock'));console.warn('Ignoring legacy worker.lock: single-worker exclusion now uses the SQLite worker lease. Delete it once no pre-lease worker or migration runs.');}catch{ }
 const holder=randomUUID();
@@ -37,6 +38,7 @@ failInterruptedInstalls();
 interruptLaunchSteps();
 recoverInterruptedHeals();
 recoverInterruptedDomainChecks();
+try{settleAllProtection();}catch{console.error('Delete protection states could not be recorded at start; they are recorded at the next storage test.');}
 db.prepare("UPDATE jobs SET status='recovery_required',stage='recovery_required',error='Worker interrupted. Inspect remote recovery.json and health before clearing recovery.',finished_at=? WHERE status='running'").run(new Date().toISOString());
 let stopping=false,lost=false;
 await recoverInterruptedSelfBackups();

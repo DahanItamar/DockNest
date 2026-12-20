@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -144,6 +144,20 @@ test('a first look and moves between Not protected and Unknown never alert', () 
   assert.deepEqual(lost(targetId), []);
 });
 
+test('after an upgrade the start of the worker records each state once, so the first loss alerts', async () => {
+  const worker = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
+  assert.ok(worker.indexOf('settleAllProtection();') > 0 && worker.indexOf('settleAllProtection();') < worker.indexOf('runWorkerLoop({'), 'the worker records states before its loop');
+  const targetId = plainTarget('password', 'vault-after-upgrade');
+  writeModes.recordWriteMode(targetId, 'append-only');
+  assert.equal(db.prepare('SELECT last_state FROM storage_lock_evidence WHERE target_id=?').get(targetId), undefined, 'an upgraded install has no recorded state yet');
+  protection.settleAllProtection();
+  assert.equal(db.prepare('SELECT last_state FROM storage_lock_evidence WHERE target_id=?').get(targetId).last_state, 'protected');
+  protection.settleAllProtection();
+  assert.deepEqual(lost(targetId), [], 'recording the state at start never alerts');
+  writeModes.recordWriteMode(targetId, 'normal'); protection.settleProtection(targetId);
+  assert.deepEqual(lost(targetId), [{ to: 'not-protected', reason: 'deletes-allowed' }]);
+});
+
 test('cloud drives are Not protected and local folders Not applicable, with no checks', async () => {
   const drive = plainTarget('rclone', 'cloud-drive'), folder = plainTarget('local', 'local-disk');
   assert.deepEqual(state(drive), { state: 'not-protected', reason: 'cloud-drive', checkedAt: null, mode: null, days: null });
@@ -157,7 +171,7 @@ test('the storage list carries protection for every destination and never the S3
   const targets = JSON.parse(text).targets;
   assert.ok(targets.length >= 8);
   for (const target of targets) {
-    assert.ok(protection.PROTECTION_STATES.includes(target.protection.state), target.name);
+    assert.ok(['protected', 'not-protected', 'unknown', 'not-applicable'].includes(target.protection.state), target.name);
     assert.deepEqual(Object.keys(target.protection).sort(), ['checkedAt', 'days', 'mode', 'reason', 'state']);
   }
   assert.equal((await listed()).find(target => target.name === 'local-disk').protection.state, 'not-applicable');

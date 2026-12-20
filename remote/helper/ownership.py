@@ -8,10 +8,11 @@ OWNERSHIP_SECONDS=120
 OWNERSHIP_SAMPLES=20
 OWNERSHIP_CATEGORIES=('owner','group','mode','type','symlink','hardlink','missing')
 OWNERSHIP_WORDS={'owner':('owner','owners'),'group':('group','groups'),'mode':('mode','modes'),'type':('type','types'),'symlink':('link target','link targets'),'hardlink':('hard link','hard links'),'missing':('missing','missing')}
-OWNERSHIP_UNSAFE=re.compile('[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+OWNERSHIP_UNSAFE=re.compile('[\x00-\x1f\x7f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
 OWNERSHIP_CAPABILITY='SCHILY.xattr.security.capability'
 OWNERSHIP_SETID=stat.S_ISUID|stat.S_ISGID
 OWNERSHIP_LISTED='YND'
+OWNERSHIP_CLOCK_EVERY=1000
 def ownership_state(clock=time.monotonic):
     return {'compared':0,'counts':{name:0 for name in OWNERSHIP_CATEGORIES},'stripped':{'setuid':0,'setgid':0,'capability':0},'samples':[],'partial':False,'deadline':clock()+OWNERSHIP_SECONDS,'clock':clock}
 def ownership_text(value,limit):
@@ -27,18 +28,29 @@ def expected_entries(archives,state):
             current=pending.pop()
             entries.pop(current,None)
             pending.extend(current+'/'+name for name in children.pop(current,()))
+    read=0
     for archive in archives:
         with tarfile.open(archive,'r:') as tar:
-            for member in tar.getmembers():
+            while True:
+                if read%OWNERSHIP_CLOCK_EVERY==0:
+                    tar.members.clear()
+                    if state['clock']()>state['deadline']:
+                        state['partial']=True;return entries
+                member=tar.next()
+                if member is None:break
+                read+=1
                 name=posixpath.normpath(member.name)
                 dumpdir=member.pax_headers.get('GNU.dumpdir') if member.isdir() else None
                 if isinstance(dumpdir,str):
                     listed={entry[1:] for entry in dumpdir.split('\0') if entry and entry[0] in OWNERSHIP_LISTED}
                     for child in [child for child in children.get(name,()) if child not in listed]:
                         children[name].discard(child);drop(name+'/'+child)
+                entry=archive_entry(member)
+                if entry[0]!='folder':
+                    for child in children.pop(name,()):drop(name+'/'+child)
                 if name not in entries and len(entries)>=OWNERSHIP_LIMIT:
                     state['partial']=True;continue
-                entries[name]=archive_entry(member)
+                entries[name]=entry
                 parent,_,leaf=name.rpartition('/')
                 if parent:children.setdefault(parent,set()).add(leaf)
     return entries
@@ -51,15 +63,33 @@ def expected_id(value,translation,kind):
     if translation is None:return value
     try:return translate_id(value,translation[0],translation[1],kind)
     except RuntimeRefused:return value
-def compare_entry(state,root,name,display,expected,translation,stat_of,read_link):
+def ownership_reachable(root,name,folders,stat_of):
+    parts=name.split('/')
+    for index in range(1,len(parts)):
+        prefix='/'.join(parts[:index])
+        folder=folders.get(prefix)
+        if folder is None:
+            try:folder=stat.S_ISDIR(stat_of(os.path.join(str(root),*parts[:index])).st_mode)
+            except (FileNotFoundError,NotADirectoryError):folder=False
+            folders[prefix]=folder
+        if not folder:return False
+    return True
+def compare_entry(state,root,name,display,expected,translation,stat_of,read_link,folders):
     kind,uid,gid,mode,link,capability=expected
     path=os.path.join(str(root),*name.split('/'))
-    try:info=stat_of(path)
-    except FileNotFoundError:
+    if not ownership_reachable(root,name,folders,stat_of):
         ownership_note(state,'missing',display,kind,'missing');return
+    try:info=stat_of(path)
+    except (FileNotFoundError,NotADirectoryError):
+        folders[name]=False
+        ownership_note(state,'missing',display,kind,'missing');return
+    folders[name]=stat.S_ISDIR(info.st_mode)
     if kind=='hardlink':
+        link=posixpath.normpath(link) if link else ''
+        if not link or link.startswith('/') or link.split('/')[0]=='..' or not ownership_reachable(root,link,folders,stat_of):
+            ownership_note(state,'hardlink',display,'linked','separate');return
         try:target=stat_of(os.path.join(str(root),*link.split('/')))
-        except FileNotFoundError:
+        except (FileNotFoundError,NotADirectoryError):
             ownership_note(state,'hardlink',display,'linked','separate');return
         if (info.st_dev,info.st_ino)!=(target.st_dev,target.st_ino):ownership_note(state,'hardlink',display,'linked','separate')
         return
@@ -86,13 +116,14 @@ def ownership_compare(state,archives,root,destination,translation=None,stat_of=o
     if state['partial']:return state
     entries=expected_entries(archives if isinstance(archives,list) else [archives],state)
     label=str(destination or '').strip('/')
+    folders={}
     for name,expected in entries.items():
         if state['clock']()>state['deadline']:
             state['partial']=True;return state
         if expected[0] is None:continue
         parts=name.split('/')[1:]
         display=posixpath.join(label,*parts) if parts else (label or '.')
-        compare_entry(state,root,name,display,expected,translation,stat_of,read_link)
+        compare_entry(state,root,name,display,expected,translation,stat_of,read_link,folders)
         state['compared']+=1
     return state
 def ownership_summary(state):

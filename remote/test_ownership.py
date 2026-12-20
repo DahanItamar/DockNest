@@ -27,6 +27,8 @@ class Disk:
         if target is not None:self.links[os.path.join(self.root,*name.split('/'))]=target
     def lstat(self,path):
         self.calls.append(('lstat',path))
+        parent=os.path.dirname(path)
+        if parent in self.entries and not stat.S_ISDIR(self.entries[parent].st_mode):raise NotADirectoryError(20,'Not a directory',path)
         if path not in self.entries:raise FileNotFoundError(path)
         return self.entries[path]
     def readlink(self,path):
@@ -125,12 +127,47 @@ class Ownership(unittest.TestCase):
         with patch.object(helper,'OWNERSHIP_LIMIT',2):summary=self.compare(APP)
         self.assertTrue(summary['partial']);self.assertEqual(summary['compared'],2);self.assertEqual(helper.ownership_status(summary),'noted')
         self.assertTrue(helper.ownership_detail(summary).endswith('stopped at the size or time limit'))
-        ticks=iter([0,0,999,999,999,999,999,999,999])
+        ticks=iter([0,0,0,999,999,999,999,999,999,999])
         summary=self.compare(APP,state=helper.ownership_state(clock=lambda:next(ticks)))
         self.assertTrue(summary['partial']);self.assertEqual(summary['compared'],1)
 
+    def test_reading_archive_headers_counts_against_the_time_limit(self):
+        base=pathlib.Path(self.directory.name)
+        big=write_tar(base/'big.tar',[member('data','folder',mode=0o755)]+[member('data/f%05d'%n) for n in range(2500)])
+        ticks=iter([0,0]+[999]*10)
+        state=helper.ownership_state(clock=lambda:next(ticks))
+        entries=helper.expected_entries([big],state)
+        self.assertTrue(state['partial']);self.assertEqual(len(entries),1000)
+        ticks=iter([0]+[999]*10)
+        summary=self.compare(None,archives=[big],state=helper.ownership_state(clock=lambda:next(ticks)))
+        self.assertTrue(summary['partial']);self.assertEqual(summary['compared'],0);self.assertEqual(self.disk.calls,[])
+
+    def test_a_folder_a_later_level_replaced_with_a_link_or_file_drops_its_old_children(self):
+        base=pathlib.Path(self.directory.name)
+        level0=write_tar(base/'level0.tar',[member('data','folder',mode=0o755,pax={'GNU.dumpdir':'Dx\0Dy\0'}),member('data/x','folder',mode=0o755,pax={'GNU.dumpdir':'Yf\0'}),member('data/x/f'),member('data/y','folder',mode=0o755,pax={'GNU.dumpdir':'Yf\0'}),member('data/y/f')])
+        level1=write_tar(base/'level1.tar',[member('data','folder',mode=0o755,pax={'GNU.dumpdir':'Yx\0Dy\0'}),member('data/x','link',link='y')])
+        self.assertEqual(sorted(helper.expected_entries([level0,level1],helper.ownership_state())),['data','data/x','data/y','data/y/f'])
+        level2=write_tar(base/'level2.tar',[member('data','folder',mode=0o755,pax={'GNU.dumpdir':'Yy\0Dx\0'}),member('data/y')])
+        self.assertEqual(sorted(helper.expected_entries([level0,level2],helper.ownership_state())),['data','data/x','data/x/f','data/y'])
+
+    def test_children_under_a_restored_link_or_file_are_missing_and_never_looked_up_through_it(self):
+        self.disk.put('data',FOLDER,mode=0o755);self.disk.put('data/sub',LINK,mode=0o777,target='/etc');self.disk.put('data/other',FOLDER,mode=0o755)
+        archive=[member('data','folder',mode=0o755),member('data/sub','folder',mode=0o755),member('data/sub/a'),member('data/sub/deep','folder',mode=0o755),member('data/sub/deep/b'),member('data/other','folder',mode=0o755),member('data/other/c')]
+        self.disk.entries[os.path.join(str(self.root),'data','other')]=SimpleNamespace(st_mode=FILE|0o644,st_uid=1000,st_gid=1000,st_ino=9,st_dev=7)
+        summary=self.compare(archive)
+        self.assertEqual(summary['counts']['type'],2);self.assertEqual(summary['counts']['missing'],4);self.assertEqual(summary['compared'],7)
+        looked=[call[1] for call in self.disk.calls if call[0]=='lstat']
+        self.assertFalse([path for path in looked if path.startswith(os.path.join(str(self.root),'data','sub')+os.sep)],looked)
+        self.assertFalse([call for call in self.disk.calls if call[0]=='readlink'])
+
+    def test_a_hard_link_that_points_outside_the_folder_is_not_looked_up(self):
+        self.disk.put('data',FOLDER,mode=0o755);self.disk.put('data/a')
+        summary=self.compare([member('data','folder',mode=0o755),member('data/a','hardlink',link='../outside')])
+        self.assertEqual(summary['counts']['hardlink'],1)
+        self.assertFalse([call for call in self.disk.calls if 'outside' in call[1]])
+
     def test_samples_are_capped_and_paths_lose_control_and_direction_characters(self):
-        names=['data']+['data/f%02d\u202e\x07'%n for n in range(30)]
+        names=['data']+['data/f%02d\u202e\x07\u061c\u2028\u2029'%n for n in range(30)]
         self.disk.put('data',FOLDER,mode=0o755)
         for name in names[1:]:self.disk.put(name,uid=0,mode=0o644)
         summary=self.compare([member('data','folder',mode=0o755)]+[member(name) for name in names[1:]])

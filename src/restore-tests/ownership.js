@@ -4,7 +4,7 @@ export const OWNERSHIP_CATEGORIES = Object.freeze(['owner', 'group', 'mode', 'ty
 const STRIPS = Object.freeze(['setuid', 'setgid', 'capability']);
 const MAX_FINDINGS = 20;
 const whole = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
-const text = (value, max) => String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, max);
+const text = (value, max) => String(value ?? '').replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '').slice(0, max);
 const parse = value => { try { const parsed = JSON.parse(value); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } };
 
 export function saveOwnership(testId, summary) {
