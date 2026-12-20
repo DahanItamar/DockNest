@@ -9,9 +9,9 @@ const offsetAt = (ms, zone) => {
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
 };
 
-function nextClockChange(ms, zone) {
+export function nextClockChange(ms, zone, horizon = 3 * DAY_MS) {
   const before = offsetAt(ms, zone);
-  for (let low = ms, high = ms + HOUR_MS; high <= ms + 3 * DAY_MS; low = high, high += HOUR_MS) {
+  for (let low = ms, high = ms + HOUR_MS; high <= ms + horizon; low = high, high += HOUR_MS) {
     if (offsetAt(high, zone) === before) continue;
     let lo = low, hi = high;
     while (hi - lo > 1000) { const mid = Math.floor((lo + hi) / 2); if (offsetAt(mid, zone) === before) lo = mid; else hi = mid; }
@@ -27,7 +27,7 @@ export function resumeAfter(schedule, zone, lastMs, onFailure) {
   try { change = nextClockChange(lastMs, zone); } catch { }
   for (const from of [change, lastMs + 60_000, lastMs + HOUR_MS, lastMs + 2 * HOUR_MS, lastMs + DAY_MS]) {
     if (from === null) continue;
-    try { const next = attemptAfter(schedule, zone, from); if (next.getTime() > lastMs) return next; } catch { if (onFailure) onFailure(); }
+    try { const next = attemptAfter(schedule, zone, from); if (next.getTime() > lastMs) return next; } catch { if (onFailure && onFailure() === false) return null; }
   }
   return null;
 }

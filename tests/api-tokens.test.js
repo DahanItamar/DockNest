@@ -91,7 +91,7 @@ test('migration 30 only adds the token tables, is compatible, and a v29 database
   migrate(old, { file: join(directory, 'old.sqlite'), list: migrations.filter(item => item.version <= 29), log: () => {} });
   old.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,role) VALUES('u','x@example.invalid','h','s','[]',1,'2026-01-01','admin')").run();
   const before = old.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all().map(row => row.name);
-  migrate(old, { file: join(directory, 'old.sqlite'), log: () => {} });
+  migrate(old, { file: join(directory, 'old.sqlite'), list: migrations.filter(item => item.version <= 30), log: () => {} });
   const added = old.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all().map(row => row.name).filter(name => !before.includes(name) && !name.startsWith('sqlite_autoindex')).sort();
   assert.deepEqual(added, ['api_token_runs', 'api_token_runs_test', 'api_token_runs_token', 'api_token_sites', 'api_tokens', 'api_tokens_expiry'].filter(name => !before.includes(name)).sort());
   assert.equal(old.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1);

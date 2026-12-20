@@ -14,6 +14,7 @@ import { cleanupHeld } from '../cleanup-hold.js';
 import { launchHeld } from '../launches/hold.js';
 import { provenKeys, restoredKeysRequest, compareRestoredKeys, KEY_CHANGED_CHECK } from '../keys-safe/restored.js';
 import { markVerified } from '../keys-safe/store.js';
+import { saveOwnership } from './ownership.js';
 
 export const STEPS = Object.freeze(['check_space', 'copy_backup', 'restore_copy', 'start_containers', 'check_health', 'clean_up']);
 export const LABELS = Object.freeze({ check_space: 'Check space', copy_backup: 'Copy backup', restore_copy: 'Restore copy', start_containers: 'Start containers', check_health: 'Check health', clean_up: 'Clean up' });
@@ -38,8 +39,8 @@ export function plainReason(text, fallback = 'The test could not finish.') {
   value = value.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]').replace(/(?:\/[\w.@%+-]+){2,}\/?/g, '[path]');
   return value.length > 300 ? value.slice(0, 297) + '...' : value;
 }
-const CHECK_KINDS = new Set(['package', 'authentic', 'running', 'health', 'stable', 'database', 'sqlite', 'dump', 'http', 'static-files', 'keys', 'runtime-socket']);
-const CHECK_STATUS = new Set(['passed', 'failed', 'skipped', 'not-configured']);
+const CHECK_KINDS = new Set(['package', 'authentic', 'running', 'health', 'stable', 'database', 'sqlite', 'dump', 'http', 'static-files', 'keys', 'runtime-socket', 'ownership']);
+const CHECK_STATUS = new Set(['passed', 'failed', 'skipped', 'not-configured', 'noted']);
 function cleanChecks(list) {
   const checks = [];
   for (const item of Array.isArray(list) ? list : []) {
@@ -352,6 +353,7 @@ const STEP_RUNNERS = {
     const proof = provenKeys(db.prepare('SELECT manifest FROM backups WHERE id=?').get(test.backup_id)?.manifest), proven = proof.comparable ? proof.keys : [];
     const answer = await call(test, { operation: 'restore-test-run', phase: 'restore', testId: test.id, plaintextChecksum: test.progress.plaintextChecksum, ...(test.progress.chain ? { chain: test.progress.chain } : {}), limits: helperLimits(test), ...(proven.length ? { keys: restoredKeysRequest(proven, proof.serverId) } : {}) }, signal);
     if (!verdict(test, 'restore_copy', answer)) return;
+    saveOwnership(test.id, answer.ownership);
     let keysVerified = [];
     if (proof.keys.length && !proof.comparable && answer.kind !== 'static') addChecks(test, [KEY_CHANGED_CHECK]);
     if (proven.length && answer.kind !== 'static') {

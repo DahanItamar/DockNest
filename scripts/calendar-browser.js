@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
+import { addDays } from '../web/calendar/calendar-model.js';
 
 const shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
@@ -31,7 +32,7 @@ for (const [name, server] of [['wiki', 'server-a'], ['photos', 'server-a'], ['sh
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(sites[name], servers[server], name, JSON.stringify({ containers: [name] }), iso(now - 400 * 86400_000));
 }
 db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(sites['old-app'], iso(now - 86400_000));
-for (const [name, schedule] of [['wiki', '0 2 * * *'], ['photos', '10 2 * * *'], ['shop-db', '30 2 * * *'], ['blog', '0 3 * * *']]) db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,'UTC',7)").run(sites[name], schedule);
+for (const [name, schedule] of [['wiki', '0 2 * * *'], ['photos', '10 2 * * *'], ['shop-db', '30 2 * * *'], ['blog', '0 3 * * *']]) db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)").run(sites[name], schedule, name === 'blog' ? 'America/New_York' : 'UTC');
 const job = (name, status, finished, error = null, type = 'backup') => {
   const jobId = id(), end = Date.parse(finished);
   db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at,error) VALUES(?,?,?,?,?,?,?,?,?)').run(jobId, sites[name], type, status, status === 'completed' ? 'completed' : 'failed', iso(end - 120_000), iso(end - 60_000), finished, error);
@@ -39,7 +40,7 @@ const job = (name, status, finished, error = null, type = 'backup') => {
 };
 for (const [offset, shop] of [[-1, 'failed'], [-5, 'completed'], [-6, 'completed']]) {
   job('wiki', 'completed', at(offset, 2, 1)); job('photos', 'completed', at(offset, 2, 11));
-  job('shop-db', shop, at(offset, 2, 31), shop === 'failed' ? 'Target is full' : null); job('blog', 'completed', at(offset, 3, 1));
+  job('shop-db', shop, at(offset, 2, 31), shop === 'failed' ? 'Target is full: no space left on device' : null); job('blog', 'completed', at(offset, 3, 1));
 }
 job('blog', 'recovery_required', at(-3, 3, 1), 'Remote recovery needs review');
 job('wiki', 'completed', at(-3, 2, 1));
@@ -83,6 +84,18 @@ const show = async (page, date) => {
   return page.locator(`.cal-cell[data-date="${date}"]`);
 };
 const pick = async (page, date) => { const cell = await show(page, date); await cell.click(); await page.locator('.cal-day .cal-items, .cal-day .empty-state').first().waitFor(); return cell; };
+const noOverlap = async (page, label) => {
+  const bad = await page.evaluate(() => {
+    const panel = document.querySelector('.cal-day').getBoundingClientRect();
+    return [...document.querySelectorAll('.cal-day .cal-item')].filter(item => {
+      const what = item.querySelector('.cal-what').getBoundingClientRect(), status = item.querySelector('.cal-status').getBoundingClientRect(), text = item.querySelector('.cal-what small').getBoundingClientRect();
+      const beside = status.top < what.bottom && status.bottom > what.top;
+      return (beside && text.right > status.left + 0.5) || text.right > panel.right + 0.5 || status.right > panel.right + 0.5 || item.scrollWidth > item.clientWidth + 1;
+    }).map(item => item.innerText.replace(/\s+/g, ' '));
+  });
+  assert.deepEqual(bad, [], `${label}: day rows overlap or clip`);
+};
+const focusedDate = page => page.evaluate(() => document.activeElement?.dataset?.date ?? null);
 const noClipping = async (page, label) => {
   const bad = await page.evaluate(() => [...document.querySelectorAll('.cal-cell')].filter(cell => { const box = cell.getBoundingClientRect(); return [...cell.querySelectorAll('.cal-result,.cal-count,.cal-word')].some(part => { const rect = part.getBoundingClientRect(); return rect.width && (rect.right > box.right + 0.5 || rect.bottom > box.bottom + 0.5 || part.scrollWidth > part.clientWidth + 1); }); }).map(cell => cell.dataset.date));
   assert.deepEqual(bad, [], `${label}: cell text clips on ${bad.join(', ')}`);
@@ -122,7 +135,8 @@ try {
     const rows = page.locator('.cal-day .cal-item');
     assert.equal(await rows.count(), 4);
     assert.match(await page.locator('.cal-day-head').innerText(), /1 of 4 failed/);
-    assert.match(await rows.nth(2).innerText(), /shop-db[\s\S]*server-a[\s\S]*Target is full[\s\S]*Failed/);
+    assert.match(await rows.nth(2).innerText(), /shop-db[\s\S]*server-a[\s\S]*Target is full: no space left on device[\s\S]*Failed/);
+    await noOverlap(page, 'desktop failed day');
     assert.match(await rows.nth(0).innerText(), /02:01[\s\S]*wiki[\s\S]*1 min[\s\S]*Succeeded/);
 
     await rows.nth(2).click();
@@ -131,8 +145,25 @@ try {
     assert.match(await dialog.innerText(), /Target is full/);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
+    assert.match(await page.evaluate(() => document.activeElement?.closest('.cal-item')?.innerText ?? ''), /shop-db/, 'focus returns to the row that opened the job');
+    await rows.nth(2).dblclick();
+    await dialog.waitFor();
+    await page.waitForTimeout(700);
+    assert.equal(await page.getByRole('dialog').count(), 1, 'a double click leaves the job open');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await pick(page, dateOf(-3));
+    await noOverlap(page, 'desktop review day');
 
     await pick(page, dateOf(1));
+    assert.match(await page.locator('.cal-day').innerText(), /schedule 03:00 New York/, 'a schedule in another zone says so');
+    assert.match(await page.locator('.cal-day-head').innerText(), /4 scheduled/);
+    await page.route('**/api/calendar/day?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, items: body.items.map(item => ({ ...item, timezone: 'Not/AZone' })) } }); });
+    await pick(page, dateOf(2));
+    await pick(page, dateOf(1));
+    assert.equal(await page.locator('.cal-day .cal-item').count(), 4, 'a schedule zone this browser does not know does not break the page');
+    assert.doesNotMatch(await page.locator('.cal-day').innerText(), /schedule \d\d:\d\d/);
+    await page.unroute('**/api/calendar/day?*');
     assert.equal(await page.locator('.cal-day .cal-item').count(), 4);
     assert.match(await page.locator('.cal-day').innerText(), /Scheduled/);
     assert.equal(await page.locator('button.cal-item').count(), 0, 'planned runs are not clickable');
@@ -164,6 +195,20 @@ try {
     assert.equal(await page.locator('.cal-day').count(), 1, 'Today opens today');
 
     await pick(page, dateOf(-1));
+    assert.equal(await page.locator('.cal-cell[tabindex="0"]').count(), 1, 'one day is in the tab order');
+    await page.locator(`.cal-cell[data-date="${dateOf(-1)}"]`).focus();
+    for (const [key, step] of [['ArrowRight', 1], ['ArrowLeft', -1], ['ArrowUp', -7]]) {
+      await page.keyboard.press(key);
+      await page.waitForFunction(date => document.activeElement?.dataset?.date === date, addDays(dateOf(-1), step));
+      await page.keyboard.press(key === 'ArrowUp' ? 'ArrowDown' : key === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft');
+      await page.waitForFunction(date => document.activeElement?.dataset?.date === date, dateOf(-1));
+    }
+    await page.keyboard.press('Enter');
+    await page.locator('.cal-day .cal-items').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cal-day').count(), 0, 'Escape closes the day');
+    assert.equal(await focusedDate(page), dateOf(-1), 'focus returns to the selected day');
+    await pick(page, dateOf(-1));
     const link = page.locator('.cal-day').getByRole('button', { name: 'Open in Jobs' });
     const [panelBox, linkBox] = [await page.locator('.cal-day').boundingBox(), await link.boundingBox()];
     assert.ok(linkBox.x - panelBox.x >= 12, 'Open in Jobs is not flush with the panel edge');
@@ -171,6 +216,13 @@ try {
     await page.getByRole('tab', { name: 'Jobs' }).waitFor();
     assert.equal(await page.getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.cal').count(), 0);
+    const view = page.getByRole('button', { name: 'View job' }).first();
+    await view.evaluate(element => { element.dataset.qa = 'opener'; });
+    await view.click();
+    await page.getByRole('dialog', { name: 'Job details' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset?.qa ?? null), 'opener', 'focus returns to the Jobs list button');
     await page.getByRole('tab', { name: 'Calendar' }).click();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Dashboard/ }).click();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Jobs/ }).click();
@@ -192,6 +244,10 @@ try {
       await page.waitForFunction(() => { const top = document.querySelector('.cal-day').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 }).catch(() => assert.fail('the day panel scrolls into view on a phone'));
     }
     await noClipping(page, `${scheme} ${width} with a day open`);
+    await noOverlap(page, `${scheme} ${width}`);
+    await pick(page, dateOf(-3));
+    await noOverlap(page, `${scheme} ${width} review day`);
+    await pick(page, dateOf(-1));
     await shoot(page, `calendar-${scheme}-${width}.png`);
     if (width >= 600) {
       await pick(page, dateOf(1));

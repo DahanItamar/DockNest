@@ -26,6 +26,7 @@ The same events as the external alerts (see [alerts](alerts.md)), for every admi
 | Disk low | warning |
 | Certificate expiring | warning (expired: error) |
 | Update available | info |
+| Delete protection lost | warning |
 | Old backups removed for a space limit | info |
 
 Titles and bodies are built from the alert messages, so they hold only names you typed (app, server, destination) and a time. Never a host, address, path, token, log or error text. A last pass removes anything that looks like one.
