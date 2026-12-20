@@ -30,6 +30,12 @@ function problems() {
   }
   return { count, items };
 }
+export function storageCheckPulse() {
+  const row = db.prepare('SELECT id,state,total FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT 1').get();
+  if (!row) return { activeId: null, runId: null, state: 'none', done: 0, total: 0 };
+  const live = row.state === 'running';
+  return { activeId: live ? row.id : null, runId: row.id, state: row.state, done: live ? db.prepare("SELECT COUNT(*) AS n FROM storage_check_items WHERE run_id=? AND state NOT IN ('pending','checking')").get(row.id).n : row.total, total: row.total };
+}
 export function storageCheckView() {
   const active = activeRun(), recent = db.prepare("SELECT * FROM storage_check_runs WHERE state<>'running' ORDER BY finished_at DESC,id DESC LIMIT 5").all();
   return { settings: settingsView(), estimate: estimate(), active: active ? runView(active) : null, last: recent[0] ? runView(recent[0]) : null, runs: recent.map(runView), targets: targetViews(), problems: problems() };

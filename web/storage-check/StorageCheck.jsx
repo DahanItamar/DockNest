@@ -9,7 +9,6 @@ import '../self-backup.css';
 import './storage-check.css';
 
 export const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const POLL_MS=5000;
 const plural=(count,word)=>count.toLocaleString()+' '+word+(count===1?'':'s');
 const ordinal=day=>day+(day%10===1&&day!==11?'st':day%10===2&&day!==12?'nd':day%10===3&&day!==13?'rd':'th');
 export const scheduleText=settings=>!settings?.enabled?'Off':(settings.cadence==='monthly'?'Monthly, the '+ordinal(settings.day):'Weekly, '+DAYS[settings.day])+' '+settings.time+' UTC';
@@ -22,11 +21,11 @@ export function resultText(counts){
 const readAny=counts=>['passed','damaged','missing','unreachable','skipped'].some(key=>counts[key]>0);
 const lastText=last=>!last?'Never':last.state==='stopped'&&!readAny(last)?'Stopped '+age(last.finishedAt)+' before any backup was read':(last.state==='stopped'?'Stopped ':'')+age(last.finishedAt)+' · '+resultText(last);
 
-export function useStorageCheck(api,onSessionExpired=()=>{}){
+export function useStorageCheck(api,onSessionExpired=()=>{},pulse=null){
  const [view,setView]=useState(null),[error,setError]=useState('');
  const load=useCallback(()=>api('/storage-checks').then(next=>{setView(next);setError('');return next;}).catch(failure=>{if(failure.status===401)onSessionExpired();else setError('The storage check status is not available right now.');return null;}),[api]);
- useEffect(()=>{load();},[load]);
- useEffect(()=>{if(!view?.active)return;const timer=setTimeout(()=>{if(document.visibilityState!=='hidden')load();},POLL_MS),back=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',back);return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',back);};},[view,load]);
+ const moved=pulse?[pulse.runId,pulse.state,pulse.done,pulse.total].join(':'):'';
+ useEffect(()=>{load();},[load,moved]);
  return {view,error,reload:load};
 }
 
@@ -69,15 +68,15 @@ function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){
  </dialog>;
 }
 
-function DamagedTable({items,count,busy,onBackup}){
+function DamagedTable({items,count,busy,onBackup,onRetry}){
  return <section className="card sc-damaged" id="sc-damaged" tabIndex={-1} aria-labelledby="sc-damaged-title"><div className="card-body"><h2 className="card-title" id="sc-damaged-title">Damaged backups</h2>
   <DataTable headers={['Backup','Taken','Storage','Result','Size','Action']} columns={[null,'17%','18%','22%','10%','15%']} numeric={[4]}>{items.map(item=><tr key={item.backupId+item.targetId}>
    <td><b title={item.siteName}>{item.siteName}</b><small>{item.serverName}</small></td>
    <td>{formatDate(item.capturedAt,{dateOnly:true})}<small>{new Date(item.capturedAt).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</small></td>
    <td><span title={item.targetName}>{item.targetName}</span><small>{item.role==='copy'?'Copy':'Main backup'}</small></td>
-   <td><StatusLabel state="failed">{item.state==='missing'?'Missing':'Damaged'}</StatusLabel><small>{item.state==='missing'?'The file is gone from the storage.':'It no longer matches its fingerprint.'}</small></td>
+   <td><StatusLabel state="failed">{item.state==='missing'?'Missing':'Damaged'}</StatusLabel><small>{item.state==='missing'?'The file is gone from the storage.':'It no longer matches its fingerprint.'}{item.role==='copy'?'':' It stays until a new backup replaces it and retention removes it.'}</small></td>
    <td className="num">{formatBytes(item.size)}</td>
-   <td><button type="button" aria-disabled={busy||undefined} aria-label={'Back up '+item.siteName+' again'} onClick={()=>onBackup(item)}>Back up again</button></td>
+   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry the copy of '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up '+item.siteName+' again'} onClick={()=>onBackup(item)}>Back up again</button>}</td>
   </tr>)}</DataTable>
   {count>items.length&&<p className="t-caption">Showing the newest {items.length.toLocaleString()} of {count.toLocaleString()}.</p>}
  </div></section>;
@@ -97,7 +96,7 @@ export function StorageCheck({api,check,onSessionExpired}){
  const showDamaged=()=>{const table=document.getElementById('sc-damaged');table?.scrollIntoView?.({block:'start'});table?.focus();};
  const percent=active&&active.total?Math.round(active.done/active.total*100):0;
  return <>
-  {count>0&&<AlertPanel variant="error" title={count===1?'1 backup is damaged':count+' backups are damaged'} action={<button type="button" className="link-action sc-show" onClick={showDamaged}>{count===1?'Show damaged backup':'Show damaged backups'}</button>}>{count===1?'It no longer matches its saved fingerprint or is missing, so it may not restore.':'They no longer match their saved fingerprints or are missing, so they may not restore.'} Back up the app again to replace it.</AlertPanel>}
+  {count>0&&<AlertPanel variant="error" title={count===1?'1 backup is damaged':count+' backups are damaged'} action={<button type="button" className="link-action sc-show" onClick={showDamaged}>{count===1?'Show damaged backup':'Show damaged backups'}</button>}>{count===1?'It no longer matches its saved fingerprint or is missing, so it may not restore.':'They no longer match their saved fingerprints or are missing, so they may not restore.'} Back up the app again or retry the copy to replace it.</AlertPanel>}
   <section className="card sc-panel" aria-labelledby="sc-title"><div className="card-body">
    <div className="sc-head"><span className="icon-chip"><ShieldCheck size={20} stroke={1.75} aria-hidden="true"/></span><div><h2 className="card-title" id="sc-title">Storage check</h2><p className="t-caption">Reads every backup and copy and compares it with its saved fingerprint, so damage is found before you need a restore.</p></div></div>
    <dl className="def-list sc-facts">
@@ -112,7 +111,7 @@ export function StorageCheck({api,check,onSessionExpired}){
   </div>
   <div className="card-footer storage-card-actions"><button type="button" className="link-action" aria-disabled={busy||undefined} onClick={()=>{if(!busy)setEditing(true);}}>Schedule check</button>{active?<button type="button" aria-disabled={busy||undefined} onClick={()=>act(()=>api('/storage-checks/runs/'+active.id+'/stop',{}),'Storage check stopped.')}>Stop check</button>:<button type="button" aria-disabled={busy||!estimate.items||undefined} onClick={()=>{if(estimate.items)act(()=>api('/storage-checks/runs',{}),'Storage check started.');}}>Check now</button>}</div>
   </section>
-  {count>0&&<DamagedTable items={problems.items} count={count} busy={busy} onBackup={item=>act(()=>api('/sites/'+item.siteId+'/backup',{}),'Backup queued for '+item.siteName+'.')}/>}
+  {count>0&&<DamagedTable items={problems.items} count={count} busy={busy} onBackup={item=>act(()=>api('/sites/'+item.siteId+'/backup',{}),'Backup queued for '+item.siteName+'.')} onRetry={item=>act(()=>api('/backups/'+encodeURIComponent(item.backupId)+'/copies/'+encodeURIComponent(item.targetId)+'/retry',{}),'Copy of '+item.siteName+' to '+item.targetName+' queued again.')}/>}
   {editing&&<ScheduleDialog api={api} settings={settings} onSessionExpired={onSessionExpired} onClose={()=>setEditing(false)} onSaved={async message=>{setEditing(false);setNotice(message);await reload();}}/>}
  </>;
 }

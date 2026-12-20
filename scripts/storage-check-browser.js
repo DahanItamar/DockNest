@@ -39,8 +39,8 @@ const offsite = target('offsite-bucket'), archive = target('archive-bucket'), na
 seed(offsite, 'shop-db', 10, 12 * GB); seed(offsite, 'wiki', 23, 4 * GB);
 seed(archive, 'crm', 20, 20 * GB); seed(archive, 'docs', 13, 4 * GB);
 seed(nas, 'chat', 1, 260 * GB); seed(nas, 'media', 1, 260 * GB);
-const limit = (targetId, bytes, state = 'ok', reason = null) => db.prepare('INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,checked_at,updated_at) VALUES(?,?,?,?,?,?)').run(targetId, bytes, state, reason, iso(now), iso(now));
-limit(offsite, 500 * GB); limit(archive, 500 * GB); limit(nas, 500 * GB, 'unmet', 'protected');
+const limit = (targetId, bytes, kept, state = 'ok', reason = null) => db.prepare('INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,protected_bytes,checked_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(targetId, bytes, state, reason, kept, iso(now), iso(now));
+limit(offsite, 500 * GB, 16 * GB); limit(archive, 500 * GB, 24 * GB); limit(nas, 500 * GB, 520 * GB, 'unmet', 'protected');
 const damaged = backups.find(item => item.targetId === archive && item.siteId === 'crm');
 db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(damaged.backupId);
 const runId = randomUUID(), checked = backups.filter(item => item.targetId !== nas), finished = iso(now - 2 * HOUR);
@@ -79,7 +79,8 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'sc-damaged');
     const row = page.locator('#sc-damaged tbody tr');
     assert.equal(await row.count(), 1);
-    assert.match(await row.innerText(), /crm[\s\S]*server-a[\s\S]*archive-bucket[\s\S]*Damaged[\s\S]*20 GB/);
+    assert.match(await row.innerText(), /crm[\s\S]*server-a[\s\S]*archive-bucket[\s\S]*Damaged[\s\S]*It stays until a new backup replaces it and retention removes it\.[\s\S]*20 GB[\s\S]*Back up again/);
+    assert.equal(await row.locator('td').evaluateAll(cells => cells.every(cell => cell.scrollHeight <= cell.clientHeight + 1 && [...cell.querySelectorAll('small')].every(note => note.scrollWidth <= note.clientWidth + 1))), true, 'no text in the damaged list is cut off');
     assert.match(await card(page, 'archive-bucket').locator('.sc-last').innerText(), /Last checked 2 hours ago\s+1 damaged, 32 OK/);
     assert.match(await card(page, 'offsite-bucket').locator('.sc-last').innerText(), /33 backups OK/);
     assert.match(await card(page, 'nas-bucket').locator('.sc-last').innerText(), /Never checked/);
@@ -171,10 +172,27 @@ try {
       await limitDialog.waitFor({ state: 'detached' });
       await card(page, 'offsite-bucket').getByText('Space limit removed from offsite-bucket.').waitFor();
       assert.equal(await card(page, 'offsite-bucket').locator('.sl-usage').count(), 0);
-      limit(offsite, 500 * GB);
+      limit(offsite, 500 * GB, 16 * GB);
     }
     await context.close();
   }
+  const copied = backups.filter(item => item.siteId === 'shop-db').at(-1);
+  db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,last_error,alerted,created_at,updated_at) VALUES(?,?,?,'gave_up',1,?,1,?,?)").run(copied.backupId, archive, `s3:${archive}:/docknest/server-a/shop-db/${copied.backupId}.enc`, 'The copy no longer matches its fingerprint.', iso(now), iso(now));
+  db.prepare("INSERT INTO storage_check_items(run_id,backup_id,target_id,role,path,size,state,checked_at) VALUES(?,?,?,'copy',?,?,'damaged',?)").run(runId, copied.backupId, archive, 'fixture', copied.size, finished);
+  {
+    const { context, page } = await open('light');
+    await page.getByRole('alert').filter({ hasText: '2 backups are damaged' }).waitFor();
+    const copyRow = page.locator('#sc-damaged tbody tr', { hasText: 'shop-db' });
+    assert.match(await copyRow.innerText(), /archive-bucket[\s\S]*Copy[\s\S]*Damaged[\s\S]*Retry copy/);
+    assert.doesNotMatch(await copyRow.innerText(), /It stays until/);
+    await shot(page, 'storage-check-retry-copy', 1280, 'light');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await copyRow.getByRole('button', { name: 'Retry the copy of shop-db to archive-bucket' }).click();
+    await page.getByText('Copy of shop-db to archive-bucket queued again.').waitFor();
+    assert.equal(db.prepare('SELECT status FROM backup_copies WHERE backup_id=? AND target_id=?').get(copied.backupId, archive).status, 'pending');
+    await page.getByRole('alert').filter({ hasText: '1 backup is damaged' }).waitFor();
+    await context.close();
+  }
   assert.deepEqual(errors, []);
-  console.log('Synthetic storage check and space limit UI passed: damaged banner and table, card results, schedule dialog, check now and stop, limit bar tones, unmet panel, limit validation, confirm step and removal, light and dark at 1280 and 390. Fake data only.');
+  console.log('Synthetic storage check and space limit UI passed: damaged banner and table, retry of a damaged copy, card results, schedule dialog, check now and stop, limit bar tones, unmet panel, limit validation, confirm step and removal, light and dark at 1280 and 390. Fake data only.');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); }

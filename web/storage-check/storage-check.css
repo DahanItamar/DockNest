@@ -19,7 +19,7 @@
 .sc-damaged:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .sc-damaged .card-title{margin:0 0 8px}
 .sc-damaged td b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--heading)}
-.sc-damaged td{white-space:normal;overflow-wrap:anywhere}
+.sc-damaged .data-table td{height:auto;min-height:var(--row-height);padding-block:12px;white-space:normal;overflow-wrap:anywhere}
 .sc-damaged td small{display:block;color:var(--text-muted);font-size:var(--fs-caption);line-height:var(--lh-caption)}
 .sc-damaged td>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sc-damaged td button{white-space:nowrap}

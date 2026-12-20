@@ -263,6 +263,22 @@ test('API: operators see and start checks, only admins change the schedule, and 
 });
 
 const keyOfCopy = backupId => copyRow(backupId).path.replace(/^s3:[^:]+:\//, '');
+test('the app state carries a small storage check summary so the page reloads only when a check moves on', async () => {
+  const admin = session('admin');
+  const siteId = site('pulse');
+  await publish(siteId); await publish(siteId);
+  const pulse = async () => (await admin('GET', '/state')).body.storageCheck;
+  const idle = await pulse();
+  assert.equal(idle.activeId, null);
+  const run = check.startRun('manual', 'admin');
+  const started = await pulse();
+  assert.deepEqual([started.activeId, started.state, started.done], [run.id, 'running', 0]);
+  assert.ok(started.total >= 2);
+  await runCheck();
+  const finished = await pulse();
+  assert.deepEqual([finished.activeId, finished.state, finished.done, finished.total], [null, 'completed', started.total, started.total]);
+  assert.deepEqual(Object.keys(finished).sort(), ['activeId', 'done', 'runId', 'state', 'total']);
+});
 test('retrying a damaged copy keeps the old copy when the source cannot be authenticated', async () => {
   const siteId = site('retry-source');
   siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
