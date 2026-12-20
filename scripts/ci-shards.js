@@ -1,8 +1,8 @@
 
-export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'keys-safe', 'api-tokens', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'capture-failures', 'self-heal']);
+export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'keys-safe', 'api-tokens', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'capture-failures', 'self-heal']);
 export const LINUX_SHARDS = Object.freeze({
   1: ['restore-check', 'stack-managers', 'helper-runtime', 'safe-edit'],
-  2: ['s3', 'copies', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
+  2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
   3: ['redis', 'milestones', 'online-dumps', 'keys-safe', 'api-tokens'],
   4: ['move', 'incremental'],
   5: ['emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],
@@ -10,7 +10,7 @@ export const LINUX_SHARDS = Object.freeze({
 
 export const BROWSER_SHARDS = Object.freeze({
   1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal'],
-  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit'],
+  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit', 'rtl-names'],
   3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'api-tokens'],
   4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar'],
 });

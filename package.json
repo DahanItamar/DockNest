@@ -36,7 +36,7 @@
     "docs:screenshots": "node scripts/readme-screenshots.js",
     "docs:demo": "node scripts/readme-demo.js",
     "test:self-backup": "node scripts/self-backup-browser.js",
-    "test:storage": "node scripts/storage-browser.js",
+    "test:storage": "node scripts/storage-browser.js && node scripts/storage-check-browser.js",
     "test:notifications": "node --no-addons scripts/notifications-browser.js",
     "test:clients-drives": "node --no-addons scripts/clients-drives-browser.js",
     "test:storage-report": "node scripts/storage-report-browser.js",
@@ -72,6 +72,7 @@
     "test:nas": "node scripts/nas-browser.js",
     "test:backup-defaults": "node scripts/backup-defaults-browser.js",
     "test:calendar": "node --no-addons scripts/calendar-browser.js",
+    "test:rtl-names": "node --no-addons scripts/rtl-names-browser.js",
     "test:a11y": "node --no-addons scripts/a11y-browser.js"
   },
   "dependencies": {

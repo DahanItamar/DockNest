@@ -14,6 +14,7 @@ import { backupDirectory, storageJoin, makeDirectory, statFile, openRead, openWr
 import { backupFilename } from './backup-layout.js';
 import { siteMainStorage, targetSummary, targetIdOfPath } from './site-storage.js';
 import { retainCopies } from './backup-copies.js';
+import { enforceLimits } from './storage-limit.js';
 import { packagePath } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
@@ -25,7 +26,7 @@ import { mkdir, rename, stat, readFile, appendFile, rm, statfs } from 'node:fs/p
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Writable } from 'node:stream';
-import { CronExpressionParser } from 'cron-parser';
+import { nextRunAfter } from './next-run.js';
 import { incrementalSettings,decideCapture,chainRecord,clearForceFull,setForceFull,FORCE,linkOf,loadChain,verifyChainLinks,inChain,ChainError,ChainIntegrityError,hasDependents,dependentsOf } from './incremental.js';
 import { takeCertificates } from './alerts/certificates.js';
 import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
@@ -121,7 +122,7 @@ async function executeScrub(job){
   try{members=verifyChainLinks(loadChain(backupId));}catch(error){chainError=error;}
   for(const dependent of dependentsOf(backupId)){try{verifyChainLinks(loadChain(dependent));}catch(error){brokenDependents.push(dependent);dependentError??=error;}}
  }
- const failBrokenDependents=()=>{for(const dependent of brokenDependents){recordVerification(dependent,'integrity',{status:'failed',method:'a chain link it depends on is missing or does not match, found during the scrub of '+backupId},job.id);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(dependent);}};
+ const failBrokenDependents=()=>applyIntegrityOutcome({dependents:brokenDependents,origin:'the scrub of '+backupId,jobId:job.id});
  try{
   stage(job.id,'verifying');
   if(chainError)throw chainError;
@@ -131,7 +132,7 @@ async function executeScrub(job){
    if(sum!==member.checksum){damaged=member.id===backupId?null:member;throw new Error('Stored checksum differs');}
   }
   if(invisible){transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),NOT_VISIBLE_MESSAGE,JSON.stringify({backupId,notVisible:true})))return;audit('worker','backup.scrub.not_visible',backupId,{job:job.id});});return;}
-  const passed=()=>{for(const member of members??[backup]){recordVerification(member.id,'integrity',{status:'passed',method:member.id===backupId?'full AES-256-GCM authentication and SHA256':'full AES-256-GCM authentication and SHA256, as part of the chain of '+backupId},job.id);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(member.id);}};
+  const passed=()=>applyIntegrityOutcome({passed:(members??[backup]).map(member=>({id:member.id,method:member.id===backupId?'full AES-256-GCM authentication and SHA256':'full AES-256-GCM authentication and SHA256, as part of the chain of '+backupId})),jobId:job.id});
   if(brokenDependents.length){
    const details=JSON.stringify({backupId,chainBroken:true,brokenDependents:brokenDependents.length});
    transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),dependentError.message,details))return;passed();failBrokenDependents();audit('worker','backup.scrub.failed',backupId,{job:job.id,chainBroken:true,brokenDependents:brokenDependents.length});});
@@ -143,8 +144,13 @@ async function executeScrub(job){
   if(backup)for(const dependent of dependentsOf(backupId))if(!brokenDependents.includes(dependent))brokenDependents.push(dependent);
   const chained=Boolean(chainError||damaged),message=chained?(chainError??new ChainError(damaged.id)).message:'Package integrity could not be verified; review storage and recovery evidence.';
   const details=JSON.stringify({backupId,...(chained||brokenDependents.length?{chainBroken:true}:{}),...(brokenDependents.length?{brokenDependents:brokenDependents.length}:{})});
-  transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),message,details))return;if(backup){recordVerification(backupId,'integrity',{status:'failed',method:chained?'a package this backup depends on is missing or failed authentication':'full package authentication unavailable or failed'},job.id);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(backupId);}if(damaged){recordVerification(damaged.id,'integrity',{status:'failed',method:'full package authentication failed during the chain check of '+backupId},job.id);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(damaged.id);}failBrokenDependents();audit('worker','backup.scrub.failed',backupId,{job:job.id,...(damaged?{damaged:damaged.id}:{}),...(chained||brokenDependents.length?{chainBroken:true}:{})});});
+  transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),message,details))return;applyIntegrityOutcome({failed:[...(backup?[{id:backupId,method:chained?'a package this backup depends on is missing or failed authentication':'full package authentication unavailable or failed'}]:[]),...(damaged?[{id:damaged.id,method:'full package authentication failed during the chain check of '+backupId}]:[])],jobId:job.id});failBrokenDependents();audit('worker','backup.scrub.failed',backupId,{job:job.id,...(damaged?{damaged:damaged.id}:{}),...(chained||brokenDependents.length?{chainBroken:true}:{})});});
  }
+}
+export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin='',jobId=null}){
+ for(const {id:backupId,method} of passed){recordVerification(backupId,'integrity',{status:'passed',method},jobId);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(backupId);}
+ for(const {id:backupId,method} of failed){recordVerification(backupId,'integrity',{status:'failed',method},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(backupId);}
+ for(const dependent of dependents){recordVerification(dependent,'integrity',{status:'failed',method:'a chain link it depends on is missing or does not match, found during '+origin},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(dependent);}
 }
 export function restoreSources(backup){
  const removed=db.prepare('SELECT original_path FROM backup_main_removed WHERE backup_id=?').get(backup.id);
@@ -272,17 +278,17 @@ export async function encryptStream(input,output,secret=key()){
  await pipeline(input,cipher,output,{end:false});
  await new Promise((resolve,reject)=>{output.once('finish',resolve);output.once('error',reject);output.end(cipher.getAuthTag());});
 }
-export async function verifyEncrypted(file,secret=key()){
- return (await inspectEncrypted(file,secret)).checksum;
+export async function verifyEncrypted(file,secret=key(),{signal}={}){
+ return (await inspectEncrypted(file,secret,{signal})).checksum;
 }
-async function inspectEncrypted(file,secret=key()){
+async function inspectEncrypted(file,secret=key(),{signal}={}){
  const size=(await statFile(file)).size;if(size<32)throw new Error('Truncated backup');
  const readRange=async(start,end)=>{const parts=[];for await(const chunk of await openRead(file,{start,end}))parts.push(chunk);return Buffer.concat(parts);};
  const header=await readRange(0,15),tag=await readRange(size-16,size-1);
  if(header.subarray(0,4).toString()!=='DBM1')throw new Error('Unsupported backup format');
  const decipher=createDecipheriv('aes-256-gcm',secret,header.subarray(4));decipher.setAAD(header);decipher.setAuthTag(tag);
  const hash=createHash('sha256'),plaintext=createHash('sha256');hash.update(header);
- await pipeline(await openRead(file,{start:16,end:size-17}),new Transform({transform(chunk,_e,cb){hash.update(chunk);cb(null,chunk);}}),decipher,new Writable({write(chunk,_e,cb){plaintext.update(chunk);cb();}}));
+ await pipeline(await openRead(file,{start:16,end:size-17}),new Transform({transform(chunk,_e,cb){hash.update(chunk);cb(null,chunk);}}),decipher,new Writable({write(chunk,_e,cb){plaintext.update(chunk);cb();}}),...(signal?[{signal}]:[]));
  hash.update(tag);return {checksum:hash.digest('hex'),plaintextChecksum:plaintext.digest('hex'),size,header,tag};
 }
 function stage(job,value){db.prepare("UPDATE jobs SET stage=? WHERE id=? AND status='running'").run(value,job);}
@@ -350,7 +356,9 @@ export async function retain(siteId){
   }
   if(!progressed)break;pending=blocked;
  }
+
  await retainCopies(siteId);
+ await enforceLimits();
 }
 
 export {siteInfo};
@@ -555,7 +563,7 @@ export async function executeJob(job){
 }
 export const MISSED_GRACE_MS=Object.freeze({min:15*60_000,max:60*60_000});
 export function missedGraceMs(policy,occurrence){
- const after=CronExpressionParser.parse(policy.schedule,{tz:policy.timezone||'UTC',currentDate:occurrence}).next().getTime();
+ const after=nextRunAfter(policy.schedule,policy.timezone,occurrence).getTime();
  return Math.min(MISSED_GRACE_MS.max,Math.max(MISSED_GRACE_MS.min,after-occurrence.getTime()));
 }
 const missedChecked=new Map();
@@ -592,7 +600,7 @@ export function tickScheduler(currentDate=new Date()){
    if(next&&next<=currentDate)noteMissed(policy,next,currentDate);
    if(next&&next<=currentDate){if(busy(policy.site_id)||movingSite(policy.site_id)||editingSite(policy.site_id)){recheckLockedSite(policy.site_id,next.toISOString());continue;}enqueueBackup(policy.site_id);}
    if(!next||next<=currentDate){
-    const upcoming=CronExpressionParser.parse(policy.schedule,{tz:policy.timezone||'UTC',currentDate}).next().toISOString();
+    const upcoming=nextRunAfter(policy.schedule,policy.timezone,currentDate).toISOString();
     db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run(upcoming,policy.site_id);
    }
   }catch{audit('scheduler','schedule.invalid',policy.site_id,{});}

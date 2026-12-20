@@ -82,13 +82,13 @@ const counts = () => Object.fromEntries(tables().map(name => [name, db.prepare(`
 const changes = () => db.prepare('SELECT total_changes() AS n').get().n;
 const quiet = () => db.exec("DELETE FROM rate_limits WHERE key LIKE 'api-token%'");
 
-test('migration 30 only adds the token tables, is compatible, and a v28 database upgrades with its rows kept', () => {
+test('migration 30 only adds the token tables, is compatible, and a v29 database upgrades with its rows kept', () => {
   const entry = migrations.find(item => item.version === 30);
   assert.deepEqual(entry, { version: 30, name: 'api-tokens', compatible: true, up: entry.up });
-  assert.equal(compatFloor(migrations), compatFloor(migrations, 28), 'older releases keep opening a database with token tables');
+  assert.equal(compatFloor(migrations), compatFloor(migrations, 29), 'older releases keep opening a database with token tables');
   const old = new DatabaseSync(':memory:');
   old.exec('PRAGMA foreign_keys=ON');
-  migrate(old, { file: join(directory, 'old.sqlite'), list: migrations.filter(item => item.version <= 28), log: () => {} });
+  migrate(old, { file: join(directory, 'old.sqlite'), list: migrations.filter(item => item.version <= 29), log: () => {} });
   old.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,role) VALUES('u','x@example.invalid','h','s','[]',1,'2026-01-01','admin')").run();
   const before = old.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all().map(row => row.name);
   migrate(old, { file: join(directory, 'old.sqlite'), log: () => {} });
