@@ -8,6 +8,7 @@ import { DISK_USED_PERCENT, DISK_FREE_BYTES } from './events.js';
 import { enabledRules } from './store.js';
 import { detectCertificates } from './certificates.js';
 import { backupKindText, incrementalSettings } from '../incremental.js';
+import { targetSummary } from '../site-storage.js';
 
 const CURSOR = 'alerts_cursor', UPDATE_NOTIFIED = 'alerts_update_notified';
 const read = key => { try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value ?? 'null'); } catch { return null; } };
@@ -17,7 +18,7 @@ const write = (key, value) => db.prepare('INSERT INTO settings VALUES(?,?) ON CO
 
 export function detectJobsAndMoves(at = new Date().toISOString()) {
   const cursor = read(CURSOR);
-  if (!cursor) { write(CURSOR, { jobs: at, moves: at, tests: at, testCleanups: at, copies: at, edits: at, launches: at, missed: at, reconnects: at, restores: at }); return 0; }
+  if (!cursor) { write(CURSOR, { jobs: at, moves: at, tests: at, testCleanups: at, copies: at, edits: at, launches: at, missed: at, reconnects: at, restores: at, storage: at }); return 0; }
   let count = 0, jobs = cursor.jobs, moves = cursor.moves;
   const tests = cursor.tests ? detectRestoreTests(cursor.tests, cursor.testCleanups ?? cursor.tests) : { count: 0, tests: at, cleanups: at };
   count += tests.count;
@@ -33,6 +34,8 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
   count += reconnects.count;
   const restores = cursor.restores ? detectRestores(cursor.restores) : { count: 0, at };
   count += restores.count;
+  const storage = cursor.storage ? detectStorage(cursor.storage) : { count: 0, at };
+  count += storage.count;
   const finished = db.prepare(`SELECT j.id,j.status,j.finished_at,j.details,s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id
     WHERE (j.type='backup' AND j.status IN ('completed','failed','recovery_required') OR j.type='scrub' AND j.status='failed' AND json_extract(j.details,'$.chainBroken')=1) AND j.finished_at>? ORDER BY j.finished_at LIMIT 100`).all(cursor.jobs);
   for (const job of finished) {
@@ -50,7 +53,7 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
     const needs = move.state === 'waiting' || move.state === 'recovery_required';
     count += emit({ type: needs ? 'move.needs_you' : 'move.finished', detail: needs ? (move.state === 'waiting' ? move.waiting_for : 'decision') : move.state, key: `occ:move:${move.id}:${move.state}:${move.waiting_for ?? ''}`, at: move.updated_at, siteId: move.site_id, serverId: move.source_server_id, targetServerId: move.target_server_id, siteName: move.site, serverName: move.source, targetName: move.target });
   }
-  if (jobs !== cursor.jobs || moves !== cursor.moves || tests.tests !== cursor.tests || tests.cleanups !== cursor.testCleanups || copies.at !== cursor.copies || edits.at !== cursor.edits || launches.at !== cursor.launches || missed.at !== cursor.missed || reconnects.at !== cursor.reconnects || restores.at !== cursor.restores) write(CURSOR, { restores: restores.at, jobs, moves, tests: tests.tests, testCleanups: tests.cleanups, copies: copies.at, edits: edits.at, launches: launches.at, missed: missed.at, reconnects: reconnects.at });
+  if (jobs !== cursor.jobs || moves !== cursor.moves || tests.tests !== cursor.tests || tests.cleanups !== cursor.testCleanups || copies.at !== cursor.copies || edits.at !== cursor.edits || launches.at !== cursor.launches || missed.at !== cursor.missed || reconnects.at !== cursor.reconnects || restores.at !== cursor.restores || storage.at !== cursor.storage) write(CURSOR, { storage: storage.at, restores: restores.at, jobs, moves, tests: tests.tests, testCleanups: tests.cleanups, copies: copies.at, edits: edits.at, launches: launches.at, missed: missed.at, reconnects: reconnects.at });
   return count;
 }
 
@@ -173,6 +176,24 @@ function detectReconnects(since) {
     last = row.created_at;
     if (!row.name) continue;
     count += emit({ type: 'storage.reconnect_needed', key: `occ:reconnect:${row.id}`, at: row.created_at, destinationName: row.name });
+  }
+  return { count, at: last };
+}
+
+const STORAGE_ACTIONS = "'backup.damaged','storage_check.couldnt_run','storage.limit_unmet','storage.limit_pruned'";
+function detectStorage(since) {
+  let count = 0, last = since;
+  const rows = db.prepare(`SELECT id,action,target,detail,created_at FROM audit_events WHERE action IN (${STORAGE_ACTIONS}) AND created_at>? ORDER BY created_at,id LIMIT 100`).all(since);
+  for (const row of rows) {
+    last = row.created_at;
+    let detail = {}; try { detail = JSON.parse(row.detail || '{}'); } catch {  }
+    if (row.action === 'storage.limit_pruned') { count += notify({ type: 'storage.limit_pruned', key: `occ:pruned:${row.id}`, at: row.created_at, destinationName: detail.targetName, count: detail.count }, { at: Date.parse(row.created_at) || Date.now() }) > 0 ? 1 : 0; continue; }
+    if (row.action === 'storage.limit_unmet') { count += emit({ type: 'storage.limit_unmet', key: `occ:limit:${row.id}`, at: row.created_at, code: detail.reason, destinationName: detail.targetName }); continue; }
+    if (row.action === 'storage_check.couldnt_run') { count += emit({ type: 'storage.check_couldnt_run', key: `occ:check:${detail.runId}:${detail.targetId}`, at: row.created_at, timeZone: selfBackupZone() || 'UTC', destinationName: detail.targetName }); continue; }
+    const info = db.prepare('SELECT s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM sites s JOIN servers v ON v.id=s.server_id WHERE s.id=?').get(detail.siteId ?? '');
+    if (!info) continue;
+    const chained = db.prepare("SELECT 1 FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.runId')=? AND json_extract(detail,'$.siteId')=? AND json_extract(detail,'$.code')='chain_broken'").get(detail.runId ?? '', info.site_id);
+    count += emit({ type: 'backup.damaged', key: `occ:damaged:${detail.runId}:${info.site_id}`, at: row.created_at, code: chained ? 'chain_broken' : detail.code, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server, destinationName: targetSummary(detail.targetId)?.name });
   }
   return { count, at: last };
 }

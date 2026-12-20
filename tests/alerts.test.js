@@ -549,4 +549,37 @@ test('a server line also carries the backups of the sites on that server, never 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM alert_outbox').get().n, 1);
 });
 
+test('storage check and space limit events: one damaged alert per run and app, chain damage wins, pruning is an in-app note', () => {
+  reset(); db.exec("DELETE FROM settings WHERE key='alerts_cursor';DELETE FROM notifications");
+  const srv = server('check-srv', '203.0.113.11'), siteId = site(srv, 'checked.example.com');
+  const targetId = randomUUID();
+  db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'Offsite box', 'sftp.example.invalid', 22, 'backup', '0'.repeat(64), 'password', 'fixture', '/backups', 0, at());
+  const channel = store.createChannel(tgNode(), 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: [...events.EVENTS] }, 'test');
+  const start = Date.now(), later = minutes => new Date(start + minutes * 60000).toISOString();
+  detect.detectJobsAndMoves(new Date(start).toISOString());
+  const runId = randomUUID(), other = randomUUID();
+  const audit = (action, detail, created) => db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'worker', action, detail.siteId ?? detail.targetId, JSON.stringify(detail), created);
+  audit('backup.damaged', { runId, siteId, targetId, role: 'copy', code: 'damaged' }, later(1));
+  audit('backup.damaged', { runId, siteId, targetId: 'env', role: 'main', code: 'missing' }, later(2));
+  audit('backup.damaged', { runId: other, siteId, targetId, role: 'main', code: 'damaged' }, later(3));
+  audit('backup.damaged', { runId: other, siteId, targetId, role: 'main', code: 'chain_broken' }, later(3));
+  audit('storage_check.couldnt_run', { runId, targetId, targetName: 'Offsite box', reason: 'unreachable' }, later(4));
+  audit('storage.limit_unmet', { targetId, targetName: 'Offsite box', reason: 'protected' }, later(5));
+  audit('storage.limit_pruned', { targetId, targetName: 'Offsite box', count: 3, bytes: 3 * 1024 ** 3 }, later(6));
+  assert.equal(detect.detectJobsAndMoves(), 5);
+  assert.equal(detect.detectJobsAndMoves(), 0, 'never twice');
+  const rows = db.prepare('SELECT event,dedupe_key,message FROM alert_outbox ORDER BY created_at,dedupe_key').all();
+  assert.deepEqual(rows.map(row => row.event).sort(), ['backup.damaged', 'backup.damaged', 'storage.check_couldnt_run', 'storage.limit_unmet']);
+  const damaged = rows.filter(row => row.event === 'backup.damaged');
+  assert.ok(damaged.some(row => row.dedupe_key === `backup.damaged:occ:damaged:${runId}:${siteId}` && /^Backup damaged: a backup of checked\.example\.com on check-srv on Offsite box no longer matches/.test(row.message)), JSON.stringify(damaged));
+  assert.ok(damaged.some(row => row.dedupe_key === `backup.damaged:occ:damaged:${other}:${siteId}` && /breaks the backups that build on it/.test(row.message)), JSON.stringify(damaged));
+  assert.match(rows.find(row => row.event === 'storage.check_couldnt_run').message, /^Storage check couldn't run: DockNest could not reach Offsite box/);
+  assert.match(rows.find(row => row.event === 'storage.limit_unmet').message, /already need more than its limit\. DockNest deleted nothing/);
+  assert.ok(!rows.some(row => /203\.0\.113|example\.invalid|[0-9a-f]{8}-[0-9a-f]{4}/.test(row.message)), 'no addresses or ids');
+  const notes = db.prepare("SELECT user_id,body FROM notifications WHERE event_key='storage.limit_pruned'").all();
+  assert.ok(notes.length > 0);
+  assert.equal(new Set(notes.map(note => note.user_id)).size, notes.length, 'one note per person');
+  assert.ok(notes.every(note => /^3 oldest backups removed from Offsite box/.test(note.body)), JSON.stringify(notes));
+});
 test.after(() => { listener.close(); listener.closeAllConnections?.(); });
