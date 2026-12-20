@@ -42,7 +42,7 @@ try {
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   await page.getByRole('navigation').getByRole('button', { name: 'Access', exact: true }).click();
   const card = page.locator('section.at-panel');
-  await card.getByRole('heading', { name: 'API tokens' }).waitFor();
+  await card.getByRole('heading', { name: 'API tokens', exact: true }).waitFor();
   await card.getByText('No API tokens yet', { exact: true }).waitFor();
   const example = await card.getByLabel('Example command').textContent();
   assert.equal(example, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"`);
