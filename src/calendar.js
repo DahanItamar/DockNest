@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CronExpressionParser } from 'cron-parser';
 import { db } from './db.js';
 import { rateLimit } from './auth.js';
+import { nextClockChange, resumeAfter } from './next-run.js';
 import { CADENCE_DAYS, followingDueAt } from './restore-tests/settings.js';
 
 export const MAX_DAYS = 42;
@@ -10,9 +11,9 @@ const DAY_MS = 86_400_000;
 const CREATED_MARGIN_MS = 3 * DAY_MS;
 const PLANNED_PER_APP = 1500;
 const NEXT_BUDGET = 6000;
-const RESUME_GAPS = [60_000, 3_600_000, 7_200_000, DAY_MS];
 const MAX_FAILED_PARSES = 12;
 const MEMO_MS = 60_000;
+const MEMO_ENTRIES = 5;
 const memo = new Map();
 const DAY_ITEMS = 500;
 const REASON_LENGTH = 160;
@@ -58,43 +59,24 @@ function history(fromMs, endMs) {
   return [...jobs, ...tests];
 }
 
-const HOUR_MS = 3_600_000;
-function nextShift(ms, zone) {
-  const before = offsetAt(ms, zone);
-  for (let low = ms, high = ms + HOUR_MS; high <= ms + 3 * DAY_MS; low = high, high += HOUR_MS) {
-    if (offsetAt(high, zone) === before) continue;
-    let lo = low, hi = high;
-    while (hi - lo > 1000) { const mid = Math.floor((lo + hi) / 2); if (offsetAt(mid, zone) === before) lo = mid; else hi = mid; }
-    return Math.ceil(hi / 60_000) * 60_000;
-  }
-  return null;
-}
-
-function resume(parseFrom, last, zone, failures) {
-  const shift = nextShift(last, zone);
-  for (const from of [shift, ...RESUME_GAPS.map(gap => last + gap)]) {
-    if (from === null) continue;
-    if (failures.count >= MAX_FAILED_PARSES) return null;
-    try {
-      const parsed = parseFrom(from), next = parsed.next().toDate().getTime();
-      if (next > last) return { parsed, next };
-    } catch { failures.count++; }
-  }
-  return null;
-}
-
 function upcoming(fromMs, endMs, nowMs) {
   const start = Math.max(fromMs, nowMs), items = [];
   let truncated = false;
   if (endMs <= start) return { items, truncated };
   const policies = db.prepare(`SELECT p.site_id,p.schedule,p.timezone,s.name AS site_name,v.name AS server_name FROM policies p JOIN sites s ON s.id=p.site_id JOIN servers v ON v.id=s.server_id
     WHERE p.enabled=1 AND p.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,p.site_id`).all();
-  const key = JSON.stringify([fromMs, endMs, Math.floor(nowMs / 60_000), policies]), cached = memo.get(key);
+  const settings = db.prepare(`SELECT r.site_id,r.cadence,r.next_due_at,s.name AS site_name,v.name AS server_name FROM restore_test_settings r JOIN sites s ON s.id=r.site_id JOIN servers v ON v.id=s.server_id
+    WHERE r.enabled=1 AND r.next_due_at IS NOT NULL AND r.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,r.site_id`).all();
+  const key = JSON.stringify([fromMs, endMs, Math.floor(nowMs / 60_000), policies, settings]), cached = memo.get(key);
   if (cached && Date.now() - cached.at < MEMO_MS) return cached.result;
-  const failures = { count: 0 };
+  const failures = { count: 0 }, shifting = new Map();
   let spent = 0;
   for (const [index, policy] of policies.entries()) {
     const zone = validZone(policy.timezone) ? new Intl.DateTimeFormat('en', { timeZone: policy.timezone }).resolvedOptions().timeZone : 'UTC';
+    if (failures.count >= MAX_FAILED_PARSES) {
+      if (!shifting.has(zone)) { let change = null; try { change = nextClockChange(start, zone, endMs - start); } catch { } shifting.set(zone, change !== null && change < endMs); }
+      if (shifting.get(zone)) { truncated = true; continue; }
+    }
     const share = Math.min(PLANNED_PER_APP, Math.floor((NEXT_BUDGET - spent) / (policies.length - index)));
     const parseFrom = at => CronExpressionParser.parse(policy.schedule, { tz: zone, currentDate: new Date(at) });
     let parsed, last = start - 1;
@@ -104,9 +86,10 @@ function upcoming(fromMs, endMs, nowMs) {
       spent++;
       try { next = parsed.next().toDate().getTime(); } catch {
         failures.count++;
-        const resumed = resume(parseFrom, last, zone, failures);
-        if (!resumed) { if (count > 0 || failures.count >= MAX_FAILED_PARSES) truncated = true; break; }
-        ({ parsed, next } = resumed);
+        const found = failures.count >= MAX_FAILED_PARSES ? null : resumeAfter(policy.schedule, zone, last, () => ++failures.count < MAX_FAILED_PARSES);
+        if (!found) { if (count > 0 || failures.count >= MAX_FAILED_PARSES) truncated = true; break; }
+        next = found.getTime();
+        parsed = parseFrom(next);
       }
       if (next >= endMs) break;
       if (count >= share) { truncated = true; break; }
@@ -114,8 +97,6 @@ function upcoming(fromMs, endMs, nowMs) {
       items.push({ kind: 'backup', state: 'scheduled', at: new Date(next).toISOString(), jobId: null, siteId: policy.site_id, siteName: policy.site_name, serverName: policy.server_name, sizeBytes: null, durationSeconds: null, reason: null, schedule: policy.schedule, timezone: zone });
     }
   }
-  const settings = db.prepare(`SELECT r.site_id,r.cadence,r.next_due_at,s.name AS site_name,v.name AS server_name FROM restore_test_settings r JOIN sites s ON s.id=r.site_id JOIN servers v ON v.id=s.server_id
-    WHERE r.enabled=1 AND r.next_due_at IS NOT NULL AND r.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,r.site_id`).all();
   for (const row of settings) {
     const step = CADENCE_DAYS[row.cadence] * DAY_MS;
     let due = Date.parse(row.next_due_at);
@@ -129,7 +110,7 @@ function upcoming(fromMs, endMs, nowMs) {
   }
   const result = { items, truncated };
   if (failures.count) {
-    if (memo.size >= 20) memo.clear();
+    if (memo.size >= MEMO_ENTRIES) memo.clear();
     memo.set(key, { at: Date.now(), result });
   }
   return result;

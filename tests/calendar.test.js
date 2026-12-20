@@ -352,4 +352,25 @@ test('the calendar is rate limited on its own', async () => {
   assert.ok(Number(blocked.headers.get('retry-after')) > 0);
 });
 
+test('fifty daily apps in a half-hour clock change zone cost a bounded amount of work and say so', () => {
+  const extra = [];
+  try {
+    for (let index = 1; index <= 50; index++) {
+      const siteId = randomUUID(); extra.push(siteId);
+      db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverA, `zz-lord-${index}`, '{}', iso(NOW - 90 * 86400_000));
+      db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, '0 2 * * *', 'Australia/Lord_Howe');
+    }
+    const now = Date.parse('2027-03-31T00:00:00Z'), range = { from: '2027-03-30', to: '2027-04-12', tz: 'UTC' };
+    const started = performance.now();
+    const body = calendarRange(range, now);
+    assert.ok(performance.now() - started < 8000, 'work stays bounded');
+    assert.equal(body.truncated, true);
+    const again = performance.now();
+    calendarRange(range, now);
+    assert.ok(performance.now() - again < 250, 'a repeated request is answered from memory');
+  } finally {
+    for (const siteId of extra) { db.prepare('DELETE FROM policies WHERE site_id=?').run(siteId); db.prepare('DELETE FROM sites WHERE id=?').run(siteId); }
+  }
+});
+
 test.after(() => { listener.close(); db.close?.(); });
