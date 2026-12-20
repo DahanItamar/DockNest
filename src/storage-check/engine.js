@@ -76,8 +76,12 @@ function prune() {
   db.prepare("DELETE FROM storage_check_runs WHERE state<>'running' AND id NOT IN (SELECT id FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT ?) AND id NOT IN (SELECT run_id FROM storage_check_items)").run(KEEP_RUNS);
 }
 function closeAbsent(runId, alert) {
-  const targets = db.prepare("SELECT DISTINCT target_id FROM storage_check_items WHERE run_id=? AND state='absent'").all(runId).map(row => row.target_id);
-  db.prepare("UPDATE storage_check_items SET state='unreachable' WHERE run_id=? AND state='absent'").run(runId);
+  const targets = new Set();
+  for (const item of db.prepare("SELECT * FROM storage_check_items WHERE run_id=? AND state='absent'").all(runId)) {
+    const still = eligible(item);
+    db.prepare('UPDATE storage_check_items SET state=? WHERE run_id=? AND backup_id=? AND target_id=?').run(still ? 'unreachable' : 'skipped', runId, item.backup_id, item.target_id);
+    if (still) targets.add(item.target_id);
+  }
   if (alert) for (const targetId of targets) audit('worker', 'storage_check.couldnt_run', targetId, { runId, targetId, targetName: targetSummary(targetId)?.name ?? 'Removed destination', reason: 'empty' });
 }
 function finishRun(runId, state, actor, at) {
@@ -123,6 +127,7 @@ export function claimStorageCheckItem(at = checkHooks.now()) {
 }
 
 function eligible(item) {
+  if (!db.prepare('SELECT 1 FROM backups WHERE id=?').get(item.backup_id)) return false;
   if (db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=? UNION ALL SELECT 1 FROM storage_limit_operations WHERE backup_id=?').get(item.backup_id, item.backup_id)) return false;
   if (item.role === 'main') return !db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(item.backup_id);
   return Boolean(db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(item.backup_id, item.target_id));
@@ -174,9 +179,10 @@ function settle(item, state, at) {
     if (!db.prepare("UPDATE storage_check_items SET state=?,checked_at=? WHERE run_id=? AND backup_id=? AND target_id=? AND state='checking'").run(parked ? 'absent' : state, iso(at), ...itemKey(item)).changes || parked) return;
     consequences(item, state, at);
     if (state !== 'passed' && state !== 'damaged') return;
-    for (const other of db.prepare("SELECT i.*,b.site_id FROM storage_check_items i JOIN backups b ON b.id=i.backup_id WHERE i.run_id=? AND i.target_id=? AND i.state='absent'").all(item.run_id, item.target_id)) {
-      db.prepare("UPDATE storage_check_items SET state='missing' WHERE run_id=? AND backup_id=? AND target_id=? AND state='absent'").run(...itemKey(other));
-      consequences(other, 'missing', at);
+    for (const other of db.prepare("SELECT i.*,b.site_id FROM storage_check_items i LEFT JOIN backups b ON b.id=i.backup_id WHERE i.run_id=? AND i.target_id=? AND i.state='absent'").all(item.run_id, item.target_id)) {
+      const still = eligible(other);
+      db.prepare("UPDATE storage_check_items SET state=? WHERE run_id=? AND backup_id=? AND target_id=? AND state='absent'").run(still ? 'missing' : 'skipped', ...itemKey(other));
+      if (still) consequences(other, 'missing', at);
     }
   });
 }
