@@ -180,10 +180,21 @@ try {
     await context.close();
   }
   {
+    const targets = [sftpTarget(1, 'Storage box'), s3Target(2, 'Offsite bucket')], report = mockReport({ targets });
+    report.storages = report.storages.map((storage, index) => ({ ...storage, targetId: storage.id, mainBytes: storage.bytes, copyBytes: index ? 0 : 1e9, copyCount: index ? 0 : 1, chainBytes: 0, keptByStorageBytes: 0 }));
+    const { context, page, errors } = await openStorage(wide, 'light', { report, targets });
+    const table = page.getByRole('table', { name: 'Space by destination' }); await table.waitFor();
+    assert.equal(await table.locator('tbody tr').count(), 2);
+    assert.deepEqual(await table.locator('thead th').allInnerTexts(), ['Destination', 'Main', 'Copies', 'Kept for chain', 'Total']);
+    assert.equal(await table.locator('tbody tr').first().locator('td').count(), 5, 'no empty kept-by-storage cell');
+    assert.deepEqual(errors, [], 'By destination renders when no destination keeps files past retention');
+    await context.close();
+  }
+  {
     const { context, page } = await openStorage(wide, 'light', { reportStatus: 500 });
     await page.getByText('The storage report is not available right now.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Add storage destination' }).count(), 1);
     await context.close();
   }
-  console.log('Storage page passed: tiles, By app, short-history chart, no history, one destination spanning, S3 without capacity, 12-site scroll, errors, light and dark, 390 px phone.');
+  console.log('Storage page passed: tiles, By app, short-history chart, no history, one destination spanning, S3 without capacity, 12-site scroll, By destination without kept-by-storage, errors, light and dark, 390 px phone.');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); }

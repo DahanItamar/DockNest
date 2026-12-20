@@ -8,6 +8,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - A Calendar tab on the Jobs page shows each day of the month coloured by its worst result, with an icon and a short word, and lists the backups and restore tests planned next. Select a day to see its jobs and open their details. See [docs/backup-calendar.md](docs/backup-calendar.md).
 
+### Fixed
+
+- The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
+
 ## [3.0.10] - 2026-12-06
 
 ### Fixed
