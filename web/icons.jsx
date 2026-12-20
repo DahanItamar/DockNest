@@ -8,3 +8,4 @@ export {IconHome as Home,IconArrowLeft as ArrowLeft,IconLogin as LogIn} from '@t
 export {IconEye as Eye,IconEyeOff as EyeOff} from '@tabler/icons-react';
 export {IconPencil as Pencil,IconArrowBackUp as Undo} from '@tabler/icons-react';
 export {IconSettings as Settings} from '@tabler/icons-react';
+export {IconKey as Key,IconCopy as Copy,IconBan as Ban,IconClockX as ClockX,IconCalendar as Calendar} from '@tabler/icons-react';
