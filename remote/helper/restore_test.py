@@ -415,7 +415,7 @@ def restore_test_restore(req):
             except ValueError as error:raise TestOutcome('couldnt_run',str(error),checks)
             args+=['--mount',mount]
         definitions.append((name,args+[manifest['snapshotImages'][i]]))
-    ownership=restored_ownership(compared.values(),(translation or (manifest['idMap'],manifest['idMap'])) if data_root!=root else None)
+    ownership=restored_ownership(compared.values(),(translation or (manifest.get('idMap'),manifest.get('idMap'))) if data_root!=root else None)
     checks.append(ownership_check(ownership))
     sqlite_cache={}
     for service in manifest.get('backupPlan',{}).get('services',[]):
