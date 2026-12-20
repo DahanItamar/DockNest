@@ -227,6 +227,30 @@ try{
   assert.deepEqual(mock.groups.map(g=>[g.name,g.siteIds]),[['Solo',[ids.wiki]]]);
   await context.close();
  }
+ {
+  const mock=createMock();mock.groups=[{id:'g-solo',name:'Solo',siteIds:[ids.wiki],updatedAt:'2026-12-01T00:00:00.000Z'},{id:'g-other',name:'Other',siteIds:[ids.photos],updatedAt:'2026-12-01T00:00:00.000Z'}];
+  const {context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin});
+  await page.locator('.map-gframe').first().waitFor();
+  await page.locator(`.map-site[data-site="${ids.wiki}"]`).focus();await page.keyboard.press('Enter');
+  await page.locator('.map-panel').getByLabel('Group').selectOption({label:'Other'});
+  await page.locator('.map-undo').getByRole('button',{name:'Undo'}).click();
+  await page.locator('.map-live').getByText('Solo is back.').waitFor();
+  assert.deepEqual(mock.groups.map(g=>[g.name,g.siteIds]).sort(),[['Other',[ids.photos]],['Solo',[ids.wiki]]]);
+  await context.close();
+ }
+
+ {
+  const mock=createMock();mock.groups=[{id:'g-solo',name:'Solo',siteIds:[ids.wiki],updatedAt:'2026-12-01T00:00:00.000Z'},{id:'g-other',name:'Other',siteIds:[ids.photos],updatedAt:'2026-12-01T00:00:00.000Z'}];
+  const {context,page}=await openMap(browser,mock,{width:390,height:844,touch:true,errors,offOrigin});
+  await page.locator('.map-list').waitFor();
+  await page.getByRole('button',{name:/^Details for wiki/}).click();
+  await page.getByRole('dialog').getByLabel('Group').selectOption({label:'Other'});
+  await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
+  await page.locator('.map-undo').getByRole('button',{name:'Undo'}).click();
+  await page.locator('.map-list-sub button',{hasText:'Solo'}).waitFor();
+  assert.deepEqual(mock.groups.map(g=>[g.name,g.siteIds]).sort(),[['Other',[ids.photos]],['Solo',[ids.wiki]]]);
+  await context.close();
+ }
 
  {
   const mock=createMock();mock.groups.push({id:'g-evil',name:'<img src=x onerror="window.__xss=1"> "q" \'s\' & שלום',siteIds:[ids.wiki,ids.blog],updatedAt:'2026-12-01T00:00:00.000Z'});

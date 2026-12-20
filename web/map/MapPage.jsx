@@ -276,7 +276,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   try{
    if(g)await gClient.update(g.id,{expectedUpdatedAt:g.updatedAt,siteIds:[...g.siteIds,siteId]});
    else await gClient.update(from.id,{expectedUpdatedAt:from.updatedAt,siteIds:from.siteIds.filter(x=>x!==siteId)});
-   await loadGroups();if(from&&from.siteIds.length===1)setGundo({name:from.name,siteIds:from.siteIds});setNote(g?short(byId.sites[siteId]?.name)+' is in '+g.name+'.':short(byId.sites[siteId]?.name)+' is not in a group.');
+   await loadGroups();if(from&&from.siteIds.length===1)setGundo({name:from.name,siteIds:from.siteIds,back:true});setNote(g?short(byId.sites[siteId]?.name)+' is in '+g.name+'.':short(byId.sites[siteId]?.name)+' is not in a group.');
   }catch(e){try{await staleGroups(e)}catch(err){const m=err.message||'The group could not be saved.';setGerr(m);setNote(m)}}
  }
  async function removeGroup(id){
@@ -286,7 +286,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  }
  async function undoRemoveGroup(){
   const u=gundo;setGundo(null);if(!u)return;
-  try{await gClient.create({name:u.name,siteIds:u.siteIds,keepExisting:true});await loadGroups();setNote(u.name+' is back.')}
+  try{await gClient.create({name:u.name,siteIds:u.siteIds,keepExisting:!u.back});await loadGroups();setNote(u.name+' is back.')}
   catch(e){setNote(e.message||'The group could not be put back.')}
  }
  const sourceOf=r=>({kind:r.sourceKind,id:r.sourceId||null,name:r.sourceKind==='docknest'?'DockNest':(r.sourceKind==='server'?byId.servers[r.sourceId]:byId.sites[r.sourceId])?.name||'Something removed'});

@@ -18,7 +18,12 @@ const active = 'site_id NOT IN (SELECT site_id FROM site_archives)';
 
 const view = row => ({ id: row.id, name: row.name, siteIds: db.prepare(`SELECT site_id FROM map_group_members WHERE group_id=? AND ${active} ORDER BY site_id`).all(row.id).map(member => member.site_id), updatedAt: row.updated_at });
 export const listGroups = () => db.prepare('SELECT * FROM map_groups ORDER BY name_key,id').all().map(view).filter(group => group.siteIds.length);
-export const groupFlags = () => new Map(listGroups().flatMap(group => group.siteIds.map(siteId => [siteId, { name: group.name, others: group.siteIds.length - 1 }])));
+export function groupFlags() {
+  const rows = db.prepare(`SELECT g.id,g.name,m.site_id FROM map_groups g JOIN map_group_members m ON m.group_id=g.id WHERE m.${active}`).all();
+  const sizes = new Map();
+  for (const row of rows) sizes.set(row.id, (sizes.get(row.id) ?? 0) + 1);
+  return new Map(rows.map(row => [row.site_id, { name: row.name, others: sizes.get(row.id) - 1 }]));
+}
 const existingSites = ids => {
   if (!ids.length) return;
   const known = new Set(db.prepare(`SELECT id FROM sites WHERE id IN (${ids.map(() => '?').join(',')}) AND id NOT IN (SELECT site_id FROM site_archives)`).all(...ids).map(row => row.id));
