@@ -8,7 +8,8 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
   const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
   const iso = () => new Date().toISOString();
   const placed = [['par-a', 0, 8110], ['par-b', 1, 8111], ['par-c', 0, 8112]];
-  await run('exec', hosts[1], 'docker', 'build', '-t', 'docknest-fixture:local', '/fixture-site');
+  await run('cp', 'tests/integration/site', hosts[1] + ':/parallel-fixture');
+  await run('exec', hosts[1], 'docker', 'build', '-q', '-t', 'docknest-fixture:local', '/parallel-fixture');
   const sites = {};
   for (const [name, index, port] of placed) {
     await run('exec', hosts[index], 'docker', 'run', '-d', '--name', name, '-p', `127.0.0.1:${port}:8080`, '-v', name + '-data:/site', 'docknest-fixture:local');
