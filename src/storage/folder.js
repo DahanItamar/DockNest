@@ -8,6 +8,30 @@ import { trimTrailing } from '../../shared/trim.js';
 
 export const scheme = 'folder', label = 'Local folder';
 const fail = (message, extra = {}) => Object.assign(new Error(message), { status: 400, expose: true, ...extra });
+export const FOLDER_MISSING = 'Folder not found. If it is on a separate disk, check that the disk is mounted, then select Test. Nothing stored here was changed or removed.';
+export const FOLDER_NOT_RESPONDING = 'The folder is not responding. If it is on a network or USB disk, check the disk and its connection, then select Test. Nothing stored here was changed or removed.';
+export const folderReads = { timeoutMs: 5000, realpath, stat, statfs };
+const folderMissing = () => Object.assign(new Error(FOLDER_MISSING), { status: 409, expose: true, publicCode: 'folder_missing', code: 'FOLDER_MISSING' });
+const folderNotResponding = () => Object.assign(new Error(FOLDER_NOT_RESPONDING), { status: 503, expose: true, publicCode: 'folder_not_responding', code: 'FOLDER_NOT_RESPONDING' });
+const writeRefused = 'DockNest cannot write to this folder. Check its permissions, then select Test.';
+const safeFolderErrors = { EACCES: writeRefused, EPERM: writeRefused, EROFS: 'The folder is read-only. Mount it with write access, then select Test.', ENOSPC: 'The disk of this folder is full. Free some space, then select Test.' };
+async function bounded(read) {
+  let timer;
+  try { return await Promise.race([read, new Promise((_, reject) => { timer = setTimeout(() => reject(folderNotResponding()), folderReads.timeoutMs); timer.unref?.(); })]); }
+  finally { clearTimeout(timer); }
+}
+async function baseFolder(options) {
+  try { return await bounded(folderReads.realpath(String(options.folder ?? ''))); }
+  catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error?.code)) throw folderMissing(); throw error; }
+}
+export async function folderState(value) {
+  try { return (await bounded(folderReads.stat(String(value ?? '')))).isDirectory() ? 'ready' : 'missing'; }
+  catch (error) { return error?.code === 'FOLDER_NOT_RESPONDING' ? 'not_responding' : 'missing'; }
+}
+const safeTestError = error => {
+  if (error?.publicCode || typeof error?.code !== 'string' || !/^E[A-Z]+$/.test(error.code)) return error;
+  return Object.assign(new Error(safeFolderErrors[error.code] || `The folder check failed (${error.code}). Select Test to try again.`), { status: 409, expose: true, code: error.code });
+};
 const inside = (parent, child) => { const relative = path.relative(parent, child); return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)); };
 
 export async function checkFolder(value) {
@@ -35,7 +59,7 @@ export function resolve(options, remote) {
   return normalized;
 }
 async function place(options, value) {
-  const base = await realpath(options.folder), target = path.join(base, ...value.split('/').filter(Boolean));
+  const base = await baseFolder(options), target = path.join(base, ...value.split('/').filter(Boolean));
   let probe = target;
   for (;;) {
     try { const real = await realpath(probe); if (!inside(base, real)) throw new Error('Backup path is outside managed folder storage'); break; }
@@ -48,8 +72,7 @@ const syncDirectory = async directory => {
   const handle = await openFile(directory, 'r');
   try { await handle.sync(); } finally { await handle.close(); }
 };
-export async function folderPresent(value) { try { return (await stat(String(value ?? ''))).isDirectory(); } catch { return false; } }
-export async function readiness(options) { const attrs = await stat(await realpath(options.folder)); if (!attrs.isDirectory()) throw new Error('The folder is missing. Check that it is still mounted.'); }
+export async function readiness(options) { const attrs = await bounded(folderReads.stat(await baseFolder(options))); if (!attrs.isDirectory()) throw folderMissing(); }
 export async function makeDirectory(options, value) { await mkdir(await place(options, value), { recursive: true, mode: 0o700 }); }
 export async function statFile(options, value) { const attrs = await stat(await place(options, value)); if (!attrs.isFile()) throw new Error('Backup path is not a file'); return attrs; }
 export async function openRead(options, value, { start, end } = {}) {
@@ -85,6 +108,9 @@ export async function list(options, value) {
   return found;
 }
 export async function test(options) {
+  try { return await probe(options); } catch (error) { throw safeTestError(error); }
+}
+async function probe(options) {
   await readiness(options);
   const temporary = rootDir(options) + '/.docknest-probe-' + randomUUID(), published = temporary + '.verified', content = Buffer.from('DockNest storage probe');
   const read = async range => { const parts = []; for await (const chunk of await openRead(options, published, range)) parts.push(chunk); return Buffer.concat(parts).toString(); };
@@ -99,6 +125,6 @@ export async function test(options) {
   } finally { for (const value of [temporary, published]) await removeFile(options, value).catch(() => {}); }
 }
 export async function capacity(options, { managedBytes = 0 } = {}) {
-  const value = await statfs(await realpath(options.folder));
+  const value = await bounded(folderReads.statfs(await baseFolder(options)));
   return { ...filesystemCapacity({ blockSize: value.bsize, blocks: value.blocks, free: value.bfree, available: value.bavail }), backend: 'folder', capacitySource: 'filesystem', estimated: false, targetId: options.id, name: options.name || 'Local folder', managedBytes };
 }

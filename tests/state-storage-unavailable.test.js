@@ -15,6 +15,9 @@ const { app } = await import('../src/server.js');
 const { db, id } = await import('../src/db.js');
 const { digest, seal } = await import('../src/crypto.js');
 const { config } = await import('../src/config.js');
+const folder = await import('../src/storage/folder.js');
+const storage = await import('../src/storage.js');
+const { fileExists } = await import('../src/artifact-journal.js');
 const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`, at = new Date().toISOString();
 after(async () => { server.close(); db.close(); await rm(root, { recursive: true, force: true }); await rm(mounts, { recursive: true, force: true }); });
@@ -22,6 +25,9 @@ const user = id(), token = randomBytes(32).toString('base64url');
 db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, 'admin@example.invalid', 'fixture', 'fixture', '[]', at, 'Admin', 'admin');
 db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), user, 'fixture-csrf', Date.now() + 3600000, Date.now(), Date.now(), Date.now());
 const get = route => fetch(base + route, { headers: { Cookie: 'dbm_session=' + token } });
+const post = route => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'fixture-csrf' }, body: '{}' });
+const never = () => new Promise(() => {});
+async function withReads(changes, run) { const saved = { ...folder.folderReads }; Object.assign(folder.folderReads, changes); try { return await run(); } finally { Object.assign(folder.folderReads, saved); } }
 const closedPort = async () => { const probe = createServer(); probe.listen(0, '127.0.0.1'); await new Promise(resolve => probe.once('listening', resolve)); const { port } = probe.address(); await new Promise(resolve => probe.close(resolve)); return port; };
 
 function addTarget(name, authType, { host = 'storage.example.invalid', port = 443, username = '', credential = seal('{}'), settings } = {}) {
@@ -55,6 +61,7 @@ test('a local folder destination whose folder is missing does not stop the app s
   assert.equal(body.storage.name, 'USB disk');
   assert.equal(body.storage.backend, 'folder');
   assert.equal(body.storage.unavailable, true);
+  assert.equal(body.storage.problem, 'missing');
   assert.equal(body.storage.capacitySource, 'unavailable');
   assert.equal(body.storage.available, null);
   assert.equal(body.storage.total, null);
@@ -66,7 +73,7 @@ test('a local folder destination whose folder is missing does not stop the app s
   assert.equal(listed.status, 200);
   const view = (await listed.json()).targets.find(target => target.id === targetId);
   assert.equal(view.kind, 'local');
-  assert.equal(view.folderMissing, true);
+  assert.equal(view.folderState, 'missing');
 });
 
 test('a folder destination that is present reports its folder as present', async () => {
@@ -77,7 +84,7 @@ test('a folder destination that is present reports its folder as present', async
   assert.equal(body.storage.capacitySource, 'filesystem');
   assert.ok(!body.storage.unavailable);
   const view = (await (await get('/storage-targets')).json()).targets.find(target => target.id === targetId);
-  assert.equal(view.folderMissing, false);
+  assert.equal(view.folderState, 'ready');
 });
 
 test('destinations with lost settings or unreadable sign-in details do not stop the app state or the Storage page from loading', async () => {
@@ -129,4 +136,88 @@ test('a missing built-in backup folder does not stop the app state from loading'
     assert.equal(body.storage.capacitySource, 'unavailable');
     await assert.rejects(stat(config.backupDir), error => error.code === 'ENOENT');
   } finally { config.storage = saved.storage; config.backupDir = saved.backupDir; }
+});
+
+test('a folder that does not answer is reported as not responding within the time limit, without creating or deleting anything', async () => {
+  const targetId = addTarget('Network share', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
+  useTarget(targetId);
+  const options = storage.targetOptions(targetId);
+  await withReads({ timeoutMs: 50, statfs: never, stat: never }, async () => {
+    const started = Date.now(), body = await state();
+    assert.ok(Date.now() - started < 3000, 'the app state does not wait for the folder');
+    assert.equal(body.storage.targetId, targetId);
+    assert.equal(body.storage.unavailable, true);
+    assert.equal(body.storage.problem, 'not_responding');
+    const listed = await get('/storage-targets');
+    assert.equal(listed.status, 200);
+    assert.equal((await listed.json()).targets.find(target => target.id === targetId).folderState, 'not_responding');
+    await assert.rejects(storage.storageCapacity({ options }), error => error.code === 'FOLDER_NOT_RESPONDING' && error.message === folder.FOLDER_NOT_RESPONDING, 'backups still refuse when capacity cannot be checked');
+    await assert.rejects(storage.checkStorageReadiness(options), error => error.code === 'FOLDER_NOT_RESPONDING');
+    const tested = await post(`/storage-targets/${targetId}/test`), result = await tested.json();
+    assert.equal(tested.status, 503);
+    assert.deepEqual([result.error, result.code], [folder.FOLDER_NOT_RESPONDING, 'folder_not_responding']);
+  });
+  assert.equal((await stat(disk)).isDirectory(), true);
+});
+
+test('the app state stays bounded when a destination takes too long to report its capacity', async () => {
+  const { capacityViewLimits } = storage, saved = capacityViewLimits.timeoutMs;
+  const targetId = addTarget('Slow share', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
+  useTarget(targetId);
+  capacityViewLimits.timeoutMs = 50;
+  try {
+    await withReads({ timeoutMs: 60000, statfs: never }, async () => {
+      const started = Date.now(), body = await state();
+      assert.ok(Date.now() - started < 3000);
+      assert.equal(body.storage.unavailable, true);
+      assert.equal(body.storage.problem, 'not_responding');
+    });
+  } finally { capacityViewLimits.timeoutMs = saved; }
+});
+
+test('Test and backup checks on a missing folder give plain steps without the folder path', async () => {
+  const hidden = join(mounts, 'private-share-name'), targetId = addTarget('Unmounted disk', 'local', { settings: { kind: 'folder', value: { path: hidden, sameDisk: false } } });
+  const options = storage.targetOptions(targetId);
+  const tested = await post(`/storage-targets/${targetId}/test`), text = await tested.text(), result = JSON.parse(text);
+  assert.equal(tested.status, 409);
+  assert.deepEqual([result.error, result.code], [folder.FOLDER_MISSING, 'folder_missing']);
+  for (const leak of ['private-share-name', mounts, 'ENOENT']) assert.ok(!text.includes(leak), leak);
+  for (const check of [storage.storageCapacity({ options }), storage.checkStorageReadiness(options), storage.makeDirectory(storage.targetPrefix(options) + '/docknest/site')]) {
+    await assert.rejects(check, error => error.message === folder.FOLDER_MISSING && error.code === 'FOLDER_MISSING' && !error.message.includes('private-share-name'));
+  }
+  await assert.rejects(stat(hidden), error => error.code === 'ENOENT', 'the missing folder is never created');
+});
+
+test('a missing folder never makes a stored backup look deleted', async () => {
+  const targetId = addTarget('Detached disk', 'local', { settings: { kind: 'folder', value: { path: join(mounts, 'detached'), sameDisk: false } } });
+  const file = `folder:${targetId}:/docknest/site/backup.enc`;
+  await assert.rejects(fileExists(file), error => error.code === 'FOLDER_MISSING');
+  await assert.rejects(storage.removeFile(file), error => error.code === 'FOLDER_MISSING');
+});
+
+test('a refused folder check names the problem in plain words without the folder path', async () => {
+  const targetId = addTarget('Locked disk', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
+  const refused = () => Promise.reject(Object.assign(new Error(`EACCES: permission denied, stat '${disk}'`), { code: 'EACCES' }));
+  await withReads({ stat: refused }, async () => {
+    const tested = await post(`/storage-targets/${targetId}/test`), text = await tested.text();
+    assert.equal(tested.status, 409);
+    assert.match(JSON.parse(text).error, /^DockNest cannot write to this folder\. Check its permissions/);
+    assert.ok(!text.includes(disk) && !text.includes('EACCES: permission denied'));
+  });
+});
+
+test('the Storage list and folder Test stay admin only, and the app state needs a session', async () => {
+  const operator = id(), operatorToken = randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(operator, 'operator@example.invalid', 'fixture', 'fixture', '[]', at, 'Operator', 'operator');
+  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(operatorToken), operator, 'fixture-csrf', Date.now() + 3600000, Date.now(), Date.now(), Date.now());
+  const targetId = addTarget('Admin only disk', 'local', { settings: { kind: 'folder', value: { path: gone, sameDisk: false } } });
+  useTarget(targetId);
+  const as = (cookie, route, method = 'GET') => fetch(base + route, { method, headers: { 'content-type': 'application/json', ...(cookie ? { Cookie: 'dbm_session=' + cookie } : {}), Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'fixture-csrf' }, ...(method === 'POST' ? { body: '{}' } : {}) });
+  assert.equal((await as(operatorToken, '/storage-targets')).status, 403);
+  assert.equal((await as(operatorToken, `/storage-targets/${targetId}/test`, 'POST')).status, 403);
+  assert.equal((await as(null, '/storage-targets')).status, 401);
+  assert.equal((await as(null, '/state')).status, 401);
+  const operatorState = await as(operatorToken, '/state'), text = await operatorState.text();
+  assert.equal(operatorState.status, 200);
+  assert.ok(!text.includes(gone) && !text.includes('ENOENT'), 'the app state carries no folder path or system error');
 });

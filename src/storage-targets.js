@@ -12,7 +12,7 @@ import { fetchRootFolderId } from './storage/drive-root.js';
 import { fetchAccount } from './storage/account-info.js';
 import { loadSecrets, saveSettings, settingsOf } from './storage/rclone-state.js';
 import { rcloneRoutes, rcloneView, folderView } from './storage-rclone-routes.js';
-import { folderPresent } from './storage/folder.js';
+import { folderState } from './storage/folder.js';
 import { defaultTargetId } from './site-storage.js';
 import { trimTrailing } from '../shared/trim.js';
 
@@ -77,7 +77,7 @@ export async function testSaved(targetId,actor){
 const testView=result=>{const {probeLeftovers,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
 storageTargets.get('/',async(_req,res)=>{
  const targets=db.prepare('SELECT * FROM storage_targets ORDER BY created_at').all().map(safe);
- await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderMissing=!await folderPresent(target.path);}));
+ await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderState=await folderState(target.path);}));
  res.json({targets,activeTargetId:defaultTargetId()});
 });
 storageTargets.get('/:id/tree',(req,res)=>{

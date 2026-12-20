@@ -175,6 +175,14 @@ try{
  assert.match(await page.locator('.compact-storage-button').getAttribute('aria-label'),/Unmounted USB disk: .*destination unavailable/);
  await page.locator('.berry-sidebar-storage').getByText('Destination unavailable',{exact:true}).waitFor();
  await assert.rejects(stat(missingPath),error=>error.code==='ENOENT','The missing folder is never created');
+ const {folderReads}=await import('../src/storage/folder.js'),savedReads={...folderReads};
+ Object.assign(folderReads,{timeoutMs:50,stat:()=>new Promise(()=>{})});
+ try{
+  await page.reload();
+  await page.getByRole('button',{name:'Storage',exact:true}).first().click();
+  await missingCard.getByText('Folder not responding',{exact:true}).waitFor();
+  await missingCard.getByText('check the disk and its connection',{exact:false}).waitFor();
+ }finally{Object.assign(folderReads,savedReads);}
  assert.deepEqual(errors,[]);
- console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions and a missing local folder. Fake S3 endpoint only.');
+ console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions and a missing or silent local folder. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}
