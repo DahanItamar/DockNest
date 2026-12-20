@@ -205,3 +205,15 @@ test('the app Backup schedule stores exactly its type and values: Full, then Inc
  assert.deepEqual({...incrementalRow(site)},{enabled:1,interval:9,force_full:3});
  assert.deepEqual(await (await admin('/settings/backup-defaults')).json(),{...both,startAs:'incremental',saved:true});
 });
+test('backups at the same time: one by default, only an administrator changes it, and only 1 to 4 is accepted',async()=>{
+ db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
+ assert.deepEqual(await (await operator('/settings/parallel-jobs')).json(),{maxJobs:1});
+ assert.equal((await operator('/settings/parallel-jobs',{method:'PUT',body:JSON.stringify({maxJobs:2})})).status,403);
+ for(const bad of [{maxJobs:0},{maxJobs:5},{maxJobs:1.5},{maxJobs:'2'},{},{maxJobs:2,extra:1}])assert.equal((await admin('/settings/parallel-jobs',{method:'PUT',body:JSON.stringify(bad)})).status,400,JSON.stringify(bad));
+ assert.equal(db.prepare("SELECT 1 FROM settings WHERE key='parallel_jobs'").get(),undefined);
+ const saved=await admin('/settings/parallel-jobs',{method:'PUT',body:JSON.stringify({maxJobs:3})});assert.equal(saved.status,200);
+ assert.deepEqual(await saved.json(),{maxJobs:3});
+ assert.deepEqual(await (await admin('/settings/parallel-jobs')).json(),{maxJobs:3});
+ assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='settings.parallel_jobs' AND json_extract(detail,'$.maxJobs')=3").get());
+ db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
+});

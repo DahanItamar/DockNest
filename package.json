@@ -70,6 +70,7 @@
     "test:recovery-guide": "node scripts/recovery-guide-browser.js",
     "test:nas": "node scripts/nas-browser.js",
     "test:backup-defaults": "node scripts/backup-defaults-browser.js",
+    "test:jobs-lanes": "node scripts/jobs-lanes-browser.js",
     "test:a11y": "node --no-addons scripts/a11y-browser.js"
   },
   "dependencies": {
