@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Writable } from 'node:stream';
 import { CronExpressionParser } from 'cron-parser';
+import { nextRunAfter } from './next-run.js';
 import { incrementalSettings,decideCapture,chainRecord,clearForceFull,setForceFull,FORCE,linkOf,loadChain,verifyChainLinks,inChain,ChainError,ChainIntegrityError,hasDependents,dependentsOf } from './incremental.js';
 import { takeCertificates } from './alerts/certificates.js';
 import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
@@ -592,7 +593,7 @@ export function tickScheduler(currentDate=new Date()){
    if(next&&next<=currentDate)noteMissed(policy,next,currentDate);
    if(next&&next<=currentDate){if(busy(policy.site_id)||movingSite(policy.site_id)||editingSite(policy.site_id)){recheckLockedSite(policy.site_id,next.toISOString());continue;}enqueueBackup(policy.site_id);}
    if(!next||next<=currentDate){
-    const upcoming=CronExpressionParser.parse(policy.schedule,{tz:policy.timezone||'UTC',currentDate}).next().toISOString();
+    const upcoming=nextRunAfter(policy.schedule,policy.timezone,currentDate).toISOString();
     db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run(upcoming,policy.site_id);
    }
   }catch{audit('scheduler','schedule.invalid',policy.site_id,{});}
