@@ -5,6 +5,7 @@ export const NOTIFY_ONLY = Object.freeze({
   'restore.failed': { title: 'Restore failed', severity: 'error', category: 'backups', text: ({ site, server }) => `${site} on ${server}` },
   'restore_test.passed': { title: 'Restore test passed', severity: 'success', category: 'restore_tests', text: ({ site, server }) => `${site} on ${server}` },
   'recovery_time.stale': { title: 'Recovery time is out of date', severity: 'warning', category: 'restore_tests', text: ({ site }) => `${site}: run a new restore test.` },
+  'api_token.expiring': { title: 'API token expires soon', severity: 'warning', category: 'system', text: ({ site, when }) => `${site} stops working on ${when}. Make a new token before then.` },
   'storage.limit_pruned': { title: 'Old backups removed for the space limit', severity: 'info', category: 'storage', text: ({ destination, count }) => `${count} oldest ${count === 1 ? 'backup' : 'backups'} removed from ${destination} to stay under its limit.` },
 });
 const S = 'success', E = 'error', W = 'warning', I = 'info';
@@ -23,13 +24,13 @@ const RULES = {
 };
 for (const [type, meta] of Object.entries(NOTIFY_ONLY)) RULES[type] = [meta.severity, meta.category];
 export const profileOf = event => { const rule = RULES[event.type]; return rule ? { severity: typeof rule[0] === 'function' ? rule[0](event) : rule[0], category: rule[1] } : null; };
-export const ROUTES = Object.freeze(['Overview', 'Map', 'Servers', 'Apps & Schedules', 'Backups', 'Jobs', 'Storage', 'Self Backup', 'Recovery Guide', 'Clients', 'Update Center', 'Maintenance']);
+export const ROUTES = Object.freeze(['Overview', 'Map', 'Servers', 'Apps & Schedules', 'Backups', 'Jobs', 'Storage', 'Self Backup', 'Recovery Guide', 'Clients', 'Update Center', 'Maintenance', 'Access']);
 const PAGE = {
   'backup.copy_failed': 'Storage', 'backup.copy_recovered': 'Storage', 'backup.copy_gave_up': 'Storage', 'storage.reconnect_needed': 'Storage', 'backup.damaged': 'Storage', 'storage.check_couldnt_run': 'Storage', 'storage.limit_unmet': 'Storage', 'storage.limit_pruned': 'Storage', 'server.disk_low': 'Servers', 'server.unreachable': 'Servers',
   'update.available': 'Update Center', 'report.failed': 'Clients', 'runbook.outdated': 'Recovery Guide', 'selfbackup.kit_check_failed': 'Self Backup', 'emergency.key_changed': 'Self Backup',
   'move.finished': 'Map', 'move.needs_you': 'Map', 'launch.needs_you': 'Servers', 'restore_test.needs_you': 'Servers',
   'certificate.expiring': 'Apps & Schedules', 'certificate.renewal_failed': 'Apps & Schedules', 'edit.rolled_back': 'Apps & Schedules', 'edit.needs_you': 'Apps & Schedules', 'self_heal.restarted': 'Apps & Schedules', 'self_heal.gave_up': 'Apps & Schedules', 'config.changed': 'Apps & Schedules',
-  'recovery_time.stale': 'Apps & Schedules', 'restore_test.failed': 'Jobs', 'restore_test.couldnt_run': 'Jobs', 'restore_test.recovered': 'Jobs', 'restore_test.passed': 'Jobs',
+  'recovery_time.stale': 'Apps & Schedules', 'api_token.expiring': 'Access', 'restore_test.failed': 'Jobs', 'restore_test.couldnt_run': 'Jobs', 'restore_test.recovered': 'Jobs', 'restore_test.passed': 'Jobs',
 };
 export function linkFor(event) {
   if (/^[A-Za-z0-9-]{8,64}$/.test(String(event.jobId ?? ''))) return `job:${event.jobId}`;

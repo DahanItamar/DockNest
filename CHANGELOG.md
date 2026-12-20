@@ -14,6 +14,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Select an app on the Map and its linked apps stay lit while the rest dims.
 - Safe Edit (including undo), removing a launched app and turning on self-heal now list the linked apps that may be affected, and say "Linked apps unknown, scan the server." when the server was never scanned. A move lists network links as information too, and the Back up now confirmation still opens only when there is a warning.
 - A Calendar tab on the Jobs page shows each day of the month coloured by its worst result, with an icon and a short word, and lists the backups and restore tests planned next. Select a day to see its jobs and open their details. See [docs/backup-calendar.md](docs/backup-calendar.md).
+- API tokens on the Access page let a script or another tool start a backup or a restore test without sharing your login. Each token works only for the apps and actions you pick, is shown once, always expires within 365 days and can be revoked at any time. DockNest keeps only a fingerprint of it. See [docs/api-tokens.md](docs/api-tokens.md).
 
 ### Fixed
 

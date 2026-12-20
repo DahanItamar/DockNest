@@ -297,6 +297,18 @@ CREATE INDEX IF NOT EXISTS storage_check_items_backup ON storage_check_items(bac
 CREATE TABLE IF NOT EXISTS storage_target_limits (target_id TEXT PRIMARY KEY REFERENCES storage_targets(id) ON DELETE CASCADE,limit_bytes INTEGER NOT NULL CHECK (typeof(limit_bytes) = 'integer' AND limit_bytes >= 1073741824),state TEXT NOT NULL DEFAULT 'ok' CHECK (state IN ('ok','unmet')),reason TEXT CHECK (reason IS NULL OR reason IN ('protected','unreachable','refused','mismatch')),protected_bytes INTEGER CHECK (protected_bytes IS NULL OR (typeof(protected_bytes) = 'integer' AND protected_bytes >= 0)),checked_at TEXT,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS storage_limit_operations (backup_id TEXT PRIMARY KEY,target_id TEXT NOT NULL CHECK (length(target_id) <= 64),kept_on TEXT NOT NULL CHECK (length(kept_on) <= 64),created_at TEXT NOT NULL);
 `;
+export const apiTokensSchema = `
+CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY CHECK (length(id) = 16),name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),salt TEXT NOT NULL CHECK (length(salt) = 32),secret_hash TEXT NOT NULL CHECK (length(secret_hash) = 64),can_backup INTEGER NOT NULL DEFAULT 0 CHECK (can_backup IN (0,1)),can_test INTEGER NOT NULL DEFAULT 0 CHECK (can_test IN (0,1)),created_by TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,expires_at TEXT NOT NULL,revoked_at TEXT,revoked_by TEXT REFERENCES users(id),last_used_at TEXT,reminded_at TEXT,CHECK (can_backup + can_test >= 1));
+CREATE INDEX IF NOT EXISTS api_tokens_expiry ON api_tokens(expires_at) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS api_token_sites (token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,site_id TEXT NOT NULL REFERENCES sites(id),PRIMARY KEY (token_id,site_id));
+CREATE TABLE IF NOT EXISTS api_token_runs (id INTEGER PRIMARY KEY,token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK (kind IN ('backup','restore-test')),job_id TEXT CHECK (job_id IS NULL OR length(job_id) <= 64),test_id TEXT CHECK (test_id IS NULL OR length(test_id) <= 64),site_id TEXT NOT NULL REFERENCES sites(id),created_at TEXT NOT NULL,CHECK (job_id IS NOT NULL OR test_id IS NOT NULL));
+CREATE INDEX IF NOT EXISTS api_token_runs_token ON api_token_runs(token_id,job_id);
+CREATE INDEX IF NOT EXISTS api_token_runs_test ON api_token_runs(token_id,test_id);
+`;
+export function revokeAllApiTokens(database, at = new Date().toISOString()) {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_tokens'").get()) return 0;
+  return Number(database.prepare('UPDATE api_tokens SET revoked_at=?,revoked_by=NULL WHERE revoked_at IS NULL').run(at).changes);
+}
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -336,6 +348,7 @@ export const migrations = [
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
   { version: 29, name: 'storage-check-limit', compatible: true, up: db => db.exec(storageCheckLimitSchema) },
+  { version: 30, name: 'api-tokens', compatible: true, up: db => db.exec(apiTokensSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;
@@ -365,6 +378,8 @@ function snapshot(file, directory, from, to, now, space) {
   try {
     const reader = new DatabaseSync(file);
     try { reader.exec('PRAGMA busy_timeout=300000'); reader.prepare('VACUUM INTO ?').run(partial); } finally { reader.close(); }
+    const copy = new DatabaseSync(partial);
+    try { revokeAllApiTokens(copy, now.toISOString()); } finally { copy.close(); }
     chmodSync(partial, 0o600); renameSync(partial, target);
   } catch (error) { rmSync(partial, { force: true }); throw error; }
   rotate(directory);
