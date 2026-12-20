@@ -1,3 +1,13 @@
 ca595a547cdab60a6b4dea5802d37b5f661ce8a3:tests/rclone-storage.test.js:generic-api-key:118
 ca595a547cdab60a6b4dea5802d37b5f661ce8a3:tests/rclone-storage.test.js:generic-api-key:336
 ca595a547cdab60a6b4dea5802d37b5f661ce8a3:tests/rclone-storage.test.js:generic-api-key:339
+d0aebe1e650ef37885adf0732e68d58e99ea3249:web/api-tokens/model.js:curl-auth-header:29
+f4a0fe65500d1ab6d310322fe81a4ef6ac95629b:tests/api-tokens-ui.test.js:curl-auth-header:44
+30608c48a57289b18221da2bfd452ced02fd182b:docs/api-tokens.md:curl-auth-header:27
+30608c48a57289b18221da2bfd452ced02fd182b:docs/api-tokens.md:curl-auth-header:45
+30608c48a57289b18221da2bfd452ced02fd182b:docs/api-tokens.md:curl-auth-header:54
+f4a0fe65500d1ab6d310322fe81a4ef6ac95629b:scripts/api-tokens-browser.js:curl-auth-header:48
+f4a0fe65500d1ab6d310322fe81a4ef6ac95629b:scripts/api-tokens-browser.js:curl-auth-header:88
+c0d4a1054e3380affeda553ec9acafb707d46c06:tests/api-token-leaks.test.js:generic-api-key:112
+c0d4a1054e3380affeda553ec9acafb707d46c06:tests/api-tokens.test.js:generic-api-key:382
+c0d4a1054e3380affeda553ec9acafb707d46c06:tests/api-tokens.test.js:generic-api-key:383
