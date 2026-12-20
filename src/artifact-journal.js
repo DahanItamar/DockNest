@@ -40,9 +40,9 @@ export function finalizePublication(backupId,{ownedDetails}={}){
  });
 }
 const storageCheckReading=backupId=>Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE backup_id=? AND state='checking'").get(backupId));
-export function deletionBlocked(backupId){
+export function deletionBlocked(backupId,{ignoreDependents=false}={}){
  return Boolean(db.prepare('SELECT id FROM backups WHERE id=? AND pinned=1').get(backupId)
-  ||hasDependents(backupId)
+  ||(!ignoreDependents&&hasDependents(backupId))
   ||db.prepare("SELECT id FROM restores WHERE backup_id=? AND status IN ('queued','running','recovery_required')").get(backupId)
   ||db.prepare('SELECT id FROM downloads WHERE backup_id=? AND expires_at>?').get(backupId,Date.now())
   ||db.prepare("SELECT id FROM jobs WHERE type='scrub' AND status IN ('queued','running','recovery_required') AND json_extract(details,'$.backupId')=?").get(backupId)
@@ -112,6 +112,25 @@ function markMainRemoved(backup,keptOn){
   db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backup.id);
   audit('worker','backup.main_removed',backup.id,{keptOn});
  });
+}
+export async function removeMainPackage(backupId,keptOn){
+ const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
+ if(!backup||mainRemoved(backupId)||!db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn))return {removed:false};
+ if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
+ try{if(await fileExists(backup.path))await removeFile(backup.path);}
+ catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}
+ markMainRemoved(backup,keptOn);
+ db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);
+ return {removed:true};
+}
+export async function recoverMainRemovals(){
+ const result={completed:0,aborted:0};
+ for(const operation of db.prepare('SELECT * FROM storage_limit_operations').all()){
+  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(operation.backup_id);
+  if(backup&&!mainRemoved(backup.id)&&!await fileExists(backup.path)){markMainRemoved(backup,operation.kept_on);result.completed++;}else result.aborted++;
+  db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(operation.backup_id);
+ }
+ return result;
 }
 export const mainRemoved=backupId=>Boolean(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(backupId));
 export function packagePath(backup){

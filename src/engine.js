@@ -14,6 +14,7 @@ import { backupDirectory, storageJoin, makeDirectory, statFile, openRead, openWr
 import { backupFilename } from './backup-layout.js';
 import { siteMainStorage, targetSummary, targetIdOfPath } from './site-storage.js';
 import { retainCopies } from './backup-copies.js';
+import { enforceLimits } from './storage-limit.js';
 import { packagePath } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
@@ -355,7 +356,9 @@ export async function retain(siteId){
   }
   if(!progressed)break;pending=blocked;
  }
+
  await retainCopies(siteId);
+ await enforceLimits();
 }
 
 export {siteInfo};

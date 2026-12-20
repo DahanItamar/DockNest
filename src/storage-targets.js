@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { db, id, audit, transaction } from './db.js';
 import { seal } from './crypto.js';
 import { requireAdmin, requireRecentAuth, rateLimit } from './auth.js';
-import { testStorageTarget, probeTargetCapacity, targetOptions, activeStorage, targetMode, targetPrefix, copyBytesOn, parseRemote } from './storage.js';
+import { testStorageTarget, probeTargetCapacity, targetOptions, activeStorage, targetMode, targetPrefix, managedBytes, parseRemote } from './storage.js';
+import { planLimit, limitView, markLimitsDirty, MIN_LIMIT_BYTES } from './storage-limit.js';
 import { writeMode, recordWriteMode, markUnverified, releaseKept, keptSummary, holdsFiles, leftovers, recordLeftovers, forgetLeftovers } from './storage/write-mode.js';
 import { destinationUsage, destinationInUse, requestDestinationCopyDeletion } from './backup-copies.js';
 import { isLoopback } from './storage/s3-client.js';
@@ -38,9 +39,10 @@ const s3Schema=z.object({
  accessKeyId:z.string().trim().regex(/^[A-Za-z0-9+/=_.-]{1,128}$/,'Enter the access key ID.'),secretAccessKey:z.string().min(1).max(256),
  objectLock:z.object({mode:z.enum(['GOVERNANCE','COMPLIANCE']),days:z.number().int().min(1).max(36500)}).nullable().default(null),
 });
-function safe(row){
+function safe(row){return {...view(row),limit:limitView(row.id)};}
+function view(row){
  const {credential,...rest}=row,mode=targetMode(row);
- const used=db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').get(targetPrefix({mode,id:row.id})+'%').bytes+copyBytesOn(row.id)+db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM manager_backups WHERE status='completed' AND target_id=?").get(row.id).bytes;
+ const used=managedBytes({mode,id:row.id});
  if(mode==='rclone')return rcloneView(row,used);
  if(mode==='folder')return folderView(row,used);
  if(mode==='s3'){
@@ -154,6 +156,31 @@ storageTargets.delete('/:id',requireRecentAuth,(req,res)=>{
  });
  if(removed.refused)return res.status(409).json({error:removed.refused,code:'destination_in_use',...removed.usage});
  res.json({id:target.id,removed:true});
+});
+const keepsFiles=targetId=>{try{return Boolean(targetOptions(targetId).keepsFiles);}catch{return false;}};
+const limitBytes=z.number().int().min(MIN_LIMIT_BYTES,'Choose a limit of at least 1 GB.').max(Number.MAX_SAFE_INTEGER);
+const limitInput=z.object({limitBytes:limitBytes.nullable(),confirmDeletes:z.object({backups:z.number().int().min(0),bytes:z.number().int().min(0),token:z.string().regex(/^[a-f0-9]{32}$/)}).strict().nullable().default(null)}).strict();
+const preview=(plan,targetId)=>({usageBytes:plan.usageBytes,limitBytes:plan.limitBytes,protectedBytes:plan.protectedBytes,canBeMet:plan.canBeMet,wouldDelete:plan.wouldDelete,keptByStorage:keepsFiles(targetId),limit:limitView(targetId)});
+storageTargets.get('/:id/limit',(req,res)=>{
+ const target=knownTarget(req),bytes=req.query.bytes===undefined?undefined:z.coerce.number().pipe(limitBytes).parse(req.query.bytes);
+ res.json(preview(planLimit(target.id,bytes),target.id));
+});
+storageTargets.put('/:id/limit',requireRecentAuth,rateLimit('storage-limit',20),(req,res)=>{
+ const target=knownTarget(req),data=limitInput.parse(req.body??{});
+ if(data.limitBytes===null){
+  const removed=db.prepare('DELETE FROM storage_target_limits WHERE target_id=?').run(target.id).changes;
+  if(removed)audit(req.user.id,'storage.limit_removed',target.id,{});
+  return res.json({limit:null});
+ }
+ if(keepsFiles(target.id))return res.status(409).json({error:'This destination is append-only, so DockNest cannot delete backups to stay under a limit. Expire old backups on the storage server instead.',code:'kept_by_storage'});
+ const plan=planLimit(target.id,data.limitBytes),wanted=plan.wouldDelete;
+ if(wanted.backups&&(data.confirmDeletes?.backups!==wanted.backups||data.confirmDeletes?.bytes!==wanted.bytes||data.confirmDeletes?.token!==wanted.token))return res.status(409).json({error:`This limit removes the ${wanted.backups===1?'oldest backup':wanted.backups+' oldest backups'} from ${target.name}. Review and confirm again.`,code:'confirm_deletes',...preview(plan,target.id)});
+ transaction(()=>{
+  db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,checked_at,updated_at) VALUES(?,?,'ok',NULL,NULL,?) ON CONFLICT(target_id) DO UPDATE SET limit_bytes=excluded.limit_bytes,state='ok',reason=NULL,checked_at=NULL,updated_at=excluded.updated_at").run(target.id,data.limitBytes,new Date().toISOString());
+  markLimitsDirty();
+  audit(req.user.id,'storage.limit_set',target.id,{limitBytes:data.limitBytes,wouldDelete:wanted.backups,wouldDeleteBytes:wanted.bytes});
+ });
+ res.json({limit:limitView(target.id)});
 });
 storageTargets.post('/:id/copies/delete',requireRecentAuth,(req,res)=>{
  const target=knownTarget(req),data=z.object({includePinned:z.boolean().default(false),includeLastPackages:z.boolean().default(false)}).parse(req.body??{});
