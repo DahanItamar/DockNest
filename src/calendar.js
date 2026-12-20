@@ -14,7 +14,7 @@ const REASON_LENGTH = 160;
 
 const validZone = zone => { try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; } };
 const dateText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-20.').refine(value => { const ms = Date.parse(value + 'T00:00:00Z'); return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(value) && value >= '2000-01-01' && value <= '2100-12-31'; }, 'Enter a real date.');
-const zoneText = z.string().trim().min(1).max(100).refine(validZone, 'Choose a valid time zone.');
+const zoneText = z.string().trim().min(1).max(100).refine(validZone, 'Choose a valid time zone.').transform(zone => new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone);
 export const rangeQuery = z.object({ from: dateText, to: dateText, tz: zoneText }).strict().refine(value => value.to >= value.from, { message: 'The end date comes before the start date.', path: ['to'] }).refine(value => spanDays(value.from, value.to) <= MAX_DAYS, { message: `Ask for at most ${MAX_DAYS} days at a time.`, path: ['to'] });
 export const dayQuery = z.object({ date: dateText, tz: zoneText }).strict();
 
@@ -30,7 +30,8 @@ const offsetAt = (ms, tz) => { const p = partsOf(ms, tz); return Date.UTC(p.year
 export function startOfDay(date, tz) {
   const guess = Date.parse(date + 'T00:00:00Z');
   const first = guess - offsetAt(guess, tz);
-  return guess - offsetAt(first, tz);
+  const second = guess - offsetAt(first, tz);
+  return dayKey(second, tz) === date ? second : guess - offsetAt(second, tz);
 }
 
 const STATE_OF_JOB = { completed: 'succeeded', failed: 'failed', recovery_required: 'review' };
@@ -40,10 +41,11 @@ const seconds = (from, to) => { const span = (Date.parse(to) - Date.parse(from))
 
 function history(fromMs, endMs) {
   const created = new Date(fromMs - CREATED_MARGIN_MS).toISOString(), from = new Date(fromMs).toISOString(), end = new Date(endMs).toISOString();
-  const jobs = db.prepare(`SELECT j.id,j.site_id,j.status,j.started_at,j.finished_at,j.error,s.name AS site_name,v.name AS server_name,(SELECT size FROM backups b WHERE b.job_id=j.id) AS size
+  const sizes = new Map(db.prepare('SELECT job_id,size FROM backups WHERE captured_at>=? AND captured_at<?').all(created, end).map(row => [row.job_id, row.size]));
+  const jobs = db.prepare(`SELECT j.id,j.site_id,j.status,j.started_at,j.finished_at,j.error,s.name AS site_name,v.name AS server_name
     FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id
     WHERE j.created_at>=? AND j.created_at<? AND j.type='backup' AND j.status IN ('completed','failed','recovery_required') AND j.finished_at>=? AND j.finished_at<?`).all(created, end, from, end)
-    .map(row => ({ kind: 'backup', state: STATE_OF_JOB[row.status], at: row.finished_at, jobId: row.id, siteId: row.site_id, siteName: row.site_name, serverName: row.server_name, sizeBytes: row.size ?? null, durationSeconds: seconds(row.started_at, row.finished_at), reason: row.status === 'completed' ? null : short(row.error) }));
+    .map(row => ({ kind: 'backup', state: STATE_OF_JOB[row.status], at: row.finished_at, jobId: row.id, siteId: row.site_id, siteName: row.site_name, serverName: row.server_name, sizeBytes: sizes.get(row.id) ?? null, durationSeconds: seconds(row.started_at, row.finished_at), reason: row.status === 'completed' ? null : short(row.error) }));
   const tests = db.prepare(`SELECT t.id,t.site_id,t.job_id,t.result,t.reason,t.total_seconds,t.finished_at,s.name AS site_name,v.name AS server_name
     FROM restore_tests t JOIN sites s ON s.id=t.site_id JOIN servers v ON v.id=s.server_id
     WHERE t.created_at>=? AND t.created_at<? AND t.result IN ('passed','failed','couldnt_run') AND t.finished_at>=? AND t.finished_at<?`).all(created, end, from, end)

@@ -174,6 +174,48 @@ test('a broken stored schedule is skipped instead of failing the page', () => {
   db.prepare('UPDATE policies SET schedule=? WHERE site_id=?').run('0 2 * * *', sites.wiki);
 });
 
+test('a day that starts at a jump in the clock still begins on that day', () => {
+  assert.equal(iso(startOfDay('2026-09-06', 'America/Santiago')), '2026-09-06T04:00:00.000Z');
+  assert.equal(iso(startOfDay('2026-09-05', 'America/Santiago')), '2026-09-05T04:00:00.000Z');
+  assert.equal(iso(startOfDay('2026-03-08', 'America/Havana')), '2026-03-08T05:00:00.000Z');
+  assert.equal(dayKey(startOfDay('2026-09-06', 'America/Santiago'), 'America/Santiago'), '2026-09-06');
+  assert.equal(dayKey(startOfDay('2026-03-08', 'America/Havana'), 'America/Havana'), '2026-03-08');
+});
+
+test('the month counts and the day list agree where the clock jumps at midnight', () => {
+  job('wiki', 'completed', '2026-09-06T03:30:00.000Z');
+  job('wiki', 'failed', '2026-09-06T04:30:00.000Z', { error: 'Disk full' });
+  const body = calendarRange({ from: '2026-09-05', to: '2026-09-07', tz: 'America/Santiago' }, NOW);
+  assert.deepEqual([day(body, '2026-09-05').succeeded, day(body, '2026-09-05').failed], [1, 0]);
+  assert.deepEqual([day(body, '2026-09-06').succeeded, day(body, '2026-09-06').failed], [0, 1]);
+  for (const date of ['2026-09-05', '2026-09-06']) {
+    const listed = calendarDay({ date, tz: 'America/Santiago' }, NOW).items;
+    assert.equal(listed.length, day(body, date).succeeded + day(body, date).failed, date);
+  }
+});
+
+test('a backup shows its size without a lookup per job', () => {
+  const jobId = job('wiki', 'completed', '2026-12-12T02:00:30.000Z');
+  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(randomUUID(), sites.wiki, jobId, '2026-12-12T02:00:10.000Z', 'p', 38_000_000, 'c', '{}', '2026-12-12T02:00:20.000Z');
+  const old = job('wiki', 'completed', '2020-01-01T02:00:30.000Z');
+  db.exec('BEGIN');
+  const insert = db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,created_at) VALUES(?,?,?,?,?,?,?,?,?)');
+  for (let index = 0; index < 30000; index++) insert.run(randomUUID(), sites.wiki, old, '2020-01-01T02:00:10.000Z', 'p', 1, 'c', '{}', '2020-01-01T02:00:20.000Z');
+  db.exec('COMMIT');
+  const started = performance.now();
+  const items = calendarDay({ date: '2026-12-12', tz: 'UTC' }, NOW).items;
+  calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW);
+  assert.ok(performance.now() - started < 1500, 'the month view does not scan every backup');
+  assert.equal(items.find(item => item.jobId === jobId).sizeBytes, 38_000_000);
+});
+
+test('time zone names are normalised, so case variants share one answer', async () => {
+  const lower = await (await admin('/calendar?from=2026-12-01&to=2026-12-02&tz=asia%2Fjerusalem')).json();
+  const upper = await (await admin('/calendar?from=2026-12-01&to=2026-12-02&tz=ASIA%2FJERUSALEM')).json();
+  assert.equal(lower.tz, 'Asia/Jerusalem');
+  assert.deepEqual(upper, lower);
+});
+
 test('both signed-in roles read the calendar and the day list', async () => {
   for (const who of [admin, operator]) {
     const response = await who('/calendar?from=2026-12-01&to=2026-12-31&tz=Asia%2FJerusalem');
