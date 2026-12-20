@@ -58,3 +58,88 @@ test('storage check items run last, only when no site job or copy waits, and nev
  assert.deepEqual(calls,['maintain','tick','claimSelf','claim','run','maintain','tick','claimSelf','claim','claimCopy','copy:copy','maintain','tick','claimSelf','claim','claimCopy','claimCheck','check:item-1','maintain','tick','claimSelf','claim','claimCopy','claimCheck','check:item-2']);
  assert.equal(items.length,0);
 });
+const deferred=()=>{let resolve,reject;const promise=new Promise((done,fail)=>{resolve=done;reject=fail;});return {promise,resolve,reject};};
+const until=async check=>{for(let round=0;round<500&&!check();round++)await new Promise(r=>setTimeout(r,2));assert.ok(check(),'condition reached');};
+const laneSteps=({max=2,jobs,active})=>{
+ const {calls,steps}=loopSteps(active,async()=>{});const gates={};const state={running:0,peak:0};
+ steps.maxJobs=typeof max==='function'?max:()=>max;steps.maintenanceDue=()=>false;
+ steps.claimJob=()=>{const job=jobs.shift()??null;if(job)calls.push('claim:'+job.id);return job;};
+ steps.executeJob=async job=>{state.running++;state.peak=Math.max(state.peak,state.running);gates[job.id]=deferred();try{await gates[job.id].promise;}finally{state.running--;calls.push('done:'+job.id);}};
+ steps.idle=()=>new Promise(r=>setTimeout(r,2));
+ return {calls,steps,gates,state};
+};
+test('with two lanes two jobs run at the same time and a third waits for a free lane',async()=>{
+ let stopping=false;const {calls,steps,gates,state}=laneSteps({jobs:[{id:'a'},{id:'b'},{id:'c'}],active:()=>!stopping});
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a&&gates.b);await new Promise(r=>setTimeout(r,10));
+ assert.equal(gates.c,undefined,'the third job waits while both lanes are busy');
+ gates.a.resolve();await until(()=>gates.c);
+ assert.ok(calls.indexOf('claim:c')>calls.indexOf('done:a'));
+ stopping=true;gates.b.resolve();gates.c.resolve();await loop;
+ assert.equal(state.peak,2);
+});
+test('lowering the limit while lanes run starts nothing new until the lanes drop below it',async()=>{
+ let stopping=false,max=2;const {steps,gates}=laneSteps({max:()=>max,jobs:[{id:'a'},{id:'b'},{id:'c'}],active:()=>!stopping});
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a&&gates.b);max=1;
+ gates.a.resolve();await new Promise(r=>setTimeout(r,20));
+ assert.equal(gates.c,undefined,'one lane still runs, which is the new limit');
+ gates.b.resolve();await until(()=>gates.c);
+ stopping=true;gates.c.resolve();await loop;
+});
+test('maintenance waits for every lane to finish and nothing new is claimed meanwhile',async()=>{
+ let stopping=false,due=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'}],active:()=>!stopping});
+ steps.maintenanceDue=()=>due;steps.maintain=async()=>{calls.push('maintain');due=false;};
+ const executeJob=steps.executeJob;steps.executeJob=async job=>{if(job.id==='a')due=true;await executeJob(job);};
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a);await new Promise(r=>setTimeout(r,10));
+ assert.equal(gates.b,undefined,'no job is claimed while maintenance waits');
+ gates.a.resolve();await until(()=>gates.b);
+ const done=calls.indexOf('done:a');
+ assert.equal(calls[done+1],'maintain','maintenance runs once the lanes are empty');
+ assert.ok(calls.indexOf('claim:b')>done+1);
+ stopping=true;gates.b.resolve();await loop;
+});
+test('a due Self Backup waits for the lanes, then runs before any new job',async()=>{
+ let stopping=false,due=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'}],active:()=>!stopping});
+ const runs=[];steps.selfBackupDue=()=>due;
+ steps.claimSelfBackup=()=>{calls.push('claimSelf');return runs.shift()??null;};steps.executeSelfBackup=async()=>{calls.push('runSelf');due=false;};
+ const executeJob=steps.executeJob;steps.executeJob=async job=>{if(job.id==='a'){due=true;runs.push({id:'kit'});}await executeJob(job);};
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a);await new Promise(r=>setTimeout(r,10));
+ assert.equal(gates.b,undefined);
+ gates.a.resolve();await until(()=>gates.b);
+ assert.ok(calls.indexOf('runSelf')>calls.indexOf('done:a'));assert.ok(calls.indexOf('claim:b')>calls.indexOf('runSelf'));
+ stopping=true;gates.b.resolve();await loop;
+});
+test('Self Backup, kit checks, copies and storage check items never start while a lane is busy',async()=>{
+ let stopping=false,rounds=0;const {calls,steps,gates,state}=laneSteps({jobs:[{id:'a'}],active:()=>!stopping});
+ const guard=name=>()=>{if(state.running)calls.push('violation:'+name);return null;};
+ steps.claimSelfBackup=guard('self');steps.claimKitCheck=guard('kit');steps.claimCopy=guard('copy');steps.claimStorageCheck=guard('check');
+ steps.idle=()=>{rounds++;return new Promise(r=>setTimeout(r,2));};
+ const loop=runWorkerLoop(steps);
+ await until(()=>gates.a);await until(()=>rounds>5);
+ gates.a.resolve();stopping=true;await loop;
+ assert.deepEqual(calls.filter(call=>call.startsWith('violation')),[]);
+});
+test('a drain signal waits for every running lane and claims nothing more',async()=>{
+ let stopping=false,settled=false;const jobs=[{id:'a'},{id:'b'}];const {calls,steps,gates}=laneSteps({max:3,jobs,active:()=>!stopping});
+ const loop=runWorkerLoop(steps).then(()=>{settled=true;});
+ await until(()=>gates.a&&gates.b);stopping=true;jobs.push({id:'c'});
+ gates.a.resolve();await new Promise(r=>setTimeout(r,20));
+ assert.equal(settled,false,'the loop waits for the lane still running');
+ gates.b.resolve();await loop;
+ assert.equal(settled,true);
+ assert.equal(calls.filter(call=>call.startsWith('claim:')).length,2);
+});
+test('a lane that fails stops claiming, waits for the other lanes, then reports the error',async()=>{
+ let settled=false;const {calls,steps,gates}=laneSteps({jobs:[{id:'a'},{id:'b'},{id:'c'}],active:()=>true});
+ const loop=runWorkerLoop(steps).then(()=>assert.fail('the loop must reject'),error=>{settled=true;return error;});
+ await until(()=>gates.a&&gates.b);
+ gates.a.reject(new Error('lane failed'));await new Promise(r=>setTimeout(r,20));
+ assert.equal(settled,false,'the other lane finishes first');
+ assert.equal(gates.c,undefined,'nothing new is claimed after a failure');
+ gates.b.resolve();
+ assert.equal((await loop).message,'lane failed');
+ assert.ok(!calls.includes('claim:c'));
+});

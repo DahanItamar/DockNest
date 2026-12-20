@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { claimJob, executeJob, tickScheduler,verifyEncrypted,finishReconciledBackup } from './engine.js';
 import { reconcileArtifacts,claimCopy,recoverInterruptedCopies } from './artifact-journal.js';
 import { executeCopy,maintainCopies } from './backup-copies.js';
-import { tickSelfBackup,claimSelfBackup,executeSelfBackup,recoverInterruptedSelfBackups,pruneSelfBackups } from './self-backup.js';
+import { tickSelfBackup,selfBackupDue,claimSelfBackup,executeSelfBackup,recoverInterruptedSelfBackups,pruneSelfBackups } from './self-backup.js';
 import { claimKitCheck,executeKitCheck,queueKitCheckAfterBackup,requeueInterruptedKitChecks } from './kit-check.js';
 import { acquireLease,renewLease,releaseLease,LEASE_TTL_MS } from './worker-lease.js';
 import { runWorkerLoop } from './worker-loop.js';
@@ -26,6 +26,7 @@ import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
 import { enforceLimits, limitsDirty, recoverLimitOperations } from './storage-limit.js';
 import { tickStorageCheck, claimStorageCheckItem, executeStorageCheckItem, recoverInterruptedStorageChecks } from './storage-check/engine.js';
+import { parallelJobs } from './parallel-jobs.js';
 if(config.storage.mode==='local')await mkdir(config.backupDir,{recursive:true,mode:0o700});
 try{await access(join(config.dataDir,'worker.lock'));console.warn('Ignoring legacy worker.lock: single-worker exclusion now uses the SQLite worker lease. Delete it once no pre-lease worker or migration runs.');}catch{ }
 const holder=randomUUID();
@@ -52,10 +53,10 @@ function renew(){if(lost)return false;if(renewLease(db,holder))return true;lost=
 heartbeat();
 const heartbeatTimer=setInterval(()=>{if(renew()){heartbeat();if(!stopping)try{syncStreams();tickSelfHeal();tickClientReports();}catch{ }}},LEASE_TTL_MS/4);
 let signals=0;
-for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){console.error(`${event} received again; exiting without draining. The lease expires in ${LEASE_TTL_MS/1000}s and interrupted jobs become recovery_required on next start.`);process.exit(1);}stopping=true;console.log(`${event} received; draining: no new jobs will be claimed, waiting for the current job to finish.`);});
+for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){console.error(`${event} received again; exiting without draining. The lease expires in ${LEASE_TTL_MS/1000}s and interrupted jobs become recovery_required on next start.`);process.exit(1);}stopping=true;console.log(`${event} received; draining: no new jobs will be claimed, waiting for the running jobs to finish.`);});
 try{
  let reconcileAt=0;
  const maintain=async()=>{if(Date.now()<reconcileAt){if(limitsDirty()&&!stopping)try{await enforceLimits();}catch{ }return;}const reconciliation=await reconcileArtifacts(verifyEncrypted,{checkCompleted:true,onJobCompleted:finishReconciledBackup});db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({...reconciliation,checkedAt:new Date().toISOString()}));if(!stopping)try{await pruneSelfBackups();}catch{ }if(!stopping)try{await maintainCopies(Date.now(),verifyEncrypted);}catch{ }if(!stopping)try{await recoverLimitOperations();await enforceLimits();}catch{ }try{purgeSelfHealEvents();}catch{ }try{purgeNotifications();}catch{ }reconcileAt=Date.now()+300000;};
- await runWorkerLoop({active:()=>!stopping&&renew(),maintain,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,claimJob,executeJob,claimInstall,executeInstall,claimLaunch:()=>claimLaunch(),executeLaunch:executeLaunchStep,claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,idle:()=>new Promise(r=>setTimeout(r,3000))});
+ await runWorkerLoop({active:()=>!stopping&&renew(),maxJobs:()=>parallelJobs(db),maintain,maintenanceDue:()=>Date.now()>=reconcileAt||limitsDirty(),selfBackupDue,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,claimJob,executeJob,claimInstall,executeInstall,claimLaunch:()=>claimLaunch(),executeLaunch:executeLaunchStep,claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,idle:()=>new Promise(r=>setTimeout(r,3000))});
 }finally{clearInterval(heartbeatTimer);stopStreams();cancelRechecks();await healRunner.running;if(!lost){heartbeat(false);releaseLease(db,holder);console.log('Worker drained; lease released.');}}
 process.exit(lost?1:0);

@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+
+const directory = await mkdtemp(join(tmpdir(), 'docknest-job-claim-'));
+Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
+await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
+await mkdir(process.env.BACKUP_DIR, { recursive: true });
+const { db } = await import('../src/db.js');
+const { claimJob } = await import('../src/engine.js');
+const { claimInstall } = await import('../src/installs.js');
+const { claimLaunch } = await import('../src/launches/claim.js');
+const { runWorkerLoop } = await import('../src/worker-loop.js');
+const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
+const at = () => new Date().toISOString();
+
+const serverRow = name => { const serverId = randomUUID(); db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, name, 'h', 22, 'root', 'k', '0'.repeat(64), at()); return serverId; };
+const siteRow = (serverId, name) => { const siteId = randomUUID(); db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, name, JSON.stringify({ kind: 'compose', containers: ['app'] }), at()); return siteId; };
+const job = (siteId, status = 'queued', type = 'backup', details = {}) => { const jobId = randomUUID(); db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,?,?,?,?,?)').run(jobId, siteId, type, status, status, at(), JSON.stringify(details)); return jobId; };
+const install = (serverId, status = 'queued') => { const installId = randomUUID(); db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES(?,?,'git',?,?,'[]','admin',?)").run(installId, serverId, status, status, at()); return installId; };
+const STEPS = ['check', 'fetch', 'build', 'start', 'check_health', 'web', 'certificate', 'save', 'maintenance', 'first_backup', 'teardown'];
+function launch(serverId) {
+  const launchId = randomUUID();
+  db.prepare("INSERT INTO site_launches(id,server_id,slug,source,domain,state,created_by,created_at,updated_at) VALUES(?,?,?,'compose',?,'queued','admin',?,?)").run(launchId, serverId, 'site-' + launchId.slice(0, 8), launchId.slice(0, 8) + '.example.com', at(), at());
+  for (const step of STEPS) db.prepare('INSERT INTO site_launch_steps(launch_id,step,state) VALUES(?,?,?)').run(launchId, step, step === 'check' ? 'launch_queued' : 'pending');
+  return launchId;
+}
+const reset = () => { db.exec("UPDATE jobs SET status='completed' WHERE status NOT IN ('completed','failed'); UPDATE server_installs SET status='completed' WHERE status IN ('queued','running'); UPDATE site_launch_steps SET state='done' WHERE state IN ('launch_queued','launch_running'); UPDATE site_launches SET state='failed' WHERE state IN ('queued','running','needs_attention')"); };
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+const until = async check => { for (let round = 0; round < 500 && !check(); round++) await new Promise(resolve => setTimeout(resolve, 2)); assert.ok(check(), 'condition reached'); };
+
+test('every running kind of job occupies its server: a queued backup there waits, one on another server is claimed', () => {
+  for (const [status, type] of [['running', 'backup'], ['move_running', 'site-move'], ['edit_running', 'site-edit'], ['test_running', 'restore-test'], ['domain_running', 'domain-check'], ['heal_running', 'self-heal']]) {
+    reset();
+    const busy = serverRow('busy-' + status), free = serverRow('free-' + status);
+    job(siteRow(busy, 'held'), status, type);
+    const waiting = job(siteRow(busy, 'waiting')), other = job(siteRow(free, 'other'));
+    assert.equal(claimJob()?.id, other, `${status} keeps its server busy`);
+    assert.equal(claimJob(), undefined, `${status}: the backup on the busy server waits`);
+    assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(waiting).status, 'queued');
+  }
+});
+
+test('a running install occupies its server for site jobs, and a running test step or domain check holds the server for installs and launch steps', () => {
+  reset();
+  const server = serverRow('installing'), free = serverRow('free');
+  install(server, 'running');
+  const waiting = job(siteRow(server, 'waiting')), other = job(siteRow(free, 'other'));
+  assert.equal(claimJob()?.id, other); assert.equal(claimJob(), undefined);
+  db.prepare("UPDATE server_installs SET status='completed' WHERE server_id=?").run(server);
+  assert.equal(claimJob()?.id, waiting);
+  for (const [status, type] of [['test_running', 'restore-test'], ['domain_running', 'domain-check']]) {
+    reset();
+    const busy = serverRow('held-' + status);
+    job(siteRow(busy, 'held'), status, type);
+    install(busy); launch(busy);
+    assert.equal(claimInstall(), undefined, `${status} holds the server for an install`);
+    assert.equal(claimLaunch(), null, `${status} holds the server for a launch step`);
+  }
+});
+
+test('a move holds both of its servers while a backup elsewhere still runs', () => {
+  reset();
+  const source = serverRow('move-source'), target = serverRow('move-target'), third = serverRow('third');
+  job(siteRow(source, 'moving'), 'move_running', 'site-move', { moveId: randomUUID(), sourceServerId: source, targetServerId: target });
+  const onSource = job(siteRow(source, 'a')), onTarget = job(siteRow(target, 'b')), elsewhere = job(siteRow(third, 'c'));
+  assert.equal(claimJob()?.id, elsewhere);
+  assert.equal(claimJob(), undefined);
+  assert.deepEqual([onSource, onTarget].map(id => db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status), ['queued', 'queued']);
+});
+
+test('the setting defaults to one, accepts 1 to 4 and falls back to one when the saved value is damaged', () => {
+  db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
+  assert.equal(parallelJobs(db), 1);
+  assert.deepEqual(saveParallelJobs(db, { maxJobs: 3 }), { maxJobs: 3 });
+  assert.equal(parallelJobs(db), 3);
+  for (const bad of [{ maxJobs: 0 }, { maxJobs: 5 }, { maxJobs: 2.5 }, { maxJobs: '2' }, {}, { maxJobs: 2, extra: 1 }]) assert.throws(() => saveParallelJobs(db, bad));
+  assert.equal(parallelJobs(db), 3);
+  for (const damaged of ['{"maxJobs":9}', '{"maxJobs":"4"}', 'not json', '7']) {
+    db.prepare("UPDATE settings SET value=? WHERE key='parallel_jobs'").run(damaged);
+    assert.equal(parallelJobs(db), 1, damaged);
+  }
+  db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
+});
+
+test('real lanes never run two jobs on one server, and fill up to the limit across servers', async () => {
+  reset();
+  const servers = ['lane-a', 'lane-b', 'lane-c'].map(serverRow);
+  const queued = [];
+  for (const serverId of servers) for (let index = 0; index < 2; index++) queued.push(job(siteRow(serverId, 'app')));
+  const serverOf = jobId => db.prepare('SELECT s.server_id FROM jobs j JOIN sites s ON s.id=j.site_id WHERE j.id=?').get(jobId).server_id;
+  const running = new Map(), gates = [];
+  let peak = 0, overlap = false, finished = 0;
+  const loop = runWorkerLoop({
+    active: () => finished < queued.length, maxJobs: () => 2, maintenanceDue: () => false, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, executeSelfBackup: async () => {},
+    claimJob: () => claimJob(),
+    executeJob: async claimed => {
+      const serverId = serverOf(claimed.id);
+      if (running.has(serverId)) overlap = true;
+      running.set(serverId, claimed.id); peak = Math.max(peak, running.size);
+      const gate = deferred(); gates.push(gate); await gate.promise;
+      running.delete(serverId); finished++;
+      db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(at(), claimed.id);
+    },
+    idle: () => new Promise(resolve => setTimeout(resolve, 2)),
+  });
+  for (let released = 0; released < queued.length; released++) {
+    await until(() => gates.length > released);
+    if (released === 0) await until(() => gates.length === 2);
+    gates[released].resolve();
+  }
+  await loop;
+  assert.equal(overlap, false, 'two lanes never share a server');
+  assert.equal(peak, 2, 'the limit of two lanes is used');
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE id IN (${queued.map(() => '?').join()}) AND status='completed'`).get(...queued).n, queued.length);
+});

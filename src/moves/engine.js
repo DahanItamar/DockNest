@@ -53,10 +53,9 @@ function transition(move, to, changes = {}) {
 
 export const moveTransport = { remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options), upload: uploadBackupTo, wait: ms => new Promise(resolve => setTimeout(resolve, ms)) };
 const LOCKED = new Set(['deploy-restore', 'deploy-teardown', 'move-test', 'move-resume-source', 'move-retire-source', 'move-finalize-target', 'move-certificate', 'move-stop-target', 'move-unretire-source', 'move-remove-old']);
-let activeStep = null;
-async function remote(server, request) {
+async function remote(server, request, signal) {
   const locked = LOCKED.has(request.operation);
-  const options = locked ? { keepStdinOpen: true, signal: activeStep?.signal } : {};
+  const options = locked ? { keepStdinOpen: true, signal } : {};
   for (let attempt = 1; ; attempt++) {
     try { return await moveTransport.remote(server, locked ? { ...request, watchStdin: true } : request, options); }
     catch (error) { if (error.remoteReported || error.aborted || attempt >= 3) throw error; await moveTransport.wait(2000 * attempt); }
@@ -485,9 +484,9 @@ export async function executeMoveJob(job) {
 async function withLimit(context, name, seconds, work) {
   let timer;
   const limit = Math.max(seconds, 120) * 1000 * moveLimits.scale, controller = new AbortController();
-  activeStep = controller;
+  context.signal = controller.signal;
   const expired = new Promise(resolve => { timer = setTimeout(() => resolve('expired'), limit); });
-  const outcome = await Promise.race([work().then(() => 'done'), expired]).finally(() => { clearTimeout(timer); activeStep = null; });
+  const outcome = await Promise.race([work().then(() => 'done'), expired]).finally(() => clearTimeout(timer));
   if (outcome !== 'expired') return;
   context.abandoned = true;
   controller.abort();
@@ -548,10 +547,10 @@ async function runOwnerStep(context, step) {
   }
 }
 async function runUndo(context, step, undo) {
-  const { move, site, source, target } = context;
+  const { move, site, source, target, signal } = context;
   try {
-    if (undo === 'move-undo') await remote(target, { operation: 'deploy-teardown', moveId: move.id });
-    else if (undo === 'resume-source') await remote(source, { operation: 'move-resume-source', config: site.config, running: step.resources.running ?? [] });
+    if (undo === 'move-undo') await remote(target, { operation: 'deploy-teardown', moveId: move.id }, signal);
+    else if (undo === 'resume-source') await remote(source, { operation: 'move-resume-source', config: site.config, running: step.resources.running ?? [] }, signal);
     else if (undo === 'revert-dns') await cloudflare.revertRecord(step.resources.records ?? []);
     saveStep(undoneStep(step, { undoneAt: now() }, now()));
     audit('worker', 'move.undo.' + step.step, move.site_id, { move: move.id });
@@ -562,7 +561,7 @@ async function runUndo(context, step, undo) {
   }
 }
 async function recover(context, step) {
-  const { move, target } = context;
+  const { move, target, signal } = context;
   const definition = stepDefinition(move.options, step.step);
   let observed = 'unknown';
   try {
@@ -576,7 +575,7 @@ async function recover(context, step) {
   const decision = recoverStep(move, step, observed);
   if (decision.action === 'rerun' || decision.action === 'mark_done') return runStep(context, step);
   if (decision.action === 'undo_then_rerun') {
-    if (definition.undo === 'move-undo') await remote(target, { operation: 'deploy-teardown', moveId: move.id });
+    if (definition.undo === 'move-undo') await remote(target, { operation: 'deploy-teardown', moveId: move.id }, signal);
     if (definition.undo === 'revert-dns') await cloudflare.revertRecord(step.resources.records ?? []);
     saveStep({ ...step, state: 'pending', finished_at: null });
     return;
@@ -588,16 +587,16 @@ const mappedPort = (plan, port) => plan.portMap.find(entry => entry.from === por
 export const targetMaintenanceDirectory = site => `/var/lib/docknest/maintenance/${site.id}`;
 async function fallbackHtml() { try { return await maintenanceHtml(); } catch { return (await readFile(new URL('../../remote/maintenance.html', import.meta.url))).toString('base64'); } }
 async function deploy(context, mode, backupId) {
-  const { move, job, site, target, plan } = context;
+  const { move, job, site, target, plan, signal } = context;
   const request = { operation: 'deploy-restore', moveId: move.id, job: job.id, mode, portMap: plan.portMap, networks: plan.networks, volumes: plan.volumes ?? [], handPlaced: plan.handPlaced ?? [], ...(plan.compose ? { compose: plan.compose } : {}),
     ...(move.options.envRewrite.length && plan.recordValue ? { envRewrite: { keys: move.options.envRewrite, from: plan.oldAddresses, to: plan.recordValue } } : {}),
     ...(mode === 'live' && plan.domains.length ? { nginx: { siteId: site.id, domains: plan.domains, upstreamPort: plan.web ? mappedPort(plan, plan.web) : null, maintenanceDirectory: plan.maintenanceDirectory ?? targetMaintenanceDirectory(site), stagingRoot: site.config.stagingRoot || '/var/lib/docknest', maintenanceHtml: await fallbackHtml(), path: plan.healthPath } } : {}) };
   if (mode === 'live' && plan.kind !== 'static' && plan.domains.length && !plan.web) throw new Error('DockNest could not find which port serves the website, so it cannot route the domain on the new server.');
   const status = await remote(target, { operation: 'deploy-status', moveId: move.id });
-  if (status.deployed.includes(mode)) return remote(target, request);
-  if (mode === 'live' && status.present) await remote(target, { operation: 'deploy-teardown', moveId: move.id });
+  if (status.deployed.includes(mode)) return remote(target, request, signal);
+  if (mode === 'live' && status.present) await remote(target, { operation: 'deploy-teardown', moveId: move.id }, signal);
   const { plaintextChecksum, chain } = await moveTransport.upload(target, backupId, job.id);
-  return remote(target, { ...request, plaintextChecksum, ...(chain ? { chain } : {}) });
+  return remote(target, { ...request, plaintextChecksum, ...(chain ? { chain } : {}) }, signal);
 }
 const deployOutcome = result => ({ resources: { mode: result.mode, containers: result.containers, running: result.running ?? [], paths: result.paths ?? [], nginx: result.nginx ?? null }, result: { ports: result.ports, mailBlocked: result.mailBlocked, method: result.method ?? null, status: 'deployed' } });
 
@@ -609,16 +608,16 @@ const STEPS = {
     return { result: { status: preview.result.verdict } };
   },
   deploy_test: async context => deployOutcome(await deploy(context, 'test', loadMove(context.move.id).backup_id)),
-  async test({ move, target, plan }) {
+  async test({ move, target, plan, signal }) {
     if (plan.kind === 'static') return { result: { status: 'passed', static: true } };
     const deployed = loadSteps(move).find(step => step.step === 'deploy_test');
     const http = plan.domains.length && plan.web ? { port: mappedPort(plan, plan.web), host: plan.domains[0], path: plan.healthPath } : null;
-    const result = await remote(target, { operation: 'move-test', moveId: move.id, running: deployed.resources.running ?? [], http });
+    const result = await remote(target, { operation: 'move-test', moveId: move.id, running: deployed.resources.running ?? [], http }, signal);
     return { result: { status: 'passed', http: result.http } };
   },
   deploy_final: async context => deployOutcome(await deploy(context, 'live', loadMove(context.move.id).final_backup_id)),
-  async certificate({ move, target }) {
-    const result = await remote(target, { operation: 'move-certificate', moveId: move.id });
+  async certificate({ move, target, signal }) {
+    const result = await remote(target, { operation: 'move-certificate', moveId: move.id }, signal);
     return { result: { status: result.status, ...(result.reason ? { reason: result.reason } : {}), ...(result.command ? { command: result.command } : {}) } };
   },
   async switch_dns({ move, plan, current }) {
@@ -630,10 +629,10 @@ const STEPS = {
     db.prepare('UPDATE site_moves SET switched_at=?,updated_at=? WHERE id=?').run(now(), now(), move.id);
     return { resources: { records: journal }, result: { status: 'switched' } };
   },
-  async finalize({ move, site, source, target, plan }) {
-    await remote(target, { operation: 'move-finalize-target', moveId: move.id });
+  async finalize({ move, site, source, target, plan, signal }) {
+    await remote(target, { operation: 'move-finalize-target', moveId: move.id }, signal);
     const latest = loadMove(move.id);
-    const retired = latest.preflight.skipRetire ? { containers: [], skipped: true } : await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config });
+    const retired = latest.preflight.skipRetire ? { containers: [], skipped: true } : await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config }, signal);
     transaction(() => {
       const current = loadMove(move.id);
       if (current.state === 'completed') return;
@@ -652,11 +651,11 @@ const STEPS = {
 };
 
 const OWNER_STEPS = {
-  async sb_stop_new({ move, target }) { const result = await remote(target, { operation: 'move-stop-target', moveId: move.id }); return { resources: { stopped: result.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })) }, result: { status: 'stopped' } }; },
-  async sb_start_old({ move, site, source, plan }) {
+  async sb_stop_new({ move, target, signal }) { const result = await remote(target, { operation: 'move-stop-target', moveId: move.id }, signal); return { resources: { stopped: result.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })) }, result: { status: 'stopped' } }; },
+  async sb_start_old({ move, site, source, plan, signal }) {
     const finalized = loadSteps(move).find(step => step.step === 'finalize')?.state === 'done';
     const config = { ...site.config, maintenance: { ...site.config.maintenance, directory: loadSteps(move).find(step => step.step === 'finalize')?.resources.previousMaintenanceDirectory ?? site.config.maintenance.directory } };
-    await remote(source, { operation: finalized ? 'move-unretire-source' : 'move-resume-source', moveId: move.id, config, running: plan.running ?? [] });
+    await remote(source, { operation: finalized ? 'move-unretire-source' : 'move-resume-source', moveId: move.id, config, running: plan.running ?? [] }, signal);
     return { result: { status: 'started' } };
   },
   async sb_dns({ move, plan }) {
@@ -681,16 +680,16 @@ const OWNER_STEPS = {
     });
     return { final: true };
   },
-  async retire_old({ move, site, source }) {
-    const retired = await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config });
+  async retire_old({ move, site, source, signal }) {
+    const retired = await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config }, signal);
     transaction(() => { const current = loadMove(move.id); saveMove({ ...current, preflight: { ...current.preflight, oldCopyRunning: false }, error: null, updated_at: now() }); });
     return { resources: { retired: retired.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })) }, result: { status: 'disabled' } };
   },
-  async remove_old({ move, site, source }, step) {
+  async remove_old({ move, site, source, signal }, step) {
     const keepPaths = [];
     const collect = value => { if (typeof value === 'string' && value.startsWith('/')) keepPaths.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(collect); };
     for (const row of db.prepare('SELECT config FROM sites WHERE id<>?').all(site.id)) { try { collect(JSON.parse(row.config)); } catch {  } }
-    const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, keepPaths: [...new Set(keepPaths)].slice(0, 2000) });
+    const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, keepPaths: [...new Set(keepPaths)].slice(0, 2000) }, signal);
     transaction(() => {
       const current = loadMove(move.id);
       saveStep(completeStep(step, { result: { status: 'removed', dataKept: result.dataKept, volumes: result.volumes, paths: result.paths, kept: result.kept ?? [] } }, now()));
