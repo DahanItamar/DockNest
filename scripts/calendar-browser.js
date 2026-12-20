@@ -159,10 +159,18 @@ try {
     assert.equal(await page.locator('.cal-day').count(), 1, 'Today opens today');
 
     await pick(page, dateOf(-1));
-    await page.locator('.cal-day').getByRole('button', { name: 'Open in Jobs' }).click();
+    const link = page.locator('.cal-day').getByRole('button', { name: 'Open in Jobs' });
+    const [panelBox, linkBox] = [await page.locator('.cal-day').boundingBox(), await link.boundingBox()];
+    assert.ok(linkBox.x - panelBox.x >= 12, 'Open in Jobs is not flush with the panel edge');
+    await link.click();
     await page.getByRole('tab', { name: 'Jobs' }).waitFor();
     assert.equal(await page.getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.cal').count(), 0);
+    await page.getByRole('tab', { name: 'Calendar' }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Dashboard/ }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Jobs/ }).click();
+    await page.getByRole('tab', { name: 'Jobs' }).waitFor();
+    assert.equal(await page.getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected'), 'true', 'coming back to Jobs starts on the list');
     await page.getByRole('tab', { name: 'Jobs' }).focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.getByRole('tab', { name: 'Calendar' }).getAttribute('aria-selected'), 'true');
@@ -175,14 +183,17 @@ try {
     await noClipping(page, `${scheme} ${width}`);
     if (width < 600) assert.equal(await page.locator('.cal-count').first().isVisible(), false, 'the phone grid shows icons only');
     await pick(page, dateOf(-1));
+    if (width < 600) {
+      await page.waitForFunction(() => { const top = document.querySelector('.cal-day').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 }).catch(() => assert.fail('the day panel scrolls into view on a phone'));
+    }
     await noClipping(page, `${scheme} ${width} with a day open`);
-    if (shots) await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}.png`), fullPage: true });
+    if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}.png`), fullPage: true });
     if (width >= 600) {
       await pick(page, dateOf(1));
-      if (shots) await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-planned.png`), fullPage: true });
+      if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-planned.png`), fullPage: true });
     }
     await pick(page, dateOf(-8));
-    if (shots && width < 600) await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-empty-day.png`), fullPage: true });
+    if (shots && width < 600) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-empty-day.png`), fullPage: true });
     await context.close();
   }
 
@@ -198,7 +209,7 @@ try {
     await page.getByRole('tab', { name: 'Calendar' }).click();
     await page.getByText('No backups yet').waitFor();
     await page.getByRole('button', { name: 'Schedule a backup' }).waitFor();
-    if (shots) await page.screenshot({ path: join(shots, 'calendar-dark-390-empty.png'), fullPage: true });
+    if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, 'calendar-dark-390-empty.png'), fullPage: true });
     await context.close();
   }
 

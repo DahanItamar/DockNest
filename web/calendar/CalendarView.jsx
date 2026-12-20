@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconCalendarOff } from '@tabler/icons-react';
-import { ChevronLeft, ChevronRight, CheckCircle2, CircleX, AlertTriangle, Clock, X } from '../icons.jsx';
+import { ChevronLeft, ChevronRight, CheckCircle2, CircleX, AlertTriangle, Clock, X, CalendarOff as IconCalendarOff } from '../icons.jsx';
 import { EmptyState, IconButton } from '../system.jsx';
 import { describeSchedule } from '../schedule.js';
 import { duration, byteSize } from '../job-details.jsx';
@@ -50,7 +49,7 @@ function Item({ item, tz, onOpenJob }) {
   return <li>{item.jobId ? <button type="button" className="cal-item" onClick={() => onOpenJob(item.jobId)}>{body}</button> : <div className="cal-item">{body}</div>}</li>;
 }
 
-function DayPanel({ date, tz, today, onClose, onOpenJob, onOpenJobs, onEditSchedules, onSessionExpired, api }) {
+function DayPanel({ date, tz, today, reveal, onClose, onOpenJob, onOpenJobs, onEditSchedules, onSessionExpired, api }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), expired = useLatest(onSessionExpired), latest = useRef(0);
   const load = useCallback(() => {
     const mine = ++latest.current;
@@ -58,10 +57,15 @@ function DayPanel({ date, tz, today, onClose, onOpenJob, onOpenJobs, onEditSched
     return api('/calendar/day?' + query({ date, tz })).then(body => { if (latest.current === mine) setData(body); }).catch(failure => { if (latest.current !== mine) return; if (failure.status === 401) expired.current(); else setError(failure.message || 'The day could not be loaded.'); });
   }, [api, date, tz, expired, latest]);
   useEffect(() => { load(); }, [load]);
+  const panel = useRef(null);
+  useEffect(() => {
+    if (!reveal || !(data || error) || !window.matchMedia('(max-width: 599px)').matches) return;
+    panel.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }, [reveal, data, error]);
   const failed = data?.items.filter(item => item.state === 'failed').length || 0;
-  const history = data?.items.filter(item => item.state !== 'scheduled').length || 0;
+  const history = data?.items.filter(item => item.state !== 'scheduled').length || 0, planned = (data?.items.length || 0) - history;
   const summary = !data ? '' : !data.items.length ? 'No backups' : failed ? `${failed} of ${data.total} failed` : history ? `${data.total} ${data.total === 1 ? 'item' : 'items'}` : `${data.total} scheduled`;
-  return <aside className="cal-day panel" aria-label={dateTitle(date, { weekday: 'long', day: 'numeric', month: 'long' })}>
+  return <aside ref={panel} className="cal-day panel" aria-label={dateTitle(date, { weekday: 'long', day: 'numeric', month: 'long' })}>
     <header className="cal-day-head">
       <div><h3>{dateTitle(date, { weekday: 'short', day: 'numeric', month: 'long' })}</h3><p>{summary}</p></div>
       <IconButton label="Close day" icon={X} onClick={onClose} />
@@ -72,14 +76,15 @@ function DayPanel({ date, tz, today, onClose, onOpenJob, onOpenJobs, onEditSched
       : <>
         <ul className="cal-items">{data.items.map((item, index) => <Item key={(item.jobId || item.siteId + item.kind) + item.at + index} item={item} tz={tz} onOpenJob={onOpenJob} />)}</ul>
         {data.truncated && <p className="cal-note">Showing the first {data.items.length} of the day.</p>}
-        {date >= today ? <p className="cal-note">Planned from your schedules. Times can move if a server is busy.</p> : <button type="button" className="link-action cal-link" onClick={onOpenJobs}>Open in Jobs</button>}
+        {planned > 0 && <p className="cal-note">Planned from your schedules. Times can move if a server is busy.</p>}
+        {history > 0 && <div className="cal-foot"><button type="button" className="link-action" onClick={onOpenJobs}>Open in Jobs</button></div>}
       </>}
   </aside>;
 }
 
 export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSchedule, onEditSchedules, onSessionExpired }) {
   const tz = useRef(zone()).current, today = todayIn(tz);
-  const [month, setMonth] = useState(today.slice(0, 7)), [selected, setSelected] = useState(today), [data, setData] = useState(null), [error, setError] = useState(''), expired = useLatest(onSessionExpired), latest = useRef(0);
+  const [month, setMonth] = useState(today.slice(0, 7)), [selected, setSelected] = useState(today), [reveal, setReveal] = useState(false), [data, setData] = useState(null), [error, setError] = useState(''), expired = useLatest(onSessionExpired), latest = useRef(0);
   const grid = monthGrid(month);
   const load = useCallback(() => {
     const mine = ++latest.current;
@@ -89,8 +94,9 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
   }, [api, month, tz, expired, latest]);
   useEffect(() => { load(); }, [load]);
   const days = new Map((data?.days || []).map(day => [day.date, day]));
-  const move = count => { const next = shiftMonth(month, count); setMonth(next); setSelected(next === today.slice(0, 7) ? today : null); };
-  const goToday = () => { setMonth(today.slice(0, 7)); setSelected(today); };
+  const choose = date => { setSelected(date); setReveal(true); };
+  const move = count => { const next = shiftMonth(month, count); setMonth(next); setReveal(false); setSelected(next === today.slice(0, 7) ? today : null); };
+  const goToday = () => { setMonth(today.slice(0, 7)); setReveal(false); setSelected(today); };
   const empty = data && monthIsEmpty(data.days, today);
   return <div className="cal-layout">
     <section className="cal panel" aria-label="Backup calendar">
@@ -105,7 +111,7 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
       {error ? <EmptyState tone="error" icon={IconCalendarOff} title="Could not load the calendar" action={<button type="button" onClick={load}>Try again</button>}>{error}</EmptyState> : <>
         <div className="cal-week" aria-hidden="true">{WEEKDAYS.map((name, index) => <span key={name}><span className="cal-long">{name}</span><span className="cal-short">{WEEKDAY_INITIALS[index]}</span></span>)}</div>
         <div className="cal-grid" role="group" aria-label={monthTitle(month)} aria-busy={!data}>
-          {grid.cells.map(cell => <Cell key={cell.date} cell={cell} day={days.get(cell.date)} today={today} selected={selected === cell.date} onSelect={setSelected} />)}
+          {grid.cells.map(cell => <Cell key={cell.date} cell={cell} day={days.get(cell.date)} today={today} selected={selected === cell.date} onSelect={choose} />)}
         </div>
         <ul className="cal-legend" aria-label="Legend">
           {['succeeded', 'failed', 'review', 'scheduled'].map(state => { const Icon = ICONS[state]; return <li key={state}><span className={'cal-key is-' + state}><Icon size={16} stroke={1.75} aria-hidden="true" /></span>{{ succeeded: 'All succeeded', failed: 'Failed', review: 'Needs review', scheduled: 'Scheduled' }[state]}</li>; })}
@@ -117,6 +123,6 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
           : <EmptyState icon={IconCalendarOff} title="No backups yet" action={<button type="button" className="primary" onClick={onSchedule}>Schedule a backup</button>}>The calendar fills in after the first backup runs, and shows what is scheduled next.</EmptyState>)}
       </>}
     </section>
-    {selected && <DayPanel key={selected} date={selected} tz={tz} today={today} api={api} onClose={() => setSelected(null)} onOpenJob={onOpenJob} onOpenJobs={onOpenJobs} onEditSchedules={onEditSchedules} onSessionExpired={onSessionExpired} />}
+    {selected && <DayPanel key={selected} date={selected} tz={tz} today={today} reveal={reveal} api={api} onClose={() => setSelected(null)} onOpenJob={onOpenJob} onOpenJobs={onOpenJobs} onEditSchedules={onEditSchedules} onSessionExpired={onSessionExpired} />}
   </div>;
 }
