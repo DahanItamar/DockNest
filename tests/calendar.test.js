@@ -352,19 +352,41 @@ test('daily runs across a half-hour clock change are all planned, quickly, and r
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
-test('fifty daily apps in a half-hour clock change zone cost a bounded amount of work and say so', () => {
+test('ten apps sharing one daily time across a half-hour clock change are all planned, every day', () => {
+  const extra = [];
+  try {
+    const now = Date.parse('2027-03-19T00:00:00Z'), range = { from: '2027-03-20', to: '2027-04-30', tz: 'UTC' };
+    const baseline = calendarRange(range, now).days.reduce((sum, entry) => sum + entry.planned, 0);
+    for (let index = 1; index <= 10; index++) {
+      const siteId = randomUUID(); extra.push(siteId);
+      db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverA, `zz-lord-${index}`, '{}', iso(NOW - 90 * 86400_000));
+      db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, '0 2 * * *', 'Australia/Lord_Howe');
+    }
+    const started = performance.now();
+    const body = calendarRange(range, now);
+    assert.ok(performance.now() - started < 5000, 'sharing a schedule costs one failure, not one per app');
+    assert.equal(body.truncated, false);
+    assert.equal(body.days.reduce((sum, entry) => sum + entry.planned, 0) - baseline, 420);
+    for (const date of ['2027-03-25', '2027-04-03', '2027-04-10']) assert.equal(calendarDay({ date, tz: 'UTC' }, now).items.filter(item => item.siteName.startsWith('zz-lord-') && item.kind === 'backup').length, 10, date);
+  } finally {
+    for (const siteId of extra) { db.prepare('DELETE FROM policies WHERE site_id=?').run(siteId); db.prepare('DELETE FROM sites WHERE id=?').run(siteId); }
+  }
+});
+
+test('fifty apps with different daily times in a half-hour clock change zone cost a bounded amount of work and say so', () => {
   const extra = [];
   try {
     for (let index = 1; index <= 50; index++) {
       const siteId = randomUUID(); extra.push(siteId);
       db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverA, `zz-lord-${index}`, '{}', iso(NOW - 90 * 86400_000));
-      db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, '0 2 * * *', 'Australia/Lord_Howe');
+      db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, `${index} 2 * * *`, 'Australia/Lord_Howe');
     }
     const now = Date.parse('2027-03-31T00:00:00Z'), range = { from: '2027-03-30', to: '2027-04-12', tz: 'UTC' };
     const started = performance.now();
     const body = calendarRange(range, now);
     assert.ok(performance.now() - started < 8000, 'work stays bounded');
     assert.equal(body.truncated, true);
+    assert.ok(day(body, '2027-03-31').planned >= 50, 'runs before the clock change are kept for every app');
     const again = performance.now();
     calendarRange(range, now);
     assert.ok(performance.now() - again < 250, 'a repeated request is answered from memory');

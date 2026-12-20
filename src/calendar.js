@@ -69,13 +69,14 @@ function upcoming(fromMs, endMs, nowMs) {
     WHERE r.enabled=1 AND r.next_due_at IS NOT NULL AND r.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,r.site_id`).all();
   const key = JSON.stringify([fromMs, endMs, Math.floor(nowMs / 60_000), policies, settings]), cached = memo.get(key);
   if (cached && Date.now() - cached.at < MEMO_MS) return cached.result;
-  const failures = { count: 0 }, shifting = new Map();
+  const failures = { count: 0 }, shifting = new Map(), resolved = new Map();
   let spent = 0;
   for (const [index, policy] of policies.entries()) {
     const zone = validZone(policy.timezone) ? new Intl.DateTimeFormat('en', { timeZone: policy.timezone }).resolvedOptions().timeZone : 'UTC';
+    let limit = Infinity;
     if (failures.count >= MAX_FAILED_PARSES) {
-      if (!shifting.has(zone)) { let change = null; try { change = nextClockChange(start, zone, endMs - start); } catch { } shifting.set(zone, change !== null && change < endMs); }
-      if (shifting.get(zone)) { truncated = true; continue; }
+      if (!shifting.has(zone)) { let change = null; try { change = nextClockChange(start, zone, endMs - start); } catch { } shifting.set(zone, change !== null && change < endMs ? change : null); }
+      if (shifting.get(zone) !== null) { limit = shifting.get(zone) - DAY_MS; truncated = true; }
     }
     const share = Math.min(PLANNED_PER_APP, Math.floor((NEXT_BUDGET - spent) / (policies.length - index)));
     const parseFrom = at => CronExpressionParser.parse(policy.schedule, { tz: zone, currentDate: new Date(at) });
@@ -84,13 +85,23 @@ function upcoming(fromMs, endMs, nowMs) {
     for (let count = 0; ; count++) {
       let next;
       spent++;
-      try { next = parsed.next().toDate().getTime(); } catch {
-        failures.count++;
-        const found = failures.count >= MAX_FAILED_PARSES ? null : resumeAfter(policy.schedule, zone, last, () => ++failures.count < MAX_FAILED_PARSES);
-        if (!found) { if (count > 0 || failures.count >= MAX_FAILED_PARSES) truncated = true; break; }
-        next = found.getTime();
+      const step = `${policy.schedule}|${zone}|${last}`;
+      if (resolved.has(step)) {
+        next = resolved.get(step);
+        if (next === null) { if (count > 0) truncated = true; break; }
         parsed = parseFrom(next);
+      } else if (last >= limit) break;
+      else {
+        try { next = parsed.next().toDate().getTime(); } catch {
+          failures.count++;
+          const found = failures.count >= MAX_FAILED_PARSES ? null : resumeAfter(policy.schedule, zone, last, () => ++failures.count < MAX_FAILED_PARSES);
+          resolved.set(step, found ? found.getTime() : null);
+          if (!found) { if (count > 0 || failures.count >= MAX_FAILED_PARSES) truncated = true; break; }
+          next = found.getTime();
+          parsed = parseFrom(next);
+        }
       }
+      if (next >= limit) break;
       if (next >= endMs) break;
       if (count >= share) { truncated = true; break; }
       last = next;
