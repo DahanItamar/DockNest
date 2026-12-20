@@ -26,6 +26,7 @@ import {LaunchFlow,LaunchOffer,RemoveLaunchDialog,OpenLaunch,offerOpen} from './
 import {RecoveryLine,RecoveryBar,MayBeLow} from '../recovery/parts.jsx';
 import {StorageGlyph} from '../storage-drives/StorageGlyph.jsx';
 import {labelOf} from '../storage-drives/drive-model.js';
+import {ProtectionBadge,protectionLabel} from '../storage-protection/MapShield.jsx';
 import {SidePanel,AddToMap,AddToServer,DiscoverFooter,useDiscovery,Defs} from './Panels.jsx';
 import {createAlertsClient,sourcesOf,sameSource} from './alerts-client.js';
 import {AlertPanel,PickSheet,DeleteNodeSheet,SourceAlerts,AlertsList,NodeIcon,DockNestIcon,srcKey,providerOf} from './Alerts.jsx';
@@ -480,7 +481,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='storage'&&byId.storage[panel.id]){
    const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=(backups||[]).filter(b=>here.some(x=>x.id===b.siteId)&&b.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={t.name} onClose={close} footer={<button type="button" className="primary" onClick={()=>{closePanel(false);onOpenStorage?.(t)}}>Open storage</button>}>
-    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',t.needsReconnect?'Needs sign-in':t.status==='connected'?'Connected':t.status?'Needs attention':'Not checked yet'],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
+    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',t.needsReconnect?'Needs sign-in':t.status==='connected'?'Connected':t.status?'Needs attention':'Not checked yet'],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
     <section><h3 className="map-group-title">Backed up here</h3>{here.length?<ul className="map-plain">{here.map(x=><li key={x.id}>{x.name}</li>)}</ul>:<p className="map-caption">No apps back up here yet.</p>}</section>
    </SidePanel>;
   }
@@ -621,8 +622,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
       {mine.map(renderSite)}
      </div>})}
     {layout.unassigned.length>0&&<div role="group" aria-label="Not on a server" className="map-group">{layout.unassigned.map(renderSite)}</div>}
-    {layout.storage.map(r=>{const tg=byId.storage[r.id],f=storageFacts(tg);return <div key={r.id} {...hov('storage:'+r.id)} data-node={'storage:'+r.id} tabIndex={0} role="group" aria-label={`Backup storage ${tg.name}. ${f.text}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'storage',id:r.id})} className={'map-storage'+nodeCls('storage:'+r.id)} style={item(r)}>
+    {layout.storage.map(r=>{const tg=byId.storage[r.id],f=storageFacts(tg);return <div key={r.id} {...hov('storage:'+r.id)} data-node={'storage:'+r.id} tabIndex={0} role="group" aria-label={`Backup storage ${tg.name}. ${f.text}. Delete protection: ${protectionLabel(tg.protection)}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'storage',id:r.id})} className={'map-storage'+nodeCls('storage:'+r.id)} style={item(r)}>
      <StorageGlyph target={tg} size={44}/>
+     <ProtectionBadge protection={tg.protection}/>
      {f.pct!==null&&<div className="map-meter" role="meter" aria-label={tg.name+' used'} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(f.pct*100)}><span style={{width:Math.round(f.pct*100)+'%'}}/></div>}
      <span className="map-label"><b className="map-name" title={tg.name}>{tg.name}</b><span className="map-caption">{f.text}</span></span></div>})}
    </div>

@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertPanel, StatusLabel } from '../system.jsx';
 import { formatBytes } from '../../shared/format-bytes.js';
 import { driveFacts, labelOf, maskAccount, SENTENCE_LABELS } from './drive-model.js';
+import { ProtectionNote, ProtectionRow } from '../storage-protection/ProtectionRow.jsx';
 
 export const isDriveTarget = target => target.kind === 'rclone' || target.kind === 'local';
 export const driveKindText = target => (target.kind === 'local' ? 'Local folder' : labelOf(target.backend));
@@ -21,11 +22,12 @@ export function DriveCardBody({ target, used }) {
         {target.account && <div className="def-row"><dt>Account</dt><dd>{maskAccount(target.account)}</dd></div>}
         {target.backend === 'webdav' && target.endpoint && <div className="def-row"><dt>Server</dt><dd><code>{target.endpoint}</code></dd></div>}
         <div className="def-row"><dt>Folder</dt><dd><code>{String(target.root || '/').replace(/^\//, '') || '/'}</code></dd></div></>}
-      <div className="def-row"><dt>Append-only</dt><dd>{facts.appendOnly}</dd></div>
+      <ProtectionRow protection={target.protection} />
       {target.capacity_bytes > 0 ? <div className="def-row"><dt>Capacity</dt><dd>{formatBytes(target.capacity_bytes)} configured</dd></div> : <div className="def-row"><dt>Capacity</dt><dd>{facts.capacity}</dd></div>}
     </dl>
     {target.needsReconnect && <AlertPanel variant="error" title={`${label} needs you to sign in again`}>Backups to this destination are paused until you reconnect. Nothing stored here was changed.</AlertPanel>}
     {local && target.sameDisk && <AlertPanel variant="warning" title="Same disk as DockNest">A disk failure would lose these backups together with DockNest.</AlertPanel>}
+    <ProtectionNote protection={target.protection} />
     {facts.trashNote && <p className="dr-trash t-caption">{facts.trashNote}</p>}
     <Usage used={used} capacity={target.capacity_bytes} />
   </>;

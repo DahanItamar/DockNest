@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { startS3Fixture } from '../tests/s3-fixture.js';
+const shots=process.env.SHOTS_DIR;
 const reservation=createServer();reservation.listen(0,'127.0.0.1');await new Promise(resolve=>reservation.once('listening',resolve));const port=reservation.address().port;await new Promise(resolve=>reservation.close(resolve));
 const directory=await mkdtemp(join(tmpdir(),'docknest-storage-ui-'));
 Object.assign(process.env,{DATA_DIR:directory,MASTER_KEY_FILE:join(directory,'master.key'),NODE_ENV:'test',BACKUP_STORAGE:'unconfigured',SECURE_COOKIES:'false',APP_ORIGIN:`http://127.0.0.1:${port}`});
@@ -160,6 +161,42 @@ try{
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
  await page.getByRole('heading',{name:'Remote backup destinations'}).waitFor();
+ const openStorage=async()=>{if(await page.getByRole('button',{name:'Open navigation'}).isVisible())await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Remote backup destinations'}).waitFor();};
+ const bucket=db.prepare("SELECT id FROM storage_targets WHERE auth_type='s3-access-key'").get().id;
+ const s3Card=page.locator('.storage-card',{hasText:'S3 object storage'});
+ assert.match(await s3Card.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Not protected/);
+ await s3Card.getByText('Turn on Object Lock',{exact:false}).waitFor();
+ assert.equal(await s3Card.getByRole('link',{name:'About delete protection'}).getAttribute('target'),'_blank');
+ assert.equal(await s3Card.getByRole('link',{name:'About delete protection'}).getAttribute('rel'),'noopener noreferrer');
+ db.prepare("UPDATE storage_target_settings SET settings=json_set(settings,'$.objectLock',json(?)) WHERE target_id=?").run(JSON.stringify({mode:'COMPLIANCE',days:30}),bucket);
+ db.prepare('INSERT INTO storage_lock_evidence(target_id,bucket_lock,bucket_checked_at,object_mode,object_retain_until,object_checked_at) VALUES(?,?,?,?,?,?) ON CONFLICT(target_id) DO UPDATE SET bucket_lock=excluded.bucket_lock,object_mode=excluded.object_mode,object_retain_until=excluded.object_retain_until,object_checked_at=excluded.object_checked_at').run(bucket,'enabled',now,'COMPLIANCE',new Date(Date.now()+30*864e5).toISOString(),now);
+ const sftpId=id();
+ db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(sftpId,'Vault SFTP','server-b.example.invalid',22,'vault','SHA256:'+'A'.repeat(43),'password',seal('fixture-not-a-real-credential'),'/backups',1e12,'connected',now,now);
+ db.prepare("INSERT INTO storage_target_settings VALUES(?,'sftp',?)").run(sftpId,JSON.stringify({writeMode:'append-only',checkedAt:now}));
+ for(const [scheme,width] of [['light',1440],['dark',1440],['light',390],['dark',390]]){
+  await page.emulateMedia({colorScheme:scheme});await page.evaluate(value=>localStorage.setItem('docknest-theme',value),scheme);
+  await page.setViewportSize({width,height:1000});await page.reload();
+  await openStorage();
+  const lockCard=page.locator('.storage-card',{hasText:'S3 object storage'}),vault=page.locator('.storage-card',{hasText:'Vault SFTP'});
+  assert.match(await lockCard.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Protected \(Object Lock, 30 days\)/);
+  await lockCard.getByText('even with the keys DockNest uses',{exact:false}).waitFor();
+  assert.match(await vault.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Protected \(append-only\)/);
+  assert.equal(await vault.locator('.sp-note').count(),0,'The append-only panel already explains this');
+  assert.equal(await lockCard.locator('.def-row',{hasText:'Delete protection'}).locator('.status-success').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true,'No horizontal overflow at '+width);
+  assert.ok(await lockCard.locator('.def-row',{hasText:'Delete protection'}).locator('.status').evaluate(label=>{const box=label.getBoundingClientRect(),card=label.closest('.storage-card').getBoundingClientRect();return box.right<=card.right+0.5;}),'Protection label stays inside the card at '+width);
+  if(shots){await page.waitForTimeout(500);await lockCard.scrollIntoViewIfNeeded();await page.screenshot({path:join(shots,`storage-protection-${width}-${scheme}.png`)});}
+ }
+ db.prepare("UPDATE storage_lock_evidence SET bucket_lock='unreadable' WHERE target_id=?").run(bucket);
+ db.prepare("UPDATE storage_target_settings SET settings=? WHERE target_id=?").run(JSON.stringify({writeMode:'normal',checkedAt:now}),sftpId);
+ await page.setViewportSize({width:1440,height:1000});await page.reload();
+ await openStorage();
+ const unknown=page.locator('.storage-card',{hasText:'S3 object storage'}),allowed=page.locator('.storage-card',{hasText:'Vault SFTP'});
+ assert.match(await unknown.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Unknown/);
+ await unknown.getByText('could not read the Object Lock setting',{exact:false}).waitFor();
+ assert.match(await allowed.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Not protected/);
+ await allowed.getByText('allowed deletes',{exact:false}).waitFor();
+ if(shots)await page.screenshot({path:join(shots,'storage-protection-unknown-1440-dark.png')});
  assert.deepEqual(errors,[]);
- console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout and SFTP regressions. Fake S3 endpoint only.');
+ console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions and delete protection states in light and dark at 1440 and 390 px. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}

@@ -19,7 +19,6 @@ export function driveFacts(target) {
   const label = labelOf(target.backend);
   const trash = target.semantics?.trash;
   return {
-    appendOnly: target.kind === 'local' ? 'Not available on a local folder' : `Not available on ${label}`,
     trashNote: trash ? `Deleted backups go to the ${label} trash first. That is a soft safety net, not protection.` : '',
     capacity: target.capacity_bytes > 0 ? null : 'Not reported',
   };
