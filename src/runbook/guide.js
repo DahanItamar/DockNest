@@ -1,7 +1,8 @@
 import { formatRecoveryTime } from '../../shared/recovery-time.js';
+import { cleanBlock } from '../../shared/plain-text.js';
 import { installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
 
-export const INCLUDE_DEFAULTS = Object.freeze({ addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true });
+export const INCLUDE_DEFAULTS = Object.freeze({ addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true });
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export function formatDate(iso, { time = false } = {}) {
   const date = new Date(iso);
@@ -79,6 +80,7 @@ function appPage(app, inventory, { include, version, reveal }) {
     ...(include.tests ? { lastTest: testText(app.lastTest) } : {}),
     ...(include.schedules ? { schedule: scheduleText(app.schedule) } : {}),
     keys: keysText(app.keys), keyGaps: app.keyGaps, hasLoginNote: app.hasLoginNote,
+    ...(include.appNotes && app.note ? { note: { text: cleanBlock(app.note.text), reviewBy: app.note.reviewBy ? formatDate(app.note.reviewBy) : null, reviewDue: app.note.reviewDue } } : {}),
     ...(include.logins && app.loginNote ? { loginNote: app.loginNote } : {}),
     works: { steps: works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
     down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.'],
@@ -161,6 +163,13 @@ export function guideBlocks(guide) {
     if (app.keys) blocks.push({ type: 'paragraph', text: app.keys });
     for (const gap of app.keyGaps) blocks.push({ type: 'paragraph', text: `Known gap: ${gap}`, tone: 'warning' });
     if (app.loginNote) blocks.push({ type: 'heading', level: 2, text: 'How to sign in to it' }, { type: 'paragraph', text: app.loginNote, tone: 'warning' });
+    if (app.note) {
+      blocks.push({ type: 'heading', level: 2, text: 'Notes from your team' });
+      if (app.note.reviewDue) blocks.push({ type: 'paragraph', text: `NEEDS REVIEW. The review date, ${app.note.reviewBy}, has passed.`, tone: 'warning' });
+      blocks.push({ type: 'paragraph', text: app.note.text });
+      if (app.note.reviewBy && !app.note.reviewDue) blocks.push({ type: 'paragraph', text: `Review by ${app.note.reviewBy}.`, tone: 'muted' });
+      blocks.push({ type: 'paragraph', text: 'Notes are printed as written. Do not write passwords here.', tone: 'muted' });
+    }
     blocks.push({ type: 'heading', level: 2, text: 'How to tell it works' }, list(app.works.steps));
     if (app.works.command) blocks.push({ type: 'paragraph', text: 'Or check it from the server:' }, { type: 'command', text: app.works.command });
     blocks.push({ type: 'heading', level: 2, text: 'If it is down' }, list(app.down));

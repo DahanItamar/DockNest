@@ -9,11 +9,12 @@ const OPTIONS=[
  ['commands','Include commands','The exact commands for each step, for someone who knows Linux.'],
  ['tests','Restore test history',null],
  ['schedules','Schedules',null],
- ['notes','Your notes',null]
+ ['notes','Your notes',null],
+ ['appNotes','Notes on each app','The plain-text note of each app, as written. Do not put passwords in notes.']
 ];
 export function ExportDialog({api,apps,only,onClose,onMade}){
  const ref=useRef(null),ids=apps.map(a=>a.id);
- const [sel,setSel]=useState(only&&ids.includes(only)?[only]:ids),[inc,setInc]=useState({addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true});
+ const [sel,setSel]=useState(only&&ids.includes(only)?[only]:ids),[inc,setInc]=useState({addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true,appNotes:true});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[need,setNeed]=useState(false),[password,setPassword]=useState(''),[code,setCode]=useState(''),[checking,setChecking]=useState(false),[checkError,setCheckError]=useState('');
  useEffect(()=>{const d=ref.current;try{d.showModal()}catch{d.setAttribute('open','')}d.querySelector('h2')?.focus();return()=>{try{d.close()}catch{}}},[]);
  useEffect(()=>{const all=ref.current?.querySelectorAll('[data-reveal]');all?.[all.length-1]?.scrollIntoView?.({block:'nearest'})},[inc.logins,need,error]);

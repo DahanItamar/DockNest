@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PDF_FAILED, pdfBody, reauth } from '../web/recovery-guide/client.js';
 
-const KEYS = ['addresses', 'logins', 'commands', 'tests', 'schedules', 'notes'];
+const KEYS = ['addresses', 'logins', 'commands', 'tests', 'schedules', 'notes', 'appNotes'];
 
 test('pdfBody turns truthy and falsy flags into true and false', () => {
   const apps = ['app-one', 'app-two'];
   const body = pdfBody({
     apps,
-    include: { addresses: 1, logins: 'yes', commands: [], tests: 0, schedules: '', notes: null },
+    include: { addresses: 1, logins: 'yes', commands: [], tests: 0, schedules: '', notes: null, appNotes: 1 },
   });
   assert.equal(body.apps, apps);
   assert.deepEqual(body.include, {
@@ -18,6 +18,7 @@ test('pdfBody turns truthy and falsy flags into true and false', () => {
     tests: false,
     schedules: false,
     notes: false,
+    appNotes: true,
   });
 });
 
@@ -31,6 +32,7 @@ test('pdfBody defaults missing flags to false and drops extra keys', () => {
     tests: false,
     schedules: false,
     notes: false,
+    appNotes: false,
   });
 });
 

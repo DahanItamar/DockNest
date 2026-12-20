@@ -36,7 +36,7 @@ const failed = (extra = {}) => ({ type: 'backup.failed', key: 'site:one', siteNa
 
 test('migration 28 is additive and compatible: a v27 database upgrades in place and keeps its rows', () => {
   assert.equal(schemaVersion, 28);
-  assert.deepEqual(migrations.at(-1), { version: 28, name: 'notifications', compatible: true, up: migrations.at(-1).up });
+  const m28 = migrations.find(item => item.version === 28); assert.deepEqual(m28, { version: 28, name: 'notifications', compatible: true, up: m28.up });
   assert.equal(compatFloor(migrations), compatFloor(migrations, 27), 'compat floor is unchanged, so 2.16 code keeps running on a v28 database');
   const old = new DatabaseSync(':memory:');
   old.exec('PRAGMA foreign_keys=ON');

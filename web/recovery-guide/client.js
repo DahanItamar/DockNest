@@ -4,7 +4,7 @@ async function csrfToken(){
 }
 export const PDF_FAILED='The PDF could not be created. Nothing was saved. Try again.';
 export function pdfBody({apps,include}){
- return {apps,include:{addresses:!!include.addresses,logins:!!include.logins,commands:!!include.commands,tests:!!include.tests,schedules:!!include.schedules,notes:!!include.notes}};
+ return {apps,include:{addresses:!!include.addresses,logins:!!include.logins,commands:!!include.commands,tests:!!include.tests,schedules:!!include.schedules,notes:!!include.notes,appNotes:!!include.appNotes}};
 }
 export async function createPdf(options){
  const response=await fetch('/api/runbook/pdf',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':await csrfToken()},body:JSON.stringify(pdfBody(options))});

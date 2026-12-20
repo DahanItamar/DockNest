@@ -10,6 +10,7 @@ const ACTIONS={
  'site.create':'App added','site.update':'App updated','site.removed':'App removed','site.restore_decision':'Restore check answer saved','site.restore_decision_removed':'Restore check answer removed','policy.update':'Schedule updated','settings.backup_defaults':'Backup defaults changed',
  'storage.connected':'Storage connected','storage.selected':'Storage selected','storage.test':'Storage tested',
  'storage.write_mode':'Storage write mode detected','storage.write_mode_unverified':'Append-only not verified','storage.delete_refused':'Storage refused a delete','storage.leftovers_kept':'Storage kept leftover files','storage.kept_released':'Kept backups released for retention','storage.probe_kept':'Storage kept test files','retention.kept_by_storage':'Backup kept by append-only storage','backup.copy_kept_by_storage':'Copy kept by append-only storage',
+ 'map_group.created':'Map group created','map_group.renamed':'Map group renamed','map_group.members':'Map group apps changed','map_group.removed':'Map group removed','site.note_changed':'App note changed',
  'maintenance.design':'Maintenance page designed','maintenance.set':'Maintenance mode changed',
  'access.invitation_created':'Invitation created','access.invitation_revoked':'Invitation revoked','access.account_revoked':'Account revoked','access.universal_password_changed':'Shared password changed',
  'retention.deferred':'Retention deferred','retention.failed':'Retention failed','retention.reconciliation_pending':'Retention check pending','schedule.invalid':'Schedule invalid',

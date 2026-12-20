@@ -1,12 +1,14 @@
 import {engineLabel,engineOnlineCopy} from '../../shared/database-engines.js';
 export const METRICS={pad:40,serverS:96,siteS:64,storageS:96,label:44,serverGap:140,rowGap:24,groupGap:32,storageGap:60,storagePitch:168,
- linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28};
+ linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28,frameTop:40,framePad:16,frameSide:16};
 const byName=(a,b)=>{const x=String(a.name||'').toLowerCase(),y=String(b.name||'').toLowerCase();return x<y?-1:x>y?1:String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0};
 
-export function groupForList(servers=[],sites=[]){
- const ordered=[...servers].sort(byName),ids=new Set(ordered.map(s=>s.id));
- const groups=ordered.map(server=>({server,sites:sites.filter(s=>s.serverId===server.id).sort(byName)}));
- const orphans=sites.filter(s=>!ids.has(s.serverId)).sort(byName);
+const groupName=(siteGroup,s)=>siteGroup[s.id]?String(siteGroup[s.id].name).toLowerCase():'';
+const byGroup=siteGroup=>(a,b)=>{const x=siteGroup[a.id],y=siteGroup[b.id];if(!x!==!y)return x?1:-1;if(x&&y&&x.id!==y.id){const p=groupName(siteGroup,a),q=groupName(siteGroup,b);return p<q?-1:p>q?1:x.id<y.id?-1:1}return byName(a,b)};
+export function groupForList(servers=[],sites=[],siteGroup={}){
+ const ordered=[...servers].sort(byName),ids=new Set(ordered.map(s=>s.id)),order=byGroup(siteGroup);
+ const groups=ordered.map(server=>({server,sites:sites.filter(s=>s.serverId===server.id).sort(order)}));
+ const orphans=sites.filter(s=>!ids.has(s.serverId)).sort(order);
  if(orphans.length)groups.push({server:null,sites:orphans});
  return groups;
 }
@@ -55,8 +57,21 @@ export function domainTree(doms){
 export const DOMAIN_METRICS={size:48,block:76,gap:16,x:52,toServer:130,toParent:120,stub:44,label:150};
 
 
+function frameRects(placed,siteGroup,m){
+ const by=new Map();
+ for(const site of placed){
+  const g=siteGroup[site.id];if(!g)continue;
+  const key=g.id+'|'+(site.serverId||'');
+  if(!by.has(key))by.set(key,{g,serverId:site.serverId||null,list:[]});
+  by.get(key).list.push(site);
+ }
+ return [...by.values()].map(({g,serverId,list})=>{
+  const x0=Math.min(...list.map(s=>s.block.x))-m.frameSide,x1=Math.max(...list.map(s=>s.block.x+s.block.w))+m.frameSide,y0=Math.min(...list.map(s=>s.block.y))-m.frameTop+4,y1=Math.max(...list.map(s=>s.block.y+s.block.h))+m.framePad;
+  return {id:g.id,serverId,name:g.name,count:g.count,x:x0,y:y0,w:x1-x0,h:y1-y0};
+ }).sort((a,b)=>a.y-b.y||(a.id<b.id?-1:1));
+}
 export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
- const groups=groupForList(servers,sites),storage=[...(opts.storage||[])].sort(byName),backupOf=opts.backupOf||{};
+ const siteGroup=opts.siteGroup||{},groups=groupForList(servers,sites,siteGroup),storage=[...(opts.storage||[])].sort(byName),backupOf=opts.backupOf||{};
  const doms=opts.domains||[],D=DOMAIN_METRICS;
  const {par,kids,maxDepth}=domainTree(doms);
  const STEP=D.size+D.toParent,SUBX=m.pad+D.x,DOMX=SUBX+maxDepth*STEP,DOMR=DOMX+D.size,serverX=doms.length?DOMR+D.toServer:m.pad,siteX=serverX+m.serverS+m.serverGap,channelS=serverX+m.serverS+m.serverGap/2;
@@ -87,7 +102,8 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  }
  const isRoot=d=>!par[d.id];
  for(const g of groups){
-  const stack=g.sites.length?g.sites.length*rowH+(g.sites.length-1)*m.rowGap:0,block=m.serverS+m.label;
+  const gid=s=>siteGroup[s.id]?.id||null,room=g.sites.map((s,i)=>({before:gid(s)&&gid(s)!==(i?gid(g.sites[i-1]):null)?m.frameTop:0,after:gid(s)&&gid(s)!==(i<g.sites.length-1?gid(g.sites[i+1]):null)?m.framePad:0}));
+  const stack=g.sites.length?g.sites.length*rowH+(g.sites.length-1)*m.rowGap+room.reduce((t,r)=>t+r.before+r.after,0):0,block=m.serverS+m.label;
   const mineD=g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
   const height=Math.max(g.server?block:0,stack,domStack);
   let node=null;
@@ -99,7 +115,8 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
    placeRoots(mineD,y+(height-domStack)/2,n=>{const ep=edgePath([n.out.x,n.cy],[node.in.x,node.in.y]);out.domainPaths.push({id:n.id,serverId:node.id,...(n.pending?{pending:true}:{}),points:ep.points,d:ep.d})});
   }
   let top=y+(height-stack)/2;
-  for(const site of g.sites){
+  for(const [index,site] of g.sites.entries()){
+   top+=room[index].before;
    const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX,y:top,w:m.siteS,h:m.siteS,cy};
    rect.block={x:siteX+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
    rect.in={x:siteX,y:cy};rect.out={x:rightEdge,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;
@@ -108,7 +125,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
     const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX,ep=edgePath([x1,y1],[x2-14,cy]);
     out.paths.push({id:site.id,serverId:node.id,x1,y1,x2,y2:cy,points:ep.points,d:ep.d});
    }
-   top+=rowH+m.rowGap;
+   top+=rowH+room[index].after+m.rowGap;
   }
   y+=height+m.groupGap;
  }
@@ -198,6 +215,8 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   for(const [,n] of nodes){x0=Math.min(x0,n.x-m.pad,n.block.x);y0=Math.min(y0,n.y-m.pad,n.block.y);x1=Math.max(x1,n.block.x+n.block.w+m.pad,n.x+n.w+m.pad);y1=Math.max(y1,n.block.y+n.block.h+m.pad)}
   out.x0=x0;out.y0=y0;out.width=Math.max(x1-x0,m.pad*2);out.height=Math.max(y1-y0,m.pad*2);
  }
+ out.frames=frameRects([...out.sites,...out.unassigned],siteGroup,m);
+ if(out.custom)for(const f of out.frames){const fx0=Math.min(out.x0,f.x-m.pad),fy0=Math.min(out.y0,f.y-m.pad),fx1=Math.max(out.x0+out.width,f.x+f.w+m.pad),fy1=Math.max(out.y0+out.height,f.y+f.h+m.pad);out.x0=fx0;out.y0=fy0;out.width=fx1-fx0;out.height=fy1-fy0}
  return out;
 }
 

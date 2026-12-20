@@ -232,6 +232,14 @@ CREATE INDEX IF NOT EXISTS client_reports_client ON client_reports(client_id,cre
 CREATE INDEX IF NOT EXISTS client_reports_due ON client_reports(status,next_attempt_at);
 CREATE INDEX IF NOT EXISTS clients_due ON clients(next_due_at) WHERE schedule_enabled = 1;
 `;
+export const mapGroupsSchema = `
+CREATE TABLE IF NOT EXISTS map_groups (id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),name_key TEXT NOT NULL UNIQUE CHECK (length(name_key) BETWEEN 1 AND 240),created_by TEXT NOT NULL CHECK (length(created_by) <= 64),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS map_group_members (group_id TEXT NOT NULL REFERENCES map_groups(id) ON DELETE CASCADE,site_id TEXT NOT NULL UNIQUE REFERENCES sites(id) ON DELETE CASCADE,PRIMARY KEY (group_id,site_id));
+CREATE TRIGGER IF NOT EXISTS map_groups_limit BEFORE INSERT ON map_groups WHEN (SELECT COUNT(*) FROM map_groups) >= 50 BEGIN SELECT RAISE(ABORT,'At most 50 groups'); END;
+`;
+export const appNotesSchema = `
+CREATE TABLE IF NOT EXISTS app_notes (site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),review_by TEXT CHECK (review_by IS NULL OR review_by GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),updated_at TEXT NOT NULL,updated_by TEXT NOT NULL CHECK (length(updated_by) <= 64));
+`;
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));
   if (!existing.has('source_target_id')) db.exec('ALTER TABLE restore_test_settings ADD COLUMN source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64)');
@@ -324,6 +332,8 @@ export const migrations = [
   { version: 26, name: 'restore-test-source', compatible: true, up: restoreTestSource },
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
+  { version: 33, name: 'map-groups', compatible: true, up: db => db.exec(mapGroupsSchema) },
+  { version: 34, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;
