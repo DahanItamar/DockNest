@@ -7,8 +7,8 @@ import { CADENCE_DAYS, followingDueAt } from './restore-tests/settings.js';
 export const MAX_DAYS = 42;
 const DAY_MS = 86_400_000;
 const CREATED_MARGIN_MS = 3 * DAY_MS;
-const PLANNED_PER_APP = 100;
-const PLANNED_TOTAL = 3000;
+const PLANNED_PER_APP = 1500;
+const PLANNED_TOTAL = 6000;
 const DAY_ITEMS = 500;
 const REASON_LENGTH = 160;
 
@@ -61,7 +61,7 @@ function upcoming(fromMs, endMs, nowMs) {
     WHERE p.enabled=1 AND p.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,p.site_id`).all();
   for (const policy of policies) {
     let parsed;
-    try { parsed = CronExpressionParser.parse(policy.schedule, { tz: validZone(policy.timezone) ? policy.timezone : 'UTC', currentDate: new Date(start) }); } catch { continue; }
+    try { parsed = CronExpressionParser.parse(policy.schedule, { tz: validZone(policy.timezone) ? policy.timezone : 'UTC', currentDate: new Date(start - 1) }); } catch { continue; }
     for (let count = 0; ; count++) {
       let next;
       try { next = parsed.next().toDate().getTime(); } catch { break; }
@@ -104,5 +104,13 @@ export function calendarDay({ date, tz }, nowMs = Date.now()) {
 }
 
 export const calendarRoutes = express.Router();
-calendarRoutes.get('/calendar', (req, res) => res.json(calendarRange(rangeQuery.parse(req.query))));
-calendarRoutes.get('/calendar/day', (req, res) => res.json(calendarDay(dayQuery.parse(req.query))));
+const answer = (schema, build) => (req, res) => {
+  const parsed = schema.safeParse(req.query);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return res.status(400).json({ error: issue.code === 'unrecognized_keys' ? `Unknown option: ${issue.keys.join(', ')}.` : issue.message });
+  }
+  res.json(build(parsed.data));
+};
+calendarRoutes.get('/calendar', answer(rangeQuery, calendarRange));
+calendarRoutes.get('/calendar/day', answer(dayQuery, calendarDay));

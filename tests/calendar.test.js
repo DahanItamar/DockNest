@@ -161,9 +161,9 @@ test('archived apps keep their history and have nothing planned', () => {
 
 test('a very frequent schedule is capped and flagged', () => {
   policy('blog', '* * * * *');
-  const body = calendarRange({ from: '2026-12-21', to: '2026-12-21', tz: 'UTC' }, NOW);
+  const body = calendarRange({ from: '2026-12-21', to: '2026-12-23', tz: 'UTC' }, NOW);
   assert.equal(body.truncated, true);
-  assert.ok(body.days[0].planned <= 3000);
+  assert.ok(body.days[0].planned <= 6000);
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
@@ -214,6 +214,35 @@ test('time zone names are normalised, so case variants share one answer', async 
   const upper = await (await admin('/calendar?from=2026-12-01&to=2026-12-02&tz=ASIA%2FJERUSALEM')).json();
   assert.equal(lower.tz, 'Asia/Jerusalem');
   assert.deepEqual(upper, lower);
+});
+
+test('a run at exactly midnight is planned, in the month counts and in the day list', () => {
+  policy('blog', '0 0 * * *');
+  const listed = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW).items.map(item => [item.siteName, item.at]);
+  assert.deepEqual(listed.find(entry => entry[0] === 'blog'), ['blog', '2026-12-21T00:00:00.000Z']);
+  assert.equal(listed.length, 3);
+  const month = calendarRange({ from: '2026-12-21', to: '2026-12-22', tz: 'UTC' }, NOW);
+  assert.equal(day(month, '2026-12-21').planned, 3);
+  assert.equal(day(month, '2026-12-22').planned, 3);
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('an hourly app counts the same in every cell and in the day list for the whole window', () => {
+  policy('blog', '0 * * * *');
+  const body = calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW);
+  assert.equal(body.truncated, false);
+  for (const date of ['2026-12-21', '2026-12-25', '2027-01-05', '2027-01-09']) {
+    assert.equal(day(body, date).planned, 26, date);
+    assert.equal(calendarDay({ date, tz: 'UTC' }, NOW).items.length, 26, date);
+  }
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('an unknown option gets a plain message', async () => {
+  const body = await (await admin('/calendar?from=2026-12-01&to=2026-12-31&tz=UTC&extra=1')).json();
+  assert.equal(body.error, 'Unknown option: extra.');
+  const bad = await (await admin('/calendar/day?date=2026-12-32&tz=UTC')).json();
+  assert.doesNotMatch(bad.error, /^:/);
 });
 
 test('both signed-in roles read the calendar and the day list', async () => {
