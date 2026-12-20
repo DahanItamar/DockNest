@@ -8,6 +8,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - Scheduled storage check: DockNest can read every backup and copy on your storage, weekly or monthly or with Check now, and compare it with its saved fingerprint. A damaged or missing backup is shown on the Storage page with Back up again, a damaged copy can be replaced with Retry copy, and new alerts report it. Off by default. See [storage check](docs/storage-check.md).
 - Optional space limit per storage destination. DockNest removes the oldest backups it no longer needs to stay under it, never a pinned backup or the newest backup of an app on that storage, shows what a new limit removes before you save it, and alerts you instead of deleting when the limit cannot be met safely.
+- A Calendar tab on the Jobs page shows each day of the month coloured by its worst result, with an icon and a short word, and lists the backups and restore tests planned next. Select a day to see its jobs and open their details. See [docs/backup-calendar.md](docs/backup-calendar.md).
 
 ### Fixed
 
