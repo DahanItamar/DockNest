@@ -1,0 +1,259 @@
+import test, { after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, mkdir, rm, readFile, rename } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { startS3Fixture } from './s3-fixture.js';
+
+const root = await mkdtemp(join(tmpdir(), 'docknest-storage-check-'));
+Object.assign(process.env, { DATA_DIR: root, BACKUP_DIR: join(root, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(root, 'master.key'), SETUP_TOKEN_FILE: join(root, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
+await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
+await mkdir(process.env.BACKUP_DIR, { recursive: true });
+const { app } = await import('../src/server.js');
+const { db } = await import('../src/db.js');
+const { seal, digest } = await import('../src/crypto.js');
+const engine = await import('../src/engine.js');
+const journal = await import('../src/artifact-journal.js');
+const copies = await import('../src/backup-copies.js');
+const siteStorage = await import('../src/site-storage.js');
+const storage = await import('../src/storage.js');
+const check = await import('../src/storage-check/engine.js');
+const { storageCheckView } = await import('../src/storage-check/views.js');
+const { backupFilename } = await import('../src/backup-layout.js');
+const s3 = await startS3Fixture({ bucket: 'docknest-check' });
+const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const base = `http://127.0.0.1:${listener.address().port}/api`;
+after(async () => { listener.close(); await s3.close(); db.close(); await rm(root, { recursive: true, force: true }); });
+
+const stamp = () => new Date().toISOString();
+const bucketId = randomUUID(), url = new URL(s3.options.endpoint);
+db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(bucketId, 'offsite-bucket', url.hostname, Number(url.port), s3.options.bucket, '', 's3-access-key', seal(JSON.stringify(s3.credentials)), '/docknest', 0, 'connected', stamp(), stamp());
+db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(bucketId, JSON.stringify({ endpoint: s3.options.endpoint, region: s3.options.region, bucket: s3.options.bucket, pathStyle: true, objectLock: null }));
+
+function site(name) {
+  const serverId = randomUUID(), siteId = randomUUID();
+  db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, 'server-' + name, 'server.example.invalid', 22, 'root', 'fixture', '0'.repeat(64), stamp());
+  db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, name, '{}', stamp());
+  db.prepare("INSERT INTO policies VALUES(?,0,'0 2 * * *','UTC',30,NULL)").run(siteId);
+  return siteId;
+}
+let clock = Date.parse('2026-10-01T02:00:00Z');
+async function publish(siteId, { chain = null } = {}) {
+  clock += 3600_000;
+  const capturedAt = new Date(clock).toISOString(), backupId = randomUUID(), jobId = randomUUID(), siteRow = db.prepare('SELECT * FROM sites WHERE id=?').get(siteId), server = db.prepare('SELECT id,name FROM servers WHERE id=?').get(siteRow.server_id);
+  const directory = storage.backupDirectory(server, { id: siteId, name: siteRow.name }, siteStorage.siteMainStorage(siteId));
+  await storage.makeDirectory(directory);
+  const published = storage.storageJoin(directory, backupFilename(backupId, new Date(capturedAt))), temporary = published + '.partial';
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','running','verifying',?)").run(jobId, siteId, capturedAt);
+  await engine.encryptStream(Readable.from([randomBytes(4000)]), await storage.openWrite(temporary)); await storage.syncFile(temporary);
+  journal.preparePublication({ backupId, jobId, siteId, temporary, published, manifest: { consistency: { status: 'declared' } }, capturedAt });
+  journal.authenticatePublication(backupId, await engine.verifyEncrypted(temporary), (await storage.statFile(temporary)).size);
+  await storage.renameFile(temporary, published);
+  journal.finalizePublication(backupId);
+  if (chain) db.prepare('INSERT INTO backup_chain_links(backup_id,backup_kind,chain_id,parent_id,chain_position) VALUES(?,?,?,?,?)').run(backupId, chain.parent ? 'incremental' : 'full', chain.id, chain.parent ?? null, chain.position);
+  return backupId;
+}
+async function runCopies() { for (let copy; (copy = journal.claimCopy());) await copies.executeCopy(copy, engine.verifyEncrypted); }
+async function runCheck() {
+  const results = [];
+  check.tickStorageCheck();
+  for (let item; (item = check.claimStorageCheckItem());) results.push({ ...await check.executeStorageCheckItem(item), backupId: item.backup_id, role: item.role });
+  check.tickStorageCheck();
+  return results;
+}
+const pathOf = backupId => db.prepare('SELECT path FROM backups WHERE id=?').get(backupId).path;
+const copyRow = backupId => db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, bucketId);
+const verified = backupId => db.prepare('SELECT verified FROM backups WHERE id=?').get(backupId).verified;
+const integrity = backupId => db.prepare("SELECT status,evidence FROM backup_verifications WHERE backup_id=? AND kind='integrity'").get(backupId);
+const damage = async file => { const bytes = await readFile(file); bytes[40] ^= 0xff; await writeFile(file, bytes); };
+const audits = action => db.prepare('SELECT * FROM audit_events WHERE action=? ORDER BY created_at,id').all(action).map(row => ({ ...row, detail: JSON.parse(row.detail) }));
+function session(role) {
+  const userId = randomUUID(), token = randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(userId, userId + '@example.invalid', 'fixture', 'fixture', '[]', stamp(), role, role);
+  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), userId, 'csrf', Date.now() + 3600000, Date.now(), Date.now(), Date.now());
+  return async (method, route, body) => { const response = await fetch(base + route, { method, headers: { Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'csrf', 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); return { status: response.status, body: await response.json().catch(() => null) }; };
+}
+beforeEach(() => { db.prepare("UPDATE storage_check_runs SET state='stopped' WHERE state='running'").run(); db.prepare('DELETE FROM storage_check_settings').run(); });
+
+test('the schedule is off by default; weekly and monthly next runs are in UTC and a due tick starts one run and moves the date on', () => {
+  assert.deepEqual(check.settingsView(), { enabled: false, cadence: 'weekly', day: 0, time: '03:30', timeZone: 'UTC', nextDueAt: null });
+  const at = Date.parse('2026-12-16T12:00:00Z');
+  assert.equal(new Date(check.firstDue({ cadence: 'weekly', day: 0, time: '03:30' }, at)).toISOString(), '2026-12-20T03:30:00.000Z');
+  assert.equal(new Date(check.firstDue({ cadence: 'weekly', day: 3, time: '11:00' }, at)).toISOString(), '2026-12-23T11:00:00.000Z', 'today but already past');
+  assert.equal(new Date(check.firstDue({ cadence: 'monthly', day: 28, time: '03:30' }, Date.parse('2026-12-29T00:00:00Z'))).toISOString(), '2027-01-28T03:30:00.000Z');
+  check.saveSettings({ enabled: false, cadence: 'weekly', day: 0, time: '03:30' }, 'admin', at);
+  check.tickStorageCheck(Date.parse('2027-01-01T00:00:00Z'));
+  assert.equal(check.activeRun(), null, 'a saved but disabled schedule never starts');
+  assert.equal(check.settingsView().nextDueAt, null);
+  assert.deepEqual([check.settingsView().day, check.settingsView().time], [0, '03:30'], 'the chosen day and time are remembered while off');
+  check.saveSettings({ enabled: true, cadence: 'weekly', day: 0, time: '03:30' }, 'admin', at);
+  check.tickStorageCheck(Date.parse('2026-12-20T03:29:00Z'));
+  assert.equal(check.activeRun(), null);
+  check.tickStorageCheck(Date.parse('2026-12-28T00:00:00Z'));
+  assert.equal(check.activeRun().trigger, 'schedule');
+  assert.equal(check.settingsView().nextDueAt, '2027-01-03T03:30:00.000Z', 'a missed week is skipped, not run twice');
+  assert.throws(() => check.saveSettings({ enabled: true, cadence: 'weekly', day: 7, time: '03:30' }, 'admin'), /day of the week/);
+  assert.throws(() => check.saveSettings({ enabled: true, cadence: 'monthly', day: 0, time: '03:30' }, 'admin'), /1 to 28/);
+  assert.throws(() => check.saveSettings({ enabled: true, cadence: 'daily', day: 1, time: '03:30' }, 'admin'));
+  db.prepare('DELETE FROM storage_check_runs').run();
+});
+
+test('a clean run reads every main package and verified copy, changes nothing, and reports per destination', async () => {
+  const siteId = site('shop-db');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const first = await publish(siteId), second = await publish(siteId);
+  await runCopies();
+  assert.equal(copyRow(first).status, 'verified');
+  const before = check.estimate();
+  assert.ok(before.items >= 4 && before.bytes > 0);
+  check.startRun('manual', 'admin');
+  const results = await runCheck();
+  assert.ok(results.every(result => result.state === 'passed'), JSON.stringify(results));
+  assert.deepEqual(results.filter(result => [first, second].includes(result.backupId)).map(result => result.role).sort(), ['copy', 'copy', 'main', 'main']);
+  const view = storageCheckView();
+  assert.equal(view.active, null); assert.equal(view.last.state, 'completed'); assert.equal(view.last.damaged, 0);
+  assert.equal(view.targets[bucketId].damaged, 0); assert.ok(view.targets[bucketId].passed >= 2); assert.ok(view.targets.env.passed >= 2);
+  assert.deepEqual(view.problems, { count: 0, items: [] });
+  assert.equal(verified(first), 1); assert.equal(copyRow(first).status, 'verified');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE type='scrub'").get().n, 0, 'the check never uses the jobs table');
+});
+
+test('a damaged main package fails closed, a damaged copy gives up and is replaced on retry, a missing copy is reported', async () => {
+  const siteId = site('wiki');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const damagedMain = await publish(siteId), damagedCopy = await publish(siteId), missingCopy = await publish(siteId);
+  await runCopies();
+  await damage(pathOf(damagedMain));
+  const object = key => s3.objects.get(key.slice(key.indexOf('/docknest/') + 1));
+  const copyKey = backupId => copyRow(backupId).path.replace(/^s3:[^:]+:/, '');
+  object(copyKey(damagedCopy)).body[40] ^= 0xff;
+  s3.objects.delete(copyKey(missingCopy).replace(/^\//, ''));
+  check.startRun('manual', 'admin');
+  const results = await runCheck(), stateOf = (backupId, role) => results.find(result => result.backupId === backupId && result.role === role)?.state;
+  assert.equal(stateOf(damagedMain, 'main'), 'damaged'); assert.equal(stateOf(damagedMain, 'copy'), 'passed');
+  assert.equal(stateOf(damagedCopy, 'copy'), 'damaged'); assert.equal(stateOf(missingCopy, 'copy'), 'missing');
+  assert.equal(verified(damagedMain), 0); assert.equal(integrity(damagedMain).status, 'failed');
+  assert.match(JSON.parse(integrity(damagedMain).evidence).method, /storage check/);
+  assert.equal(copyRow(damagedCopy).status, 'gave_up'); assert.equal(copyRow(damagedCopy).last_error, journal.COPY_ERRORS.damaged);
+  assert.equal(copyRow(missingCopy).status, 'gave_up'); assert.equal(copyRow(missingCopy).last_error, journal.COPY_ERRORS.missing);
+  assert.equal(verified(damagedCopy), 1, 'a damaged copy leaves the good main package verified');
+  const damagedAudits = audits('backup.damaged').filter(row => row.detail.siteId === siteId);
+  assert.deepEqual(damagedAudits.map(row => row.detail.code).sort(), ['damaged', 'damaged', 'missing']);
+  const view = storageCheckView();
+  assert.equal(view.problems.count, 3);
+  assert.deepEqual(view.problems.items.map(item => [item.backupId, item.role, item.state]).sort(), [[damagedMain, 'main', 'damaged'], [damagedCopy, 'copy', 'damaged'], [missingCopy, 'copy', 'missing']].sort());
+  assert.equal(view.problems.items[0].siteName, 'wiki');
+  assert.deepEqual(journal.retryCopy(damagedCopy, bucketId).found, true);
+  await runCopies();
+  assert.equal(copyRow(damagedCopy).status, 'verified', 'retry replaced the damaged copy');
+  assert.equal(await engine.verifyEncrypted(copyRow(damagedCopy).path), db.prepare('SELECT checksum FROM backups WHERE id=?').get(damagedCopy).checksum);
+  journal.retryCopy(missingCopy, bucketId); await runCopies();
+  assert.equal(copyRow(missingCopy).status, 'verified');
+  assert.equal(storageCheckView().problems.count, 1, 'repaired copies leave the list; the damaged main stays');
+});
+
+test('a conflicting copy file that the check never called damaged is still never overwritten', async () => {
+  const siteId = site('notes');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const backupId = await publish(siteId);
+  await runCopies();
+  const key = copyRow(backupId).path.replace(/^s3:[^:]+:\//, '');
+  s3.objects.get(key).body[40] ^= 0xff;
+  db.prepare("UPDATE backup_copies SET status='gave_up',last_error=? WHERE backup_id=? AND target_id=?").run(journal.COPY_ERRORS.unreachable, backupId, bucketId);
+  journal.retryCopy(backupId, bucketId); await runCopies();
+  assert.equal(copyRow(backupId).status, 'failed'); assert.equal(copyRow(backupId).last_error, journal.COPY_ERRORS.conflict);
+});
+
+test('an unreachable destination or a missing managed folder changes nothing and raises one could-not-run event', async () => {
+  const siteId = site('crm');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const backupId = await publish(siteId);
+  await runCopies();
+  const before = audits('storage_check.couldnt_run').length;
+  s3.faults.status = { status: 503, code: 'ServiceUnavailable' };
+  await rename(process.env.BACKUP_DIR, process.env.BACKUP_DIR + '-unmounted');
+  try {
+    check.startRun('manual', 'admin');
+    const results = await runCheck();
+    assert.ok(results.length > 0 && results.every(result => result.state === 'unreachable'), JSON.stringify(results));
+  } finally { s3.faults.status = null; await rename(process.env.BACKUP_DIR + '-unmounted', process.env.BACKUP_DIR); }
+  assert.equal(verified(backupId), 1); assert.equal(copyRow(backupId).status, 'verified');
+  const raised = audits('storage_check.couldnt_run').slice(before);
+  assert.deepEqual(raised.map(row => row.detail.targetId).sort(), ['env', bucketId].sort());
+  assert.equal(raised.find(row => row.detail.targetId === bucketId).detail.targetName, 'offsite-bucket');
+  const view = storageCheckView();
+  assert.equal(view.last.unreachable, view.last.total); assert.equal(view.problems.count, 0);
+});
+
+test('a damaged full backup with no other copy marks every increment that builds on it unverified', async () => {
+  const siteId = site('ledger'), chainId = randomUUID();
+  const full = await publish(siteId, { chain: { id: chainId, position: 0 } });
+  const one = await publish(siteId, { chain: { id: chainId, parent: full, position: 1 } });
+  const two = await publish(siteId, { chain: { id: chainId, parent: one, position: 2 } });
+  await damage(pathOf(full));
+  check.startRun('manual', 'admin');
+  await runCheck();
+  assert.deepEqual([verified(full), verified(one), verified(two)], [0, 0, 0]);
+  assert.match(JSON.parse(integrity(two).evidence).method, /found during the storage check/);
+  const chained = audits('backup.damaged').filter(row => row.detail.siteId === siteId && row.detail.code === 'chain_broken');
+  assert.equal(chained.length, 1); assert.equal(chained[0].detail.dependents, 2);
+});
+
+test('a check yields to a waiting job at most three times, stops on request, resumes after a restart, and blocks deletion while reading', async () => {
+  const siteId = site('media');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const backupId = await publish(siteId);
+  await runCopies();
+  const only = runId => db.prepare("UPDATE storage_check_items SET state='skipped' WHERE run_id=? AND NOT (backup_id=? AND target_id=?)").run(runId, backupId, bucketId);
+  const run = check.startRun('manual', 'admin'); only(run.id);
+  const item = check.claimStorageCheckItem();
+  assert.deepEqual([item.backup_id, item.role], [backupId, 'copy']);
+  assert.equal(journal.deletionBlocked(backupId), true); assert.equal(journal.readLeaseHeld(backupId), true);
+  assert.equal(journal.claimDeletion(backupId), false, 'retention cannot take a package that is being read');
+  assert.equal(check.recoverInterruptedStorageChecks(), 1, 'a restart puts the item back');
+  assert.equal(journal.deletionBlocked(backupId), false);
+  const saved = { ...check.checkHooks }, otherSite = site('queue');
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,'{}')").run(randomUUID(), otherSite, stamp());
+  Object.assign(check.checkHooks, { pollMs: 1 }); s3.faults.delayMs = 20;
+  try {
+    const states = [];
+    for (let next; (next = check.claimStorageCheckItem());) states.push(await check.executeStorageCheckItem(next));
+    assert.deepEqual(states.map(result => result.yielded ? 'yield' : result.state), ['yield', 'yield', 'yield', 'passed'], 'after three yields the item reads to the end');
+  } finally { Object.assign(check.checkHooks, saved); s3.faults.delayMs = 0; db.prepare('DELETE FROM jobs WHERE site_id=?').run(otherSite); }
+  check.tickStorageCheck();
+  assert.equal(check.activeRun(), null);
+  const stopped = check.startRun('manual', 'admin'); only(stopped.id);
+  assert.throws(() => check.startRun('manual', 'admin'), error => error.status === 409);
+  const inflight = check.claimStorageCheckItem();
+  check.stopRun(stopped.id, 'admin');
+  assert.throws(() => check.stopRun(stopped.id, 'admin'), error => error.status === 409);
+  Object.assign(check.checkHooks, { pollMs: 1 }); s3.faults.delayMs = 20;
+  try { assert.deepEqual(await check.executeStorageCheckItem(inflight), { state: 'pending', yielded: false }, 'a stop aborts the read'); }
+  finally { Object.assign(check.checkHooks, saved); s3.faults.delayMs = 0; }
+  assert.equal(check.claimStorageCheckItem(), null, 'a stopped run claims nothing');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM storage_check_items WHERE state='checking'").get().n, 0);
+  assert.equal(copyRow(backupId).status, 'verified');
+});
+
+test('API: operators see and start checks, only admins change the schedule, and old run items are pruned', async () => {
+  const admin = session('admin'), operator = session('operator');
+  assert.equal((await operator('GET', '/storage-checks')).status, 200);
+  assert.equal((await operator('PUT', '/storage-checks/settings', { enabled: true, cadence: 'weekly', day: 0, time: '03:30' })).status, 403);
+  const invalid = await admin('PUT', '/storage-checks/settings', { enabled: true, cadence: 'weekly', day: 9, time: '03:30' });
+  assert.equal(invalid.status, 400); assert.match(invalid.body.error, /day of the week/);
+  const saved = await admin('PUT', '/storage-checks/settings', { enabled: true, cadence: 'monthly', day: 15, time: '04:10' });
+  assert.equal(saved.status, 200); assert.equal(saved.body.cadence, 'monthly'); assert.match(saved.body.nextDueAt, /-15T04:10:00\.000Z$/);
+  const started = await operator('POST', '/storage-checks/runs', {});
+  assert.equal(started.status, 202);
+  assert.equal((await admin('POST', '/storage-checks/runs', {})).status, 409);
+  const status = (await admin('GET', '/storage-checks')).body;
+  assert.equal(status.active.id, started.body.id); assert.ok(status.estimate.bytes > 0); assert.equal(status.settings.enabled, true);
+  assert.equal((await operator('POST', '/storage-checks/runs/not-a-run/stop', {})).status, 400);
+  assert.equal((await operator('POST', `/storage-checks/runs/${started.body.id}/stop`, {})).status, 202);
+  assert.equal((await operator('POST', `/storage-checks/runs/${started.body.id}/stop`, {})).status, 409);
+  for (let index = 0; index < 4; index++) { check.startRun('manual', 'admin'); await runCheck(); }
+  const kept = db.prepare('SELECT COUNT(DISTINCT run_id) AS n FROM storage_check_items').get().n;
+  assert.equal(kept, 3, 'items of the last three runs are kept');
+});

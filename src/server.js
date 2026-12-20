@@ -28,6 +28,7 @@ import { restoreTestRoutes, acknowledgeTestJob } from './restore-tests/routes.js
 import { selfHealRoutes } from './self-heal/routes.js';
 import { siteEditRoutes, REVIEW_PATH } from './site-edits/routes.js';
 import { storageReportRoutes } from './storage-report.js';
+import { storageCheckRoutes } from './storage-check/routes.js';
 import { backupTestStates, notTested, recoveryBySite, recoverySummary } from './restore-tests/views.js';
 import { config, trustedOrigins } from './config.js';
 import { db, parse, id, audit, transaction } from './db.js';
@@ -113,6 +114,7 @@ app.use('/api', restoreTestRoutes);
 app.use('/api', selfHealRoutes);
 app.use('/api', siteEditRoutes);
 app.use('/api', storageReportRoutes);
+app.use('/api', storageCheckRoutes);
 app.use('/api', incrementalRoutes);
 app.use('/api', serverCleanupRoutes);
 app.use('/api', restoreDecisionRoutes);
