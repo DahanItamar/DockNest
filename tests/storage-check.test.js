@@ -22,6 +22,8 @@ const storage = await import('../src/storage.js');
 const check = await import('../src/storage-check/engine.js');
 const { storageCheckView } = await import('../src/storage-check/views.js');
 const { backupFilename } = await import('../src/backup-layout.js');
+const rcloneState = await import('../src/storage/rclone-state.js');
+const { rcloneError } = await import('../src/storage/rclone-errors.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-check' });
 const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
 const base = `http://127.0.0.1:${listener.address().port}/api`;
@@ -258,4 +260,63 @@ test('API: operators see and start checks, only admins change the schedule, and 
   for (let index = 0; index < 4; index++) { check.startRun('manual', 'admin'); await runCheck(); }
   const kept = db.prepare('SELECT COUNT(DISTINCT run_id) AS n FROM storage_check_items').get().n;
   assert.equal(kept, 3, 'items of the last three runs are kept');
+});
+
+const keyOfCopy = backupId => copyRow(backupId).path.replace(/^s3:[^:]+:\//, '');
+const restrict = (runId, keep) => db.prepare(`UPDATE storage_check_items SET state='skipped' WHERE run_id=? AND NOT (${keep})`).run(runId);
+
+test('a destination where nothing is found is reported as could not run, never as missing backups', async () => {
+  const siteId = site('wiped');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const first = await publish(siteId), second = await publish(siteId);
+  await runCopies();
+  for (const backupId of [first, second]) s3.objects.delete(keyOfCopy(backupId));
+  const before = audits('backup.damaged').length, couldnt = audits('storage_check.couldnt_run').length;
+  const run = check.startRun('manual', 'admin');
+  restrict(run.id, `role='copy' AND backup_id IN ('${first}','${second}')`);
+  const results = await runCheck();
+  assert.deepEqual(db.prepare('SELECT state FROM storage_check_items WHERE run_id=? AND role=\'copy\' AND backup_id IN (?,?) ORDER BY backup_id').all(run.id, first, second).map(row => row.state), ['unreachable', 'unreachable']);
+  assert.ok(results.length === 2, JSON.stringify(results));
+  assert.equal(audits('backup.damaged').length, before, 'no damage is reported');
+  assert.deepEqual([copyRow(first).status, copyRow(second).status], ['verified', 'verified'], 'nothing is changed');
+  const raised = audits('storage_check.couldnt_run').slice(couldnt);
+  assert.deepEqual(raised.map(row => [row.detail.targetId, row.detail.reason]), [[bucketId, 'empty']]);
+});
+
+test('missing files are reported once another file on the same destination is found', async () => {
+  const siteId = site('partly');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const gone = await publish(siteId), there = await publish(siteId);
+  await runCopies();
+  s3.objects.delete(keyOfCopy(gone));
+  const run = check.startRun('manual', 'admin');
+  restrict(run.id, `role='copy' AND backup_id IN ('${gone}','${there}')`);
+  await runCheck();
+  assert.deepEqual([gone, there].map(backupId => db.prepare('SELECT state FROM storage_check_items WHERE run_id=? AND role=\'copy\' AND backup_id=?').get(run.id, backupId).state), ['missing', 'passed']);
+  assert.equal(copyRow(gone).status, 'gave_up');
+  journal.retryCopy(gone, bucketId); await runCopies();
+});
+
+test('a read error is classified: a file hidden by a changed Google client is skipped, a missing file is missing, anything else is unreachable', () => {
+  const driveId = randomUUID();
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(driveId, 'drive', 'drive', 0, 'drive', '', 'rclone', seal('{}'), 'docknest', 0, 'connected', stamp(), stamp());
+  rcloneState.saveSettings(driveId, { backend: 'drive', clientChangedAt: '2026-10-05T00:00:00.000Z' });
+  const notFound = rcloneError({ reason: 'not_found', missing: true, needsReconnect: false, message: 'gone' }, { backend: 'drive' });
+  const item = createdAt => ({ path: `rclone:${driveId}:docknest/x.enc`, backup_created_at: createdAt });
+  assert.equal(check.readFailure(item('2026-10-01T00:00:00.000Z'), notFound), 'skipped');
+  assert.equal(check.readFailure(item('2026-10-06T00:00:00.000Z'), notFound), 'missing');
+  assert.equal(check.readFailure(item('2026-10-01T00:00:00.000Z'), Object.assign(new Error('x'), { code: 'ENOENT' })), 'missing');
+  assert.equal(check.readFailure(item('2026-10-01T00:00:00.000Z'), Object.assign(new Error('x'), { code: 'ECONNRESET' })), 'unreachable');
+});
+
+test('known damage survives pruning and the same unfixed damage is reported once, not on every check', async () => {
+  const siteId = site('stale');
+  const backupId = await publish(siteId);
+  await damage(pathOf(backupId));
+  const mine = `backup_id='${backupId}'`;
+  for (let round = 0; round < 2; round++) { const run = check.startRun('manual', 'admin'); restrict(run.id, mine); await runCheck(); }
+  assert.equal(audits('backup.damaged').filter(row => row.target === backupId).length, 1, 'reported once');
+  for (let round = 0; round < check.KEEP_ITEM_RUNS + 2; round++) { const run = check.startRun('manual', 'admin'); check.stopRun(run.id, 'admin'); }
+  assert.ok(storageCheckView().problems.items.some(item => item.backupId === backupId), 'still listed after older checks are pruned');
+  await writeFile(pathOf(backupId), await readFile(pathOf(backupId)));
 });

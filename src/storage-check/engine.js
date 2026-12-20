@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { fileExists, COPY_ERRORS } from '../artifact-journal.js';
+import { COPY_ERRORS } from '../artifact-journal.js';
 import { verifyEncrypted, applyIntegrityOutcome } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
@@ -67,12 +67,23 @@ function counts(runId) {
   for (const row of db.prepare('SELECT state,COUNT(*) AS n FROM storage_check_items WHERE run_id=? GROUP BY state').all(runId)) result[row.state] = row.n;
   return result;
 }
+export const CURRENT_PROBLEM = `i.state IN ('damaged','missing') AND i.checked_at IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM storage_check_items n WHERE n.backup_id=i.backup_id AND n.target_id=i.target_id AND n.role=i.role AND n.state IN ('passed','damaged','missing') AND n.checked_at>i.checked_at)
+  AND (i.role='main' AND EXISTS(SELECT 1 FROM backups x WHERE x.id=i.backup_id AND x.verified=0) AND i.backup_id NOT IN (SELECT backup_id FROM backup_main_removed)
+    OR i.role='copy' AND EXISTS(SELECT 1 FROM backup_copies c WHERE c.backup_id=i.backup_id AND c.target_id=i.target_id AND c.status='gave_up'))`;
 function prune() {
-  db.prepare("DELETE FROM storage_check_items WHERE run_id IN (SELECT id FROM storage_check_runs WHERE state<>'running' AND id NOT IN (SELECT id FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT ?))").run(KEEP_ITEM_RUNS);
-  db.prepare("DELETE FROM storage_check_runs WHERE state<>'running' AND id NOT IN (SELECT id FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT ?)").run(KEEP_RUNS);
+  db.prepare(`DELETE FROM storage_check_items AS i WHERE i.run_id IN (SELECT id FROM storage_check_runs WHERE state<>'running' AND id NOT IN (SELECT id FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT ?)) AND NOT (${CURRENT_PROBLEM})`).run(KEEP_ITEM_RUNS);
+  db.prepare("DELETE FROM storage_check_runs WHERE state<>'running' AND id NOT IN (SELECT id FROM storage_check_runs ORDER BY started_at DESC,id DESC LIMIT ?) AND id NOT IN (SELECT run_id FROM storage_check_items)").run(KEEP_RUNS);
+}
+function closeAbsent(runId, alert) {
+  const targets = db.prepare("SELECT DISTINCT target_id FROM storage_check_items WHERE run_id=? AND state='absent'").all(runId).map(row => row.target_id);
+  db.prepare("UPDATE storage_check_items SET state='unreachable' WHERE run_id=? AND state='absent'").run(runId);
+  if (alert) for (const targetId of targets) audit('worker', 'storage_check.couldnt_run', targetId, { runId, targetId, targetName: targetSummary(targetId)?.name ?? 'Removed destination', reason: 'empty' });
 }
 function finishRun(runId, state, actor, at) {
   return transaction(() => {
+    if (!db.prepare("SELECT 1 FROM storage_check_runs WHERE id=? AND state='running'").get(runId)) return false;
+    closeAbsent(runId, state === 'completed');
     const { passed, damaged, missing, unreachable, skipped } = counts(runId);
     if (!db.prepare("UPDATE storage_check_runs SET state=?,passed=?,damaged=?,missing=?,unreachable=?,skipped=?,finished_at=? WHERE id=? AND state='running'").run(state, passed, damaged, missing, unreachable, skipped, iso(at), runId).changes) return false;
     audit(actor, 'storage_check.' + state, runId, { passed, damaged, missing, unreachable, skipped });
@@ -117,12 +128,14 @@ function eligible(item) {
   return Boolean(db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(item.backup_id, item.target_id));
 }
 const hidden = (item, error) => notVisibleOnProvider(error) && hiddenByClientChange(item.path, item.backup_created_at);
+const notFound = error => error?.code === 'ENOENT' || error?.code === 2;
+export const readFailure = (item, error) => hidden(item, error) ? 'skipped' : notFound(error) ? 'missing' : 'unreachable';
 async function outcome(item, signal) {
   if (!eligible(item)) return 'skipped';
   try { await managedRootReachable(targetOptions(item.target_id)); } catch { return 'root'; }
   let attrs;
-  try { if (!await fileExists(item.path)) return 'missing'; attrs = await statFile(item.path); }
-  catch (error) { return hidden(item, error) ? 'skipped' : 'unreachable'; }
+  try { attrs = await statFile(item.path); }
+  catch (error) { return readFailure(item, error); }
   if (Number(attrs.size) !== item.size) return 'damaged';
   try { return await verifyEncrypted(item.path, undefined, { signal }) === item.checksum ? 'passed' : 'damaged'; }
   catch (error) {
@@ -144,15 +157,27 @@ function unrecoverable(item) {
   applyIntegrityOutcome({ failed: removed ? [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] : [], dependents, origin: 'the storage check' });
   if (dependents.length) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, code: 'chain_broken', dependents: dependents.length });
 }
+const presentOn = (runId, targetId) => Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND target_id=? AND state IN ('passed','damaged') LIMIT 1").get(runId, targetId));
+const sameAsBefore = (item, state) => db.prepare("SELECT state FROM storage_check_items WHERE backup_id=? AND target_id=? AND role=? AND run_id<>? AND state IN ('passed','damaged','missing') ORDER BY checked_at DESC LIMIT 1").get(item.backup_id, item.target_id, item.role, item.run_id)?.state === state;
+function consequences(item, state, at) {
+  if (item.role === 'main' && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
+  if (!BAD.has(state)) return;
+  const repeat = sameAsBefore(item, state);
+  if (item.role === 'main') applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: state === 'missing' ? 'the package was missing from storage during the storage check' : 'full package authentication failed during the storage check' }] });
+  else db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], iso(at), item.backup_id, item.target_id);
+  if (!repeat) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, role: item.role, code: state });
+  unrecoverable(item);
+}
 function settle(item, state, at) {
   transaction(() => {
-    if (!db.prepare("UPDATE storage_check_items SET state=?,checked_at=? WHERE run_id=? AND backup_id=? AND target_id=? AND state='checking'").run(state, iso(at), ...itemKey(item)).changes) return;
-    if (item.role === 'main' && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
-    if (!BAD.has(state)) return;
-    if (item.role === 'main') applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: state === 'missing' ? 'the package was missing from storage during the storage check' : 'full package authentication failed during the storage check' }] });
-    else db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], iso(at), item.backup_id, item.target_id);
-    audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, role: item.role, code: state });
-    unrecoverable(item);
+    const parked = state === 'missing' && !presentOn(item.run_id, item.target_id);
+    if (!db.prepare("UPDATE storage_check_items SET state=?,checked_at=? WHERE run_id=? AND backup_id=? AND target_id=? AND state='checking'").run(parked ? 'absent' : state, iso(at), ...itemKey(item)).changes || parked) return;
+    consequences(item, state, at);
+    if (state !== 'passed' && state !== 'damaged') return;
+    for (const other of db.prepare("SELECT i.*,b.site_id FROM storage_check_items i JOIN backups b ON b.id=i.backup_id WHERE i.run_id=? AND i.target_id=? AND i.state='absent'").all(item.run_id, item.target_id)) {
+      db.prepare("UPDATE storage_check_items SET state='missing' WHERE run_id=? AND backup_id=? AND target_id=? AND state='absent'").run(...itemKey(other));
+      consequences(other, 'missing', at);
+    }
   });
 }
 function markUnreachable(item, at) {

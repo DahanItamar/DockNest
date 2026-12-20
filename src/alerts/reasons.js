@@ -43,7 +43,7 @@ const catalogue = Object.freeze({
   'emergency.key_changed': 'New emergency kits now open only with the parts of the latest split. If you did not split the kit, open DockNest now.',
   'emergency.key_changed:retired': 'The split was turned off: the kit opens with one recovery passphrase again. If you did not do this, open DockNest now.',
   'storage.reconnect_needed': 'Sign in again to {destination}. Backups to it fail until you press Reconnect in DockNest.',
-  'backup.damaged': 'A backup on {destination} no longer matches its saved fingerprint, so it may not restore. Newer backups are not affected. Open DockNest to back up again.',
+  'backup.damaged': 'A backup on {destination} no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.',
   'backup.damaged:missing': 'A backup is gone from {destination}. Open DockNest to see which, and back up again.',
   'backup.damaged:chain_broken': 'A damaged backup breaks the incremental backups that build on it. Open DockNest to see which, and back up again.',
   'storage.check_couldnt_run': 'The storage check could not reach {destination}, so it checked and changed nothing there. Open DockNest to check the connection.',
