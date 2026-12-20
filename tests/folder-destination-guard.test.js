@@ -319,3 +319,33 @@ test('removing the records of a lost folder keeps a backup only when its whole c
   for (const gone of [brokenFull, brokenIncrement]) assert.equal(db.prepare('SELECT 1 FROM backups WHERE id=?').get(gone), undefined);
   for (const kept of [safeFull, safeIncrement]) assert.ok(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(kept));
 });
+
+test('a storage check and a space limit on a missing, unmounted, other-disk or silent folder report could not run, never missing, and delete nothing', async () => {
+  const check = await import('../src/storage-check/engine.js'), limits = await import('../src/storage-limit.js'), GiB = 1024 ** 3;
+  const unmounted = await freshFolder('check-unmounted'), other = await freshFolder('check-other'), silent = await freshFolder('check-silent'), silentReal = await realpath(silent);
+  for (const value of [unmounted, other, silent]) await mkdir(join(value, 'docknest', 'BACKUP'), { recursive: true });
+  await writeFile(join(other, folder.FOLDER_MARKER), id() + '\n');
+  const targets = { missing: addFolderTarget('Gone disk', join(mounts, 'check-gone')), unmounted: addFolderTarget('Unplugged disk', unmounted), other_disk: addFolderTarget('Swapped disk', other), not_responding: addFolderTarget('Silent disk', silent) };
+  const ids = Object.values(targets), backups = ids.flatMap(targetId => [addBackup(targetId), addBackup(targetId)]);
+  db.prepare(`UPDATE backups SET size=? WHERE id IN (${backups.map(() => '?').join(',')})`).run(2 * GiB, ...backups);
+  const hang = value => String(value).startsWith(silentReal) ? never() : stat(value);
+  await withReads({ timeoutMs: 30, stat: hang }, async () => {
+    for (const [state, targetId] of Object.entries(targets)) assert.equal(await folder.folderState(storage.targetOptions(targetId)), state);
+    const started = check.startRun('manual', 'test');
+    db.prepare(`DELETE FROM storage_check_items WHERE run_id=? AND target_id NOT IN (${ids.map(() => '?').join(',')})`).run(started.id, ...ids);
+    for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+    check.tickStorageCheck();
+    assert.deepEqual([...new Set(db.prepare('SELECT state FROM storage_check_items WHERE run_id=?').all(started.id).map(row => row.state))], ['unreachable']);
+    assert.deepEqual(ids.map(targetId => db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage_check.couldnt_run' AND target=? AND json_extract(detail,'$.runId')=?").get(targetId, started.id).n), [1, 1, 1, 1]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.runId')=?").get(started.id).n, 0);
+    for (const targetId of ids) {
+      db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,updated_at) VALUES(?,?,'ok',?)").run(targetId, 3 * GiB, at);
+      assert.equal(limits.planLimit(targetId).canBeMet, true);
+      assert.deepEqual(await limits.enforceLimit(targetId), { state: 'unmet', reason: 'unreachable', removed: 0 });
+      db.prepare('DELETE FROM storage_target_limits WHERE target_id=?').run(targetId);
+    }
+  });
+  assert.deepEqual(backups.map(backupId => db.prepare('SELECT verified FROM backups WHERE id=?').get(backupId)?.verified), backups.map(() => 1), 'every backup is kept and still counts as verified');
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM retention_operations WHERE backup_id IN (${backups.map(() => '?').join(',')})`).get(...backups).n, 0);
+  assert.deepEqual(await readdir(join(unmounted, 'docknest', 'BACKUP')), [], 'nothing is written to the unmounted folder');
+});

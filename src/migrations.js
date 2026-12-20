@@ -286,6 +286,17 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id,archived_
 CREATE INDEX IF NOT EXISTS notifications_dedupe ON notifications(user_id,dedupe_key,last_at);
 CREATE INDEX IF NOT EXISTS notifications_age ON notifications(last_at);
 `;
+export const storageCheckLimitSchema = `
+CREATE TABLE IF NOT EXISTS storage_check_settings (id INTEGER PRIMARY KEY CHECK (id = 1),enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),cadence TEXT NOT NULL DEFAULT 'weekly' CHECK (cadence IN ('weekly','monthly')),next_due_at TEXT,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS storage_check_runs (id TEXT PRIMARY KEY,trigger TEXT NOT NULL CHECK (trigger IN ('schedule','manual')),state TEXT NOT NULL CHECK (state IN ('running','completed','stopped')),total INTEGER NOT NULL DEFAULT 0 CHECK (total >= 0),bytes INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),passed INTEGER NOT NULL DEFAULT 0,damaged INTEGER NOT NULL DEFAULT 0,missing INTEGER NOT NULL DEFAULT 0,unreachable INTEGER NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0,requested_by TEXT,started_at TEXT NOT NULL,finished_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS storage_check_running ON storage_check_runs((1)) WHERE state='running';
+CREATE INDEX IF NOT EXISTS storage_check_runs_started ON storage_check_runs(started_at,id);
+CREATE TABLE IF NOT EXISTS storage_check_items (run_id TEXT NOT NULL REFERENCES storage_check_runs(id) ON DELETE CASCADE,backup_id TEXT NOT NULL,target_id TEXT NOT NULL CHECK (length(target_id) <= 64),role TEXT NOT NULL CHECK (role IN ('main','copy')),path TEXT NOT NULL,size INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','checking','passed','damaged','missing','absent','unreachable','skipped')),yields INTEGER NOT NULL DEFAULT 0 CHECK (yields >= 0),checked_at TEXT,PRIMARY KEY(run_id,backup_id,target_id));
+CREATE INDEX IF NOT EXISTS storage_check_items_state ON storage_check_items(state,run_id);
+CREATE INDEX IF NOT EXISTS storage_check_items_backup ON storage_check_items(backup_id,state);
+CREATE TABLE IF NOT EXISTS storage_target_limits (target_id TEXT PRIMARY KEY REFERENCES storage_targets(id) ON DELETE CASCADE,limit_bytes INTEGER NOT NULL CHECK (typeof(limit_bytes) = 'integer' AND limit_bytes >= 1073741824),state TEXT NOT NULL DEFAULT 'ok' CHECK (state IN ('ok','unmet')),reason TEXT CHECK (reason IS NULL OR reason IN ('protected','unreachable','refused','mismatch')),protected_bytes INTEGER CHECK (protected_bytes IS NULL OR (typeof(protected_bytes) = 'integer' AND protected_bytes >= 0)),checked_at TEXT,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS storage_limit_operations (backup_id TEXT PRIMARY KEY,target_id TEXT NOT NULL CHECK (length(target_id) <= 64),kept_on TEXT NOT NULL CHECK (length(kept_on) <= 64),created_at TEXT NOT NULL);
+`;
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -324,6 +335,7 @@ export const migrations = [
   { version: 26, name: 'restore-test-source', compatible: true, up: restoreTestSource },
   { version: 27, name: 'client-reports', compatible: true, up: db => db.exec(clientReportsSchema) },
   { version: 28, name: 'notifications', compatible: true, up: db => db.exec(notificationsSchema) },
+  { version: 29, name: 'storage-check-limit', compatible: true, up: db => db.exec(storageCheckLimitSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

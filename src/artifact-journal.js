@@ -39,13 +39,15 @@ export function finalizePublication(backupId,{ownedDetails}={}){
   return db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=?,error=NULL,details=? WHERE id=? AND status='running'").run(now(),JSON.stringify(ownedDetails||{backupId,downtimeSeconds:metadata.manifest.downtimeSeconds}),operation.job_id).changes===1;
  });
 }
-export function deletionBlocked(backupId){
+const storageCheckReading=backupId=>Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE backup_id=? AND state='checking'").get(backupId));
+export function deletionBlocked(backupId,{ignoreDependents=false}={}){
  return Boolean(db.prepare('SELECT id FROM backups WHERE id=? AND pinned=1').get(backupId)
-  ||hasDependents(backupId)
+  ||(!ignoreDependents&&hasDependents(backupId))
   ||db.prepare("SELECT id FROM restores WHERE backup_id=? AND status IN ('queued','running','recovery_required')").get(backupId)
   ||db.prepare('SELECT id FROM downloads WHERE backup_id=? AND expires_at>?').get(backupId,Date.now())
   ||db.prepare("SELECT id FROM jobs WHERE type='scrub' AND status IN ('queued','running','recovery_required') AND json_extract(details,'$.backupId')=?").get(backupId)
   ||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='copying'").get(backupId)
+  ||storageCheckReading(backupId)
   ||db.prepare("SELECT id FROM restore_tests WHERE backup_id=? AND (result IS NULL OR cleanup IN ('pending','failed'))").get(backupId)
   ||db.prepare("SELECT b.id FROM backups b WHERE b.verified=1 AND b.site_id=(SELECT site_id FROM backups WHERE id=?) AND EXISTS(SELECT 1 FROM backup_verification_history v WHERE v.backup_id=b.id AND v.kind='application' AND v.status='passed') ORDER BY b.captured_at DESC,b.id DESC LIMIT 1").get(backupId)?.id===backupId
   ||db.prepare("SELECT b.id FROM backups b WHERE b.verified=1 AND b.site_id=(SELECT site_id FROM backups WHERE id=?) AND EXISTS(SELECT 1 FROM backup_verifications v WHERE v.backup_id=b.id AND v.kind='application' AND v.status='passed') ORDER BY b.captured_at DESC,b.id DESC LIMIT 1").get(backupId)?.id===backupId);
@@ -55,10 +57,11 @@ export function readLeaseHeld(backupId){
   ||db.prepare('SELECT id FROM downloads WHERE backup_id=? AND expires_at>?').get(backupId,Date.now())
   ||db.prepare("SELECT id FROM jobs WHERE type='scrub' AND status IN ('queued','running','recovery_required') AND json_extract(details,'$.backupId')=?").get(backupId)
   ||db.prepare("SELECT id FROM restore_tests WHERE backup_id=? AND (result IS NULL OR cleanup IN ('pending','failed'))").get(backupId)
-  ||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='copying'").get(backupId));
+  ||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='copying'").get(backupId)
+  ||storageCheckReading(backupId));
 }
 export function claimDeletion(backupId){
- return transaction(()=>{if(deletionBlocked(backupId))return false;db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId,now());return true;});
+ return transaction(()=>{if(deletionBlocked(backupId))return false;return db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId,now()).changes===1;});
 }
 export function deferDeletion(backupId,retainUntil=null,at=Date.now()){
  const until=Date.parse(retainUntil),retryAfter=Number.isFinite(until)&&until>at?until:at+86400000;
@@ -75,6 +78,9 @@ export function keepForStorage(backupId,at=Date.now()){
   const changed=db.prepare('INSERT INTO retention_deferrals VALUES(?,?,NULL,?) ON CONFLICT(backup_id) DO UPDATE SET retry_after=excluded.retry_after,retain_until=NULL WHERE retry_after<>excluded.retry_after').run(backupId,KEPT_UNTIL_RETEST,at).changes;
   if(changed)audit('worker','retention.kept_by_storage',backupId,{});
  });
+}
+export function abandonDeletion(backupId){
+ transaction(()=>{db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backupId);db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backupId);});
 }
 export const deletionDeferred=(backupId,at=Date.now())=>Boolean(db.prepare('SELECT 1 FROM retention_deferrals WHERE backup_id=? AND retry_after>?').get(backupId,at));
 export async function finishDeletion(backupId){
@@ -145,6 +151,28 @@ function markMainRemoved(backup,keptOn){
   audit('worker','backup.main_removed',backup.id,{keptOn});
  });
 }
+export async function removeMainPackage(backupId,keptOn){
+ const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId),kept=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn);
+ if(!backup||mainRemoved(backupId)||!kept)return {removed:false};
+ const sizes=[];
+ for(const file of [backup.path,kept.path]){try{sizes.push(Number((await statFile(file)).size));}catch(error){return missing(error)?{removed:false,mismatch:true}:{removed:false};}}
+ if(sizes[0]!==sizes[1])return {removed:false,mismatch:true};
+ if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
+ try{if(await fileExists(backup.path))await removeFile(backup.path);}
+ catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}
+ markMainRemoved(backup,keptOn);
+ db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);
+ return {removed:true};
+}
+export async function recoverMainRemovals(){
+ const result={completed:0,aborted:0};
+ for(const operation of db.prepare('SELECT * FROM storage_limit_operations').all()){
+  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(operation.backup_id);
+  if(backup&&!mainRemoved(backup.id)&&!await fileExists(backup.path)){markMainRemoved(backup,operation.kept_on);result.completed++;}else result.aborted++;
+  db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(operation.backup_id);
+ }
+ return result;
+}
 export const mainRemoved=backupId=>Boolean(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(backupId));
 export function packagePath(backup){
  if(!mainRemoved(backup.id))return backup.path;
@@ -161,6 +189,8 @@ export const COPY_ERRORS=Object.freeze({
  source:'The main copy could not be read.',
  destination_missing:'The copy destination was removed.',
  same_destination:'The copy destination is the same place as the main copy.',
+ damaged:'The storage check found this copy damaged: it no longer matches the backup. Retry replaces it.',
+ missing:'The storage check could not find this copy on the destination. Retry copies it again.',
 });
 export function copyRetryPlan(attempts,firstFailedAt,at=Date.now()){
  if(at-firstFailedAt>=COPY_GIVE_UP_MS)return {status:'gave_up',nextAttemptAt:null};
@@ -304,6 +334,9 @@ export async function deleteCopyFiles(copy,at=Date.now()){
   audit('worker','backup.copy_deletion_deferred',copy.backup_id,{targetId:copy.target_id,retainUntil:error.retainUntil||null});
   return {deferred:true};
  }
+}
+export function restoreCopyDeletion(copy){
+ db.prepare('UPDATE backup_copies SET delete_state=?,delete_after=?,retain_until=?,updated_at=? WHERE backup_id=? AND target_id=?').run(copy.delete_state??null,copy.delete_after??null,copy.retain_until??null,now(),copy.backup_id,copy.target_id);
 }
 export function markCopyDeleted(copy){
  db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,delete_after=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),copy.backup_id,copy.target_id);

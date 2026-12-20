@@ -193,6 +193,10 @@ export async function statFile(options, value, { hash = false } = {}) {
   if (item.IsDir) throw new Error('Backup path is not a file');
   return attributes(item);
 }
+export async function statFolder(options, value) {
+  const item = await lsjson(options, value, ['--stat']);
+  if (!item || Array.isArray(item) || !item.IsDir) throw new Error('Storage folder missing');
+}
 const isMissing = error => error?.code === 'ENOENT';
 async function nameCount(options, value) {
   let items;

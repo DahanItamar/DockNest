@@ -24,7 +24,7 @@ export function notificationFor(event) {
   const extra = NOTIFY_ONLY[event.type];
   let title, body;
   if (extra) {
-    const parts = { site: scrub(event.siteName, 80) || 'an app', server: scrub(event.serverName, 80) || 'your server', when: event.when ?? '' };
+    const parts = { site: scrub(event.siteName, 80) || 'an app', server: scrub(event.serverName, 80) || 'your server', when: event.when ?? '', destination: scrub(event.destinationName, 80) || 'a storage destination', count: Math.max(1, Math.floor(Number(event.count) || 1)) };
     title = extra.title; body = extra.text(parts);
   } else {
     const template = templateFor(event), text = messageFor(event); if (!template || !text) return null;

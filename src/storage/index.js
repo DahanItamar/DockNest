@@ -134,12 +134,18 @@ export async function publishVerified(file,published,sha256){
 }
 const mainOnly=' AND id NOT IN (SELECT backup_id FROM backup_main_removed)';
 export const copyBytesOn=targetId=>db.prepare("SELECT COALESCE(SUM(b.size),0) AS bytes FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status='verified'").get(targetId).bytes;
-function managedBytes(options){
+export function managedBytes(options){
  if(options.mode==='local')return db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE "+schemes.map(()=>'path NOT LIKE ?').join(' AND ')+mainOnly).get(...schemes.map(scheme=>scheme+':%')).bytes;
  let bytes=db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE path LIKE ?'+mainOnly).get(targetPrefix(options)+'%').bytes+copyBytesOn(options.id);
  bytes+=db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM manager_backups WHERE status='completed' AND target_id=?").get(options.id).bytes;
  if(options.id==='env')bytes+=db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE path LIKE ?'+mainOnly).get(options.mode+':/%').bytes;
  return bytes;
+}
+export async function managedRootReachable(options){
+ if(options.mode==='local')return local.readiness();
+ const adapter=remoteOf(options);
+ if(options.mode==='s3')return adapter.readiness(options);
+ return adapter.statFolder(options,backupRoot(options.root));
 }
 export async function storageCapacity({maxAgeMs=0,options=activeStorage()}={}){
  if(options.mode==='unconfigured')return {used:null,total:0,available:null,managedBytes:0,backend:'unconfigured',capacitySource:'none',name:'Connect a storage destination'};

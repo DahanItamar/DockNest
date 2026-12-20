@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareServerKey, serverReportCommand } from '../src/server-onboarding.js';
 import { LEGACY_BACKUP_DEFAULTS, previewRuns } from '../src/backup-defaults.js';
+import { idleStorageCheck } from './storage-check-fixture.js';
 const baseUrl = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const screenshotDir = process.env.TEST_SCREENSHOT_DIR || 'data/screenshots';
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
@@ -296,6 +297,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   let storageFixture=[];
   await page.route('**/api/storage-report',route=>route.fulfill({json:{generatedAt:new Date().toISOString(),storages:[],sites:[],totals:{packages:0,bytes:0,estimateUpToBytes:0,estimateUpToPercent:0},growth:{days:30,points:[],fromBytes:0,toBytes:0,changeBytes:0},method:''}}));
   await page.route('**/api/storage-targets',route=>route.fulfill({json:{targets:storageFixture,activeTargetId:storageFixture[0]?.id}}));
+  await page.route('**/api/storage-checks',route=>route.fulfill({json:idleStorageCheck}));
   await page.route('**/api/storage-targets/connect',route=>{
     const body=route.request().postDataJSON();
     assert.equal(body.authType,'password');assert.equal(body.port,22);assert.equal(body.capacityBytes,undefined);
