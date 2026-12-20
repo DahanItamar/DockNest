@@ -51,3 +51,11 @@ test('the shown-once dialog never stores the token', async () => {
   assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB|document\.cookie/);
   assert.doesNotMatch(source, /console\./);
 });
+
+test('the docs show the same command the dialog gives, with fake values only', async () => {
+  const docs = (await readFile(new URL('../docs/api-tokens.md', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  assert.ok(docs.includes(exampleCommand('https://docknest.example.com', '5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70')));
+  assert.match(docs, /```sh\n#!\/bin\/sh\n[^]*?base=https:\/\/docknest\.example\.com\napp=5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70\n[^]*?sleep 15/);
+  assert.doesNotMatch(docs, /dnt_[0-9a-f]{16}_/, 'no real-looking token in the docs');
+  assert.doesNotMatch(docs, /\?token=[A-Za-z]/);
+});

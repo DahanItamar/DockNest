@@ -64,4 +64,5 @@
 - Append-only SFTP: DockNest detects a storage account that refuses deletes and overwrites and keeps working with it. While the storage server enforces this, ransomware that reaches DockNest cannot delete or overwrite backups already stored there (files written before need to be made read-only on the server).
 - SSH host keys are pinned and checked before connecting.
 - Every user signs in with a password and an authenticator app.
+- API tokens: let a script start a backup or a restore test of the apps you pick, without sharing your login. Each token always expires (1 to 365 days), is shown once, works only from the `Authorization` header and cannot read backups or change anything else. See [API tokens](api-tokens.md).
 - The dashboard never uses the Docker socket.

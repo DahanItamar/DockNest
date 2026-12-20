@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 
 const curl = (...args) => new Promise((resolve, reject) => execFile('curl', ['-sS', '--max-time', '20', '-w', '\n%{http_code}', ...args], { maxBuffer: 1024 * 1024 }, (error, stdout) => {
   if (error) return reject(new Error('curl could not reach the in-process DockNest server'));
@@ -61,6 +62,19 @@ export async function runApiTokensScenario({ run, until, hosts, servers, db, rec
     await until(async () => { rt.tickRestoreTests(); const next = claimJob(); if (next) await executeJob(next); return ['done', 'acknowledged'].includes(rt.loadTest(testId).cleanup); }, 'The token-started restore test did not clean up', 300);
     assert.equal(await run('exec', target, 'docker', 'ps', '-aq', '--filter', 'label=docknest.restore-test'), '', 'no restore-test container is left on the test server');
     record('API token: curl starts a real restore test of the newest backup on the test server, polls it to a passed result, and the test server is clean afterwards');
+
+    const docs = (await readFile(new URL('../docs/api-tokens.md', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+    const documented = /```sh\n(#!\/bin\/sh\n[^]*?)```/.exec(docs)?.[1] ?? '';
+    const script = documented.replace('base=https://docknest.example.com', 'base=' + base).replace('app=5e0f3b1c-6a2d-4c8e-9f10-2b3c4d5e6f70', 'app=' + siteId).replace('sleep 15', 'sleep 3');
+    assert.ok(script.includes('base=' + base) && script.includes('app=' + siteId) && script.includes('sleep 3'), 'the documented script has the expected placeholders');
+    const before = db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n;
+    const exited = new Promise(resolve => execFile('sh', ['-c', script], { env: { ...process.env, DOCKNEST_TOKEN: token }, timeout: 15 * 60 * 1000 }, error => resolve(error ? error.code ?? 1 : 0)));
+    let ran = false;
+    for (const end = Date.now() + 60_000; !ran && Date.now() < end;) { const next = claimJob(); if (next) { await executeJob(next); ran = true; } else await wait(500); }
+    assert.ok(ran, 'the documented script queued a backup');
+    assert.equal(await exited, 0, 'the documented script waits for the backup and exits 0 when it passed');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n, before + 1);
+    record('API token: the shell script in docs/api-tokens.md runs unchanged apart from the address and app id, starts a backup and exits 0 once it passed');
 
     const denied = [
       ['POST', `/api/automation/apps/${siteId}/restore-test`, backupOnly, 403],

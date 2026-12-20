@@ -37,6 +37,12 @@ Upgrading: an app that already lists a protected path stops backing up with "Pro
 
 The restore check of Check readiness ([restore check](restore-check.md)) reads cron files, systemd timer and service units, Compose files and nginx site files on the source server. Only paths, line numbers, schedules and the app folder, container or project that matched leave the server; the command, the line text and every value stay there and are never logged. Reads are bounded, never follow a link out of the folder being scanned and skip the protected paths above. Ignore and Note answers are audited with the finding key and the answer only.
 
+## API tokens
+
+Administrators can make API tokens for scripts (see [API tokens](api-tokens.md)). Making one needs the recent verification above. A token is `dnt_`, a 16-character id and a 43-character random secret. DockNest stores only a random salt and an HMAC-SHA256 of the secret, keyed by a value derived from the master key, and compares in constant time; the token is shown once with `Cache-Control: no-store`.
+
+Deny by default: a token is accepted only in the `Authorization: Bearer` header, and only on `POST /api/automation/apps/:id/backup`, `POST /api/automation/apps/:id/restore-test` and `GET /api/automation/jobs/:id`. Every other address answers 403 to a valid token and 401 to a wrong one before any other handler runs. A request that carries a token together with a sign-in cookie or an `Origin` header is refused, so a web page cannot use one. Each token is limited to its own apps and actions, expires after 1 to 365 days, and stops at once when it is revoked or when the administrator who made it is disabled or loses the role. Wrong tokens are limited per client address, and each token has its own request and start limits. The audit trail records the token name and id, never the secret, and DockNest hides `dnt_` values in alerts, notifications, problem reports and stored errors. Do not log the `Authorization` header in a reverse proxy.
+
 ## Session expiry
 
 The server rejects sessions after 30 minutes without reported user interaction and after eight hours from login, even with continued activity. Dashboard polling and ordinary reads do not renew the idle timer. The UI reports trusted keyboard/pointer interaction through the protected activity endpoint; that endpoint cannot revive an expired session.
