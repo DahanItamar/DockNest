@@ -25,7 +25,6 @@ import { mkdir, rename, stat, readFile, appendFile, rm, statfs } from 'node:fs/p
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Writable } from 'node:stream';
-import { CronExpressionParser } from 'cron-parser';
 import { nextRunAfter } from './next-run.js';
 import { incrementalSettings,decideCapture,chainRecord,clearForceFull,setForceFull,FORCE,linkOf,loadChain,verifyChainLinks,inChain,ChainError,ChainIntegrityError,hasDependents,dependentsOf } from './incremental.js';
 import { takeCertificates } from './alerts/certificates.js';
@@ -556,7 +555,7 @@ export async function executeJob(job){
 }
 export const MISSED_GRACE_MS=Object.freeze({min:15*60_000,max:60*60_000});
 export function missedGraceMs(policy,occurrence){
- const after=CronExpressionParser.parse(policy.schedule,{tz:policy.timezone||'UTC',currentDate:occurrence}).next().getTime();
+ const after=nextRunAfter(policy.schedule,policy.timezone,occurrence).getTime();
  return Math.min(MISSED_GRACE_MS.max,Math.max(MISSED_GRACE_MS.min,after-occurrence.getTime()));
 }
 const missedChecked=new Map();

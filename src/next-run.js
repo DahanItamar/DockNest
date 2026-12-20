@@ -20,16 +20,23 @@ function nextClockChange(ms, zone) {
   return null;
 }
 
+const attemptAfter = (schedule, zone, ms) => CronExpressionParser.parse(schedule, { tz: zone, currentDate: new Date(ms) }).next().toDate();
+
+export function resumeAfter(schedule, zone, lastMs, onFailure) {
+  let change = null;
+  try { change = nextClockChange(lastMs, zone); } catch { }
+  for (const from of [change, lastMs + 60_000, lastMs + HOUR_MS, lastMs + 2 * HOUR_MS, lastMs + DAY_MS]) {
+    if (from === null) continue;
+    try { const next = attemptAfter(schedule, zone, from); if (next.getTime() > lastMs) return next; } catch { if (onFailure) onFailure(); }
+  }
+  return null;
+}
+
 export function nextRunAfter(schedule, timezone, from) {
-  const zone = timezone || 'UTC', start = from.getTime();
-  const attempt = ms => CronExpressionParser.parse(schedule, { tz: zone, currentDate: new Date(ms) }).next().toDate();
-  try { return attempt(start); } catch (error) {
-    let change = null;
-    try { change = nextClockChange(start, zone); } catch { throw error; }
-    for (const candidate of [change, start + HOUR_MS, start + 2 * HOUR_MS, start + DAY_MS]) {
-      if (candidate === null) continue;
-      try { const next = attempt(candidate); if (next.getTime() > start) return next; } catch { }
-    }
-    throw error;
+  const zone = timezone || 'UTC';
+  try { return attemptAfter(schedule, zone, from.getTime()); } catch (error) {
+    const next = resumeAfter(schedule, zone, from.getTime());
+    if (!next) throw error;
+    return next;
   }
 }

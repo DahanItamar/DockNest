@@ -48,3 +48,10 @@ test('ordinary schedules keep their next run, and a broken expression still fail
   assert.equal(nextRunAfter('0 * * * *', 'Australia/Lord_Howe', new Date('2027-04-03T12:00:00Z')).toISOString(), '2027-04-03T13:00:00.000Z');
   assert.throws(() => nextRunAfter('not a schedule', 'UTC', new Date('2027-04-03T12:00:00Z')));
 });
+
+test('a genuinely missed run next to a half-hour clock change still raises a missed alert', () => {
+  const siteId = plannedSite('0 2 * * *', 'Australia/Lord_Howe', '2027-04-02T15:00:00.000Z');
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','running','copying',?)").run(randomUUID(), siteId, '2027-04-02T14:00:00.000Z');
+  tickScheduler(new Date('2027-04-02T17:00:00Z'));
+  assert.equal(db.prepare("SELECT count(*) AS n FROM audit_events WHERE action='backup.missed' AND target=?").get(siteId).n, 1);
+});
