@@ -31,6 +31,7 @@ export async function executeCopy(copy,verify){
   if(await fileExists(copy.path)){
    if(await authenticateCopyFile(copy.path,copy,verify)){completeCopy(copy,{adopted:true});return {status:'verified',adopted:true};}
    if(copy.last_error!==COPY_ERRORS.damaged)throw new CopyFailure('conflict');
+   if(!await authenticateCopyFile(copy.source,copy,verify).catch(()=>false))throw new CopyFailure('source');
    try{await removeCopyFiles(copy);}catch{throw new CopyFailure('conflict');}
   }
   await checkCopyCapacity(options,copy.size);

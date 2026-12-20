@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {IconX} from '@tabler/icons-react';
+import {X} from '../icons.jsx';
 import {AlertPanel} from '../system.jsx';
 import {useReauth} from '../connections/ConnectionDialog.jsx';
 import {formatBytes} from '../../shared/format-bytes.js';
@@ -58,7 +58,7 @@ export function LimitDialog({api,target,Field,onClose,onSaved,onSessionExpired})
   }
  }
  return <dialog ref={ref} className="site-wizard storage-dialog sl-dialog" aria-labelledby="sl-dialog-title" onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
-  <div className="modal-head"><h2 id="sl-dialog-title">Space limit</h2><button type="button" className="icon" aria-label="Close dialog" aria-disabled={busy||undefined} onClick={()=>{if(!busy)onClose();}}><IconX size={20}/></button></div>
+  <div className="modal-head"><h2 id="sl-dialog-title">Space limit</h2><button type="button" className="icon" aria-label="Close dialog" aria-disabled={busy||undefined} onClick={()=>{if(!busy)onClose();}}><X size={20}/></button></div>
   <form className="storage-form" onSubmit={save} noValidate>
    <div className="modal-body storage-scroll">
     <p className="t-caption">For <b dir="auto">{target.name}</b>. DockNest removes the oldest backups it no longer needs to stay under this size. It never removes pinned backups or the newest backup of an app on this storage, and it never stops a backup.</p>

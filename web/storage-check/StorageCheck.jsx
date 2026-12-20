@@ -1,6 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {IconX} from '@tabler/icons-react';
-import {ShieldCheck,TriangleAlert,InfoCircle} from '../icons.jsx';
+import {ShieldCheck,TriangleAlert,InfoCircle,X} from '../icons.jsx';
 import {AlertPanel,StatusLabel} from '../system.jsx';
 import {DataTable} from '../data-table.jsx';
 import {formatBytes} from '../../shared/format-bytes.js';
@@ -52,7 +51,7 @@ function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){
  }
  const off=!form.enabled;
  return <dialog ref={ref} className="site-wizard storage-dialog sc-dialog" aria-labelledby="sc-dialog-title" onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
-  <div className="modal-head"><h2 id="sc-dialog-title">Scheduled storage check</h2><button type="button" className="icon" aria-label="Close dialog" aria-disabled={busy||undefined} onClick={()=>{if(!busy)onClose();}}><IconX size={20}/></button></div>
+  <div className="modal-head"><h2 id="sc-dialog-title">Scheduled storage check</h2><button type="button" className="icon" aria-label="Close dialog" aria-disabled={busy||undefined} onClick={()=>{if(!busy)onClose();}}><X size={20}/></button></div>
   <form className="storage-form" onSubmit={save} noValidate>
    <div className="modal-body storage-scroll">
     <p className="t-caption">Reads each backup and copy on your storage and compares it with its saved fingerprint. Nothing is restored, moved or changed.</p>

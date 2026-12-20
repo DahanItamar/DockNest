@@ -263,6 +263,22 @@ test('API: operators see and start checks, only admins change the schedule, and 
 });
 
 const keyOfCopy = backupId => copyRow(backupId).path.replace(/^s3:[^:]+:\//, '');
+test('retrying a damaged copy keeps the old copy when the source cannot be authenticated', async () => {
+  const siteId = site('retry-source');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const backupId = await publish(siteId);
+  await runCopies();
+  const object = s3.objects.get(keyOfCopy(backupId));
+  object.body[40] ^= 0xff;
+  const before = Buffer.from(object.body);
+  check.startRun('manual', 'admin'); await runCheck();
+  assert.equal(copyRow(backupId).last_error, journal.COPY_ERRORS.damaged);
+  await damage(pathOf(backupId));
+  journal.retryCopy(backupId, bucketId); await runCopies();
+  assert.notEqual(copyRow(backupId).status, 'verified');
+  assert.ok(s3.objects.get(keyOfCopy(backupId)), 'the old copy is still there');
+  assert.ok(Buffer.from(s3.objects.get(keyOfCopy(backupId)).body).equals(before), 'the old copy is untouched');
+});
 const restrict = (runId, keep) => db.prepare(`UPDATE storage_check_items SET state='skipped' WHERE run_id=? AND NOT (${keep})`).run(runId);
 
 test('a destination where nothing is found is reported as could not run, never as missing backups', async () => {
