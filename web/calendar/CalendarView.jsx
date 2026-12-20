@@ -140,7 +140,7 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
           {['succeeded', 'failed', 'review', 'scheduled'].map(state => { const Icon = ICONS[state]; return <li key={state}><span className={'cal-key is-' + state}><Icon size={16} stroke={1.75} aria-hidden="true" /></span>{{ succeeded: 'All succeeded', failed: 'Failed', review: 'Needs review', scheduled: 'Scheduled' }[state]}</li>; })}
           <li><span className="cal-key is-none" aria-hidden="true" />Nothing</li>
         </ul>
-        {data?.truncated && <p className="cal-note">Some planned runs are not shown because an app runs very often.</p>}
+        {data?.truncated && <p className="cal-note">Some planned runs are not shown.</p>}
         {empty && (hasJobs
           ? <EmptyState icon={IconCalendarOff} title="Nothing in this month">No backup ran and none is scheduled.</EmptyState>
           : <EmptyState icon={IconCalendarOff} title="No backups yet" action={<button type="button" className="primary" onClick={onSchedule}>Schedule a backup</button>}>The calendar fills in after the first backup runs, and shows what is scheduled next.</EmptyState>)}
