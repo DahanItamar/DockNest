@@ -1,6 +1,6 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {EVENTS_FOR,EVENT_LABEL} from '../web/map/alerts-client.js';
 import {providerList} from '../src/alerts/providers/index.js';
@@ -109,9 +109,11 @@ function moveState(){
   dns:mock.withDns?{type:'A',name:'shop.example.com',value:'203.0.113.7'}:null};
 }
 
-async function open({role='admin',width=1440,height=900,scheme='light',appState=state,motion=false,touch=false}={}){
+async function open({role='admin',width=1440,height=900,scheme='light',appState=state,motion=false,touch=false,layer=null,legacy=null}={}){
  const context=await browser.newContext({viewport:{width,height},reducedMotion:motion?'no-preference':'reduce',colorScheme:scheme,hasTouch:touch});
  await context.addInitScript(s=>{try{localStorage.setItem('docknest-theme',s)}catch{}},scheme);
+ if(legacy)await context.addInitScript(v=>{try{localStorage.setItem('docknest-map-domains:u1',v)}catch{}},legacy);
+ if(layer)await context.addInitScript(l=>{try{localStorage.setItem('docknest-map-layer:u1',l)}catch{}},layer);
  const page=await context.newPage(),offOrigin=[];
  page.on('pageerror',e=>errors.push(e.message));
  context.on('request',req=>{const u=new URL(req.url());if(!['data:','blob:'].includes(u.protocol)&&u.origin!==origin)offOrigin.push(u.href)});
@@ -615,9 +617,10 @@ const sheet=page=>page.getByRole('dialog');
 const apanel=page=>page.locator('.map-panel');
 const combo=(scope,label)=>scope.getByRole('group',{name:label,exact:true}).locator('.cx-combo');
 async function choose(page,scope,label,option){await combo(scope,label).click();const pop=page.locator('.cx-pop');await pop.waitFor();const search=pop.getByRole('searchbox');if(await search.count())await search.fill(option.slice(0,4));await pop.getByRole('option',{name:option}).first().click();await pop.waitFor({state:'detached'})}
+const pick=async(page,name)=>{await page.getByRole('radio',{name,exact:true}).check();await page.waitForTimeout(150)};
 async function alertsFlow(scheme){
  resetAlerts(true);
- const {context,page,offOrigin}=await open({scheme,appState:alertState});
+ const {context,page,offOrigin}=await open({scheme,appState:alertState,layer:'alerts'});
  await page.locator('.map-alert').first().waitFor();
  assert.equal(await page.locator('.map-alert').count(),2,'two alert nodes');
  assert.equal(await page.locator('.map-docknest').count(),1,'DockNest source node');
@@ -719,7 +722,7 @@ async function alertsFlow(scheme){
 }
 async function layoutFlow(scheme){
  resetAlerts(true);
- const {context,page}=await open({scheme,appState:alertState});
+ const {context,page}=await open({scheme,appState:alertState,layer:'alerts'});
  await page.locator('.map-site[data-site="s2"]').waitFor();
  const dashes=await page.evaluate(()=>[...document.querySelectorAll('.map-lines .wire,.map-lines .backup,.map-lines .rule')].map(p=>getComputedStyle(p).strokeDasharray));
  assert.ok(dashes.length>8&&dashes.every(d=>d==='none'),'all lines are solid');
@@ -753,11 +756,73 @@ async function layoutFlow(scheme){
  await panel.getByRole('button',{name:'Copy address'}).waitFor();await panel.getByRole('button',{name:'Copy host key'}).waitFor();await shot(page,scheme,'1440-details-server');await panelShot(panel,scheme,'server-1440');await copyLayout(panel);
  await page.keyboard.press('Escape');await page.locator('[data-node="site:s1"]').focus();await page.keyboard.press('Enter');
  await panel.getByRole('link',{name:'cinderbean.com',exact:true}).waitFor();await panel.getByRole('button',{name:'Copy cinderbean.com',exact:true}).waitFor();await panel.getByText('432 MB').waitFor();await panelShot(panel,scheme,'site-1440');await copyLayout(panel);await panel.getByText(/Next run/).waitFor();await shot(page,scheme,'1440-details-site');
- await page.keyboard.press('Escape');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();await panel.getByText('Last upload').waitFor();
+ await page.keyboard.press('Escape');await pick(page,'Backups');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();await panel.getByText('Last upload').waitFor();
  await context.close();
  {const {context:c2,page:p2}=await open({role:'operator',appState:alertState});await p2.locator('.map-site[data-site="s2"]').waitFor();assert.equal(await p2.getByRole('button',{name:'Tidy up'}).count(),0,'no layout buttons for operators');
   const b0=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s0=await p2.locator('.map-server').first().boundingBox();await p2.mouse.move(b0.x+30,b0.y+30);await p2.mouse.down();await p2.mouse.move(b0.x+130,b0.y+130,{steps:4});await p2.mouse.up();
   const b1=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s1=await p2.locator('.map-server').first().boundingBox();assert.ok(Math.abs((b1.x-b0.x)-(s1.x-s0.x))<1,'the whole map panned, the node did not move on its own');await c2.close();}
+}
+async function layersFlow(scheme){
+ resetAlerts(true);
+ {
+  const {context,page}=await open({scheme});
+  await page.locator('.map-site').first().waitFor();
+  const names=await page.getByRole('radio').evaluateAll(l=>l.map(e=>e.parentElement.innerText.trim()));
+  assert.deepEqual(names,['Apps','Backups','Alerts'],'only the layers this person can use are offered');
+  assert.equal(await page.getByRole('radio',{name:'Apps',exact:true}).isChecked(),true,'Apps is the default layer');
+  assert.equal(await page.locator('.map-server').count()+await page.locator('.map-site').count(),9,'servers and apps are always shown');
+  assert.equal(await page.locator('.map-storage,.map-alert,.map-docknest,.map-dnode').count(),0,'the Apps layer draws no storage, alert or domain nodes');
+  assert.equal(await page.getByRole('button',{name:'Coverage',exact:true}).count(),0,'the Coverage toggle is now the Backups layer');
+  await pick(page,'Backups');
+  assert.equal(await page.locator('.map-storage').count(),2);
+  assert.equal(await page.locator('.map-lines path.backup').count(),3);
+  await page.getByText('Backups layer: each app shows its last backup.').waitFor();
+  await page.locator(`.map-site[data-site="${SHOP}"] .map-caption`).getByText(/^Backed up /).waitFor();
+  await page.locator('.map-site[data-site="4"] .map-caption').getByText('Not backed up yet').waitFor();
+  await pick(page,'Alerts');
+  assert.equal(await page.locator('.map-storage').count(),0,'a hidden layer is not drawn');
+  assert.equal(await page.locator('.map-docknest').count(),1,'the Alerts layer draws DockNest and its channels');
+  assert.equal(await page.locator('.map-alert').count(),2);
+  assert.equal(await page.locator('.map-lines path.backup').count(),0,'and no backup lines');
+  await pick(page,'Backups');
+  await page.getByRole('button',{name:'Export map'}).click();
+  await page.getByText('Saves the map as you see it. Names and links only.').waitFor();
+  const [png]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as PNG'}).click()]);
+  assert.match(png.suggestedFilename(),/^docknest-map-\d{4}-\d{2}-\d{2}\.png$/);
+  const pngBytes=await readFile(await png.path());
+  assert.deepEqual([...pngBytes.subarray(0,8)],[137,80,78,71,13,10,26,10],'a real PNG');assert.ok(pngBytes.length>3000,'the PNG has content');
+  await page.getByText(/^Map saved as docknest-map-.*\.png\.$/).waitFor();
+  await page.getByRole('button',{name:'Export map'}).click();
+  const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]);
+  assert.match(svg.suggestedFilename(),/\.svg$/);
+  const svgText=await readFile(await svg.path(),'utf8');
+  for(const word of ['media-box','shop.example.com','nas-backup','offsite-s3'])assert.ok(svgText.includes(word),'the SVG names '+word);
+  assert.ok(!/b\.example\.invalid|a\.example\.invalid|root@/.test(svgText),'no addresses or users in the file');
+  assert.ok(svgText.includes('stroke-dasharray'),'backup lines are dashed');
+  assert.ok((svgText.match(/<image /g)||[]).length>0&&!/href="https?:/.test(svgText),'icons are embedded as data URLs');
+  assert.equal(await page.getByRole('menuitem').count(),0,'the menu closed');
+  const node=page.locator('.map-storage[data-node="storage:t1"]'),place=()=>node.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
+  const before=await place(),box=await node.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+96,box.y+box.height/2+64,{steps:6});await page.mouse.up();
+  const moved=await place();assert.ok(moved[0]>before[0]&&moved[1]>before[1],'the storage node moved');
+  await pick(page,'Apps');
+  assert.equal(await page.locator('.map-storage').count(),0);
+  assert.ok(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'{}')).includes('storage:t1')),'the position of a hidden node is kept');
+  await pick(page,'Backups');
+  assert.deepEqual(await place(),moved,'it comes back where it was left');
+  await page.reload();await page.locator('.berry-sidebar').waitFor();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio',{name:'Backups',exact:true}).isChecked(),true,'the layer is remembered');
+  assert.deepEqual(await place(),moved,'and so is the position');
+  await context.close();
+ }
+ for(const [legacy,expected] of [['off','apps'],['on','domains']]){
+  const {context,page}=await open({scheme,legacy});
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio',{name:'Apps',exact:true}).isChecked(),true,'the old Domains switch ('+legacy+') shows Apps when there are no domains');
+  assert.deepEqual(await page.evaluate(()=>[localStorage.getItem('docknest-map-domains:u1'),localStorage.getItem('docknest-map-layer:u1')]),[null,expected],'the old key is migrated and removed');
+  await context.close();
+ }
 }
 async function glideTest(scheme){
  resetAlerts(true);
@@ -812,7 +877,7 @@ async function alertsOperatorAndEmpty(){
  {const {context,page}=await open({role:'operator',appState:alertState});await page.locator('.map-site').first().waitFor();assert.equal(await page.locator('.map-alert,.map-docknest,.rule-g,[data-alert-src]').count(),0,'operators see no alert nodes');
   assert.equal(await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Connections',exact:true}).count(),0,'no Connections page');await context.close();}
  resetAlerts(true);alertsDb.access=true;
- {const {context,page}=await open({role:'operator',appState:alertState});await page.locator('.map-alert').first().waitFor();
+ {const {context,page}=await open({role:'operator',appState:alertState,layer:'alerts'});await page.locator('.map-alert').first().waitFor();
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Connections',exact:true}).waitFor();
   await page.getByRole('button',{name:'Add to the map'}).click();await page.locator('.map-panel').getByRole('button',{name:/Alert node/}).waitFor();
   assert.equal(await page.locator('.map-panel').getByRole('button',{name:/^Server/}).count(),0,'operators add no servers');
@@ -845,7 +910,7 @@ async function detailsPhone(scheme){
 }
 async function alertsPhone(scheme){
  resetAlerts(true);
- const {context,page}=await open({scheme,width:402,height:874,appState:alertState});
+ const {context,page}=await open({scheme,width:402,height:874,appState:alertState,layer:'alerts'});
  await page.locator('.map-list').waitFor();
  const sec=page.getByRole('region',{name:'Alerts'});await sec.waitFor();
  await sec.getByRole('button',{name:'Open Ops chat'}).waitFor();await sec.getByRole('button',{name:'Open Team inbox'}).getByText('The last message failed').waitFor();
@@ -868,11 +933,11 @@ async function alertsPhone(scheme){
 browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 try{
  for(const scheme of ['light','dark']){
-  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);
-  if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
+  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await layersFlow(scheme);
+  if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState,layer:'alerts'});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
   resetAlerts(false);
   {
-   const {context,page,offOrigin}=await open({scheme});
+   const {context,page,offOrigin}=await open({scheme,layer:'backups'});
    await page.getByRole('heading',{level:1,name:'Map'}).waitFor();
    assert.equal(await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).getAttribute('aria-current'),'page');
    assert.equal(await page.locator('.map-server').count(),4,'servers');
@@ -909,7 +974,7 @@ try{
    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
    await page.locator('.map-site').first().waitFor();
    assert.equal(await relative(),before,'stable layout');
-   assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>/map|layout|position/i.test(k)).length),0,'nothing persisted');
+   assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>/map|layout|position/i.test(k)&&!/map-layer/.test(k)).length),0,'nothing persisted');
    await page.getByRole('button',{name:'Fit to screen'}).click();
    const kFit=await scaleOf(page);assert.ok(kFit>=0.8-0.001&&kFit<1,"fit scale between 80% and 100%");
    if(kFit>0.801)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
@@ -986,7 +1051,12 @@ try{
    await page.locator('.map-list').waitFor();
    assert.equal(await page.locator('.map-canvas').count(),0,'no canvas on phone');
      const heads=await page.locator('.map-list h2').allTextContents();
-   assert.deepEqual(heads,['media-box','office-box','Quiet server with a rather long name that must not break','zeta-Srv','Backup storage','Alerts']);
+   assert.deepEqual(heads,['media-box','office-box','Quiet server with a rather long name that must not break','zeta-Srv']);
+   await pick(page,'Backups');
+   assert.deepEqual(await page.locator('.map-list h2').allTextContents(),['media-box','office-box','Quiet server with a rather long name that must not break','zeta-Srv','Backup storage']);
+   await pick(page,'Alerts');
+   assert.deepEqual(await page.locator('.map-list h2').allTextContents(),['media-box','office-box','Quiet server with a rather long name that must not break','zeta-Srv','Alerts']);
+   await pick(page,'Apps');
    assert.equal(await page.locator('.map-list li').count(),5);
    await page.getByText('No apps on this server yet.').first().waitFor();
    assert.equal(await page.getByRole('list').filter({hasText:'blog.example.com'}).count()>=1,true);

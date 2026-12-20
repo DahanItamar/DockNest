@@ -24,8 +24,6 @@
 .map-root .map-port.loose.dead{border-color:var(--error);background:var(--error-surface)}
 .map-root .map-port.loose.pending{border-color:var(--border-control);background:var(--surface)}
 .map-root .map-dtitle{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:500;color:var(--text-muted)}
-.map-root .map-domtoggle{position:absolute;right:64px;bottom:16px;z-index:3;display:inline-flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);box-shadow:var(--dn-shadow-1);white-space:nowrap}
-.map-root .map-domtoggle[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .map-root .map-path{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .map-root .map-hop{position:relative;display:flex;gap:12px;padding-bottom:16px}
 .map-root .map-hop:last-child{padding-bottom:0}

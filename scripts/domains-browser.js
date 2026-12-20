@@ -56,6 +56,7 @@ async function open(theme,width,scenario={}){
   return r.fallback();
  });
  await page.addInitScript(t=>localStorage.setItem('docknest-theme',t),theme);
+ await page.addInitScript(l=>localStorage.setItem('docknest-map-layer:',l),scenario.layer||'domains');
  await page.emulateMedia({reducedMotion:'reduce',colorScheme:theme});
  await page.goto(base);
  if(width<500)await page.getByRole('button',{name:'Open navigation',exact:true}).click();
@@ -89,9 +90,8 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
    assert.ok(await page.locator('.map-lines .dwire.st-nc').count()===1,'the never-checked domain has a dashed line');
    const first=await page.locator('[data-node="domain:shop.example.invalid"]').boundingBox(),server=await page.locator('[data-node="server:s1"]').boundingBox();
    assert.ok(first.x+first.width<server.x,'domains sit left of the servers');
-   const toggle=page.getByRole('button',{name:'Domains',exact:true});
-   await toggle.click();assert.equal(await page.locator('[data-node^="domain:"]').count(),0);
-   await toggle.click();assert.equal(await page.locator('[data-node^="domain:"]').count(),7);
+   await page.getByRole('radio',{name:'Apps',exact:true}).check();assert.equal(await page.locator('[data-node^="domain:"]').count(),0);
+   await page.getByRole('radio',{name:'Domains',exact:true}).check();assert.equal(await page.locator('[data-node^="domain:"]').count(),7);
   }else{
    const shopRow=page.locator('.map-list li',{hasText:'Shop'}).first();
    assert.ok(await shopRow.locator('.map-list-domains li').count()>=3,'domains are listed under their app');
@@ -206,7 +206,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
 {
  const {page}=await open('light',1280,{role:'viewer',denied:true});
  assert.equal(await page.locator('[data-node^="domain:"]').count(),0);
- assert.equal(await page.getByRole('button',{name:'Domains',exact:true}).count(),0);
+ assert.equal(await page.getByRole('radio',{name:'Domains',exact:true}).count(),0);
  await page.close();
 }
 {
