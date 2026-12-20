@@ -12,9 +12,15 @@ import './api-tokens.css';
 const day = value => formatDate(value, { dateOnly: true });
 const used = value => value ? age(value) : 'Never';
 
-function Dialog({ title, labelId, onClose, children, className = '' }) {
-  const ref = useRef(null);
-  useEffect(() => { const dialog = ref.current; if (dialog && !dialog.open) dialog.showModal(); return () => { if (dialog?.open) dialog.close(); }; }, []);
+function Dialog({ title, labelId, onClose, children, className = '', stay }) {
+  const ref = useRef(null), stayRef = useRef(stay), closeRef = useRef(onClose);
+  stayRef.current = stay; closeRef.current = onClose;
+  useEffect(() => {
+    const dialog = ref.current, reopen = () => { if (!dialog.isConnected) return; if (stayRef.current?.()) dialog.showModal(); else closeRef.current(); };
+    if (dialog && !dialog.open) dialog.showModal();
+    dialog?.addEventListener('close', reopen);
+    return () => { dialog?.removeEventListener('close', reopen); if (dialog?.open) dialog.close(); };
+  }, []);
   return <dialog ref={ref} className={'site-wizard rt-dialog cx-dialog at-dialog ' + className} aria-labelledby={labelId} onCancel={e => { e.preventDefault(); onClose(); }}>
     <div className="modal-head"><h2 id={labelId}>{title}</h2><button type="button" className="icon" aria-label="Close dialog" onClick={onClose}><X size={20} /></button></div>
     {children}
@@ -80,10 +86,11 @@ function CreateDialog({ api, sites, limits, onClose, onCreated }) {
 }
 
 function ShownOnce({ created, onClose }) {
-  const [copied, setCopied] = useState(''), [stored, setStored] = useState(false), item = created.item;
+  const [copied, setCopied] = useState(''), [stored, setStored] = useState(false), [held, setHeld] = useState(false), item = created.item, storedRef = useRef(null);
   const command = exampleCommand(location.origin, item.apps[0]?.id);
   async function copy(value, what) { try { await navigator.clipboard.writeText(value); setCopied(what); } catch { setCopied('failed'); } }
-  return <Dialog title="Copy your token now" labelId="at-once-title" onClose={onClose}>
+  const hold = () => { if (stored) return false; setHeld(true); storedRef.current?.focus(); return true; };
+  return <Dialog title="Copy your token now" labelId="at-once-title" onClose={() => { if (!hold()) onClose(); }} stay={hold}>
     <div className="modal-body cx-form">
       <AlertPanel variant="warning" title="This is the only time you will see it">DockNest keeps only a fingerprint. If you lose this token, revoke it and make a new one.</AlertPanel>
       <div className="field" role="group" aria-labelledby="at-once-token"><span id="at-once-token">Token for <bdi>{item.name}</bdi></span>
@@ -97,7 +104,8 @@ function ShownOnce({ created, onClose }) {
       </dl>
       <div className="field" role="group" aria-labelledby="at-once-example"><span id="at-once-example">Start a backup of <bdi>{item.apps[0]?.name}</bdi></span><small className="t-caption">Keep the token in the DOCKNEST_TOKEN environment variable or your tool’s secret store; the command reads it from there.</small><pre className="command-preview cx-wrap" tabIndex={0} aria-labelledby="at-once-example">{command}</pre>
         <div><button type="button" onClick={() => copy(command, 'command')}><Copy size={18} stroke={1.75} aria-hidden="true" />{copied === 'command' ? 'Copied' : 'Copy command'}</button></div></div>
-      <label className="check"><input type="checkbox" checked={stored} onChange={e => setStored(e.target.checked)} /> I copied the token and stored it safely</label>
+      <label className="check"><input ref={storedRef} type="checkbox" checked={stored} aria-describedby={held && !stored ? 'at-once-held' : undefined} onChange={e => setStored(e.target.checked)} /> I copied the token and stored it safely</label>
+      {held && !stored && <span className="field-error" id="at-once-held" role="alert"><TriangleAlert size={16} stroke={2} aria-hidden="true" />The token cannot be shown again. Copy it, then tick the box to close.</span>}
       <div className="modal-foot"><button type="button" className="primary" disabled={!stored} onClick={onClose}>Done</button></div>
     </div>
   </Dialog>;

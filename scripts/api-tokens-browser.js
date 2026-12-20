@@ -86,7 +86,16 @@ try {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), token, 'Copy puts the token on the clipboard');
   const command = await once.locator('pre').nth(1).textContent();
   assert.equal(command, `curl -X POST ${base}/api/automation/apps/${shop}/backup \\\n  -H "Authorization: Bearer $DOCKNEST_TOKEN"`);
+  for (const leave of [() => page.keyboard.press('Escape'), () => page.keyboard.press('Escape'), () => once.getByRole('button', { name: 'Close dialog' }).click(), () => page.keyboard.press('Escape')]) {
+    await leave();
+    await page.waitForTimeout(150);
+    assert.equal(await once.isVisible(), true, 'the token dialog stays open until the stored-safely box is ticked');
+    assert.equal((await once.getByTestId('api-token-value').textContent()).trim(), token);
+  }
+  await once.getByText('The token cannot be shown again. Copy it, then tick the box to close.', { exact: true }).waitFor();
+  assert.equal(await once.getByRole('checkbox', { name: 'I copied the token and stored it safely' }).evaluate(element => element === document.activeElement), true, 'focus moves to the stored-safely box');
   await once.getByRole('checkbox', { name: 'I copied the token and stored it safely' }).check();
+  assert.equal(await once.getByText('The token cannot be shown again.', { exact: false }).count(), 0);
   assert.equal(await done.isEnabled(), true);
   await once.getByTestId('api-token-value').evaluate(element => { element.textContent = 'dnt_0123456789abcdef_EXAMPLExONLYxNOTxAxREALxTOKENx0123456789abc'; });
   await once.screenshot({ path: join(shots, 'shown-once-light.png'), animations: 'disabled' });

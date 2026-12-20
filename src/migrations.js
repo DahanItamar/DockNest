@@ -294,6 +294,10 @@ CREATE TABLE IF NOT EXISTS api_token_runs (id INTEGER PRIMARY KEY,token_id TEXT 
 CREATE INDEX IF NOT EXISTS api_token_runs_token ON api_token_runs(token_id,job_id);
 CREATE INDEX IF NOT EXISTS api_token_runs_test ON api_token_runs(token_id,test_id);
 `;
+export function revokeAllApiTokens(database, at = new Date().toISOString()) {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_tokens'").get()) return 0;
+  return Number(database.prepare('UPDATE api_tokens SET revoked_at=?,revoked_by=NULL WHERE revoked_at IS NULL').run(at).changes);
+}
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -362,6 +366,8 @@ function snapshot(file, directory, from, to, now, space) {
   try {
     const reader = new DatabaseSync(file);
     try { reader.exec('PRAGMA busy_timeout=300000'); reader.prepare('VACUUM INTO ?').run(partial); } finally { reader.close(); }
+    const copy = new DatabaseSync(partial);
+    try { revokeAllApiTokens(copy, now.toISOString()); } finally { copy.close(); }
     chmodSync(partial, 0o600); renameSync(partial, target);
   } catch (error) { rmSync(partial, { force: true }); throw error; }
   rotate(directory);

@@ -151,8 +151,8 @@ test('the raw token is returned once with no-store; only a salted HMAC with a ke
 });
 
 test('deny by default: every /api route refuses a valid token with 403 and a bad one with 401, with no change but one audit row', async () => {
-  const valid = (await issue({ name: 'walker', apps: [wiki.siteId, shop.siteId], actions: ['backup', 'restore-test'] })).token;
-  const wrong = valid.slice(0, -4) + (valid.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+  const walker = await issue({ name: 'walker', apps: [wiki.siteId, shop.siteId], actions: ['backup', 'restore-test'] }), valid = walker.token, validId = walker.item.id;
+  const wrong = `dnt_${'e'.repeat(16)}_${valid.slice(21)}`;
   const routes = [];
   const join_ = (prefix, path) => (prefix.replace(/\/$/, '') + (path === '/' ? '' : path)) || '/';
   const walk = (stack, prefix) => {
@@ -171,17 +171,19 @@ test('deny by default: every /api route refuses a valid token with 403 and a bad
   for (const [method, path] of api) {
     if (allowed.has(method + ' ' + path)) continue;
     for (const [token, expected, code] of [[valid, 403, 'TOKEN_SCOPE'], [wrong, 401, 'TOKEN_INVALID']]) {
+      quiet();
       const audits = counts().audit_events, start = changes();
       const result = await bearer(method, path, token, ['GET', 'HEAD'].includes(method) ? {} : { body: {} });
       assert.equal(result.status, expected, `${method} ${path} -> ${result.status} ${result.text.slice(0, 120)}`);
       if (method !== 'HEAD') assert.equal(result.body.code, code, `${method} ${path}`);
       assert.equal(result.headers.get('cache-control'), 'no-store');
-      const delta = changes() - start;
-      assert.ok(delta <= 1 && counts().audit_events - audits === delta, `${method} ${path} changed ${delta} rows besides its audit row`);
+      const counted = token === valid ? 1 : 0, delta = changes() - start - counted, audited = counts().audit_events - audits;
+      assert.ok(delta <= 1 && audited === delta, `${method} ${path} changed ${delta} rows besides its audit row and request counter`);
+      if (token === valid) assert.equal(db.prepare('SELECT attempts FROM rate_limits WHERE key=?').get('api-token:' + validId)?.attempts, 1, `${method} ${path} counts against the token`);
     }
   }
   const after = counts();
-  for (const table of Object.keys(before).filter(name => name !== 'audit_events')) assert.equal(after[table], before[table], `${table} unchanged`);
+  for (const table of Object.keys(before).filter(name => !['audit_events', 'rate_limits'].includes(name))) assert.equal(after[table], before[table], `${table} unchanged`);
   assert.ok(after.audit_events - before.audit_events <= 30 + 200, 'denial audit rows are bounded');
   const gate = app.router.stack.findIndex(layer => layer.name === 'apiTokenGate' || layerPaths.get(layer) === '/api' && /authenticate\(req\.headers\.authorization\)/.test(String(layer.handle)));
   const firstRoute = app.router.stack.findIndex(layer => layer.route && /^\/api/.test(String(layer.route.path)));
@@ -204,14 +206,19 @@ test('a backup-only token gets 403 on storage deletion, settings, restore, users
     ['GET', `/api/automation/jobs/${randomUUID()}`], ['GET', `/api/automation/jobs/${db.prepare('SELECT job_id FROM backups WHERE id=?').get(backup).job_id}`],
     ['POST', `/api/storage-targets/${target}/test`],
   ];
+  let counters = 0;
   for (const [method, path] of cases) {
+    const cleared = db.prepare("DELETE FROM rate_limits WHERE key LIKE 'api-token%'").run().changes;
+    counters += Number(cleared);
     const result = await bearer(method, path, token, method === 'GET' ? {} : { body: {} });
     assert.equal(result.status, 403, `${method} ${path} -> ${result.status} ${result.text.slice(0, 160)}`);
     assert.equal(result.body.code, 'TOKEN_SCOPE');
+    assert.equal(db.prepare('SELECT attempts FROM rate_limits WHERE key=?').get('api-token:' + item.id)?.attempts, 1, `${method} ${path} counts against the token`);
+    counters += 1;
   }
   const after = counts();
-  for (const table of Object.keys(before).filter(name => name !== 'audit_events')) assert.equal(after[table], before[table], `${table} unchanged`);
-  assert.equal(changes() - start, after.audit_events - before.audit_events);
+  for (const table of Object.keys(before).filter(name => !['audit_events', 'rate_limits'].includes(name))) assert.equal(after[table], before[table], `${table} unchanged`);
+  assert.equal(changes() - start - counters, after.audit_events - before.audit_events);
   const routes = db.prepare("SELECT json_extract(detail,'$.route') AS route FROM audit_events WHERE action='api_token.denied' AND target=?").all(item.id).map(row => row.route);
   assert.ok(routes.includes(`POST /API/Automation/apps/${shop.siteId}/backup`), 'the refused route is audited without changing case');
 });
@@ -271,6 +278,13 @@ test('a scoped token starts a backup and reads only its own run with minimal fie
   const failed = await bearer('GET', started.body.statusUrl, token);
   assert.deepEqual([failed.body.done, failed.body.result], [true, 'failed']);
   assert.doesNotMatch(failed.body.reason, /192\.0\.2|\/var\/lib|abc\.def/);
+  db.prepare("UPDATE jobs SET status='failed',stage=?,error=? WHERE id=?").run('backup-01.corp.example', 'Pull of registry.internal.example/shop/web:1.4 failed on backup-01.corp.example', job.id);
+  const named = await bearer('GET', started.body.statusUrl, token);
+  assert.equal(named.body.reason, 'The backup did not finish. Open DockNest to see why.', 'the reason is a fixed sentence, never the job error');
+  assert.equal(named.body.stage, null, 'a stage that is not a plain step name is not returned');
+  assert.doesNotMatch(named.text, /corp\.example|registry\.internal|shop\/web/);
+  db.prepare("UPDATE jobs SET status='recovery_required',stage='recovery_required' WHERE id=?").run(job.id);
+  assert.equal((await bearer('GET', started.body.statusUrl, token)).body.reason, 'The backup stopped part way. Open DockNest and review the app before you use it.');
   db.prepare("UPDATE jobs SET status='completed',stage='completed',error=NULL WHERE id=?").run(job.id);
   const other = await issue({ name: 'other', apps: [wiki.siteId] });
   const peek = await bearer('GET', started.body.statusUrl, other.token);
@@ -278,6 +292,16 @@ test('a scoped token starts a backup and reads only its own run with minimal fie
   assert.equal((await bearer('POST', `/api/automation/apps/${wiki.siteId}/backup`, token, { body: { force: true } })).status, 400);
   assert.equal((await bearer('POST', `/api/automation/apps/${wiki.siteId}/backup`, token, { body: '{bad', raw: true })).status, 400);
   assert.equal((await bearer('POST', `/api/automation/apps/${wiki.siteId}/backup`, token, { body: 'x'.repeat(5000), raw: true })).status, 400);
+  const queued = () => db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n + db.prepare('SELECT COUNT(*) AS n FROM restore_tests').get().n, before = queued();
+  for (const [kind, siteId] of [['backup', wiki.siteId], ['restore-test', shop.siteId]]) {
+    for (const [type, text] of [['text/plain', 'hello'], ['text/plain', '{}'], ['application/x-www-form-urlencoded', 'a=1'], ['application/octet-stream', '\u0000'], ['application/json', '[]'], ['application/json', 'null']]) {
+      const sent = await fetch(`${base}/api/automation/apps/${siteId}/${kind}`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'X-Forwarded-For': '198.51.100.250', 'Content-Type': type }, body: text });
+      assert.equal(sent.status, 400, `${kind} with ${type} ${JSON.stringify(text)}`);
+      assert.equal((await sent.json()).code, 'BAD_REQUEST');
+    }
+  }
+  assert.equal(queued(), before, 'a body other than JSON {} starts nothing');
+  quiet();
   const test_ = await bearer('POST', `/api/automation/apps/${shop.siteId}/restore-test`, token, { body: {} });
   assert.equal(test_.status, 202, test_.text);
   const row = rt.loadTest(test_.body.testId);
@@ -291,6 +315,10 @@ test('a scoped token starts a backup and reads only its own run with minimal fie
   const noServer = await bearer('POST', `/api/automation/apps/${wiki.siteId}/restore-test`, token);
   assert.deepEqual([noServer.status, noServer.body.code], [409, 'NO_TEST_SERVER']);
   assert.equal(noServer.body.error, 'This app has no test server yet. Choose one in DockNest first.');
+  db.prepare("UPDATE restore_tests SET result='failed',reason=? WHERE id=?").run('Health check of backup-01.corp.example via registry.internal.example/shop/web:1.4 timed out', test_.body.testId);
+  const testFailed = await bearer('GET', test_.body.statusUrl, token);
+  assert.deepEqual([testFailed.body.done, testFailed.body.result, testFailed.body.reason], [true, 'failed', 'The restored copy did not pass its checks. Open DockNest to see the details.']);
+  assert.doesNotMatch(testFailed.text, /corp\.example|registry\.internal|shop\/web/);
 });
 
 test('per-token limits come after scope checks; failed attempts per address are limited without locking out a valid token', async () => {
@@ -316,6 +344,45 @@ test('per-token limits come after scope checks; failed attempts per address are 
   assert.deepEqual([blocked.status, blocked.body.code], [429, 'TOKEN_RATE_LIMITED']);
   quiet();
   assert.equal((await bearer('GET', '/api/automation/jobs/' + first.body.jobId, token, { from })).status, 200, 'a valid token is not locked out by someone guessing from the same address');
+});
+
+test('refused and bad-body requests from a valid token count against its request limit, without changing what is refused', async () => {
+  quiet();
+  const { token, item } = await issue({ name: 'noisy', apps: [media.siteId] });
+  const jobs = () => db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n, start = jobs();
+  const mix = [
+    ['POST', `/api/automation/apps/${wiki.siteId}/backup`, {}], ['POST', `/api/automation/apps/${media.siteId}/restore-test`, {}], ['GET', `/api/automation/jobs/${randomUUID()}`],
+    ['GET', '/api/state'], ['DELETE', `/api/sites/${media.siteId}`, {}], ['POST', '/api/automation/nowhere', {}], ['POST', `/api/automation/apps/${media.siteId}/backup`, { force: true }],
+  ];
+  for (let request = 0; request < 30; request++) {
+    const [method, path, body] = mix[request % mix.length];
+    const result = await bearer(method, path, token, body === undefined ? {} : { body });
+    assert.equal(result.status, path.endsWith('/backup') && body?.force ? 400 : 403, `${method} ${path}`);
+  }
+  assert.equal(db.prepare('SELECT attempts FROM rate_limits WHERE key=?').get('api-token:' + item.id).attempts, 30);
+  for (const [method, path, body] of mix) {
+    const result = await bearer(method, path, token, body === undefined ? {} : { body });
+    assert.deepEqual([result.status, result.body.code], [429, 'RATE_LIMITED'], `${method} ${path} once the limit is used up`);
+    assert.ok(Number(result.headers.get('retry-after')) > 0);
+  }
+  const blocked = await bearer('POST', `/api/automation/apps/${media.siteId}/backup`, token);
+  assert.deepEqual([blocked.status, blocked.body.code], [429, 'RATE_LIMITED'], 'the token cannot start work while it is limited');
+  assert.equal(jobs(), start, 'no request started anything');
+  assert.equal(db.prepare('SELECT attempts FROM rate_limits WHERE key=?').get('api-token-trigger:' + item.id), undefined, 'refused requests never used a start');
+  quiet();
+});
+
+test('wrong secrets for a known token id never use up that token\'s audit budget', async () => {
+  quiet();
+  const { token, item } = await issue({ name: 'watched', apps: [media.siteId] });
+  const guess = `dnt_${item.id}_${'G'.repeat(43)}`;
+  for (let attempt = 0; attempt < 40; attempt++) assert.equal((await bearer('POST', `/api/automation/apps/${media.siteId}/backup`, guess)).status, 401);
+  const before = db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='api_token.denied' AND target=? AND json_extract(detail,'$.status')=403").get(item.id).n;
+  for (const path of ['/api/state', '/api/access', `/api/sites/${media.siteId}`]) assert.equal((await bearer('GET', path, token)).status, 403);
+  const after = db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='api_token.denied' AND target=? AND json_extract(detail,'$.status')=403").get(item.id).n;
+  assert.equal(after - before, 3, 'the real token\'s refusals are still audited after 40 wrong guesses for its id');
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='api_token.denied' AND target=? AND json_extract(detail,'$.reason')='wrong'").get(item.id).n > 0, 'wrong guesses are audited too, from their own budget');
+  quiet();
 });
 
 test('update locks and deployment holds stop token jobs before they start; last use is written at most once a minute', async () => {

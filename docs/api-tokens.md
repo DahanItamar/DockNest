@@ -35,7 +35,8 @@ DockNest answers `202 Accepted` with the job and the address to check it:
 { "jobId": "0b7d2c1e-3f4a-4b5c-8d6e-7f8091a2b3c4", "statusUrl": "/api/automation/jobs/0b7d2c1e-3f4a-4b5c-8d6e-7f8091a2b3c4" }
 ```
 
-Send no body, or an empty JSON object `{}`. A token cannot choose a backup, a server or any other option.
+Send no body, or exactly the JSON object `{}` with `Content-Type: application/json`. Any other body is refused with
+`400`. A token cannot choose a backup, a server or any other option.
 
 ## Start a restore test
 
@@ -60,8 +61,9 @@ curl https://docknest.example.com/api/automation/jobs/0b7d2c1e-3f4a-4b5c-8d6e-7f
 { "kind": "backup", "state": "completed", "stage": "completed", "startedAt": "2026-12-20T02:00:04.000Z", "finishedAt": "2026-12-20T02:03:41.000Z", "done": true, "result": "passed", "reason": null }
 ```
 
-Wait until `done` is `true`, then read `result`: `passed` or `failed`, with a short `reason` when it failed. A
-token can only check runs that it started itself. Ask every 10 seconds or less often.
+Wait until `done` is `true`, then read `result`: `passed` or `failed`. When it failed, `reason` is one fixed sentence
+such as "The backup did not finish. Open DockNest to see why."; the details stay in DockNest. A token can only check
+runs that it started itself. Ask every 10 seconds or less often.
 
 A small script that backs up and waits:
 
@@ -96,6 +98,9 @@ a cookie, or in a request that also carries a browser sign-in cookie or an `Orig
 it. A token also stops working at once when it is revoked, when it expires, or when the administrator who made it is
 removed or loses the administrator role.
 
+Restoring DockNest from a recovery kit (Self Backup or the emergency kit), or rolling back to an older release with
+its pre-upgrade snapshot, revokes every API token. Make new tokens after a restore or a rollback.
+
 ## Answers and limits
 
 | Status | Code | Meaning |
@@ -108,7 +113,7 @@ removed or loses the administrator role.
 | `423` | | DockNest is locked for an update. Try again later. |
 | `429` | `RATE_LIMITED`, `TOKEN_RATE_LIMITED`, `TOO_MANY_TESTS` | Too many requests; wait for the `Retry-After` seconds. |
 
-Each token may send 30 requests a minute and start 12 runs an hour. Restore tests also keep their usual daily limit
+Each token may send 30 requests a minute, refused ones included, and start 12 runs an hour. Restore tests also keep their usual daily limit
 per app. One address may send 20 wrong tokens in 15 minutes before it is blocked for a while; a valid token from the
 same address keeps working.
 

@@ -4,6 +4,7 @@ import { key } from '../crypto.js';
 
 export const TOKEN_LIMITS = Object.freeze({ maxActive: 25, maxApps: 50, minDays: 1, maxDays: 365, defaultDays: 90, presets: Object.freeze([30, 90, 365]), nameMax: 60, reminderDays: 7 });
 export const ACTIONS = Object.freeze(['backup', 'restore-test']);
+export const AUTOMATION_LIMITS = Object.freeze({ requestsPerMinute: 30, triggersPerHour: 12 });
 const TOKEN = /^dnt_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/;
 const DAY_MS = 86_400_000;
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -28,6 +29,15 @@ export function authenticate(header, now = Date.now()) {
   const sites = new Set(db.prepare('SELECT site_id FROM api_token_sites WHERE token_id=?').all(row.id).map(item => item.site_id));
   return { ok: true, token: Object.freeze({ id: row.id, name: row.name, canBackup: row.can_backup === 1, canTest: row.can_test === 1, sites, lastUsedAt: row.last_used_at }) };
 }
+
+function take(key, limit, windowMs, now) {
+  const previous = db.prepare('SELECT * FROM rate_limits WHERE key=?').get(key);
+  if (previous && previous.reset_at > now && previous.attempts >= limit) return Math.max(1, Math.ceil((previous.reset_at - now) / 1000));
+  db.prepare('INSERT INTO rate_limits VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET attempts=excluded.attempts,reset_at=excluded.reset_at').run(key, previous && previous.reset_at > now ? previous.attempts + 1 : 1, previous && previous.reset_at > now ? previous.reset_at : now + windowMs);
+  return 0;
+}
+export const spendRequest = (token, now = Date.now()) => take('api-token:' + token.id, AUTOMATION_LIMITS.requestsPerMinute, 60_000, now);
+export const spendTrigger = (token, now = Date.now()) => take('api-token-trigger:' + token.id, AUTOMATION_LIMITS.triggersPerHour, 3_600_000, now);
 
 export function noteUse(token, now = Date.now()) {
   db.prepare('UPDATE api_tokens SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)').run(new Date(now).toISOString(), token.id, new Date(now - 60_000).toISOString());
