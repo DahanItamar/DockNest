@@ -52,6 +52,11 @@ const server = app.listen(port, '127.0.0.1'); await new Promise(resolve => serve
 await fetch(base + '/api/updates/consent', { method: 'POST', headers: { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: base, 'x-csrf-token': 'fixture-csrf' }, body: JSON.stringify({ checkEnabled: false }) });
 
 const failures = [];
+const shoot = async (page, name) => {
+  if (!shots) return;
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.screenshot({ path: join(shots, name), fullPage: true });
+};
 let browser;
 const open = async (width, scheme) => {
   const context = await browser.newContext({ viewport: { width, height: width > 600 ? 1000 : 844 }, colorScheme: scheme, reducedMotion: 'reduce', timezoneId: 'UTC', locale: 'en-GB' });
@@ -187,13 +192,13 @@ try {
       await page.waitForFunction(() => { const top = document.querySelector('.cal-day').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 }).catch(() => assert.fail('the day panel scrolls into view on a phone'));
     }
     await noClipping(page, `${scheme} ${width} with a day open`);
-    if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}.png`), fullPage: true });
+    await shoot(page, `calendar-${scheme}-${width}.png`);
     if (width >= 600) {
       await pick(page, dateOf(1));
-      if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-planned.png`), fullPage: true });
+      await shoot(page, `calendar-${scheme}-${width}-planned.png`);
     }
     await pick(page, dateOf(-8));
-    if (shots && width < 600) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, `calendar-${scheme}-${width}-empty-day.png`), fullPage: true });
+    if (width < 600) await shoot(page, `calendar-${scheme}-${width}-empty-day.png`);
     await context.close();
   }
 
@@ -209,7 +214,7 @@ try {
     await page.getByRole('tab', { name: 'Calendar' }).click();
     await page.getByText('No backups yet').waitFor();
     await page.getByRole('button', { name: 'Schedule a backup' }).waitFor();
-    if (shots) await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: join(shots, 'calendar-dark-390-empty.png'), fullPage: true });
+    await shoot(page, 'calendar-dark-390-empty.png');
     await context.close();
   }
 
