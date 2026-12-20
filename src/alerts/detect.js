@@ -18,7 +18,7 @@ const write = (key, value) => db.prepare('INSERT INTO settings VALUES(?,?) ON CO
 
 export function detectJobsAndMoves(at = new Date().toISOString()) {
   const cursor = read(CURSOR);
-  if (!cursor) { write(CURSOR, { jobs: at, moves: at, tests: at, testCleanups: at, copies: at, edits: at, launches: at, missed: at, reconnects: at, restores: at, storage: at }); return 0; }
+  if (!cursor) { write(CURSOR, { jobs: at, moves: at, tests: at, testCleanups: at, copies: at, edits: at, launches: at, missed: at, reconnects: at, restores: at, storage: at, protection: at }); return 0; }
   let count = 0, jobs = cursor.jobs, moves = cursor.moves;
   const tests = cursor.tests ? detectRestoreTests(cursor.tests, cursor.testCleanups ?? cursor.tests) : { count: 0, tests: at, cleanups: at };
   count += tests.count;
@@ -34,6 +34,8 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
   count += reconnects.count;
   const restores = cursor.restores ? detectRestores(cursor.restores) : { count: 0, at };
   count += restores.count;
+  const protection = cursor.protection ? detectProtectionLost(cursor.protection) : { count: 0, at };
+  count += protection.count;
   const storage = cursor.storage ? detectStorage(cursor.storage) : { count: 0, at };
   count += storage.count;
   const finished = db.prepare(`SELECT j.id,j.status,j.finished_at,j.details,s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id
@@ -53,7 +55,7 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
     const needs = move.state === 'waiting' || move.state === 'recovery_required';
     count += emit({ type: needs ? 'move.needs_you' : 'move.finished', detail: needs ? (move.state === 'waiting' ? move.waiting_for : 'decision') : move.state, key: `occ:move:${move.id}:${move.state}:${move.waiting_for ?? ''}`, at: move.updated_at, siteId: move.site_id, serverId: move.source_server_id, targetServerId: move.target_server_id, siteName: move.site, serverName: move.source, targetName: move.target });
   }
-  if (jobs !== cursor.jobs || moves !== cursor.moves || tests.tests !== cursor.tests || tests.cleanups !== cursor.testCleanups || copies.at !== cursor.copies || edits.at !== cursor.edits || launches.at !== cursor.launches || missed.at !== cursor.missed || reconnects.at !== cursor.reconnects || restores.at !== cursor.restores || storage.at !== cursor.storage) write(CURSOR, { storage: storage.at, restores: restores.at, jobs, moves, tests: tests.tests, testCleanups: tests.cleanups, copies: copies.at, edits: edits.at, launches: launches.at, missed: missed.at, reconnects: reconnects.at });
+  if (jobs !== cursor.jobs || moves !== cursor.moves || tests.tests !== cursor.tests || tests.cleanups !== cursor.testCleanups || copies.at !== cursor.copies || edits.at !== cursor.edits || launches.at !== cursor.launches || missed.at !== cursor.missed || reconnects.at !== cursor.reconnects || restores.at !== cursor.restores || storage.at !== cursor.storage || protection.at !== cursor.protection) write(CURSOR, { storage: storage.at, protection: protection.at, restores: restores.at, jobs, moves, tests: tests.tests, testCleanups: tests.cleanups, copies: copies.at, edits: edits.at, launches: launches.at, missed: missed.at, reconnects: reconnects.at });
   return count;
 }
 
@@ -180,6 +182,17 @@ function detectReconnects(since) {
   return { count, at: last };
 }
 
+function detectProtectionLost(since) {
+  let count = 0, last = since;
+  const rows = db.prepare("SELECT a.id,a.detail,a.created_at,t.name FROM audit_events a LEFT JOIN storage_targets t ON t.id=a.target WHERE a.action='storage.protection_lost' AND a.created_at>? ORDER BY a.created_at,a.id LIMIT 100").all(since);
+  for (const row of rows) {
+    last = row.created_at;
+    if (!row.name) continue;
+    let detail = {}; try { detail = JSON.parse(row.detail || '{}'); } catch {  }
+    count += emit({ type: 'storage.protection_lost', code: detail.to === 'not-protected' ? 'not-protected' : 'unknown', key: `occ:protection:${row.id}`, at: row.created_at, destinationName: row.name });
+  }
+  return { count, at: last };
+}
 const STORAGE_ACTIONS = "'backup.damaged','storage_check.couldnt_run','storage.limit_unmet','storage.limit_pruned'";
 function detectStorage(since) {
   let count = 0, last = since;

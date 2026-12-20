@@ -612,6 +612,7 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'selfbackup.kit_check_failed': ['Self Backup kit check failed', 'The newest recovery kit did not open with the passphrase DockNest keeps. Open DockNest to see why.'],
     'config.changed': ['Configuration changed', 'The Compose or env files changed outside Safe Edit. Open DockNest to review them.'],
     'storage.reconnect_needed': ['Storage needs you', 'Sign in again to the copy destination. Backups to it fail until you press Reconnect in DockNest.'],
+    'storage.protection_lost': ['Delete protection lost', 'DockNest can no longer prove that backups on the copy destination cannot be deleted. Open DockNest to check the storage.'],
     'runbook.outdated': ['Recovery Guide out of date', 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.'],
     'report.failed': ['Client report failed', 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.'],
     'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],

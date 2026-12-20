@@ -150,6 +150,38 @@ async function failedAlert(scheme,width){
  await context.close();
 }
 
+const OWNERSHIP={compared:1284,differences:3,partial:false,counts:{owner:1,group:1,mode:1,type:0,symlink:0,hardlink:0,missing:0},stripped:{setuid:1,setgid:0,capability:0},
+ findings:[{category:'owner',path:'srv/app/data/config.ini',expected:'1234',actual:'0'},{category:'group',path:'srv/app/data/config.ini',expected:'5678',actual:'0'},{category:'mode',path:'srv/app/uploads',expected:'2775',actual:'0775'}]};
+async function ownershipJob(scheme,width){
+ freshMock();
+ mock.details.t1={...mock.details.t1,checks:[{kind:'ownership',status:'noted',name:'Files and permissions',detail:'1,284 files compared; 3 differences'}],ownership:OWNERSHIP};
+ const {context,page}=await open({scheme,width,page:'Jobs'});
+ const table=page.locator('table.data-table');
+ await table.waitFor();
+ await table.locator('tbody tr',{hasText:'Passed'}).first().getByRole('button',{name:'View job'}).click();
+ const d=dialog(page);
+ await d.getByRole('heading',{name:'Job details'}).waitFor();
+ const own=d.locator('[data-check="ownership"]');
+ await own.waitFor();
+ const names=await d.locator('.dn-tl-item .dn-tl-name').evaluateAll(els=>els.map(e=>e.firstChild.textContent));
+ assert.equal(names.findIndex(name=>name.startsWith('Files and permissions')),names.indexOf('Restore copy')+1,'the check sits right after Restore copy');
+ assert.match(await own.innerText(),/1,284 files compared with the backup/);
+ assert.match(await own.locator('.rt-own-note.is-warn').innerText(),/3 differences: 1 owner, 1 group, 1 permission change/);
+ assert.match(await own.locator('.rt-own-note.is-warn').innerText(),/does not fail the test/);
+ assert.match(await own.innerText(),/setuid removed on 1 file \(expected\)/);
+ assert.match(await d.locator('.dn-hero').textContent(),/Restore test\s*Passed/);
+ assert.equal(await own.locator('details.rt-own-all').evaluate(el=>el.open),false);
+ await own.getByText('Show differences').click();
+ assert.equal(await own.locator('details.rt-own-all li').count(),3);
+ assert.equal(await own.locator('details.rt-own-all code').first().getAttribute('dir'),'auto');
+ assert.equal(await css(own.locator('.rt-tl-ic'),'color'),await css(own.locator('.rt-own-note.is-warn svg'),'color'),'warning icon matches the warning note');
+ await own.scrollIntoViewIfNeeded();
+ await shot(page,`ownership-${width}-${scheme}`);
+ await noOverflow(page,'ownership details '+width);
+ await d.getByRole('button',{name:'Close dialog'}).click();
+ await context.close();
+}
+
 async function jobs(scheme,width){
  freshMock({failed:true});
  const {context,page}=await open({scheme,width,page:'Jobs'});
@@ -553,7 +585,7 @@ browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome
 if(REAL){try{await realApi();assert.deepEqual(errors,[],'no page errors');console.log('Restore tests browser suite passed against the real API.')}finally{await browser.close()}process.exit(0)}
 try{
  for(const scheme of ['light','dark']){
-  await overview(scheme,1440);await failedAlert(scheme,1440);await jobs(scheme,1440);await dialogFlow(scheme);await phone(scheme);
+  await overview(scheme,1440);await failedAlert(scheme,1440);await jobs(scheme,1440);await ownershipJob(scheme,1440);await ownershipJob(scheme,390);await dialogFlow(scheme);await phone(scheme);
  }
  await overview('light',390);await failedAlert('dark',390);await jobs('light',390);
  await runningJob();await dialogErrors();await internetAndReverify();await operator();await motion();await pickerRules();

@@ -42,7 +42,7 @@ async function publish(directory,backupId,{authenticate=true}={}){
 test('every request is SigV4 signed; the probe covers multipart, copy, ranges and delete and leaves nothing behind',async()=>{
  plain.requests.length=0;
  const result=await s3.test(adapterOptions(plain));
- assert.deepEqual(result,{connected:true,writeVerified:true,multipartVerified:true,copyVerified:true,readVerified:true,rangeVerified:true,deleteVerified:true,objectLock:'not-requested'});
+ assert.deepEqual(result,{connected:true,writeVerified:true,multipartVerified:true,copyVerified:true,readVerified:true,rangeVerified:true,deleteVerified:true,objectLock:'not-requested',bucketLock:'disabled'});
  assert.ok(plain.requests.length>5);
  for(const request of plain.requests){assert.match(request.headers.authorization,/^AWS4-HMAC-SHA256 Credential=AKIAFIXTURE\w+\/\d{8}\/us-east-1\/s3\/aws4_request, SignedHeaders=[a-z0-9;-]*host[a-z0-9;-]*, Signature=[a-f0-9]{64}$/);assert.match(request.headers['x-amz-date'],/^\d{8}T\d{6}Z$/);assert.match(request.headers['x-amz-content-sha256'],/^[a-f0-9]{64}$/);}
  assert.ok(plain.requests.some(request=>'uploads' in request.query)&&plain.requests.some(request=>request.headers['x-amz-copy-source']));

@@ -7,7 +7,7 @@ const rfc3986=value=>encodeURIComponent(value).replace(/[!'()*]/g,c=>'%'+c.charC
 const xml=(status,code)=>({status,body:'<?xml version="1.0" encoding="UTF-8"?><Error><Code>'+code+'</Code><Message>synthetic</Message></Error>'});
 export async function startS3Fixture({bucket='docknest-fixture',region='us-east-1',objectLock=false,defaultRetention=false}={}){
  const credentials={accessKeyId:'AKIAFIXTURE'+randomBytes(4).toString('hex').toUpperCase(),secretAccessKey:randomBytes(30).toString('base64')};
- const objects=new Map(),uploads=new Map(),requests=[],faults={ignoreRange:false,copyError:false,status:null,delayMs:0,minioLockError:false};
+ const objects=new Map(),uploads=new Map(),requests=[],faults={ignoreRange:false,copyError:false,status:null,delayMs:0,minioLockError:false,lockConfigDenied:false,hideLockHeaders:false};
  const state={objectLock,defaultRetention};
  function verify(request,url,body){
   const auth=request.headers.authorization||'',match=auth.match(/^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/s3\/aws4_request, SignedHeaders=([a-z0-9;-]+), Signature=([a-f0-9]{64})$/);
@@ -33,7 +33,7 @@ export async function startS3Fixture({bucket='docknest-fixture',region='us-east-
   else if(state.defaultRetention){object.lockMode='COMPLIANCE';object.retainUntil=new Date(Date.now()+86400000).toISOString();}
   objects.set(key,object);return {status:200,headers:{etag:object.etag,...(object.versionId?{'x-amz-version-id':object.versionId}:{})},body:''};
  }
- function objectHeaders(object){return {'content-length':String(object.body.length),etag:object.etag,'last-modified':object.modified.toUTCString(),...(object.versionId?{'x-amz-version-id':object.versionId}:{}),...(object.lockMode?{'x-amz-object-lock-mode':object.lockMode,'x-amz-object-lock-retain-until-date':object.retainUntil}:{})};}
+ function objectHeaders(object){return {'content-length':String(object.body.length),etag:object.etag,'last-modified':object.modified.toUTCString(),...(object.versionId?{'x-amz-version-id':object.versionId}:{}),...(object.lockMode&&!faults.hideLockHeaders?{'x-amz-object-lock-mode':object.lockMode,'x-amz-object-lock-retain-until-date':object.retainUntil}:{})};}
  function copySource(headers){
   const [source,query]=decodeURIComponent(headers['x-amz-copy-source']).split('?versionId=');
   const key=source.replace('/'+bucket+'/',''),object=objects.get(key);
@@ -47,6 +47,7 @@ export async function startS3Fixture({bucket='docknest-fixture',region='us-east-
   const key=path.slice(bucket.length+2);
   if(!key){
    if(request.method==='HEAD')return {status:200,body:''};
+   if(q.has('object-lock')&&faults.lockConfigDenied)return xml(403,'AccessDenied');
    if(q.has('object-lock'))return state.objectLock?{status:200,body:'<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>'+(state.defaultRetention?'<Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>1</Days></DefaultRetention></Rule>':'')+'</ObjectLockConfiguration>'}:xml(404,'ObjectLockConfigurationNotFoundError');
    if(q.get('list-type')==='2'){const prefix=q.get('prefix')||'',keys=[...objects.keys()].filter(name=>name.startsWith(prefix)).sort();return {status:200,body:'<ListBucketResult><IsTruncated>false</IsTruncated>'+keys.map(name=>'<Contents><Key>'+name+'</Key><Size>'+objects.get(name).body.length+'</Size></Contents>').join('')+'</ListBucketResult>'};}
    return xml(400,'InvalidRequest');
