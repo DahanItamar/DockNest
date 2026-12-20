@@ -213,7 +213,7 @@ proven, never what a setting promises.
 
 | Storage | Protected when | Otherwise |
 | :-- | :-- | :-- |
-| S3 | The bucket has Object Lock turned on, and the newest stored backup has a lock that has not ended yet. DockNest reads that backup's lock (mode and date) after each publish and each connection test. | **Not protected** when Object Lock is off in DockNest or on the bucket, or the newest lock has ended. **Unknown** when it is not checked yet, no backup is stored yet, or the keys cannot read the bucket or backup lock. |
+| S3 | The bucket has Object Lock turned on, and the newest stored backup has a lock that has not ended yet. DockNest reads that backup's lock (mode and date) after each publish, each connection test and each finished storage check, so a lock that ends is noticed. | **Not protected** when Object Lock is off in DockNest or on the bucket, or the newest lock has ended. **Unknown** when it is not checked yet, no backup is stored yet, or the keys cannot read the bucket or backup lock. |
 | SFTP | The last connection test found the account append-only. DockNest never probes this on a schedule; test the destination after you change the server. | **Not protected** when the last test allowed deletes. **Unknown** when not tested, not fully append-only, or a delete was refused without a test. |
 | Cloud drives (rclone) | Never. Anyone with access to the account can delete backups. | **Not protected.** |
 | Local folder | Not applicable. Protect it on the disk or server. | **Not applicable.** |
