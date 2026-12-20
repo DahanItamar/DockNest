@@ -31,7 +31,7 @@ export function mapScene(layout,labels={}){
 
 export const LINE_STYLE={
  wire:{color:'line',width:2,dash:''},
- backup:{color:'line',width:2,dash:'2 4'},
+ backup:{color:'line',width:2,dash:''},
  link:{color:'muted',width:1.75,dash:'5 4'},
  domain:{color:'line',width:2,dash:''},
  stub:{color:'muted',width:2,dash:'4 4'},

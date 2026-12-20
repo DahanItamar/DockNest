@@ -1,7 +1,8 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {formatBytes} from '../../shared/format-bytes.js';
 import {backupStorageOf} from './backup-storage.js';
-import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink,IconApps,IconDownload,IconPhoto,IconVectorTriangle} from '@tabler/icons-react';
+import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink} from '@tabler/icons-react';
+import {Apps as IconApps,Download as IconDownload,Photo as IconPhoto,VectorTriangle as IconVectorTriangle} from '../icons.jsx';
 import {StatusLabel,IconButton,RowOpen,OverflowMenu} from '../system.jsx';
 import {IconTrash,IconBell,IconWorld,IconWorldOff} from '@tabler/icons-react';
 import {useDomains} from './domains-client.js';
@@ -102,7 +103,7 @@ function MapList({layer,cov,servers,nameOf,groups,storage,canMove,canAdd,onMoveT
  </div>;
 }
 
-export function MapPage({focus,servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
+export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadPositions(user?.id)),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
@@ -117,8 +118,8 @@ export function MapPage({focus,servers=[],sites=[],backups=[],policies=[],jobs=[
  const alertsOn=canAlert&&mayAlert,alertLayout=useMemo(()=>({channels:alerts.nodes,rules:alerts.rules}),[alerts]);
  const canDomains=!!api&&(user?.role==='admin'||user?.role==='operator'),domKey=useMemo(()=>sites.map(x=>x.id+':'+domainsOf(x).join(',')).join('|'),[sites]);
  const dom=useDomains(api,canDomains,domKey);
- const [layerPref,setLayerPref]=useState(()=>loadLayer(user?.id));
- const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),layer=effectiveLayer(layerPref,layers),showCov=layer==='backups';
+ const [layerPref,setLayerPref]=useState(()=>loadLayer(user?.id)),[forcedApps,setForcedApps]=useState(false);
+ const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),layer=forcedApps?'apps':effectiveLayer(layerPref,layers),showCov=layer==='backups';
  const connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
  const domRows=useMemo(()=>Object.fromEntries((dom.view?.domains||[]).map(r=>[r.domain,r])),[dom.view]);
  const serverIdSet=useMemo(()=>new Set(servers.map(x=>x.id)),[servers]);
@@ -258,7 +259,7 @@ export function MapPage({focus,servers=[],sites=[],backups=[],policies=[],jobs=[
  function closeAflow(){setAflow(null);focusBack()}
  const alertSource=(k,id)=>k==='docknest'?{kind:'docknest',id:null,name:'DockNest',from:layout.docknest?.alertOut}:k==='server'?{kind:'server',id,name:byId.servers[id]?.name,from:layout.servers.find(n=>n.id===id)?.alertOut}:{kind:'site',id,name:byId.sites[id]?.name,from:[...layout.sites,...layout.unassigned].find(n=>n.id===id)?.alertOut};
 
- useEffect(()=>{if(focus?.siteId&&byId.sites[focus.siteId])setSel({type:'node',key:'site:'+focus.siteId})},[focus]);
+ useEffect(()=>{if(!focus?.siteId)return;if(byId.sites[focus.siteId]){setForcedApps(true);setSel({type:'node',key:'site:'+focus.siteId})}onFocused?.()},[focus]);
  useEffect(()=>savePositions(user?.id,positions),[user?.id,positions]);
  useEffect(()=>{
   const loaded=servers.length>0||sites.length>0,ids=list=>list.map(x=>x.id);
@@ -495,13 +496,13 @@ export function MapPage({focus,servers=[],sites=[],backups=[],policies=[],jobs=[
  const hov=(h)=>({onPointerEnter:()=>setHot(h),onPointerLeave:()=>setHot(null)});
  const sourceList=[{kind:'docknest',id:null,name:'DockNest'},...servers.map(x=>({kind:'server',id:x.id,name:x.name})),...sites.map(x=>({kind:'site',id:x.id,name:x.name}))];
  const backupWordOf=s=>backupLine(layer,{failed:lastJob(s.id)?.status==='failed',capturedAt:lastBackup(s.id)?.capturedAt});
- const chooseLayer=id=>{setLayerPref(id);saveLayer(user?.id,id);closePanel(false)};
+ const chooseLayer=id=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);closePanel(false)};
  const layerIcon={apps:IconApps,backups:IconShieldCheck,domains:IconWorld,alerts:IconBell};
  const layerControl=layers.length>1&&<div className="bd-segment map-layers" role="radiogroup" aria-label="Map layer">{LAYERS.filter(([id])=>layers.includes(id)).map(([id,name])=>{const I=layerIcon[id];return <label key={id} className={layer===id?'selected':''}><input type="radio" name="map-layer" value={id} checked={layer===id} onChange={()=>chooseLayer(id)}/><I size={16} stroke={1.75} aria-hidden="true"/><span>{name}</span></label>})}</div>;
  const layerNote=layer!=='apps'&&<p className="map-layer-note map-caption"><IconInfoCircle size={16} stroke={1.75} aria-hidden="true"/><span>{NOTES[layer]}</span></p>;
  const exportLabels=()=>Object.fromEntries([
   ...layout.servers.map(n=>{const s=byId.servers[n.id];return ['server:'+n.id,{name:s.name,caption:serverFacts(s,sites.filter(x=>x.serverId===s.id).length)}]}),
-  ...[...layout.sites,...layout.unassigned].map(n=>{const s=byId.sites[n.id],bw=backupWordOf(s);return ['site:'+n.id,{name:s.name,caption:bw?bw.text:siteFacts(s)}]}),
+  ...[...layout.sites,...layout.unassigned].map(n=>{const s=byId.sites[n.id],bw=backupWordOf(s);return ['site:'+n.id,{name:s.name,caption:!byId.servers[s.serverId]||unconnected?.siteId===s.id?'Not connected':bw?bw.text:siteFacts(s)}]}),
   ...layout.storage.map(n=>{const t=byId.storage[n.id];return ['storage:'+n.id,{name:t.name,caption:storageFacts(t).text}]}),
   ...layout.alerts.map(n=>{const c=alerts.nodes.find(x=>x.id===n.id);return ['alert:'+n.id,{name:c.name,caption:providerOf(alerts.providers,c.provider)?.label||c.provider}]}),
   ...layout.domains.map(n=>['domain:'+n.id,{name:n.id,caption:DOMAIN_WORD[nodeStatus(n.id)]}]),

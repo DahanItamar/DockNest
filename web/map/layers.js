@@ -2,7 +2,7 @@ import {age} from '../age.js';
 
 export const LAYERS=[['apps','Apps'],['backups','Backups'],['domains','Domains'],['alerts','Alerts']];
 export const NOTES={
- backups:'Backups layer: each app shows its last backup. Dotted lines go to where the backup is kept.',
+ backups:'Backups layer: each app shows its last backup. Lines go to where the backup is kept.',
  domains:'Domains layer: each domain is drawn to the server it points at.',
  alerts:'Alerts layer: alert channels and the lines that feed them.',
 };

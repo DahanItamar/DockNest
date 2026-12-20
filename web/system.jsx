@@ -1,7 +1,7 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {IconDots,IconChevronRight,IconChevronDown} from '@tabler/icons-react';
+import {IconDots,IconChevronRight} from '@tabler/icons-react';
 import {statusState} from './status-state.js';
-import {CheckCircle2,Loader,Clock,Hourglass,CircleX,TriangleAlert,InfoCircle} from './icons.jsx';
+import {CheckCircle2,Loader,Clock,Hourglass,CircleX,TriangleAlert,InfoCircle,ChevronDown} from './icons.jsx';
 import {IconCheck,IconX} from '@tabler/icons-react';
 
 const STATES={
@@ -60,8 +60,8 @@ export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,
   else if(e.key==='Tab')setOpen(false);
  };
  return <span className="overflow-menu" ref={root} onKeyDown={open?key:undefined}>
-  <button type="button" ref={trigger} className={text?'link-action':'icon-button small'} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open?id:undefined} disabled={disabled} onClick={()=>setOpen(!open)} onKeyDown={e=>{if(e.key==='ArrowDown'&&!open){e.preventDefault();setOpen(true)}}}><TriggerIcon size={text?18:20} stroke={text?1.75:2} aria-hidden="true"/>{text}{text&&<IconChevronDown size={16} stroke={1.75} aria-hidden="true"/>}</button>
-  {open&&<div className={'overflow-menu-list'+(up?' up':'')} role="menu" id={id} aria-label={label} ref={list}>{items.map(({label:text,name,icon:Icon,onSelect,disabled:off})=><button type="button" role="menuitem" key={text} aria-label={name} disabled={off} onClick={()=>{setOpen(false);trigger.current?.focus();onSelect();}}>{Icon&&<Icon size={18} stroke={1.75} aria-hidden="true"/>}{text}</button>)}{note&&<p className="overflow-menu-note">{note}</p>}</div>}
+  <button type="button" ref={trigger} className={text?'link-action':'icon-button small'} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open?id:undefined} disabled={disabled} onClick={()=>setOpen(!open)} onKeyDown={e=>{if(e.key==='ArrowDown'&&!open){e.preventDefault();setOpen(true)}}}><TriggerIcon size={text?18:20} stroke={text?1.75:2} aria-hidden="true"/>{text}{text&&<ChevronDown size={16} stroke={1.75} aria-hidden="true"/>}</button>
+  {open&&<div className={'overflow-menu-list'+(up?' up':'')} ref={list}><div role="menu" id={id} aria-label={label}>{items.map(({label:text,name,icon:Icon,onSelect,disabled:off})=><button type="button" role="menuitem" key={text} aria-label={name} disabled={off} onClick={()=>{setOpen(false);trigger.current?.focus();onSelect();}}>{Icon&&<Icon size={18} stroke={1.75} aria-hidden="true"/>}{text}</button>)}</div>{note&&<p className="overflow-menu-note">{note}</p>}</div>}
  </span>;
 }
 

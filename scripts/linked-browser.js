@@ -105,6 +105,25 @@ async function appsPage(open, options) {
   await context.close();
 }
 
+async function showOnMap(open, options) {
+  const {context, page} = await start(open, linkedState(), {...options, layer: 'backups'});
+  const nav = name => page.getByRole('navigation', {name: 'Main navigation'}).getByRole('button', {name, exact: true});
+  await nav('Apps & Schedules').click();
+  await page.getByRole('article', {name: 'Demo Shop'}).getByRole('button', {name: 'Back up now'}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Show on Map'}).click();
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio', {name: 'Apps', exact: true}).isChecked(), true, 'Show on Map switches to the Apps layer');
+  await page.locator('.map-canvas.impact').waitFor({state: 'attached'});
+  assert.equal(await page.locator('.map-lines path.link.lit').count(), 2, 'the app and its links are lit');
+  assert.equal(await page.evaluate(() => localStorage.getItem('docknest-map-layer:u1')), 'backups', 'the saved layer is not changed');
+  await nav('Apps & Schedules').click();
+  await nav('Map').click();
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio', {name: 'Backups', exact: true}).isChecked(), true, 'a later visit opens the saved layer');
+  assert.equal(await page.locator('.map-canvas.impact').count(), 0, 'and does not select the app again');
+  await context.close();
+}
+
 async function moveReview(open, options) {
   const {context, page} = await start(open, linkedState(), options);
   await openApp(page, 'ledger');
@@ -157,6 +176,7 @@ export async function linkedChecks({open, fits, scheme}) {
   await mapLines(open, options);
   await states(open, options);
   await appsPage(open, options);
+  await showOnMap(open, options);
   await moveReview(open, options);
   await unscannedMove(open, options);
   await phone(open, options, fits);

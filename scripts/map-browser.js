@@ -767,6 +767,7 @@ async function layersFlow(scheme){
  {
   const {context,page}=await open({scheme});
   await page.locator('.map-site').first().waitFor();
+  await page.getByRole('radio',{name:'Alerts',exact:true}).waitFor({state:'attached'});
   const names=await page.getByRole('radio').evaluateAll(l=>l.map(e=>e.parentElement.innerText.trim()));
   assert.deepEqual(names,['Apps','Backups','Alerts'],'only the layers this person can use are offered');
   assert.equal(await page.getByRole('radio',{name:'Apps',exact:true}).isChecked(),true,'Apps is the default layer');
@@ -798,7 +799,7 @@ async function layersFlow(scheme){
   const svgText=await readFile(await svg.path(),'utf8');
   for(const word of ['media-box','shop.example.com','nas-backup','offsite-s3'])assert.ok(svgText.includes(word),'the SVG names '+word);
   assert.ok(!/b\.example\.invalid|a\.example\.invalid|root@/.test(svgText),'no addresses or users in the file');
-  assert.ok(svgText.includes('stroke-dasharray'),'backup lines are dashed');
+  assert.ok(!svgText.includes('stroke-dasharray'),'backup lines are solid, like on screen');
   assert.ok((svgText.match(/<image /g)||[]).length>0&&!/href="https?:/.test(svgText),'icons are embedded as data URLs');
   assert.equal(await page.getByRole('menuitem').count(),0,'the menu closed');
   const node=page.locator('.map-storage[data-node="storage:t1"]'),place=()=>node.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
@@ -826,7 +827,7 @@ async function layersFlow(scheme){
 }
 async function glideTest(scheme){
  resetAlerts(true);
- const {context,page}=await open({scheme,appState:alertState,motion:true});
+ const {context,page}=await open({scheme,appState:alertState,motion:true,layer:'alerts'});
  await page.locator('.map-site[data-site="s2"]').waitFor();await page.getByRole('button',{name:'Fit to screen'}).click();
  const node=page.locator('.map-site[data-site="s2"]'),before=await node.boundingBox();
  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+120,before.y+before.height/2+80,{steps:6});await page.mouse.up();

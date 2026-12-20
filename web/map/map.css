@@ -321,8 +321,8 @@
 .map-root .cx-stack button{width:100%;min-height:44px;white-space:nowrap}
 @media(prefers-reduced-motion:reduce){.map-root .map-alert .cx-del{transition:none}.map-root .map-undo{animation:none}}
 .map-root .map-toolbar .map-layers{margin-right:auto;grid-template-columns:repeat(4,auto);max-width:100%}
-.map-root .map-layers label{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;white-space:nowrap}
-@media(max-width:767px){.map-root .map-toolbar .map-layers{width:100%;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.map-root .map-layers label{padding:10px 4px;min-height:44px;box-sizing:border-box}}
+.map-root .map-layers label{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:var(--dn-space-2) var(--dn-space-3);white-space:nowrap}
+@media(max-width:767px){.map-root .map-toolbar .map-layers{width:100%;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.map-root .map-layers label{padding:var(--dn-space-2) var(--dn-space-1);min-height:44px;box-sizing:border-box}}
 
 .map-root .map-panel-body,.map-root .map-dialog-body{gap:16px}
 .map-root .map-panel-sub{padding-bottom:0}
