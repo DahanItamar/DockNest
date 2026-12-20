@@ -58,8 +58,10 @@ The limit is checked after each backup and copy, and during DockNest's regular m
 when:
 
 - the newest backups alone need more than the limit ("Can't stay under the limit safely"),
-- the storage cannot be reached, or a copy that a main package relies on cannot be confirmed on its storage, or
-- the storage refuses a delete (append-only SFTP or S3 Object Lock).
+- the storage cannot be reached,
+- the storage refuses a delete (append-only SFTP or S3 Object Lock), or
+- a main package that would be removed, or the copy it relies on, is missing or has a different size. Run a storage
+  check to find which backup.
 
 Each case raises one "Space limit not met" alert. A delete the storage refused is not retried later by the limit or by
 retention: the backup stays until a later check deletes it with the limit still in place. When the limit is raised or

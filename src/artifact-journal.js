@@ -119,8 +119,9 @@ function markMainRemoved(backup,keptOn){
 export async function removeMainPackage(backupId,keptOn){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId),kept=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn);
  if(!backup||mainRemoved(backupId)||!kept)return {removed:false};
- let sizes;try{sizes=[Number((await statFile(backup.path)).size),Number((await statFile(kept.path)).size)];}catch{return {removed:false};}
- if(sizes[0]!==sizes[1])return {removed:false};
+ const sizes=[];
+ for(const file of [backup.path,kept.path]){try{sizes.push(Number((await statFile(file)).size));}catch(error){return missing(error)?{removed:false,mismatch:true}:{removed:false};}}
+ if(sizes[0]!==sizes[1])return {removed:false,mismatch:true};
  if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
  try{if(await fileExists(backup.path))await removeFile(backup.path);}
  catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}

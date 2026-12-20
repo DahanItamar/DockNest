@@ -83,7 +83,7 @@ async function step(action, targetId, prefix) {
   if (!backup) return 'gone';
   const current = actionFor(backup, targetId, prefix);
   if (current.kind !== action.kind || owned(backup.id) || guarded(backup, newestOn(targetId, prefix))) return 'changed';
-  if (action.kind === 'main') { const result = await removeMainPackage(backup.id, current.keptOn); return result.removed ? 'done' : result.refused ? 'refused' : 'unreachable'; }
+  if (action.kind === 'main') { const result = await removeMainPackage(backup.id, current.keptOn); return result.removed ? 'done' : result.refused ? 'refused' : result.mismatch ? 'mismatch' : 'unreachable'; }
   if (action.kind === 'copy') {
     const copy = db.prepare("SELECT * FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backup.id, targetId);
     if ((await deleteCopyFiles(copy)).deferred) { restoreCopyDeletion(copy); return 'refused'; }
