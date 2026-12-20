@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {layoutMap,METRICS} from '../web/map/layout.js';
-import {linkPairs,linksOf,scanState,reasonOf,hubLine,unownedLine,linkSummary,warningsFor} from '../web/linked/linked.js';
+import {linkPairs,linksOf,scanState,reasonOf,hubLine,unownedLine,linkSummary,warningsFor,networkLines,scanNoteFor,impactFor,SCAN_NOTE} from '../web/linked/linked.js';
 
 const sites=['a','b','c','d'].map(id=>({id,serverId:'s1',name:'App '+id.toUpperCase()}));
 const nameOf=id=>sites.find(site=>site.id===id)?.name||'';
@@ -83,4 +83,43 @@ test('no warning for network-only links, hubs or apps without links',()=>{
  assert.deepEqual(warningsFor(only,sites[2],nameOf,'backup'),[]);
  assert.deepEqual(warningsFor(null,sites[0],nameOf,'backup'),[]);
  assert.deepEqual(warningsFor(appLinks,sites[1],nameOf,'backup').map(item=>item.app.name),['App D','App A']);
+});
+
+test('edit, remove and heal warnings end with their own consequence',()=>{
+ const edit=warningsFor(appLinks,sites[0],nameOf,'edit'),remove=warningsFor(appLinks,sites[0],nameOf,'remove'),heal=warningsFor(appLinks,sites[0],nameOf,'heal');
+ assert.deepEqual(edit.map(item=>item.id),['a~b','unowned:cache-1']);
+ assert.match(edit[0].after,/a change here may affect it/);
+ assert.match(remove[0].after,/removing this app may break it/);
+ assert.match(remove[1].after,/removing it may affect what uses it/);
+ assert.match(heal[0].after,/restarting it may briefly interrupt it/);
+ assert.match(heal[1].after,/restarting it may affect it/);
+});
+
+test('network links and hubs are information lines, never warnings',()=>{
+ const lines=networkLines(appLinks,sites[0],nameOf);
+ assert.deepEqual(lines.map(line=>line.id),['a~c','hub:proxy']);
+ assert.equal(lines[0].before+lines[0].app.name+lines[0].after,'App A is on the network web with App C.');
+ assert.equal(lines[1].before+lines[1].after,'On the shared network proxy with 3 other apps.');
+ assert.equal(lines[1].app,null);
+ assert.deepEqual(networkLines(null,sites[0],nameOf),[]);
+ assert.equal(warningsFor(appLinks,sites[2],nameOf,'edit').length,0);
+});
+
+test('scan note appears unless the last scan was complete',()=>{
+ assert.equal(scanNoteFor(appLinks),'');
+ assert.equal(scanNoteFor(null),SCAN_NOTE);
+ assert.equal(scanNoteFor({checkedAt:null,partial:false}),SCAN_NOTE);
+ assert.equal(scanNoteFor({...appLinks,partial:true}),SCAN_NOTE);
+ assert.match(SCAN_NOTE,/Linked apps unknown, scan the server/);
+});
+
+test('impact bundles warnings, network lines and the scan note',()=>{
+ const full=impactFor(servers,sites[0],nameOf,'edit');
+ assert.equal(full.items.length,2);
+ assert.equal(full.info.length,2);
+ assert.equal(full.scan,'');
+ const unscanned=impactFor([{id:'s1',appLinks:{checkedAt:null,partial:false,links:[],unowned:[],hubs:[]}}],sites[0],nameOf,'heal');
+ assert.deepEqual({items:unscanned.items,info:unscanned.info},{items:[],info:[]});
+ assert.equal(unscanned.scan,SCAN_NOTE);
+ assert.deepEqual(impactFor([],sites[0],nameOf,'remove'),{items:[],info:[],scan:SCAN_NOTE});
 });

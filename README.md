@@ -60,7 +60,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 | **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, a restore check before a move, and a scheduled storage check that finds damaged or missing backups. |
 | **Watch** | Jobs page with progress, a step timeline and plain-language errors, plus a month calendar of results and planned backups. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
 | **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
-| **Run your servers** | Map, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps and client PDF reports. |
+| **Run your servers** | Map, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps with an impact preview, Map layers and PNG/SVG export, and client PDF reports. |
 | **Stay secure** | Encrypted backups, S3 Object Lock, append-only SFTP, pinned SSH host keys and sign-in with an authenticator app. |
 
 Full list: [Features](docs/features.md). What changed in each version: [changelog](CHANGELOG.md) and [release notes](https://github.com/DahanItamar/DockNest/releases).
