@@ -67,6 +67,7 @@ saved token can never be pointed at a new server by editing the server alone.
 | `server.unreachable` | A server's SSH port did not answer twice in a row (checked every 5 minutes) | Same server: at most once per 6 hours |
 | `server.disk_low` | A server has less than 5 GB free, or more than 90 percent used when its size is known | Same server: at most once per 24 hours |
 | `update.available` | The update check found a newer release (only if update checks are on) | Once per release |
+| `storage.protection_lost` | A storage destination that was proven protected from deletes is no longer (Object Lock off or ended, append-only lost) or can no longer be proven. DockNest lines only, not ticked by default. See [delete protection](storage-backends.md#delete-protection) | Once per change |
 | `restore_test.failed`, `restore_test.couldnt_run`, `restore_test.recovered`, `restore_test.needs_you` | Restore tests, see [restore-tests.md](restore-tests.md) | Once per test |
 | `backup.copy_failed` | The first failed attempt of a backup copy (DockNest keeps retrying for 7 days) | Once per copy |
 | `backup.copy_recovered` | A copy that failed earlier was saved | Once per copy |
