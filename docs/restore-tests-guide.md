@@ -117,6 +117,28 @@ checks to cover more.
 Each test lists its steps with times: Check space, Copy backup, Restore copy, Start containers, Check health and
 Clean up. A failed step shows one plain sentence about why.
 
+### Files and permissions
+
+After **Restore copy**, DockNest compares the restored files with the backup: owner, group, permissions, file
+type, link targets and hard links. It only looks at file details. It never opens a file, follows a link or
+changes anything.
+
+- **Match:** the step shows a green check and how many files it compared.
+- **Differences:** the step shows a yellow warning, for example "3 differences: 1 owner, 1 group, 1 permission
+  change". **Show differences** lists up to 20 of them with the path, the value in the backup and the value after
+  the restore. Differences do not fail the test. Check that the app can still read these files after a real
+  restore.
+- **Removed on purpose:** DockNest removes setuid, setgid and file capabilities from restored files for safety. The
+  step lists them as expected, for example "setuid removed on 1 file (expected)". They are not differences.
+- **Very large apps:** the check stops after 2 million entries or 2 minutes, counting the time to read the backup's
+  file list, and says so.
+- **Replaced folders:** when a folder in the backup is a link or a file after the restore, the files that were inside
+  it count as missing. DockNest never looks through the link.
+- **Rootless Docker:** owners are compared after DockNest maps them to the test server, so a rootless server does
+  not show every file as a difference.
+
+Paths are shown relative to the container folder. Owners and groups are shown as numbers.
+
 Each backup shows its newest test result in the library, and each app shows its **Last test** result. A failed
 test also appears as a red alert on the Overview, and every test appears in **Jobs** with its steps.
 

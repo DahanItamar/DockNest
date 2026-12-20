@@ -239,7 +239,7 @@ try {
       await dialog.getByRole('button', { name: 'Test & connect' }).click();
       await page.getByText('Storage connected.').first().waitFor();
       assert.equal(await page.locator('.storage-card', { hasText: 'Google Drive' }).count(), 2);
-      assert.match(await page.locator('.storage-card', { hasText: 'Google Drive' }).first().innerText(), /Append-only[\s\S]*Not available on Google Drive/);
+      assert.match(await page.locator('.storage-card', { hasText: 'Google Drive' }).first().innerText(), /Delete protection[\s\S]*Not protected/);
     }
     await context.close(); oauth.endAll();
   }

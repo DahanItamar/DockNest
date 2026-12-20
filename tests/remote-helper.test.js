@@ -183,3 +183,8 @@ test('Podman image names: only the exact ID-derived name of the archive own imag
  if(result.error?.code==='ENOENT')throw new Error('Python3 is required for image name verification');
  assert.equal(result.status,0,result.stderr||result.error?.message);
 });
+test('restore test files check: owners, groups, modes and links are compared read-only, privilege strips are expected',()=>{
+ const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_ownership.py'],{encoding:'utf8'});
+ if(result.error?.code==='ENOENT')throw new Error('Python3 is required for restore test file checks');
+ assert.equal(result.status,0,result.stderr||result.error?.message);
+});

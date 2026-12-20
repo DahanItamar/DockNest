@@ -70,7 +70,7 @@ test('cloud drives: masked account, honest semantics, folder and address checks'
   assert.equal(maskAccount('fixture'), 'fi•••');
   assert.equal(maskAccount(null), '');
   const drive = { kind: 'rclone', backend: 'drive', semantics: { appendOnly: false, trash: true }, capacity_bytes: 0 };
-  assert.deepEqual(driveFacts(drive), { appendOnly: 'Not available on Google Drive', trashNote: 'Deleted backups go to the Google Drive trash first. That is a soft safety net, not protection.', capacity: 'Not reported' });
+  assert.deepEqual(driveFacts(drive), { trashNote: 'Deleted backups go to the Google Drive trash first. That is a soft safety net, not protection.', capacity: 'Not reported' });
   assert.equal(driveFacts({ kind: 'local', semantics: { trash: false }, capacity_bytes: 0 }).trashNote, '');
   assert.deepEqual(stateOf({ needsReconnect: true, status: 'needs_reconnect' }), { state: 'failed', label: 'Needs sign-in' });
   assert.equal(stateOf({ status: 'connected' }).state, 'success');

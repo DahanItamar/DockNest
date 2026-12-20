@@ -10,6 +10,8 @@ const BEFORE_LIMITER = [
   "app.get('/api/version',",
   "app.get('/api/updates/progress',",
   "app.use('/api', lockMiddleware(updates));",
+  "app.use('/api', apiTokenGate(tokenGuards));",
+  "app.use('/api/automation', automationRoutes(tokenGuards));",
   "app.use('/api', session);",
   "app.use('/api/auth', auth);",
 ];

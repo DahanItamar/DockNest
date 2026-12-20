@@ -13,6 +13,7 @@ import * as rclone from './rclone.js';
 import * as folder from './folder.js';
 import { settingsOf,loadSecrets } from './rclone-state.js';
 import { writeMode,keptError,markDeletesRefused,recordLeftovers } from './write-mode.js';
+import { recordObjectLock,settleProtection } from './protection.js';
 export { keptByStorage,KEPT_BY_STORAGE,KEPT_UNTIL_RETEST } from './write-mode.js';
 
 export const adapters={sftp,s3,rclone,folder};
@@ -110,7 +111,7 @@ export async function removeFile(file){
  try{return await adapter.removeFile(options,value);}
  catch(error){
   if(options.mode!=='sftp'||options.id==='env'||error?.code!==3)throw error;
-  markDeletesRefused(options.id);if(temporaryName(value))recordLeftovers(options.id,[file]);
+  markDeletesRefused(options.id);settleProtection(options.id);if(temporaryName(value))recordLeftovers(options.id,[file]);
   throw keptError();
  }
 }
@@ -123,7 +124,13 @@ export async function removeDirectory(directory){
 export async function renameFile(from,to){
  if(!isRemoteFile(from)&&!isRemoteFile(to))return local.renameFile(from,to);
  const a=parseRemote(from),b=parseRemote(to);if(a.options.id!==b.options.id)throw new Error('Cannot publish across storage destinations');
- return a.adapter.renameFile(a.options,a.value,b.value);
+ const published=await a.adapter.renameFile(a.options,a.value,b.value);
+ if(a.options.mode==='s3'&&a.options.id!=='env')notePublished(a.options.id,published);
+ return published;
+}
+function notePublished(targetId,published){
+ try{recordObjectLock(targetId,published);settleProtection(targetId);}
+ catch(error){console.error(`Storage: lock evidence not saved (${error.code??error.name})`);}
 }
 export async function storedHash(file){const hash=createHash('sha256');for await(const chunk of await openRead(file))hash.update(chunk);return hash.digest('hex');}
 export async function publishVerified(file,published,sha256){
@@ -134,16 +141,42 @@ export async function publishVerified(file,published,sha256){
 }
 const mainOnly=' AND id NOT IN (SELECT backup_id FROM backup_main_removed)';
 export const copyBytesOn=targetId=>db.prepare("SELECT COALESCE(SUM(b.size),0) AS bytes FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status='verified'").get(targetId).bytes;
-function managedBytes(options){
+export function managedBytes(options){
  if(options.mode==='local')return db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE "+schemes.map(()=>'path NOT LIKE ?').join(' AND ')+mainOnly).get(...schemes.map(scheme=>scheme+':%')).bytes;
  let bytes=db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE path LIKE ?'+mainOnly).get(targetPrefix(options)+'%').bytes+copyBytesOn(options.id);
  bytes+=db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM manager_backups WHERE status='completed' AND target_id=?").get(options.id).bytes;
  if(options.id==='env')bytes+=db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM backups WHERE path LIKE ?'+mainOnly).get(options.mode+':/%').bytes;
  return bytes;
 }
+export async function managedRootReachable(options){
+ if(options.mode==='local')return local.readiness();
+ const adapter=remoteOf(options);
+ if(options.mode==='s3')return adapter.readiness(options);
+ return adapter.statFolder(options,backupRoot(options.root));
+}
 export async function storageCapacity({maxAgeMs=0,options=activeStorage()}={}){
  if(options.mode==='unconfigured')return {used:null,total:0,available:null,managedBytes:0,backend:'unconfigured',capacitySource:'none',name:'Connect a storage destination'};
  if(options.mode==='local')return {...await local.capacity(),managedBytes:managedBytes(options)};
  const bytes=managedBytes(options);
  return {...await remoteOf(options).capacity(options,{maxAgeMs,managedBytes:bytes}),managedBytes:bytes};
+}
+export const capacityViewLimits={timeoutMs:8000};
+const problemOf=error=>error?.code==='FOLDER_UNMOUNTED'?'unmounted':error?.code==='FOLDER_OTHER_DISK'?'other_disk':['FOLDER_MISSING','ENOENT','ENOTDIR'].includes(error?.code)?'missing':['FOLDER_NOT_RESPONDING','STORAGE_NOT_RESPONDING'].includes(error?.code)?'not_responding':'unreachable';
+function unavailableCapacity(options,problem){
+ let bytes=null;try{bytes=managedBytes(options);}catch{}
+ return {used:null,total:null,available:null,managedBytes:bytes,backend:options.mode,targetId:options.id,...(options.name?{name:options.name}:{}),capacitySource:'unavailable',estimated:false,unavailable:true,problem};
+}
+export async function storageCapacityView({maxAgeMs=0}={}){
+ let options;
+ try{options=activeStorage();}
+ catch{
+  const row=db.prepare("SELECT t.id,t.name,t.auth_type FROM settings s JOIN storage_targets t ON t.id=s.value WHERE s.key='backup_storage_target'").get();
+  return row?unavailableCapacity({id:row.id,mode:targetMode(row),name:row.name},'settings'):{used:null,total:null,available:null,managedBytes:null,backend:'unknown',capacitySource:'unavailable',estimated:false,unavailable:true,problem:'removed',name:'Removed destination'};
+ }
+ let timer;
+ try{
+  const capacity=await Promise.race([storageCapacity({maxAgeMs,options}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(new Error('Storage did not respond'),{code:'STORAGE_NOT_RESPONDING'})),capacityViewLimits.timeoutMs);timer.unref?.();})]);
+  return capacity.capacitySource==='unavailable'?{...capacity,unavailable:true,problem:'unreachable'}:capacity;
+ }catch(error){return unavailableCapacity(options,problemOf(error));}
+ finally{clearTimeout(timer);}
 }

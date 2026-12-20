@@ -418,3 +418,37 @@ test('Recovery Guide: the emergency tool is fetched from the recorded path and c
   const legacy = unwrap(installCommands({ version: '3.0.0', kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/k.dkit' }, storage: sftp, reveal: revealer(), emergency: { kit: { targetId: 't', path: '/srv/BACKUP/docknest-recovery/emergency/emergency_0123456789abcdef_x--y.dkem' } } }).map(step => step.command).join('\n'));
   assert.match(legacy, /emergency\/emergency-open\.js'?$/m); assert.doesNotMatch(legacy, /sha256sum -c/); assert.match(legacy, /^node emergency-open\.js open \. \/root\/docknest-kit-files\/opened$/m, 'no recorded hash: the earlier command');
 });
+test('delete protection: append-only is Protected from its last test, a normal box is Not protected, and a box never or no longer verified is Unknown', async () => {
+  const api = session(), protectionOf = async targetId => (await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId).protection;
+  const lost = targetId => db.prepare("SELECT detail FROM audit_events WHERE action='storage.protection_lost' AND target=?").all(targetId).map(row => JSON.parse(row.detail));
+  const { targetId } = sftpTarget('Protection box');
+  assert.deepEqual(await protectionOf(targetId), { state: 'unknown', reason: 'not-checked', checkedAt: null, mode: null, days: null });
+  appendOnly();
+  assert.equal((await api('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
+  const shielded = await protectionOf(targetId);
+  assert.equal(shielded.state, 'protected'); assert.equal(shielded.reason, 'append-only'); assert.ok(shielded.checkedAt);
+  const removalsBefore = removals().length, requestsBefore = fixture.events.length;
+  for (let index = 0; index < 3; index++) await protectionOf(targetId);
+  assert.equal(fixture.events.length, requestsBefore, 'reading the protection never probes the storage again');
+  assert.equal(removals().length, removalsBefore);
+  writeModes.markUnverified(targetId);
+  assert.equal((await api('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
+  assert.equal((await protectionOf(targetId)).state, 'protected', 'a passing test verifies it again');
+  Object.assign(fixture.denied, { setstat: false });
+  assert.notEqual((await api('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
+  assert.deepEqual([(await protectionOf(targetId)).state, (await protectionOf(targetId)).reason], ['unknown', 'append-only-unverified']);
+  assert.deepEqual(lost(targetId), [{ to: 'unknown', reason: 'append-only-unverified' }], 'losing the verified append-only state is recorded once for the alert');
+  normal();
+  assert.equal((await api('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
+  assert.deepEqual([(await protectionOf(targetId)).state, (await protectionOf(targetId)).reason], ['not-protected', 'deletes-allowed']);
+  assert.equal(lost(targetId).length, 1, 'Unknown to Not protected is not a second loss');
+});
+
+test('delete protection: an SFTP box that refuses a delete without a test is Unknown, not Protected', async () => {
+  normal();
+  const { targetId } = sftpTarget('Refusing box');
+  writeModes.recordWriteMode(targetId, 'normal');
+  writeModes.markDeletesRefused(targetId);
+  const api = session(), listed = (await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId);
+  assert.deepEqual([listed.protection.state, listed.protection.reason], ['unknown', 'deletes-refused']);
+});

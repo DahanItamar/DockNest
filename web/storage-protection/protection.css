@@ -1,0 +1,4 @@
+.storage-card-content>p.sp-note{font-family:var(--dn-font-sans);font-size:var(--fs-caption);line-height:var(--lh-caption);margin:0;overflow-wrap:anywhere}
+.sp-note a{display:inline-flex;align-items:center;gap:4px;color:var(--link);font-weight:500}
+.sp-row dd .status{white-space:normal;text-align:right;align-items:flex-start}
+.sp-row dd .status-icon{flex:none;margin-top:2px}

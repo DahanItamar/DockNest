@@ -202,7 +202,8 @@ test('detail matches the contract; cancel, clean-up retry and acknowledge follow
   answers = {};
   assert.equal(row.result, 'failed'); assert.equal(row.cleanup, 'failed');
   const detail = (await json(await operator('GET', '/restore-tests/' + testId))).body;
-  assert.deepEqual(Object.keys(detail).sort(), ['backupCapturedAt', 'backupId', 'cancelRequested', 'checks', 'cleanup', 'createdAt', 'deadlineAt', 'failedStep', 'finishedAt', 'id', 'limits', 'reason', 'restoreSeconds', 'result', 'serverId', 'serverName', 'siteId', 'source', 'startedAt', 'state', 'steps', 'totalSeconds', 'trigger']);
+  assert.deepEqual(Object.keys(detail).sort(), ['backupCapturedAt', 'backupId', 'cancelRequested', 'checks', 'cleanup', 'createdAt', 'deadlineAt', 'failedStep', 'finishedAt', 'id', 'limits', 'ownership', 'reason', 'restoreSeconds', 'result', 'serverId', 'serverName', 'siteId', 'source', 'startedAt', 'state', 'steps', 'totalSeconds', 'trigger']);
+  assert.equal(detail.ownership, null, 'a failed test has no files comparison');
   assert.equal(detail.source, null, 'a test of the main package whose upload named no source');
   assert.equal(detail.state, 'needs_cleanup'); assert.equal(detail.failedStep, 'start_containers'); assert.equal(detail.backupId, backupId);
   assert.equal(detail.reason, 'web stopped after it started (exit code 1).');

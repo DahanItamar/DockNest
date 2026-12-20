@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthGrid, shiftMonth, dayState, dayAnnouncement, monthIsEmpty, todayIn, addDays, WORDS } from '../web/calendar/calendar-model.js';
+import { monthGrid, shiftMonth, dayState, dayAnnouncement, monthIsEmpty, daySummary, todayIn, addDays, WORDS } from '../web/calendar/calendar-model.js';
 
 const day = (date, counts = {}) => ({ date, succeeded: 0, failed: 0, review: 0, planned: 0, ...counts });
 
@@ -61,4 +61,13 @@ test('an empty month is recognised', () => {
   assert.equal(monthIsEmpty([day('2026-12-01'), day('2026-12-02')], '2026-12-20'), true);
   assert.equal(monthIsEmpty([day('2026-12-01'), day('2026-12-02', { review: 1 })], '2026-12-20'), false);
   assert.equal(monthIsEmpty([day('2026-12-21', { planned: 1 })], '2026-12-20'), false);
+});
+
+test('the day summary counts finished runs only', () => {
+  const run = state => ({ state });
+  assert.equal(daySummary([]), 'No backups');
+  assert.equal(daySummary([run('succeeded'), run('failed'), run('scheduled'), run('scheduled')]), '1 of 2 failed');
+  assert.equal(daySummary([run('succeeded'), run('succeeded'), run('scheduled'), run('scheduled'), run('scheduled')]), '2 finished');
+  assert.equal(daySummary([run('review')]), '1 finished');
+  assert.equal(daySummary([run('scheduled'), run('scheduled')]), '2 scheduled');
 });

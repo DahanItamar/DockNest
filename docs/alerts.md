@@ -67,10 +67,14 @@ saved token can never be pointed at a new server by editing the server alone.
 | `server.unreachable` | A server's SSH port did not answer twice in a row (checked every 5 minutes) | Same server: at most once per 6 hours |
 | `server.disk_low` | A server has less than 5 GB free, or more than 90 percent used when its size is known | Same server: at most once per 24 hours |
 | `update.available` | The update check found a newer release (only if update checks are on) | Once per release |
+| `storage.protection_lost` | A storage destination that was proven protected from deletes is no longer (Object Lock off or ended, append-only lost) or can no longer be proven. DockNest lines only, not ticked by default. See [delete protection](storage-backends.md#delete-protection) | Once per change |
 | `restore_test.failed`, `restore_test.couldnt_run`, `restore_test.recovered`, `restore_test.needs_you` | Restore tests, see [restore-tests.md](restore-tests.md) | Once per test |
 | `backup.copy_failed` | The first failed attempt of a backup copy (DockNest keeps retrying for 7 days) | Once per copy |
 | `backup.copy_recovered` | A copy that failed earlier was saved | Once per copy |
 | `backup.copy_gave_up` | A copy still failed after 7 days of retries (it can be retried in DockNest) | Once per copy |
+| `backup.damaged` | The storage check found a backup or copy of an app damaged or missing, see [storage-check.md](storage-check.md) | Once per check and app, again only when the result changes; damage that breaks incremental backups built on it is a separate alert |
+| `storage.check_couldnt_run` | The storage check could not reach a storage destination; nothing was changed | Once per check and destination |
+| `storage.limit_unmet` | A storage destination's space limit cannot be met safely, the storage could not be reached or refused a delete, or a backup there does not match its copy | Once per change of reason |
 | `certificate.expiring` | An app's TLS certificate expires within the warning days (14 by default), or has expired | Once per certificate, expiry date and stage (expires soon, then expired) |
 | `certificate.renewal_failed` | certbot's newest renewal run for an app's certificate failed | Once per failed certbot run; a later failed run alerts again |
 | `config.changed` | An app's Compose, env or configuration files (or a key in them) differ from known-good, seen at a readiness check, discovery or backup. See [keys-safe.md](keys-safe.md) | Once per new set of fingerprints |

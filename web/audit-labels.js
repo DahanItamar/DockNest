@@ -8,9 +8,10 @@ const ACTIONS={
  'restore.enqueue':'Restore queued','restore.completed':'Restore completed','restore.failed':'Restore failed',
  'server.create':'Server added','server.update':'Server updated','server.details_updated':'Server details updated','server.test':'Server tested','server.connected':'Server connected','server.key_prepared':'Server key prepared','server.cleanup':'Server cleaned up','coverage.skip':'Item skipped in coverage','coverage.unskip':'Item unskipped in coverage',
  'site.create':'App added','site.update':'App updated','site.removed':'App removed','site.restore_decision':'Restore check answer saved','site.restore_decision_removed':'Restore check answer removed','policy.update':'Schedule updated','settings.backup_defaults':'Backup defaults changed',
- 'storage.connected':'Storage connected','storage.selected':'Storage selected','storage.test':'Storage tested',
- 'storage.write_mode':'Storage write mode detected','storage.write_mode_unverified':'Append-only not verified','storage.delete_refused':'Storage refused a delete','storage.leftovers_kept':'Storage kept leftover files','storage.kept_released':'Kept backups released for retention','storage.probe_kept':'Storage kept test files','retention.kept_by_storage':'Backup kept by append-only storage','backup.copy_kept_by_storage':'Copy kept by append-only storage',
+ 'storage.connected':'Storage connected','storage.folder_confirmed':'Storage folder confirmed as the right disk','storage.lost_files_forgotten':'Records of unreachable folder files removed','storage.selected':'Storage selected','storage.test':'Storage tested',
+ 'storage.write_mode':'Storage write mode detected','storage.protection_lost':'Storage delete protection lost','storage.write_mode_unverified':'Append-only not verified','storage.delete_refused':'Storage refused a delete','storage.leftovers_kept':'Storage kept leftover files','storage.kept_released':'Kept backups released for retention','storage.probe_kept':'Storage kept test files','retention.kept_by_storage':'Backup kept by append-only storage','backup.copy_kept_by_storage':'Copy kept by append-only storage',
  'maintenance.design':'Maintenance page designed','maintenance.set':'Maintenance mode changed',
+ 'api_token.created':'API token created','api_token.revoked':'API token revoked','api_token.removed':'API token removed','api_token.used':'API token used','api_token.denied':'API token refused',
  'access.invitation_created':'Invitation created','access.invitation_revoked':'Invitation revoked','access.account_revoked':'Account revoked','access.universal_password_changed':'Shared password changed',
  'retention.deferred':'Retention deferred','retention.failed':'Retention failed','retention.reconciliation_pending':'Retention check pending','schedule.invalid':'Schedule invalid',
  'boot_recovery.installed':'Boot recovery installed','publication.reconciled':'Publication reconciled','publication.reconciliation_pending':'Publication check pending','publication.completed_package_review_required':'Publication needs review',
@@ -25,7 +26,8 @@ const SYSTEM={system:'System',worker:'Worker',scheduler:'Scheduler',administrato
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function auditActorLabel(actor,actors={}){
  if(!actor)return 'System';
- if(actors&&actors[actor])return actors[actor];
+ if(actors&&actors[actor])return /^token:/.test(actor)?'API token '+actors[actor]:actors[actor];
  if(SYSTEM[String(actor).toLowerCase()])return SYSTEM[String(actor).toLowerCase()];
+ if(/^token:[0-9a-f]{16}$/.test(actor))return 'API token';
  return UUID.test(actor)||actor.length>40?'Unknown user':actor;
 }
