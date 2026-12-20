@@ -164,6 +164,8 @@ try{
  db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(missingFolder,'Unmounted USB disk','folder.invalid',443,'','0'.repeat(64),'local',seal('{}'),'/docknest',0,'connected',now);
  db.prepare("INSERT INTO storage_target_settings VALUES(?,'folder',?)").run(missingFolder,JSON.stringify({path:missingPath,sameDisk:false}));
  db.prepare("INSERT INTO settings(key,value) VALUES('backup_storage_target',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(missingFolder);
+ db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at) VALUES('job-lost','site-1','backup','completed','completed',?,?,?)").run(now,now,now);
+ db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('backup-lost','site-1','job-lost',now,`folder:${missingFolder}:/docknest/shop/backup-lost.enc`,4096,'a'.repeat(64),'{}',0,1,now);
  page.on('response',response=>{if(new URL(response.url()).pathname==='/api/state')stateStatuses.push(response.status());});
  await page.reload();
  await page.getByRole('button',{name:'Storage',exact:true}).first().click();
@@ -176,13 +178,31 @@ try{
  await page.locator('.berry-sidebar-storage').getByText('Destination unavailable',{exact:true}).waitFor();
  await assert.rejects(stat(missingPath),error=>error.code==='ENOENT','The missing folder is never created');
  const {folderReads}=await import('../src/storage/folder.js'),savedReads={...folderReads};
- Object.assign(folderReads,{timeoutMs:50,stat:()=>new Promise(()=>{})});
+ let release;Object.assign(folderReads,{timeoutMs:50,realpath:()=>new Promise((_,reject)=>{release=()=>reject(Object.assign(new Error('Folder gone'),{code:'ENOENT'}));})});
  try{
   await page.reload();
   await page.getByRole('button',{name:'Storage',exact:true}).first().click();
   await missingCard.getByText('Folder not responding',{exact:true}).waitFor();
   await missingCard.getByText('check the disk and its connection',{exact:false}).waitFor();
- }finally{Object.assign(folderReads,savedReads);}
+ }finally{Object.assign(folderReads,savedReads);release?.();}
+ await page.reload();
+ await page.getByRole('button',{name:'Storage',exact:true}).first().click();
+ await missingCard.getByText('Folder not found',{exact:true}).waitFor();
+ await missingCard.getByRole('button',{name:'More actions for Unmounted USB disk'}).click();
+ await page.getByRole('menuitem',{name:'Remove Unmounted USB disk'}).click();
+ await missingCard.getByRole('button',{name:'Remove',exact:true}).click();
+ await missingCard.getByText('DockNest cannot reach the files in this folder, so it cannot delete them.',{exact:false}).waitFor();
+ assert.equal(await missingCard.getByRole('button',{name:'Delete copies'}).count(),0);
+ await missingCard.getByRole('button',{name:'Remove the records only'}).click();
+ const forgetPanel=missingCard.locator('[data-phase="forget"]');
+ await forgetPanel.getByText('Remove the records only?',{exact:true}).waitFor();
+ await forgetPanel.getByText('The files are not touched.',{exact:false}).waitFor();
+ if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'forget-lost-records.png')});
+ await forgetPanel.getByRole('button',{name:'Remove records'}).click();
+ await page.getByText('Removed the records of 1 backup, 0 copies and 0 recovery kits on Unmounted USB disk. No files were touched.',{exact:true}).waitFor();
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backups WHERE id='backup-lost'").get().n,0);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.lost_files_forgotten'").get().n,1);
+ await assert.rejects(stat(missingPath),error=>error.code==='ENOENT','Removing the records never creates the folder');
  assert.deepEqual(errors,[]);
- console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions and a missing or silent local folder. Fake S3 endpoint only.');
+ console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions, a missing or silent local folder, and removing the records of a lost folder. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}

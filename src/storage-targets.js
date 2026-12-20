@@ -13,6 +13,7 @@ import { fetchAccount } from './storage/account-info.js';
 import { loadSecrets, saveSettings, settingsOf } from './storage/rclone-state.js';
 import { rcloneRoutes, rcloneView, folderView } from './storage-rclone-routes.js';
 import { folderState } from './storage/folder.js';
+import { forgetLostFiles } from './artifact-journal.js';
 import { defaultTargetId } from './site-storage.js';
 import { trimTrailing } from '../shared/trim.js';
 
@@ -77,7 +78,7 @@ export async function testSaved(targetId,actor){
 const testView=result=>{const {probeLeftovers,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
 storageTargets.get('/',async(_req,res)=>{
  const targets=db.prepare('SELECT * FROM storage_targets ORDER BY created_at').all().map(safe);
- await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderState=await folderState(target.path);}));
+ await Promise.all(targets.filter(target=>target.kind==='local').map(async target=>{target.folderState=await folderState({id:target.id,folder:target.path,root:target.root});}));
  res.json({targets,activeTargetId:defaultTargetId()});
 });
 storageTargets.get('/:id/tree',(req,res)=>{
@@ -160,6 +161,15 @@ storageTargets.delete('/:id',requireRecentAuth,(req,res)=>{
  });
  if(removed.refused)return res.status(409).json({error:removed.refused,code:'destination_in_use',...removed.usage});
  res.json({id:target.id,removed:true});
+});
+storageTargets.post('/:id/lost-files/forget',requireRecentAuth,rateLimit('storage-forget',10,10*60_000),async(req,res)=>{
+ const target=knownTarget(req);
+ z.object({confirm:z.literal(true)}).strict().parse(req.body??{});
+ const row=db.prepare('SELECT id,root,auth_type FROM storage_targets WHERE id=?').get(target.id);
+ if(targetMode(row)!=='folder')return res.status(409).json({error:'Only a local folder destination can remove the records of files it cannot reach.',code:'not_a_folder'});
+ const state=await folderState({id:row.id,folder:settingsOf(row.id)?.path,root:row.root});
+ if(!['missing','unmounted'].includes(state))return res.status(409).json({error:'DockNest can reach this folder, so it removes files the normal way. Use Delete copies, or let retention remove old backups.',code:'folder_reachable',folderState:state});
+ res.json(forgetLostFiles(row.id,targetPrefix({mode:'folder',id:row.id}),req.user.id));
 });
 storageTargets.post('/:id/copies/delete',requireRecentAuth,(req,res)=>{
  const target=knownTarget(req),data=z.object({includePinned:z.boolean().default(false),includeLastPackages:z.boolean().default(false)}).parse(req.body??{});

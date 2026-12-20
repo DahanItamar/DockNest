@@ -27,6 +27,7 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 const get = route => fetch(base + route, { headers: { Cookie: 'dbm_session=' + token } });
 const post = route => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'fixture-csrf' }, body: '{}' });
 const never = () => new Promise(() => {});
+const freshFolder = async name => { const value = join(mounts, name); await mkdir(value, { recursive: true }); return value; };
 async function withReads(changes, run) { const saved = { ...folder.folderReads }; Object.assign(folder.folderReads, changes); try { return await run(); } finally { Object.assign(folder.folderReads, saved); } }
 const closedPort = async () => { const probe = createServer(); probe.listen(0, '127.0.0.1'); await new Promise(resolve => probe.once('listening', resolve)); const { port } = probe.address(); await new Promise(resolve => probe.close(resolve)); return port; };
 
@@ -139,7 +140,7 @@ test('a missing built-in backup folder does not stop the app state from loading'
 });
 
 test('a folder that does not answer is reported as not responding within the time limit, without creating or deleting anything', async () => {
-  const targetId = addTarget('Network share', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
+  const share = await freshFolder('share-silent'), targetId = addTarget('Network share', 'local', { settings: { kind: 'folder', value: { path: share, sameDisk: false } } });
   useTarget(targetId);
   const options = storage.targetOptions(targetId);
   await withReads({ timeoutMs: 50, statfs: never, stat: never }, async () => {
@@ -157,12 +158,12 @@ test('a folder that does not answer is reported as not responding within the tim
     assert.equal(tested.status, 503);
     assert.deepEqual([result.error, result.code], [folder.FOLDER_NOT_RESPONDING, 'folder_not_responding']);
   });
-  assert.equal((await stat(disk)).isDirectory(), true);
+  assert.equal((await stat(share)).isDirectory(), true);
 });
 
 test('the app state stays bounded when a destination takes too long to report its capacity', async () => {
   const { capacityViewLimits } = storage, saved = capacityViewLimits.timeoutMs;
-  const targetId = addTarget('Slow share', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
+  const share = await freshFolder('share-slow'), targetId = addTarget('Slow share', 'local', { settings: { kind: 'folder', value: { path: share, sameDisk: false } } });
   useTarget(targetId);
   capacityViewLimits.timeoutMs = 50;
   try {
@@ -196,13 +197,14 @@ test('a missing folder never makes a stored backup look deleted', async () => {
 });
 
 test('a refused folder check names the problem in plain words without the folder path', async () => {
-  const targetId = addTarget('Locked disk', 'local', { settings: { kind: 'folder', value: { path: disk, sameDisk: false } } });
-  const refused = () => Promise.reject(Object.assign(new Error(`EACCES: permission denied, stat '${disk}'`), { code: 'EACCES' }));
+  const locked = await freshFolder('share-locked'), targetId = addTarget('Locked disk', 'local', { settings: { kind: 'folder', value: { path: locked, sameDisk: false } } });
+  const refused = () => Promise.reject(Object.assign(new Error(`EACCES: permission denied, stat '${locked}'`), { code: 'EACCES' }));
   await withReads({ stat: refused }, async () => {
     const tested = await post(`/storage-targets/${targetId}/test`), text = await tested.text();
     assert.equal(tested.status, 409);
     assert.match(JSON.parse(text).error, /^DockNest cannot write to this folder\. Check its permissions/);
-    assert.ok(!text.includes(disk) && !text.includes('EACCES: permission denied'));
+    assert.ok(!text.includes(locked) && !text.includes('EACCES: permission denied'));
+    assert.equal((await (await get('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'unreachable');
   });
 });
 
