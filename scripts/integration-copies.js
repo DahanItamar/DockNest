@@ -43,6 +43,28 @@ export async function runCopiesScenario({run,until,hosts,servers,db,record,siteI
   assert.equal(siteStorageView(siteId).copyMissing,false);
   record('Backup copies: a real site backs up to SFTP and the S3 copy is made after publication, authenticates with the same SHA-256 and the source keeps running');
 
+  const check=await import('../src/storage-check/engine.js'),{retryCopy,COPY_ERRORS}=await import('../src/artifact-journal.js');
+  const readAll=async file=>{const parts=[];for await(const chunk of await openRead(file))parts.push(chunk);return Buffer.concat(parts);};
+  const replace=async(file,data)=>{await removeFile(file);const output=await openWrite(file);await new Promise((resolve,reject)=>{output.once('error',reject);output.end(data,error=>error?reject(error):resolve());});};
+  const runCheck=async()=>{const started=check.startRun('manual','qa');db.prepare('DELETE FROM storage_check_items WHERE run_id=? AND backup_id<>?').run(started.id,backup.id);for(let item;(item=check.claimStorageCheckItem());)await check.executeStorageCheckItem(item);check.tickStorageCheck();return Object.fromEntries(db.prepare('SELECT role,state FROM storage_check_items WHERE run_id=?').all(started.id).map(item=>[item.role,item.state]));};
+  const verifiedNow=()=>db.prepare('SELECT verified FROM backups WHERE id=?').get(backup.id).verified;
+  assert.deepEqual(await runCheck(),{main:'passed',copy:'passed'});assert.equal(verifiedNow(),1);
+  const mainBytes=await readAll(backup.path),damagedMain=Buffer.from(mainBytes);damagedMain[damagedMain.length>>1]^=1;
+  await replace(backup.path,damagedMain);
+  assert.deepEqual(await runCheck(),{main:'damaged',copy:'passed'});
+  assert.equal(verifiedNow(),0,'A damaged main package on SFTP is no longer counted as verified');
+  assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='backup.damaged' AND json_extract(detail,'$.siteId')=? AND json_extract(detail,'$.role')='main'").get(siteId),'The damage is audited for alerts');
+  await replace(backup.path,mainBytes);
+  assert.deepEqual(await runCheck(),{main:'passed',copy:'passed'});assert.equal(verifiedNow(),1,'A repaired main package passes the next check');
+  await removeFile(copy.path);
+  assert.deepEqual(await runCheck(),{main:'passed',copy:'missing'});
+  assert.equal(copyRow(backup.id).status,'gave_up');assert.equal(copyRow(backup.id).last_error,COPY_ERRORS.missing);
+  assert.equal(retryCopy(backup.id,copyTargetId).found,true);
+  for(let next;(next=claimCopy());)await executeCopy(next,verifyEncrypted);
+  assert.equal(copyRow(backup.id).status,'verified','Retry copies the missing package again');
+  assert.equal(await verifyEncrypted(copyRow(backup.id).path),backup.checksum);
+  record('Storage check: a byte flipped in the SFTP main package is found damaged and unverified, then passes once repaired; a copy deleted from S3 is reported missing, gives up and is copied again on retry');
+
   await removeFile(backup.path);
   await run('exec',hosts[0],'docker','exec','site-a','python','-c',"import sqlite3;db=sqlite3.connect('/site/database.sqlite');db.execute(\"UPDATE records SET value='after-copy-backup'\");db.commit()");
   const {plan,row}=await restoreAndRead(backup.id);
