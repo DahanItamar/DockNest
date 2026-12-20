@@ -2,6 +2,7 @@ import React,{useEffect,useId,useState} from 'react';
 import {Sheet} from '../map/MoveFlow.jsx';
 import {AlertPanel,EmptyState,StatusLabel} from '../system.jsx';
 import {DataTable} from '../data-table.jsx';
+import {LinkedImpact} from '../linked/LinkedWarning.jsx';
 import {RefreshCw} from '../icons.jsx';
 import {notWatching,WINDOWS,DEFAULT_RESTARTS,DEFAULT_WINDOW,MIN_RESTARTS,MAX_RESTARTS,validRestarts,RESULTS,rows,timeOf,saveError,windowLabel} from './model.js';
 import './self-heal.css';
@@ -19,7 +20,7 @@ function Restarts({events,narrow,more,onMore,moreBusy}){
  return <>{table}{more&&<div className="sh-more"><button type="button" disabled={moreBusy} onClick={onMore}>Show more</button></div>}</>;
 }
 
-export function SelfHealSheet({client,site,narrow,onClose,onSaved,onSessionExpired}){
+export function SelfHealSheet({client,site,narrow,onClose,onSaved,onSessionExpired,impact}){
  const [data,setData]=useState(null),[loadError,setLoadError]=useState(''),[tries,setTries]=useState(0);
  const [enabled,setEnabled]=useState(false),[count,setCount]=useState(String(DEFAULT_RESTARTS)),[windowMinutes,setWindow]=useState(DEFAULT_WINDOW);
  const [items,setItems]=useState([]),[cursor,setCursor]=useState(null),[moreBusy,setMoreBusy]=useState(false),[noHcSeen,setNoHcSeen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(null),[touched,setTouched]=useState(false);
@@ -65,6 +66,7 @@ export function SelfHealSheet({client,site,narrow,onClose,onSaved,onSessionExpir
     <select className="sh-window" aria-label="Time window" value={windowMinutes} disabled={fieldsOff} onChange={e=>{setError(null);setWindow(Number(e.target.value))}}>{options.map(([m,l])=><option key={m} value={m}>{l}</option>)}</select>
    </div>
   </div>
+  {enabled&&!locked&&<LinkedImpact impact={impact}/>}
   {site.config?.runtime&&!isRootful(site.config.runtime)&&<AlertPanel variant="info" title="Not available for this engine yet">{UNSUPPORTED_NOW} Self-heal works for apps on rootful Docker.</AlertPanel>}
   {noHc?<AlertPanel variant="warning">No container has a health check. Add one in Compose.</AlertPanel>:enabled&&notWatching(data.stream)?<AlertPanel variant="warning">{notWatching(data.stream)}</AlertPanel>:<AlertPanel variant="info">Only containers with a health check. {data.note}</AlertPanel>}
   {enabled&&!noHc&&!notWatching(data.stream)&&found.length>0&&<p className="t-caption sh-watched">Watching {found.map((w,i)=><React.Fragment key={w.name}>{i>0&&', '}<code>{w.name}</code></React.Fragment>)}</p>}
