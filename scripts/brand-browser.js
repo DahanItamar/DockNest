@@ -14,7 +14,7 @@ for(const asset of manifest.outputs){
 const ico=await readFile('public/favicon.ico');
 assert.equal(ico.readUInt16LE(2),1);assert.equal(ico.readUInt16LE(4),3);
 assert.deepEqual([ico[6],ico[22],ico[38]],[16,32,48]);
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const records=[];
 try{
  const page=await browser.newPage({viewport:{width:1440,height:960},deviceScaleFactor:2});
@@ -48,8 +48,8 @@ try{
   records.push({href,...stats});
  }
  for(const width of [1440,390,320]){
-  await page.setViewportSize({width,height:960});await page.reload();await page.locator('.brand-image').evaluate(img=>img.decode());
-  const brand=await page.locator('.brand-image').evaluate(async img=>{const resource=new Image();resource.src=img.currentSrc;await resource.decode();return{src:img.currentSrc,native:[resource.naturalWidth,resource.naturalHeight],width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height};});
+  await page.setViewportSize({width,height:960});await page.reload();await page.locator('.brand-image:visible').first().evaluate(img=>img.decode());
+  const brand=await page.locator('.brand-image:visible').first().evaluate(async img=>{const resource=new Image();resource.src=img.currentSrc;await resource.decode();return{src:img.currentSrc,native:[resource.naturalWidth,resource.naturalHeight],width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height};});
   assert.ok(brand.src.includes(manifest.version));assert.ok(brand.native[0]>=brand.width*2);
   assert.ok(Math.abs(brand.width/brand.height-2015/395)<.06,'Header logo preserves its proportions');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -62,7 +62,7 @@ try{
   await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Administrator',role:'admin'}}}));
   await page.route('**/api/state',r=>r.fulfill({json:{servers:[],sites:[],backups:[],jobs:[],policies:[],audit:[],storage:{}}}));
   for(const width of [1440,390,320]){
-   await page.setViewportSize({width,height:960});await page.reload();await page.locator('.dash-growth').waitFor();await page.locator('.brand-image').evaluate(img=>img.decode());
+   await page.setViewportSize({width,height:960});await page.reload();await page.locator('.dash-growth').waitFor();await page.locator('.brand-image:visible').first().evaluate(img=>img.decode());
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:output+'/dashboard-'+width+'.png',animations:'disabled'});
   }

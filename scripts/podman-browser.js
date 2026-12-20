@@ -121,7 +121,7 @@ async function podmanOnly(scheme,width){
  await context.close();
 }
 
-browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
+browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:process.env.TEST_BROWSER_CHANNEL||'chrome'});
 try{
  for(const scheme of ['light','dark'])for(const width of [1280,390]){await discover(scheme,width);await apps(scheme,width);await refusal(scheme,width);await podmanOnly(scheme,width);}
 }finally{await browser.close();}
