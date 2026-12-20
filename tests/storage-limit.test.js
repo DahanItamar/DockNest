@@ -178,6 +178,102 @@ test('an interrupted main-file removal finishes when the file is gone and is und
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM storage_limit_operations').get().n, 0);
 });
 
+const keyOf = path => path.slice(path.indexOf('/docknest/') + 1);
+const lock = (fixture, path) => Object.assign(fixture.objects.get(keyOf(path)), { lockMode: 'COMPLIANCE', retainUntil: new Date(Date.now() + 86400000).toISOString() });
+const unlock = (fixture, path) => Object.assign(fixture.objects.get(keyOf(path)), { lockMode: undefined, retainUntil: undefined });
+const copyOf = (backupId, targetId) => db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, targetId);
+
+test('the newest backup of an app on this destination is kept, even when a newer backup of the app lives only elsewhere', async () => {
+  const main = await bucket('newest-main'), offsite = await bucket('newest-offsite');
+  const siteId = site('billing', { mainTargetId: main.targetId, copies: [{ targetId: offsite.targetId, retention: null }] });
+  const older = await publish(siteId);
+  await runCopies();
+  const newer = await publish(siteId);
+  db.prepare("UPDATE backup_copies SET status='failed' WHERE backup_id=? AND target_id=?").run(newer, offsite.targetId);
+  inflate([older], 2);
+  const plan = limits.planLimit(offsite.targetId, GiB);
+  assert.equal(plan.canBeMet, false, "the older backup's copy is the newest of this app on the offsite destination");
+  assert.equal(plan.protectedBytes, 2 * GiB);
+  setLimit(offsite.targetId, GiB);
+  assert.deepEqual(await limits.enforceLimit(offsite.targetId), { state: 'unmet', reason: 'protected', removed: 0 });
+  assert.equal(copyOf(older, offsite.targetId).status, 'verified');
+  assert.equal(objectCount(offsite.fixture), 1);
+});
+
+test('a delete refused by S3 Object Lock leaves nothing deferred, so nothing is deleted later after the limit changes', async () => {
+  const main = await bucket('locked-main'), offsite = await bucket('locked-copies');
+  const fullSite = site('archive', { mainTargetId: main.targetId, copies: [] });
+  const oldFull = await publish(fullSite), newFull = await publish(fullSite);
+  inflate([oldFull, newFull]);
+  const oldPath = db.prepare('SELECT path FROM backups WHERE id=?').get(oldFull).path;
+  lock(main.fixture, oldPath);
+  setLimit(main.targetId, GiB);
+  assert.deepEqual(await limits.enforceLimit(main.targetId), { state: 'unmet', reason: 'refused', removed: 0 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM retention_deferrals WHERE backup_id=?').get(oldFull).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM retention_operations WHERE backup_id=?').get(oldFull).n, 0);
+  const copySite = site('reports', { mainTargetId: null, copies: [{ targetId: offsite.targetId, retention: null }] });
+  const oldCopy = await publish(copySite), newCopy = await publish(copySite);
+  await runCopies();
+  inflate([oldCopy, newCopy]);
+  const before = copyOf(oldCopy, offsite.targetId);
+  lock(offsite.fixture, before.path);
+  setLimit(offsite.targetId, GiB);
+  assert.deepEqual(await limits.enforceLimit(offsite.targetId), { state: 'unmet', reason: 'refused', removed: 0 });
+  const after = copyOf(oldCopy, offsite.targetId);
+  assert.deepEqual([after.status, after.delete_state, after.delete_after, after.retain_until], [before.status, before.delete_state, before.delete_after, before.retain_until]);
+  db.prepare('DELETE FROM storage_target_limits WHERE target_id IN (?,?)').run(main.targetId, offsite.targetId);
+  unlock(main.fixture, oldPath); unlock(offsite.fixture, before.path);
+  await journal.reconcileArtifacts(engine.verifyEncrypted);
+  await copies.maintainCopies();
+  assert.equal(exists(oldFull), true, 'the limit is gone, so the once-refused backup stays');
+  assert.equal(copyOf(oldCopy, offsite.targetId).status, 'verified');
+  assert.equal(objectCount(main.fixture), 2); assert.equal(objectCount(offsite.fixture), 2);
+});
+
+test('a backup another deletion already owns or deferred is not planned, and a lost claim stops the run as changed', async () => {
+  const { targetId } = await bucket('owned');
+  const siteId = site('forum', { mainTargetId: targetId, copies: [] });
+  const ids = [await publish(siteId), await publish(siteId), await publish(siteId)];
+  inflate(ids);
+  db.prepare('INSERT INTO retention_deferrals VALUES(?,?,NULL,?)').run(ids[0], Date.now() + 86400000, Date.now());
+  assert.equal(limits.planLimit(targetId, GiB).units.some(unit => unit.steps.some(step => step.backupId === ids[0])), false);
+  db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(ids[0]);
+  setLimit(targetId, 2 * GiB);
+  limits.limitHooks.beforeStep = backupId => db.prepare("INSERT OR IGNORE INTO retention_operations VALUES(?,'pending',?)").run(backupId, stamp());
+  try { assert.equal((await limits.enforceLimit(targetId)).changed, true); }
+  finally { limits.limitHooks.beforeStep = () => {}; }
+  assert.equal(limits.limitsDirty(), true);
+  db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(ids[0]);
+  assert.deepEqual(ids.map(exists), [true, true, true]);
+});
+
+test('a limit raised while it runs stops removing as soon as the destination fits', async () => {
+  const { targetId } = await bucket('raised');
+  const siteId = site('mail', { mainTargetId: targetId, copies: [] });
+  const ids = [await publish(siteId), await publish(siteId), await publish(siteId), await publish(siteId)];
+  inflate(ids);
+  setLimit(targetId, GiB);
+  limits.limitHooks.beforeStep = () => setLimit(targetId, 3 * GiB);
+  try { assert.deepEqual(await limits.enforceLimit(targetId), { state: 'ok', removed: 1 }); }
+  finally { limits.limitHooks.beforeStep = () => {}; }
+  assert.deepEqual(ids.map(exists), [false, true, true, true]);
+});
+
+test('the main file is removed only when the copy it relies on is really there with the right size', async () => {
+  const main = await bucket('relies-main'), offsite = await bucket('relies-copy');
+  const siteId = site('wiki2', { mainTargetId: main.targetId, copies: [{ targetId: offsite.targetId, retention: null }] });
+  const first = await publish(siteId), second = await publish(siteId);
+  await runCopies();
+  inflate([first, second]);
+  offsite.fixture.objects.delete(keyOf(copyOf(first, offsite.targetId).path));
+  setLimit(main.targetId, GiB);
+  const result = await limits.enforceLimit(main.targetId);
+  assert.equal(result.removed, 0); assert.equal(result.state, 'unmet');
+  assert.equal(journal.mainRemoved(first), false);
+  assert.equal(await journal.fileExists(db.prepare('SELECT path FROM backups WHERE id=?').get(first).path), true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM storage_limit_operations').get().n, 0);
+});
+
 test('enforceLimits clears the dirty flag and runs every limited destination', async () => {
   limits.markLimitsDirty();
   assert.equal(limits.limitsDirty(), true);

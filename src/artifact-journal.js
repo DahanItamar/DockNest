@@ -79,6 +79,9 @@ export function keepForStorage(backupId,at=Date.now()){
   if(changed)audit('worker','retention.kept_by_storage',backupId,{});
  });
 }
+export function abandonDeletion(backupId){
+ transaction(()=>{db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backupId);db.prepare('DELETE FROM retention_deferrals WHERE backup_id=?').run(backupId);});
+}
 export const deletionDeferred=(backupId,at=Date.now())=>Boolean(db.prepare('SELECT 1 FROM retention_deferrals WHERE backup_id=? AND retry_after>?').get(backupId,at));
 export async function finishDeletion(backupId){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);if(!backup)return;
@@ -114,8 +117,10 @@ function markMainRemoved(backup,keptOn){
  });
 }
 export async function removeMainPackage(backupId,keptOn){
- const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- if(!backup||mainRemoved(backupId)||!db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn))return {removed:false};
+ const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId),kept=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backupId,keptOn);
+ if(!backup||mainRemoved(backupId)||!kept)return {removed:false};
+ let sizes;try{sizes=[Number((await statFile(backup.path)).size),Number((await statFile(kept.path)).size)];}catch{return {removed:false};}
+ if(sizes[0]!==sizes[1])return {removed:false};
  if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
  try{if(await fileExists(backup.path))await removeFile(backup.path);}
  catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}
@@ -293,6 +298,9 @@ export async function deleteCopyFiles(copy,at=Date.now()){
   audit('worker','backup.copy_deletion_deferred',copy.backup_id,{targetId:copy.target_id,retainUntil:error.retainUntil||null});
   return {deferred:true};
  }
+}
+export function restoreCopyDeletion(copy){
+ db.prepare('UPDATE backup_copies SET delete_state=?,delete_after=?,retain_until=?,updated_at=? WHERE backup_id=? AND target_id=?').run(copy.delete_state??null,copy.delete_after??null,copy.retain_until??null,now(),copy.backup_id,copy.target_id);
 }
 export function markCopyDeleted(copy){
  db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,delete_after=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),copy.backup_id,copy.target_id);

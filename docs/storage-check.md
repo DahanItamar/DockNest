@@ -38,8 +38,8 @@ The Storage page shows a red banner and a **Damaged backups** list while a damag
 Each storage destination can have an optional limit, set from the card's menu: **Space limit**. When the backups
 DockNest keeps there go over the limit, DockNest removes the oldest backups it no longer needs until they fit.
 
-- It never removes a pinned backup or the newest backup of an app (the newest verified one, or the newest one if none
-  is verified).
+- It never removes a pinned backup or the newest backup of an app on this storage (the newest verified one there, or
+  the newest one if none is verified). A main package and a copy both count as being on the storage.
 - Incremental backups are removed as a whole chain, newest first, and only when every backup in the chain may go.
 - A backup that also has a verified copy on other storage keeps that copy: only the file on this destination is
   removed.
@@ -52,10 +52,12 @@ The limit is checked after each backup and copy, and during DockNest's regular m
 when:
 
 - the newest backups alone need more than the limit ("Can't stay under the limit safely"),
-- the storage cannot be reached, or
+- the storage cannot be reached, or a copy that a main package relies on cannot be confirmed on its storage, or
 - the storage refuses a delete (append-only SFTP or S3 Object Lock).
 
-Each case raises one "Space limit not met" alert. Limits cannot be set on append-only storage.
+Each case raises one "Space limit not met" alert. A delete the storage refused is not retried later by the limit or by
+retention: the backup stays until a later check deletes it with the limit still in place. When the limit is raised or
+removed while it runs, it stops as soon as the storage fits. Limits cannot be set on append-only storage.
 
 The bar on the card is the brand colour under 85 percent of the limit, the warning colour from 85 percent and red over
 the limit. The text always states the percentage.
