@@ -42,10 +42,10 @@ test('a v28 database gains only the new tables and indexes, keeps every row, and
   assert.deepEqual(migrate(db, { file, list: upTo(ours.version), log: quiet }), { from: 29, to: 29, snapshot: null });
 }));
 
-test('3.0.10 (schema 28) keeps opening a v29 database without changes', () => withDatabase((db, file) => {
+test('3.0.10 (schema 28) keeps opening a v29 or newer database without changes', () => withDatabase((db, file) => {
   migrate(db, { file, log: quiet });
-  const messages = [];
-  assert.deepEqual(migrate(db, { file, list: upTo(28), log: message => messages.push(message) }), { from: 29, to: 29, snapshot: null });
+  const messages = [], latest = migrations.at(-1).version;
+  assert.deepEqual(migrate(db, { file, list: upTo(28), log: message => messages.push(message) }), { from: latest, to: latest, snapshot: null });
   assert.match(messages.join('\n'), /only adds compatible objects/);
 }));
 

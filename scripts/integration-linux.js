@@ -338,6 +338,10 @@ try {
       const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
       await runKeysSafeScenario({run,until,hosts,servers,db,record});
     },
+    'api-tokens':async()=>{
+      const {runApiTokensScenario}=await import('./integration-api-tokens.js');
+      await runApiTokensScenario({run,until,hosts,servers,db,record});
+    },
     'parallel':async()=>{
       const {runParallelScenario}=await import('./integration-parallel.js');
       await runParallelScenario({run,until,hosts,servers,db,record});

@@ -2,13 +2,19 @@ import express from 'express';
 import { z } from 'zod';
 import { CronExpressionParser } from 'cron-parser';
 import { db } from './db.js';
+import { rateLimit } from './auth.js';
+import { nextClockChange, resumeAfter } from './next-run.js';
 import { CADENCE_DAYS, followingDueAt } from './restore-tests/settings.js';
 
 export const MAX_DAYS = 42;
 const DAY_MS = 86_400_000;
 const CREATED_MARGIN_MS = 3 * DAY_MS;
-const PLANNED_PER_APP = 100;
-const PLANNED_TOTAL = 3000;
+const PLANNED_PER_APP = 1500;
+const NEXT_BUDGET = 6000;
+const MAX_FAILED_PARSES = 6;
+const MEMO_MS = 60_000;
+const MEMO_ENTRIES = 5;
+const memo = new Map();
 const DAY_ITEMS = 500;
 const REASON_LENGTH = 160;
 
@@ -59,19 +65,49 @@ function upcoming(fromMs, endMs, nowMs) {
   if (endMs <= start) return { items, truncated };
   const policies = db.prepare(`SELECT p.site_id,p.schedule,p.timezone,s.name AS site_name,v.name AS server_name FROM policies p JOIN sites s ON s.id=p.site_id JOIN servers v ON v.id=s.server_id
     WHERE p.enabled=1 AND p.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,p.site_id`).all();
-  for (const policy of policies) {
-    let parsed;
-    try { parsed = CronExpressionParser.parse(policy.schedule, { tz: validZone(policy.timezone) ? policy.timezone : 'UTC', currentDate: new Date(start) }); } catch { continue; }
-    for (let count = 0; ; count++) {
-      let next;
-      try { next = parsed.next().toDate().getTime(); } catch { break; }
-      if (next >= endMs) break;
-      if (count >= PLANNED_PER_APP || items.length >= PLANNED_TOTAL) { truncated = true; break; }
-      items.push({ kind: 'backup', state: 'scheduled', at: new Date(next).toISOString(), jobId: null, siteId: policy.site_id, siteName: policy.site_name, serverName: policy.server_name, sizeBytes: null, durationSeconds: null, reason: null, schedule: policy.schedule, timezone: policy.timezone });
-    }
-  }
   const settings = db.prepare(`SELECT r.site_id,r.cadence,r.next_due_at,s.name AS site_name,v.name AS server_name FROM restore_test_settings r JOIN sites s ON s.id=r.site_id JOIN servers v ON v.id=s.server_id
     WHERE r.enabled=1 AND r.next_due_at IS NOT NULL AND r.site_id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.name,r.site_id`).all();
+  const key = JSON.stringify([fromMs, endMs, Math.floor(nowMs / 60_000), policies, settings]), cached = memo.get(key);
+  if (cached && Date.now() - cached.at < MEMO_MS) return cached.result;
+  const failures = { count: 0 }, shifting = new Map(), resolved = new Map();
+  let spent = 0;
+  for (const [index, policy] of policies.entries()) {
+    const zone = validZone(policy.timezone) ? new Intl.DateTimeFormat('en', { timeZone: policy.timezone }).resolvedOptions().timeZone : 'UTC';
+    let limit = Infinity;
+    if (failures.count >= MAX_FAILED_PARSES) {
+      if (!shifting.has(zone)) { let change = null; try { change = nextClockChange(start, zone, endMs - start); } catch { } shifting.set(zone, change !== null && change < endMs ? change : null); }
+      if (shifting.get(zone) !== null) { limit = shifting.get(zone) - DAY_MS; truncated = true; }
+    }
+    const share = Math.min(PLANNED_PER_APP, Math.floor((NEXT_BUDGET - spent) / (policies.length - index)));
+    const parseFrom = at => CronExpressionParser.parse(policy.schedule, { tz: zone, currentDate: new Date(at) });
+    let parsed, last = start - 1;
+    try { parsed = parseFrom(last); } catch { continue; }
+    for (let count = 0; ; count++) {
+      let next;
+      spent++;
+      const step = `${policy.schedule}|${zone}|${last}`;
+      if (resolved.has(step)) {
+        next = resolved.get(step);
+        if (next === null) { if (count > 0) truncated = true; break; }
+        parsed = parseFrom(next);
+      } else if (last >= limit) break;
+      else {
+        try { next = parsed.next().toDate().getTime(); } catch {
+          failures.count++;
+          const found = failures.count >= MAX_FAILED_PARSES ? null : resumeAfter(policy.schedule, zone, last, () => ++failures.count < MAX_FAILED_PARSES);
+          resolved.set(step, found ? found.getTime() : null);
+          if (!found) { if (count > 0 || failures.count >= MAX_FAILED_PARSES) truncated = true; break; }
+          next = found.getTime();
+          parsed = parseFrom(next);
+        }
+      }
+      if (next >= limit) break;
+      if (next >= endMs) break;
+      if (count >= share) { truncated = true; break; }
+      last = next;
+      items.push({ kind: 'backup', state: 'scheduled', at: new Date(next).toISOString(), jobId: null, siteId: policy.site_id, siteName: policy.site_name, serverName: policy.server_name, sizeBytes: null, durationSeconds: null, reason: null, schedule: policy.schedule, timezone: zone });
+    }
+  }
   for (const row of settings) {
     const step = CADENCE_DAYS[row.cadence] * DAY_MS;
     let due = Date.parse(row.next_due_at);
@@ -79,11 +115,16 @@ function upcoming(fromMs, endMs, nowMs) {
     if (due <= nowMs) due = Date.parse(followingDueAt(row.next_due_at, row.cadence, nowMs));
     for (let count = 0; due < endMs; due += step, count++) {
       if (due < start) continue;
-      if (count >= PLANNED_PER_APP || items.length >= PLANNED_TOTAL) { truncated = true; break; }
+      if (count >= PLANNED_PER_APP) { truncated = true; break; }
       items.push({ kind: 'restore-test', state: 'scheduled', at: new Date(due).toISOString(), jobId: null, siteId: row.site_id, siteName: row.site_name, serverName: row.server_name, sizeBytes: null, durationSeconds: null, reason: null, cadence: row.cadence });
     }
   }
-  return { items, truncated };
+  const result = { items, truncated };
+  if (failures.count) {
+    if (memo.size >= MEMO_ENTRIES) memo.clear();
+    memo.set(key, { at: Date.now(), result });
+  }
+  return result;
 }
 
 export function calendarRange({ from, to, tz }, nowMs = Date.now()) {
@@ -104,5 +145,14 @@ export function calendarDay({ date, tz }, nowMs = Date.now()) {
 }
 
 export const calendarRoutes = express.Router();
-calendarRoutes.get('/calendar', (req, res) => res.json(calendarRange(rangeQuery.parse(req.query))));
-calendarRoutes.get('/calendar/day', (req, res) => res.json(calendarDay(dayQuery.parse(req.query))));
+const answer = (schema, build) => (req, res) => {
+  const parsed = schema.safeParse(req.query);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return res.status(400).json({ error: issue.code === 'unrecognized_keys' ? `Unknown option: ${issue.keys.join(', ')}.` : issue.message });
+  }
+  res.json(build(parsed.data));
+};
+const limited = rateLimit('calendar', 120, 60_000);
+calendarRoutes.get('/calendar', limited, answer(rangeQuery, calendarRange));
+calendarRoutes.get('/calendar/day', limited, answer(dayQuery, calendarDay));
