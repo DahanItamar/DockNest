@@ -45,6 +45,12 @@ database).
 Containers that no app backs up are listed too when an app depends on them: it links to them, shares a volume or folder
 with them, or reaches them as its database. Add them to an app to have them backed up.
 
+## Where you see it
+
+- On the Map, select an app that has linked apps: it and its linked apps stay lit with their dashed lines, and the rest of the Map dims.
+- Before DockNest backs up, moves, restore-tests, edits (Safe Edit, including undo), removes a launched app or turns on self-heal for an app, the confirmation lists the linked apps that may be affected. Network-only links and shared networks are listed as plain information lines in these confirmations (the Back up now confirmation still opens only when there is a warning). None of this blocks anything.
+- When the server was never scanned, or only partly scanned, the confirmation says "Linked apps unknown, scan the server." instead of staying silent.
+
 ## States
 
 - **Not scanned yet**: the server has not been scanned since the update. Scan the server to see its links.

@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {IconCheck,IconLoader2,IconClock,IconCopy,IconCircleX,IconCircleCheck,IconMinus,IconPlus,IconTrash,IconX} from '@tabler/icons-react';
 import {AlertPanel,IconButton,StatusLabel} from '../system.jsx';
 import {DataTable} from '../data-table.jsx';
+import {LinkedImpact} from '../linked/LinkedWarning.jsx';
 import {Sheet,Note,useGuard,InstallConfirmDialog,InstallProgressDialog,CommandDialog} from './MoveFlow.jsx';
 import {installChecks,PACKAGE_NAME} from './moves-client.js';
 import {createLaunchClient,LAUNCH_STEPS,STEP_LABEL,STATE_WORD,serviceNames,ENV_KEY,ENV_REFUSED,domainOk,friendlyLaunch,clock,elapsed,agoText,untilText,checkRows,blockersOf,statusLine,settled,busyLaunch,sshUrl,bodyOf,startBody} from './launch-client.js';
@@ -200,13 +201,14 @@ export function LaunchOffer({launch,onRemove}){
 }
 export const offerOpen=launch=>!!launch?.id&&Date.parse(launch.removeUntil)>Date.now();
 
-export function RemoveLaunchDialog({launch,server,api,onClose}){
+export function RemoveLaunchDialog({launch,server,api,onClose,impact}){
  const client=useMemo(()=>createLaunchClient(api),[api]),guard=useGuard(client,{verifyLabel:'Verify'}),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[running,setRunning]=useState(false);
  const id=launch.id;
  if(running)return <LaunchProgress server={server} client={client} launchId={id} onClose={onClose} onBack={()=>onClose(true)}/>;
  const go=()=>{setBusy(true);setErr('');return guard.run(async()=>{await client.remove(id);setRunning(true)},e=>setErr(friendlyLaunch(e))).finally(()=>setBusy(false))};
  return <Sheet className="ln-dialog" title="Remove launch?" labelId="ln-remove-title" onClose={()=>onClose(false)} actions={<><button className="link-action" type="button" onClick={()=>onClose(false)}>Cancel</button><button type="button" className="primary" disabled={busy||guard.waiting} onClick={go}>Remove launch</button></>}>
   <p>This removes what the launch created on {server?.name||'the server'}: containers, volumes, the nginx file and the certificate. Backups stay.</p>
+  <LinkedImpact impact={impact}/>
   {err&&<Note kind="error" icon={IconCircleX} role="alert">{err}</Note>}
   {guard.prompt}
  </Sheet>;

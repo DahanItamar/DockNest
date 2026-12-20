@@ -38,6 +38,9 @@
 
 ## Map and moving apps
 - A Map page shows your servers, their apps and your backup storage as connected nodes. Click any node for its details, such as the databases that move with an app.
+- The layer control above the Map picks what it emphasises: **Apps** (servers, apps and the lines between linked apps, the default), **Backups** (where each app's backup is kept and when it last ran, with the coverage counts), **Domains** or **Alerts**. Servers and apps are always shown, and nodes you moved stay where you put them. The Map opens on Apps; pick Backups, Domains or Alerts above it. The choice is kept per person in this browser.
+- **Export** on a desktop Map saves the map as you see it, as a PNG or SVG file. The file holds names and links only, with no addresses or secrets, and only the layer you are looking at.
+- Select an app that has linked apps and the Map dims everything else. Editing an app with Safe Edit, removing a launched app or turning on self-heal lists the apps that may be affected first; see [linked apps](linked-apps.md).
 - The "+" on a server lists apps DockNest found there that you have not added yet.
 - Administrators can launch a new Docker app from a server on the Map from a Compose file or Git repository, with backups from the first day. See [launch a site](launch-site-guide.md).
 - Administrators move an app to another server by dragging it to that server and pressing Save changes. DockNest shows how long the move takes and how long the app is offline, then backs up the app, tests a copy on the new server and waits for your DNS change before switching.

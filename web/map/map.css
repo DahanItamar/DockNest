@@ -131,8 +131,8 @@
 .map-root .map-stub:hover,.map-root .map-stub:focus-visible{color:var(--accent);border-color:var(--accent)}
 .map-root .map-stub::before{content:'';position:absolute;left:-9px;top:11px;width:8px;border-top:2px solid var(--border-control)}
 .map-root .map-controls{position:absolute;right:16px;bottom:16px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);box-shadow:var(--dn-shadow-1);cursor:default}
-.map-root .map-hint{display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--text-secondary);font-size:var(--fs-body);line-height:var(--lh-body)}
-.map-root .map-hint svg{margin-top:2px}
+.map-root .map-hint,.map-root .map-layer-note{display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--text-secondary);font-size:var(--fs-body);line-height:var(--lh-body)}
+.map-root .map-hint svg,.map-root .map-layer-note svg{margin-top:2px}
 .map-root .map-meter{height:6px;width:64px;border-radius:3px;background:var(--surface-hover);overflow:hidden}
 .map-root .map-meter span{display:block;height:100%;background:var(--primary-main)}
 .map-root .map-list-text{display:flex;flex-direction:column;flex:1;min-width:0}
@@ -287,8 +287,8 @@
 @media(prefers-reduced-motion:reduce){.map-root .map-copy{transition:none}}
 .map-root .map-row[draggable=true]{cursor:grab}
 .map-root .map-found{align-self:flex-start}
-.map-root .map-hint{max-width:none}
-.map-root .map-hint span{max-width:none}
+.map-root .map-hint,.map-root .map-layer-note{max-width:none}
+.map-root .map-hint span,.map-root .map-layer-note span{max-width:none}
 
 .map-root .map-alert .cx-del{position:absolute;top:-8px;right:-8px;z-index:1;box-sizing:content-box;display:flex;align-items:center;justify-content:center;width:16px;min-width:0;height:16px;min-height:0;padding:4px;border:0;border-radius:var(--radius);background:var(--surface);color:var(--text-muted);opacity:0;transition:opacity var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
 .map-root .map-alert:hover .cx-del,.map-root .map-alert:focus-visible .cx-del,.map-root .map-alert:has(:focus-visible) .cx-del{opacity:1}
@@ -320,8 +320,9 @@
 .map-root .cx-stack{flex-direction:column;flex-wrap:nowrap}
 .map-root .cx-stack button{width:100%;min-height:44px;white-space:nowrap}
 @media(prefers-reduced-motion:reduce){.map-root .map-alert .cx-del{transition:none}.map-root .map-undo{animation:none}}
-.map-root .map-toolbar .bc-toggle{margin-right:auto}
-.map-root .map-toolbar .bc-toggle[aria-pressed=true]{color:var(--accent);font-weight:700;text-decoration-thickness:2px}
+.map-root .map-toolbar .map-layers{margin-right:auto;grid-template-columns:repeat(4,auto);max-width:100%}
+.map-root .map-layers label{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:var(--dn-space-2) var(--dn-space-3);white-space:nowrap}
+@media(max-width:767px){.map-root .map-toolbar .map-layers{width:100%;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.map-root .map-layers label{padding:var(--dn-space-2) var(--dn-space-1);min-height:44px;box-sizing:border-box}}
 
 .map-root .map-panel-body,.map-root .map-dialog-body{gap:16px}
 .map-root .map-panel-sub{padding-bottom:0}

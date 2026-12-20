@@ -9,7 +9,7 @@ import path from 'node:path';
 import { probeUrlAllowed, probeUrlMessage } from './probe-url.js';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
-import { storageCapacity, statFile, openRead } from './storage.js';
+import { storageCapacityView, statFile, openRead } from './storage.js';
 import { storageTargets } from './storage-targets.js';
 import { selfBackupRoutes } from './self-backup-routes.js';
 import { runbookRoutes } from './runbook/routes.js';
@@ -192,7 +192,7 @@ const actorNames = rows => {
 };
 app.get('/api/state', async (req, res) => {
   const backups = db.prepare('SELECT * FROM backups ORDER BY captured_at DESC,id DESC LIMIT 1000').all().map(parse), verifications = backupVerifications(backups.map(backup => backup.id));
-  const storage = await storageCapacity({maxAgeMs:30000}), recoveries = recoveryBySite();
+  const storage = await storageCapacityView({maxAgeMs:30000}), recoveries = recoveryBySite();
   const auditRows = db.prepare('SELECT * FROM audit_events ORDER BY created_at DESC,id DESC LIMIT 250').all().map(view);
   const settings = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const heartbeat = db.prepare("SELECT value FROM settings WHERE key='worker_heartbeat'").get();

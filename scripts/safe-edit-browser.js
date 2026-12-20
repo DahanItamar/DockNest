@@ -227,6 +227,7 @@ async function boards(width,scheme){
  await dlg(page).getByText('New published port').waitFor();
  assert.match(await dlg(page).innerText(),/reachable from the internet/);
  assert.match(await dlg(page).innerText(),/Data rollback\s*No/);
+ await dlg(page).getByText('Linked apps unknown, scan the server.').waitFor();
  assert.equal(await dlg(page).locator('.alert-warning').count(),1,'the internet warning is amber');
  const body=mock.requests.at(-1).body;
  assert.equal(body.env[0].file,'/srv/shop/.env');assert.equal(body.env[0].key,'SECRET_KEY');assert.equal(body.env[0].value,SECRET,'the value travels to the API once');
@@ -404,6 +405,7 @@ async function boards187(width,scheme){
  await dlg(page).getByRole('button',{name:'Undo change'}).click();
  await dlg(page).getByRole('heading',{name:'Undo this change?'}).waitFor();
  await dlg(page).getByText('The Compose file goes back to how it was on').waitFor();
+ await dlg(page).getByText('Linked apps unknown, scan the server.').waitFor();
  assert.match(await dlg(page).innerText(),/The Compose file goes back to how it was on .+\./);
  assert.match(await dlg(page).innerText(),/Backup first\s*Yes/);assert.match(await dlg(page).innerText(),/Rollback\s*Automatic/);
  assert.equal(await dlg(page).getByText('Data is not rewound').count(),0);

@@ -4,6 +4,7 @@ import {AlertPanel,IconButton,StatusLabel} from '../system.jsx';
 import {Sheet,Note,useGuard} from '../map/MoveFlow.jsx';
 import {createSafeEditClient,TABS,TAB_KEY,ACTIVE,STATUS_LINE,friendlyError,outcomeOf,percent,runningStep,locate,setHostPort,setImage,validPort,validKey,warningView,healthText,LIMIT,validLimit,limitText,limitWarnings,whenText} from './safe-edit-client.js';
 import {Rows,Timeline,Diff,useNarrow} from './parts.jsx';
+import {LinkedImpact} from '../linked/LinkedWarning.jsx';
 import '../map/map.css';
 import '../job-details.css';
 import '../report/report.css';
@@ -16,7 +17,7 @@ const FROZEN='This service has host access. Change it by hand.';
 const size=n=>n>=1024**3?(n/1024**3).toFixed(1)+' GB':Math.max(1,Math.round(n/1024**2))+' MB';
 const envKey=(file,key)=>file+'\n'+key;
 
-export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit=true}){
+export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit=true,impact}){
  const client=useMemo(()=>createSafeEditClient(api),[api]),guard=useGuard(client),narrow=useNarrow();
  const [stage,setStage]=useState(initialEditId?'progress':'loading');
  const [view,setView]=useState(null),[texts,setTexts]=useState({}),[file,setFile]=useState('');
@@ -213,6 +214,7 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
   const s=review.summary||{},okLimit=validLimit(limit),seconds=Number(limit);
   return <Shell onClose={onClose} title="Review changes" actions={<Foot a="Back" onA={()=>setStage('edit')} b="Apply" onB={()=>apply(review,seconds)} disabled={busy||!okLimit}/>}>
    <Diff diff={review.diff}/>
+   <LinkedImpact impact={impact}/>
    {[...(review.warnings||[]).map(warningView),...limitWarnings(limit,s.dataBytes)].map((v,i)=><AlertPanel key={v.title+i} variant="warning" title={v.title}>{v.text}</AlertPanel>)}
    <dl className="def-list se-defs">
     <div className="def-row"><dt>Backup first</dt><dd>Yes</dd></div>
@@ -243,6 +245,7 @@ export function SafeEditDialog({api,site,onClose,onChanged,initialEditId,canEdit
    <p>The Compose file goes back to how it was on {whenText(edit?.createdAt)}.</p>
    {edit?.imageChanged&&<AlertPanel variant="warning" title="Data is not rewound">Undo restores the Compose file only. Data stays as it is now.</AlertPanel>}
    <Diff diff={rv.diff}/>
+   <LinkedImpact impact={impact}/>
    {(rv.warnings||[]).map(warningView).map((v,i)=><AlertPanel key={v.title+i} variant="warning" title={v.title}>{v.text}</AlertPanel>)}
    <dl className="def-list se-defs">
     <div className="def-row"><dt>Backup first</dt><dd>Yes</dd></div>

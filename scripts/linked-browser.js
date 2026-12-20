@@ -53,6 +53,11 @@ async function mapLines(open, options) {
   await openApp(page, 'shop');
   assert.equal(await page.locator('.map-lines path.link.lit').count(), 2, 'selecting Demo Shop lights its two links');
   assert.equal(await page.locator('.map-lines path.link.dim').count(), 1, 'the link between the others dims');
+  assert.ok(await page.locator('.map-canvas').evaluate(canvas => canvas.classList.contains('impact')), 'a linked app puts the map in impact view');
+  const opacity = id => page.locator(`.map-site[data-site="${id}"]`).evaluate(node => getComputedStyle(node).opacity);
+  assert.equal(await opacity('shop'), '1');
+  assert.equal(await opacity('ledger'), '1');
+  assert.equal(await opacity('media'), '0.4', 'an unrelated app is dimmed');
   const section = panel(page).locator('.lk-section');
   await section.getByText('Shares the database demo-db with Ledger').waitFor();
   await section.getByText('On the network demo-net with Wiki').waitFor();
@@ -100,6 +105,25 @@ async function appsPage(open, options) {
   await context.close();
 }
 
+async function showOnMap(open, options) {
+  const {context, page} = await start(open, linkedState(), {...options, layer: 'backups'});
+  const nav = name => page.getByRole('navigation', {name: 'Main navigation'}).getByRole('button', {name, exact: true});
+  await nav('Apps & Schedules').click();
+  await page.getByRole('article', {name: 'Demo Shop'}).getByRole('button', {name: 'Back up now'}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Show on Map'}).click();
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio', {name: 'Apps', exact: true}).isChecked(), true, 'Show on Map switches to the Apps layer');
+  await page.locator('.map-canvas.impact').waitFor({state: 'attached'});
+  assert.equal(await page.locator('.map-lines path.link.lit').count(), 2, 'the app and its links are lit');
+  assert.equal(await page.evaluate(() => localStorage.getItem('docknest-map-layer:u1')), 'backups', 'the saved layer is not changed');
+  await nav('Apps & Schedules').click();
+  await nav('Map').click();
+  await page.locator('.map-site').first().waitFor();
+  assert.equal(await page.getByRole('radio', {name: 'Backups', exact: true}).isChecked(), true, 'a later visit opens the saved layer');
+  assert.equal(await page.locator('.map-canvas.impact').count(), 0, 'and does not select the app again');
+  await context.close();
+}
+
 async function moveReview(open, options) {
   const {context, page} = await start(open, linkedState(), options);
   await openApp(page, 'ledger');
@@ -112,6 +136,22 @@ async function moveReview(open, options) {
   await dialog.getByRole('heading', {name: 'Ready to move'}).waitFor();
   await dialog.getByText('Ledger shares the folder /srv/shared with Wiki, so moving only one can break it.').waitFor();
   await expandsLines(dialog, 'Ledger uses demo-cache, which no app backs up, so it stays behind when this app moves.');
+  await dialog.getByText('On the shared network proxy with 2 other apps.').waitFor();
+  assert.equal(await dialog.getByText('Linked apps unknown, scan the server.').count(), 0, 'a scanned server shows no scan note');
+  await context.close();
+}
+
+async function unscannedMove(open, options) {
+  const {context, page} = await start(open, linkedState({...scan(), checkedAt: null}), options);
+  await openApp(page, 'media');
+  await panel(page).getByRole('button', {name: 'Move to…'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', {name: /^Demo host/}).click();
+  await page.getByText(/will move to Demo host/).waitFor();
+  await page.waitForFunction(() => !document.querySelector('.map-toolbar .primary').disabled);
+  await page.getByRole('button', {name: 'Save changes'}).click();
+  await dialog.getByRole('heading', {name: 'Ready to move'}).waitFor();
+  await dialog.getByText('Linked apps unknown, scan the server.').waitFor();
   await context.close();
 }
 
@@ -136,6 +176,8 @@ export async function linkedChecks({open, fits, scheme}) {
   await mapLines(open, options);
   await states(open, options);
   await appsPage(open, options);
+  await showOnMap(open, options);
   await moveReview(open, options);
+  await unscannedMove(open, options);
   await phone(open, options, fits);
 }
