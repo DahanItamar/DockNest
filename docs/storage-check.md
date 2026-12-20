@@ -24,14 +24,20 @@ fingerprint DockNest saved when the backup was made. Nothing is restored, moved 
 | OK | The package matches its fingerprint | A main package is marked verified again |
 | Damaged | The package was read in full but no longer matches | A main package is no longer counted as verified. A copy is marked as failed; **Retry** on the copy replaces it |
 | Missing | The file is gone from the storage | Same as damaged |
-| Not reached | The storage could not be reached, or its DockNest folder is missing | Nothing is changed. One "Storage check couldn't run" alert per check and destination |
+| Not reached | The storage could not be reached, its DockNest folder is missing, or the folder is there but none of the backups DockNest expects are in it (for example a disk that is not mounted) | Nothing is changed. One "Storage check couldn't run" alert per check and destination |
 | Skipped | A cloud drive no longer shows the file to DockNest (see [cloud drives](cloud-drives.md)) | Nothing is changed |
 
 If a damaged or missing backup was the base of incremental backups, and no good copy of it exists, the backups that
 build on it are also no longer counted as verified.
 
+A file counts as missing only when the same check found at least one other backup on that destination, so an empty or
+unmounted folder is never reported as lost backups.
+
 The Storage page shows a red banner and a **Damaged backups** list while a damaged or missing backup is still kept.
-**Back up again** starts a new backup of that app. Each storage card shows when it was last checked and the result.
+For a copy, **Retry copy** makes the copy again from a good main package; the old copy is only replaced after the main
+package passes its own check. For a main package, **Back up again** starts a new backup of that app; the damaged backup
+stays until a new backup replaces it and retention removes it. Each storage card shows when it was last checked and the
+result. While a check runs, its progress updates with the rest of the page.
 
 ## Space limit
 
@@ -59,6 +65,9 @@ Each case raises one "Space limit not met" alert. A delete the storage refused i
 retention: the backup stays until a later check deletes it with the limit still in place. When the limit is raised or
 removed while it runs, it stops as soon as the storage fits. Limits cannot be set on append-only storage.
 
+The storage card shows the use now and the size of the newest backups from the last time the limit was checked. The
+dialog works out a fresh figure when you open it.
+
 The bar on the card is the brand colour under 85 percent of the limit, the warning colour from 85 percent and red over
 the limit. The text always states the percentage.
 
@@ -66,7 +75,7 @@ the limit. The text always states the percentage.
 
 | Event | When |
 | --- | --- |
-| `backup.damaged` | A check found a backup or copy damaged or missing, once per check and app |
+| `backup.damaged` | A check found a backup or copy damaged or missing, once per check and app, and again only when the result changes. Damage that also breaks the incremental backups built on it is a separate alert |
 | `storage.check_couldnt_run` | A check could not reach a storage destination, once per check and destination |
 | `storage.limit_unmet` | A space limit could not be met, once per change of reason |
 
@@ -80,7 +89,7 @@ The notification center also shows "Old backups removed for the space limit" (in
 | `PUT /api/storage-checks/settings` | Administrator | `{enabled, cadence: weekly or monthly, day, time: "HH:MM"}` |
 | `POST /api/storage-checks/runs` | Administrator, operator | Start a check now (409 if one is running; at most 6 per hour per person) |
 | `POST /api/storage-checks/runs/:id/stop` | Administrator, operator | Stop a running check |
-| `GET /api/storage-targets/:id/limit?bytes=` | Administrator | Preview: use, newest backups kept, what a limit would remove |
+| `GET /api/storage-targets/:id/limit?bytes=` | Administrator | Preview: use, newest backups kept, what a limit would remove (at most 60 per minute) |
 | `PUT /api/storage-targets/:id/limit` | Administrator, recent sign-in | `{limitBytes, confirmDeletes}`; `limitBytes: null` removes the limit |
 
 ## Upgrading

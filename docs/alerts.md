@@ -71,7 +71,7 @@ saved token can never be pointed at a new server by editing the server alone.
 | `backup.copy_failed` | The first failed attempt of a backup copy (DockNest keeps retrying for 7 days) | Once per copy |
 | `backup.copy_recovered` | A copy that failed earlier was saved | Once per copy |
 | `backup.copy_gave_up` | A copy still failed after 7 days of retries (it can be retried in DockNest) | Once per copy |
-| `backup.damaged` | The storage check found a backup or copy of an app damaged or missing, see [storage-check.md](storage-check.md) | Once per check and app |
+| `backup.damaged` | The storage check found a backup or copy of an app damaged or missing, see [storage-check.md](storage-check.md) | Once per check and app, again only when the result changes; damage that breaks incremental backups built on it is a separate alert |
 | `storage.check_couldnt_run` | The storage check could not reach a storage destination; nothing was changed | Once per check and destination |
 | `storage.limit_unmet` | A storage destination's space limit cannot be met safely, or the storage could not be reached or refused a delete | Once per change of reason |
 | `certificate.expiring` | An app's TLS certificate expires within the warning days (14 by default), or has expired | Once per certificate, expiry date and stage (expires soon, then expired) |
