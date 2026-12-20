@@ -145,7 +145,7 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
     {error && !dialog && <div className="at-messages"><AlertPanel variant="error">{error}</AlertPanel></div>}
     {notice && <div className="at-messages"><AlertPanel variant="success" onDismiss={() => setNotice('')}>{notice}</AlertPanel></div>}
     {!data ? <p className="loading" role="status">Loading API tokens…</p> : !tokens.length
-      ? <EmptyState icon={Key} title="No API tokens yet" action={<div className="at-empty-action"><pre className="command-preview cx-wrap at-example" tabIndex={0} aria-label="Example command">{exampleCommand(location.origin, sites[0]?.id)}</pre>{create}</div>}>Let a script or another tool start a backup or a restore test, without sharing your login. Each token works only for the apps and actions you pick, and it always expires.</EmptyState>
+      ? <EmptyState icon={Key} title="No API tokens yet" action={<div className="at-empty-action"><pre className="command-preview cx-wrap at-example" tabIndex={0} aria-label="Example command">{exampleCommand(location.origin, sites[0]?.id)}</pre></div>}>Let a script or another tool start a backup or a restore test, without sharing your login. Each token works only for the apps and actions you pick, and it always expires.</EmptyState>
       : <>
         <div className="at-table"><DataTable headers={['Name', 'Apps', 'Allowed actions', 'Expires', 'Last used', 'Actions']} columns={['18%', '20%', '18%', '18%', '13%', '13%']} numeric={[5]}>{tokens.map(token => {
           const live = ['active', 'expiring'].includes(token.status);

@@ -11,7 +11,7 @@ export const LINUX_SHARDS = Object.freeze({
 export const BROWSER_SHARDS = Object.freeze({
   1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal'],
   2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit'],
-  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests'],
+  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'api-tokens'],
   4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar'],
 });
 export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas', 'a11y']);
