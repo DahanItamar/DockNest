@@ -100,6 +100,13 @@ try {
     await go(page, 'Jobs');
     await page.locator('table').first().waitFor();
     await scan(page, `Jobs (${pass})`);
+    await page.getByRole('tab', { name: 'Calendar' }).click();
+    await page.locator('.cal-grid[aria-busy=false]').waitFor();
+    await scan(page, `Jobs calendar (${pass})`);
+    await page.locator('.cal-cell.is-today').click();
+    await page.locator('.cal-day .cal-items, .cal-day .empty-state').first().waitFor();
+    await scan(page, `Jobs calendar day (${pass})`);
+    await page.getByRole('tab', { name: 'Jobs' }).click();
 
     await go(page, 'Storage');
     const add = page.getByRole('button', { name: 'Add storage destination', exact: true });
