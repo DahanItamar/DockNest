@@ -7,6 +7,6 @@ export function DataTable({headers,caption,children,columns,numeric=[]}){
   {caption&&<caption>{caption}</caption>}
   {fixed&&<colgroup>{columns.map((width,index)=><col key={index} style={width?{width}:undefined}/>)}</colgroup>}
   <thead role="rowgroup"><tr role="row">{headers.map((header,index)=><th scope="col" role="columnheader" className={num(index)} key={header}>{header}</th>)}</tr></thead>
-  <tbody role="rowgroup">{rows.map(row=>React.cloneElement(row,{role:'row'},React.Children.map(row.props.children,(cell,index)=>React.cloneElement(cell,{'data-label':cell.props['data-label']??headers[index],role:'cell',className:[cell.props.className,num(index)].filter(Boolean).join(' ')||undefined}))))}</tbody>
+  <tbody role="rowgroup">{rows.map(row=>React.cloneElement(row,{role:'row'},React.Children.toArray(row.props.children).map((cell,index)=>React.cloneElement(cell,{'data-label':cell.props['data-label']??headers[index],role:'cell',className:[cell.props.className,num(index)].filter(Boolean).join(' ')||undefined}))))}</tbody>
  </table></div>;
 }
