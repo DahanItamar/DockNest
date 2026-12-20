@@ -6,6 +6,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
   const { enqueueBackup, claimJob, executeJob } = await import('../src/engine.js');
   const { runWorkerLoop } = await import('../src/worker-loop.js');
   const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
+  const { holdingJob } = await import('../src/lane-holds.js');
   const iso = () => new Date().toISOString();
   const placed = [['par-a', 0, 8110], ['par-b', 1, 8111], ['par-c', 0, 8112]];
   await run('cp', 'tests/integration/site', hosts[1] + ':/parallel-fixture');
@@ -45,7 +46,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
         const serverId = serverOf(job.site_id);
         if (running.has(serverId)) overlap = true;
         running.set(serverId, job.id); spans[job.id] = { start: Date.now() };
-        try { await executeJob(job); } finally { spans[job.id].end = Date.now(); running.delete(serverId); }
+        try { await holdingJob(executeJob)(job); } finally { spans[job.id].end = Date.now(); running.delete(serverId); }
       },
       idle: () => new Promise(resolve => setTimeout(resolve, 200)),
     });

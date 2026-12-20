@@ -15,6 +15,7 @@ const { claimInstall } = await import('../src/installs.js');
 const { claimLaunch } = await import('../src/launches/claim.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
+const { holdingJob } = await import('../src/lane-holds.js');
 const { retain } = await import('../src/engine.js');
 const { limitsDirty } = await import('../src/storage-limit.js');
 const { seal } = await import('../src/crypto.js');
@@ -101,6 +102,38 @@ test('a finished backup flags space limits only when a limit is set', async () =
   db.prepare("DELETE FROM settings WHERE key='storage_limits_dirty'").run();
 });
 
+test('a backup that is marked completed but still cleaning up on its server keeps that server busy until its lane ends', async () => {
+  reset();
+  const busy = serverRow('finishing'), free = serverRow('finishing-free'), target = serverRow('finishing-target');
+  const finishing = job(siteRow(busy, 'finishing'));
+  const sameServer = job(siteRow(busy, 'same')), moveOnto = job(siteRow(target, 'moving'), 'move_queued', 'site-move', { moveId: randomUUID(), sourceServerId: target, targetServerId: busy });
+  install(busy); launch(busy);
+  const claimed = claimJob();
+  assert.equal(claimed.id, finishing);
+  const cleanup = deferred();
+  const lane = holdingJob(async running => {
+    db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(at(), running.id);
+    await cleanup.promise;
+  })(claimed);
+  assert.equal(claimJob(), undefined, 'no job reaches the server while the finished backup still cleans up there');
+  assert.equal(claimInstall(), undefined, 'no install starts there meanwhile');
+  assert.equal(claimLaunch(), null, 'no launch step starts there meanwhile');
+  const other = job(siteRow(free, 'elsewhere'));
+  assert.equal(claimJob()?.id, other, 'another server is not held');
+  cleanup.resolve(); await lane;
+  assert.equal(claimJob()?.id, sameServer, 'the server is free once the lane ends');
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(moveOnto).status, 'move_queued');
+});
+
+test('a lane that fails still releases its server', async () => {
+  reset();
+  const serverId = serverRow('lane-error'), queued = job(siteRow(serverId, 'broken'));
+  const claimed = claimJob();
+  assert.equal(claimed.id, queued);
+  await assert.rejects(holdingJob(async running => { db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(running.id); throw new Error('lost connection'); })(claimed), /lost connection/);
+  const next = job(siteRow(serverId, 'next'));
+  assert.equal(claimJob()?.id, next);
+});
 test('a move holds both of its servers while a backup elsewhere still runs', () => {
   reset();
   const source = serverRow('move-source'), target = serverRow('move-target'), third = serverRow('third');
