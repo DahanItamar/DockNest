@@ -330,6 +330,10 @@ try {
       const {runRestoreTestScenario}=await import('./integration-restore-test.js');
       await runRestoreTestScenario({run,until,hosts,servers,db,record,evidence,staticSiteId:staticId});
     },
+    'restore-test-owners':async()=>{
+      const {runRestoreTestOwnersScenario}=await import('./integration-restore-test-owners.js');
+      await runRestoreTestOwnersScenario({run,until,hosts,servers,db,record});
+    },
     'keys-safe':async()=>{
       const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
       await runKeysSafeScenario({run,until,hosts,servers,db,record});
