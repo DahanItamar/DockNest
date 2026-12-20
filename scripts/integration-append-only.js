@@ -79,7 +79,7 @@ export async function runAppendOnlyScenario({ run, until, hosts, servers, db, re
     try {
       for (const [id] of sizes) db.prepare('UPDATE backups SET size=? WHERE id=?').run(2 * GiB, id);
       db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,state,updated_at) VALUES(?,?,'ok',?)").run(targetId, 3 * GiB, new Date().toISOString());
-      assert.equal(limits.planLimit(targetId).canBeMet, true);
+      assert.equal(limits.planLimit(targetId).canBeMet, false, 'the package retention already kept on the append-only storage is not removable by the limit');
       await limits.enforceLimit(targetId);
       assert.deepEqual([limits.limitRow(targetId).state, limits.limitRow(targetId).reason], ['unmet', 'refused']);
       assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(first.id) && db.prepare('SELECT 1 FROM backups WHERE id=?').get(second.id), 'the space limit deletes nothing on append-only storage');

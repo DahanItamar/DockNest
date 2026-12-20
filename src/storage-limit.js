@@ -108,10 +108,11 @@ async function enforce(targetId) {
   if (!limit) return { state: 'none' };
   const plan = planLimit(targetId, limit.limit_bytes), detail = { usageBytes: plan.usageBytes, limitBytes: limit.limit_bytes };
   if (plan.usageBytes <= limit.limit_bytes) { settle(targetId, 'ok', null, {}, plan.protectedBytes); return { state: 'ok', removed: 0 }; }
-  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail, plan.protectedBytes); return { state: 'unmet', reason: 'protected', removed: 0 }; }
   let options;
-  try { options = targetOptions(targetId); await managedRootReachable(options); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
-  if (options.keepsFiles) { settle(targetId, 'unmet', 'refused', detail); return { state: 'unmet', reason: 'refused', removed: 0 }; }
+  try { options = targetOptions(targetId); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
+  if (options.keepsFiles) { settle(targetId, 'unmet', 'refused', detail, plan.protectedBytes); return { state: 'unmet', reason: 'refused', removed: 0 }; }
+  if (!plan.canBeMet) { settle(targetId, 'unmet', 'protected', detail, plan.protectedBytes); return { state: 'unmet', reason: 'protected', removed: 0 }; }
+  try { await managedRootReachable(options); } catch { settle(targetId, 'unmet', 'unreachable', detail); return { state: 'unmet', reason: 'unreachable', removed: 0 }; }
   const prefix = targetPrefix(options);
   let removed = 0, bytes = 0, stopped = null;
   for (const unit of plan.units) {

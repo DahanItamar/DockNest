@@ -20,6 +20,7 @@ const copies = await import('../src/backup-copies.js');
 const siteStorage = await import('../src/site-storage.js');
 const storage = await import('../src/storage.js');
 const limits = await import('../src/storage-limit.js');
+const writeModes = await import('../src/storage/write-mode.js');
 const { backupFilename } = await import('../src/backup-layout.js');
 const GiB = 1024 ** 3;
 const fixtures = [];
@@ -228,6 +229,23 @@ test('a delete refused by S3 Object Lock leaves nothing deferred, so nothing is 
   assert.equal(exists(oldFull), true, 'the limit is gone, so the once-refused backup stays');
   assert.equal(copyOf(oldCopy, offsite.targetId).status, 'verified');
   assert.equal(objectCount(main.fixture), 2); assert.equal(objectCount(offsite.fixture), 2);
+});
+
+test('on append-only storage that already kept an aged-out backup, the limit reports refused deletes, not a limit to raise, and reads nothing', async () => {
+  const targetId = randomUUID(), siteId = site('ledger', { mainTargetId: null, copies: [] });
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'append-box', 'sftp.example.invalid', 22, 'docknest', '0'.repeat(64), 'password', seal('fixture-password'), '/home/docknest', 0, 'connected', stamp(), stamp());
+  writeModes.recordWriteMode(targetId, 'append-only', 'test');
+  const [kept, newest] = [0, 1].map(index => {
+    const backupId = randomUUID(), capturedAt = new Date(clock += 3600_000).toISOString();
+    db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','completed',?)").run(backupId, siteId, capturedAt);
+    db.prepare("INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,'{}',0,1,?)").run(backupId, siteId, backupId, capturedAt, `sftp:${targetId}:/home/docknest/ledger/${index}.enc`, 2 * GiB, 'a'.repeat(64), capturedAt);
+    return backupId;
+  });
+  journal.keepForStorage(kept);
+  setLimit(targetId, 3 * GiB);
+  assert.deepEqual(await limits.enforceLimit(targetId), { state: 'unmet', reason: 'refused', removed: 0 });
+  assert.deepEqual([kept, newest].map(exists), [true, true]);
+  assert.deepEqual(audits('storage.limit_unmet', targetId).map(detail => detail.reason), ['refused']);
 });
 
 test('a backup another deletion already owns or deferred is not planned, and a lost claim stops the run as changed', async () => {
