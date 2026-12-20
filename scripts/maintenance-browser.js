@@ -42,7 +42,7 @@ try{
  let enabled;await page.route('**/api/sites/site/maintenance',r=>{enabled=r.request().postDataJSON();return r.fulfill({json:{ok:true}})});
  await page.getByRole('button',{name:'Enable',exact:true}).click();assert.equal(enabled,undefined,'Enable still needs confirmation');
  await page.getByRole('button',{name:'Confirm change',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance change requested.'}).waitFor();assert.deepEqual(enabled,{enabled:true});
- await page.getByRole('button',{name:'Dismiss message',exact:true}).click();
+ const dismiss=page.getByRole('region',{name:'Notifications'}).getByRole('button',{name:/^Dismiss /});while(await dismiss.count())await dismiss.first().click();
  for(const theme of ['light']){if(theme==='dark')await page.getByRole('button',{name:'Switch to dark theme',exact:true}).click();
   for(const [width,height,suffix]of [[1440,1000,''],[390,844,'-mobile']]){await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'docs/design/full-site-implemented/maintenance-'+theme+suffix+'.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)}
  }

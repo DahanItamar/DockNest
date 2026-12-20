@@ -9,12 +9,12 @@ export const LINUX_SHARDS = Object.freeze({
 });
 
 export const BROWSER_SHARDS = Object.freeze({
-  1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal'],
-  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit'],
-  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests'],
-  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar'],
+  1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal', 'copies', 'nas', 'rebrand', 'zip'],
+  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit', 'notifications', 'pagination', 'maintenance', 'dashboard'],
+  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'clients-drives', 'updates', 'launch', 'servers'],
+  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar', 'a11y', 'incremental'],
 });
-export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas', 'a11y']);
+export const BROWSER_NOT_IN_CI = Object.freeze([]);
 
 export const shardNumbers = map => Object.keys(map).map(Number).sort((a, b) => a - b);
 export const allScenarios = map => shardNumbers(map).flatMap(shard => map[shard]);
