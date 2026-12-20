@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ssh2 from 'ssh2';
@@ -37,7 +38,7 @@ test('a passphrase-protected, public or mangled storage key is reported as a key
 });
 test('a storage server that closes the connection before sign-in finishes is reported instead of hanging',async()=>{
  const server=new ssh2.Server({hostKeys:[generateHostKey()]},client=>{client.on('error',()=>{}).on('authentication',()=>client.end());});
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await listenAllowed(server);
  try{
   const hostKey=await new Promise((resolve,reject)=>{const probe=new ssh2.Client();probe.on('error',()=>{}).on('close',()=>{});probe.connect({host:'127.0.0.1',port:server.address().port,username:'fixture',password:'x',hostHash:'sha256',hostVerifier:hash=>{resolve(hash);return false;}});setTimeout(()=>reject(new Error('no host key')),5000);});
   const started=Date.now();

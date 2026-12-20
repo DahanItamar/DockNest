@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -17,7 +18,7 @@ const { digest, open } = await import('../src/crypto.js');
 const delivery = await import('../src/alerts/delivery.js');
 const routes = await import('../src/alerts/routes.js');
 const { OutboundError } = await import('../src/alerts/outbound.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const responses = [];
 

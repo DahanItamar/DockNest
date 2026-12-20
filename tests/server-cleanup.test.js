@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const { transport } = await import('../src/engine.js');
 const { protectionFor, manifestVolumes, manifestProjects, setCleanupTestMinAge } = await import('../src/server-cleanup.js');
 const { claimJob, enqueueBackup } = await import('../src/engine.js');
 const { cleanupHeld, takeCleanupHold, releaseCleanupHold, HOLD_MS } = await import('../src/cleanup-hold.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = (offset = 0) => new Date(Date.now() - 86400000 + offset).toISOString();
 

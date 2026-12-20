@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import http from 'node:http';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 
@@ -103,7 +104,7 @@ export async function startS3Fixture({bucket='docknest-fixture',region='us-east-
    const send=()=>{response.writeHead(result.status,result.headers||{});response.end(request.method==="HEAD"?undefined:result.body);};faults.delayMs?setTimeout(send,faults.delayMs):send();
   });
  });
- server.listen(0,'127.0.0.1');await new Promise((resolve,reject)=>server.once('listening',resolve).once('error',reject));
+ await listenAllowed(server);
  const endpoint='http://127.0.0.1:'+server.address().port;
  return {objects,uploads,requests,faults,state,credentials,options:{endpoint,region,bucket,pathStyle:true,...credentials},async close(){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 }

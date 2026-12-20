@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
@@ -100,7 +101,7 @@ let adminApi;
 async function api(){
  if(adminApi)return adminApi;
  const {app}=await import('../src/server.js'),{digest}=await import('../src/crypto.js');
- const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+ const server = await listenAllowed(app);
  const token=randomBytes(32).toString('base64url'),user=id();
  db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user,'s3@example.invalid','fixture','fixture','[]',at.toISOString(),'S3','admin');
  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token),user,'csrf',Date.now()+3600000,Date.now(),Date.now(),Date.now());

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, stat, statfs, realpath } from 'node:fs/promises';
@@ -18,7 +19,7 @@ const { config } = await import('../src/config.js');
 const folder = await import('../src/storage/folder.js');
 const storage = await import('../src/storage.js');
 const { fileExists } = await import('../src/artifact-journal.js');
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`, at = new Date().toISOString();
 after(async () => { server.close(); db.close(); await rm(root, { recursive: true, force: true }); await rm(mounts, { recursive: true, force: true }); });
 const user = id(), token = randomBytes(32).toString('base64url');
@@ -30,7 +31,7 @@ const never = () => new Promise(() => {});
 const hangsUnder = (folderPath, read) => value => String(value).startsWith(folderPath) ? never() : read(value);
 const freshFolder = async name => { const value = join(mounts, name); await mkdir(value, { recursive: true }); return value; };
 async function withReads(changes, run) { const saved = { ...folder.folderReads }; Object.assign(folder.folderReads, changes); try { return await run(); } finally { Object.assign(folder.folderReads, saved); } }
-const closedPort = async () => { const probe = createServer(); probe.listen(0, '127.0.0.1'); await new Promise(resolve => probe.once('listening', resolve)); const { port } = probe.address(); await new Promise(resolve => probe.close(resolve)); return port; };
+const closedPort = async () => { const probe = await listenAllowed(createServer()); const { port } = probe.address(); await new Promise(resolve => probe.close(resolve)); return port; };
 
 function addTarget(name, authType, { host = 'storage.example.invalid', port = 443, username = '', credential = seal('{}'), settings } = {}) {
   const targetId = id();

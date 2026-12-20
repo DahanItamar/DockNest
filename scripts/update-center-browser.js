@@ -1,3 +1,4 @@
+import { listenAllowed } from '../tests/listen-allowed.js';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -10,7 +11,7 @@ const server=createServer(async(req,res)=>{
  if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}
  try{res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404).end();}
 });
-server.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+await listenAllowed(server);
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:'+server.address().port,iso=()=>new Date().toISOString();
 const hostileNotes='---\nhighlights:\n  security: true\n---\n# Release notes\n\n## Security\n- Tightened **validation** of enrollment links.\n- [bad](javascript:alert(1)) and <img src=x onerror=alert(1)> and [evil](https://evil.example/x)\n\n## New features\n- See [the guide](docs/upgrading.md) and [the repo](https://github.com/DahanItamar/DockNest/pull/1).\n';
 const updateState=(over={})=>({state:'update-available',current:{version:'2.2.0',schemaVersion:4},consent:{checkEnabled:true,decidedBy:{id:'admin',name:'Fixture administrator'},decidedAt:iso()},check:{status:'ok',checkedAt:iso(),lastSuccessAt:iso(),nextCheckAt:null,error:null,latest:{version:'v2.3.0',publishedAt:iso(),releaseUrl:'https://github.com/DahanItamar/DockNest/releases/tag/v2.3.0',minUpgradeFrom:null}},updater:{present:true,version:'1.4',supported:true,selfUpdateFailed:false,blocked:false,status:'connected',lastHeartbeatAt:iso(),installMode:'source'},offer:{update:{version:'v2.3.0',releaseUrl:'https://github.com/DahanItamar/DockNest/releases/tag/v2.3.0'},cli:null,blocked:null},active:null,...over});

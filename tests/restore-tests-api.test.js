@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -19,7 +20,7 @@ const settingsModule = await import('../src/restore-tests/settings.js');
 const detect = await import('../src/alerts/detect.js');
 const store = await import('../src/alerts/store.js');
 const events = await import('../src/alerts/events.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 
 let now = Date.parse('2026-11-02T08:00:00.000Z');

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -14,7 +15,7 @@ const server = http.createServer((request, response) => {
   response.writeHead(200, { 'content-type': 'application/json' });
   response.end(mode === 'huge' ? JSON.stringify({ id: '0AFixtureRootFolderId_123', pad: 'x'.repeat(10000) }) : mode === 'bad' ? JSON.stringify({ id: 'bad id with spaces' }) : JSON.stringify({ id: '0AFixtureRootFolderId_123' }));
 });
-await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+await listenAllowed(server);
 Object.assign(process.env, { NODE_ENV: 'test', DOCKNEST_TEST_GOOGLE_URL: `http://127.0.0.1:${server.address().port}` });
 after(() => server.close());
 

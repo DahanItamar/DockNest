@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, copyFile, readFile, readdir, stat } from 'node:fs/promises';
@@ -21,7 +22,7 @@ const providerServer = http.createServer((request, response) => {
   response.writeHead(answer ? 200 : 404, { 'content-type': 'application/json' });
   response.end(JSON.stringify(answer ?? {}));
 });
-await new Promise(resolveListen => providerServer.listen(0, '127.0.0.1', resolveListen));
+await listenAllowed(providerServer);
 after(() => providerServer.close());
 const providerUrl = 'http://127.0.0.1:' + providerServer.address().port;
 Object.assign(process.env, { DOCKNEST_TEST_GOOGLE_URL: providerUrl, DOCKNEST_TEST_GRAPH_URL: providerUrl, DOCKNEST_TEST_DROPBOX_URL: providerUrl });
@@ -41,7 +42,7 @@ const oauth = await import('../src/storage/rclone-oauth.js');
 const storage = await import('../src/storage.js');
 const { messageFor, templateFor } = await import('../src/alerts/events.js');
 const { detectJobsAndMoves } = await import('../src/alerts/detect.js');
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`, csrf = 'fixture-csrf', at = new Date().toISOString();
 after(async () => { oauth.endAll(); server.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 

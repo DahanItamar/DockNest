@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -92,7 +93,7 @@ async function fakeServer({ secure = true, handler } = {}) {
   const onRequest = (req, res) => { const parts = []; req.on('data', chunk => parts.push(chunk)); req.on('end', () => { const body = Buffer.concat(parts).toString('utf8'); seen.push({ method: req.method, url: req.url, headers: req.headers, body, json: (() => { try { return JSON.parse(body); } catch { return null; } })() }); if (handler) return handler(req, res, body, seen.length); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); }); };
   const server = secure ? https.createServer({ key: material.key, cert: material.cert }, onRequest) : http.createServer(onRequest);
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  await listenAllowed(server);
   return { port: server.address().port, host: '127.0.0.1', seen, close: () => { for (const socket of sockets) socket.destroy(); server.close(); } };
 }
 function fakeNet(table, server) {
@@ -680,7 +681,7 @@ test('Email on the template: the title is the subject, the body is the plain lin
       if (word === 'EHLO') write('250-mail.example.com\r\n250 AUTH PLAIN'); else if (word === 'AUTH') write('235 ok'); else if (word === 'MAIL' || word === 'RCPT') write('250 ok'); else if (word === 'DATA') { write('354 go'); dataMode = true; } else if (word === 'QUIT') { write('221 bye'); socket.end(); return; } else write('500 what');
     } }); write('220 mail.example.com ESMTP');
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(server);
   const saved = { ...smtp.smtpIo };
   try {
     smtp.smtpIo.resolve = async () => quad(93, 184, 216, 60);

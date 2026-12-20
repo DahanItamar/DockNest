@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const { claimJob, executeJob } = await import('../src/engine.js');
 const moves = await import('../src/moves/engine.js');
 const { dnsResolver, setProxyRanges } = await import('../src/moves/dns.js');
 setProxyRanges(['192.0.2.0/24']);
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = () => new Date().toISOString();
 

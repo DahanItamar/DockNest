@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
@@ -26,7 +27,7 @@ const { redact, excerptFrom } = await import('../web/report/redact.js');
 const { hideApiTokens } = await import('../shared/api-token-pattern.js');
 rt.testTransport.remote = async () => { throw new Error('No remote server in this test'); };
 
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}`;
 const iso = () => new Date().toISOString();
 const adminId = randomUUID(), cookie = randomBytes(32).toString('base64url');

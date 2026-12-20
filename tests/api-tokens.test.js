@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -30,7 +31,7 @@ const { tickApiTokenReminders } = await import('../src/api-tokens/reminders.js')
 const { authenticate } = await import('../src/api-tokens/tokens.js');
 const { auditActionLabel, auditActorLabel } = await import('../web/audit-labels.js');
 
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 test.after(() => listener.close());
 const base = `http://127.0.0.1:${listener.address().port}`;
 const iso = () => new Date().toISOString();

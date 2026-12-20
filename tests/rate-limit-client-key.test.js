@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -10,8 +11,7 @@ await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'))
 const { app } = await import('../src/server.js');
 const { db } = await import('../src/db.js');
 const { clientKey } = await import('../src/auth.js');
-const server = app.listen(0, '127.0.0.1');
-await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const login = forwarded => fetch(`http://127.0.0.1:${server.address().port}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: process.env.APP_ORIGIN, 'X-Forwarded-For': forwarded }, body: JSON.stringify({ password: 'not-the-password' }) }).then(response => response.status);
 
 test('client key groups an IPv6 /64 and unwraps IPv4-mapped addresses; IPv4 is unchanged', () => {

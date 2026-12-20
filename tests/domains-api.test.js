@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -18,7 +19,7 @@ const { cloudflareHttp } = await import('../src/moves/cloudflare.js');
 const domains = await import('../src/domains/check.js');
 const { recoverInterruptedDomainChecks } = await import('../src/domains/jobs.js');
 const { domainCheckLimit } = await import('../src/domains/routes.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 

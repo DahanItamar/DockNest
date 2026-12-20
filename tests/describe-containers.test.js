@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -12,7 +13,7 @@ const { app } = await import('../src/server.js');
 const { db, id } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
 const { transport } = await import('../src/engine.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 test.after(() => listener.close());
 const base = `http://127.0.0.1:${listener.address().port}/api`, host = id(), operator = randomBytes(32).toString('base64url');
 db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run('operator', 'operator@example.invalid', 'fixture', 'fixture', '[]', new Date().toISOString(), 'Operator', 'operator');

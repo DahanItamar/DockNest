@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -20,7 +21,7 @@ const limits = await import('../src/self-heal/limits.js');
 const routes = await import('../src/self-heal/routes.js');
 const store = await import('../src/alerts/store.js');
 const { CLAIMABLE_JOB_SQL } = await import('../src/job-claim.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => { streams.stopStreams(); listener.close(); });
 
