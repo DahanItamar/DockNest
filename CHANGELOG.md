@@ -10,6 +10,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- The backup calendar now plans runs scheduled at exactly midnight, and counts the same planned runs in a day cell as in its list, even for apps that run every hour.
+- In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.
+- The calendar grid works with the keyboard: arrow keys move between days and Escape closes the day list and returns to the day.
+- A planned run of an app scheduled in another time zone shows that zone's time next to the time in yours.
+- Double-clicking a job in the calendar keeps it open, and closing a job dialog returns focus to the button that opened it.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
 
 ## [3.0.10] - 2026-12-06

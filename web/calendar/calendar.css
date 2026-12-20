@@ -6,6 +6,7 @@
 .cal-nav h2{margin:0 var(--dn-space-2);font-size:var(--dn-text-lg);font-weight:500;white-space:nowrap;min-width:9ch;text-align:center}
 .cal-week,.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--dn-space-1)}
 .cal-week{margin-bottom:var(--dn-space-1);text-align:center;font-size:var(--dn-text-xs);color:var(--dn-text-secondary)}
+.cal-row,.cal-gridcell{display:contents}
 .cal-short{display:none}
 .cal-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .cal-cell{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:var(--dn-space-1);min-width:0;min-height:76px;height:auto;padding:var(--dn-space-2);border:var(--dn-border-width) solid var(--dn-border-subtle);border-radius:var(--dn-radius-md);background:var(--cal-bg);color:var(--dn-text-primary);text-align:left;font-weight:400;--cal-bg:var(--dn-bg-surface)}
@@ -40,7 +41,7 @@
 .cal-day-head p{margin:var(--dn-space-1) 0 0;font-size:var(--dn-text-xs);color:var(--dn-text-secondary)}
 .cal-items{margin:0;padding:0;list-style:none}
 .cal-items li+li{border-top:var(--dn-border-width) solid var(--dn-border-subtle)}
-.cal-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--dn-space-3);width:100%;min-height:var(--row-height);height:auto;padding:var(--dn-space-3) var(--dn-space-4);border:0;border-radius:0;background:transparent;color:var(--dn-text-primary);text-align:left;font-weight:400}
+.cal-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--dn-space-3);width:100%;min-height:var(--row-height);height:auto;padding:var(--dn-space-3) var(--dn-space-4);border:0;border-radius:0;background:transparent;color:var(--dn-text-primary);text-align:left;font-weight:400;white-space:normal}
 button.cal-item:focus-visible{outline:var(--dn-focus-ring);outline-offset:calc(var(--dn-focus-width) * -1)}
 @media(hover:hover){button.cal-item:hover{background:var(--dn-bg-hover)}}
 .cal-time{font-size:var(--dn-text-sm);color:var(--dn-text-secondary);font-variant-numeric:tabular-nums}
