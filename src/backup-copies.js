@@ -3,8 +3,9 @@ import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { db,audit,transaction } from './db.js';
 import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity } from './storage.js';
-import { fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies } from './artifact-journal.js';
+import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies } from './artifact-journal.js';
 import { claimableJobExists } from './job-claim.js';
+import { enforceLimits } from './storage-limit.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,targetIdOfPath,targetSummary } from './site-storage.js';
 
 const now=()=>new Date().toISOString();
@@ -28,8 +29,10 @@ export async function executeCopy(copy,verify){
   const options=targetOptions(copy.target_id);
   if(!adapters[options.mode])throw new CopyFailure('destination_missing');
   if(await fileExists(copy.path)){
-   if(!await authenticateCopyFile(copy.path,copy,verify))throw new CopyFailure('conflict');
-   completeCopy(copy,{adopted:true});return {status:'verified',adopted:true};
+   if(await authenticateCopyFile(copy.path,copy,verify)){completeCopy(copy,{adopted:true});return {status:'verified',adopted:true};}
+   if(copy.last_error!==COPY_ERRORS.damaged)throw new CopyFailure('conflict');
+   if(!await authenticateCopyFile(copy.source,copy,verify).catch(()=>false))throw new CopyFailure('source');
+   try{await removeCopyFiles(copy);}catch{throw new CopyFailure('conflict');}
   }
   await checkCopyCapacity(options,copy.size);
   if(await fileExists(temporary))await removeCopyFiles(copy,{partialOnly:true});
@@ -47,6 +50,7 @@ export async function executeCopy(copy,verify){
   await renameFile(temporary,copy.path);await syncFile(copy.path);
   completeCopy(copy);yields.delete(yieldKey(copy));
   await retainCopies(copy.site_id).catch(()=>audit('worker','retention.failed',copy.site_id,{copies:true}));
+  await enforceLimits().catch(()=>audit('worker','retention.failed',copy.site_id,{limits:true}));
   return {status:'verified'};
  }catch(error){
   await removeTemporary(temporary);

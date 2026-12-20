@@ -302,6 +302,10 @@ try {
       const {runCopiesScenario}=await import('./integration-copies.js');
       await runCopiesScenario({run,until,hosts,servers,db,record,siteId});
     },
+    'storage-limit':async()=>{
+      const {runStorageLimitScenario}=await import('./integration-storage-limit.js');
+      await runStorageLimitScenario({run,until,servers,db,record,siteId});
+    },
     'hardened-restore':async()=>{
       const {runHardenedRestoreScenario}=await import('./integration-copies.js');
       await runHardenedRestoreScenario({run,until,hosts,servers,db,record});
@@ -337,6 +341,10 @@ try {
     'keys-safe':async()=>{
       const {runKeysSafeScenario}=await import('./integration-keys-safe.js');
       await runKeysSafeScenario({run,until,hosts,servers,db,record});
+    },
+    'api-tokens':async()=>{
+      const {runApiTokensScenario}=await import('./integration-api-tokens.js');
+      await runApiTokensScenario({run,until,hosts,servers,db,record});
     },
     'safe-edit':async()=>{
       const {runSafeEditScenario}=await import('./integration-safe-edit.js');

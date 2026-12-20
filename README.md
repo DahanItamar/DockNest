@@ -56,8 +56,8 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 
 | | |
 | :-- | :-- |
-| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage and optional incremental backups. Podman, rootless Docker and TrueNAS. |
-| **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, and a restore check before a move. |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage, an optional space limit per storage and optional incremental backups. Podman, rootless Docker and TrueNAS. |
+| **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, a restore check before a move, and a scheduled storage check that finds damaged or missing backups. |
 | **Watch** | Jobs page with progress, a step timeline and plain-language errors, plus a month calendar of results and planned backups. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
 | **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
 | **Run your servers** | Map, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps with an impact preview, Map layers and PNG/SVG export, and client PDF reports. |
@@ -213,7 +213,7 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 
 | Topic | Guides |
 | :-- | :-- |
-| Setup | [Deployment](docs/deployment.md) · [Server connection](docs/server-connection.md) · [App setup](docs/site-setup.md) · [Storage backends](docs/storage-backends.md) · [Cloud drive setup](docs/cloud-drive-setup.md) · [Moving apps](docs/moving-sites.md) · [Domains](docs/domains.md) · [Safe Edit](docs/safe-edit-guide.md) · [Self-heal](docs/self-heal-guide.md) · [Alerts](docs/alerts.md) · [Server cleanup](docs/server-cleanup.md) · [Hardening score](docs/hardening-score.md) · [Linked apps](docs/linked-apps.md) · [Keys safe](docs/keys-safe.md) |
+| Setup | [Deployment](docs/deployment.md) · [Server connection](docs/server-connection.md) · [App setup](docs/site-setup.md) · [Storage backends](docs/storage-backends.md) · [Storage check and space limit](docs/storage-check.md) · [Cloud drive setup](docs/cloud-drive-setup.md) · [Moving apps](docs/moving-sites.md) · [Domains](docs/domains.md) · [Safe Edit](docs/safe-edit-guide.md) · [Self-heal](docs/self-heal-guide.md) · [Alerts](docs/alerts.md) · [Server cleanup](docs/server-cleanup.md) · [Hardening score](docs/hardening-score.md) · [Linked apps](docs/linked-apps.md) · [Keys safe](docs/keys-safe.md) · [API tokens](docs/api-tokens.md) |
 | Recovery | [Support matrix](docs/support-matrix.md) · [Database contracts](docs/database-contracts.md) · [Recovery verification](docs/recovery-verification.md) · [Independent recovery](docs/independent-recovery.md) · [Restore check](docs/restore-check.md) · [Restore tests](docs/restore-tests-guide.md) · [Backup calendar](docs/backup-calendar.md) · [Incremental backups](docs/incremental-backups.md) · [Self Backup](docs/docknest-self-backup.md) · [Kit check and emergency kit](docs/emergency-kit.md) · [Recovery Guide](docs/recovery-guide.md) |
 | Internals | [Backup format](docs/backup-format.md) · [Remote helper](docs/remote-helper.md) · [Security](docs/security.md) · [History API](docs/history-api.md) · [Interface design](docs/design/DESIGN.md) |
 | Upgrades | [Upgrading and rollback](docs/upgrading.md) · [Update Center design](docs/update-center.md) · [Host updater threat model](docs/updater-threat-model.md) · [Release validation](docs/release-validation.md) |

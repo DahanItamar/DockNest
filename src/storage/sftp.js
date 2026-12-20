@@ -125,6 +125,7 @@ export async function test(options){
 }
 export const readiness=options=>withSession(options,async sftp=>{const attrs=await call(sftp,'stat',options.root);if(!attrs.isDirectory())throw new Error('Storage directory missing');});
 export const makeDirectory=(options,value)=>withSession(options,sftp=>makeRemoteDirectory(sftp,value));
+export const statFolder=(options,value)=>withSession(options,async sftp=>{const attrs=await call(sftp,'stat',value);if(!attrs.isDirectory())throw new Error('Storage folder missing');});
 export const statFile=(options,value)=>withSession(options,async sftp=>{const attrs=await call(sftp,'stat',await ownedRemote(sftp,options,value));if(!attrs.isFile())throw new Error('Backup path is not a file');return attrs;});
 export async function openRead(options,value,range={}){
  const {client,sftp}=await session(options);

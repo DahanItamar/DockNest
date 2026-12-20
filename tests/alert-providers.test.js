@@ -589,6 +589,14 @@ test('use case: a provider down for hours: three tries, then failed; one that as
   } finally { restore(); }
 });
 
+test('space limit not met: every reason has its own plain sentence', () => {
+  const event = code => ({ type: 'storage.limit_unmet', code, at: '2026-10-27T03:00:00Z', destinationName: 'offsite-box' });
+  assert.equal(events.templateFor(event('mismatch')).reason, 'A backup on offsite-box does not match its copy, so DockNest removed nothing to stay under the space limit. Open DockNest and run a storage check.');
+  assert.equal(events.messageFor(event('mismatch')), 'Space limit not met: a backup on offsite-box does not match its copy, so DockNest removed nothing. Open DockNest and run a storage check.');
+  assert.match(events.templateFor(event('unreachable')).reason, /could not reach offsite-box/);
+  assert.match(events.templateFor(event('refused')).reason, /offsite-box refused a delete/);
+});
+
 test('template: every event has a title, a catalogue reason, the names the owner typed and the job link; unknown codes give the generic sentence', () => {
   const base = { at: '2026-10-27T03:00:00Z', siteName: 'shop', serverName: 'srv', targetName: 'new-srv', jobId: 'job-0001-aaaa', version: '2.10.0', freeBytes: 2 * 1024 ** 3, usedPercent: 95.4, daysLeft: 5 };
   const expected = {
@@ -607,6 +615,9 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'storage.protection_lost': ['Delete protection lost', 'DockNest can no longer prove that backups on the copy destination cannot be deleted. Open DockNest to check the storage.'],
     'runbook.outdated': ['Recovery Guide out of date', 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.'],
     'report.failed': ['Client report failed', 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.'],
+    'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],
+    'storage.check_couldnt_run': ["Storage check couldn't run", 'The storage check could not reach the copy destination, so it checked and changed nothing there. Open DockNest to check the connection.'],
+    'storage.limit_unmet': ['Space limit not met', 'The newest backup of each app on the copy destination already needs more than its space limit. DockNest deleted nothing. Raise the limit or add storage.'],
   };
   assert.deepEqual(Object.keys(expected).sort(), [...events.EVENTS].sort(), 'the catalogue covers every event');
   for (const [type, [title, reason]] of Object.entries(expected)) {

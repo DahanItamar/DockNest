@@ -91,3 +91,12 @@ test('local retention still deletes surplus points in the same call and never wr
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM retention_deferrals').get().n,0);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM retention_operations WHERE backup_id IN ('local-old','local-mid')").get().n,0);
 });
+test('claimDeletion reports ownership only to the caller whose claim inserted the journal row',()=>{
+ const site='claim-site',capturedAt='2026-10-05T00:00:00.000Z';
+ db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(site,'host','Claim fixture','{}',capturedAt);
+ db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('claim-once',?,'backup','completed','completed',?)").run(site,capturedAt);
+ db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,40,?,\'{}\',0,1,?)').run('claim-once',site,'claim-once',capturedAt,join(root,'claim-once.enc'),'a'.repeat(64),capturedAt);
+ assert.equal(claimDeletion('claim-once'),true);
+ assert.equal(claimDeletion('claim-once'),false,'A second claim on an existing journal row owns nothing');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM retention_operations WHERE backup_id='claim-once'").get().n,1);
+});

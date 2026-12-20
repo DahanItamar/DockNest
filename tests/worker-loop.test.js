@@ -47,3 +47,14 @@ test('a kit check runs right after the Self Backup that queued it, before any si
  await runWorkerLoop(steps);
  assert.deepEqual(calls,['maintain','tick','claimSelf','runSelf','maintain','tick','claimSelf','claimCheck','runCheck','maintain','tick','claimSelf','claimCheck','claim','idle']);
 });
+test('storage check items run last, only when no site job or copy waits, and never after a drain signal',async()=>{
+ let rounds=0,stopping=false;const {calls,steps}=loopSteps(()=>!stopping&&rounds<3,async()=>{});
+ const jobs=[{id:'backup'}],copies=[{id:'copy'}],items=[{id:'item-1'},{id:'item-2'}];
+ steps.claimJob=()=>{calls.push('claim');return jobs.shift()??null;};steps.executeJob=async()=>calls.push('run');
+ steps.claimCopy=()=>{calls.push('claimCopy');return copies.shift()??null;};steps.executeCopy=async copy=>calls.push('copy:'+copy.id);
+ steps.claimStorageCheck=()=>{calls.push('claimCheck');return items.shift()??null;};steps.executeStorageCheck=async item=>{calls.push('check:'+item.id);if(item.id==='item-2')stopping=true;};
+ steps.idle=async()=>{rounds++;calls.push('idle');};
+ await runWorkerLoop(steps);
+ assert.deepEqual(calls,['maintain','tick','claimSelf','claim','run','maintain','tick','claimSelf','claim','claimCopy','copy:copy','maintain','tick','claimSelf','claim','claimCopy','claimCheck','check:item-1','maintain','tick','claimSelf','claim','claimCopy','claimCheck','check:item-2']);
+ assert.equal(items.length,0);
+});

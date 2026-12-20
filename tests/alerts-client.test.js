@@ -56,7 +56,7 @@ test('EVENTS_FOR contains site events in server and server events in DockNest', 
   assert.ok(EVENTS_FOR.site.every(event => EVENTS_FOR.server.includes(event)));
   assert.ok(EVENTS_FOR.server.every(event => EVENTS_FOR.docknest.includes(event)));
   assert.deepEqual(EVENTS_FOR.server.filter(event => !EVENTS_FOR.site.includes(event)), ['server.unreachable', 'server.disk_low']);
-  assert.deepEqual(EVENTS_FOR.docknest.filter(event => !EVENTS_FOR.server.includes(event)), ['update.available', 'storage.protection_lost']);
+  assert.deepEqual(EVENTS_FOR.docknest.filter(event => !EVENTS_FOR.server.includes(event)), ['update.available', 'storage.check_couldnt_run', 'storage.limit_unmet', 'storage.protection_lost']);
 });
 
 test('DEFAULT_EVENTS are allowed and every available event has a label', () => {

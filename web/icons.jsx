@@ -2,9 +2,11 @@ export {IconFolder as Folder,IconLink as Link,IconDatabaseMinus as DatabaseMinus
 export {IconApps as Apps,IconPhoto as Photo,IconVectorTriangle as VectorTriangle} from '@tabler/icons-react';
 export {IconAlertCircle as AlertCircle} from '@tabler/icons-react';
 export {IconBell as Bell} from '@tabler/icons-react';
+export {IconGauge as Gauge} from '@tabler/icons-react';
 export {IconBox as Box} from '@tabler/icons-react';
 export {IconFilter as Filter, IconBrandGithub as BrandGithub} from '@tabler/icons-react';
 export {IconHome as Home,IconArrowLeft as ArrowLeft,IconLogin as LogIn} from '@tabler/icons-react';
 export {IconEye as Eye,IconEyeOff as EyeOff} from '@tabler/icons-react';
 export {IconPencil as Pencil,IconArrowBackUp as Undo} from '@tabler/icons-react';
 export {IconSettings as Settings} from '@tabler/icons-react';
+export {IconKey as Key,IconCopy as Copy,IconBan as Ban,IconClockX as ClockX,IconCalendar as Calendar} from '@tabler/icons-react';
