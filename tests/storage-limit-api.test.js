@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const { seal, digest } = await import('../src/crypto.js');
 const { recordWriteMode } = await import('../src/storage/write-mode.js');
 const limits = await import('../src/storage-limit.js');
 const fixture = await startS3Fixture({ bucket: 'docknest-limit-api' });
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); await fixture.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 

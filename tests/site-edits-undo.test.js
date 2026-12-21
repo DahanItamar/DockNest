@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -18,7 +19,7 @@ const { CLAIMABLE_JOB_SQL } = await import('../src/job-claim.js');
 const se = await import('../src/site-edits/engine.js');
 const tokens = await import('../src/site-edits/tokens.js');
 const { messageFor, templateFor, EVENTS } = await import('../src/alerts/events.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 

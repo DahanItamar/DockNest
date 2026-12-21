@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -20,7 +21,7 @@ const { launchHeld } = await import('../src/launches/hold.js');
 const { claimJob } = await import('../src/engine.js');
 const { detectJobsAndMoves } = await import('../src/alerts/detect.js');
 const { messageFor, templateFor, EVENTS } = await import('../src/alerts/events.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 test.beforeEach(() => db.exec('DELETE FROM rate_limits'));

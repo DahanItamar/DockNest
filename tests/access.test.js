@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -13,8 +14,7 @@ await writeFile(process.env.SETUP_TOKEN_FILE, 'access-test-setup-token');
 const { app } = await import('../src/server.js');
 const { db } = await import('../src/db.js');
 const { totp, digest, seal } = await import('../src/crypto.js');
-const server = app.listen(0,'127.0.0.1');
-await new Promise(resolve => server.once('listening',resolve));
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const password = 'access-test-1234';
 let admin, initial;

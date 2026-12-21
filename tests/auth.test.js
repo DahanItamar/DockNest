@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -17,8 +18,7 @@ await writeFile(process.env.SETUP_TOKEN_FILE, 'integration-test-setup-token');
 const { app } = await import('../src/server.js');
 const { db } = await import('../src/db.js');
 const { totp, passwordVerify, seal, open, verifyTotp } = await import('../src/crypto.js');
-const server = app.listen(0, '127.0.0.1');
-await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`;
 let cookie = '', csrfToken = '';
 async function request(route, body, options = {}) {

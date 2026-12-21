@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -11,7 +12,7 @@ await writeFile(process.env.MASTER_KEY_FILE,randomBytes(32).toString('base64'));
 const {app}=await import('../src/server.js');
 const {db,id}=await import('../src/db.js');
 const {digest}=await import('../src/crypto.js');
-const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+const server = await listenAllowed(app);
 const base=`http://127.0.0.1:${server.address().port}/api`;
 const token=randomBytes(32).toString('base64url'),csrf='fixture-csrf',user=id(),site=id(),host=id(),job=id();
 db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user,'qa@example.invalid','fixture','fixture','[]',new Date().toISOString(),'QA','admin');
@@ -68,7 +69,7 @@ test('missing and outside-storage backup files do not leave retention leases',as
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM downloads').get().n,0);
 });
 test('storage accounting includes backups beyond the displayed 1000 rows and metadata excludes paths',async()=>{
- for(let i=0;i<1001;i++)backup('count-'+i,join(process.env.BACKUP_DIR,'fixture'),100);
+ db.exec('BEGIN');try{for(let i=0;i<1001;i++)backup('count-'+i,join(process.env.BACKUP_DIR,'fixture'),100);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
  const response=await request('/state');assert.equal(response.status,200);const state=await response.json();
  assert.equal(state.backups.length,1000);assert.equal(state.storage.managedBytes,100310);
  assert.equal(state.backups.some(backup=>'path' in backup),false);

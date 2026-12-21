@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -22,7 +23,7 @@ const store = await import('../src/alerts/store.js');
 const events = await import('../src/alerts/events.js');
 const smtp = await import('../src/alerts/smtp.js');
 smtp.smtpPolicy.allowLoopback = true;
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = () => new Date().toISOString();
 
@@ -436,7 +437,7 @@ function fakeSmtp({ mode, password = PASSWORD, reply535 = false }) {
     write('220 localhost ESMTP');
   };
   const instance = mode === 'implicit' ? tls.createServer({ key: material.key, cert: material.cert }, handle) : net.createServer(handle);
-  return new Promise(resolve => instance.listen(0, '127.0.0.1', () => resolve({ port: instance.address().port, log, close: () => instance.close() })));
+  return listenAllowed(instance).then(() => ({ port: instance.address().port, log, close: () => instance.close() }));
 }
 const mail = (port, security, extra = {}) => ({ host: '127.0.0.1', port, security, username: 'bot', password: PASSWORD, from: 'docknest@example.com', to: ['me@example.com'], ...extra });
 const trusted = () => ({ tlsOptions: { ca: material.cert } });
@@ -487,13 +488,13 @@ test('SMTP refuses bad addresses, link-local targets and header injection before
 
 test('SMTP closes a server that streams endless reply lines or too many bytes, with one fixed sentence', async () => {
   const flood = net.createServer(socket => { socket.on('error', () => {}); socket.write('220 hi\r\n'); socket.once('data', () => { const timer = setInterval(() => socket.write('250-' + 'x'.repeat(200) + '\r\n', () => {}), 1); socket.on('close', () => clearInterval(timer)); }); });
-  await new Promise(resolve => flood.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(flood);
   const started = Date.now();
   try { await assert.rejects(smtp.sendMail(mail(flood.address().port, 'starttls'), { subject: 's', text: 't' }), error => error.message === 'The mail server could not be reached.' && error.code === 'protocol'); }
   finally { flood.close(); }
   assert.ok(Date.now() - started < 10_000, 'stopped long before the overall timeout');
   const lines = net.createServer(socket => { socket.on('error', () => {}); socket.write('220 hi\r\n'); socket.once('data', () => socket.write('250-a\r\n'.repeat(150))); });
-  await new Promise(resolve => lines.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(lines);
   try { await assert.rejects(smtp.sendMail(mail(lines.address().port, 'starttls'), { subject: 's', text: 't' }), error => error.code === 'protocol'); }
   finally { lines.close(); }
 });

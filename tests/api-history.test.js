@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -12,7 +13,7 @@ const {app}=await import('../src/server.js');
 const {db,id}=await import('../src/db.js');
 const {digest}=await import('../src/crypto.js');
 const {recordVerification,backupVerification,backupVerifications}=await import('../src/recovery-evidence.js');
-const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+const server = await listenAllowed(app);
 const base=`http://127.0.0.1:${server.address().port}/api`;
 const token=randomBytes(32).toString('base64url'),csrf='fixture-csrf',user=id(),site=id(),host=id(),job=id(),at=new Date().toISOString();
 db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user,'qa@example.invalid','fixture','fixture','[]',at,'QA','operator');

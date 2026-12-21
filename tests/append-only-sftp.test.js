@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -24,7 +25,7 @@ const selfBackup = await import('../src/self-backup.js');
 const report = await import('../src/storage-report.js');
 const { backupFilename, backupRoot } = await import('../src/backup-layout.js');
 const fixture = await startSftpFixture();
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); await fixture.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 copies.copyHooks.capacity = async () => ({ unbounded: true });

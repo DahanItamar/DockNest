@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
@@ -41,7 +42,7 @@ for (const name of ['phone', 'mail', 'ops']) {
 db.prepare("INSERT INTO alert_lines(id,node_id,source_kind,source_id,events,enabled,created_at,updated_at) VALUES('line','node-ops','docknest',NULL,?,1,?,?)").run(JSON.stringify(['selfbackup.kit_check_failed']), now(), now());
 saveSelfBackupSettings({ enabled: false, schedule: '0 3 * * *', timezone: 'UTC', passphrase, recoverySecretSaved: true }, administrator);
 
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const request = (route, { index = 0, body } = {}) => fetch(`http://127.0.0.1:${server.address().port}/api/self-backup${route}`, { method: body ? 'POST' : 'GET', headers: { Cookie: 'dbm_session=' + tokens[index], Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
 const status = async () => (await request('')).json();
 const emergencyFiles = (storageRoot = '/backups') => [...fixture.files.keys()].filter(name => name.startsWith(storageRoot + '/BACKUP/docknest-recovery/emergency/') && name.endsWith('.dkem')).sort();

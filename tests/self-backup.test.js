@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp,writeFile,readFile,rm,mkdir } from 'node:fs/promises';
@@ -25,7 +26,7 @@ for(const [index,user] of [administrator,operator].entries()){
  db.prepare("INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)").run(user,user+'@example.invalid','fixture',seal('JBSWY3DPEHPK3PXP'),'[]',new Date().toISOString(),'Fixture',index?'operator':'admin');
  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(tokens[index]),user,csrf,Date.now()+3600000,Date.now(),Date.now(),Date.now());
 }
-const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+const server = await listenAllowed(app);
 const request=(route,{index=0,body,headers={}}={})=>fetch(`http://127.0.0.1:${server.address().port}/api/self-backup`+route,{method:body?'POST':'GET',headers:{Cookie:'dbm_session='+tokens[index],Origin:process.env.APP_ORIGIN,'x-csrf-token':csrf,'Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{})});
 const settings={enabled:false,schedule:'0 3 * * *',timezone:'UTC',passphrase,recoverySecretSaved:true};
 test('self-backup is opt-in, administrator-only, CSRF protected and never returns the recovery secret',async()=>{

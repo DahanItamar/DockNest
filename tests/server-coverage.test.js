@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const { transport } = await import('../src/engine.js');
 const { classifyCoverage, dockNestOwn } = await import('../src/server-coverage.js');
 const { previewMove, startMove } = await import('../src/moves/engine.js');
 const { migrate, migrations } = await import('../src/migrations.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 test.after(() => listener.close());
 const base = `http://127.0.0.1:${listener.address().port}/api`, at = new Date().toISOString();
 const sessions = {};

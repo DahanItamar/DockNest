@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm, readFile, rename } from 'node:fs/promises';
@@ -25,7 +26,7 @@ const { backupFilename } = await import('../src/backup-layout.js');
 const rcloneState = await import('../src/storage/rclone-state.js');
 const { rcloneError } = await import('../src/storage/rclone-errors.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-check' });
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); await s3.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 

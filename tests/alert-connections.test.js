@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,7 +37,7 @@ const delivery = await import('../src/alerts/delivery.js');
 const store = await import('../src/alerts/store.js');
 const connections = await import('../src/alerts/connections.js');
 const { providerList, provider } = await import('../src/alerts/providers/index.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 
 function user(role) {

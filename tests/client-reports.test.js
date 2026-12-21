@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -162,7 +163,7 @@ for (const [index, [user, role]] of [[administrator, 'admin'], [viewer, 'viewer'
   const verified = index === 2 ? Date.now() - 3600_000 : Date.now();
   db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(tokens[index]), user, csrf, Date.now() + 3600_000, Date.now(), verified, verified);
 }
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 test.after(() => listener.close());
 const call = (method, route, { index = 0, body } = {}) => fetch(`http://127.0.0.1:${listener.address().port}/api${route}`, { method, headers: { Cookie: 'dbm_session=' + tokens[index], Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
 const emailConnection = id();
@@ -287,7 +288,7 @@ test('a successful send is recorded with size and hash, never alerted; the PDF i
       buffer = buffer.slice(buffer.lastIndexOf('\r\n') + 2);
     });
   });
-  await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(fake);
   smtpIo.resolve = async () => '127.0.0.1';
   smtpIo.connect = async () => (await import('node:net')).connect({ host: '127.0.0.1', port: fake.address().port });
   smtpIo.upgrade = async socket => socket;

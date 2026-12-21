@@ -1,12 +1,12 @@
+import { allowedPort } from '../tests/listen-allowed.js';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer } from 'node:net';
 
-const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await new Promise(resolve => reservation.once('listening', resolve)); const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
+const port = await allowedPort();
 const directory = await mkdtemp(join(tmpdir(), 'docknest-storage-check-ui-'));
 const shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });

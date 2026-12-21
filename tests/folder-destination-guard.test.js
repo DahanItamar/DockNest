@@ -15,7 +15,8 @@ const folder = await import('../src/storage/folder.js');
 const storage = await import('../src/storage.js');
 const { fileExists, finishDeletion } = await import('../src/artifact-journal.js');
 const { pruneSelfBackups } = await import('../src/self-backup.js');
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const { listenAllowed } = await import('./listen-allowed.js');
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`, at = new Date().toISOString();
 after(async () => { server.close(); db.close(); await rm(root, { recursive: true, force: true }); await rm(mounts, { recursive: true, force: true }); });
 

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -52,7 +53,7 @@ backup(blog, [{ name: '/blog', image: 'ghost:5', mounts: [{ type: 'bind', destin
 recordTestVerification(shopBackup.backupId, 'isolatedRestore', { status: 'passed' }, shopBackup.jobId);
 recordVerification(db.prepare('SELECT id FROM backups WHERE site_id=?').get(blog).id, 'isolatedRestore', { status: 'passed', method: 'manual restore' });
 
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const request = (route, { index = 0, body } = {}) => fetch(`http://127.0.0.1:${listener.address().port}/api${route}`, { method: body ? 'POST' : 'GET', headers: { Cookie: 'dbm_session=' + tokens[index], Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
 const pdf = async (body, index = 0) => { const response = await request('/runbook/pdf', { index, body }); return { response, bytes: Buffer.from(await response.arrayBuffer()) }; };
 const allApps = [shop, blog, docs];

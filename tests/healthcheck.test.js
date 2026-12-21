@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,7 +30,7 @@ test('the image declares the healthcheck with a start grace period', () => {
 
 test('the script exits 0 for a healthy API and 1 when nothing answers', { skip: process.platform !== 'linux' && 'reads /proc/1/cmdline' }, async () => {
   const server = createServer((req, res) => { res.statusCode = req.url === '/healthz' ? 200 : 404; res.end('{}'); });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(server);
   const script = new URL('../src/healthcheck.js', import.meta.url).pathname;
   const run = port => new Promise(resolve => spawn(process.execPath, [script], { env: { ...process.env, PORT: String(port), HOST: '' }, stdio: 'ignore' }).on('exit', resolve));
   const { port } = server.address();

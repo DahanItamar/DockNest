@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -17,7 +18,7 @@ const { today } = await import('../src/app-notes.js');
 const { loadInventory } = await import('../src/runbook/inventory.js');
 const { buildGuide, guideBlocks } = await import('../src/runbook/guide.js');
 const { guidePdf } = await import('../src/runbook/render.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 test.beforeEach(() => { db.prepare("DELETE FROM rate_limits WHERE key LIKE 'app-notes:%'").run(); });

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
@@ -23,7 +24,7 @@ const { messageFor, templateFor } = await import('../src/alerts/events.js');
 const connections = await import('../src/alerts/connections.js');
 const checks = await import('../src/storage-check/engine.js');
 const locking = await startS3Fixture({ bucket: 'docknest-locked', objectLock: true }), plain = await startS3Fixture({ bucket: 'docknest-plain' });
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 after(async () => { listener.close(); await locking.close(); await plain.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 
 const stamp = () => new Date().toISOString();

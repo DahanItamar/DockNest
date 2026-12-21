@@ -1,3 +1,4 @@
+import { listenAllowed } from '../tests/listen-allowed.js';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -11,7 +12,7 @@ const server=createServer(async(req,res)=>{
  if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}
  try{res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404).end();}
 });
-server.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+await listenAllowed(server);
 const stamp=new Date().toISOString(),longName='Production website with a long descriptive name for mobile layout checks';
 const jobs=Array.from({length:12},(_,i)=>({id:'job-'+i,siteId:'site',type:i%2?'restore':'backup',status:i<5?'running':'completed',stage:i<5?'transferring':'completed',createdAt:stamp}));
 const state={servers:[{id:'host',name:'Fixture host',host:'server.example.invalid',username:'fixture',port:22}],sites:[{id:'site',serverId:'host',name:longName,config:{domains:['long-website-name.example.invalid'],healthUrl:'https://long-website-name.example.invalid/health',containers:[]}}],policies:[],backups:Array.from({length:14},(_,i)=>({id:'backup-'+i,siteId:'site-'+i,status:'completed',createdAt:stamp,capturedAt:stamp,size:1e8,kind:'full'})),jobs,restores:[],audit:Array.from({length:12},(_,i)=>({id:'audit-'+i,createdAt:stamp,action:'backup.completed.for.long-website-name.example.invalid',actor:'administrator-with-long-name@example.invalid',details:{message:'Long detail '+('fixture-text-without-spaces'.repeat(12))}})),storage:{used:0,total:1e12},worker:{online:true},maintenance:{title:'Briefly under maintenance',message:'We will be back shortly.',color:'#147d73'}};

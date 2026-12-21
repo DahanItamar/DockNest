@@ -1,16 +1,15 @@
+import { allowedPort } from '../tests/listen-allowed.js';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer } from 'node:net';
 import { addDays } from '../web/calendar/calendar-model.js';
 
 const shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
-const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await new Promise(resolve => reservation.once('listening', resolve));
-const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
+const port = await allowedPort();
 const directory = await mkdtemp(join(tmpdir(), 'docknest-calendar-browser-'));
 Object.assign(process.env, { DATA_DIR: directory, MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: `http://127.0.0.1:${port}` });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));

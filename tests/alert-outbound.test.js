@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -39,7 +40,7 @@ async function fakeServer({ secure = true, host = '127.0.0.1', handler } = {}) {
   const onRequest = (req, res) => { const parts = []; req.on('data', chunk => parts.push(chunk)); req.on('end', () => { const body = Buffer.concat(parts).toString('utf8'); seen.push({ method: req.method, url: req.url, headers: req.headers, body, servername: req.socket.servername ?? null }); if (handler) return handler(req, res, body); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true,"result":{}}'); }); };
   const server = secure ? https.createServer({ key: material.key, cert: material.cert }, onRequest) : http.createServer(onRequest);
   let connections = 0; server.on('connection', socket => { connections++; sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, resolve); });
+  await listenAllowed(server, host);
   return { port: server.address().port, host, seen, get connections() { return connections; }, close: () => { for (const socket of sockets) socket.destroy(); server.close(); } };
 }
 function fakeDns(table) {
@@ -284,7 +285,7 @@ test('TLS: an untrusted or mismatched certificate fails with one fixed sentence;
 test('proxy variables are ignored: HTTPS_PROXY, HTTP_PROXY, ALL_PROXY and NODE_USE_ENV_PROXY never route a request', { skip: noTls }, async () => {
   const server = await fakeServer();
   let proxied = 0; const proxy = net.createServer(socket => { proxied++; socket.destroy(); });
-  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  await listenAllowed(proxy);
   const proxyUrl = `http://127.0.0.1:${proxy.address().port}`, saved = {};
   const names = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
   try {
@@ -535,7 +536,7 @@ function fakeSmtp(authReply) {
       }
     });
   });
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ port: server.address().port, log, close: () => server.close() })));
+  return listenAllowed(server).then(() => ({ port: server.address().port, log, close: () => server.close() }));
 }
 
 test('final failures: an SMTP sign-in rejection (535, 534) is final at once; a temporary refusal is retried', { skip: noTls }, async () => {

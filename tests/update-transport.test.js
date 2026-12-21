@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -146,7 +147,7 @@ test('TRUST_PROXY is opt-in and exact; without it X-Forwarded-For never changes 
     keys.length = 0;
     const app = express(); app.set('trust proxy', trust);
     app.get('/p', progressHandler({ progress: () => ({ active: false, phase: null, to: null, state: null, stale: false, updatedAt: null, events: [] }) }, key => { keys.push(key); return 0; }));
-    const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+    const server = await listenAllowed(app);
     try { await fetch(`http://127.0.0.1:${server.address().port}/p`, { headers: { 'X-Forwarded-For': '203.0.113.9' } }); } finally { server.close(); }
     return keys[0];
   };
@@ -159,7 +160,7 @@ test('the progress limiter answers 429 with an accurate Retry-After message', as
   process.env.DATA_DIR = await mkdtemp(join(tmpdir(), 'docknest-limit-'));
   const { default: express } = await import('express'), { progressHandler } = await import('../src/updates/lock.js');
   const app = express(); app.get('/p', progressHandler({ progress: () => ({}) }, () => 7));
-  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  const server = await listenAllowed(app);
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/p`), body = await response.json();
     assert.equal(response.status, 429); assert.equal(response.headers.get('retry-after'), '7');

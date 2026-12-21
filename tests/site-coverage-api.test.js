@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'))
 const { app } = await import('../src/server.js');
 const { db, id } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`;
 test.after(() => server.close());
 const token = randomBytes(32).toString('base64url'), csrf = 'fixture-csrf', user = id(), host = id(), other = id();

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -15,7 +16,7 @@ const { db } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
 const { migrations, migrate, compatFloor } = await import('../src/migrations.js');
 const { cleanContainerLinks, cleanScan, recordDiscoveredLinks, serverLinksView, LIMITS } = await import('../src/server-links.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 

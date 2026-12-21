@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,7 +21,7 @@ const server = http.createServer((request, response) => {
   }
   json(404, {});
 });
-await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+await listenAllowed(server);
 Object.assign(process.env, { NODE_ENV: 'test', DOCKNEST_TEST_GRAPH_URL: `http://127.0.0.1:${server.address().port}` });
 after(() => server.close());
 
@@ -52,7 +53,7 @@ test('failures are plain errors, never an empty list, and never carry the token 
 });
 test('an unreachable Graph is a plain network error', async () => {
   const saved = process.env.DOCKNEST_TEST_GRAPH_URL;
-  const closed = http.createServer().listen(0, '127.0.0.1'); await new Promise(resolveListen => closed.once('listening', resolveListen)); const port = closed.address().port; await new Promise(resolveClose => closed.close(resolveClose));
+  const closed = await listenAllowed(http.createServer()); const port = closed.address().port; await new Promise(resolveClose => closed.close(resolveClose));
   process.env.DOCKNEST_TEST_GRAPH_URL = 'http://127.0.0.1:' + port;
   try { await assert.rejects(listOneDrives(TOKEN), /could not be reached/); } finally { process.env.DOCKNEST_TEST_GRAPH_URL = saved; }
 });

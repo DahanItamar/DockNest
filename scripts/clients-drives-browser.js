@@ -1,15 +1,14 @@
+import { allowedPort } from '../tests/listen-allowed.js';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer } from 'node:net';
 
 const shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
-const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await new Promise(resolve => reservation.once('listening', resolve));
-const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
+const port = await allowedPort();
 const directory = await mkdtemp(join(tmpdir(), 'docknest-ui1-')), fakeDir = join(directory, 'fake');
 await mkdir(fakeDir); await copyFile(new URL('../tests/fake-rclone.js', import.meta.url), join(fakeDir, 'rclone.js'));
 Object.assign(process.env, { DATA_DIR: directory, MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: `http://127.0.0.1:${port}`, DOCKNEST_RCLONE_BIN: join(fakeDir, 'rclone.js') });

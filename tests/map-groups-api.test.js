@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
@@ -12,7 +13,7 @@ await mkdir(process.env.BACKUP_DIR, { recursive: true });
 const { app } = await import('../src/server.js');
 const { db } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
 test.beforeEach(() => { db.prepare("DELETE FROM rate_limits WHERE key LIKE 'map-groups:%'").run(); });

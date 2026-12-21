@@ -27,9 +27,10 @@ try{
   records.push(record);
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).scrollbarWidth),'none');
   if(authenticated){
+   await page.waitForFunction(()=>document.documentElement.scrollHeight>innerHeight);
    await page.keyboard.press('End');await page.waitForFunction(()=>scrollY>0);
    await page.keyboard.press('Home');await page.waitForFunction(()=>scrollY===0);
-   await page.mouse.wheel(0,400);await page.waitForFunction(()=>scrollY>0);
+   await page.mouse.move(720,500);await page.mouse.wheel(0,400);await page.waitForFunction(()=>scrollY>0);
    await page.reload();await page.locator('.dash-growth').waitFor();
    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).scrollbarWidth),'none');
   }

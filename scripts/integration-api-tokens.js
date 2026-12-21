@@ -1,3 +1,4 @@
+import { listenAllowed } from '../tests/listen-allowed.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -19,7 +20,7 @@ export async function runApiTokensScenario({ run, until, hosts, servers, db, rec
   const [source, target] = hosts;
   rt.testTiming.scale = 0.25; rt.testTiming.cancelPollMs = 200;
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const listener = app.listen(0, '127.0.0.1'); await new Promise((resolve, reject) => { listener.once('listening', resolve); listener.once('error', reject); });
+  const listener = await listenAllowed(app);
   const base = `http://127.0.0.1:${listener.address().port}`;
   try {
     await run('exec', source, 'sh', '-c', 'docker image inspect docknest-at:local >/dev/null 2>&1 || docker build -q -t docknest-at:local --label docknest.qa=api-tokens /fixture-site');

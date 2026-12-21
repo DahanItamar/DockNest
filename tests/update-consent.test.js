@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -23,7 +24,7 @@ for (const [index, user] of users.entries()) {
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, `${user}@example.invalid`, 'fixture', seal('JBSWY3DPEHPK3PXP'), '[]', new Date().toISOString(), `User ${index}`, index === 2 ? 'operator' : 'admin');
   db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(tokens[index]), user, csrf, Date.now() + 3600000, Date.now(), Date.now(), Date.now());
 }
-const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+const server = await listenAllowed(app);
 test.after(() => server.close());
 const request = (route, { as = 0, method = 'GET', body, headers = {} } = {}) => realFetch(`http://127.0.0.1:${server.address().port}/api/updates${route}`, { method, headers: { Cookie: 'dbm_session=' + tokens[as], Origin: process.env.APP_ORIGIN, 'x-csrf-token': csrf, 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const noOutbound = () => { assert.deepEqual(fetches, []); assert.deepEqual(outbound, []); };

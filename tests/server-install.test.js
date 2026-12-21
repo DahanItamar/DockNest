@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
@@ -17,7 +18,7 @@ const installs = await import('../src/installs.js');
 const plan = await import('../src/install-plan.js');
 const { evaluateMove } = await import('../src/moves/preflight.js');
 const { migrate, migrations } = await import('../src/migrations.js');
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const at = () => new Date().toISOString();
 

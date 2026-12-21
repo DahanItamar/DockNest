@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -27,7 +28,7 @@ for (const person of people) {
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(person.id, `${person.name}@example.com`, 'fixture', seal('JBSWY3DPEHPK3PXP'), '[]', now(), person.name, person.role);
   db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(person.token), person.id, csrf, Date.now() + 3600_000, Date.now(), Date.now(), Date.now());
 }
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 test.after(() => listener.close());
 const call = (method, route, { who = A, body, token = true, header = true } = {}) => fetch(`http://127.0.0.1:${listener.address().port}/api${route}`, { method, headers: { ...(token ? { Cookie: 'dbm_session=' + who.token } : {}), Origin: process.env.APP_ORIGIN, ...(header ? { 'x-csrf-token': csrf } : {}), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
 const rows = who => db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY id').all(who.id);

@@ -1,3 +1,4 @@
+import { listenAllowed } from './listen-allowed.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm, readFile } from 'node:fs/promises';
@@ -24,7 +25,7 @@ const { backupFilename } = await import('../src/backup-layout.js');
 const store = await import('../src/alerts/store.js'), detect = await import('../src/alerts/detect.js'), events = await import('../src/alerts/events.js');
 const report = await import('../src/storage-report.js');
 const r2 = await startS3Fixture({ bucket: 'docknest-r2' }), locked = await startS3Fixture({ bucket: 'docknest-locked', objectLock: true });
-const listener = app.listen(0, '127.0.0.1'); await new Promise(resolve => listener.once('listening', resolve));
+const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); await r2.close(); await locked.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 
