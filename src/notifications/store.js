@@ -1,5 +1,5 @@
 import { db } from '../db.js';
-import { messageFor, templateFor } from '../alerts/events.js';
+import { messageFor, templateFor, cleanName } from '../alerts/events.js';
 import { profileOf, linkFor, NOTIFY_ONLY, NEEDS_ACTION, FOLD_WINDOW_MS, RETENTION_DAYS } from './catalog.js';
 import { hideApiTokens } from '../../shared/api-token-pattern.js';
 
@@ -11,13 +11,14 @@ export function scrub(text, max) {
     .replace(/(?:^|\s)(?:[A-Za-z]:)?[\\/](?:[\w.@-]+[\\/])+[\w.@-]*/g, ' [path]').replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[hidden]')
     .replace(/\s+/g, ' ').trim().slice(0, max);
 }
-const inApp = (text, title) => {
-  let out = text.replace(/\s*Open DockNest[^.]*\.?$/, '').replace(/\s*Check certbot on the server\.$/, '').replace(/\s+at \d{2}:\d{2}(?: [A-Z][A-Za-z0-9+:-]*)?(?=[.\s]|$)/, '').trim();
+const NAMED = ['siteName', 'serverName', 'destinationName', 'targetName', 'clientName'];
+const inApp = (event, title) => {
+  let out = messageFor(event, { withTime: false }).replace(/\s*Open DockNest[^.]*\.?$/, '').replace(/\s*Check certbot on the server\.$/, '').trim();
   const cut = out.indexOf(': ');
   const lead = out.slice(0, cut), low = String(title).toLowerCase();
   if (cut > 0 && lead.toLowerCase() === low) out = out.slice(cut + 2).trim();
   else if (cut > 0 && lead.toLowerCase().startsWith(low + ' on ')) out = lead.slice(low.length + 4) + ': ' + out.slice(cut + 2).trim();
-  return out;
+  return NAMED.some(key => { const name = cleanName(event[key], ''); return name && out.startsWith(name); }) ? out : out.charAt(0).toUpperCase() + out.slice(1);
 };
 
 export function notificationFor(event) {
@@ -29,7 +30,7 @@ export function notificationFor(event) {
     title = extra.title; body = extra.text(parts);
   } else {
     const template = templateFor(event), text = messageFor(event); if (!template || !text) return null;
-    title = template.title; body = inApp(text, title);
+    title = template.title; body = inApp(event, title);
   }
   return { event_key: event.type, severity: profile.severity, category: profile.category, title: scrub(title, 120), body: scrub(body, 400), link: linkFor(event) };
 }

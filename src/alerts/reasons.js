@@ -5,6 +5,8 @@ const catalogue = Object.freeze({
   'backup.failed:chain_inconsistent': 'The backup could not be confirmed as part of its incremental chain, so it was not saved. The next backup will be full.',
   'backup.failed:chain_broken': 'A check found a broken incremental chain: some backups cannot be restored. Open DockNest to see which.',
   'backup.failed:still_locked': 'The app is still locked after a backup could not restart it, so its backups are not running. Open DockNest and use Review recovery.',
+  'backup.failed:zone_unknown': 'The schedule uses a time zone this server does not know, so DockNest does not run its backups. Open DockNest and choose a time zone in the app\'s schedule.',
+  'backup.failed:invalid_schedule': 'DockNest cannot work out the next run from the saved schedule, so it does not run its backups. Open DockNest and save the schedule again.',
   'backup.failed:missed': 'The scheduled backup did not start on time: DockNest or its worker was not running, or the app stayed busy. It runs as soon as it can. Open DockNest to check it.',
   'backup.succeeded': 'The backup finished.',
   'move.finished': 'The app now runs on {target}.',

@@ -40,7 +40,7 @@ export function dayState(day, today) {
   if (day.failed) return { state: 'failed', count: day.failed, total: results };
   if (day.review) return { state: 'review', count: day.review, total: results };
   if (day.succeeded) return { state: 'succeeded', count: day.succeeded, total: results };
-  if (day.planned && day.date >= today) return { state: 'scheduled', count: day.planned, total: day.planned };
+  if (day.planned && day.date >= today) return { state: 'scheduled', count: day.planned, total: day.planned, capped: Boolean(day.capped) };
   return { state: 'none', count: 0, total: 0 };
 }
 
@@ -51,7 +51,7 @@ export function dayAnnouncement(day, today) {
   if (day.failed) parts.push(`${day.failed} failed`);
   if (day.review) parts.push(`${day.review} need review`);
   if (day.succeeded) parts.push(`${day.succeeded} succeeded`);
-  if (day.planned && day.date >= today) parts.push(`${day.planned} planned`);
+  if (day.planned && day.date >= today) parts.push(day.capped ? `at least ${day.planned} planned` : `${day.planned} planned`);
   return `${title}, ${parts.join(', ')}`;
 }
 

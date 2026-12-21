@@ -4,7 +4,7 @@ import {FREQUENCIES,HOUR_STEPS,DAYS,parseSchedule,scheduleCron,describeCron} fro
 
 export function Field({label,help,options,className='',...props}){
  const id=useId(),control={...props,'aria-labelledby':id+'-label','aria-describedby':help?id+'-help':undefined};
- return <label className={'field '+className}><span id={id+'-label'}>{label}</span>{options?<select {...control}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:<input {...control}/>}{help&&<small id={id+'-help'}>{help}</small>}</label>;
+ return <label className={'field '+className}><span id={id+'-label'}>{label}</span>{options?<select {...control}>{options.map(([v,l,off])=><option key={v} value={v} disabled={off}>{l}</option>)}</select>:<input {...control}/>}{help&&<small id={id+'-help'}>{help}</small>}</label>;
 }
 const browserZone=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{return '';}})();
 export const zoneName=zone=>String((timeZoneOptions(zone).find(([value])=>value===zone)||[zone,zone||''])[1]);
@@ -16,10 +16,11 @@ const minuteOptions=current=>[...new Set([...Array.from({length:12},(_,i)=>i*5),
 export function ScheduleEditor({api,schedule,timezone,onChange,names}){
  const [form,setForm]=useState(()=>({...parseSchedule(schedule),timezone})),[preview,setPreview]=useState(null),uid=useId();
  const cron=scheduleCron(form),key=cron+'|'+form.timezone;
- const current=preview?.key===key?preview:null,noDays=form.frequency==='weekly'&&!form.days.length;
- const valid=!noDays&&current?.valid!==false;
+ const current=preview?.key===key?preview:null,noDays=form.frequency==='weekly'&&!form.days.length,noZone=!form.timezone;
+ const valid=!noDays&&!noZone&&current?.valid!==false;
  useEffect(()=>{onChange?.({schedule:cron,timezone:form.timezone,valid});},[cron,form.timezone,valid]);
  useEffect(()=>{
+  if(!form.timezone)return;
   let live=true;const timer=setTimeout(()=>{api('/settings/backup-defaults/preview',{schedule:cron,timezone:form.timezone}).then(r=>{if(live)setPreview({...r,key})}).catch(()=>{if(live)setPreview({valid:false,runs:[],key})});},250);
   return()=>{live=false;clearTimeout(timer)};
  },[api,key]);
@@ -35,12 +36,12 @@ export function ScheduleEditor({api,schedule,timezone,onChange,names}){
    {['daily','weekly','monthly'].includes(form.frequency)&&<Field label="Time" type="time" step="60" value={form.time} onChange={e=>e.target.value&&set({time:e.target.value})}/>}
    {form.frequency==='custom'&&<Field label="Cron expression" className="bd-cron" value={form.cron} onChange={e=>set({cron:e.target.value})} spellCheck="false" autoComplete="off" maxLength={100} help="minute · hour · day of month · month · day of week"/>}
   </div>
-  <div className="bd-zone"><Field label="Time zone" value={form.timezone} onChange={e=>set({timezone:e.target.value})} options={timeZoneOptions(form.timezone)}/>{browserZone&&browserZone!==form.timezone&&timeZoneOptions(browserZone).some(([v])=>v===browserZone)&&<button type="button" className="text-link" onClick={()=>set({timezone:browserZone})}>Use {zoneName(browserZone)}</button>}</div>
-  <section className="bd-preview" aria-live="polite" aria-label="Schedule preview">
+  <div className="bd-zone"><Field label="Time zone" value={form.timezone} onChange={e=>set({timezone:e.target.value})} options={noZone?[['','Choose a time zone',true],...timeZoneOptions('')]:timeZoneOptions(form.timezone)} aria-invalid={noZone||undefined} help={noZone?'Choose a time zone. This server does not know the saved one.':undefined}/>{browserZone&&browserZone!==form.timezone&&timeZoneOptions(browserZone).some(([v])=>v===browserZone)&&<button type="button" className="text-link" onClick={()=>set({timezone:browserZone})}>Use {zoneName(browserZone)}</button>}</div>
+  {!noZone&&<section className="bd-preview" aria-live="polite" aria-label="Schedule preview">
    {noDays?<p className="bad">Choose at least one day.</p>:current?.valid===false?<p className="bad">Enter a valid five-field cron expression.</p>:<>
     <b>{describeCron(cron)}</b><small>{zoneName(form.timezone)}</small>
     {current?.runs?.length>0&&<ol aria-label="Next runs">{current.runs.map(run=><li key={run}>{formatRun(run,form.timezone)}</li>)}</ol>}
    </>}
-  </section>
+  </section>}
  </div>;
 }

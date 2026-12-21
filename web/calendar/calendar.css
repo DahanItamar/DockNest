@@ -35,6 +35,8 @@
 .cal-key.is-scheduled{border:var(--dn-border-width) dashed var(--dn-border-strong);color:var(--dn-text-secondary)}
 .cal-note{margin:var(--dn-space-3) 0 0;padding:0 var(--dn-space-4);font-size:var(--dn-text-xs);color:var(--dn-text-secondary)}
 .cal .cal-note{padding:0}
+.cal .alert-panel{margin-top:var(--dn-space-3)}
+.cal-unplanned{display:flex;flex-direction:column;gap:var(--dn-space-1)}
 .cal-day{min-width:0;padding:0}
 .cal-day-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--dn-space-3);padding:var(--dn-space-4) var(--dn-space-4) var(--dn-space-3);border-bottom:var(--dn-border-width) solid var(--dn-border-subtle)}
 .cal-day-head h3{margin:0;font-size:var(--dn-text-md);font-weight:600}

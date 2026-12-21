@@ -104,6 +104,28 @@ test('titles and bodies never hold secrets, addresses, paths or URLs, whatever a
   assert.ok(validLink('job:job-0001-aaaa') && validLink('route:Jobs') && validLink(null)); assert.ok(!validLink('route:Evil') && !validLink('https://example.com') && !validLink('javascript:alert(1)'));
 });
 
+test('in-app bodies leave out the time and its zone, also before a comma', () => {
+  for (const timeZone of ['UTC', 'Asia/Jerusalem', 'America/Sao_Paulo']) {
+    clear(); emit({ type: 'storage.check_couldnt_run', key: 'occ:check:' + timeZone, at: '2026-12-20T03:00:00.000Z', timeZone, destinationName: 'Main disk' });
+    assert.equal(rows(A)[0].body, 'DockNest could not reach Main disk, so nothing was changed.', timeZone);
+  }
+  clear(); emit({ type: 'backup.failed', code: 'missed', key: 'occ:missed:x', at: '2026-12-20T03:00:00.000Z', timeZone: 'Asia/Jerusalem', siteName: 'Shop', serverName: 'Main' });
+  assert.equal(rows(A)[0].body, 'Shop on Main did not run when it was due.');
+});
+
+test('storage check notifications name what was found, in sentence case', () => {
+  const found = code => { clear(); emit({ type: 'backup.damaged', code, key: 'occ:damaged:' + code, at: '2026-12-20T03:00:00.000Z', timeZone: 'UTC', siteName: 'shop', serverName: 'Main', destinationName: 'Offsite box' }); const row = rows(A)[0]; return [row.title, row.body]; };
+  assert.deepEqual(found('missing'), ['Backup missing', 'A backup of shop on Main is gone from Offsite box.']);
+  assert.deepEqual(found('damaged'), ['Backup damaged', 'A backup of shop on Main on Offsite box no longer matches its fingerprint.']);
+  assert.deepEqual(found('chain_broken'), ['Backups damaged', 'A damaged backup of shop on Main breaks the backups that build on it.']);
+  clear(); emit({ type: 'storage.protection_lost', key: 'occ:protection', destinationName: 'Vault' });
+  assert.deepEqual([rows(A)[0].title, rows(A)[0].body], ['Delete protection not confirmed', 'DockNest can no longer prove that backups on Vault cannot be deleted.']);
+  clear(); emit({ type: 'storage.limit_unmet', code: 'mismatch', key: 'occ:limit', destinationName: 'Vault' });
+  assert.match(rows(A)[0].body, /^A backup on Vault does not match its copy/);
+  clear(); emit({ type: 'backup.failed', key: 'site:lower', siteName: 'shop', serverName: 'main' });
+  assert.equal(rows(A)[0].body, 'shop on main.', 'a name the owner typed keeps its case');
+});
+
 test('bodies are detail only, also when the title is followed by a name', () => {
   clear(); emit({ type: 'server.disk_low', key: 'server:d', serverName: 'Main', freeBytes: 3 * 1024 ** 3, usedPercent: 94 });
   assert.equal(rows(A)[0].body, 'Main: 3.2 GB free (94% used).');
