@@ -31,6 +31,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The app note limit now reads "Use up to 4,000 characters." because exactly 4,000 characters are allowed.
 - The New group dialog on the Map is sized to its content instead of leaving a large empty area.
 - The last step of the app wizard now shows the confirmed stop exit code when one is set.
+- The Recovery Guide opens again when an app's newest backup is on a local folder or a cloud drive. Its restore steps now say how to mount the folder and copy the backup, or how to connect rclone and download it, without printing any login. If the guide cannot be put together, the page says so in plain words. The app list in the download dialog is sorted by name.
 - Adding an app from a NAS server now shows each app's manager (for example "Unraid template · the Docker page keeps managing it") and its web page setting.
 - The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of the month view and a note says so.
 - In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parsePastedAddress, parseToken, looksLikeToken, parseClient } from '../src/storage/rclone-input.js';
 import { classify } from '../src/storage/rclone-errors.js';
-import { RCLONE_VERSION } from '../src/storage/rclone-pin.js';
+import { RCLONE_VERSION, RCLONE_SHA256, RCLONE_SHA256_ARM64 } from '../src/storage/rclone-pin.js';
 
 const STATE = 'AbCdEf12_-xyz789', CODE = '4/0AfakeCodeForTests-1234567890';
 const address = (query, base = 'http://127.0.0.1:53682/') => base + '?' + query;
@@ -124,7 +124,9 @@ test('error mapping turns known rclone failures into plain reasons and drops eve
 test('Dockerfile pins one rclone release with a SHA-256 and the same version as the source pin', async () => {
   const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
   assert.equal(dockerfile.match(/ARG RCLONE_VERSION=v([\d.]+)/)?.[1], RCLONE_VERSION);
-  assert.match(dockerfile, /ARG RCLONE_SHA256=[a-f0-9]{64}\b/);
+  assert.equal(dockerfile.match(/ARG RCLONE_SHA256=([a-f0-9]{64})\b/)?.[1], RCLONE_SHA256);
+  assert.match(RCLONE_SHA256_ARM64, /^[a-f0-9]{64}$/, 'the arm64 build for the Recovery Guide is pinned too');
+  assert.notEqual(RCLONE_SHA256_ARM64, RCLONE_SHA256);
   assert.match(dockerfile, /sha256sum -c -/);
   assert.match(dockerfile, /linux-amd64\.zip/);
   assert.match(dockerfile, /COPY --from=rclone \/out\/ \/usr\/local\/bin\//);

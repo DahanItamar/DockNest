@@ -1,6 +1,6 @@
 const TYPES={backup:'Backup',restore:'Restore','restore-test':'Restore test','site-move':'Move','site-edit':'Edit','domain-check':'Domain check',scrub:'Integrity check','self-heal':'Self-heal'};
 const STAGES={
- queued:'Queued',preflight:'Checking',stopping:'Stopping containers',copying:'Copying files',source_ready:'Copy ready',restarting:'Restarting containers',packing:'Packing',transferring:'Transferring',verifying:'Verifying',restoring:'Restoring',
+ queued:'Queued',checking:'Checking domain',preflight:'Checking',stopping:'Stopping containers',copying:'Copying files',source_ready:'Copy ready',restarting:'Restarting containers',packing:'Packing',transferring:'Transferring',verifying:'Verifying',restoring:'Restoring',
  completed:'Completed',failed:'Failed',cancelled:'Cancelled',skipped:'Skipped',recovery_required:'Needs recovery',backup:'Backing up first',
  prepare:'Preparing',apply:'Applying changes',check_health:'Checking health',roll_back:'Rolling back',rollback_health:'Checking after rollback',finish:'Finishing',recover:'Recovering',
  check_space:'Checking space',copy_backup:'Copying backup',restore_copy:'Restoring copy',start_containers:'Starting containers',clean_up:'Cleaning up'

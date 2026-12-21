@@ -19,13 +19,13 @@ const page_data=kind=>kind==='never'?{made:false,madeAt:null,madeBy:null,outdate
 const state={servers:[{id:'s1',name:'Server 1',host:'srv.example.invalid',port:22,username:'root',status:'connected'}],sites:[],policies:[],backups:[],jobs:[],restores:[],audit:[],storage:{used:0,total:1e12},worker:{online:true},maintenance:{}};
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const errors=[];
-async function open(theme,width,{role='admin',kind='ok',pdf,loadFails=false,reauthFails=false}={}){
+async function open(theme,width,{role='admin',kind='ok',pdf,loadFails=false,loadFailure={status:500,json:{error:'The Recovery Guide could not be loaded.'}},data,reauthFails=false}={}){
  const page=await browser.newPage({viewport:{width,height:width<500?874:900}}),calls={pdf:[],reauth:[],notes:[]};
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{name:'Person',role},serverTime:now,idleExpiresAt:now+1800000,absoluteExpiresAt:now+28800000}}));
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
- await page.route('**/api/runbook',r=>loadFails?r.fulfill({status:500,json:{error:'The Recovery Guide could not be loaded.'}}):r.fulfill({json:page_data(kind)}));
+ await page.route('**/api/runbook',r=>loadFails?(loadFailure==='offline'?r.abort('internetdisconnected'):r.fulfill(loadFailure)):r.fulfill({json:data??page_data(kind)}));
  await page.route('**/api/runbook/notes',r=>{calls.notes.push(r.request().postDataJSON());r.fulfill({json:{saved:true}})});
  await page.route('**/api/auth/reauth',r=>{calls.reauth.push(r.request().postDataJSON());reauthFails?r.fulfill({status:401,json:{error:'bad'}}):r.fulfill({json:{ok:true}})});
  await page.route('**/api/runbook/pdf',async r=>{const body=r.request().postDataJSON();calls.pdf.push(body);await (pdf?.(r,body,calls)??r.fulfill({status:200,contentType:'application/pdf',headers:{'Content-Disposition':'attachment; filename="recovery-guide.pdf"'},body:Buffer.from('%PDF-1.7 fixture')}))});
@@ -190,6 +190,54 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
  await page.close();
+}
+
+for(const theme of ['light','dark']){
+ const page=await open(theme,1280,{loadFails:true,loadFailure:'offline'});
+ await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
+ await page.getByText('DockNest did not answer. Check your connection to it, then try again.',{exact:true}).waitFor();
+ assert.equal(await page.getByText(/could not put the Recovery Guide together|Failed to fetch/).count(),0,'a lost connection is not reported as a broken guide');
+ await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
+ await noOverflow(page,'offline');await shot(page,'offline',theme,1280,false);
+ await page.close();
+}
+
+for(const theme of ['light','dark']){
+ const page=await open(theme,1280,{loadFails:true,loadFailure:{status:422,json:{error:'The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received undefined'}}});
+ await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
+ await page.getByText('DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.',{exact:true}).waitFor();
+ assert.equal(await page.getByText(/Received undefined|first argument/).count(),0,'a raw program error is never shown');
+ await noOverflow(page,'load error');await shot(page,'load-error',theme,1280,false);
+ await page.close();
+}
+
+{
+ const mount='/mnt/docknest-f0f0f0f0',remote='docknest-d1d1d1d1',file='backup_2026-11-20_03-00-00Z--fixture.tar.gz.enc';
+ const restore=(steps,expertGuide='https://example.invalid/independent-recovery.md')=>({steps:['Open DockNest and sign in.','Open Backups and choose the newest backup.','Choose Restore, choose the server and confirm.'],independent:steps,expertGuide});
+ const photos=app('a5','Photos','verified',{restore:restore([{text:'Connect the disk or network share behind the local folder USB disk to this server and mount it at '+mount+'.',command:'mkdir -p '+mount},{text:'Check that it is the right disk. This lists the backup folder of USB disk.',command:'ls -l '+mount+'/docknest/BACKUP/'},{text:'Make a private folder for this app and copy its backup into it.',command:'mkdir -p -m 0700 /root/docknest-restore/photos\ncd /root/docknest-restore/photos\ncp '+mount+'/docknest/BACKUP/photos/'+file+' \\\n  /root/docknest-restore/photos/'+file}])});
+ const recipes=app('a6','Recipes','untested',{restore:restore([{text:'Install rclone 1.76.0, the tool DockNest used for cloud drives and network shares, and check it is the published file. This is the build for x86-64 (amd64) servers. If the check does not print OK, stop.',command:"echo '"+'0'.repeat(64)+"  /root/rclone-download/rclone.zip' | sha256sum -c -"},{text:'Connect rclone to Team drive (Google Drive). Choose New remote and name it '+remote+'. It asks you to sign in. This guide holds no login for it.',command:'rclone config'},{text:'Make a private folder for this app and download its backup into it.',command:'rclone copyto '+remote+':docknest/BACKUP/recipes/'+file+' \\\n  /root/docknest-restore/recipes/'+file}])});
+ const list=[...apps,photos,recipes],base=page_data('ok');
+ const data={...base,guide:{...guide(list),fleet:{...guide(list).fleet,storage:[{name:'Main storage',kind:'SFTP server',holds:['the main backups']},{name:'USB disk',kind:'Local folder',holds:[]},{name:'Team drive',kind:'Cloud drive or network share',holds:['off-site copies']}]}}};
+ for(const [theme,width] of [['light',1280],['dark',1280],['light',390]]){
+  const page=await open(theme,width,{data});
+  await page.getByRole('heading',{name:'Where the backups are'}).waitFor();
+  await page.getByText('(Local folder) holds no backups yet.').waitFor();
+  if(width<500)await page.getByRole('button',{name:'Photos',exact:true}).scrollIntoViewIfNeeded();
+  await page.getByRole('button',{name:'Photos',exact:true}).click();
+  await page.getByRole('heading',{name:'Photos: what to do'}).waitFor();
+  await page.getByText('mount it at '+mount,{exact:false}).waitFor();
+  assert.ok((await page.locator('.rg-cmd').allTextContents()).some(t=>t.startsWith('mkdir -p -m 0700 /root/docknest-restore/photos')&&t.includes('cp '+mount)),'the folder backup is copied');
+  await noOverflow(page,'folder app');await shot(page,'folder-app',theme,width);
+  await page.getByRole('button',{name:'Recipes',exact:true}).click();
+  await page.getByRole('heading',{name:'Recipes: what to do'}).waitFor();
+  await page.getByText('name it '+remote,{exact:false}).waitFor();
+  assert.ok((await page.locator('.rg-cmd').allTextContents()).some(t=>t.startsWith('rclone copyto '+remote+':')),'the cloud drive backup is fetched with rclone');
+  await noOverflow(page,'rclone app');await shot(page,'rclone-app',theme,width);
+  await openDialog(page);
+  assert.deepEqual(await dialogOf(page).locator('.rg-checks label').allTextContents().then(t=>t.map(x=>x.trim())),['Ledger','Media','Photos','Recipes','Shop','Wiki'],'the app checklist is sorted by name');
+  await shot(page,'export-sorted',theme,width,false);
+  await page.close();
+ }
 }
 
 {

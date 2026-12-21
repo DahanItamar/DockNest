@@ -17,10 +17,14 @@ const pdfSchema = z.object({
 const loginNoteSchema = z.object({ note: z.string().max(MAX_NOTE, 'Use up to 4,000 characters.') }).strict();
 const notesSchema = z.object({ notes: z.string().max(4000, 'Use up to 4,000 characters.') }).strict();
 const failed = () => Object.assign(new Error('The PDF could not be created. Nothing was saved. Try again.'), { status: 500 });
+const GUIDE_FAILED = 'DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.';
+function pageGuide(inventory) {
+  try { return buildGuide(inventory, { version: VERSION }); } catch (error) { console.error(`Recovery Guide could not be built (${error?.code ?? error?.name})`); throw Object.assign(new Error(GUIDE_FAILED), { status: 500 }); }
+}
 
 export const runbookRoutes = Router();
 runbookRoutes.use(requireAdmin);
-runbookRoutes.get('/', async (_req, res) => res.json({ ...(await runbookStatus()), guide: buildGuide(await loadInventory(), { version: VERSION }) }));
+runbookRoutes.get('/', async (_req, res) => res.json({ ...(await runbookStatus()), guide: pageGuide(await loadInventory()) }));
 runbookRoutes.post('/notes', rateLimit('runbook-notes', 30), (req, res) => { saveNotes(notesSchema.parse(req.body).notes, req.user.id); res.json({ saved: true }); });
 runbookRoutes.post('/apps/:id/login-note', requireRecentAuth, rateLimit('runbook-login-note', 30), (req, res) => {
   const { note } = loginNoteSchema.parse(req.body);
@@ -34,7 +38,7 @@ runbookRoutes.post('/pdf', rateLimit('runbook-pdf', 20), async (req, res) => {
   if (apps.some(appId => !known.has(appId))) return res.status(400).json({ error: 'One of the chosen apps no longer exists. Reload and choose again.' });
   const madeAt = new Date().toISOString();
   let pdf;
-  try { pdf = guidePdf(inventory, { appIds: apps, include, madeAt }); } catch (error) { throw error.status === 413 ? error : failed(); }
+  try { pdf = guidePdf(inventory, { appIds: apps, include, madeAt }); } catch (error) { if (error.status === 413) throw error; console.error(`Recovery Guide PDF could not be built (${error?.code ?? error?.name})`); throw failed(); }
   markMade(inventoryParts(inventory), req.user.id, madeAt);
   audit(req.user.id, 'runbook.pdf', null, { apps: [...new Set(apps)].sort(), include });
   res.set('Cache-Control', 'no-store').attachment('recovery-guide.pdf').type('application/pdf').send(pdf);

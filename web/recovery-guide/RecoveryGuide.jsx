@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useState} from 'react';
 import {IconFileTypePdf,IconBook2} from '@tabler/icons-react';
 import {StatusLabel,AlertPanel} from '../system.jsx';
 import {ExportDialog} from './ExportDialog.jsx';
+import {loadError} from './client.js';
 import './recovery-guide.css';
 
 const Steps=({items})=><ol className="rb-steps">{items.map((item,i)=><li key={i}><span>{item.text??item}{item.command&&<pre className="rg-cmd"><code>{item.command}</code></pre>}</span></li>)}</ol>;
@@ -54,7 +55,7 @@ function AppPage({app}){
 
 export function RecoveryGuide({api,onSessionExpired}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[tab,setTab]=useState('Fleet overview'),[open,setOpen]=useState(false);
- const load=useCallback(async()=>{try{setData(await api('/runbook'));setError('')}catch(e){if(e.status===401){onSessionExpired?.();return}setError(e.message||'The Recovery Guide could not be loaded.')}},[api,onSessionExpired]);
+ const load=useCallback(async()=>{try{setData(await api('/runbook'));setError('')}catch(e){if(e.status===401){onSessionExpired?.();return}setError(loadError(e))}},[api,onSessionExpired]);
  useEffect(()=>{load()},[load]);
  if(error&&!data)return <div className="rb"><AlertPanel variant="error" title="The Recovery Guide could not be loaded" action={<div><button type="button" className="link-action" onClick={load}>Try again</button></div>}>{error}</AlertPanel></div>;
  if(!data)return <div className="loading">Loading the Recovery Guide…</div>;

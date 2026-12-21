@@ -11,11 +11,19 @@ const walk = (directory, extension) => readdirSync(directory).flatMap(name => {
   return statSync(path).isDirectory() ? walk(path, extension) : path.endsWith(extension) ? [path] : [];
 });
 const written = new Set(['queued', ...JOB_PHASES, ...STEPS]);
-const patterns = [/stage\s*=\s*'([a-z_]+)'/g, /\bstage\(\s*job\.id\s*,\s*'([a-z_]+)'/g, /emit\(stage='([a-z_]+)'/g];
+const patterns = [
+  /stage\s*=\s*'([a-z_]+)'/g,
+  /\bstage\(\s*job\.id\s*,\s*'([a-z_]+)'/g,
+  /emit\(stage='([a-z_]+)'/g,
+  /finishHeal\([^,]+,[^,]+,\s*'([a-z_]+)'/g,
+  /INSERT INTO jobs\([^)]*stage[^)]*\)\s*VALUES\((?:[^,]*,){4}'([a-z_]+)'/g,
+];
+const caseStages = text => [...text.matchAll(/stage\s*=\s*CASE\b([^"`]*)/g)].flatMap(match => [...match[1].matchAll(/\b(?:THEN|ELSE)\s+'([a-z_]+)'/g)].map(inner => inner[1]));
 for (const file of [...walk('src', '.js'), ...walk('remote/helper', '.py')]) {
   if (/installs\.js$|install\.py$/.test(file)) continue;
   const text = readFileSync(file, 'utf8');
   for (const pattern of patterns) for (const match of text.matchAll(pattern)) written.add(match[1]);
+  for (const stage of caseStages(text)) written.add(stage);
 }
 
 test('every stage the backend writes to a job has a plain label', () => {

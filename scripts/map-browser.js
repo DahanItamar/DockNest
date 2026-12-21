@@ -828,7 +828,8 @@ async function layersFlow(scheme){
 async function glideTest(scheme){
  resetAlerts(true);
  const {context,page}=await open({scheme,appState:alertState,motion:true,layer:'alerts'});
- await page.locator('.map-site[data-site="s2"]').waitFor();
+ await page.locator('.map-site[data-site="s2"]').waitFor();await page.getByRole('button',{name:'Fit to screen'}).click();
+ await page.waitForFunction(()=>{const key=document.querySelector('.map-lines').getAttribute('viewBox')+'|'+getComputedStyle(document.querySelector('.map-canvas')).transform,now=performance.now(),seen=window.__glide;if(!seen||seen.key!==key){window.__glide={key,since:now};return false}return now-seen.since>=600},null,{polling:100,timeout:15000});
  const node=page.locator('.map-site[data-site="s2"]'),before=await node.boundingBox();
  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+120,before.y+before.height/2+80,{steps:6});await page.mouse.up();
  const moved=await node.boundingBox();assert.ok(moved.x-before.x>80,'dragging by hand is immediate');
