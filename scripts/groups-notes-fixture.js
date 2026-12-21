@@ -63,14 +63,14 @@ function groupsApi(mock,route,endpoint,req){
 }
 function noteApi(mock,route,siteId,req,role){
  const method=req.method(),current=mock.notes[siteId];
- const view=()=>({note:current?{text:current.text,reviewBy:current.reviewBy,reviewDue:!!current.reviewBy&&current.reviewBy<day(0),updatedAt:current.updatedAt}:{text:'',reviewBy:null,reviewDue:false,updatedAt:null},max:4000,today,latest});
+ const view=()=>({note:current?{text:current.text,reviewBy:current.reviewBy,reviewDue:!!current.reviewBy&&current.reviewBy<day(0),updatedAt:current.updatedAt}:{text:'',reviewBy:null,reviewDue:false,updatedAt:null},max:4000,today:day(0),latest:latest()});
  if(method==='GET'){mock.noteReads++;return route.fulfill({json:view()})}
  if(role!=='admin')return route.fulfill({status:403,json:{error:'Administrator access required.',code:'ADMIN_REQUIRED'}});
  const body=req.postDataJSON();mock.noteWrites.push({siteId,body});
  if(mock.failNext){const f=mock.failNext;mock.failNext=null;return route.fulfill({status:f.status,json:f.json})}
  if((current?.updatedAt??null)!==body.expectedUpdatedAt)return route.fulfill({status:409,json:{error:'This note was changed by someone else. Reload to see the latest.',code:'STALE'}});
  if(!body.text.trim())delete mock.notes[siteId];else mock.notes[siteId]={text:body.text.trim(),reviewBy:body.reviewBy,updatedAt:stamp()};
- return route.fulfill({json:(()=>{const c=mock.notes[siteId];return {note:c?{text:c.text,reviewBy:c.reviewBy,reviewDue:!!c.reviewBy&&c.reviewBy<day(0),updatedAt:c.updatedAt}:{text:'',reviewBy:null,reviewDue:false,updatedAt:null},max:4000,today,latest}})()});
+ return route.fulfill({json:(()=>{const c=mock.notes[siteId];return {note:c?{text:c.text,reviewBy:c.reviewBy,reviewDue:!!c.reviewBy&&c.reviewBy<day(0),updatedAt:c.updatedAt}:{text:'',reviewBy:null,reviewDue:false,updatedAt:null},max:4000,today:day(0),latest:latest()}})()});
 }
 
 export async function launch(){return chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true})}
