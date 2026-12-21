@@ -7,6 +7,7 @@
 .data-table .job-name{display:flex;align-items:center;gap:12px;min-width:0}
 .data-table .job-name b{flex:none;font-weight:500;color:var(--heading)}
 .data-table .job-site{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text-muted)}
+.data-table td .job-wait{display:block;white-space:normal;overflow-wrap:anywhere;line-height:var(--lh-caption);font-size:var(--fs-caption)}
 .data-table .brand-icon,.data-table .job-name>svg{flex:none}
 .data-table td b{font-weight:500}
 .data-table td .row-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:nowrap}

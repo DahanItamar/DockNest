@@ -73,6 +73,7 @@ import { forgetRuntime } from './nas/runtime-prepare.js';
 import { nasWizard, loginHint } from './nas/guidance.js';
 import { nasEnabled, nasGates, setNasEnabled, withoutGated, GATED_KINDS } from './nas/gate.js';
 import { backupDefaults, saveBackupDefaults, newAppPolicy, previewRuns, validCron } from './backup-defaults.js';
+import { parallelJobs, saveParallelJobs } from './parallel-jobs.js';
 import { apiTokenGate, createTokenGuards, AUTOMATION_PATH } from './api-tokens/gate.js';
 import { automationRoutes } from './api-tokens/automation.js';
 import { apiTokenRoutes } from './api-tokens/routes.js';
@@ -230,6 +231,8 @@ for (const [name, { table, time, only }] of Object.entries(histories)) app.get('
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
 app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
 app.put('/api/settings/backup-defaults', requireAdmin, rateLimit('backup-defaults', 30, 60_000), (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,full:saved.full,incremental:saved.incremental}); res.json(saved); });
+app.get('/api/settings/parallel-jobs', (_req,res) => res.json({maxJobs:parallelJobs(db)}));
+app.put('/api/settings/parallel-jobs', requireAdmin, rateLimit('parallel-jobs', 30, 60_000), (req,res) => { const saved=saveParallelJobs(db,req.body); audit(req.user.id,'settings.parallel_jobs',null,saved); res.json(saved); });
 app.post('/api/settings/backup-defaults/preview', (req,res) => res.json(previewRuns(req.body)));
 app.get('/api/settings/nas', requireAdmin, (_req,res) => res.json(nasGates(db)));
 app.put('/api/settings/nas/:kind', requireAdmin, (req,res) => { const kind=z.enum(GATED_KINDS).parse(req.params.kind),{enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body); setNasEnabled(kind,enabled,db); audit(req.user.id,`settings.${kind}_${enabled?'on':'off'}`); res.json(nasGates(db)); });

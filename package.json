@@ -77,6 +77,7 @@
     "test:recovery-guide": "node scripts/recovery-guide-browser.js",
     "test:nas": "node scripts/nas-browser.js",
     "test:backup-defaults": "node scripts/backup-defaults-browser.js",
+    "test:jobs-lanes": "node scripts/jobs-lanes-browser.js",
     "test:calendar": "node --no-addons scripts/calendar-browser.js",
     "test:rtl-names": "node --no-addons scripts/rtl-names-browser.js",
     "test:a11y": "node --no-addons scripts/a11y-browser.js"

@@ -486,6 +486,46 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   assert.equal((await post(admin, `/moves/${draft.id}/disable-old-copy`)).status, 409);
 });
 
+test('two moves at once each stop only their own server step when its time limit passes', async () => {
+  const pairs = [['twin-src-a', 'twin-dst-a'], ['twin-src-b', 'twin-dst-b']].map(([from, to], index) => [serverRow(from, '203.0.113.' + (20 + index)), serverRow(to, '198.51.100.' + (20 + index))]);
+  const moveIds = [];
+  for (const [index, [from, to]] of pairs.entries()) {
+    const siteId = randomUUID();
+    db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, from, 'twin' + index, JSON.stringify({ containers: ['twin' + index + '-web'], domains: ['twin' + index + '.example.com'], healthUrl: 'http://127.0.0.1:8080/health' }), at());
+    backupRow(siteId);
+    const response = await post(admin, '/moves', { siteId, targetServerId: to }); assert.equal(response.status, 201, await response.clone().text());
+    const draft = await response.json(); assert.equal((await start(draft)).status, 202); moveIds.push(draft.id);
+  }
+  const stepState = (moveId, step) => db.prepare('SELECT state FROM site_move_steps WHERE move_id=? AND step=?').get(moveId, step).state;
+  const held = new Map();
+  for (let round = 0; round < 60 && held.size < 2; round++) {
+    moves.tickMoves();
+    await new Promise(resolve => setImmediate(resolve));
+    const job = claimJob();
+    if (!job) continue;
+    const { moveId } = JSON.parse(job.details || '{}');
+    if (job.type === 'site-move' && moveIds.includes(moveId) && stepState(moveId, 'backup') === 'done' && stepState(moveId, 'deploy_test') === 'pending') held.set(moveId, job);
+    else if (job.type === 'site-move') await executeJob(job);
+    else {
+      db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(at(), job.id);
+      db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), job.site_id, job.id, at(), join(directory, job.id + '.enc'), 2048, 'b'.repeat(64), '{}', 0, 1, at());
+    }
+  }
+  assert.equal(held.size, 2, 'both moves wait to copy at the same time');
+  const original = moves.moveTransport.remote, signals = new Map();
+  moves.moveTransport.remote = (server, request, options) => {
+    if (request.operation !== 'deploy-restore' || !moveIds.includes(request.moveId)) return original(server, request, options);
+    signals.set(request.moveId, options.signal);
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { aborted: true }))));
+  };
+  moves.moveLimits.scale = 0.0005;
+  try { await Promise.all(moveIds.map(moveId => executeJob(held.get(moveId)))); } finally { moves.moveLimits.scale = 1; moves.moveTransport.remote = original; }
+  assert.equal(signals.size, 2);
+  assert.notEqual(signals.get(moveIds[0]), signals.get(moveIds[1]), 'each move has its own stop signal');
+  assert.ok(moveIds.every(moveId => signals.get(moveId).aborted), 'each server step was stopped');
+  assert.deepEqual(moveIds.map(engineState), ['recovery_required', 'recovery_required']);
+});
+
 test('a release without moves never claims or recovers move jobs (rollback safety)', () => {
   const statuses = db.prepare("SELECT DISTINCT status FROM jobs WHERE type='site-move'").all().map(row => row.status);
   assert.ok(statuses.length > 0);

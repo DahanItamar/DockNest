@@ -8,6 +8,7 @@ import { heldBy } from './restore-tests/hold.js';
 import { cleanupHeld, takeCleanupHold, releaseCleanupHold } from './cleanup-hold.js';
 import { installActive } from './installs.js';
 import { launchHeld, launchActive } from './launches/hold.js';
+import { laneHeld } from './lane-holds.js';
 
 export const serverCleanupRoutes = express.Router();
 let testMinAgeSeconds = null;
@@ -57,6 +58,7 @@ export function busyReason(serverId) {
   if (db.prepare(`SELECT 1 FROM site_moves WHERE (source_server_id=? OR target_server_id=?) AND state IN ${RUNNING_MOVE}`).get(serverId, serverId)) return 'An app move is running on this server.';
   if (installActive(serverId)) return 'An install is running on this server.';
   if (launchHeld(serverId) || launchActive(serverId)) return 'A new site is being launched on this server.';
+  if (laneHeld(serverId)) return 'A job is still finishing on this server.';
   if (cleanupHeld(serverId)) return 'A cleanup is already running on this server.';
   return null;
 }
