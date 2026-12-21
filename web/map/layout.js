@@ -148,64 +148,104 @@ function trimmed(pts,cut){
  return out;
 }
 const spanOf=pts=>pts.slice(1).reduce((s,q,i)=>s+Math.abs(q[0]-pts[i][0])+Math.abs(q[1]-pts[i][1]),0);
-function maze(rects,soft,own,a,b,reach,budget){
- const S=16,round=v=>Math.round(v*100)/100;
+const DI=[1,-1,0,0],DJ=[0,0,1,-1],POOL={axis:[new Float64Array(0),new Float64Array(0)],blocked:new Uint8Array(0),hb:new Uint8Array(0),vb:new Uint8Array(0),dist:new Float64Array(0),prev:new Int32Array(0),seen:new Int32Array(0),gen:0},HEAP={k:new Float64Array(4096),v:new Int32Array(4096),n:0};
+function heapPush(c,s){
+ if(HEAP.n===HEAP.k.length){const k=new Float64Array(HEAP.n*2),v=new Int32Array(HEAP.n*2);k.set(HEAP.k);v.set(HEAP.v);HEAP.k=k;HEAP.v=v}
+ const K=HEAP.k,V=HEAP.v;let i=HEAP.n++;
+ while(i>0){const q=(i-1)>>1;if(K[q]<=c)break;K[i]=K[q];V[i]=V[q];i=q}
+ K[i]=c;V[i]=s;
+}
+function heapPop(){
+ const K=HEAP.k,V=HEAP.v,top=V[0],n=--HEAP.n;
+ if(n>0){const c=K[n],s=V[n];let i=0;for(;;){let l=2*i+1;if(l>=n)break;if(l+1<n&&K[l+1]<K[l])l++;if(K[l]>=c)break;K[i]=K[l];V[i]=V[l];i=l}K[i]=c;V[i]=s}
+ return top;
+}
+function maze(rects,soft,own,a,b,reach,work,allow){
+ const round=v=>Math.round(v*100)/100;
  const x0=Math.min(a[0],b[0])-reach,y0=Math.min(a[1],b[1])-reach,x1=Math.max(a[0],b[0])+reach,y1=Math.max(a[1],b[1])+reach;
- const near=r=>r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0;
- rects=rects.filter(near);soft=soft.filter(near);
- const line=(lo,hi,p,extra)=>{const s=new Set(extra.map(round));for(let v=p-Math.ceil((p-lo)/S)*S;v<=hi;v+=S)s.add(round(v));return [...s].sort((u,w)=>u-w)};
- const xs=line(x0,x1,a[0],[a[0],b[0],b[0]-16,b[0]+16,a[0]+16,a[0]-16]),ys=line(y0,y1,a[1],[a[1],b[1]]),nx=xs.length,ny=ys.length,blocked=new Uint8Array(nx*ny);
+  const gx0=[a[0],b[0],a[0]-16,a[0]+16,b[0]-16,b[0]+16],gy0=[a[1],b[1],a[1]-16,a[1]+16,b[1]-16,b[1]+16];
+ for(const list of [rects,soft,own])for(const r of list){gx0.push(r.x-8,r.x+r.w+8);gy0.push(r.y-8,r.y+r.h+8)}
+ const axis=(list,lo,hi,slot)=>{
+  if(POOL.axis[slot].length<list.length)POOL.axis[slot]=new Float64Array(list.length*2);
+  const t=POOL.axis[slot].subarray(0,list.length);
+  for(let k=0;k<t.length;k++)t[k]=list[k];
+  t.sort();
+  let n=0;
+  for(let k=0;k<t.length;k++){const v=t[k];if(v>=lo&&v<=hi&&(n===0||v!==t[n-1]))t[n++]=v}
+  return t.subarray(0,n);
+ };
+ const xs=axis(gx0,x0,x1,0),ys=axis(gy0,y0,y1,1),nx=xs.length,ny=ys.length;
+ if(nx*ny>90000)return null;
+ const cells=nx*ny;
+ if(POOL.blocked.length<cells){POOL.blocked=new Uint8Array(cells*2);POOL.hb=new Uint8Array(cells*2);POOL.vb=new Uint8Array(cells*2)}
+ const blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb;blocked.fill(0,0,cells);hb.fill(0,0,cells);vb.fill(0,0,cells);
  const from=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<v)lo=mid+1;else hi=mid}return lo};
- const mark=(r,grow,value,near)=>{for(let i=from(xs,r.x-grow);i<nx&&xs[i]<=r.x+r.w+grow;i++)for(let j=from(ys,r.y-grow);j<ny&&ys[j]<=r.y+r.h+grow;j++){if(near&&Math.abs(xs[i]-near[0])+Math.abs(ys[j]-near[1])>160)continue;blocked[i*ny+j]=value}};
- for(const r of rects)mark(r,6,1);
- for(const r of soft)mark(r,6,1);
+ const above=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<=v)lo=mid+1;else hi=mid}return lo};
+ const mark=(r,grow,value,near,full)=>{
+  const rx0=r.x-grow,rx1=r.x+r.w+grow,ry0=r.y-grow,ry1=r.y+r.h+grow,i0=from(xs,rx0),i1=above(xs,rx1),j0=from(ys,ry0),j1=above(ys,ry1);
+  if(value){
+   for(let i=i0;i<i1;i++){const row=i*ny;for(let j=j0;j<j1;j++)blocked[row+j]=1}
+   const ia=above(xs,rx0),ib=from(xs,rx1),ja=above(ys,ry0),jb=from(ys,ry1);
+   if(full){
+    for(let j=ja;j<jb;j++)for(let i=Math.max(0,ia-1);i<Math.min(nx-1,ib);i++)hb[i*ny+j]=1;
+    for(let i=ia;i<ib;i++)for(let j=Math.max(0,ja-1);j<Math.min(ny-1,jb);j++)vb[i*ny+j]=1;
+    return;
+   }
+   if(ia===ib&&ia>0&&ia<nx)for(let j=ja;j<jb;j++)hb[(ia-1)*ny+j]=1;
+   if(ja===jb&&ja>0&&ja<ny)for(let i=ia;i<ib;i++)vb[i*ny+ja-1]=1;
+   return;
+  }
+  const inside=(i,j)=>!near||Math.abs(xs[i]-near[0])+Math.abs(ys[j]-near[1])<=allow;
+  for(let i=i0;i<i1;i++)for(let j=j0;j<j1;j++)if(inside(i,j))blocked[i*ny+j]=0;
+  if(near){
+   const ia=above(xs,rx0),ib=from(xs,rx1),ja=above(ys,ry0),jb=from(ys,ry1);
+   for(let j=ja;j<jb;j++)for(let i=Math.max(0,ia-1);i<Math.min(nx-1,ib);i++)if(inside(i,j)&&inside(i+1,j))hb[i*ny+j]=0;
+   for(let i=ia;i<ib;i++)for(let j=Math.max(0,ja-1);j<Math.min(ny-1,jb);j++)if(inside(i,j)&&inside(i,j+1))vb[i*ny+j]=0;
+  }else{
+   for(let i=i0;i<i1-1;i++)for(let j=j0;j<j1;j++)hb[i*ny+j]=0;
+   for(let i=i0;i<i1;i++)for(let j=j0;j<j1-1;j++)vb[i*ny+j]=0;
+  }
+ };
+ const zone=r=>[a,b].some(p=>r.x-6<p[0]+60&&r.x+r.w+6>p[0]-60&&r.y-6<p[1]+60&&r.y+r.h+6>p[1]-60);
+ for(const r of rects)mark(r,6,1,null,zone(r));
+ for(const r of soft)mark(r,6,1,null,true);
  for(const p of [a,b]){mark({x:p[0]-24,y:p[1]-24,w:48,h:48},0,0);for(const r of soft)mark(r,6,0,p)}
- for(const r of own)mark(r,6,1);
+ for(const r of own)mark(r,6,1,null,true);
  for(const p of [a,b]){
   const pi=from(xs,round(p[0])),pj=from(ys,round(p[1])),outside=(x,y)=>!own.some(r=>x>r.x&&x<r.x+r.w&&y>r.y&&y<r.y+r.h);
-  for(let i=from(xs,p[0]-20);i<nx&&xs[i]<=p[0]+20;i++)if(outside(xs[i],p[1]))blocked[i*ny+pj]=0;
-  for(let j=from(ys,p[1]-20);j<ny&&ys[j]<=p[1]+20;j++)if(outside(p[0],ys[j]))blocked[pi*ny+j]=0;
+  const ia=from(xs,p[0]-20),ib=above(xs,p[0]+20),ja=from(ys,p[1]-20),jb=above(ys,p[1]+20);
+  for(let i=ia;i<ib;i++)if(outside(xs[i],p[1])){blocked[i*ny+pj]=0;if(i+1<ib&&outside(xs[i+1],p[1]))hb[i*ny+pj]=0}
+  for(let j=ja;j<jb;j++)if(outside(p[0],ys[j])){blocked[pi*ny+j]=0;if(j+1<jb&&outside(p[0],ys[j+1]))vb[pi*ny+j]=0}
  }
  const start=from(xs,round(a[0]))*ny+from(ys,round(a[1])),goal=from(xs,round(b[0]))*ny+from(ys,round(b[1]));
  blocked[start]=0;blocked[goal]=0;
- const roomy=node=>{
-  const seen=new Set([node]),queue=[node];
-  for(let k=0;k<queue.length&&seen.size<120;k++){
-   const i=Math.floor(queue[k]/ny),j=queue[k]%ny;
-   for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]){const ni=i+di,nj=j+dj;if(ni<0||nj<0||ni>=nx||nj>=ny)continue;const to=ni*ny+nj;if(blocked[to]||seen.has(to))continue;seen.add(to);queue.push(to)}
-  }
-  return seen.size>=120;
- };
- if(budget.left>5000&&(!roomy(start)||!roomy(goal)))return null;
- budget.left-=nx*ny/2;
- if(budget.left<=0)return null;
- const dist=new Float64Array(nx*ny*4).fill(Infinity),prev=new Int32Array(nx*ny*4).fill(-1),heap=[];
- const push=(c,s)=>{heap.push([c,s]);let i=heap.length-1;while(i>0){const p=(i-1)>>1;if(heap[p][0]<=heap[i][0])break;[heap[p],heap[i]]=[heap[i],heap[p]];i=p}};
- const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,s=i;if(l<heap.length&&heap[l][0]<heap[s][0])s=l;if(r<heap.length&&heap[r][0]<heap[s][0])s=r;if(s===i)break;[heap[s],heap[i]]=[heap[i],heap[s]];i=s}}return top};
- const gx=xs[Math.floor(goal/ny)],gy=ys[goal%ny],aim=(i,j)=>Math.abs(xs[i]-gx)+Math.abs(ys[j]-gy);
- for(let d=0;d<4;d++){dist[start*4+d]=0;push(0,start*4+d)}
- const step=[[1,0],[-1,0],[0,1],[0,-1]];
- let end=-1,pops=0;
- while(heap.length&&pops++<60000&&budget.left-->0){
-  const [f,s]=pop(),node=s>>2,d=s&3,i=Math.floor(node/ny),j=node%ny,c=dist[s];if(f>c+aim(i,j)+1e-9)continue;
+ const total=nx*ny*2;
+ if(POOL.dist.length<total){POOL.dist=new Float64Array(total);POOL.prev=new Int32Array(total);POOL.seen=new Int32Array(total)}
+ const dist=POOL.dist,prev=POOL.prev,seen=POOL.seen,gen=++POOL.gen;
+ HEAP.n=0;
+ const gx=xs[Math.floor(goal/ny)],gy=ys[goal%ny];
+ for(let d=0;d<2;d++){const t=start*2+d;dist[t]=0;seen[t]=gen;prev[t]=-1;heapPush(0,t)}
+ let end=-1;
+ while(HEAP.n&&work.left-->0){
+  const f=HEAP.k[0],s=heapPop(),node=s>>1,d=s&1,i=Math.floor(node/ny),j=node-i*ny,c=dist[s];
+  if(f>c+WEIGHT*(Math.abs(xs[i]-gx)+Math.abs(ys[j]-gy))+1e-9)continue;
   if(node===goal){end=s;break}
   for(let e=0;e<4;e++){
-   const ni=i+step[e][0],nj=j+step[e][1];if(ni<0||nj<0||ni>=nx||nj>=ny)continue;
-   const to=ni*ny+nj;if(blocked[to])continue;
-   const cost=c+Math.abs(xs[ni]-xs[i])+Math.abs(ys[nj]-ys[j])+(e===d?0:40),t=to*4+e;
-   if(cost<dist[t]){dist[t]=cost;prev[t]=s;push(cost+aim(ni,nj),t)}
+   const ni=i+DI[e],nj=j+DJ[e];if(ni<0||nj<0||ni>=nx||nj>=ny)continue;
+   const to=ni*ny+nj;if(blocked[to]||(e<2?hb[(e?ni:i)*ny+j]:vb[i*ny+(e===2?j:nj)]))continue;
+   const cost=c+Math.abs(xs[ni]-xs[i])+Math.abs(ys[nj]-ys[j])+((e>>1)===d?0:40),t=to*2+(e>>1);
+   if(seen[t]!==gen||cost<dist[t]){seen[t]=gen;dist[t]=cost;prev[t]=s;heapPush(cost+WEIGHT*(Math.abs(xs[ni]-gx)+Math.abs(ys[nj]-gy)),t)}
   }
  }
  if(end<0)return null;
- const pts=[];for(let s=end;s>=0;s=prev[s]){const node=s>>2;pts.push([xs[Math.floor(node/ny)],ys[node%ny]])}
+ const pts=[];for(let s=end;s>=0;s=prev[s]){const node=s>>1;pts.push([xs[Math.floor(node/ny)],ys[node%ny]])}
  pts.reverse();
  return pts.filter((q,k)=>k===0||k===pts.length-1||(q[0]-pts[k-1][0])*(pts[k+1][1]-q[1])!==(q[1]-pts[k-1][1])*(pts[k+1][0]-q[0]));
 }
-let ROUTE_MEMO={rects:new Map(),lines:new Map()};
-export const forgetRoutes=()=>{ROUTE_MEMO={rects:new Map(),lines:new Map()}};
-const REACH=520;
+let ROUTE_MEMO={rects:new Map(),lines:new Map(),shifted:new Set()};
+export const forgetRoutes=()=>{ROUTE_MEMO={rects:new Map(),lines:new Map(),shifted:new Set()}};
+const REACH=520,STAGES=[[64,1500],[REACH-40,3000]],TRIES=3,WEIGHT=4;
 function makeRouter(nodes,m,moved,quick){
- const cap=nodes.length<=60?40000:nodes.length<=140?4000:400;
  const CELL=128,grid=new Map(),all=[];
  const key=(i,j)=>(i+4096)*8192+j+4096;
  for(const [,n] of nodes){const r=extent(n,0,0,m),e={n,r};all.push(e);for(let i=Math.floor(r.x/CELL);i<=Math.floor((r.x+r.w)/CELL);i++)for(let j=Math.floor(r.y/CELL);j<=Math.floor((r.y+r.h)/CELL);j++){const c=key(i,j);if(!grid.has(c))grid.set(c,[]);grid.get(c).push(e)}}
@@ -234,7 +274,7 @@ function makeRouter(nodes,m,moved,quick){
  };
  const ray=(x0,y,dir,ex)=>{
   const start=x0+dir*24;let limit=dir>0?Infinity:-Infinity;
-  for(let i=Math.floor(start/CELL),end=Math.floor((start+dir*(REACH+400))/CELL),j=Math.floor(y/CELL);dir>0?i<=end:i>=end;i+=dir){
+  for(let i=Math.floor(start/CELL),end=Math.floor((start+dir*160)/CELL),j=Math.floor(y/CELL);dir>0?i<=end:i>=end;i+=dir){
    const list=grid.get(key(i,j));if(list)for(const e of list){
     if(ex.has(e.n)||e.r.y+0.5>=y||e.r.y+e.r.h-0.5<=y)continue;
     if(dir>0){if(e.r.x+e.r.w>start)limit=Math.min(limit,Math.max(e.r.x,start))}else if(e.r.x<start)limit=Math.max(limit,Math.min(e.r.x+e.r.w,start));
@@ -256,32 +296,48 @@ function makeRouter(nodes,m,moved,quick){
   const x0=Math.min(...points.map(q=>q[0])),x1=Math.max(...points.map(q=>q[0])),y0=Math.min(...points.map(q=>q[1])),y1=Math.max(...points.map(q=>q[1]));
   return !shifted.some(r=>x1>r.x-40&&x0<r.x+r.w+40&&y1>r.y-40&&y0<r.y+r.h+40&&points.slice(1).some((q,i)=>crosses(points[i],q,{x:r.x-40,y:r.y-40,w:r.w+80,h:r.h+80})));
  };
- const api={slot:0,lane:false,cap,floor},fit=(ep,a,b,skip,rightEnd=false)=>{
+ let stamp=0;
+ const within=(x0,y0,x1,y1)=>{
+  const out=[];stamp++;
+  for(let i=Math.floor(x0/CELL);i<=Math.floor(x1/CELL);i++)for(let j=Math.floor(y0/CELL);j<=Math.floor(y1/CELL);j++){
+   const list=grid.get(key(i,j));
+   if(list)for(const e of list)if(e.seen!==stamp&&e.r.x<x1&&e.r.x+e.r.w>x0&&e.r.y<y1&&e.r.y+e.r.h>y0){e.seen=stamp;out.push(e)}
+  }
+  return out;
+ };
+ const api={slot:0,lane:false,floor},fit=(ep,a,b,skip,rightEnd=false)=>{
   if(quick||free(ep.points,skip))return ep;
-  const direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);
-  const win={x:Math.min(a[0],b[0])-REACH,y:Math.min(a[1],b[1])-REACH,w:Math.abs(a[0]-b[0])+REACH*2,h:Math.abs(a[1]-b[1])+REACH*2},local=all.filter(e=>e.r.x<win.x+win.w&&e.r.x+e.r.w>win.x&&e.r.y<win.y+win.h&&e.r.y+e.r.h>win.y);
-  const rights=local.map(e=>e.r.x+e.r.w+8).sort((p,q)=>p-q),lefts=local.map(e=>e.r.x-8).sort((p,q)=>q-p);
-  const steps=(from,dir)=>Array.from({length:48},(_,i)=>from+dir*(16+i*8)),uniq=(list,dir)=>[...new Set(list)].sort((p,q)=>dir*(p-q));
-  const outs=uniq([...steps(a[0],1),...rights.filter(x=>x>=a[0]+16)],1),backs=rightEnd?uniq([...steps(b[0],1),...rights.filter(x=>x>=b[0]+16)],1):uniq([...steps(b[0],-1),...lefts.filter(x=>x<=b[0]-16)],-1);
-  const hard=new Set([...skip,...overlapping(skip)]),limitOut=ray(a[0],a[1],1,hard),limitBack=rightEnd?ray(b[0],b[1],1,hard):ray(b[0],b[1],-1,hard);
-  const tries=cap>1000?64:12,reachOut=outs.filter(x=>x<=limitOut).slice(0,tries),reachBack=backs.filter(x=>rightEnd?x<=limitBack:x>=limitBack).slice(0,tries);
+  const direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]),soft=overlapping(skip),hard=new Set([...skip,...soft]);
+  const limitOut=ray(a[0],a[1],1,hard),limitBack=rightEnd?ray(b[0],b[1],1,hard):ray(b[0],b[1],-1,hard);
+  const reachOut=Array.from({length:TRIES},(_,i)=>a[0]+16+i*8).filter(x=>x<=limitOut),reachBack=Array.from({length:TRIES},(_,i)=>rightEnd?b[0]+16+i*8:b[0]-16-i*8).filter(x=>rightEnd?x<=limitBack:x>=limitBack);
   let pts=direct<64&&free([a,b],skip)?[a,b]:[...reachOut,...reachBack].map(x=>[a,[x,a[1]],[x,b[1]],b]).find(c=>free(c,skip));
-  let found=null;
-  if(cap>1000&&(!pts||spanOf(pts)>direct*2+160)){
-   const work={left:cap},soft=overlapping(skip),open=local.filter(e=>!skip.has(e.n)&&!soft.has(e.n)).map(e=>e.r),near=local.filter(e=>soft.has(e.n)).map(e=>e.r),own=[...skip].map(ownBox);
-   found=maze(open,near,own,a,b,240,work)||maze(open,near,own,a,b,REACH-40,work);
-   if(found&&free(found,skip)&&(!pts||spanOf(found)<spanOf(pts)))pts=found;
+  if(!pts||spanOf(pts)>direct*2+160){
+   const own=[...skip].map(ownBox);
+   search:for(const [reach,limit] of STAGES){
+    const work={left:limit},local=within(Math.min(a[0],b[0])-reach,Math.min(a[1],b[1])-reach,Math.max(a[0],b[0])+reach,Math.max(a[1],b[1])+reach),open=[],near=[];
+    for(const e of local){if(soft.has(e.n))near.push(e.r);else if(!skip.has(e.n))open.push(e.r)}
+    for(const allow of [128,48]){
+     const found=maze(open,near,own,a,b,reach,work,allow);
+     if(!found)break;
+     if(free(found,skip)){if(!pts||spanOf(found)<spanOf(pts))pts=found;break search}
+     if(!near.length)break;
+    }
+   }
   }
   if(!pts){
    api.lane=true;
-   const lane=floor+24+api.slot*8;
-   const out=reachOut.find(x=>free([[x,a[1]],[x,lane]],skip))??outs.find(x=>free([[x,a[1]],[x,lane]],skip))??a[0]+16,back=reachBack.find(x=>free([[x,lane],[x,b[1]]],skip))??backs.find(x=>free([[x,lane],[x,b[1]]],skip))??(rightEnd?b[0]+16:b[0]-16);
-   pts=[a,[out,a[1]],[out,lane],[back,lane],[back,b[1]],b];
-   if(found&&!free(pts,skip))pts=found;
+   const lane=floor+24+api.slot*8,local=within(Math.min(a[0],b[0])-REACH,Math.min(a[1],b[1])-REACH,Math.max(a[0],b[0])+REACH,Math.max(a[1],b[1])+REACH);
+   const rights=local.map(e=>e.r.x+e.r.w+8).sort((p,q)=>p-q),lefts=local.map(e=>e.r.x-8).sort((p,q)=>q-p);
+   const steps=(from,dir)=>Array.from({length:48},(_,i)=>from+dir*(16+i*8)),uniq=(list,dir)=>[...new Set(list)].sort((p,q)=>dir*(p-q));
+   const outs=uniq([...steps(a[0],1),...rights.filter(x=>x>=a[0]+16)],1),backs=rightEnd?uniq([...steps(b[0],1),...rights.filter(x=>x>=b[0]+16)],1):uniq([...steps(b[0],-1),...lefts.filter(x=>x<=b[0]-16)],-1);
+   const take=(list,test)=>{const out=[];for(const x of list){if(test(x))out.push(x);if(out.length===8)break}return out},goOut=take(outs,x=>free([[x,a[1]],[x,lane]],skip)),goBack=take(backs,x=>free([[x,lane],[x,b[1]]],skip)),build=(out,back)=>[a,[out,a[1]],[out,lane],[back,lane],[back,b[1]],b];
+   pts=null;
+   for(const out of goOut){pts=goBack.map(back=>build(out,back)).find(c=>free(c,skip));if(pts)break}
+   pts??=build(goOut[0]??a[0]+16,goBack[0]??(rightEnd?b[0]+16:b[0]-16));
   }
   return {points:pts,d:elbow(pts,8),kind:'bracket'};
  };
- api.fit=fit;api.free=free;api.calm=calm;
+ api.fit=fit;api.free=free;api.calm=calm;api.keeps=(points,ends)=>{const skip=new Set(ends);return ![...skip].some(n=>moved.has(n))&&(calm(points,skip)||free(points,skip))};
  return api;
 }
 export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
@@ -457,20 +513,27 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   }
   const shiftedNodes=new Set(nodes.filter(([k])=>{const q=pos[k],o=out.autos[k];return q&&o&&(q.x!==o.x||q.y!==o.y)}).map(([,n])=>n)),route=makeRouter(nodes,m,shiftedNodes,!!opts.positions),gen=(a,b,ends,was)=>{
    const fresh=()=>route.fit(edgePath([a.x,a.y],[b.x-14,b.y]),[a.x,a.y],[b.x-14,b.y],new Set(ends));
-   if(!was||!route.calm(was.points,ends))return fresh();
+   if(!was||!route.keeps(was.points,ends))return fresh();
    if(spanOf(was.points)<=2*(Math.abs(a.x-b.x+14)+Math.abs(a.y-b.y))+160)return was;
    const ep=fresh();
    return spanOf(ep.points)<spanOf(was.points)?ep:was;
   };
-  const sigOf=n=>[n.x,n.y,n.w,n.h,n.block.x,n.block.y,n.block.w,n.block.h].join(','),rectsNow=new Map(nodes.map(([k,n])=>[k,{sig:sigOf(n),r:extent(n,0,0,m)}])),rectsBefore=ROUTE_MEMO.rects,changedKeys=new Set(),changed=[],linesNow=new Map();
-  for(const [k,v] of rectsNow){const q=rectsBefore.get(k);if(!q||q.sig!==v.sig){changedKeys.add(k);changed.push(v.r);if(q)changed.push(q.r)}}
-  for(const [k,q] of rectsBefore)if(!rectsNow.has(k))changed.push(q.r);
-  const quick=!!opts.positions,hashOf=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h%8},memo=(id,ends,wasD,build)=>{
+  const sigOf=n=>[n.x,n.y,n.w,n.h,n.block.x,n.block.y,n.block.w,n.block.h].join(','),rectsNow=new Map(nodes.map(([k,n])=>[k,{sig:sigOf(n),r:extent(n,0,0,m)}])),rectsBefore=ROUTE_MEMO.rects,changedKeys=new Set(),changed=[],gone=[],linesNow=new Map();
+  for(const [k,v] of rectsNow){const q=rectsBefore.get(k);if(!q||q.sig!==v.sig){changedKeys.add(k);changed.push(v.r);if(q)gone.push(q.r)}}
+  for(const [k,q] of rectsBefore)if(!rectsNow.has(k))gone.push(q.r);
+  const shiftedKeys=new Set(nodes.filter(([,n])=>shiftedNodes.has(n)).map(([k])=>k));
+  for(const k of new Set([...shiftedKeys,...ROUTE_MEMO.shifted]))if(shiftedKeys.has(k)!==ROUTE_MEMO.shifted.has(k)&&rectsNow.has(k)&&!changedKeys.has(k)){changedKeys.add(k);changed.push(rectsNow.get(k).r);gone.push(rectsNow.get(k).r)}
+  const touched=(pts,r)=>{const g={x:r.x-24,y:r.y-24,w:r.w+48,h:r.h+48};for(let k=1;k<pts.length;k++)if(crosses(pts[k-1],pts[k],g))return true;return false},quick=!!opts.positions,hashOf=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h%8},memo=(id,ends,wasD,build)=>{
    const e=ROUTE_MEMO.lines.get(id);
-   if(e&&(!e.quick||quick)&&e.wasD===wasD&&e.cap===route.cap&&(!e.lane||e.floor===route.floor)&&!ends.some(k=>changedKeys.has(k))&&!changed.some(r=>r.x<e.x1&&r.x+r.w>e.x0&&r.y<e.y1&&r.y+r.h>e.y0)){linesNow.set(id,e);return e.res}
+   const same=e&&e.wasD===wasD&&(!e.lane||e.floor===route.floor)&&!ends.some(k=>changedKeys.has(k)),inWindow=r=>r.x<e.x1&&r.x+r.w>e.x0&&r.y<e.y1&&r.y+r.h>e.y0;
+   if(same&&(!e.quick||quick)){
+    const near=changed.some(inWindow)||gone.some(inWindow);
+    if(!near&&!e.dirty){linesNow.set(id,e);return e.res}
+    if(quick&&!e.quick&&!changed.some(r=>touched(e.res.points,r))){const kept={...e,dirty:true};linesNow.set(id,kept);return e.res}
+   }
    route.slot=hashOf(id);route.lane=false;
    const res=build(),xs=res.points.map(q=>q[0]).concat(ends.map(k=>rectsNow.get(k).r.x)),ys=res.points.map(q=>q[1]).concat(ends.map(k=>rectsNow.get(k).r.y));
-   linesNow.set(id,{wasD,quick,cap:route.cap,lane:route.lane,floor:route.floor,res,x0:Math.min(...xs)-REACH,x1:Math.max(...xs)+REACH,y0:Math.min(...ys)-REACH,y1:Math.max(...ys)+REACH});
+   linesNow.set(id,{wasD,quick,lane:route.lane,floor:route.floor,res,x0:Math.min(...xs)-REACH,x1:Math.max(...xs)+REACH,y0:Math.min(...ys)-REACH,y1:Math.max(...ys)+REACH});
    return res;
   };
   const sv=Object.fromEntries(out.servers.map(n=>[n.id,n])),st=Object.fromEntries(out.storage.map(n=>[n.id,n])),al=Object.fromEntries(out.alerts.map(n=>[n.id,n]));
@@ -485,17 +548,18 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   out.linkPaths=out.linkPaths.map((p,k)=>{
    const a=byId[p.a],b=byId[p.b];if(!a||!b||!a.out||!b.out)return p;
    const ep=memo('l:'+p.id+':'+(k%5),['site:'+p.a,'site:'+p.b],p.d,()=>{
-    const ends=new Set([a,b]),calmLink=!shiftedNodes.has(a)&&!shiftedNodes.has(b)&&route.free(p.points,ends);
-    if(calmLink&&spanOf(p.points)<=2*(Math.abs(a.out.x-b.out.x)+Math.abs(a.out.y-b.out.y))+160)return p;
+    const ends=new Set([a,b]);
+    const still=!shiftedNodes.has(a)&&!shiftedNodes.has(b)&&route.free(p.points,ends);
+    if(still)return p;
     const x=Math.max(a.out.x,b.out.x,a.block.x+a.block.w,b.block.x+b.block.w)+8+(k%5)*6,seed=[[a.out.x,a.out.y],[x,a.out.y],[x,b.out.y],[b.out.x,b.out.y]],fresh=route.fit({points:seed,d:elbow(seed,8)},seed[0],seed[3],ends,true);
-    return calmLink&&spanOf(p.points)<=spanOf(fresh.points)?p:fresh;
+    return fresh;
    });
    return {...p,points:ep.points,d:ep.d};
   });
   let x0=0,y0=0,x1=0,y1=0;
   for(const [,n] of nodes){x0=Math.min(x0,n.x-m.pad,n.block.x);y0=Math.min(y0,n.y-m.pad,n.block.y);x1=Math.max(x1,n.block.x+n.block.w+m.pad,n.x+n.w+m.pad);y1=Math.max(y1,n.block.y+n.block.h+m.pad)}
   for(const list of [out.paths,out.backupPaths,out.rulePaths,out.linkPaths])for(const p of list)for(const q of p.points){y1=Math.max(y1,q[1]+m.pad);x1=Math.max(x1,q[0]+m.pad)}
-  ROUTE_MEMO={rects:rectsNow,lines:linesNow};
+  ROUTE_MEMO={rects:rectsNow,lines:linesNow,shifted:shiftedKeys};
   out.x0=x0;out.y0=y0;out.width=Math.max(x1-x0,m.pad*2);out.height=Math.max(y1-y0,m.pad*2);
  }
  out.frames=frameRects([...out.sites,...out.unassigned],siteGroup,m);

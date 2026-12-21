@@ -393,13 +393,28 @@ test('a linked app that was moved keeps its link on its own port and crossing no
 test('only a link with a moved end is redrawn, and nudging an unrelated node leaves the other links untouched',()=>{
   const servers=[{id:'a',name:'a'},{id:'b',name:'b'},{id:'c',name:'c'}],sites=servers.flatMap(sv=>Array.from({length:3},(_,i)=>({id:sv.id+i,serverId:sv.id,name:'app-'+i}))),links=[{id:'l1',a:'a0',b:'b0',kind:'db'},{id:'l2',a:'a1',b:'c1',kind:'net'},{id:'l3',a:'b2',b:'c2',kind:'net'}];
   const plain=layoutMap(servers,sites,{links}),nudged=layoutMap(servers,sites,{links,offsets:{'server:c':{x:8,y:0}}}),moved=layoutMap(servers,sites,{links,offsets:{'site:b0':{x:48,y:-32}}});
-  const reach=l=>l.points.reduce((t,q,i)=>i?t+Math.abs(q[0]-l.points[i-1][0])+Math.abs(q[1]-l.points[i-1][1]):0,0);
-  plain.linkPaths.forEach((q,i)=>{const n=nudged.linkPaths[i];assert.ok(n.d===q.d||reach(n)<reach(q),'a nudge never makes a link longer: '+q.id)});
+  assert.deepEqual(nudged.linkPaths,plain.linkPaths);
   const by=l=>Object.fromEntries(l.linkPaths.map(p=>[p.id,p.d]));
   assert.notEqual(by(moved).l1,by(plain).l1);
   assert.equal(by(moved).l2,by(plain).l2);assert.equal(by(moved).l3,by(plain).l3);
   const l1=moved.linkPaths.find(p=>p.id==='l1'),span=l1.points.reduce((s,q,i)=>i?s+Math.abs(q[0]-l1.points[i-1][0])+Math.abs(q[1]-l1.points[i-1][1]):0,0);
   assert.ok(span<900,'a short bracket, not a loop under the map: '+span);
+});
+
+test('a held link that goes around a card keeps its route while an unrelated card is dragged and when it is dropped',()=>{
+ const servers=[{id:'a',name:'a'}],sites=['wiki','photos','media','files','shop','shop-db'].map(n=>({id:n,serverId:'a',name:n})),links=[{id:'l1',a:'wiki',b:'shop-db',kind:'db'}],auto=layoutMap(servers,sites,{links});
+ const spot={'site:wiki':[300,40],'site:files':[300,136],'site:shop-db':[300,232],'site:photos':[900,40],'site:media':[436,136],'site:shop':[900,424],'server:a':[40,40]};
+ const offsets=Object.fromEntries(Object.entries(spot).map(([k,v])=>[k,{x:v[0]-auto.keys[k].x,y:v[1]-auto.keys[k].y}])),kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true]));
+ const base=layoutMap(servers,sites,{links,offsets,kept}),link=l=>l.linkPaths.find(p=>p.id==='l1');
+ assert.deepEqual(crossed(base),[]);
+ assert.ok(!/^M[\d.]+ [\d.]+ C/.test(link(base).d),'the link is routed around the card between its ends');
+ for(const y of [100,300,500]){
+  const frame=layoutMap(servers,sites,{links,offsets,kept,positions:{'site:photos':{x:900,y}}});
+  assert.equal(link(frame).d,link(base).d,'while dragging at '+y);
+ }
+ const dropped=layoutMap(servers,sites,{links,offsets:{...offsets,'site:photos':{x:900-auto.keys['site:photos'].x,y:500-auto.keys['site:photos'].y}},kept:Object.fromEntries(Object.keys(kept).filter(k=>k!=='site:photos').map(k=>[k,true]))});
+ assert.equal(link(dropped).d,link(base).d,'after the drop');
+ assert.deepEqual(crossed(dropped),[]);
 });
 
 test('a 3.0.10 column spaced 96px or 80px apart stays exactly where it was saved, and a drag onto another card still resolves',()=>{
@@ -536,6 +551,23 @@ test('the lines drawn from remembered routes are the same as lines routed from s
     const warm=shape(layoutMap(servers,sites,{...options,offsets:{...offsets},kept:{...kept}}));
     forgetRoutes();
     assert.equal(warm,shape(layoutMap(servers,sites,{...options,offsets:{...offsets},kept:{...kept}})));
+   }
+  }
+ }
+});
+
+test('on a big map with some cards moved no line takes a long way round while a short free path exists',()=>{
+ const random=seeded(5);
+ for(const layer of ['apps','backups']){
+  const servers=Array.from({length:3},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:120},(_,i)=>({id:'a'+i,serverId:'s'+(i%3),name:'app'+i}));
+  const options=layer==='backups'?{storage:[{id:'t0',name:'t0'},{id:'t1',name:'t1'}],backupOf:Object.fromEntries(sites.map((s,i)=>[s.id,'t'+(i%2)]))}:{};
+  for(let round=0;round<4;round++){
+   const auto=layoutMap(servers,sites,options),offsets={},kept={};
+   for(const key of Object.keys(auto.keys))if(random()<0.05){offsets[key]={x:snapToGrid((random()-0.5)*600),y:snapToGrid((random()-0.5)*600)};if(random()<0.3)kept[key]=true}
+   const l=layoutMap(servers,sites,{...options,offsets,kept});
+   for(const {p,ends} of wires(l)){
+    const a=p.points[0],b=p.points.at(-1),direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]),length=p.points.slice(1).reduce((t,q,i)=>t+Math.abs(q[0]-p.points[i][0])+Math.abs(q[1]-p.points[i][1]),0);
+    assert.ok(length<=3*direct+200,`${layer} round ${round} ${p.id}: ${Math.round(length)} px for ${Math.round(direct)} px`);
    }
   }
  }
