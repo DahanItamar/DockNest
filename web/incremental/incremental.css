@@ -3,6 +3,7 @@ dialog.inc-dialog::-webkit-scrollbar{display:none}
 
 .inc-form{display:flex;flex-direction:column;gap:0}
 .inc-type .bd-segment{flex:0 1 240px;grid-template-columns:repeat(2,1fr)}.inc-type .inc-segment-one{grid-template-columns:1fr}
+.inc-type .bd-segment.bd-lanes{grid-template-columns:repeat(4,1fr)}
 .inc-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border-subtle)}
 .inc-row-text{display:flex;flex-direction:column;min-width:0}
 .inc-row-label{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:500;color:var(--heading)}

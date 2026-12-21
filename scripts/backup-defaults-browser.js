@@ -32,7 +32,7 @@ async function pausedPlanIsInert(page, scope) {
 }
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   const legacy = { schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7 };
-  let defaults = { startAs: 'full', enabled: false, full: legacy, incremental: { ...legacy, interval: 6 }, saved: false }, put = null;
+  let defaults = { startAs: 'full', enabled: false, full: legacy, incremental: { ...legacy, interval: 6 }, saved: false }, put = null, lanes = { maxJobs: 1 }, lanePuts = [], defaultPuts = 0;
   const context = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, reducedMotion: 'reduce', colorScheme: scheme, timezoneId: 'America/Chicago' });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -43,8 +43,12 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     if (endpoint === '/api/state') return route.fulfill({ json: state });
     if (endpoint === '/api/settings/backup-defaults/preview') { try { return route.fulfill({ json: previewRuns(route.request().postDataJSON(), 3, new Date('2026-11-28T12:00:00Z')) }); } catch { return route.fulfill({ status: 400, json: { error: 'Invalid' } }); } }
     if (endpoint === '/api/settings/backup-defaults') {
-      if (method === 'PUT') { put = route.request().postDataJSON(); defaults = { ...put, saved: true }; }
+      if (method === 'PUT') { put = route.request().postDataJSON(); defaults = { ...put, saved: true }; defaultPuts++; }
       return route.fulfill({ json: defaults });
+    }
+    if (endpoint === '/api/settings/parallel-jobs') {
+      if (method === 'PUT') { lanes = route.request().postDataJSON(); lanePuts.push(lanes); }
+      return route.fulfill({ json: lanes });
     }
     if (endpoint === '/api/settings/nas') return route.fulfill({ json: { synology: false, unraid: false } });
     if (endpoint === '/api/storage-targets') return route.fulfill({ json: { targets: [], active: [] } });
@@ -130,11 +134,29 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
   await use.getByRole('radio', { name: 'Incremental' }).check();
   await use.scrollIntoViewIfNeeded();
   await shot(card, 'section-new-apps-use');
+  const together = card.getByRole('radiogroup', { name: 'Backups at the same time' });
+  await card.getByText('How many servers can back up at once. Each server runs one backup at a time.').waitFor();
+  assert.equal(await together.getByRole('radio', { name: '1' }).isChecked(), true, 'one at a time by default');
+  assert.equal(await card.getByText('Stopping DockNest waits for every running backup.').count(), 0, 'one at a time needs no stop note');
+  await together.getByRole('radio', { name: '2' }).check();
+  await card.getByText('How many servers can back up at once. Each server runs one backup at a time. Stopping DockNest waits for every running backup.').waitFor();
+  await together.scrollIntoViewIfNeeded();
+  await shot(card, 'section-lanes');
   await card.getByRole('button', { name: 'Save defaults' }).click();
   await card.waitFor({ state: 'detached' });
+  assert.deepEqual(lanePuts, [{ maxJobs: 2 }]);
   assert.deepEqual(put, { startAs: 'incremental', full: { schedule: '30 3 * * 0', timezone: 'America/Chicago', retention: 14 }, incremental: { schedule: '0 */6 * * *', timezone: 'Asia/Jerusalem', retention: 30, interval: 2 } });
   await row.getByText('Incremental · Every 6 hours, on the hour · Jerusalem · keep 30 · full every 3 backups').waitFor();
   await shot(page.locator('dialog.berry-customizer section').filter({ has: row }), 'row-saved');
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const again = page.getByRole('dialog', { name: 'Backup defaults' }), sameTime = again.getByRole('radiogroup', { name: 'Backups at the same time' });
+  await sameTime.getByRole('radio', { name: '2', checked: true }).waitFor();
+  const savedDefaults = defaultPuts;
+  await sameTime.getByRole('radio', { name: '4' }).check();
+  await again.getByRole('button', { name: 'Save defaults' }).click();
+  await again.waitFor({ state: 'detached' });
+  assert.deepEqual(lanePuts, [{ maxJobs: 2 }, { maxJobs: 4 }]);
+  assert.equal(defaultPuts, savedDefaults, 'changing only the number saves only the number');
   await page.getByRole('button', { name: 'Close preferences' }).click();
   if (width < 900 && await page.getByRole('button', { name: 'Open navigation' }).count()) await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Apps & Schedules', exact: true }).click();

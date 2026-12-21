@@ -11,6 +11,7 @@ const targetRow = targetId => db.prepare('SELECT id,name,auth_type FROM storage_
 export const limitRow = targetId => db.prepare('SELECT * FROM storage_target_limits WHERE target_id=?').get(targetId) ?? null;
 export const markLimitsDirty = () => db.prepare("INSERT INTO settings VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value='1'").run(DIRTY);
 export const limitsDirty = () => Boolean(db.prepare('SELECT 1 FROM settings WHERE key=?').get(DIRTY));
+export const limitsSet = () => Boolean(db.prepare('SELECT 1 FROM storage_target_limits LIMIT 1').get());
 const NEWEST_SQL = `SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY ok DESC,captured_at DESC,id DESC) AS n FROM (
   SELECT b.id,b.site_id,b.captured_at,b.verified AS ok FROM backups b WHERE b.path LIKE ? AND b.id NOT IN (SELECT backup_id FROM backup_main_removed)
   UNION ALL SELECT b.id,b.site_id,b.captured_at,1 AS ok FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status='verified' AND c.delete_state IS NULL)) WHERE n=1`;

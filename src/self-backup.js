@@ -69,6 +69,7 @@ export function tickSelfBackup(currentDate=new Date()){
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(saved),settingsKey);
  });
 }
+export const selfBackupDue=()=>!deploymentHeld(db)&&Boolean(db.prepare("SELECT 1 FROM manager_backups WHERE status='queued'").get());
 export function claimSelfBackup(){
  return transaction(()=>{if(deploymentHeld(db))return null;const run=db.prepare("SELECT * FROM manager_backups WHERE status='queued'").get();if(!run)return null;db.prepare("UPDATE manager_backups SET status='running' WHERE id=?").run(run.id);return run;});
 }
