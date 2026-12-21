@@ -226,9 +226,9 @@ test('rclone: the build for this server is chosen by uname, an unknown machine s
   const install = restoreCommands({ app: compose, backup: { ...composeBackup, location: { targetId: drive.id, path: '/BACKUP/x.enc' } }, storages: [drive], reveal: hidden })[0].command;
   for (const line of install.split('\n')) assert.ok(commandFits(line), line);
   const run = (machine, check = 1) => spawnSync('sh', ['-c', [`uname() { echo ${machine}; }`, "docker() { echo \"download $*\"; }", `sha256sum() { read -r sum file; echo "sum=$sum"; return ${check}; }`, "python3() { echo unzip; }", "install() { echo \"install $*\"; }", "mkdir() { :; }", "rm() { :; }", install].join('\n')], { encoding: 'utf8' });
-  assert.match(run('x86_64').stdout, /download .*rclone-v1\.76\.0-linux-amd64\.zip\nsum=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7\n$/);
-  assert.match(run('aarch64').stdout, /download .*rclone-v1\.76\.0-linux-arm64\.zip\nsum=ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78\n$/);
-  assert.match(run('x86_64', 0).stdout, /\nsum=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7\nunzip\ninstall -m 0755 \/root\/rclone-download\/rclone-v1\.76\.0-linux-amd64\/rclone \/usr\/local\/bin\/rclone\n$/);
+  assert.match(run('x86_64').stdout, /download .*rclone-v1\.76\.1-linux-amd64\.zip\nsum=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31\n$/);
+  assert.match(run('aarch64').stdout, /download .*rclone-v1\.76\.1-linux-arm64\.zip\nsum=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698\n$/);
+  assert.match(run('x86_64', 0).stdout, /\nsum=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31\nunzip\ninstall -m 0755 \/root\/rclone-download\/rclone-v1\.76\.1-linux-amd64\/rclone \/usr\/local\/bin\/rclone\n$/);
   const other = run('riscv64', 0);
   assert.equal(other.stdout, 'This server is not x86-64 or arm64. Stop here.\n', 'another machine stops with one plain line: no download, no checksum message, nothing installed');
   assert.equal(other.stderr, '');
