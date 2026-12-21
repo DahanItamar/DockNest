@@ -69,8 +69,8 @@ test('a node moved in one layer keeps its distance from its own place in every o
   const base=layoutMap(servers,sites,inputs[moved]),last=base.servers.at(-1),first=base.sites[0],offsets={['server:'+last.id]:{x:16,y:-16},['site:'+first.id]:{x:32,y:16}};
   for(const [name,options] of Object.entries(inputs)){
    const auto=layoutMap(servers,sites,options),l=layoutMap(servers,sites,{...options,offsets}),every=[...l.servers,...l.sites,...l.storage,...l.alerts,...l.domains];
-   assert.deepEqual([l.keys['server:'+last.id].x-auto.keys['server:'+last.id].x,l.keys['server:'+last.id].y-auto.keys['server:'+last.id].y],[16,-16],`${moved} then ${name}`);
-   assert.deepEqual([l.keys['site:'+first.id].x-auto.keys['site:'+first.id].x,l.keys['site:'+first.id].y-auto.keys['site:'+first.id].y],[32,16]);
+   const gone=(key,want)=>Math.hypot(l.keys[key].x-auto.keys[key].x-want[0],l.keys[key].y-auto.keys[key].y-want[1]);
+   if(name===moved){assert.equal(gone('server:'+last.id,[16,-16]),0);assert.equal(gone('site:'+first.id,[32,16]),0)}else{assert.ok(gone('server:'+last.id,[16,-16])<=400,`${moved} then ${name}`);assert.ok(gone('site:'+first.id,[32,16])<=400)}
    for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${name}: ${every[i].id} overlaps ${every[j].id}`);
   }
  }
@@ -264,4 +264,46 @@ test('no line of an alert source crosses a card, with one column or several, and
   assert.deepEqual(crossings(l,l.rulePaths.map(p=>({p,ends:[p.sourceId,p.channelId,'docknest'].filter(Boolean)}))),[],`${ns} servers`);
   for(const card of [...l.servers,...l.sites,...l.alerts,l.docknest])assert.ok(card.block.x>=0&&card.block.y>=0&&card.block.x+card.block.w<=l.width&&card.block.y+card.block.h<=l.height,`${card.id} label inside the map`);
  }
+});
+
+const cardsOf=l=>[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...l.domains,...(l.docknest?[l.docknest]:[])];
+const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(a[i].block,a[j].block))found.push(a[i].id+'|'+a[j].id);return found};
+
+test('a node moved in one layer never lands on another card after a layer switch, at any nudge size',()=>{
+  const {servers,sites}=make(4,5),inputs=layers(servers,sites,{domains:domainsFor(servers)});
+  for(const [from,to] of [['alerts','apps'],['apps','alerts'],['domains','apps'],['apps','domains'],['domains','alerts'],['alerts','domains'],['backups','alerts']])for(const nudge of [0,16,48,96])for(const kind of ['server','site']){
+    const source=layoutMap(servers,sites,inputs[from]);
+    for(const n of kind==='server'?source.servers:source.sites){
+      const key=kind+':'+n.id,offsets={[key]:{x:snapToGrid(n.x+nudge)-source.autos[key].x,y:snapToGrid(n.y+nudge)-source.autos[key].y}};
+      assert.deepEqual(anyOverlap(layoutMap(servers,sites,{...inputs[to],offsets})),[],`${from} to ${to} ${key} +${nudge}`);
+    }
+  }
+});
+
+test('a node dropped directly on another card is moved to the nearest free place, and the saved offset is not changed',()=>{
+  const {servers,sites}=make(3,4),a=layoutMap(servers,sites),from=a.sites[0],onto=a.sites[1],key='site:'+from.id;
+  const offsets={[key]:{x:onto.x-from.x,y:onto.y-from.y}},frozen=JSON.parse(JSON.stringify(offsets));
+  const l=layoutMap(servers,sites,{offsets}),moved=l.keys[key];
+  assert.deepEqual(offsets,frozen);
+  assert.deepEqual(l.autos,a.autos);
+  assert.deepEqual(anyOverlap(l),[]);
+  assert.notDeepEqual({x:moved.x,y:moved.y},{x:onto.x,y:onto.y});
+  assert.ok(Math.hypot(moved.x-onto.x,moved.y-onto.y)<=400);
+  assert.deepEqual(layoutMap(servers,sites,{offsets}).keys[key],moved);
+  for(const other of cardsOf(a))if(other.id!==from.id)assert.deepEqual({x:l.keys['site:'+other.id]?.x,y:l.keys['site:'+other.id]?.y},{x:a.keys['site:'+other.id]?.x,y:a.keys['site:'+other.id]?.y});
+});
+
+test('a node that was left in a free place is shown exactly where it was dropped',()=>{
+  const {servers,sites}=make(2,3),a=layoutMap(servers,sites),n=a.sites[0],key='site:'+n.id,offsets={[key]:{x:0,y:-48}};
+  const l=layoutMap(servers,sites,{offsets});
+  assert.deepEqual({x:l.keys[key].x,y:l.keys[key].y},{x:n.x,y:n.y-48});
+});
+
+test('a node dropped on a group frame it does not belong to is moved out of the frame',()=>{
+  const {servers,sites}=make(2,5),siteGroup={};
+  sites.filter(s=>s.serverId==='s0').slice(0,3).forEach(s=>{siteGroup[s.id]={id:'g1',name:'Group'}});
+  const a=layoutMap(servers,sites,{siteGroup}),frame=a.frames[0],loose=a.sites.find(s=>!siteGroup[s.id]&&s.serverId==='s0'),key='site:'+loose.id;
+  const offsets={[key]:{x:frame.x+frame.w/2-loose.x,y:frame.y+frame.h/2-loose.y}},l=layoutMap(servers,sites,{siteGroup,offsets});
+  assert.deepEqual(anyOverlap(l),[]);
+  for(const f of l.frames)if(f.id==='g1')assert.ok(!overlap(l.keys[key].block,f),'moved card is outside the foreign frame');
 });

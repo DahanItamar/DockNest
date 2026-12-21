@@ -878,12 +878,12 @@ async function crossLayerTest(scheme){
  await context.close();
  const {context:plain,page:first}=await open({scheme,appState:alertState});
  const baseline=await place(first.locator('.map-site[data-site="s2"]'));await plain.close();
- const absolute={'site:s2':{x:baseline[0]+64,y:baseline[1]+48},'site:gone':{x:5,y:5}},kept=()=>JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'null');
+ const absolute={'site:s2':{x:baseline[0]+1200,y:baseline[1]},'site:gone':{x:5,y:5}},kept=()=>JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'null');
  const {context:old,page:legacy}=await open({scheme,appState:alertState,saved:JSON.stringify(absolute)});
  const node=legacy.locator('.map-site[data-site="s2"]');await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a layout saved by an older version looks the same on Apps');
  const stored=await legacy.evaluate(kept);
- assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:64,y:48}}},'it is saved once as a distance, and the moved-away app is dropped');
+ assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:1200,y:0}}},'it is saved once as a distance, and the moved-away app is dropped');
  await legacy.reload();await legacy.locator('.berry-sidebar').waitFor();await legacy.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a reload keeps the place');
  assert.deepEqual(await legacy.evaluate(kept),stored,'and converts nothing a second time');
