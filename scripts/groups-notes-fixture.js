@@ -87,7 +87,7 @@ export async function openMap(browser,mock,{role='admin',width=1280,height=900,s
   const req=route.request(),endpoint=new URL(req.url()).pathname;
   const auth={authenticated:true,setupRequired:false,csrfToken:'fixture',user:{id:'u1',name:'Fixture user',role},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+28800000};
   const withFlags=sites.map(s=>({...s,hasNote:!!mock.notes[s.id],reviewDue:!!mock.notes[s.id]?.reviewBy&&mock.notes[s.id].reviewBy<today}));
-  const state={servers,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,capturedAt:new Date().toISOString()}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
+  const state={servers,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,get capturedAt(){return new Date().toISOString()}}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
   if(endpoint.startsWith('/api/map-groups'))return groupsApi(mock,route,endpoint,req);
   const noteMatch=/^\/api\/sites\/([^/]+)\/note$/.exec(endpoint);
   if(noteMatch)return noteApi(mock,route,noteMatch[1],req,role);

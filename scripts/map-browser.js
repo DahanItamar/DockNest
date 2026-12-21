@@ -26,7 +26,7 @@ const state={
   {id:'4',name:'api.example.com',serverId:'a'},
   {id:'5',name:'wiki.example.com',serverId:'b'}
  ],
- jobs:[],backups:[{id:'bk1',siteId:SHOP,capturedAt:new Date().toISOString()},{id:'bk2',siteId:'2'}],policies:[{siteId:'3',enabled:true},{siteId:'4',enabled:false}],audit:[],storage:{used:0,total:1e12},worker:{online:true}
+ jobs:[],backups:[{id:'bk1',siteId:SHOP,get capturedAt(){return new Date().toISOString()}},{id:'bk2',siteId:'2'}],policies:[{siteId:'3',enabled:true},{siteId:'4',enabled:false}],audit:[],storage:{used:0,total:1e12},worker:{online:true}
 };
 const targets={targets:[{id:'t1',name:'nas-backup',kind:'sftp',status:'connected',capacity_bytes:2e12,trackedBytes:8e11,protection:{state:'protected',reason:'append-only',checkedAt:'2026-12-01T00:00:00.000Z',mode:null,days:null}},{id:'t2',name:'offsite-s3',kind:'s3',status:'connected',trackedBytes:5e9,protection:{state:'not-protected',reason:'lock-off',checkedAt:null,mode:null,days:null}}],activeTargetId:'t1'};
 let browser;const errors=[];
@@ -43,7 +43,7 @@ const alertState={...state,
   {id:'s4',name:'cedarandsage.shop',serverId:'ash',config:{containers:[1,2]}},
   {id:'s5',name:'photos.home.lan',serverId:'nas',config:{documentRoot:'/srv/photos'}}
  ],
- backups:[{id:'bk1',siteId:'s1',size:412*1024**2,capturedAt:new Date().toISOString()},{id:'bk2',siteId:'s2',size:96*1024**2,capturedAt:new Date().toISOString()}],policies:[{siteId:'s1',enabled:true,nextRun:new Date(Date.now()+864e5).toISOString()},{siteId:'s3',enabled:true},{siteId:'s4',enabled:true}]};
+ backups:[{id:'bk1',siteId:'s1',size:412*1024**2,get capturedAt(){return new Date().toISOString()}},{id:'bk2',siteId:'s2',size:96*1024**2,get capturedAt(){return new Date().toISOString()}}],policies:[{siteId:'s1',enabled:true,nextRun:new Date(Date.now()+864e5).toISOString()},{siteId:'s3',enabled:true},{siteId:'s4',enabled:true}]};
 const providers=providerList();
 const alertsDb={nodes:[],rules:[],connections:[],seq:1,needReauth:false,testFail:false,reauths:0,calls:[],access:false};
 const resetAlerts=(seed=true)=>{
