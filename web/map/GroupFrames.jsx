@@ -15,7 +15,7 @@ export function GroupFrames({frames,dimmed,collapsedIds,canEdit,onRename,onToggl
   return <div key={f.id+'|'+(f.serverId||'')} role="group" aria-label={`Group ${f.name}, ${count(f.count,'app')}`} className={'map-gframe'+(dimmed(f.id)?' dim':'')} style={{left:f.x,top:f.y,width:f.w,height:f.h}}>
    <div className="map-gtitle" onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()}>
     <Folders size={14} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto" title={f.name}>{f.name}</span><span className="map-caption">{count(f.count,'app')}</span>
-    <OverflowMenu label={'Group menu for '+f.name} items={items} note={canEdit?'Removing a group never removes its apps.':undefined}/>
+    <OverflowMenu floating label={'Group menu for '+f.name} items={items} note={canEdit?'Removing a group never removes its apps.':undefined}/>
    </div>
   </div>;
  });
@@ -50,7 +50,7 @@ export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
   setBusy(true);setError('');
   try{await onSave(clean)}catch(err){setError(err.message||'The group could not be saved.');setBusy(false)}
  }
- return <Sheet className="map-fit" title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
+ return <Sheet className="map-fit" focusFirst="#map-group-form input" title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
   <form id="map-group-form" onSubmit={save} className="map-gform">
    {apps?.length>0&&<p className="map-caption">{count(apps.length,'app')}: {apps.join(', ')}</p>}
    <label className="map-field">Group name<input type="text" dir="auto" value={name} maxLength={MAX_NAME} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>

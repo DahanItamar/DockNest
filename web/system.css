@@ -54,6 +54,7 @@ main#content{padding-inline:var(--edge);max-width:var(--content-max);margin-inli
 
 .overflow-menu{position:relative;display:inline-flex}
 .overflow-menu-list{position:absolute;z-index:20;top:100%;right:0;min-width:168px;margin-top:4px;padding:4px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);box-shadow:var(--dn-shadow-2)}
+.overflow-menu-list.floating{position:fixed;z-index:var(--dn-z-dropdown);top:0;left:0;right:auto;margin:0}
 .overflow-menu-list.up{top:auto;bottom:100%;margin-top:0;margin-bottom:4px}
 .overflow-menu-list button[role=menuitem]{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:var(--control-height);padding:0 12px;border:0;background:var(--transparent);color:var(--text-primary);font-weight:400;text-align:left;white-space:nowrap}
 .overflow-menu-list button[role=menuitem]:hover,.overflow-menu-list button[role=menuitem]:focus-visible{background:var(--surface-hover);color:var(--heading)}

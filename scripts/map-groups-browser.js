@@ -11,6 +11,21 @@ const frameBox=(page,name)=>page.getByRole('group',{name:new RegExp('^Group '+na
 const inside=(inner,outer)=>inner.x>=outer.x-1&&inner.y>=outer.y-1&&inner.x+inner.w<=outer.x+outer.w+1&&inner.y+inner.h<=outer.y+outer.h+1;
 const storedView=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('docknest-map-groups:u1')||'null'));
 const noOverflow=async(page,label)=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow')};
+const solidMenu=async(menu,label)=>{
+  {
+   const state=await menu.evaluate(e=>{
+    const list=e.closest('.overflow-menu-list'),bg=getComputedStyle(list).backgroundColor,box=list.getBoundingClientRect();
+    const items=[...e.querySelectorAll('[role=menuitem]')].map(i=>{const r=i.getBoundingClientRect(),top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return i.contains(top)});
+    let faded=1;for(let n=list;n;n=n.parentElement)faded*=Number(getComputedStyle(n).opacity);
+    return {bg,items,faded,scale:list.getBoundingClientRect().width/list.offsetWidth,inView:box.left>=0&&box.top>=0&&box.right<=innerWidth&&box.bottom<=innerHeight,inCanvas:!!list.closest('.map-canvas')};
+   });
+   assert.ok(!/rgba\(.*,\s*0(\.\d+)?\)$/.test(state.bg)&&state.bg!=='transparent','the group menu has an opaque background ('+state.bg+')');
+   assert.ok(state.items.length===3&&state.items.every(Boolean),label+': every menu item is the topmost element at its centre');
+   assert.equal(state.faded,1,'the menu is not dimmed by a parent');
+   assert.ok(Math.abs(state.scale-1)<0.01&&!state.inCanvas,'the menu is outside the map canvas and not scaled '+JSON.stringify(state));
+   assert.ok(state.inView,'the menu stays inside the window');
+  }
+};
 const browser=await launch();
 
 try{
@@ -30,7 +45,47 @@ try{
   const menu=page.getByRole('menu',{name:'Group menu for Client A'});
   assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['Rename group','Collapse group','Remove group']);
   await page.locator('.overflow-menu-note',{hasText:'Removing a group never removes its apps.'}).waitFor();
-  if(scheme==='dark')await picture(page,'groups-menu-dark.png');
+  await solidMenu(menu,scheme);
+  await picture(page,'groups-menu-'+scheme+'.png');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Zoom out'}).click();await page.getByRole('button',{name:'Zoom out'}).click();
+  await page.getByRole('button',{name:'Group menu for Client A'}).click();
+  await solidMenu(page.getByRole('menu',{name:'Group menu for Client A'}),scheme+' zoomed out');
+  await picture(page,'groups-menu-zoomed-out-'+scheme+'.png');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('button',{name:'Group menu for Client A'}).evaluate(e=>e===document.activeElement),true,'focus returns to the menu button');
+  {
+   const button=page.getByRole('button',{name:'Group menu for Client A'}),list=page.getByRole('menu',{name:'Group menu for Client A'}),canvas=page.locator('.map-canvas');
+   const moved=()=>canvas.evaluate(e=>e.style.transform);
+   await button.click();
+   const before=await moved();
+   for(const key of ['ArrowDown','ArrowUp','End','Home'])await page.keyboard.press(key);
+   assert.equal(await moved(),before,scheme+': arrow keys inside the menu do not pan the map');
+   assert.equal(await list.getByRole('menuitem').first().evaluate(e=>e===document.activeElement),true);
+   await page.keyboard.press('Tab');
+   assert.equal(await page.evaluate(()=>document.activeElement!==document.body&&!document.activeElement.matches('.skip')&&!!document.activeElement.closest('.map-root')),true,scheme+': Tab leaves the menu next to its button, not at the top of the page');
+   assert.equal(await list.count(),0);
+   await button.click();
+   const box=await list.boundingBox();
+   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+   await page.mouse.wheel(0,3);
+   await page.evaluate(()=>window.dispatchEvent(new Event('scroll')));
+   await page.waitForTimeout(100);
+   assert.equal(await list.count(),1,scheme+': a wheel over the menu and a tiny scroll keep it open');
+   const view=await page.locator('.map-viewport').boundingBox();
+   await page.mouse.move(view.x+60,view.y+view.height-60);
+   await page.mouse.wheel(0,120);
+   await list.waitFor({state:'detached'});
+   await button.click();
+   await page.getByRole('button',{name:'Group menu for Media'}).click();
+   assert.equal(await list.count(),0,scheme+': opening a second menu closes the first');
+   assert.equal(await page.getByRole('menu').count(),1);
+   await page.keyboard.press('Escape');
+  }
+  await page.getByRole('button',{name:'Zoom in'}).click();await page.getByRole('button',{name:'Zoom in'}).click();
+  await page.getByRole('button',{name:'Group menu for Client A'}).click();
+  await page.mouse.click(5,300);
+  assert.equal(await page.getByRole('menu',{name:'Group menu for Client A'}).count(),0,'a click outside closes the menu');
   await page.keyboard.press('Escape');
 
   await page.getByRole('button',{name:'Group menu for Media'}).click();
@@ -56,6 +111,10 @@ try{
   assert.equal(await page.locator(`.map-site[data-site="${ids.wiki}"].dim`).count(),1);
   assert.equal(await page.locator('.map-gframe.dim').count(),1,'the other frame dims');
   assert.equal((await storedView(page)).filter,'g-media');
+  await page.getByRole('button',{name:'Group menu for Client A'}).click();
+  await solidMenu(page.getByRole('menu',{name:'Group menu for Client A'}),scheme+' dimmed group');
+  await picture(page,'groups-menu-dimmed-'+scheme+'.png');
+  await page.keyboard.press('Escape');
   await picture(page,'groups-filter-'+scheme+'.png');
   await page.getByLabel('Show group').selectOption('none');
   await page.waitForFunction(()=>document.querySelectorAll('.map-site.dim').length===4&&!document.querySelector('.map-site[data-site="11111111-1111-4111-8111-111111111111"].dim'));
@@ -77,6 +136,7 @@ try{
   await bar.getByRole('button',{name:'Group them'}).click();
   const dialog=page.getByRole('dialog',{name:'New group'});
   await dialog.getByText('2 apps: wiki, blog').waitFor();
+  assert.equal(await dialog.getByLabel('Group name').evaluate(element=>element===document.activeElement),true,'the group name field has the first focus');
   await picture(page,'groups-new-dialog.png');
   {const box=await dialog.boundingBox(),body=await dialog.locator('.map-dialog-body').evaluate(e=>e.scrollHeight),foot=await dialog.locator('.map-dialog-foot').evaluate(e=>e.getBoundingClientRect().height);assert.ok(box.height<=body+foot+2,'the New group dialog is sized to its content, not 600px tall ('+box.height+' for '+(body+foot)+')')}
   await dialog.getByLabel('Group name').fill('media');

@@ -1,4 +1,5 @@
 import {engineLabel,engineOnlineCopy} from '../../shared/database-engines.js';
+const FIT_BOX={w:1400,h:900};
 export const METRICS={pad:40,serverS:96,siteS:64,storageS:96,label:44,serverGap:140,rowGap:24,groupGap:32,storageGap:60,storagePitch:168,
  linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28,frameTop:48,framePad:16,frameSide:16};
 const byName=(a,b)=>{const x=String(a.name||'').toLowerCase(),y=String(b.name||'').toLowerCase();return x<y?-1:x>y?1:String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0};
@@ -70,6 +71,55 @@ function frameRects(placed,siteGroup,m){
   return {id:g.id,serverId,name:g.name,count:list.length,x:x0,y:y0,w:x1-x0,h:y1-y0};
  }).sort((a,b)=>a.y-b.y||(a.id<b.id?-1:1));
 }
+const RESOLVE_GAP=4,RESOLVE_REACH=24,RESOLVE_EACH=4800,RESOLVE_CACHE=new Map();
+const RESOLVE_RING=(()=>{const a=[];for(let i=-RESOLVE_REACH;i<=RESOLVE_REACH;i++)for(let j=-RESOLVE_REACH;j<=RESOLVE_REACH;j++)if(i||j)a.push({x:j*16,y:i*16,d:i*i+j*j});a.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);const b=[];for(let i=-24;i<=24;i++)for(let j=-24;j<=24;j++)if(Math.max(Math.abs(i),Math.abs(j))>6)b.push({x:j*64,y:i*64,d:i*i+j*j});b.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);return a.concat(b)})();
+const near=(a,b)=>a.x<b.x+b.w+RESOLVE_GAP&&b.x<a.x+a.w+RESOLVE_GAP&&a.y<b.y+b.h+RESOLVE_GAP&&b.y<a.y+a.h+RESOLVE_GAP;
+const resolveKey=(nodes,off,abs,kept,siteGroup,m)=>m.frameSide+','+m.frameTop+','+m.framePad+'|'+nodes.map(([k,n])=>k+':'+n.x+','+n.y+','+n.block.x+','+n.block.y+','+n.block.w+','+n.block.h+(abs[k]?'!':off[k]?(kept[k]?'=':'>')+off[k].x+','+off[k].y:'')+(k.startsWith('site:')&&siteGroup[n.id]?'#'+siteGroup[n.id].id+'/'+(n.serverId||''):'')).join(';');
+function resolveMoved(nodes,off,abs,kept,siteGroup,m){
+ const moved=nodes.filter(([k])=>off[k]&&!abs[k]&&!kept[k]).sort((a,b)=>a[0]<b[0]?-1:1);
+ const held=Object.fromEntries(nodes.filter(([k])=>kept[k]&&off[k]&&!abs[k]).map(([k])=>[k,{x:off[k].x,y:off[k].y}]));
+ if(!moved.length)return held;
+ const sig=resolveKey(nodes,off,abs,kept,siteGroup,m),known=RESOLVE_CACHE.get(sig);
+ if(known)return known;
+ const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===m.serverS?60:n.aliases?(n.aliases.length?44:28):44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
+ const frameKey=(k,n)=>k.startsWith('site:')&&siteGroup[n.id]?siteGroup[n.id].id+'|'+(n.serverId||''):null;
+ const frameOf=rects=>({x:Math.min(...rects.map(r=>r.x))-m.frameSide,y:Math.min(...rects.map(r=>r.y))-m.frameTop+4,w:0,h:0,x1:Math.max(...rects.map(r=>r.x+r.w))+m.frameSide,y1:Math.max(...rects.map(r=>r.y+r.h))+m.framePad});
+ const boxOf=f=>({x:f.x,y:f.y,w:f.x1-f.x,h:f.y1-f.y});
+ const fixed=nodes.filter(([k])=>!isMoved.has(k)&&!abs[k]).map(([k,n])=>({k,n,r:kept[k]&&off[k]?box(n,off[k].x,off[k].y):box(n,0,0)}));
+ const live=moved.map(([k,n])=>({k,n,r:box(n,off[k].x,off[k].y),dx:off[k].x,dy:off[k].y}));
+ const grouped=nodes.some(([k,n])=>frameKey(k,n)),at={},CELL=128,grid=new Map();
+ const cells=r=>{const out=[];for(let i=Math.floor((r.x-RESOLVE_GAP)/CELL);i<=Math.floor((r.x+r.w+RESOLVE_GAP)/CELL);i++)for(let j=Math.floor((r.y-RESOLVE_GAP)/CELL);j<=Math.floor((r.y+r.h+RESOLVE_GAP)/CELL);j++)out.push(i+','+j);return out};
+ const put=e=>{e.cells=cells(e.r);for(const c of e.cells){if(!grid.has(c))grid.set(c,[]);grid.get(c).push(e)}};
+ const lift=e=>{for(const c of e.cells){const a=grid.get(c);a.splice(a.indexOf(e),1)}};
+ const hits=(r,skip,ok)=>{for(const c of cells(r)){const a=grid.get(c);if(a)for(const e of a)if(e!==skip&&near(r,e.r)&&(!ok||ok(e)))return true}return false};
+ for(const e of fixed)put(e);for(const e of live)put(e);
+ let budget=live.length*RESOLVE_EACH;
+ for(const me of live){
+  const mine=frameKey(me.k,me.n),entries=[...fixed,...live.filter(o=>o!==me)];
+  const mates=mine?entries.filter(e=>frameKey(e.k,e.n)===mine):[];
+  const foreign=grouped?frameRects(entries.filter(e=>e.k.startsWith('site:')&&frameKey(e.k,e.n)!==mine).map(e=>({id:e.n.id,serverId:e.n.serverId,block:e.r})),siteGroup,m):[];
+  const before=mates.length?boxOf(frameOf(mates.map(e=>e.r))):null,notMate=e=>frameKey(e.k,e.n)!==mine;
+  const clear=(dx,dy)=>{
+   budget--;
+   const r=box(me.n,dx,dy);
+   if(hits(r,me))return false;
+   for(const f of foreign)if(near(r,f))return false;
+   if(mine){const f=boxOf(frameOf([...mates.map(e=>e.r),r]));if(hits(f,me,e=>notMate(e)&&!(before&&near(before,e.r))))return false}
+   return true;
+  };
+  if(clear(me.dx,me.dy))continue;
+  const stop=Math.max(budget-RESOLVE_EACH,0);
+  for(const c of RESOLVE_RING){
+   if(budget<=stop)break;
+   if(clear(me.dx+c.x,me.dy+c.y)){lift(me);me.dx+=c.x;me.dy+=c.y;me.r=box(me.n,me.dx,me.dy);put(me);break}
+  }
+ }
+ for(const me of live)at[me.k]={x:me.dx,y:me.dy};
+ Object.assign(at,held);
+ if(RESOLVE_CACHE.size>=8)RESOLVE_CACHE.delete(RESOLVE_CACHE.keys().next().value);
+ RESOLVE_CACHE.set(sig,at);
+ return at;
+}
 export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  const siteGroup=opts.siteGroup||{},groups=groupForList(servers,sites,siteGroup),storage=[...(opts.storage||[])].sort(byName),backupOf=opts.backupOf||{};
  const doms=opts.domains||[],D=DOMAIN_METRICS;
@@ -80,14 +130,13 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  const rules=on?(opts.alerts.rules||[]).filter(r=>chs.some(c=>c.id===r.channelId)&&(r.sourceKind==='docknest'||(r.sourceKind==='server'?serverIds.has(r.sourceId):siteIds.has(r.sourceId)))):[];
  const lanes=rules.length>6?new Set(rules.map(r=>r.channelId)).size:rules.length,bandH=on?Math.max(112,48+m.laneGap*lanes):0,base=on?m.pad+bandH+8:m.pad;
  const links=opts.links||[],linkLanes=Math.min(links.length,6),linkW=linkLanes?m.linkBase+linkLanes*m.linkLane:0;
- const rightEdge=siteX+m.siteS,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
- const rowH=m.siteS+m.label;
- let y=base;
- const domainNode=(d,top,x=DOMX)=>{const cy=top+D.size/2,n={id:d.id,serverId:d.serverId||null,parentId:par[d.id]||null,aliases:d.aliases||[],partOf:d.partOf||null,pending:!!d.pending,ownerSiteId:d.ownerSiteId||null,x,y:top,w:D.size,h:D.size,cy};n.block={x:x+D.size/2-D.label/2,y:top,w:D.label,h:D.block};n.out={x:x+D.size,y:cy};out.domains.push(n);return n};
- const treeHeight=n=>{const ks=kids.get(n.id)||[];return Math.max(D.block,ks.length?ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap:0)};
+ let ox=0,y=base;
+ const tall=d=>D.block+((d.aliases||[]).length?16:0);
+ const domainNode=(d,top,x=DOMX)=>{const cy=top+D.size/2,n={id:d.id,serverId:d.serverId||null,parentId:par[d.id]||null,aliases:d.aliases||[],partOf:d.partOf||null,pending:!!d.pending,ownerSiteId:d.ownerSiteId||null,x,y:top,w:D.size,h:D.size,cy};n.block={x:x+D.size/2-D.label/2,y:top,w:D.label,h:tall(d)};n.out={x:x+D.size,y:cy};out.domains.push(n);return n};
+ const treeHeight=n=>{const ks=kids.get(n.id)||[];return Math.max(tall(n),ks.length?ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap:0)};
  const stackHeight=roots=>roots.length?roots.reduce((t,r)=>t+treeHeight(r),0)+(roots.length-1)*D.gap:0;
  function placeTree(d,top,depth){
-  const h=treeHeight(d),n=domainNode(d,top+(h-D.block)/2+(D.block-D.size)/2,DOMX-depth*STEP),ks=kids.get(d.id)||[];
+  const h=treeHeight(d),n=domainNode(d,top+(h-tall(d))/2+(tall(d)-D.size)/2,DOMX+ox-depth*STEP),ks=kids.get(d.id)||[];
   if(ks.length){
    n.in={x:n.x,y:n.cy};
    let sy=top+(h-(ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap))/2;
@@ -100,35 +149,64 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   for(const r of roots){const h=treeHeight(r);each(placeTree(r,top,0));top+=h+D.gap}
   return top-D.gap;
  }
- const isRoot=d=>!par[d.id];
- for(const g of groups){
+ const colRight=siteX+m.siteS,isRoot=d=>!par[d.id],rowH=m.siteS+m.label;
+ const groupShape=(g,withDomains=true)=>{
   const gid=s=>siteGroup[s.id]?.id||null,room=g.sites.map((s,i)=>({before:gid(s)&&gid(s)!==(i?gid(g.sites[i-1]):null)?m.frameTop:0,after:gid(s)&&gid(s)!==(i<g.sites.length-1?gid(g.sites[i+1]):null)?m.framePad:0}));
   const stack=g.sites.length?g.sites.length*rowH+(g.sites.length-1)*m.rowGap+room.reduce((t,r)=>t+r.before+r.after,0):0,block=m.serverS+m.label;
-  const mineD=g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
-  const height=Math.max(g.server?block:0,stack,domStack);
+  const mineD=withDomains&&g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
+  return {room,stack,block,mineD,domStack,height:Math.max(g.server?block:0,stack,domStack)};
+ };
+ const shapes=new Map(groups.map(g=>[g,groupShape(g)])),plain=groups.map(g=>groupShape(g,false).height),colStep=colRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
+ const place=(cols,heights=plain)=>{const tops=Array(cols).fill(0),at=new Map();groups.forEach((g,i)=>{const c=tops.indexOf(Math.min(...tops));at.set(g,c);tops[c]+=heights[i]+m.groupGap});return {at,tall:Math.max(...tops)-m.groupGap}};
+ const plainRight=m.pad+m.serverS+m.serverGap+m.siteS,plainStep=plainRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
+ const fitScale=cols=>Math.min(1,FIT_BOX.w/(plainRight+(cols-1)*plainStep+m.pad+48),FIT_BOX.h/(m.pad*2+place(cols).tall));
+ let cols=1;
+ if(groups.length>1&&!opts.singleColumn){
+  let best=fitScale(1);
+  for(let c=2;c<=Math.min(groups.length,4);c++){const v=fitScale(c);if(v>best*1.12){best=v;cols=c}}
+ }
+ const colOf=place(cols).at,shift=(cols-1)*colStep,rightEdge=colRight+shift,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
+ const colY=Array(cols).fill(base);
+ for(const g of groups){
+  const {room,stack,block,mineD,domStack,height}=shapes.get(g),col=colOf.get(g);
+  ox=col*colStep;y=colY[col];
   let node=null;
   if(g.server){
-   node={id:g.server.id,x:serverX,y:y+(height-block)/2,w:m.serverS,h:m.serverS};
+   node={id:g.server.id,x:serverX+ox,y:y+(height-block)/2,w:m.serverS,h:m.serverS};
    node.block={x:node.x+node.w/2-m.labelW.server/2,y:node.y,w:m.labelW.server,h:block};node.alertOut={x:node.x+node.w,y:node.y+m.serverS/2};
    if(mineD.length)node.in={x:node.x,y:node.y+m.serverS/2};
-   out.servers.push(node);
+   node.col=col;out.servers.push(node);
    placeRoots(mineD,y+(height-domStack)/2,n=>{const ep=edgePath([n.out.x,n.cy],[node.in.x,node.in.y]);out.domainPaths.push({id:n.id,serverId:node.id,...(n.pending?{pending:true}:{}),points:ep.points,d:ep.d})});
   }
   let top=y+(height-stack)/2;
   for(const [index,site] of g.sites.entries()){
    top+=room[index].before;
-   const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX,y:top,w:m.siteS,h:m.siteS,cy};
-   rect.block={x:siteX+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
-   rect.in={x:siteX,y:cy};rect.out={x:rightEdge,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;
+   const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX+ox,y:top,w:m.siteS,h:m.siteS,cy};
+   rect.block={x:siteX+ox+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
+   rect.in={x:siteX+ox,y:cy};rect.out={x:colRight+ox,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;rect.col=col;
    (g.server?out.sites:out.unassigned).push(rect);
    if(node){
-    const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX,ep=edgePath([x1,y1],[x2-14,cy]);
+    const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX+ox,ep=edgePath([x1,y1],[x2-14,cy]);
     out.paths.push({id:site.id,serverId:node.id,x1,y1,x2,y2:cy,points:ep.points,d:ep.d});
    }
    top+=rowH+room[index].after+m.rowGap;
   }
-  y+=height+m.groupGap;
+  colY[col]+=height+m.groupGap;
  }
+ ox=0;y=Math.max(...colY);
+ const busTop=Math.max(...colY)-m.groupGap+24,busLanes=new Map(),busLane=k=>{if(!busLanes.has(k))busLanes.set(k,busLanes.size);return busLanes.get(k)};
+ const gutterX=c=>(colRight+c*colStep+(m.labelW.site-m.siteS)/2+(c+1)*colStep+serverX+(m.serverS-m.labelW.server)/2)/2;
+ let busBottom=0;
+ const east=(src,p,tin,key)=>{
+  const c=src?.col;
+  const fromServer=!!src&&src.w===m.serverS&&!src.out;
+  if(!fromServer&&(cols===1||c===undefined||c===cols-1))return edgePath([p.x,p.y],[tin.x-14,tin.y]);
+  const k=busLane(key),by=busTop+k*8,ex=Math.min(rightEdge+(m.labelW.site-m.siteS)/2+12+k*6,tin.x-40);
+  const gx=src.w===m.serverS&&!src.out?src.x+src.w+m.serverGap/2:gutterX(c)+((k%5)-2)*6;
+  busBottom=Math.max(busBottom,by);
+  const points=[[p.x,p.y],[gx,p.y],[gx,by],[ex,by],[ex,tin.y],[tin.x-14,tin.y]];
+  return {points,d:elbow(points,8)};
+ };
  for(const [kind,title] of [['nowhere','Points nowhere'],['unplaced','Not placed yet']]){
   const list=doms.filter(d=>isRoot(d)&&(!d.serverId||!serverIds.has(d.serverId))).filter(d=>(d.loose||'unplaced')===kind);
   if(!list.length)continue;
@@ -148,10 +226,16 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  }
  for(const s of all){
   const t=s.backupId&&out.storage.find(n=>n.id===s.backupId);if(!t)continue;
-  const ep=edgePath([s.out.x,s.out.y],[t.in.x-14,t.in.y]);
+  const ep=east(s,s.out,t.in,'storage:'+t.id);
   out.backupPaths.push({id:s.id,storageId:t.id,points:ep.points,d:ep.d});
  }
- if(links.length){
+ if(links.length&&cols>1){
+  const by=Object.fromEntries(all.map(r=>[r.id,r]));
+  for(const l of links.filter(l=>by[l.a]&&by[l.b])){const a=by[l.a],b=by[l.b],k=busLane('link:'+l.id),gA=a.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(a.col)+((k%5)-2)*6,gB=b.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(b.col)+((k%5)-2)*6;
+   const pts=a.col===b.col?[[a.out.x,a.out.y],[gA,a.out.y],[gA,b.out.y],[b.out.x,b.out.y]]:[[a.out.x,a.out.y],[gA,a.out.y],[gA,busTop+k*8],[gB,busTop+k*8],[gB,b.out.y],[b.out.x,b.out.y]];busBottom=Math.max(busBottom,busTop+k*8);
+   out.linkPaths.push({id:l.id,a:l.a,b:l.b,kind:l.kind,points:pts,d:elbow(pts,8)})}
+ }
+ if(links.length&&cols===1){
   const by=Object.fromEntries(all.map(r=>[r.id,r])),ok=links.filter(l=>by[l.a]&&by[l.b]),yAt={};
   for(const r of all){
    const mine=ok.filter(l=>l.a===r.id||l.b===r.id).map(l=>{const o=by[l.a===r.id?l.b:l.a];return {l,d:o.out.y-r.out.y}});
@@ -177,7 +261,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   const ax0=storageX+m.storageS+40,gxOf=(r,src,i)=>r.sourceKind==='docknest'?dn.x+dn.w+48:r.sourceKind==='server'?src.x+src.w+40+(i%6)*4:src.alertOut.x+lane[i%8];
   const placed=rules.map(r=>({r,src:srcOf(r)})).filter(x=>x.src).map((x,i)=>({...x,gx:gxOf(x.r,x.src,i)})).sort((a,b)=>a.gx-b.gx||a.src.alertOut.y-b.src.alertOut.y||(String(a.r.id)<String(b.r.id)?-1:1));
   const bundled=rules.length>6,mine=n=>placed.filter(p=>p.r.channelId===n.id);
-  const rt=(s0,node)=>edgePath([s0.x,s0.y],[node.in.x-14,node.in.y]);
+  const rt=(s0,node,src)=>east(src,s0,node.in,'alert:'+node.id);
   out.bundled=bundled;
   if(bundled){
    const used=out.alerts.filter(n=>mine(n).length),step=Math.min(6,Math.floor(56/Math.max(1,used.length)));
@@ -186,16 +270,20 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   }else{
    const step=Math.min(6,Math.floor(56/Math.max(1,placed.length)));
    placed.forEach(({r,src,gx},k)=>{
-    const node=out.alerts.find(n=>n.id===r.channelId),ep=rt(src.alertOut,node);node.count=(node.count||0)+1;
+    const node=out.alerts.find(n=>n.id===r.channelId),ep=rt(src.alertOut,node,src);node.count=(node.count||0)+1;
     out.rulePaths.push({id:r.id,ruleId:r.id,channelId:r.channelId,sourceKind:r.sourceKind,sourceId:r.sourceId,points:ep.points,d:ep.d});
    });
   }
-  out.width=alertX+m.alertS+m.pad;
+  out.width=alertX+m.alertS/2+m.labelW.alert/2+m.pad;
  }
+ if(busBottom)bottom=Math.max(bottom,busBottom+m.pad);
  out.height=bottom;out.x0=0;out.y0=0;
- const pos=opts.positions||{};
+ const abs=opts.positions||{},off=opts.offsets||{};
  const nodes=[...out.servers.map(n=>['server:'+n.id,n]),...[...out.sites,...out.unassigned].map(n=>['site:'+n.id,n]),...out.storage.map(n=>['storage:'+n.id,n]),...out.alerts.map(n=>['alert:'+n.id,n]),...out.domains.map(n=>['domain:'+n.id,n]),...(out.docknest?[['docknest:root',out.docknest]]:[])];
  out.keys=Object.fromEntries(nodes);
+ out.autos=Object.fromEntries(nodes.map(([k,n])=>[k,{x:n.x,y:n.y}]));
+ const nudged=resolveMoved(nodes,off,abs,opts.kept||{},siteGroup,m);
+ const pos=Object.fromEntries(nodes.flatMap(([k,n])=>abs[k]?[[k,abs[k]]]:nudged[k]?[[k,{x:n.x+nudged[k].x,y:n.y+nudged[k].y}]]:[]));
  if(nodes.some(([k])=>pos[k])){
   out.custom=true;
   for(const [k,n] of nodes){
@@ -211,9 +299,24 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   out.domainPaths=out.domainPaths.map(p=>{const n=dom[p.id],a=n&&n.out;if(!a)return p;if(p.stub){const pts=[[a.x,a.y],[a.x+D.stub,a.y]];return {...p,points:pts,d:'M'+a.x+' '+a.y+' L'+(a.x+D.stub)+' '+a.y,end:{x:a.x+D.stub,y:a.y}}}if(p.parentId){const par=dom[p.parentId];if(!par||!par.in)return p;const ep=edgePath([a.x,a.y],[par.in.x,par.in.y]);return {...p,points:ep.points,d:ep.d}}const s=sv[p.serverId];if(!s||!s.in)return p;const ep=edgePath([a.x,a.y],[s.in.x,s.in.y]);return {...p,points:ep.points,d:ep.d}});
   out.nowhere=out.nowhere.filter(h=>!h.ids.some(id=>pos['domain:'+id]));
   out.rulePaths=out.rulePaths.map(p=>{const src=p.bundle?out.docknest:p.sourceKind==='docknest'?out.docknest:p.sourceKind==='server'?sv[p.sourceId]:[...out.sites,...out.unassigned].find(n=>n.id===p.sourceId),node=al[p.channelId],ep=gen(src.alertOut,node.in);return {...p,points:ep.points,d:ep.d}});
+  const cardBottom=Math.max(...nodes.map(([,n])=>n.block.y+n.block.h)),byId=Object.fromEntries([...out.sites,...out.unassigned].map(r=>[r.id,r]));
+  let linkBottom=0;const away=k=>{const q=pos[k],o=out.autos[k];return Boolean(q&&o&&(q.x!==o.x||q.y!==o.y))};
+  const cut=(p0,p1,r)=>p0[0]===p1[0]?p0[0]>r.x+0.5&&p0[0]<r.x+r.w-0.5&&Math.max(p0[1],p1[1])>r.y+0.5&&Math.min(p0[1],p1[1])<r.y+r.h-0.5:p0[1]>r.y+0.5&&p0[1]<r.y+r.h-0.5&&Math.max(p0[0],p1[0])>r.x+0.5&&Math.min(p0[0],p1[0])<r.x+r.w-0.5;
+  out.linkPaths=out.linkPaths.map((p,k)=>{
+   const a=byId[p.a],b=byId[p.b];if(!a||!b||!a.out||!b.out)return p;
+   if(!away('site:'+p.a)&&!away('site:'+p.b))return p;
+   const others=nodes.filter(([,n])=>n!==a&&n!==b).map(([,n])=>n.block),edge=Math.max(a.out.x,b.out.x,a.block.x+a.block.w,b.block.x+b.block.w)+8;
+   for(let i=0;i<5;i++){
+    const x=edge+((k+i)%5)*6,pts=[[a.out.x,a.out.y],[x,a.out.y],[x,b.out.y],[b.out.x,b.out.y]];
+    if(!pts.slice(1).some((q,j)=>others.some(r=>cut(pts[j],q,r))))return {...p,points:pts,d:elbow(pts,8)};
+   }
+   const lane=cardBottom+24+k*8,xa=Math.max(a.out.x,a.block.x+a.block.w)+8+(k%5)*6,xb=Math.max(b.out.x,b.block.x+b.block.w)+8+(k%5)*6,pts=[[a.out.x,a.out.y],[xa,a.out.y],[xa,lane],[xb,lane],[xb,b.out.y],[b.out.x,b.out.y]];
+   linkBottom=Math.max(linkBottom,lane);
+   return {...p,points:pts,d:elbow(pts,8)};
+  });
   let x0=0,y0=0,x1=0,y1=0;
   for(const [,n] of nodes){x0=Math.min(x0,n.x-m.pad,n.block.x);y0=Math.min(y0,n.y-m.pad,n.block.y);x1=Math.max(x1,n.block.x+n.block.w+m.pad,n.x+n.w+m.pad);y1=Math.max(y1,n.block.y+n.block.h+m.pad)}
-  out.x0=x0;out.y0=y0;out.width=Math.max(x1-x0,m.pad*2);out.height=Math.max(y1-y0,m.pad*2);
+  y1=Math.max(y1,linkBottom+m.pad);out.x0=x0;out.y0=y0;out.width=Math.max(x1-x0,m.pad*2);out.height=Math.max(y1-y0,m.pad*2);
  }
  out.frames=frameRects([...out.sites,...out.unassigned],siteGroup,m);
  if(out.custom)for(const f of out.frames){const fx0=Math.min(out.x0,f.x-m.pad),fy0=Math.min(out.y0,f.y-m.pad),fx1=Math.max(out.x0+out.width,f.x+f.w+m.pad),fy1=Math.max(out.y0+out.height,f.y+f.h+m.pad);out.x0=fx0;out.y0=fy0;out.width=fx1-fx0;out.height=fy1-fy0}
@@ -222,5 +325,6 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
 
 export const GRID=16;
 export const snapToGrid=v=>Math.round(v/GRID)*GRID||0;
-export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-size*k)/2;return free>=0||!l.custom?free:0};return {x:mid(w,l.width)-l.x0*k,y:mid(h,l.height)-l.y0*k}};
+const HOME_PAD=16;
+export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-size*k)/2;return free>=0?free:l.custom?0:HOME_PAD};return {x:mid(w,l.width)-l.x0*k,y:mid(h,l.height)-l.y0*k}};
 export const clippedIn=(l,t,w,h)=>t.x+l.x0*t.k<-2||t.y+l.y0*t.k<-2||t.x+(l.x0+l.width)*t.k>w+2||t.y+(l.y0+l.height)*t.k>h+2;

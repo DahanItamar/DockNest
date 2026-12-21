@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import {labelViolations} from './label-in-name.js';
 
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5173', shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
@@ -31,6 +32,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   if (width < 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await page.getByRole('navigation').getByRole('button', { name: 'Jobs', exact: true }).click();
   await page.getByText('wiki').first().waitFor();
+  assert.deepEqual(await labelViolations(page),[],'every button name contains its visible text');
   const notice = page.getByRole('status').filter({ hasText: 'running' });
   if (maxJobs === 2) {
     await notice.getByText('2 running, 5 waiting').waitFor();
@@ -49,7 +51,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     await table.getByText('Copying files', { exact: true }).waitFor();
     await table.getByText('Transferring', { exact: true }).waitFor();
     assert.equal(await table.locator('.job-name b', { hasText: /^Move$/ }).count(), 1, 'a move job is labelled Move');
-    const badge = await page.getByRole('navigation').getByRole('button', { name: /^Jobs/ }).locator('.count').textContent();
+    const badge = await page.getByRole('navigation').getByRole('button', { name: 'Jobs', exact: true }).locator('.count').textContent();
     assert.equal(Number(badge), 7, 'the Jobs badge counts the running and waiting jobs the notice counts: ' + badge);
     const wait = page.locator('.job-wait').first(), cell = table.locator('tbody td').nth(1);
     assert.equal(await wait.evaluate(element => getComputedStyle(element).fontSize), await cell.evaluate(element => getComputedStyle(element).fontSize), 'the waiting reason uses the row text size');

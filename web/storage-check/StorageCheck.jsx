@@ -76,7 +76,7 @@ function DamagedTable({items,count,busy,onBackup,onRetry}){
    <td><span title={item.targetName}>{item.targetName}</span><small>{item.role==='copy'?'Copy':'Main backup'}</small></td>
    <td><StatusLabel state="failed">{item.state==='missing'?'Missing':'Damaged'}</StatusLabel><small>{item.state==='missing'?'The file is gone from the storage.':'It no longer matches its fingerprint.'}{item.role==='copy'?'':' It stays until a new backup replaces it and retention removes it.'}</small></td>
    <td className="num">{formatBytes(item.size)}</td>
-   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry the copy of '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up '+item.siteName+' again'} onClick={()=>onBackup(item)}>Back up again</button>}</td>
+   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry copy: '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up again: '+item.siteName} onClick={()=>onBackup(item)}>Back up again</button>}</td>
   </tr>)}</DataTable>
   {count>items.length&&<p className="t-caption">Showing the newest {items.length.toLocaleString()} of {count.toLocaleString()}.</p>}
  </div></section>;

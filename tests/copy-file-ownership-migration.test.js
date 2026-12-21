@@ -38,7 +38,7 @@ test('migration 36 is one compatible line, the damaged copy error has one source
   const lines = (await readFile(new URL('../src/migrations.js', import.meta.url), 'utf8')).split(/\r?\n/).filter(line => line.includes("name: 'copy-file-ownership'"));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^ {2}\{ version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership \},$/);
-  assert.equal(ours.version, 36); assert.equal(schemaVersion, 36); assert.equal(compatFloor(migrations), 1);
+  assert.equal(ours.version, 36); assert.equal(compatFloor(migrations), 1);
   const { COPY_ERRORS } = await import('../src/artifact-journal.js');
   assert.equal(COPY_ERRORS.damaged, COPY_DAMAGED_ERROR);
 });
@@ -48,7 +48,7 @@ test('a v35 database marks only copy files DockNest wrote as its own, adds the i
   seed(db);
   const before = schema(db), rows = db.prepare('SELECT backup_id,target_id,path,status,last_error,delete_state,next_attempt_at FROM backup_copies ORDER BY target_id').all().map(row => ({ ...row }));
   const result = migrate(db, { file, log: quiet });
-  assert.deepEqual([result.from, result.to], [35, 36]);
+  assert.deepEqual([result.from, result.to], [35, schemaVersion]);
   assert.deepEqual(owned(db), { conflict: [0, null, null], damaged: [1, null, null], missing: [0, null, null], retried: [1, null, null], verified: [1, null, null], waiting: [0, null, null] });
   assert.deepEqual(db.prepare('SELECT backup_id,target_id,path,status,last_error,delete_state,next_attempt_at FROM backup_copies ORDER BY target_id').all().map(row => ({ ...row })), rows);
   const added = schema(db).map(row => row.name).filter(name => !before.some(row => row.name === name)).sort();
@@ -66,12 +66,33 @@ test('a v35 database marks only copy files DockNest wrote as its own, adds the i
   assert.match(db.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM backups WHERE path='x'").all().map(row => row.detail).join(' '), /backups_path/);
 }));
 
-test('a release on schema 35 keeps running on a schema 36 database', () => withDatabase((db, file) => {
+test('a release on schema 35 keeps running on a newer database', () => withDatabase((db, file) => {
   migrate(db, { file, log: quiet });
   const before = schema(db), messages = [];
-  assert.deepEqual(migrate(db, { file, list: upTo(35), log: message => messages.push(message) }), { from: 36, to: 36, snapshot: null });
+  assert.deepEqual(migrate(db, { file, list: upTo(35), log: message => messages.push(message) }), { from: schemaVersion, to: schemaVersion, snapshot: null });
   assert.match(messages.join('\n'), /only adds compatible objects/);
   assert.deepEqual(schema(db), before);
   seed(db);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backup_copies WHERE file_owned=0").get().n, 6, 'rows an older release adds are not marked as DockNest-written');
+}));
+
+test('migration 37 remembers which damaged copy files DockNest wrote and which destination a delete waits for, once, and a release on schema 36 keeps running on it', () => withDatabase((db, file) => {
+  const damaged = migrations.find(migration => migration.name === 'copy-damaged-file');
+  assert.equal(damaged.version, 37); assert.equal(damaged.compatible, true);
+  migrate(db, { file, list: upTo(35), log: quiet });
+  seed(db);
+  migrate(db, { file, list: upTo(36), log: quiet });
+  const rows = db.prepare('SELECT backup_id,target_id,path,status,last_error,file_owned FROM backup_copies ORDER BY target_id').all().map(row => ({ ...row }));
+  assert.deepEqual(migrate(db, { file, list: upTo(37), log: quiet }).to, 37);
+  const marks = () => Object.fromEntries(db.prepare('SELECT target_id,damaged_file FROM backup_copies ORDER BY target_id').all().map(row => [row.target_id, row.damaged_file]));
+  assert.deepEqual(marks(), { conflict: 0, damaged: 1, missing: 0, retried: 1, verified: 0, waiting: 0 });
+  assert.deepEqual(db.prepare('SELECT backup_id,target_id,path,status,last_error,file_owned FROM backup_copies ORDER BY target_id').all().map(row => ({ ...row })), rows);
+  db.prepare("UPDATE backup_copies SET damaged_file=0 WHERE target_id='damaged'").run();
+  damaged.up(db);
+  assert.equal(marks().damaged, 0, 'a second run does not backfill again');
+  assert.throws(() => db.prepare("UPDATE backup_copies SET damaged_file=2 WHERE target_id='damaged'").run(), /CHECK/);
+  assert.throws(() => db.prepare("UPDATE backup_copies SET delete_waiting_for=? WHERE target_id='damaged'").run('x'.repeat(65)), /CHECK/);
+  const messages = [];
+  assert.deepEqual(migrate(db, { file, list: upTo(36), log: message => messages.push(message) }), { from: 37, to: 37, snapshot: null });
+  assert.match(messages.join('\n'), /only adds compatible objects/);
 }));

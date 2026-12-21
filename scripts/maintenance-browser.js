@@ -20,6 +20,11 @@ try{
  await frame.getByRole('heading',{name:maintenanceDefaults.title}).waitFor();
  assert.equal(await frame.locator('.maintenance-animation').count(),1);
  assert.equal(await frame.locator('html').evaluate(()=>innerWidth),1100,'Desktop canvas has a real desktop viewport');
+ const preview=page.getByRole('group',{name:'Visitor preview'});
+ await page.getByRole('button',{name:'Desktop preview',exact:true}).focus();
+ for(let step=0;step<40&&!(await preview.evaluate(box=>document.activeElement===box));step++)await page.keyboard.press('Tab');
+ assert.equal(await preview.evaluate(box=>document.activeElement===box),true,'The preview can be reached with the keyboard');
+ assert.notEqual(await preview.evaluate(box=>getComputedStyle(box).outlineStyle),'none','The preview shows a focus ring when it has the keyboard focus');
  await page.getByLabel('Page title',{exact:true}).fill('Prepared with care');
  await frame.getByRole('heading',{name:'Prepared with care'}).waitFor();
  await page.getByRole('button',{name:'Refresh dashboard'}).click();
