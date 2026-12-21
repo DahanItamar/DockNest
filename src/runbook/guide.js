@@ -69,8 +69,8 @@ function storageLogin(storage) {
 }
 
 function appPage(app, inventory, { include, version, reveal }) {
-  const server = inventory.servers.find(item => item.id === app.serverId), storage = inventory.storage.find(item => item.id === app.mainTargetId) ?? null;
-  const backup = app.backup, independent = backup?.location && !backup.chainBroken && storage && [backup.location, ...(backup.chain ?? [])].every(location => location.targetId === storage.id);
+  const server = inventory.servers.find(item => item.id === app.serverId), backup = app.backup;
+  const independent = Boolean(backup?.location) && !backup.chainBroken && [backup.location, ...(backup.chain ?? [])].every(location => inventory.storage.some(item => item.id === location.targetId));
   const works = app.domains.length ? app.domains.map(domain => `Open https://${domain}. The website should load.`) : ['Open the app the way you normally do. DockNest has no web address for it.'];
   return {
     id: app.id, name: app.name, server: server.name, kind: app.kind,
@@ -86,8 +86,8 @@ function appPage(app, inventory, { include, version, reveal }) {
     down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.'],
     restore: {
       steps: backup ? ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Open Backups and choose the newest backup.', 'Choose Restore, choose the server and confirm.', 'Wait until its job under Jobs has finished.', 'Check that the app works, as described above.'] : ['Make a backup first: there is none yet.'],
-      ...(backup && !independent ? { note: backup.chainBroken ? 'This backup needs earlier backups of its chain that are missing or not on SFTP or S3 storage, so only DockNest can restore it.' : 'This backup is not on SFTP or S3 storage, so only DockNest can restore it.' } : {}),
-      ...(independent && include.commands ? { independent: restoreCommands({ app, backup, storage, reveal }) } : {}),
+      ...(backup && !independent ? { note: backup.chainBroken ? 'This backup needs earlier backups of its chain that are missing or not on a storage destination listed in this guide, so only DockNest can restore it.' : 'This backup is not on a storage destination listed in this guide, so only DockNest can restore it.' } : {}),
+      ...(independent && include.commands ? { independent: restoreCommands({ app, backup, storages: inventory.storage, reveal }) } : {}),
       expertGuide: docsLink(version, 'independent-recovery.md'),
     },
   };
@@ -107,6 +107,7 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
         'Open DockNest and sign in with an administrator account.',
         'Open Storage. Each backup storage should say Connected.',
         'If one does not, choose it, enter its login details and test the connection.',
+        ...inventory.storage.filter(storage => storage.mode === 'folder').map(storage => step(`${storage.name} is a local folder. Mount the same disk into DockNest${storage.folder ? ` at ${storage.folder}` : ''} again: add it and DOCKNEST_LOCAL_STORAGE to compose.override.yaml as on the old server, start DockNest again (leave out --profile https if you run your own HTTPS reverse proxy), then choose Test on ${storage.name}.`, 'docker compose --profile https up -d', include)),
         ...(mainStorage ? [...trusted(mainStorage, reveal).map(item => step(item.text, item.command, include)), ...(['rclone', 'folder'].includes(mainStorage.mode) ? [] : [step(`Check from the server that ${mainStorage.name} answers. This lists its backup folder.`, storageCheckCommand(mainStorage, reveal), include)])] : []),
       ].map(item => (typeof item === 'string' ? { text: item } : item)),
     },

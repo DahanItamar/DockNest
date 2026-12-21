@@ -12,8 +12,8 @@ const OPTIONS=[
  ['notes','Your notes',null],
  ['appNotes','Notes on each app','The plain-text note of each app, as written. Scheduled copies on your backup storage always include them. Keep secrets out of notes.']
 ];
-export function ExportDialog({api,apps,only,onClose,onMade}){
- const ref=useRef(null),ids=apps.map(a=>a.id);
+export function ExportDialog({api,apps:given,only,onClose,onMade}){
+ const apps=[...given].sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true})),ref=useRef(null),ids=apps.map(a=>a.id);
  const [sel,setSel]=useState(only&&ids.includes(only)?[only]:ids),[inc,setInc]=useState({addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true,appNotes:true});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[need,setNeed]=useState(false),[password,setPassword]=useState(''),[code,setCode]=useState(''),[checking,setChecking]=useState(false),[checkError,setCheckError]=useState('');
  useEffect(()=>{const d=ref.current;try{d.showModal()}catch{d.setAttribute('open','')}d.querySelector('h2')?.focus();return()=>{try{d.close()}catch{}}},[]);
