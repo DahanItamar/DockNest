@@ -131,7 +131,7 @@ async function moveReview(open, options) {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', {name: /^Media host/}).click();
   await page.getByText(/will move to Media host/).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.map-toolbar .primary').disabled);
+  await page.getByRole('button', { name: 'Save changes' }).waitFor();
   await page.getByRole('button', {name: 'Save changes'}).click();
   await dialog.getByRole('heading', {name: 'Ready to move'}).waitFor();
   await dialog.getByText('Ledger shares the folder /srv/shared with Wiki, so moving only one can break it.').waitFor();
@@ -148,7 +148,7 @@ async function unscannedMove(open, options) {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', {name: /^Demo host/}).click();
   await page.getByText(/will move to Demo host/).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.map-toolbar .primary').disabled);
+  await page.getByRole('button', { name: 'Save changes' }).waitFor();
   await page.getByRole('button', {name: 'Save changes'}).click();
   await dialog.getByRole('heading', {name: 'Ready to move'}).waitFor();
   await dialog.getByText('Linked apps unknown, scan the server.').waitFor();

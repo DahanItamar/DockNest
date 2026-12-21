@@ -2,9 +2,9 @@ import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} fro
 import {formatBytes} from '../../shared/format-bytes.js';
 import {backupStorageOf} from './backup-storage.js';
 import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink} from '@tabler/icons-react';
-import {Apps as IconApps,Download as IconDownload,Photo as IconPhoto,VectorTriangle as IconVectorTriangle} from '../icons.jsx';
+import {Apps as IconApps,Folders,Photo as IconPhoto,VectorTriangle as IconVectorTriangle} from '../icons.jsx';
 import {StatusLabel,IconButton,RowOpen,OverflowMenu} from '../system.jsx';
-import {IconTrash,IconBell,IconWorld,IconWorldOff} from '@tabler/icons-react';
+import {IconTrash,IconBell,IconWorld,IconWorldOff,IconArrowBackUp,IconArrowForwardUp,IconLayoutGrid} from '@tabler/icons-react';
 import {useDomains} from './domains-client.js';
 import {NasLabel,NasReadiness} from '../nas/NasReadiness.jsx';
 import {dropVerdict,moveState} from './domain-moves.js';
@@ -37,7 +37,7 @@ import {MapCoverage,CoverageLine} from '../backup-coverage/MapCoverage.jsx';
 import {mapScene,renderSvg,renderPng,readColors,iconUrl,fileName,download} from './export.js';
 import {LAYERS,NOTES,loadLayer,saveLayer,availableLayers,effectiveLayer,layerInputs,backupLine} from './layers.js';
 import {GroupFrames,CollapsedGroup,GroupFilter,SelectionBar,GroupDialog,GroupField,ListGroupHead,GroupUndo} from './GroupFrames.jsx';
-import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,showsSite,listRows,collapseSites,isCollapsedId,groupIdOf,createGroupsClient,ALL,NONE} from './map-groups.js';
+import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,showsSite,listRows,collapseSites,isCollapsedId,groupIdOf,createGroupsClient,ALL,NONE,MAX_GROUPS} from './map-groups.js';
 import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
 
@@ -114,7 +114,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadPositions(user?.id)),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
  const gClient=useMemo(()=>createGroupsClient(api||(()=>Promise.reject(new Error('Groups are not available.')))),[api]);
- const [groupData,setGroupData]=useState(null),[gview,setGview]=useState(()=>loadView(user?.id)),[gflow,setGflow]=useState(null),[gundo,setGundo]=useState(null),[gerr,setGerr]=useState(''),[picked,setPicked]=useState([]),[box,setBox]=useState(null);
+ const [groupData,setGroupData]=useState(null),[gview,setGview]=useState(()=>loadView(user?.id)),[gflow,setGflow]=useState(null),[gundo,setGundo]=useState(null),[gerr,setGerr]=useState(''),[picked,setPicked]=useState([]),[grouping,setGrouping]=useState(false),[box,setBox]=useState(null);
  const groupList=useMemo(()=>groupData||[],[groupData]),siteKey=useMemo(()=>sites.map(x=>x.id).join(','),[sites]);
  const loadGroups=useCallback(()=>{if(!api)return Promise.resolve();return gClient.list().then(r=>setGroupData(cleanGroups(r?.groups))).catch(()=>{})},[gClient,api]);
  useEffect(()=>{loadGroups()},[loadGroups,siteKey]);
@@ -320,9 +320,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  function restore(from,to,word){const h=H.current;if(!h[from].length)return;h[to].push(snap());const v=h[from].pop();setPositions(v.positions);setEdit(v.edit);bump(n=>n+1);setNote(word)}
  const undo=()=>restore('past','future','Undone.'),redo=()=>restore('future','past','Redone.');
  useEffect(()=>{
-  const h=e=>{if(e.key==='Escape'){setSel(null);setPicked([]);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
+  const h=e=>{if(e.key==='Escape'){setSel(null);setPicked([]);setGrouping(false);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
+ useEffect(()=>{if(picked.length)setGrouping(false)},[picked]);
+ function startGroup(){if(picked.length){setGflow({kind:'create',siteIds:picked});return}if(layer!=='apps')chooseLayer('apps');setGrouping(true)}
  function tidy(){pushHist();setPositions({});setNote('The map is tidy again. Undo brings your layout back.')}
 
  const home=useCallback(()=>{
@@ -584,7 +586,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    download(blob,name);setNote('Map saved as '+name+'.');
   }catch{setNote('The map could not be saved. Try again.')}
  }
- const exportMenu=<OverflowMenu label="Export map" icon={IconDownload} text="Export" note="Saves the map as you see it. Names and links only." items={[{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
+ const moreMenu=<OverflowMenu label="More map actions" note="Saves the map as you see it. Names and links only." items={[...(canMove?[{label:'Tidy up',icon:IconLayoutGrid,onSelect:tidy}]:[]),{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
  const alertsList=alertsOn&&<AlertsList nodes={alerts.nodes} rules={alerts.rules} providers={alerts.providers} sourceName={sourceName} onOpen={(n,el)=>openPanel({kind:'alert',id:n.id},el)} onEditRule={editRule} onDelete={requestDelete} onAdd={el=>addNode(el)} onDocknest={el=>pickChannel({kind:'docknest',id:null,name:'DockNest'},el)}/>;
  const groupBar=<GroupUndo undone={gundo} onUndo={undoRemoveGroup} onDismiss={()=>setGundo(null)}/>;
  const undoBar=undone&&<div className="map-undo" role="status"><span>{undone.name} is deleted.</span><button type="button" onClick={undoDelete}>Undo</button></div>;
@@ -616,12 +618,15 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   </article>;
  };
  return <section className="map-root" aria-label="Infrastructure map">
-  {api&&<div className="map-toolbar">{layerControl}{groupList.length>0&&<GroupFilter groups={groupList} value={gv.filter} onChange={v=>setGview(g=>({...g,filter:v}))}/>}{canMove&&<>
+  {api&&<div className="map-toolbar">{layerControl}<div className="map-tb-end">
+   {groupList.length>0&&<GroupFilter groups={groupList} value={gv.filter} onChange={v=>setGview(g=>({...g,filter:v}))}/>}
+   {mayGroup&&<button type="button" className="map-tb-ghost" disabled={groupList.length>=MAX_GROUPS} title={groupList.length>=MAX_GROUPS?`You can have up to ${MAX_GROUPS} groups.`:undefined} onClick={startGroup}><Folders size={16} stroke={1.75} aria-hidden="true"/>New group</button>}
+   {canMove&&<><span className="map-tb-sep" aria-hidden="true"/><IconButton label="Undo" icon={IconArrowBackUp} disabled={!H.current.past.length} onClick={undo}/><IconButton label="Redo" icon={IconArrowForwardUp} disabled={!H.current.future.length} onClick={redo}/></>}
+   {moreMenu}
    {unconnected&&<span className="map-warn" role="status"><IconAlertTriangle size={18} stroke={1.75} aria-hidden="true"/>Connect every app to a server to save</span>}
-   <button type="button" className="link-action" disabled={!H.current.past.length} onClick={undo}>Undo</button><button type="button" className="link-action" disabled={!H.current.future.length} onClick={redo}>Redo</button><button type="button" className="link-action" onClick={tidy}>Tidy up</button>
-   {edit&&<button type="button" className="link-action" onClick={cancelEdit}>Cancel</button>}</>}
-   {exportMenu}{canMove&&<button type="button" className="primary" disabled={!pending||!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}>Save changes</button>}
-  </div>}
+   {canMove&&edit&&<>{pending&&<span className="map-unsaved" role="status"><span className="map-unsaved-dot" aria-hidden="true"/>Unsaved changes</span>}<button type="button" className="map-tb-ghost" onClick={cancelEdit}>Cancel</button></>}
+   {canMove&&pending&&<button type="button" className="primary" disabled={!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}>Save changes</button>}
+  </div></div>}
   {layerNote}
   {strip}
   <div className="map-stage">
@@ -710,7 +715,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     <IconButton label="Fit to screen" icon={IconArrowsMaximize} onClick={()=>{mode.current='fit';fit()}}/>
    </div>
   </div>
-  {picked.length>0&&mayGroup&&<SelectionBar total={picked.length} onGroup={()=>setGflow({kind:'create',siteIds:picked})} onClear={()=>setPicked([])}/>}
+  {(picked.length>0||grouping)&&mayGroup&&<SelectionBar total={picked.length} onGroup={()=>setGflow({kind:'create',siteIds:picked})} onClear={()=>{setPicked([]);setGrouping(false)}}/>}
   {(canMove||alertsOn)&&<button type="button" className="map-add" aria-label="Add to the map" aria-expanded={panel?.kind==='add'} onClick={e=>panel?.kind==='add'?closePanel(true):openPanel({kind:'add'},e.currentTarget)}><IconPlus size={20} stroke={1.75} aria-hidden="true"/></button>}
   {panelBody()}
   </div>

@@ -75,7 +75,7 @@ function noteApi(mock,route,siteId,req,role){
 
 export async function launch(){return chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true})}
 
-export async function openMap(browser,mock,{role='admin',width=1280,height=900,scheme='light',touch=false,sites=baseSites(),servers:fleet=servers,errors=[],offOrigin=[]}={}){
+export async function openMap(browser,mock,{role='admin',width=1280,height=900,scheme='light',touch=false,sites=baseSites(),servers:fleet=servers,errors=[],offOrigin=[],domains=null,alerts=false}={}){
  const origin=new URL(base).origin;
  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',colorScheme:scheme,hasTouch:touch});
  await context.addInitScript(s=>{try{localStorage.setItem('docknest-theme',s)}catch{}},scheme);
@@ -87,6 +87,8 @@ export async function openMap(browser,mock,{role='admin',width=1280,height=900,s
   const auth={authenticated:true,setupRequired:false,csrfToken:'fixture',user:{id:'u1',name:'Fixture user',role},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+28800000};
   const withFlags=sites.map(s=>({...s,hasNote:!!mock.notes[s.id],reviewDue:!!mock.notes[s.id]?.reviewBy&&mock.notes[s.id].reviewBy<day(0)}));
   const state={servers:fleet,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,get capturedAt(){return new Date().toISOString()}}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
+  if(domains&&endpoint==='/api/domains')return route.fulfill({json:{domains,groups:{servers:{},pointsNowhere:[],unplaced:[]}}});
+  if(alerts&&endpoint==='/api/alerts')return route.fulfill({json:{nodes:[],rules:[],providers:[],connections:[]}});
   if(endpoint.startsWith('/api/map-groups'))return groupsApi(mock,route,endpoint,req);
   const noteMatch=/^\/api\/sites\/([^/]+)\/note$/.exec(endpoint);
   if(noteMatch)return noteApi(mock,route,noteMatch[1],req,role);
