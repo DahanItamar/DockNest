@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-import {launch,openMap,createMock,ids,shots,today,latest,dayOffset} from './groups-notes-fixture.js';
+import {launch,openMap,createMock,ids,shots,latest,dayOffset} from './groups-notes-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
 const errors=[],offOrigin=[];
@@ -50,7 +50,7 @@ try{
   assert.equal(await edit.getByLabel('Note').inputValue(),'Family photo library.\nAsk the person who set up the share before changing the storage.');
   const date=await edit.getByLabel('Review by').inputValue();
   assert.ok(date>dayOffset(150)&&date<dayOffset(210),L+': the date moves about six months ahead: '+date);
-  assert.equal(await edit.getByLabel('Review by').getAttribute('min'),today);assert.equal(await edit.getByLabel('Review by').getAttribute('max'),latest);
+  assert.equal(await edit.getByLabel('Review by').getAttribute('min'),dayOffset(0));assert.equal(await edit.getByLabel('Review by').getAttribute('max'),latest());
   await picture(page,`notes-edit-${width}-${scheme}.png`);
 
   await edit.getByRole('button',{name:'In 3 months'}).click();

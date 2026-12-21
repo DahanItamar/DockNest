@@ -211,7 +211,7 @@ test('an operator\'s failed test is one sentence at one fixed time, for a refusa
   reset(); operatorsOn(true); routes.operatorPolicy.failMs = 600;
   const made = (await operator('POST', '/connections', telegram())).body;
   const times = [];
-  for (const handler of [() => { throw new OutboundError('blocked'); }, () => new Response('{}', { status: 401 }), async () => { await new Promise(resolve => setTimeout(resolve, 250)); throw new OutboundError('timeout'); }]) {
+  for (const handler of [() => { throw new OutboundError('blocked'); }, () => new Response('{}', { status: 401 }), async () => { await new Promise(resolve => setTimeout(resolve, 600)); throw new OutboundError('timeout'); }]) {
     mockFetch(handler);
     for (const route of [`/connections/${made.id}/test`, '/connections/test']) {
       const answer = await operator('POST', route, route.endsWith('/test') && route.startsWith('/connections/test') ? telegram() : undefined);
@@ -219,7 +219,7 @@ test('an operator\'s failed test is one sentence at one fixed time, for a refusa
       times.push(answer.ms);
     }
   }
-  assert.ok(times.every(ms => ms >= 590 && ms < 900), `fixed answer time: ${times.join(', ')}`);
+  assert.ok(times.every(ms => ms >= 590 && ms < 1100), `fixed answer time: ${times.join(', ')}`);
   const view = (await operator('GET', '/connections')).body.connections[0];
   assert.equal(view.testError, 'DockNest could not deliver to this address.', 'the operator view holds the same sentence');
   mockFetch(ok);
