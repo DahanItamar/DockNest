@@ -1,0 +1,14 @@
+name: Pull request intake
+# Unprivileged first half of pull request triage. It has no token permissions and no secrets, reads nothing from the
+# pull request and only exists so that "Pull request triage" (workflow_run) starts when it completes. The triage
+# workflow trusts nothing from this run: it finds the pull request through the API by its head commit.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  intake:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Hand over to Pull request triage
+        run: echo "Pull request triage runs when this workflow completes."

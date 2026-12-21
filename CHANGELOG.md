@@ -29,6 +29,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Map: after you move cards, lines from a server to its apps and alert rule lines go around the cards in their way instead of running through them. Lines that were already clear keep their shape.
 - Map: the group menu (Rename, Collapse, Remove) now opens with a solid background above the map, stays readable at any zoom, and no longer blends into the apps behind it.
 - Large installs no longer hit the request limit: the Overview reads the restore test state of every app in one request instead of one per app, checks every 5 seconds only while a test runs and every 30 seconds otherwise, and pauses while the browser tab is hidden. The restore test summary and recovery time stay fast with many apps and a long test history.
 - Delete copies now also removes the file of a copy that the storage check found damaged. It removes only files DockNest wrote for that copy inside that destination and never a main backup. A file someone else put where a copy was is kept. A copy record that points at a main backup (also through another destination on the same folder) or outside its destination is forgotten without touching any file. A copy file that cannot be removed is tried again every 15 minutes, and Remove destination says how many copies could not be deleted, what to check (or that the destination connection settings are missing), and offers Try deleting again. Delete copies asked for while a copy runs starts as soon as that copy stops.
@@ -76,6 +77,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Long app names written right to left, such as Hebrew, keep their start when they are shortened in the Storage page's By app list, the Jobs list and the Map.
 - The Storage page no longer stops working when the By destination table is shown (two or more destinations hold backups, or a backup has a copy) and no destination keeps backups past retention.
 - DockNest now loads when the folder of a local folder destination is missing, unmounted, on a different disk or does not answer. The Storage page says which, and Test and backups explain the fix in plain words instead of a system error. DockNest never creates the missing folder and never drops backup records because the disk is away: when the folder looks empty or belongs to another destination, retention and cleanup wait. Test and backups now add a small `.docknest-destination` file to the folder, naming the destination, so DockNest can tell the real disk from an empty mount point. If it is the right disk but its latest backup files were removed, an administrator can select "This is the right disk" on the Storage page. If the folder is gone for good, an administrator can remove the destination and choose "Remove the records only".
+
+### Security
+
+- The Docker image now ships rclone 1.76.1 (was 1.76.0), built with Go 1.27.5, which fixes published denial-of-service and HTTP proxy issues in its Go runtime. Cloud drive connections keep working as before.
+- Updated semver, used only by the build tools, to a version that fixes a slow pattern check (GHSA-rfgr-cjwv-66j6).
 
 ## [3.0.10] - 2026-12-06
 
