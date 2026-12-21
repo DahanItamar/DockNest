@@ -1,12 +1,12 @@
-name: v4
+name: q-welcome
 # One short, plain acknowledgement on every new issue (wording for feature requests and for reports), and a thank-you
 # on someone's first pull request. Issues the maintainer opens get nothing. It posts one comment with the workflow token
 # and never checks out or runs code from the issue or pull request.
 on:
   issues:
-    types: [opened]
-  pull_request_target:
-    types: [opened]
+    types: [opened, synchronize]
+  pull_request:
+    types: [opened, synchronize]
 permissions:
   contents: read
 jobs:
