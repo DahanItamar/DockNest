@@ -12,6 +12,18 @@ import {
   sourceUsable
 } from '../web/copies/model.js';
 
+test('a main and a copy, or two copies, on the same folder are named in the error', () => {
+  assert.deepEqual(storageError({ code: 'copy_equals_main', data: { copyName: 'USB disk', mainName: 'NAS share' } }), {
+    reason: '"USB disk" and the main destination "NAS share" use the same folder.',
+    action: 'Remove the copy on "USB disk" from this app, or choose a destination on another folder.'
+  });
+  assert.deepEqual(storageError({ code: 'duplicate_copy', data: { copyName: 'USB disk', otherName: 'Backup folder' } }), {
+    reason: '"Backup folder" and "USB disk" use the same folder.',
+    action: 'Keep only one of them as a copy, or choose a destination on another folder.'
+  });
+  assert.deepEqual(storageError({ code: 'copy_equals_main', data: {} }), STORAGE_ERRORS.copy_equals_main);
+});
+
 test('storageError maps known error codes and falls back cleanly', () => {
   for (const [code, expected] of Object.entries(STORAGE_ERRORS)) {
     assert.deepEqual(storageError({ code, message: 'ignored' }), expected);

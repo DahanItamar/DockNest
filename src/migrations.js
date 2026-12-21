@@ -275,6 +275,11 @@ function copyFileOwnership(db) {
   db.exec('CREATE INDEX IF NOT EXISTS restore_tests_site_result ON restore_tests(site_id,result,finished_at,id)');
   db.exec('CREATE INDEX IF NOT EXISTS backups_path ON backups(path)');
 }
+function copyDamagedFile(db) {
+  if (new Set(db.prepare('PRAGMA table_info(backup_copies)').all().map(column => column.name)).has('damaged_file')) return;
+  db.exec('ALTER TABLE backup_copies ADD COLUMN damaged_file INTEGER NOT NULL DEFAULT 0 CHECK (damaged_file IN (0,1))');
+  db.prepare("UPDATE backup_copies SET damaged_file=1 WHERE file_owned=1 AND status NOT IN ('verified','deleted') AND last_error=?").run(COPY_DAMAGED_ERROR);
+}
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));
   if (!existing.has('source_target_id')) db.exec('ALTER TABLE restore_test_settings ADD COLUMN source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64)');
@@ -407,6 +412,7 @@ export const migrations = [
   { version: 34, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
   { version: 35, name: 'storage-check-changes', compatible: true, up: db => db.exec(storageCheckChangesSchema) },
   { version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership },
+  { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

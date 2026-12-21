@@ -6,7 +6,7 @@ import { activeStorage,targetOptions,targetMode,targetPrefix } from './storage.j
 import { backupRoot,backupLayout } from './backup-layout.js';
 
 export const MAX_COPIES=3,MIN_RETENTION=1,MAX_RETENTION=365;
-const fail=(status,code,message)=>Object.assign(new Error(message),{status,code});
+const fail=(status,code,message,names)=>Object.assign(new Error(message),{status,code,...(names?{names}:{})});
 const envConfigured=()=>config.storage.mode!=='unconfigured';
 export function targetSummary(targetId){
  if(targetId==='env')return envConfigured()?{id:'env',name:config.storage.mode==='local'?'Local disk':'Configured storage',mode:config.storage.mode}:null;
@@ -27,6 +27,13 @@ export function siteMainStorage(siteId){
 export function targetIdOfPath(file){
  const match=/^(sftp|s3|rclone|folder):([^:/]*):/.exec(String(file??''));
  return match&&match[2]!==''?match[2]:'env';
+}
+function endpointKey(value,bucket){
+ const text=String(value||'').trim().toLowerCase();
+ let url;try{url=new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(text)?text:'https://'+text);}catch{return text.replace(/\/+$/,'');}
+ const host=url.hostname.startsWith(bucket+'.')?url.hostname.slice(bucket.length+1):url.hostname;
+ const port=url.port&&!['80','443'].includes(url.port)?':'+url.port:'';
+ return host+port+url.pathname.replace(/\/+$/,'');
 }
 const targetSettings=targetId=>{try{return JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(targetId)?.settings||'{}');}catch{return {};}};
 const diskPath=value=>path.resolve(String(value)).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()||'/';
@@ -56,7 +63,8 @@ export function locationOf(targetId){
  const row=db.prepare('SELECT * FROM storage_targets WHERE id=?').get(targetId);if(!row)return null;
  if(targetMode(row)==='s3'){
   const settings=targetSettings(row.id);
-  return {kind:'s3',place:`${String(settings.endpoint||'').toLowerCase()}|${String(settings.bucket||row.username).toLowerCase()}`,root:(row.root||'/').replace(/\/+$/,'')||'/'};
+  const bucket=String(settings.bucket||row.username).toLowerCase();
+  return {kind:'s3',place:`${endpointKey(settings.endpoint,bucket)}|${bucket}`,root:rootKey(row.root)};
  }
  if(targetMode(row)==='folder'){
   const settings=targetSettings(row.id);
@@ -68,6 +76,7 @@ export function locationOf(targetId){
  }
  return {kind:'sftp',place:`${row.host.toLowerCase()}:${row.port}`,root:row.root.replace(/\/+$/,'')||'/'};
 }
+const rootKey=value=>path.posix.normalize('/'+String(value||'/')).replace(/\/+$/,'')||'/';
 const nested=(a,b)=>a==='/'||b==='/'||a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
 export function sameLocation(first,second){
  if(first===second)return true;
@@ -114,6 +123,7 @@ export function siteStorageView(siteId){
 }
 export const siteStorageSummary=siteId=>({mainTargetId:siteMainTargetId(siteId),copyTargetIds:siteCopyTargets(siteId).map(row=>row.target_id),copyMissing:copyMissing(siteId)});
 
+const nameOf=targetId=>targetSummary(targetId)?.name??'Removed destination';
 const remoteTarget=targetId=>{const summary=targetSummary(targetId);return summary&&['sftp','s3','rclone','folder'].includes(summary.mode)?summary:null;};
 export function updateSiteStorage(siteId,body,actor){
  if(!body||typeof body!=='object'||Array.isArray(body))throw fail(400,'invalid_request','Send mainTargetId and copies.');
@@ -128,8 +138,11 @@ export function updateSiteStorage(siteId,body,actor){
   if(!copy||typeof copy!=='object'||typeof copy.targetId!=='string'||!remoteTarget(copy.targetId))throw fail(400,'unknown_destination','A copy destination does not exist.');
   const retention=copy.retention===undefined?null:copy.retention;
   if(retention!==null&&!(Number.isInteger(retention)&&retention>=MIN_RETENTION&&retention<=MAX_RETENTION))throw fail(400,'invalid_retention',`Keep between ${MIN_RETENTION} and ${MAX_RETENTION} copies, or use the app's count.`);
-  if(sameLocation(copy.targetId,effectiveMain))throw fail(400,'copy_equals_main','A copy must go to a different destination than the main one.');
-  if(seen.some(other=>sameLocation(other,copy.targetId)))throw fail(400,'duplicate_copy','Each copy needs its own destination.');
+  if(copy.targetId===effectiveMain)throw fail(400,'copy_equals_main','A copy must go to a different destination than the main one.');
+  if(sameLocation(copy.targetId,effectiveMain)){const names={copyName:nameOf(copy.targetId),mainName:nameOf(effectiveMain)};throw fail(400,'copy_equals_main',`"${names.copyName}" and the main destination "${names.mainName}" use the same folder. Remove the copy on "${names.copyName}" from this app, or choose a destination on another folder.`,names);}
+  const twin=seen.find(other=>sameLocation(other,copy.targetId));
+  if(twin===copy.targetId)throw fail(400,'duplicate_copy','Each copy needs its own destination.');
+  if(twin){const names={copyName:nameOf(copy.targetId),otherName:nameOf(twin)};throw fail(400,'duplicate_copy',`"${names.otherName}" and "${names.copyName}" use the same folder. Keep only one of them as a copy, or choose a destination on another folder.`,names);}
   seen.push(copy.targetId);
  }
  const at=new Date().toISOString();

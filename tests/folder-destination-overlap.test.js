@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat, rename, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, rename, symlink, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -13,7 +13,7 @@ const { db, id } = await import('../src/db.js');
 const { digest, seal } = await import('../src/crypto.js');
 const { config } = await import('../src/config.js');
 const storage = await import('../src/storage.js');
-const { COPY_ERRORS, retryCopy, copyPathProblem } = await import('../src/artifact-journal.js');
+const { COPY_ERRORS, retryCopy, copyPathProblem, copyFileHooks, recoverInterruptedCopies } = await import('../src/artifact-journal.js');
 const { maintainCopies, executeCopy, copyHooks } = await import('../src/backup-copies.js');
 const { sameLocation, copyPathFor, updateSiteStorage } = await import('../src/site-storage.js');
 const { listenAllowed } = await import('./listen-allowed.js');
@@ -57,8 +57,8 @@ async function backupOn(main) {
   await writeFile(main.file(backupId + '.enc'), 'backup');
   return backupId;
 }
-function copyOf(backupId, targetId, path, { status = 'verified', lastError = null, owned = status === 'verified', attempts = 0 } = {}) {
-  db.prepare('INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,verified_at,last_error,file_owned,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(backupId, targetId, path, status, attempts, status === 'verified' || owned ? at : null, lastError, owned ? 1 : 0, at, at);
+function copyOf(backupId, targetId, path, { status = 'verified', lastError = null, owned = status === 'verified', attempts = 0, damaged = false } = {}) {
+  db.prepare('INSERT INTO backup_copies(backup_id,target_id,path,status,attempts,verified_at,last_error,file_owned,damaged_file,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId, targetId, path, status, attempts, status === 'verified' || owned ? at : null, lastError, owned ? 1 : 0, damaged ? 1 : 0, at, at);
 }
 const copyRow = (backupId, targetId) => db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, targetId);
 const copying = (backupId, targetId) => db.prepare("UPDATE backup_copies SET status='copying' WHERE backup_id=? AND target_id=?").run(backupId, targetId);
@@ -171,7 +171,7 @@ test('a copy record on a destination that shares the place of the configured sto
 test('a damaged copy DockNest wrote stays its own after a retry finds the destination unreachable, and the next retry replaces it', async () => {
   const main = await folderTarget('Main damaged'), spare = await folderTarget('Copy damaged');
   const backupId = await backupOn(main);
-  copyOf(backupId, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`, { status: 'gave_up', lastError: COPY_ERRORS.damaged, owned: true });
+  copyOf(backupId, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`, { status: 'gave_up', lastError: COPY_ERRORS.damaged, owned: true, damaged: true });
   await writeFile(spare.file(backupId + '.enc'), 'bitrot');
   retryCopy(backupId, spare.targetId);
   await rename(spare.disk, spare.disk + '-away');
@@ -180,12 +180,14 @@ test('a damaged copy DockNest wrote stays its own after a retry finds the destin
   await rename(spare.disk + '-away', spare.disk);
   assert.equal(unreachable.reason, 'unreachable');
   assert.equal(copyRow(backupId, spare.targetId).file_owned, 1, 'an unreachable destination does not change who owns the file');
-  assert.equal(copyRow(backupId, spare.targetId).last_error, COPY_ERRORS.damaged, 'the storage check verdict is kept until the copy is replaced');
+  assert.equal(copyRow(backupId, spare.targetId).last_error, COPY_ERRORS.unreachable, 'the row says what went wrong this time');
+  assert.equal(copyRow(backupId, spare.targetId).damaged_file, 1, 'and still remembers that the damaged file there is its own');
   copying(backupId, spare.targetId);
   const replaced = await executeCopy(jobOn(backupId, spare.targetId), verify);
   assert.equal(replaced.status, 'verified');
   assert.equal(await readFile(spare.file(backupId + '.enc'), 'utf8'), 'backup');
   assert.equal(copyRow(backupId, spare.targetId).file_owned, 1);
+  assert.equal(copyRow(backupId, spare.targetId).damaged_file, 0);
 });
 
 test('removing a copy destination from an app removes the files DockNest wrote there and keeps files it did not write', async () => {
@@ -193,7 +195,7 @@ test('removing a copy destination from an app removes the files DockNest wrote t
   updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: spare.targetId }] }, user);
   const damaged = await backupOn(main), partial = await backupOn(main), foreign = await backupOn(main), kept = await backupOn(main);
   const pathOf = backupId => `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`;
-  copyOf(damaged, spare.targetId, pathOf(damaged), { status: 'gave_up', lastError: COPY_ERRORS.damaged, owned: true }); await writeFile(spare.file(damaged + '.enc'), 'bitrot');
+  copyOf(damaged, spare.targetId, pathOf(damaged), { status: 'gave_up', lastError: COPY_ERRORS.damaged, owned: true, damaged: true }); await writeFile(spare.file(damaged + '.enc'), 'bitrot');
   copyOf(partial, spare.targetId, pathOf(partial), { status: 'failed', lastError: COPY_ERRORS.unreachable, owned: false, attempts: 1 }); await writeFile(spare.file(partial + '.enc.partial'), 'half');
   copyOf(foreign, spare.targetId, pathOf(foreign), { status: 'failed', lastError: COPY_ERRORS.conflict, owned: false, attempts: 1 }); await writeFile(spare.file(foreign + '.enc'), 'someone else');
   copyOf(kept, spare.targetId, pathOf(kept)); await writeFile(spare.file(kept + '.enc'), 'backup');
@@ -206,4 +208,105 @@ test('removing a copy destination from an app removes the files DockNest wrote t
   assert.equal(copyRow(kept, spare.targetId).status, 'verified', 'verified copies stay until retention removes them');
   assert.equal(await exists(spare.file(kept + '.enc')), true);
   for (const backupId of [damaged, partial, foreign, kept]) assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup');
+});
+
+async function linkedPair(name) {
+  const main = await folderTarget(name + ' main'), link = join(mounts, 'link-' + randomUUID());
+  await symlink(main.disk, link, 'junction');
+  const linked = addFolder(name + ' copy', link), linkedPrefix = storage.targetPrefix(storage.targetOptions(linked));
+  await appendFile(join(main.disk, '.docknest-destination'), linked + '\n');
+  return { main, linked, pathOn: backupId => `${linkedPrefix}/docknest/BACKUP/site/${backupId}.enc` };
+}
+async function withHooks(hooks, work) {
+  const saved = { ...copyFileHooks };
+  Object.assign(copyFileHooks, hooks);
+  try { return await work(); } finally { Object.assign(copyFileHooks, saved); }
+}
+const forgotten = backupId => db.prepare("SELECT detail FROM audit_events WHERE action='retention.copy_record_forgotten' AND target=?").all(backupId).map(row => JSON.parse(row.detail).reason);
+
+test('the same device and inode count as the same file even when size or change time read differently', async () => {
+  const { main, linked, pathOn } = await linkedPair('Stale cache');
+  const adopted = await backupOn(main), recorded = await backupOn(main);
+  const stale = async file => { const attrs = await storage.statFile(file); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino, size: attrs.size + 1, mtimeMs: attrs.mtimeMs + 60_000 } : attrs; };
+  await withHooks({ stat: stale }, async () => {
+    copyOf(adopted, linked, pathOn(adopted), { status: 'copying', owned: false });
+    assert.equal((await executeCopy(jobOn(adopted, linked), verify)).reason, 'same_destination');
+    copyOf(recorded, linked, pathOn(recorded));
+    assert.equal((await deleteCopies(linked)).status, 202);
+    assert.equal((await maintainCopies()).forgotten, 2);
+  });
+  assert.deepEqual(forgotten(recorded), ['main_path']);
+  for (const backupId of [adopted, recorded]) assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup');
+});
+
+test('a copy that is the main file under another name is renamed, found to take the main backup with it, put back and forgotten', async () => {
+  const { main, linked, pathOn } = await linkedPair('Alias');
+  const backupId = await backupOn(main);
+  copyOf(backupId, linked, pathOn(backupId));
+  const blind = async file => { const attrs = await storage.statFile(file); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino + 1 } : attrs; };
+  await withHooks({ stat: blind }, async () => {
+    assert.equal((await deleteCopies(linked)).status, 202);
+    assert.deepEqual(await maintainCopies(), { deleted: 0, forgotten: 1, deferred: 0, pending: 0 });
+  });
+  assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup', 'the main backup is back under its own name');
+  assert.equal(await exists(main.file(backupId + '.enc.deleting')), false);
+  assert.equal(copyRow(backupId, linked).status, 'deleted');
+  assert.deepEqual(forgotten(backupId), ['shared_file'], 'one audit with the reason');
+});
+
+test('a copy file that cannot be renamed for deletion is kept and retried later', async () => {
+  const main = await folderTarget('Rename main'), spare = await folderTarget('Rename copy');
+  const backupId = await backupOn(main);
+  copyOf(backupId, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`); await writeFile(spare.file(backupId + '.enc'), 'backup');
+  assert.equal((await deleteCopies(spare.targetId)).status, 202);
+  const at = Date.now();
+  await withHooks({ rename: async () => { throw Object.assign(new Error('rename refused'), { code: 'EIO' }); } }, async () => {
+    assert.deepEqual(await maintainCopies(at), { deleted: 0, forgotten: 0, deferred: 0, pending: 1 });
+  });
+  assert.equal(await exists(spare.file(backupId + '.enc')), true, 'the copy file is kept');
+  assert.equal(copyRow(backupId, spare.targetId).status, 'verified');
+  assert.equal(copyRow(backupId, spare.targetId).delete_problem, 'remove_failed');
+  assert.deepEqual(await maintainCopies(at + 16 * 60_000), { deleted: 1, forgotten: 0, deferred: 0, pending: 0 });
+  assert.equal(await exists(spare.file(backupId + '.enc')), false);
+  assert.equal(await exists(spare.file(backupId + '.enc.deleting')), false);
+  assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup');
+});
+
+test('a file left renamed for deletion by a crash is removed only while the main backup is still in place', async () => {
+  const main = await folderTarget('Crash main'), spare = await folderTarget('Crash copy');
+  const left = await backupOn(main), copying = await backupOn(main);
+  copyOf(left, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${left}.enc`); await writeFile(spare.file(left + '.enc.deleting'), 'backup');
+  db.prepare("UPDATE backup_copies SET delete_state='pending' WHERE backup_id=? AND target_id=?").run(left, spare.targetId);
+  assert.deepEqual(await maintainCopies(), { deleted: 1, forgotten: 0, deferred: 0, pending: 0 });
+  assert.equal(await exists(spare.file(left + '.enc.deleting')), false);
+  assert.equal(copyRow(left, spare.targetId).status, 'deleted');
+  copyOf(copying, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${copying}.enc`, { status: 'copying', owned: true, damaged: true }); await writeFile(spare.file(copying + '.enc.deleting'), 'bitrot');
+  await recoverInterruptedCopies(verify);
+  assert.equal(await exists(spare.file(copying + '.enc.deleting')), false, 'recovery removes the leftover of a replaced damaged copy');
+  assert.equal(copyRow(copying, spare.targetId).status, 'pending');
+  const { main: aliasMain, linked, pathOn } = await linkedPair('Crash alias');
+  const alias = await backupOn(aliasMain);
+  copyOf(alias, linked, pathOn(alias));
+  await rename(aliasMain.file(alias + '.enc'), aliasMain.file(alias + '.enc.deleting'));
+  db.prepare("UPDATE backup_copies SET delete_state='pending' WHERE backup_id=? AND target_id=?").run(alias, linked);
+  assert.deepEqual(await maintainCopies(), { deleted: 0, forgotten: 1, deferred: 0, pending: 0 });
+  assert.equal(await readFile(aliasMain.file(alias + '.enc'), 'utf8'), 'backup', 'a leftover whose main is missing is put back, never deleted');
+  assert.equal(await exists(aliasMain.file(alias + '.enc.deleting')), false);
+  assert.deepEqual(forgotten(alias), ['shared_file']);
+});
+
+test('S3 destinations whose endpoints differ only in scheme, trailing slash, default port, case or bucket host style are the same place', () => {
+  const bucket = (name, endpoint, bucketName, root) => {
+    const targetId = id();
+    db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, 's3.invalid', 443, '', 'not-sftp', 's3-access-key', seal('{}'), root, 0, 'connected', at);
+    db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(targetId, JSON.stringify({ endpoint, bucket: bucketName, region: 'us-east-1' }));
+    return targetId;
+  };
+  const first = bucket('Bucket', 'https://s3.example.invalid', 'backups', '/docknest');
+  for (const [endpoint, bucketName, root] of [['https://S3.Example.invalid/', 'Backups', 'docknest/'], ['s3.example.invalid:443', 'backups', '/docknest//inner'], ['https://backups.s3.example.invalid', 'backups', '/'], ['HTTPS://s3.example.invalid:443/', 'backups', '/docknest']]) {
+    assert.equal(sameLocation(first, bucket('Twin', endpoint, bucketName, root)), true, endpoint);
+  }
+  assert.equal(sameLocation(first, bucket('Other bucket', 'https://s3.example.invalid', 'archive', '/docknest')), false);
+  assert.equal(sameLocation(first, bucket('Other port', 'https://s3.example.invalid:9000', 'backups', '/docknest')), false);
+  assert.equal(sameLocation(first, bucket('Other prefix', 'https://s3.example.invalid', 'backups', '/docknest-two')), false);
 });

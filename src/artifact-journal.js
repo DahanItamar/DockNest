@@ -1,6 +1,6 @@
 import { db,transaction,audit } from './db.js';
 import path from 'node:path';
-import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile } from './storage.js';
+import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile,parseRemote } from './storage.js';
 import { COPY_DAMAGED_ERROR } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
@@ -242,7 +242,7 @@ export function completeCopy(copy,{adopted=false}={}){
  return transaction(()=>{
   const row=db.prepare("SELECT c.alerted,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.backup_id=? AND c.target_id=? AND c.status='copying'").get(copy.backup_id,copy.target_id);
   if(!row)return false;
-  db.prepare("UPDATE backup_copies SET status='verified',verified_at=?,last_error=NULL,next_attempt_at=NULL,alerted=0,file_owned=1,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),now(),copy.backup_id,copy.target_id);
+  db.prepare("UPDATE backup_copies SET status='verified',verified_at=?,last_error=NULL,next_attempt_at=NULL,alerted=0,file_owned=1,damaged_file=0,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id)};
   audit('worker','backup.copy_verified',copy.backup_id,{...detail,...(adopted?{adopted:true}:{})});
   if(row.alerted)audit('worker','backup.copy_recovered',copy.backup_id,detail);
@@ -254,9 +254,8 @@ export function failCopy(copy,code,at=Date.now()){
  return transaction(()=>{
   const row=db.prepare("SELECT c.*,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.backup_id=? AND c.target_id=? AND c.status='copying'").get(copy.backup_id,copy.target_id);
   if(!row)return null;
-  const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at),losesFile=['conflict','same_destination'].includes(reason);
-  const error=row.file_owned===1&&row.last_error===COPY_ERRORS.damaged&&!losesFile?COPY_ERRORS.damaged:COPY_ERRORS[reason];
-  db.prepare("UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,file_owned=CASE WHEN ? THEN 0 ELSE file_owned END,updated_at=? WHERE backup_id=? AND target_id=?").run(plan.status,attempts,first,plan.nextAttemptAt,error,losesFile?1:0,now(),copy.backup_id,copy.target_id);
+  const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at),losesFile=['conflict','same_destination'].includes(reason)?1:0;
+  db.prepare("UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,file_owned=CASE WHEN ? THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ? THEN 0 ELSE damaged_file END,updated_at=? WHERE backup_id=? AND target_id=?").run(plan.status,attempts,first,plan.nextAttemptAt,COPY_ERRORS[reason],losesFile,losesFile,now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id),reason,attempts};
   if(!row.alerted)audit('worker','backup.copy_failed',copy.backup_id,detail);
   if(plan.status==='gave_up')audit('worker','backup.copy_gave_up',copy.backup_id,detail);
@@ -293,6 +292,7 @@ export async function recoverInterruptedCopies(verify){
   try{
    const temporary=copy.path+'.partial';
    if(copyPathProblem(copy)){failCopy(copy,'conflict');result.failed++;continue;}
+   if(renames(copy.path)&&await settleDeleting(copy)){failCopy(copy,'same_destination');result.failed++;continue;}
    if(await fileExists(copy.path)){
     if(await copyIsMainFile(copy)){failCopy(copy,'same_destination');result.failed++;continue;}
     if(!await authenticateCopyFile(copy.path,copy,verify)){failCopy(copy,'conflict');result.failed++;continue;}
@@ -342,9 +342,39 @@ export function copyPathProblem(copy){
 }
 export const copyFileOwned=copy=>copy.status==='verified'||(copy.file_owned===1&&copy.last_error!==COPY_ERRORS.conflict);
 const onDisk=file=>!isRemoteFile(String(file))||String(file).startsWith('folder:');
-async function diskStat(file){try{return await statFile(file);}catch(error){if(missing(error))return null;throw error;}}
+export const copyFileHooks={stat:statFile,rename:renameFile};
+async function diskStat(file){try{return await copyFileHooks.stat(file);}catch(error){if(missing(error))return null;throw error;}}
 const identityKnown=attrs=>Number.isFinite(attrs?.ino)&&attrs.ino!==0&&Number.isFinite(attrs.dev);
-const sameFile=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+const sameFile=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
+const DELETING='.deleting';
+function renames(file){
+ if(!/^(folder|sftp|rclone):/.test(String(file)))return false;
+ try{return !parseRemote(String(file)).options.keepsFiles;}catch{return false;}
+}
+function siblingFiles(copy){
+ const main=mainRemoved(copy.backup_id)?null:db.prepare('SELECT path FROM backups WHERE id=?').get(copy.backup_id)?.path;
+ const others=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified'").all(copy.backup_id,copy.target_id).map(row=>row.path);
+ return [...new Set([main,...others].filter(file=>file&&targetSummary(targetIdOfPath(file))))];
+}
+async function presentFiles(files){const found=[];for(const file of files)if(await fileExists(file))found.push(file);return found;}
+async function allPresent(files){for(const file of files)if(!await fileExists(file))return false;return true;}
+async function settleDeleting(copy){
+ const temporary=copy.path+DELETING;
+ if(!await fileExists(temporary))return null;
+ if(await allPresent(siblingFiles(copy))){await removeFile(temporary);return null;}
+ if(!await fileExists(copy.path))await copyFileHooks.rename(temporary,copy.path);
+ return 'shared_file';
+}
+async function removeOwnedFile(copy){
+ if(!await fileExists(copy.path))return null;
+ const expected=await presentFiles(siblingFiles(copy)),temporary=copy.path+DELETING;
+ await copyFileHooks.rename(copy.path,temporary);
+ let intact;
+ try{intact=await allPresent(expected);}catch(error){await copyFileHooks.rename(temporary,copy.path);throw error;}
+ if(!intact){await copyFileHooks.rename(temporary,copy.path);return 'shared_file';}
+ await removeFile(temporary);
+ return null;
+}
 async function sharesMainFile(copies,mainPath){
  for(const copy of copies){
   try{if(await copyIsMainFile(copy))return true;}catch{if(sameLocation(copy.target_id,targetIdOfPath(mainPath)))return true;}
@@ -367,15 +397,16 @@ export async function copyIsMainFile(copy){
  }
  return false;
 }
-export const releaseCopyFile=copy=>db.prepare('UPDATE backup_copies SET file_owned=0,updated_at=? WHERE backup_id=? AND target_id=?').run(now(),copy.backup_id,copy.target_id);
+export const releaseCopyFile=copy=>db.prepare('UPDATE backup_copies SET file_owned=0,damaged_file=0,updated_at=? WHERE backup_id=? AND target_id=?').run(now(),copy.backup_id,copy.target_id);
 export async function removeCopyFiles(copy,{partialOnly=false}={}){
  const whole=!partialOnly&&copyFileOwned(copy);
  let problem;
  try{problem=copyPathProblem(copy)??(await copyIsMainFile(copy)?'main_path':null);}catch(error){if(whole)throw error;return null;}
  if(problem)return problem;
  await removeIfPresent(copy.path+'.partial').catch(()=>{});
- if(whole)await removeIfPresent(copy.path);
- return null;
+ if(!whole)return null;
+ if(!renames(copy.path)){await removeIfPresent(copy.path);return null;}
+ return await settleDeleting(copy)??removeOwnedFile(copy);
 }
 export async function deleteCopyFiles(copy,at=Date.now()){
  try{

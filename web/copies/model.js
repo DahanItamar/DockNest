@@ -11,6 +11,9 @@ export const STORAGE_ERRORS={
  invalid_retention:{reason:'Keep must be a whole number from 1 to 365.',action:'Enter a number in that range.'}
 };
 export function storageError(error){
+ const {copyName,mainName,otherName}=error?.data||{};
+ if(error?.code==='copy_equals_main'&&copyName&&mainName)return {reason:`"${copyName}" and the main destination "${mainName}" use the same folder.`,action:`Remove the copy on "${copyName}" from this app, or choose a destination on another folder.`};
+ if(error?.code==='duplicate_copy'&&copyName&&otherName)return {reason:`"${otherName}" and "${copyName}" use the same folder.`,action:'Keep only one of them as a copy, or choose a destination on another folder.'};
  const known=STORAGE_ERRORS[error?.code];
  return known||{reason:error?.message||'Storage could not be saved.',action:'Check the choices and try again.'};
 }
