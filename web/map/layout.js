@@ -81,7 +81,7 @@ function resolveMoved(nodes,off,abs,kept,siteGroup,m){
  if(!moved.length)return held;
  const sig=resolveKey(nodes,off,abs,kept,siteGroup,m),known=RESOLVE_CACHE.get(sig);
  if(known)return known;
- const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.block.h-n.h<=32?28:n.w===m.serverS?60:44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
+ const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===m.serverS?60:44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
  const frameKey=(k,n)=>k.startsWith('site:')&&siteGroup[n.id]?siteGroup[n.id].id+'|'+(n.serverId||''):null;
  const frameOf=rects=>({x:Math.min(...rects.map(r=>r.x))-m.frameSide,y:Math.min(...rects.map(r=>r.y))-m.frameTop+4,w:0,h:0,x1:Math.max(...rects.map(r=>r.x+r.w))+m.frameSide,y1:Math.max(...rects.map(r=>r.y+r.h))+m.framePad});
  const boxOf=f=>({x:f.x,y:f.y,w:f.x1-f.x,h:f.y1-f.y});

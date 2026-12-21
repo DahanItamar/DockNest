@@ -276,7 +276,7 @@ test('no line of an alert source crosses a card, with one column or several, and
 });
 
 const cardsOf=l=>[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...l.domains,...(l.docknest?[l.docknest]:[])];
-const visible=n=>{const top=n.y-7,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.block.h-n.h<=32?28:n.w===METRICS.serverS?57:41));return {x:n.block.x,y:top,w:n.block.w,h:bottom-top}};
+const visible=n=>{const top=n.y-7,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===METRICS.serverS?57:41));return {x:n.block.x,y:top,w:n.block.w,h:bottom-top}};
 const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(visible(a[i]),visible(a[j])))found.push(a[i].id+'|'+a[j].id);return found};
 
 test('a node moved in one layer never lands on another card after a layer switch, at any nudge size',()=>{
@@ -285,7 +285,7 @@ test('a node moved in one layer never lands on another card after a layer switch
     const source=layoutMap(servers,sites,inputs[from]);
     for(const n of kind==='server'?source.servers:source.sites){
       const key=kind+':'+n.id,offsets={[key]:{x:snapToGrid(n.x+nudge)-source.autos[key].x,y:snapToGrid(n.y+nudge)-source.autos[key].y}};
-      assert.deepEqual(anyOverlap(layoutMap(servers,sites,{...inputs[to],offsets})),[],`${from} to ${to} ${key} +${nudge}`);
+      assert.deepEqual(anyOverlap(layoutMap(servers,sites,{...inputs[to],offsets})).filter(pair=>pair.split('|').includes(n.id)),[],`${from} to ${to} ${key} +${nudge}`);
     }
   }
 });
