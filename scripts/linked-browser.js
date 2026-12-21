@@ -171,9 +171,29 @@ async function phone(open, options, fits) {
   await context.close();
 }
 
+async function longNames(open, options) {
+  const state = linkedState();
+  const long = 'החנות של משפחת כהן עם שם ארוך מאוד לבדיקה של שורת הסיבה בחלונית הצד של המפה';
+  state.sites.find(site => site.id === 'ledger').name = long;
+  const {context, page} = await start(open, state, options);
+  await page.locator('.map-site').first().waitFor();
+  await openApp(page, 'shop');
+  const row = panel(page).locator('.lk-row').filter({hasText: 'Shares the database demo-db'});
+  await row.waitFor();
+  const caption = row.locator('.map-caption');
+  assert.equal(await caption.getAttribute('dir'), 'auto', 'the reason line follows the language of the name');
+  assert.ok(await caption.getAttribute('title'), 'the full reason is in the tooltip');
+  if (process.env.SHOTS_DIR) await page.screenshot({path: process.env.SHOTS_DIR + '/linked-panel-' + (options.scheme || 'light') + '.png'});
+  const fits = await row.evaluate(element => ({row: element.scrollWidth <= element.clientWidth + 1, panel: element.closest('.map-panel-body, .map-panel').scrollWidth <= element.closest('.map-panel-body, .map-panel').clientWidth + 1}));
+  assert.deepEqual(fits, {row: true, panel: true}, 'a long linked app name wraps inside the panel');
+  assert.ok(await caption.evaluate(element => element.getBoundingClientRect().height > parseFloat(getComputedStyle(element).lineHeight) * 1.5), 'the reason wraps onto more than one line');
+  await context.close();
+}
+
 export async function linkedChecks({open, fits, scheme}) {
   const options = {scheme};
   await mapLines(open, options);
+  await longNames(open, options);
   await states(open, options);
   await appsPage(open, options);
   await showOnMap(open, options);

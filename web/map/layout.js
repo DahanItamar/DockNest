@@ -67,7 +67,7 @@ function frameRects(placed,siteGroup,m){
  }
  return [...by.values()].map(({g,serverId,list})=>{
   const x0=Math.min(...list.map(s=>s.block.x))-m.frameSide,x1=Math.max(...list.map(s=>s.block.x+s.block.w))+m.frameSide,y0=Math.min(...list.map(s=>s.block.y))-m.frameTop+4,y1=Math.max(...list.map(s=>s.block.y+s.block.h))+m.framePad;
-  return {id:g.id,serverId,name:g.name,count:g.count,x:x0,y:y0,w:x1-x0,h:y1-y0};
+  return {id:g.id,serverId,name:g.name,count:list.length,x:x0,y:y0,w:x1-x0,h:y1-y0};
  }).sort((a,b)=>a.y-b.y||(a.id<b.id?-1:1));
 }
 export function layoutMap(servers=[],sites=[],opts={},m=METRICS){

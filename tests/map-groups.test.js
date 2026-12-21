@@ -50,7 +50,7 @@ test('apps are ordered by group, ungrouped first, and the group frames wrap exac
  for(const n of l.sites){
   for(const f of l.frames)assert.equal(inside(f,n),siteGroup[n.id]?.id===f.id&&n.serverId===f.serverId,n.id+' vs '+f.id);
  }
- assert.equal(frame('g-client','s1').count,3,'the label counts every app of the group');
+ for(const f of l.frames)assert.equal(f.count,l.sites.filter(n=>inside(f,n)).length,f.id+' on '+f.serverId+': the label counts the apps in that frame');
  const [a,b]=[frame('g-client','s1'),frame('g-media','s1')];
  assert.ok(a.y+a.h<=b.y||b.y+b.h<=a.y,'frames of one server do not overlap');
  for(const f of l.frames)assert.ok(f.y>=0&&f.y+f.h<=l.height);

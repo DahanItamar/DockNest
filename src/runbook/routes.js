@@ -14,8 +14,8 @@ const pdfSchema = z.object({
   apps: z.array(z.uuid()).min(1, 'Choose at least one app.').max(MAX_APPS, `Choose at most ${MAX_APPS} apps.`),
   include: z.object(Object.fromEntries(Object.keys(INCLUDE_DEFAULTS).map(name => [name, flag(name)]))).strict().prefault({}),
 }).strict();
-const loginNoteSchema = z.object({ note: z.string().max(MAX_NOTE, 'Keep the note under 4,000 characters.') }).strict();
-const notesSchema = z.object({ notes: z.string().max(4000, 'Keep the note under 4,000 characters.') }).strict();
+const loginNoteSchema = z.object({ note: z.string().max(MAX_NOTE, 'Use up to 4,000 characters.') }).strict();
+const notesSchema = z.object({ notes: z.string().max(4000, 'Use up to 4,000 characters.') }).strict();
 const failed = () => Object.assign(new Error('The PDF could not be created. Nothing was saved. Try again.'), { status: 500 });
 const GUIDE_FAILED = 'DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.';
 function pageGuide(inventory) {

@@ -1,3 +1,4 @@
+import './require-dist.js';
 import { allowedPort } from '../tests/listen-allowed.js';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -71,7 +72,7 @@ try {
     const popover = page.getByRole('dialog', { name: 'Notifications' });
     await popover.waitFor();
     assert.equal(await popover.locator('.nc-bell-item').count(), 4, 'the last four');
-    assert.ok(await popover.getByText('1 job running').count(), 'the running job is one pinned row');
+    assert.ok(await popover.getByText('1 job running or waiting').count(), 'the running job is one pinned row');
     assert.ok(await popover.getByRole('button', { name: 'Open notification center' }).count());
     await shot(page, 'bell', scheme, width);
     await page.keyboard.press('Escape'); await popover.waitFor({ state: 'detached' });
