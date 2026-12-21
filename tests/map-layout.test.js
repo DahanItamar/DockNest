@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {layoutMap,databasesOf,domainsOf,METRICS,snapToGrid,homeOffset,clippedIn} from '../web/map/layout.js';
-import {cleanPositions,prunePositions} from '../web/map/saved-layout.js';
+import {cleanPositions,prunePositions,convertLegacy,offsetOf,layerOf,loadLayout,saveLayout} from '../web/map/saved-layout.js';
 
 const make=(ns,nm)=>{const servers=[],sites=[];for(let i=0;i<ns;i++){servers.push({id:'s'+i,name:'Server '+String(ns-i).padStart(2,'0')});for(let j=0;j<(nm+i)%(nm+1);j++)sites.push({id:`s${i}-w${j}`,serverId:'s'+i,name:'site-'+((j*7)%13)+'.example.com'});}return {servers,sites};};
 const storageFor=(sites,n=3)=>{const storage=Array.from({length:n},(_,i)=>({id:'t'+i,name:'Storage '+i})),backupOf={};sites.forEach((s,i)=>{if(i%4!==3)backupOf[s.id]=storage[i%n].id});return {storage,backupOf};};
@@ -43,13 +43,6 @@ test('a small install spreads its servers side by side, the same in every layer,
  const every=[...backups.servers,...backups.sites,...backups.storage];
  for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${every[i].id} overlaps ${every[j].id} with storage`);
 });
-test('a server nudged on the Apps layer does not overlap anything after switching layers',()=>{
- const {servers,sites}=make(3,5),apps=layoutMap(servers,sites),last=apps.servers.at(-1),positions={['server:'+last.id]:{x:last.x+16,y:last.y+16}};
- for(const options of [storageFor(sites),{alerts:{channels:[{id:'c1'}],rules:[]}}]){
-  const l=layoutMap(servers,sites,{...options,positions}),every=[...l.servers,...l.sites,...l.storage,...l.alerts];
-  for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${every[i].id} overlaps ${every[j].id}`);
- }
-});
 const crossings=(l,lines)=>{
  const cards=[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...(l.docknest?[l.docknest]:[])],found=[];
  for(const {p,ends} of lines)for(const seg of p.points.slice(1).map((q,i)=>[p.points[i],q]))for(const card of cards){
@@ -60,6 +53,65 @@ const crossings=(l,lines)=>{
  return found;
 };
 const linesOf=l=>[...l.backupPaths.map(p=>({p,ends:[p.id,p.storageId]})),...l.linkPaths.map(p=>({p,ends:[p.a,p.b]})),...l.paths.map(p=>({p,ends:[p.id,p.serverId]})),...l.rulePaths.map(p=>({p,ends:[p.sourceId,p.channelId,'docknest'].filter(Boolean)}))];
+const layers=(servers,sites,{domains})=>{
+ const st=storageFor(sites),sources=[{kind:'docknest'},{kind:'server',id:servers[0].id},{kind:'site',id:sites[0].id}];
+ return {
+  apps:{},
+  backups:st,
+  alerts:{alerts:{channels:[{id:'c1',name:'C1'},{id:'c2',name:'C2'}],rules:sources.map((x,i)=>({id:'r'+i,channelId:i?'c2':'c1',sourceKind:x.kind,sourceId:x.id}))}},
+  domains:{domains}
+ };
+};
+const domainsFor=servers=>servers.flatMap((server,i)=>Array.from({length:i+1},(_,j)=>({id:`d${i}-${j}.example.com`,serverId:server.id,aliases:[]})));
+test('a node moved in one layer keeps its distance from its own place in every other layer',()=>{
+ const {servers,sites}=make(4,6),inputs=layers(servers,sites,{domains:domainsFor(servers)});
+ for(const moved of ['alerts','domains','backups']){
+  const base=layoutMap(servers,sites,inputs[moved]),last=base.servers.at(-1),first=base.sites[0],offsets={['server:'+last.id]:{x:16,y:-16},['site:'+first.id]:{x:32,y:16}};
+  for(const [name,options] of Object.entries(inputs)){
+   const auto=layoutMap(servers,sites,options),l=layoutMap(servers,sites,{...options,offsets}),every=[...l.servers,...l.sites,...l.storage,...l.alerts,...l.domains];
+   assert.deepEqual([l.keys['server:'+last.id].x-auto.keys['server:'+last.id].x,l.keys['server:'+last.id].y-auto.keys['server:'+last.id].y],[16,-16],`${moved} then ${name}`);
+   assert.deepEqual([l.keys['site:'+first.id].x-auto.keys['site:'+first.id].x,l.keys['site:'+first.id].y-auto.keys['site:'+first.id].y],[32,16]);
+   for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${name}: ${every[i].id} overlaps ${every[j].id}`);
+  }
+ }
+});
+test('an absolute position can still be applied for animation and live dragging, and wins over a distance',()=>{
+ const {servers,sites}=make(2,3),auto=layoutMap(servers,sites),key='site:'+sites[0].id,n=auto.keys[key];
+ const l=layoutMap(servers,sites,{offsets:{[key]:{x:100,y:100}},positions:{[key]:{x:n.x+8,y:n.y+8}}});
+ assert.deepEqual([l.keys[key].x-n.x,l.keys[key].y-n.y],[8,8]);
+ assert.deepEqual(l.autos[key],{x:n.x,y:n.y});
+ assert.equal(offsetOf(l.autos[key],n.x,n.y),null);
+ assert.deepEqual(offsetOf(l.autos[key],n.x+4,n.y-4),{x:4,y:-4});
+});
+test('positions saved by 3.0.10 are converted once against the automatic place of their own layer',()=>{
+ const {servers,sites}=make(3,4),inputs=layers(servers,sites,{domains:domainsFor(servers)}),autos=Object.fromEntries(Object.entries(inputs).map(([name,options])=>[name,layoutMap(servers,sites,options).autos])),a=autos.apps;
+ const serverKey='server:'+servers[0].id,siteKey='site:'+sites[0].id,storageKey='storage:t1',domainKey='domain:d0-0.example.com';
+ const legacy={[serverKey]:{x:a[serverKey].x+40,y:a[serverKey].y+8},[siteKey]:{x:a[siteKey].x,y:a[siteKey].y},[storageKey]:{x:autos.backups[storageKey].x+16,y:autos.backups[storageKey].y},[domainKey]:{x:autos.domains[domainKey].x-16,y:autos.domains[domainKey].y+16},'site:gone':{x:5,y:5}};
+ const {offsets,rest}=convertLegacy(legacy,{...autos,alerts:null});
+ assert.deepEqual(offsets,{[serverKey]:{x:40,y:8},[storageKey]:{x:16,y:0},[domainKey]:{x:-16,y:16}},'the unmoved app and the removed app are dropped');
+ assert.deepEqual(rest,{},'nothing waits when every layer is known');
+ const again=convertLegacy(rest,autos);
+ assert.deepEqual([again.offsets,again.rest],[{},{}],'converting twice changes nothing');
+ const same=layoutMap(servers,sites,{offsets});
+ assert.deepEqual([same.keys[serverKey].x,same.keys[serverKey].y],[legacy[serverKey].x,legacy[serverKey].y],'the Apps layer looks the same as before');
+ const waiting=convertLegacy({'alert:c1':{x:1,y:1},[serverKey]:legacy[serverKey]},{apps:a,backups:null,alerts:null,domains:null});
+ assert.deepEqual(Object.keys(waiting.rest),['alert:c1'],'a node whose layer has not loaded yet waits');
+ assert.deepEqual(['server:a','site:a','storage:a','alert:a','docknest:root','domain:a'].map(layerOf),['apps','apps','backups','alerts','alerts','domains']);
+});
+test('saved layouts are read as distances, and old files are held back until they are converted',()=>{
+ const store={};
+ globalThis.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}};
+ store['docknest-map-layout:u']=JSON.stringify({'site:a':{x:10,y:20}});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'site:a':{x:10,y:20}}});
+ saveLayout('u',{'site:b':{x:1,y:2}},{});
+ assert.deepEqual(JSON.parse(store['docknest-map-layout:u']),{v:2,offsets:{'site:b':{x:1,y:2}}});
+ assert.deepEqual(loadLayout('u'),{offsets:{'site:b':{x:1,y:2}},legacy:{}});
+ saveLayout('u',{},{'alert:c':{x:3,y:4}});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'alert:c':{x:3,y:4}}});
+ saveLayout('u',{},{});
+ assert.equal('docknest-map-layout:u' in store,false);
+ delete globalThis.localStorage;
+});
 test('with several columns no line crosses a card and every layer keeps the server places',()=>{
  const {servers,sites}=make(4,6),storage=storageFor(sites),links=[{id:'l1',a:sites[0].id,b:sites.at(-1).id,kind:'db'},{id:'l2',a:sites[1].id,b:sites[2].id,kind:'net'},{id:'l3',a:sites[3].id,b:sites.at(-2).id,kind:'net'}];
  const alerts={channels:[{id:'c1',name:'C1'},{id:'c2',name:'C2'}],rules:[{id:'r1',channelId:'c1',sourceKind:'docknest'},{id:'r2',channelId:'c1',sourceKind:'server',sourceId:servers[1].id},{id:'r3',channelId:'c2',sourceKind:'site',sourceId:sites[0].id},{id:'r4',channelId:'c2',sourceKind:'site',sourceId:sites.at(-3).id}]};
@@ -204,4 +256,12 @@ test('a database row says how it is backed up from the app data, never a fixed e
  assert.deepEqual(databasesOf({id:'1',config:{onlineDumps:true,services:svc}}).map(d=>d.mode),['Stopped file copy','Online copy, stays running'],'the engine capability decides, not the switch alone');
  assert.deepEqual(databasesOf({id:'1',incremental:{enabled:true},config:{onlineDumps:true,services:svc}}).map(d=>d.mode),['Stopped file copy','Stopped file copy'],'incremental chains always stop');
  assert.deepEqual(databasesOf({id:'1',config:{onlineDumps:true,services:[{container:'r',engine:'redis',persistence:'disk'},{container:'k',engine:'redis',flavor:'valkey',persistence:'disk'},{container:'x',engine:'redis',persistence:'cache'}]}}).map(d=>d.mode),['Online copy, stays running','Online copy, stays running','Stopped file copy'],'Redis and Valkey take an online copy unless they keep nothing on disk');
+});
+
+test('no line of an alert source crosses a card, with one column or several, and every label fits in the map',()=>{
+ for(const [ns,per] of [[1,5],[2,3],[3,5],[4,6]]){
+  const {servers,sites}=make(ns,per),options=layers(servers,sites,{domains:[]}).alerts,l=layoutMap(servers,sites,options);
+  assert.deepEqual(crossings(l,l.rulePaths.map(p=>({p,ends:[p.sourceId,p.channelId,'docknest'].filter(Boolean)}))),[],`${ns} servers`);
+  for(const card of [...l.servers,...l.sites,...l.alerts,l.docknest])assert.ok(card.block.x>=0&&card.block.y>=0&&card.block.x+card.block.w<=l.width&&card.block.y+card.block.h<=l.height,`${card.id} label inside the map`);
+ }
 });

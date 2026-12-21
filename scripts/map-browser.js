@@ -109,11 +109,12 @@ function moveState(){
   dns:mock.withDns?{type:'A',name:'shop.example.com',value:'203.0.113.7'}:null};
 }
 
-async function open({role='admin',width=1440,height=900,scheme='light',appState=state,motion=false,touch=false,layer=null,legacy=null}={}){
+async function open({role='admin',width=1440,height=900,scheme='light',appState=state,motion=false,touch=false,layer=null,legacy=null,saved=null}={}){
  const context=await browser.newContext({viewport:{width,height},reducedMotion:motion?'no-preference':'reduce',colorScheme:scheme,hasTouch:touch});
  await context.addInitScript(s=>{try{localStorage.setItem('docknest-theme',s)}catch{}},scheme);
  if(legacy)await context.addInitScript(v=>{try{localStorage.setItem('docknest-map-domains:u1',v)}catch{}},legacy);
  if(layer)await context.addInitScript(l=>{try{localStorage.setItem('docknest-map-layer:u1',l)}catch{}},layer);
+ if(saved)await context.addInitScript(v=>{try{if(!localStorage.getItem('docknest-map-layout:u1'))localStorage.setItem('docknest-map-layout:u1',v)}catch{}},saved);
  const page=await context.newPage(),offOrigin=[];
  page.on('pageerror',e=>errors.push(e.message));
  context.on('request',req=>{const u=new URL(req.url());if(!['data:','blob:'].includes(u.protocol)&&u.origin!==origin)offOrigin.push(u.href)});
@@ -808,7 +809,7 @@ async function layersFlow(scheme){
   const moved=await place();assert.ok(moved[0]>before[0]&&moved[1]>before[1],'the storage node moved');
   await pick(page,'Apps');
   assert.equal(await page.locator('.map-storage').count(),0);
-  assert.ok(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'{}')).includes('storage:t1')),'the position of a hidden node is kept');
+  assert.ok(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'{}').offsets||{}).includes('storage:t1')),'the position of a hidden node is kept');
   await pick(page,'Backups');
   assert.deepEqual(await place(),moved,'it comes back where it was left');
   await page.reload();await page.locator('.berry-sidebar').waitFor();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
@@ -840,6 +841,53 @@ async function glideTest(scheme){
  const mid=xs.filter(x=>x<moved.x-3&&x>before.x+3);assert.ok(mid.length>=3,'it glides through places in between '+JSON.stringify(xs.filter((_,i)=>i%4===0).map(Math.round)));
  assert.ok(lines>=6,'the lines follow while it moves ('+lines+')');
  await context.close();
+}
+async function crossLayerTest(scheme){
+ resetAlerts(true);
+ const place=loc=>loc.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
+ const neat=async(page,label)=>{const all=await boxes(page,'.map-server,.map-site,.map-storage,.map-alert,.map-docknest');for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i],all[j]),label+': nodes overlap')};
+ const linesClear=async(page,label)=>{
+  const hits=await page.evaluate(()=>{const cards=[...document.querySelectorAll('.map-server,.map-site,.map-storage,.map-alert,.map-docknest')].map(e=>e.getBoundingClientRect()),found=[];
+   for(const path of document.querySelectorAll('.map-lines path[data-wire]')){const m=path.getScreenCTM(),len=path.getTotalLength(),at=d=>{const q=path.getPointAtLength(d).matrixTransform(m);return [q.x,q.y]},ends=[at(0),at(len)],inside=(q,r,pad)=>q[0]>r.x+pad&&q[0]<r.x+r.width-pad&&q[1]>r.y+pad&&q[1]<r.y+r.height-pad;
+    const own=cards.filter(r=>ends.some(q=>inside(q,r,-6)));
+    for(let d=0;d<=len;d+=4){const q=at(d);for(const r of cards)if(!own.includes(r)&&inside(q,r,2))found.push(path.getAttribute('data-wire'))}}
+   return [...new Set(found)]});
+  assert.deepEqual(hits,[],label+': no line goes through a card');
+ };
+ const {context,page}=await open({scheme,appState:alertState,layer:'alerts'});
+ const server=page.locator('.map-server').first(),app=page.locator('.map-site[data-site="s2"]');
+ await app.waitFor();await page.getByRole('button',{name:'Fit to screen'}).click();
+ const autoApps=async()=>{await pick(page,'Apps');await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(150);const a=[await place(server),await place(app)];await pick(page,'Alerts');await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(150);return a};
+ const autoAlerts=[await place(server),await place(app)],autoAppLayer=await autoApps();
+ for(const [loc,index] of [[server,0],[app,1]]){
+  const b=await loc.boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+48,b.y+b.height/2+32,{steps:6});await page.mouse.up();
+  const moved=await place(loc),delta=[moved[0]-autoAlerts[index][0],moved[1]-autoAlerts[index][1]];
+  assert.ok(delta[0]>0&&delta[1]>0,'the node moved by the drag');
+  await pick(page,'Apps');await page.waitForTimeout(450);
+  const there=await place(loc);
+  assert.deepEqual([there[0]-autoAppLayer[index][0],there[1]-autoAppLayer[index][1]],delta,'on Apps it sits the same distance from its own place');
+  await neat(page,'after switching to Apps');await linesClear(page,'after switching to Apps');
+  await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(450);
+  assert.deepEqual(await place(loc),autoAppLayer[index],'Undo after the layer switch puts it back');
+  await page.getByRole('button',{name:'Redo'}).click();await page.waitForTimeout(450);
+  assert.deepEqual(await place(loc),there,'Redo moves it again');
+  await pick(page,'Alerts');await page.waitForTimeout(450);
+  assert.deepEqual(await place(loc),moved,'back on Alerts it is where it was dragged');await neat(page,'Alerts again');
+  await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(450);
+ }
+ await context.close();
+ const {context:plain,page:first}=await open({scheme,appState:alertState});
+ const baseline=await place(first.locator('.map-site[data-site="s2"]'));await plain.close();
+ const absolute={'site:s2':{x:baseline[0]+64,y:baseline[1]+48},'site:gone':{x:5,y:5}},kept=()=>JSON.parse(localStorage.getItem('docknest-map-layout:u1')||'null');
+ const {context:old,page:legacy}=await open({scheme,appState:alertState,saved:JSON.stringify(absolute)});
+ const node=legacy.locator('.map-site[data-site="s2"]');await node.waitFor();await legacy.waitForTimeout(300);
+ assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a layout saved by an older version looks the same on Apps');
+ const stored=await legacy.evaluate(kept);
+ assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:64,y:48}}},'it is saved once as a distance, and the moved-away app is dropped');
+ await legacy.reload();await legacy.locator('.berry-sidebar').waitFor();await legacy.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await node.waitFor();await legacy.waitForTimeout(300);
+ assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a reload keeps the place');
+ assert.deepEqual(await legacy.evaluate(kept),stored,'and converts nothing a second time');
+ await old.close();
 }
 async function freeDragTest(){
  resetAlerts(true);
@@ -935,7 +983,7 @@ async function alertsPhone(scheme){
 browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 try{
  for(const scheme of ['light','dark']){
-  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await layersFlow(scheme);
+  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await crossLayerTest(scheme);await layersFlow(scheme);
   if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState,layer:'alerts'});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
   resetAlerts(false);
   {

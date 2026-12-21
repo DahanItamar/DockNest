@@ -149,9 +149,10 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  let busBottom=0;
  const east=(src,p,tin,key)=>{
   const c=src?.col;
-  if(cols===1||c===undefined||c===cols-1)return edgePath([p.x,p.y],[tin.x-14,tin.y]);
+  const fromServer=!!src&&src.w===m.serverS&&!src.out;
+  if(!fromServer&&(cols===1||c===undefined||c===cols-1))return edgePath([p.x,p.y],[tin.x-14,tin.y]);
   const k=busLane(key),by=busTop+k*8,ex=Math.min(rightEdge+(m.labelW.site-m.siteS)/2+12+k*6,tin.x-40);
-  const gx=src.w===m.serverS&&!src.out?src.x+src.w+m.serverGap/2:gutterX(c)+((k%5)-2)*3;
+  const gx=src.w===m.serverS&&!src.out?src.x+src.w+m.serverGap/2:gutterX(c)+((k%5)-2)*6;
   busBottom=Math.max(busBottom,by);
   const points=[[p.x,p.y],[gx,p.y],[gx,by],[ex,by],[ex,tin.y],[tin.x-14,tin.y]];
   return {points,d:elbow(points,8)};
@@ -180,7 +181,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  }
  if(links.length&&cols>1){
   const by=Object.fromEntries(all.map(r=>[r.id,r]));
-  for(const l of links.filter(l=>by[l.a]&&by[l.b])){const a=by[l.a],b=by[l.b],k=busLane('link:'+l.id),gA=a.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(a.col)+((k%5)-2)*3,gB=b.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(b.col)+((k%5)-2)*3;
+  for(const l of links.filter(l=>by[l.a]&&by[l.b])){const a=by[l.a],b=by[l.b],k=busLane('link:'+l.id),gA=a.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(a.col)+((k%5)-2)*6,gB=b.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(b.col)+((k%5)-2)*6;
    const pts=a.col===b.col?[[a.out.x,a.out.y],[gA,a.out.y],[gA,b.out.y],[b.out.x,b.out.y]]:[[a.out.x,a.out.y],[gA,a.out.y],[gA,busTop+k*8],[gB,busTop+k*8],[gB,b.out.y],[b.out.x,b.out.y]];busBottom=Math.max(busBottom,busTop+k*8);
    out.linkPaths.push({id:l.id,a:l.a,b:l.b,kind:l.kind,points:pts,d:elbow(pts,8)})}
  }
@@ -223,13 +224,15 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
     out.rulePaths.push({id:r.id,ruleId:r.id,channelId:r.channelId,sourceKind:r.sourceKind,sourceId:r.sourceId,points:ep.points,d:ep.d});
    });
   }
-  out.width=alertX+m.alertS+m.pad;
+  out.width=alertX+m.alertS/2+m.labelW.alert/2+m.pad;
  }
  if(busBottom)bottom=Math.max(bottom,busBottom+m.pad);
  out.height=bottom;out.x0=0;out.y0=0;
- const pos=opts.positions||{};
+ const abs=opts.positions||{},off=opts.offsets||{};
  const nodes=[...out.servers.map(n=>['server:'+n.id,n]),...[...out.sites,...out.unassigned].map(n=>['site:'+n.id,n]),...out.storage.map(n=>['storage:'+n.id,n]),...out.alerts.map(n=>['alert:'+n.id,n]),...out.domains.map(n=>['domain:'+n.id,n]),...(out.docknest?[['docknest:root',out.docknest]]:[])];
  out.keys=Object.fromEntries(nodes);
+ out.autos=Object.fromEntries(nodes.map(([k,n])=>[k,{x:n.x,y:n.y}]));
+ const pos=Object.fromEntries(nodes.flatMap(([k,n])=>abs[k]?[[k,abs[k]]]:off[k]?[[k,{x:n.x+off[k].x,y:n.y+off[k].y}]]:[]));
  if(nodes.some(([k])=>pos[k])){
   out.custom=true;
   for(const [k,n] of nodes){
