@@ -71,7 +71,7 @@ function frameRects(placed,siteGroup,m){
   return {id:g.id,serverId,name:g.name,count:list.length,x:x0,y:y0,w:x1-x0,h:y1-y0};
  }).sort((a,b)=>a.y-b.y||(a.id<b.id?-1:1));
 }
-const RESOLVE_GAP=0,CAPTION=28,RESOLVE_REACH=24,RESOLVE_EACH=4800,RESOLVE_CACHE=new Map();
+const RESOLVE_GAP=4,RESOLVE_REACH=24,RESOLVE_EACH=4800,RESOLVE_CACHE=new Map();
 const RESOLVE_RING=(()=>{const a=[];for(let i=-RESOLVE_REACH;i<=RESOLVE_REACH;i++)for(let j=-RESOLVE_REACH;j<=RESOLVE_REACH;j++)if(i||j)a.push({x:j*16,y:i*16,d:i*i+j*j});a.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);const b=[];for(let i=-24;i<=24;i++)for(let j=-24;j<=24;j++)if(Math.max(Math.abs(i),Math.abs(j))>6)b.push({x:j*64,y:i*64,d:i*i+j*j});b.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);return a.concat(b)})();
 const near=(a,b)=>a.x<b.x+b.w+RESOLVE_GAP&&b.x<a.x+a.w+RESOLVE_GAP&&a.y<b.y+b.h+RESOLVE_GAP&&b.y<a.y+a.h+RESOLVE_GAP;
 const resolveKey=(nodes,off,abs,kept,siteGroup,m)=>m.frameSide+','+m.frameTop+','+m.framePad+'|'+nodes.map(([k,n])=>k+':'+n.x+','+n.y+','+n.block.x+','+n.block.y+','+n.block.w+','+n.block.h+(abs[k]?'!':off[k]?(kept[k]?'=':'>')+off[k].x+','+off[k].y:'')+(k.startsWith('site:')&&siteGroup[n.id]?'#'+siteGroup[n.id].id+'/'+(n.serverId||''):'')).join(';');
@@ -81,7 +81,7 @@ function resolveMoved(nodes,off,abs,kept,siteGroup,m){
  if(!moved.length)return held;
  const sig=resolveKey(nodes,off,abs,kept,siteGroup,m),known=RESOLVE_CACHE.get(sig);
  if(known)return known;
- const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>({x:n.block.x+dx,y:n.block.y+dy,w:n.block.w,h:Math.min(n.block.h,n.h+CAPTION)});
+ const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.block.h-n.h<=32?28:n.w===m.serverS?60:44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
  const frameKey=(k,n)=>k.startsWith('site:')&&siteGroup[n.id]?siteGroup[n.id].id+'|'+(n.serverId||''):null;
  const frameOf=rects=>({x:Math.min(...rects.map(r=>r.x))-m.frameSide,y:Math.min(...rects.map(r=>r.y))-m.frameTop+4,w:0,h:0,x1:Math.max(...rects.map(r=>r.x+r.w))+m.frameSide,y1:Math.max(...rects.map(r=>r.y+r.h))+m.framePad});
  const boxOf=f=>({x:f.x,y:f.y,w:f.x1-f.x,h:f.y1-f.y});

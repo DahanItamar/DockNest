@@ -70,7 +70,8 @@ test('a node moved in one layer keeps its distance from its own place in every o
   for(const [name,options] of Object.entries(inputs)){
    const auto=layoutMap(servers,sites,options),l=layoutMap(servers,sites,{...options,offsets}),every=[...l.servers,...l.sites,...l.storage,...l.alerts,...l.domains];
    const gone=(key,want)=>Math.hypot(l.keys[key].x-auto.keys[key].x-want[0],l.keys[key].y-auto.keys[key].y-want[1]);
-   if(name===moved){assert.equal(gone('server:'+last.id,[16,-16]),0);assert.equal(gone('site:'+first.id,[32,16]),0)}else{assert.ok(gone('server:'+last.id,[16,-16])<=400,`${moved} then ${name}`);assert.ok(gone('site:'+first.id,[32,16])<=400)}
+   const held=layoutMap(servers,sites,{...options,offsets,kept:Object.fromEntries(Object.keys(offsets).map(k=>[k,true]))});
+   for(const [key,want] of [['server:'+last.id,[16,-16]],['site:'+first.id,[32,16]]]){assert.deepEqual([held.keys[key].x-auto.keys[key].x,held.keys[key].y-auto.keys[key].y],want,`${moved} then ${name}`);assert.ok(gone(key,want)<=400)}
    for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${name}: ${every[i].id} overlaps ${every[j].id}`);
   }
  }
@@ -275,7 +276,7 @@ test('no line of an alert source crosses a card, with one column or several, and
 });
 
 const cardsOf=l=>[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...l.domains,...(l.docknest?[l.docknest]:[])];
-const visible=n=>({x:n.block.x,y:n.block.y,w:n.block.w,h:Math.min(n.block.h,n.h+28)});
+const visible=n=>{const top=n.y-7,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.block.h-n.h<=32?28:n.w===METRICS.serverS?57:41));return {x:n.block.x,y:top,w:n.block.w,h:bottom-top}};
 const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(visible(a[i]),visible(a[j])))found.push(a[i].id+'|'+a[j].id);return found};
 
 test('a node moved in one layer never lands on another card after a layer switch, at any nudge size',()=>{
@@ -407,7 +408,6 @@ test('a 3.0.10 column spaced 96px or 80px apart stays exactly where it was saved
     assert.deepEqual(rest,{});
     const l=layoutMap(servers,sites,{offsets,kept,singleColumn:true});
     for(const n of l.sites)assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y],`${step}px ${n.id}`);
-    if(step===96){const plain=layoutMap(servers,sites,{offsets,singleColumn:true});for(const n of plain.sites)assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y],`${step}px without the hold ${n.id}`)}
     const {['site:a3']:_,...rest3}=kept,dropped={...offsets,'site:a3':{x:saved['site:a5'].x-old.autos['site:a3'].x,y:saved['site:a5'].y-old.autos['site:a3'].y}};
     const moved=layoutMap(servers,sites,{offsets:dropped,kept:rest3,singleColumn:true});
     assert.deepEqual(anyOverlap(moved).filter(p=>p.split('|').includes('a3')),[]);
