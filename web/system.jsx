@@ -1,4 +1,5 @@
-import React,{useEffect,useId,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {IconDots,IconChevronRight} from '@tabler/icons-react';
 import {statusState} from './status-state.js';
 import {CheckCircle2,Loader,Clock,Hourglass,CircleX,TriangleAlert,InfoCircle,ChevronDown} from './icons.jsx';
@@ -37,18 +38,28 @@ export function IconButton({label,icon:Icon,size=20,className='',...rest}){
  return <button type="button" className={('icon-button '+className).trim()} aria-label={label} title={label} {...rest}><Icon size={size} stroke={1.75} aria-hidden="true"/></button>;
 }
 
-export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,icon:TriggerIcon=IconDots,text,note}){
+export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,icon:TriggerIcon=IconDots,text,note,floating}){
  const [inner,setInner]=useState(false),open=controlled??inner,setOpen=value=>{setInner(value);onOpenChange?.(value)};
- const root=useRef(null),trigger=useRef(null),list=useRef(null),id=useId(),[up,setUp]=useState(false);
+ const root=useRef(null),trigger=useRef(null),list=useRef(null),id=useId(),[up,setUp]=useState(false),[spot,setSpot]=useState(null);
  const enabled=()=>[...(list.current?.querySelectorAll('[role=menuitem]:not(:disabled)')||[])];
  useEffect(()=>{
   if(!open)return;
-  const away=e=>{if(!(root.current?.parentElement||root.current)?.contains(e.target))setOpen(false)};
+  const away=e=>{if(!(root.current?.parentElement||root.current)?.contains(e.target)&&!list.current?.contains(e.target))setOpen(false)};
   document.addEventListener('pointerdown',away);
+  const shut=()=>setOpen(false);
+  if(floating){addEventListener('resize',shut);addEventListener('wheel',shut,{passive:true});addEventListener('scroll',shut,true)}
   const box=list.current.getBoundingClientRect(),clip=root.current.closest('dialog,.table-wrap')?.getBoundingClientRect(),limit=Math.min(innerHeight,clip?clip.bottom:innerHeight);
   setUp(box.bottom>limit&&root.current.getBoundingClientRect().top-box.height>(clip?clip.top:0));
   enabled()[0]?.focus();
-  return()=>document.removeEventListener('pointerdown',away);
+  return()=>{document.removeEventListener('pointerdown',away);if(floating){removeEventListener('resize',shut);removeEventListener('wheel',shut);removeEventListener('scroll',shut,true)}};
+ },[open]);
+ useLayoutEffect(()=>{
+  if(!floating)return;
+  if(!open){setSpot(null);return}
+  const t=trigger.current.getBoundingClientRect(),b=list.current.getBoundingClientRect(),m=8;
+  const left=Math.max(m,Math.min(t.right-b.width,innerWidth-b.width-m));
+  const below=t.bottom+4,above=t.top-4-b.height;
+  setSpot({left,top:below+b.height+m>innerHeight&&above>=m?above:Math.max(m,Math.min(below,innerHeight-b.height-m))});
  },[open]);
  const key=e=>{
   const all=enabled(),at=all.indexOf(document.activeElement);
@@ -59,9 +70,10 @@ export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,
   else if(e.key==='End'){e.preventDefault();all.at(-1)?.focus();}
   else if(e.key==='Tab')setOpen(false);
  };
+ const menuList=open&&<div className={'overflow-menu-list'+(floating?' floating':up?' up':'')} ref={list} style={floating?spot?{left:spot.left,top:spot.top}:{opacity:0}:undefined}><div role="menu" id={id} aria-label={label}>{items.map(({label:text,name,icon:Icon,onSelect,disabled:off})=><button type="button" role="menuitem" key={text} aria-label={name} disabled={off} onClick={()=>{setOpen(false);trigger.current?.focus();onSelect();}}>{Icon&&<Icon size={18} stroke={1.75} aria-hidden="true"/>}{text}</button>)}</div>{note&&<p className="overflow-menu-note">{note}</p>}</div>
  return <span className="overflow-menu" ref={root} onKeyDown={open?key:undefined}>
   <button type="button" ref={trigger} className={text?'link-action':'icon-button small'} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open?id:undefined} disabled={disabled} onClick={()=>setOpen(!open)} onKeyDown={e=>{if(e.key==='ArrowDown'&&!open){e.preventDefault();setOpen(true)}}}><TriggerIcon size={text?18:20} stroke={text?1.75:2} aria-hidden="true"/>{text}{text&&<ChevronDown size={16} stroke={1.75} aria-hidden="true"/>}</button>
-  {open&&<div className={'overflow-menu-list'+(up?' up':'')} ref={list}><div role="menu" id={id} aria-label={label}>{items.map(({label:text,name,icon:Icon,onSelect,disabled:off})=><button type="button" role="menuitem" key={text} aria-label={name} disabled={off} onClick={()=>{setOpen(false);trigger.current?.focus();onSelect();}}>{Icon&&<Icon size={18} stroke={1.75} aria-hidden="true"/>}{text}</button>)}</div>{note&&<p className="overflow-menu-note">{note}</p>}</div>}
+  {open&&(floating?createPortal(menuList,document.body):menuList)}
  </span>;
 }
 
