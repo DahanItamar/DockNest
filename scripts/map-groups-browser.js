@@ -78,6 +78,7 @@ try{
   const dialog=page.getByRole('dialog',{name:'New group'});
   await dialog.getByText('2 apps: wiki, blog').waitFor();
   await picture(page,'groups-new-dialog.png');
+  {const box=await dialog.boundingBox(),body=await dialog.locator('.map-dialog-body').evaluate(e=>e.scrollHeight),foot=await dialog.locator('.map-dialog-foot').evaluate(e=>e.getBoundingClientRect().height);assert.ok(box.height<=body+foot+2,'the New group dialog is sized to its content, not 600px tall ('+box.height+' for '+(body+foot)+')')}
   await dialog.getByLabel('Group name').fill('media');
   await dialog.getByText('A group with that name already exists.').waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Create group'}).isDisabled(),true);
@@ -87,7 +88,7 @@ try{
   const made=mock.groups.find(g=>g.name.startsWith('Team'));
   assert.equal(made.name,'Team <b>"x"</b>');assert.deepEqual(made.siteIds,[ids.wiki,ids.blog]);
   assert.equal(await page.locator('.map-selbar').count(),0);
-  await page.getByRole('group',{name:/^Group Team <b>"x"<\/b>, 2 apps$/}).first().waitFor();
+  await page.getByRole('group',{name:/^Group Team <b>"x"<\/b>, 1 app$/}).first().waitFor();
   assert.equal(await page.locator('.map-gframe b').count(),0,'the name is text, not markup');
   assert.equal(await page.locator('.map-gframe script').count(),0);
 

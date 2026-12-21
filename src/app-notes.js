@@ -38,7 +38,7 @@ appNoteRoutes.get('/sites/:id/note', mayRead, (req, res) => {
 });
 appNoteRoutes.put('/sites/:id/note', requireAdmin, rateLimit('app-notes', 30, 10 * 60_000), (req, res) => {
   const input = schema.parse(req.body), site = activeSite(req.params.id), day = today(), stored = db.prepare('SELECT review_by FROM app_notes WHERE site_id=?').get(site.id)?.review_by ?? null;
-  if (codePoints(input.text) > MAX_NOTE) fail(400, `Keep the note under ${MAX_NOTE.toLocaleString('en-US')} characters.`, 'TOO_LONG');
+  if (codePoints(input.text) > MAX_NOTE) fail(400, `Use up to ${MAX_NOTE.toLocaleString('en-US')} characters.`, 'TOO_LONG');
   if (looksLikeKey(input.text)) fail(400, 'This looks like a private key. Keys do not belong in notes. Use the sealed login note or your password manager.', 'LOOKS_LIKE_KEY');
   if (input.reviewBy !== null) {
     if (!isReal(input.reviewBy)) fail(400, 'Choose a real review date.', 'BAD_DATE');
