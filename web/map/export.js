@@ -25,8 +25,9 @@ export function mapScene(layout,labels={}){
   ...layout.domainPaths.map(path=>({kind:path.stub?'stub':'domain',d:path.d})),
   ...layout.rulePaths.map(path=>({kind:'rule',d:path.d})),
  ];
+ const frames=(layout.frames||[]).map(f=>({x:f.x,y:f.y,w:f.w,h:f.h,name:clip(f.name),caption:f.count+(f.count===1?' app':' apps')}));
  const titles=layout.nowhere.map(head=>({text:clip(head.title),x:head.x+head.w/2,y:head.y+14}));
- return {x:num(layout.x0),y:num(layout.y0),width:num(layout.width),height:num(layout.height),nodes,lines,titles};
+ return {x:num(layout.x0),y:num(layout.y0),width:num(layout.width),height:num(layout.height),nodes,lines,titles,frames};
 }
 
 export const LINE_STYLE={
@@ -48,6 +49,10 @@ export function renderSvg(scene,colors,icons={}){
  for(const line of scene.lines){
   const style=LINE_STYLE[line.kind];
   out.push(`<path d="${esc(line.d)}" fill="none" stroke="${esc(colors[style.color])}" stroke-width="${style.width}"${style.dash?` stroke-dasharray="${style.dash}"`:''} stroke-linecap="round"/>`);
+ }
+ for(const frame of scene.frames){
+  out.push(`<g><title>${esc(frame.name)}</title><rect x="${num(frame.x)}" y="${num(frame.y)}" width="${num(frame.w)}" height="${num(frame.h)}" rx="8" fill="none" stroke="${esc(colors.accent)}" stroke-width="1.5" stroke-dasharray="6 4"/>`);
+  out.push(`<text x="${num(frame.x+10)}" y="${num(frame.y+19)}" font-size="12" font-weight="600" fill="${esc(colors.text)}">${esc(frame.name)}</text><text x="${num(frame.x+frame.w-10)}" y="${num(frame.y+19)}" text-anchor="end" font-size="12" fill="${esc(colors.muted)}">${esc(frame.caption)}</text></g>`);
  }
  for(const title of scene.titles)out.push(`<text x="${num(title.x)}" y="${num(title.y)}" text-anchor="middle" font-size="12" fill="${esc(colors.muted)}">${esc(title.text)}</text>`);
  for(const node of scene.nodes){
@@ -82,7 +87,13 @@ export async function renderPng(scene,colors,icons={}){
   ctx.strokeStyle=colors[style.color];ctx.lineWidth=style.width;ctx.setLineDash(style.dash?style.dash.split(' ').map(Number):[]);
   ctx.stroke(new Path2D(line.d));
  }
- ctx.setLineDash([]);ctx.textAlign='center';
+ ctx.setLineDash([]);
+ for(const frame of scene.frames){
+  ctx.beginPath();ctx.roundRect(frame.x,frame.y,frame.w,frame.h,8);ctx.strokeStyle=colors.accent;ctx.lineWidth=1.5;ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([]);
+  ctx.textAlign='left';ctx.fillStyle=colors.text;ctx.font='600 12px '+colors.font;ctx.fillText(frame.name,frame.x+10,frame.y+19);
+  ctx.textAlign='right';ctx.fillStyle=colors.muted;ctx.font='12px '+colors.font;ctx.fillText(frame.caption,frame.x+frame.w-10,frame.y+19);
+ }
+ ctx.textAlign='center';
  for(const title of scene.titles){ctx.fillStyle=colors.muted;ctx.font='12px '+colors.font;ctx.fillText(title.text,title.x,title.y)}
  const images=Object.fromEntries(await Promise.all(Object.entries(icons).map(async([key,url])=>[key,await load(url)])));
  for(const node of scene.nodes){

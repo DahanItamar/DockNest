@@ -91,7 +91,7 @@ test('the PDF is an attachment that is never cached, audited with ids and flags 
   for (const secret of [SECRET, SERVER_ADDRESS, 'fixture-private-key', 'Contains secrets']) assert.ok(!text.includes(secret), `no ${secret === 'Contains secrets' ? 'secrets mark' : 'secret'} by default`);
   const entry = db.prepare("SELECT actor,target,detail FROM audit_events WHERE action='runbook.pdf' ORDER BY created_at DESC,rowid DESC LIMIT 1").get();
   assert.equal(entry.actor, administrator);
-  assert.deepEqual(JSON.parse(entry.detail), { apps: [...allApps].sort(), include: { addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true } });
+  assert.deepEqual(JSON.parse(entry.detail), { apps: [...allApps].sort(), include: { addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true } });
   const page = await (await request('/runbook')).json();
   assert.deepEqual([page.made, page.outdated, page.madeBy], [true, false, 'Owner 0']);
   for (const table of ['settings', 'audit_events', 'runbook_state', 'jobs']) assert.ok(!JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()).includes('%PDF'), `no PDF kept in ${table}`);
@@ -109,7 +109,7 @@ test('login details need an administrator who re-verified, checked on the server
   for (let page = 1; page <= pages; page++) assert.ok(lines.some(line => line.page === page && line.text.startsWith('Contains secrets')), `page ${page} is marked`);
   assert.ok(!text.includes('fixture-private-key'), 'never the SSH private keys of servers');
   const entry = JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='runbook.pdf' ORDER BY created_at DESC,rowid DESC LIMIT 1").get().detail);
-  assert.deepEqual(entry, { apps: [shop], include: { addresses: true, logins: true, commands: true, tests: true, schedules: true, notes: true } });
+  assert.deepEqual(entry, { apps: [shop], include: { addresses: true, logins: true, commands: true, tests: true, schedules: true, notes: true, appNotes: true } });
   const addressOnly = readText((await pdf({ apps: [shop], include: { addresses: true } })).bytes);
   assert.ok(addressOnly.includes(SERVER_ADDRESS) && !addressOnly.includes(SECRET) && addressOnly.includes('<storage-password>'));
   const withoutCommands = readText((await pdf({ apps: [shop], include: { commands: false } })).bytes);
@@ -245,7 +245,7 @@ test('the emergency kit section says K of N and the labels only when the split i
 });
 
 test('after each Self Backup a redacted copy is written next to the kit and replaces the older one', async () => {
-  assert.deepEqual(COPY_OPTIONS, { addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true });
+  assert.deepEqual(COPY_OPTIONS, { addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true });
   saveSelfBackupSettings({ enabled: false, schedule: '0 3 * * *', timezone: 'UTC', passphrase: randomBytes(32).toString('base64url'), recoverySecretSaved: true }, administrator);
   const copies = () => [...fixture.files.keys()].filter(name => /^\/backups\/BACKUP\/docknest-recovery\/recovery-guide_[0-9TZ_-]+--[0-9a-f-]{36}\.pdf$/.test(name));
   await pdf({ apps: [shop], include: { logins: true, addresses: true } });

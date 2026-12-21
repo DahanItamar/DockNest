@@ -103,7 +103,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  const on=async name=>dialog.getByRole('checkbox',{name:new RegExp('^'+name)}).isChecked();
  assert.equal(await on('Server addresses'),false);assert.equal(await on('Login details'),false);
  assert.equal(await on('Include commands'),true,'Include commands is on by default');
- for(const n of ['Restore test history','Schedules','Your notes'])assert.equal(await on(n),true);
+ for(const n of ['Restore test history','Schedules','Your notes','Notes on each app'])assert.equal(await on(n),true);
  assert.equal(await dialog.locator('.alert-panel').count(),0);
  await noOverflow(page,'dialog');await shot(page,'export-dialog',theme,width,false);
  if(phone){
@@ -134,7 +134,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  release();
  assert.equal((await download).suggestedFilename(),'recovery-guide.pdf');
  await dialogOf(page).waitFor({state:'detached'});
- assert.deepEqual(page.calls.pdf[0].include,{addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true});
+ assert.deepEqual(page.calls.pdf[0].include,{addresses:false,logins:false,commands:true,tests:true,schedules:true,notes:true,appNotes:true});
  assert.equal(page.calls.pdf[0].apps.length,4);
  await page.close();
 
