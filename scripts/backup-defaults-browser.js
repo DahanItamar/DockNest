@@ -354,7 +354,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     await shot('app-schedule-full');
     await app.getByRole('button', { name: 'Save schedule' }).click();
     await app.waitFor({ state: 'detached' });
-    assert.deepEqual(writes, [['incremental', { enabled: false, interval: 4 }], ['policy', { enabled: true, schedule: '0 2 * * *', timezone: 'America/Chicago', retention: 7 }]]);
+    assert.deepEqual(writes, [['policy', { enabled: true, schedule: '0 2 * * *', timezone: 'America/Chicago', retention: 7 }], ['incremental', { enabled: false, interval: 4 }]]);
   } else {
     assert.equal(await appType.getByRole('radio', { name: 'Full' }).isDisabled(), true);
     await app.getByRole('button', { name: 'Save schedule' }).click();
