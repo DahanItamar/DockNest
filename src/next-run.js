@@ -17,8 +17,8 @@ const zones = new Map();
 export function knownZone(zone) {
   if (typeof zone !== 'string' || !zone.trim()) return null;
   if (zones.has(zone)) return zones.get(zone);
-  let known = null;
-  try { known = new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { }
+  let known;
+  try { known = new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { known = null; }
   if (zones.size >= ZONE_MEMO_ENTRIES) zones.clear();
   zones.set(zone, known);
   return known;
@@ -63,22 +63,19 @@ const parserRuns = (schedule, zone, fromMs, toMs) => {
   const runs = [];
   try {
     for (let last = fromMs - 1, next = attemptAfter(schedule, zone, last).getTime(); next > last && next < toMs; last = next, next = attemptAfter(schedule, zone, last).getTime()) runs.push(next);
-  } catch { }
+  } catch { return runs; }
   return runs;
 };
 
 const shiftedRuns = (schedule, zone, gap) => {
   const key = `${schedule}\n${zone}\n${gap.at}`;
   if (gapMemo.has(key)) return gapMemo.get(key);
-  let runs = [];
-  try {
-    const shift = gap.at - gap.wall, after = gap.wall + gap.size - gap.at;
-    const missing = wallSlots(schedule, gap.wall, gap.wall + gap.size).map(wall => wall + shift);
-    const parsed = parserRuns(schedule, zone, gap.at, gap.at + gap.size);
-    const genuine = new Set(wallSlots(schedule, gap.wall + gap.size, gap.wall + 2 * gap.size).map(wall => wall - after));
-    const moved = parsed.filter(at => !genuine.has(at)).length;
-    runs = missing.slice(moved).filter(at => !parsed.includes(at));
-  } catch { }
+  const shift = gap.at - gap.wall, after = gap.wall + gap.size - gap.at;
+  const missing = wallSlots(schedule, gap.wall, gap.wall + gap.size).map(wall => wall + shift);
+  const parsed = parserRuns(schedule, zone, gap.at, gap.at + gap.size);
+  const genuine = new Set(wallSlots(schedule, gap.wall + gap.size, gap.wall + 2 * gap.size).map(wall => wall - after));
+  const moved = parsed.filter(at => !genuine.has(at)).length;
+  const runs = missing.slice(moved).filter(at => !parsed.includes(at));
   if (gapMemo.size >= GAP_MEMO_ENTRIES) gapMemo.clear();
   gapMemo.set(key, runs);
   return runs;
@@ -102,8 +99,7 @@ const steadyAfter = (schedule, zone, fromMs) => {
 };
 
 function resumeAfter(schedule, zone, lastMs, onFailure) {
-  let change = null;
-  try { change = nextClockChange(lastMs, zone); } catch { }
+  const change = nextClockChange(lastMs, zone);
   for (const from of [change, lastMs + MINUTE_MS, lastMs + HOUR_MS, lastMs + 2 * HOUR_MS, lastMs + DAY_MS]) {
     if (from === null) continue;
     try { const next = attemptAfter(schedule, zone, from); if (next.getTime() > lastMs) return next; } catch { if (onFailure && onFailure() === false) return null; }
@@ -111,10 +107,31 @@ function resumeAfter(schedule, zone, lastMs, onFailure) {
   return null;
 }
 
+const repeating = schedule => schedule.trim().split(/\s+/).slice(0, 2).some(field => field.startsWith('*'));
+const fallBacks = (zone, fromMs, toMs) => clockChanges(zone, fromMs - GAP_LOOKBACK_MS, toMs + 1000).filter(change => change.size < 0);
+
+function repeatedRun(schedule, zone, fromMs, next, onFailure) {
+  if (repeating(schedule)) {
+    for (const change of fallBacks(zone, fromMs, next)) {
+      if (change.at > next) continue;
+      const offset = change.wall - change.at + change.size;
+      const at = CronExpressionParser.parse(schedule, { tz: 'UTC', currentDate: new Date(Math.max(fromMs + 1, change.at) + offset - 1) }).next().toDate().getTime() - offset;
+      if (at > fromMs && at < next) return at;
+    }
+    return next;
+  }
+  const repeat = fallBacks(zone, next, next).find(change => next >= change.at && next < change.at - change.size);
+  if (!repeat) return next;
+  const first = next + repeat.size;
+  return first > fromMs ? first : plannedAfter(schedule, zone, next, onFailure);
+}
+
 export function plannedAfter(schedule, zone, fromMs, onFailure) {
   let next = null;
   try { next = attemptAfter(schedule, zone, fromMs).getTime(); } catch { if (onFailure && onFailure() === false) return null; }
   if (next === null || next <= fromMs) next = steadyAfter(schedule, zone, fromMs) ?? resumeAfter(schedule, zone, fromMs, onFailure)?.getTime() ?? null;
+  if (next === null) return null;
+  next = repeatedRun(schedule, zone, fromMs, next, onFailure);
   if (next === null) return null;
   return gapRunBetween(schedule, zone, fromMs, next) ?? next;
 }

@@ -193,6 +193,7 @@ test('a launch on a server whose first app has an unknown schedule time zone tak
   const policy = db.prepare('SELECT timezone,next_run FROM policies WHERE site_id=?').get(siteId);
   assert.equal(policy.timezone, 'Europe/Berlin');
   assert.ok(policy.next_run);
+  assert.equal(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='launch.saved' AND target=?").get(id).detail).timezone, 'Europe/Berlin');
   finishBackups(siteId); await drive();
 });
 

@@ -125,3 +125,15 @@ test('a schedule saved before time zones were required keeps running in UTC', as
   assert.equal(nextRun(siteId), '2027-01-12T02:00:00.000Z');
   assert.equal(invalid(siteId), 0);
 });
+
+test('when the clock goes back, a fixed time runs once at its first occurrence and a repeating schedule keeps running', async () => {
+  const { nextRunAfter } = await import('../src/next-run.js');
+  const runs = (schedule, zone, from, to) => { const out = []; for (let at = Date.parse(from); ;) { const next = nextRunAfter(schedule, zone, new Date(at)).getTime(); if (next >= Date.parse(to)) return out; out.push(new Date(next).toISOString().slice(11, 16)); at = next + 30_000; } };
+  assert.deepEqual(runs('0 2 * * *', 'Antarctica/Troll', '2026-10-24T12:00:00Z', '2026-10-25T12:00:00Z'), ['00:00']);
+  assert.deepEqual(runs('0 0 * * *', 'America/Havana', '2026-10-31T12:00:00Z', '2026-11-01T12:00:00Z'), ['04:00']);
+  assert.deepEqual(runs('*/15 * * * *', 'Pacific/Chatham', '2027-04-03T13:40:00Z', '2027-04-03T15:05:00Z'), ['13:45', '14:00', '14:15', '14:30', '14:45', '15:00']);
+  assert.deepEqual(runs('*/15 * * * *', 'Australia/Lord_Howe', '2027-04-03T14:40:00Z', '2027-04-03T15:35:00Z'), ['14:45', '15:00', '15:15', '15:30']);
+  assert.deepEqual(runs('*/15 * * * *', 'America/New_York', '2026-11-01T05:40:00Z', '2026-11-01T06:20:00Z'), ['05:45', '06:00', '06:15']);
+  assert.deepEqual(runs('0 * * * *', 'America/New_York', '2026-11-01T03:30:00Z', '2026-11-01T07:30:00Z'), ['04:00', '05:00', '06:00', '07:00']);
+  assert.deepEqual(runs('30 1 * * *', 'America/New_York', '2026-10-31T12:00:00Z', '2026-11-01T12:00:00Z'), ['05:30']);
+});

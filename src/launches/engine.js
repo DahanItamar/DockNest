@@ -490,7 +490,7 @@ function saveSite(launch, steps) {
       .run(siteId, testServer ? 1 : 0, testServer?.id ?? null, testServer ? firstDueAt(siteId, 'weekly', launchTransport.now()) : null, reason, at, launch.created_by);
     db.prepare('UPDATE site_launches SET site_id=?,updated_at=? WHERE id=?').run(siteId, at, launch.id);
     setStep(launch.id, 'save', { state: 'done', started_at: at, finished_at: at, attempt: 1 });
-    audit('worker', 'launch.saved', launch.id, { server: launch.server_id, site: siteId, schedule, restoreTests: !!testServer, confirmed: ['exclusiveSources', 'externalReferences', 'cleanShutdown'] });
+    audit('worker', 'launch.saved', launch.id, { server: launch.server_id, site: siteId, schedule, timezone: zone, ...(defaults.zoneUnknown ? { defaultsZoneUnknown: true } : {}), restoreTests: !!testServer, confirmed: ['exclusiveSources', 'externalReferences', 'cleanShutdown'] });
   });
 }
 export const FIRST_BACKUP_TRIES = 200;

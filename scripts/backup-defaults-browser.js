@@ -363,6 +363,43 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   }
   await context.close();
 }
+for (const scheme of ['light', 'dark']) {
+  const legacy = { schedule: '0 2 * * *', timezone: 'Asia/Jerusalem', retention: 7 }, puts = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', colorScheme: scheme, timezoneId: 'America/Chicago' });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(theme => localStorage.setItem('docknest-theme', theme), scheme);
+  await page.route('**/api/**', route => {
+    const endpoint = new URL(route.request().url()).pathname, method = route.request().method();
+    if (endpoint === '/api/auth/status') return route.fulfill({ json: { authenticated: true, csrfToken: 'fixture', user: { name: 'UI Reviewer', role: 'admin' }, serverTime: Date.now(), idleExpiresAt: Date.now() + 1800000, absoluteExpiresAt: Date.now() + 28800000 } });
+    if (endpoint === '/api/state') return route.fulfill({ json: state });
+    if (endpoint === '/api/settings/backup-defaults/preview') return route.fulfill({ json: previewRuns(route.request().postDataJSON(), 3, new Date('2026-11-28T12:00:00Z')) });
+    if (endpoint === '/api/settings/backup-defaults') {
+      if (method === 'PUT') { puts.push(route.request().postDataJSON()); return route.fulfill({ json: { ...puts.at(-1), saved: true } }); }
+      return route.fulfill({ json: { startAs: 'full', full: legacy, incremental: { ...legacy, interval: 6 }, saved: false, zoneUnknown: true } });
+    }
+    if (endpoint === '/api/settings/parallel-jobs') return route.fulfill({ json: { maxJobs: 1 } });
+    if (endpoint === '/api/settings/nas') return route.fulfill({ json: { synology: false, unraid: false } });
+    if (endpoint === '/api/storage-targets') return route.fulfill({ json: { targets: [], active: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(base + '/');
+  await page.getByRole('button', { name: 'Open account preferences' }).click();
+  const row = page.locator('.bd-row').first();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const card = page.getByRole('dialog', { name: 'Backup defaults' });
+  const warning = card.locator('.alert-panel', { hasText: 'Choose a default time zone' });
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /Your saved default time zone is not known on this server. New apps cannot be added and launches use the server's time zone until you choose one./);
+  if (shots) await card.screenshot({ path: path.join(shots, `defaults-zone-unknown-1280-${scheme}.png`) });
+  const save = card.getByRole('button', { name: 'Save defaults' });
+  assert.equal(await save.isDisabled(), false, 'the defaults can be saved again without another change');
+  await save.click();
+  await card.waitFor({ state: 'detached' });
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].full.timezone, 'Asia/Jerusalem');
+  await context.close();
+}
 await browser.close();
 assert.deepEqual(errors, []);
 console.log('Backup defaults browser checks passed.');

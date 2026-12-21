@@ -285,13 +285,13 @@ test('a run inside a half-hour spring-forward gap is planned, shifted like the s
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
-test('when the clock goes back over a planned time, the calendar shows the run the scheduler makes', async () => {
+test('when the clock goes back over a planned time, it runs once at the first occurrence, in the calendar and the scheduler', async () => {
   const { nextRunAfter } = await import('../src/next-run.js');
   policy('blog', '0 0 * * *', 'America/Havana');
   const now = Date.parse('2026-10-25T00:00:00Z');
   const runs = calendarDay({ date: '2026-11-01', tz: 'America/Havana' }, now).items.filter(item => item.siteName === 'blog').map(item => item.at);
   assert.deepEqual(runs, [nextRunAfter('0 0 * * *', 'America/Havana', new Date('2026-10-31T04:00:30Z')).toISOString()]);
-  assert.deepEqual(runs, ['2026-11-01T05:00:00.000Z']);
+  assert.deepEqual(runs, ['2026-11-01T04:00:00.000Z']);
   assert.equal(day(calendarRange({ from: '2026-10-31', to: '2026-11-02', tz: 'America/Havana' }, now), '2026-11-01').planned, calendarDay({ date: '2026-11-01', tz: 'America/Havana' }, now).items.length);
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
