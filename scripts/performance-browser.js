@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5174';
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const records=[];
 try{
  for(const authenticated of [false,true]){
@@ -14,6 +14,7 @@ try{
    new PerformanceObserver(list=>window.__perf.longTasks.push(...list.getEntries().map(e=>e.duration))).observe({type:'longtask',buffered:true});
    new PerformanceObserver(list=>{window.__perf.lcp=list.getEntries().at(-1)?.startTime||0;}).observe({type:'largest-contentful-paint',buffered:true});
   });
+  await page.route('**/api/auth/activity',route=>route.fulfill({json:{}}));
   await page.route('**/api/auth/status',route=>route.fulfill({json:{authenticated,csrfToken:'fixture',user:{id:'admin',name:'Administrator',role:'admin'}}}));
   await page.route('**/api/state',route=>route.fulfill({json:{servers:[],sites:[],backups:[],jobs:[],policies:[],audit:[],storage:{}}}));
   const cdp=await page.context().newCDPSession(page);

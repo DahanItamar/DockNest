@@ -87,7 +87,7 @@ try {
     await page.getByRole('heading', { name: 'Notification center' }).waitFor();
     await page.locator('.nc-toolbar').first().waitFor();
     await page.getByRole('banner').getByRole('button', { name: /unread/ }).waitFor({ timeout: 9000 });
-    assert.ok(await page.locator('.nc-row').count() >= 8, 'rows listed');
+    await page.locator('.nc-row').nth(7).waitFor();
     await shot(page, 'v2-center', scheme, width);
     await folder(page, /^Needs action/);
     await page.waitForTimeout(400);

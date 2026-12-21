@@ -30,7 +30,7 @@ PLAN.forEach(([chain, position, bytes], index) => {
 });
 PLAN.forEach(([chain, position, bytes], index) => {
   const total = PLAN.filter(item => item[0] === chain).length;
-  meta[ids[index]] = { backupKind: position === 0 ? 'full' : 'incremental', chainId: CHAIN_IDS[chain], parentId: position === 0 ? null : ids[index - 1], chainPosition: position, chainLength: total, dependents: total - 1 - position, size: bytes };
+  meta[ids[index]] = { backupKind: position === 0 ? 'full' : 'incremental', chainId: CHAIN_IDS[chain], parentId: position === 0 ? null : ids[index - 1], chainPosition: position, chainLength: total, chainInterval: 6, dependents: total - 1 - position, size: bytes };
 });
 const server = app.listen(port, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${port}`, shots = process.env.SHOTS_DIR;
@@ -104,7 +104,7 @@ async function reveal(page, name) {
   throw new Error('not found: ' + name);
 }
 const wide = { width: 1280, height: 900 }, phone = { width: 390, height: 844 };
-const openSiteDialog = async (page, site, name) => { await page.locator('.site-card', { hasText: site }).getByRole('button', { name: /^Change backup type for/ }).click(); const dialog = page.getByRole('dialog', { name }); await dialog.locator('.choice-disclose').click(); return dialog; };
+const openSiteDialog = async (page, site, name, edit = false) => { await page.locator('.site-card', { hasText: site }).getByRole('button', { name: /^Change backup type for/ }).click(); const dialog = page.getByRole('dialog', { name }); await dialog.locator('.choice-plan').waitFor(); if (edit) { await dialog.getByLabel('Automatic backups').check(); await dialog.locator('.choice-disclose').click(); } return dialog; };
 const openGroup = async page => { await page.locator('details.backup-group', { hasText: SITE }).locator('summary').click(); };
 
 try {
@@ -125,7 +125,7 @@ try {
       assert.equal(await dialog.getByLabel('Full backup every').count(), 0, label + ': interval shown with Incremental only');
       await shot(page, 'setting-off-' + tag);
       await dialog.getByRole('button', { name: 'Cancel' }).click(); await dialog.waitFor({ state: 'detached' });
-      dialog = await openSiteDialog(page, SITE, 'Backup schedule');
+      dialog = await openSiteDialog(page, SITE, 'Backup schedule', true);
       await dialog.getByRole('radio', { name: 'Incremental' }).waitFor();
       assert.equal(await dialog.getByRole('radio', { name: 'Incremental' }).isChecked(), true, label);
       assert.equal(await dialog.getByLabel('Full backup every').inputValue(), '7', label + ': 6 increments = every 7 backups');
@@ -137,7 +137,7 @@ try {
       await context.close();
       const second = await open(viewport, scheme, { settings: fallback });
       await go(second.page, viewport, 'Apps & Schedules');
-      dialog = await openSiteDialog(second.page, SITE, 'Backup schedule');
+      dialog = await openSiteDialog(second.page, SITE, 'Backup schedule', true);
       await dialog.locator('.choice-facts dd', { hasText: 'Full (starts this plan)' }).waitFor();
       await shot(second.page, 'setting-fallback-' + tag);
       await second.context.close();
@@ -145,7 +145,7 @@ try {
     {
       const { context, page, calls } = await open(viewport, scheme, { onApi: ({ path, method, route }) => { if (method === 'PUT' && /incremental$/.test(path) && refuse.length) return route.fulfill({ status: 409, json: { error: 'x', code: refuse.shift() } }); } });
       await go(page, viewport, 'Apps & Schedules');
-      const dialog = await openSiteDialog(page, SITE, 'Backup schedule');
+      const dialog = await openSiteDialog(page, SITE, 'Backup schedule', true);
       const input = dialog.getByLabel('Full backup every');
       await input.fill('1'); await input.blur();
       assert.equal(await input.getAttribute('aria-invalid'), 'true', label + ': interval below 2 refused in the page');
