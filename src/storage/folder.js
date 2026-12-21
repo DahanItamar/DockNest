@@ -41,11 +41,11 @@ function shared(operation, value, run = () => folderReads[operation](value)) {
   }
   return bounded(reading.get(key));
 }
-const newestRecorded = targetId => db.prepare("SELECT path FROM (SELECT path,captured_at AS at FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed) UNION ALL SELECT path,verified_at FROM backup_copies WHERE target_id=? AND status='verified' UNION ALL SELECT path,finished_at FROM manager_backups WHERE target_id=? AND status='completed' AND path IS NOT NULL) ORDER BY at DESC LIMIT ?").all('folder:' + targetId + ':%', targetId, targetId, folderReads.recordedChecks).map(row => row.path);
+const newestRecorded = targetId => db.prepare("SELECT path FROM (SELECT path,captured_at AS at FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed) UNION ALL SELECT path,verified_at FROM backup_copies WHERE target_id=? AND status='verified' AND delete_state IS NULL UNION ALL SELECT path,finished_at FROM manager_backups WHERE target_id=? AND status='completed' AND path IS NOT NULL) ORDER BY at DESC LIMIT ?").all('folder:' + targetId + ':%', targetId, targetId, folderReads.recordedChecks).map(row => row.path);
 async function recordedFilePresent(options, base) {
   const recorded = newestRecorded(options.id), prefix = 'folder:' + options.id + ':';
   if (!recorded.length) return null;
-  const files = recorded.flatMap(file => { try { return [path.join(base, ...resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : '').split('/').filter(Boolean))]; } catch { return []; } });
+  const files = recorded.flatMap(file => { try { const found = path.join(base, ...resolve(options, String(file).startsWith(prefix) ? file.slice(prefix.length) : '').split('/').filter(Boolean)); return [found, found + '.deleting']; } catch { return []; } });
   let next = 0, running = 0, settled = false;
   const checks = new Promise((done, fail) => {
     const finish = (settle, value) => { if (!settled) { settled = true; settle(value); } };

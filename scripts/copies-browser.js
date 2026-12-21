@@ -154,7 +154,7 @@ try {
   {
     const refused = [];
     const { context, page, calls } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
-      if (/^\/sites\/site-1\/storage$/.test(path) && method === 'PUT' && refused.length) return route.fulfill({ status: 400, json: { error: 'x', code: refused.shift() } });
+      if (/^\/sites\/site-1\/storage$/.test(path) && method === 'PUT' && refused.length) { const next = refused.shift(); return route.fulfill({ status: 400, json: typeof next === 'string' ? { error: 'x', code: next } : next }); }
     } });
     await go(page, wide, 'Apps & Schedules');
     for (const code of ['copy_equals_main', 'duplicate_copy', 'too_many_copies', 'unknown_destination', 'invalid_retention']) {
@@ -173,13 +173,16 @@ try {
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await dialog.waitFor({ state: 'detached' });
     }
-    refused.push('copy_equals_main');
+    refused.push({ error: 'x', code: 'copy_equals_main', copyName: 'Office USB disk', mainName: 'Office NAS' });
     await page.locator('.site-card', { hasText: LONG_SITE }).getByRole('button', { name: /^Change storage for/ }).click();
     let dialog = page.getByRole('dialog', { name: 'App storage' });
     await dialog.getByLabel('Main destination').waitFor();
     await dialog.getByLabel('Main destination').selectOption('t2');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await dialog.getByRole('alert').waitFor();
+    const named = await dialog.getByRole('alert').innerText();
+    assert.match(named, /"Office USB disk" and the main destination "Office NAS" use the same folder/);
+    assert.match(named, /Remove the copy on "Office USB disk" from this app, or choose a destination on another folder/);
     assert.deepEqual(calls.filter(c => c.method === 'PUT').at(-1).body.mainTargetId, 't2');
     await shot(page, 'storage-dialog-error-1280-light');
     await dialog.getByLabel('Main destination').selectOption('');

@@ -12,6 +12,18 @@ import {
   sourceUsable
 } from '../web/copies/model.js';
 
+test('a main and a copy, or two copies, on the same folder are named in the error', () => {
+  assert.deepEqual(storageError({ code: 'copy_equals_main', data: { copyName: 'USB disk', mainName: 'NAS share' } }), {
+    reason: '"USB disk" and the main destination "NAS share" use the same folder.',
+    action: 'Remove the copy on "USB disk" from this app, or choose a destination on another folder.'
+  });
+  assert.deepEqual(storageError({ code: 'duplicate_copy', data: { copyName: 'USB disk', otherName: 'Backup folder' } }), {
+    reason: '"Backup folder" and "USB disk" use the same folder.',
+    action: 'Keep only one of them as a copy, or choose a destination on another folder.'
+  });
+  assert.deepEqual(storageError({ code: 'copy_equals_main', data: {} }), STORAGE_ERRORS.copy_equals_main);
+});
+
 test('storageError maps known error codes and falls back cleanly', () => {
   for (const [code, expected] of Object.entries(STORAGE_ERRORS)) {
     assert.deepEqual(storageError({ code, message: 'ignored' }), expected);
@@ -293,4 +305,11 @@ test('removalAdvice says when copies wait for the destination settings and when 
   const both = removalAdvice({ copies: 3, copiesDeleting: 3, copiesNotDeleted: 3, copiesDestinationUnavailable: 1, copyForSites: [] });
   assert.match(both.steps, /^DockNest cannot delete 1 copy here because .* DockNest could not delete 2 copies here\. /);
   assert.doesNotMatch(both.steps, /Remove the destination again/);
+});
+
+test('copies kept while another destination that may share the storage is offline name that destination and the way out', () => {
+  const base = { copies: 2, copiesDeleting: 2, copiesNotDeleted: 2, copiesDestinationUnavailable: 0, copiesWaitingForOther: 2, mainForSites: [], copyForSites: [], mainBackups: 0, isDefault: false };
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'a', name: 'USB disk', folder: true }] }).steps, 'DockNest keeps 2 copies here until it can reach "USB disk", which may hold the main backups in the same place. Reconnect "USB disk", or if it is gone for good select Remove the records only on "USB disk".');
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'b', name: 'Offsite box', folder: false }] }).steps, 'DockNest keeps 2 copies here until it can reach "Offsite box", which may hold the main backups in the same place. Reconnect "Offsite box", or if it is gone for good delete those copy files on this storage yourself.');
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'a', name: 'USB disk', folder: true }] }).deleteLabel, 'Try deleting again');
 });
