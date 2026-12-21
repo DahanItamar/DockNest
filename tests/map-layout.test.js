@@ -50,11 +50,52 @@ test('a server nudged on the Apps layer does not overlap anything after switchin
   for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${every[i].id} overlaps ${every[j].id}`);
  }
 });
+const crossings=(l,lines)=>{
+ const cards=[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...(l.docknest?[l.docknest]:[])],found=[];
+ for(const {p,ends} of lines)for(const seg of p.points.slice(1).map((q,i)=>[p.points[i],q]))for(const card of cards){
+  if(ends.includes(card.id))continue;
+  const [[x1,y1],[x2,y2]]=seg;
+  if(Math.min(x1,x2)<card.x+card.w-0.5&&Math.max(x1,x2)>card.x+0.5&&Math.min(y1,y2)<card.y+card.h-0.5&&Math.max(y1,y2)>card.y+0.5)found.push(`${ends.join('->')} crosses ${card.id}`);
+ }
+ return found;
+};
+const linesOf=l=>[...l.backupPaths.map(p=>({p,ends:[p.id,p.storageId]})),...l.linkPaths.map(p=>({p,ends:[p.a,p.b]})),...l.paths.map(p=>({p,ends:[p.id,p.serverId]})),...l.rulePaths.map(p=>({p,ends:[p.sourceId,p.channelId,'docknest'].filter(Boolean)}))];
+test('with several columns no line crosses a card and every layer keeps the server places',()=>{
+ const {servers,sites}=make(4,6),storage=storageFor(sites),links=[{id:'l1',a:sites[0].id,b:sites.at(-1).id,kind:'db'},{id:'l2',a:sites[1].id,b:sites[2].id,kind:'net'},{id:'l3',a:sites[3].id,b:sites.at(-2).id,kind:'net'}];
+ const alerts={channels:[{id:'c1',name:'C1'},{id:'c2',name:'C2'}],rules:[{id:'r1',channelId:'c1',sourceKind:'docknest'},{id:'r2',channelId:'c1',sourceKind:'server',sourceId:servers[1].id},{id:'r3',channelId:'c2',sourceKind:'site',sourceId:sites[0].id},{id:'r4',channelId:'c2',sourceKind:'site',sourceId:sites.at(-3).id}]};
+ const apps=layoutMap(servers,sites),backups=layoutMap(servers,sites,storage),full=layoutMap(servers,sites,{...storage,links,alerts}),places=l=>l.servers.map(n=>[n.id,n.x,n.y].join());
+ assert.ok(new Set(apps.servers.map(n=>n.x)).size>=2,'at least two columns');
+ assert.deepEqual(places(backups),places(apps));
+ const linked=layoutMap(servers,sites,{links});
+ assert.deepEqual(places(linked),places(apps));
+ const shifted=full.servers.map((n,i)=>[n.x-apps.servers[i].x,n.y-apps.servers[i].y]);
+ assert.ok(shifted.every(([dx,dy])=>dx===0&&dy===shifted[0][1]),'the Alerts layer keeps every server column and moves all servers down by the same band');
+ assert.equal(full.linkPaths.length,links.length);
+ assert.equal(full.backupPaths.length,Object.keys(storage.backupOf).length);
+ for(const l of [backups,full]){
+  const all=[...l.servers,...l.sites,...l.storage,...l.alerts];
+  for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i].block,all[j].block),`${all[i].id} overlaps ${all[j].id}`);
+  assert.deepEqual(crossings(l,l.backupPaths.map(p=>({p,ends:[p.id,p.storageId]}))),[]);
+  assert.deepEqual(crossings(l,l.linkPaths.map(p=>({p,ends:[p.a,p.b]}))),[]);
+ }
+});
+test('linked apps at the same height in different columns get a line without failing',()=>{
+ const servers=[{id:'a',name:'a'},{id:'b',name:'b'}],sites=['a','b'].flatMap(serverId=>Array.from({length:6},(_,i)=>({id:serverId+i,serverId,name:'app-'+i}))),links=[{id:'l',a:'a0',b:'b0',kind:'db'}];
+ const l=layoutMap(servers,sites,{links});
+ assert.equal(new Set(l.servers.map(n=>n.x)).size,2,'the two servers sit in two columns');
+ const [from,to]=['a0','b0'].map(id=>l.sites.find(n=>n.id===id));
+ assert.equal(from.out.y,to.out.y,'the linked apps sit at the same height');
+ assert.equal(l.linkPaths.length,1);
+ const [first,last]=[l.linkPaths[0].points[0],l.linkPaths[0].points.at(-1)];
+ assert.deepEqual([first[0],first[1]],[from.out.x,from.out.y],'the line starts at the app\'s own port');
+ assert.deepEqual([last[0],last[1]],[to.out.x,to.out.y]);
+ assert.deepEqual(crossings(l,l.linkPaths.map(p=>({p,ends:[p.a,p.b]}))),[]);
+});
 const segments=p=>p.points.slice(1).map((q,i)=>[p.points[i],q]);
 const inside=(pt,r)=>pt[0]>r.x+0.5&&pt[0]<r.x+r.w-0.5&&pt[1]>r.y+0.5&&pt[1]<r.y+r.h-0.5;
 const hitsRect=(seg,r)=>{const [[x1,y1],[x2,y2]]=seg,minx=Math.min(x1,x2),maxx=Math.max(x1,x2),miny=Math.min(y1,y2),maxy=Math.max(y1,y2);return minx<r.x+r.w-0.5&&maxx>r.x+0.5&&miny<r.y+r.h-0.5&&maxy>r.y+0.5};
 test('lines never cross another card (they are smooth curves, so a label may be touched)',()=>{
- const {servers,sites}=make(1,7),l=layoutMap(servers,sites,storageFor(sites)),blocks=[...l.servers,...l.sites,...l.storage].map(n=>({id:n.id,x:n.x,y:n.y,w:n.w,h:n.h}));
+ const {servers,sites}=make(10,7),l=layoutMap(servers,sites,storageFor(sites)),blocks=[...l.servers,...l.sites,...l.storage].map(n=>({id:n.id,x:n.x,y:n.y,w:n.w,h:n.h}));
  const lines=[...l.paths.map(p=>({p,from:p.serverId,to:p.id})),...l.backupPaths.map(p=>({p,from:p.id,to:p.storageId}))];
  assert.ok(lines.length>0);
  for(const {p,from,to} of lines)for(const seg of segments(p))for(const b of blocks){

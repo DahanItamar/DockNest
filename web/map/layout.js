@@ -125,7 +125,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
    node={id:g.server.id,x:serverX+ox,y:y+(height-block)/2,w:m.serverS,h:m.serverS};
    node.block={x:node.x+node.w/2-m.labelW.server/2,y:node.y,w:m.labelW.server,h:block};node.alertOut={x:node.x+node.w,y:node.y+m.serverS/2};
    if(mineD.length)node.in={x:node.x,y:node.y+m.serverS/2};
-   out.servers.push(node);
+   node.col=col;out.servers.push(node);
    placeRoots(mineD,y+(height-domStack)/2,n=>{const ep=edgePath([n.out.x,n.cy],[node.in.x,node.in.y]);out.domainPaths.push({id:n.id,serverId:node.id,...(n.pending?{pending:true}:{}),points:ep.points,d:ep.d})});
   }
   let top=y+(height-stack)/2;
@@ -133,7 +133,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
    top+=room[index].before;
    const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX+ox,y:top,w:m.siteS,h:m.siteS,cy};
    rect.block={x:siteX+ox+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
-   rect.in={x:siteX+ox,y:cy};rect.out={x:colRight+ox,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;
+   rect.in={x:siteX+ox,y:cy};rect.out={x:colRight+ox,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;rect.col=col;
    (g.server?out.sites:out.unassigned).push(rect);
    if(node){
     const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX+ox,ep=edgePath([x1,y1],[x2-14,cy]);
@@ -144,6 +144,18 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   colY[col]+=height+m.groupGap;
  }
  ox=0;y=Math.max(...colY);
+ const busTop=Math.max(...colY)-m.groupGap+24,busLanes=new Map(),busLane=k=>{if(!busLanes.has(k))busLanes.set(k,busLanes.size);return busLanes.get(k)};
+ const gutterX=c=>(colRight+c*colStep+(m.labelW.site-m.siteS)/2+(c+1)*colStep+serverX+(m.serverS-m.labelW.server)/2)/2;
+ let busBottom=0;
+ const east=(src,p,tin,key)=>{
+  const c=src?.col;
+  if(cols===1||c===undefined||c===cols-1)return edgePath([p.x,p.y],[tin.x-14,tin.y]);
+  const k=busLane(key),by=busTop+k*8,ex=Math.min(rightEdge+(m.labelW.site-m.siteS)/2+12+k*6,tin.x-40);
+  const gx=src.w===m.serverS&&!src.out?src.x+src.w+m.serverGap/2:gutterX(c)+((k%5)-2)*3;
+  busBottom=Math.max(busBottom,by);
+  const points=[[p.x,p.y],[gx,p.y],[gx,by],[ex,by],[ex,tin.y],[tin.x-14,tin.y]];
+  return {points,d:elbow(points,8)};
+ };
  for(const [kind,title] of [['nowhere','Points nowhere'],['unplaced','Not placed yet']]){
   const list=doms.filter(d=>isRoot(d)&&(!d.serverId||!serverIds.has(d.serverId))).filter(d=>(d.loose||'unplaced')===kind);
   if(!list.length)continue;
@@ -163,10 +175,16 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  }
  for(const s of all){
   const t=s.backupId&&out.storage.find(n=>n.id===s.backupId);if(!t)continue;
-  const ep=edgePath([s.out.x,s.out.y],[t.in.x-14,t.in.y]);
+  const ep=east(s,s.out,t.in,'storage:'+t.id);
   out.backupPaths.push({id:s.id,storageId:t.id,points:ep.points,d:ep.d});
  }
- if(links.length){
+ if(links.length&&cols>1){
+  const by=Object.fromEntries(all.map(r=>[r.id,r]));
+  for(const l of links.filter(l=>by[l.a]&&by[l.b])){const a=by[l.a],b=by[l.b],k=busLane('link:'+l.id),gA=a.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(a.col)+((k%5)-2)*3,gB=b.col===cols-1?rightEdge+m.linkBase+(k%6)*m.linkLane:gutterX(b.col)+((k%5)-2)*3;
+   const pts=a.col===b.col?[[a.out.x,a.out.y],[gA,a.out.y],[gA,b.out.y],[b.out.x,b.out.y]]:[[a.out.x,a.out.y],[gA,a.out.y],[gA,busTop+k*8],[gB,busTop+k*8],[gB,b.out.y],[b.out.x,b.out.y]];busBottom=Math.max(busBottom,busTop+k*8);
+   out.linkPaths.push({id:l.id,a:l.a,b:l.b,kind:l.kind,points:pts,d:elbow(pts,8)})}
+ }
+ if(links.length&&cols===1){
   const by=Object.fromEntries(all.map(r=>[r.id,r])),ok=links.filter(l=>by[l.a]&&by[l.b]),yAt={};
   for(const r of all){
    const mine=ok.filter(l=>l.a===r.id||l.b===r.id).map(l=>{const o=by[l.a===r.id?l.b:l.a];return {l,d:o.out.y-r.out.y}});
@@ -192,7 +210,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   const ax0=storageX+m.storageS+40,gxOf=(r,src,i)=>r.sourceKind==='docknest'?dn.x+dn.w+48:r.sourceKind==='server'?src.x+src.w+40+(i%6)*4:src.alertOut.x+lane[i%8];
   const placed=rules.map(r=>({r,src:srcOf(r)})).filter(x=>x.src).map((x,i)=>({...x,gx:gxOf(x.r,x.src,i)})).sort((a,b)=>a.gx-b.gx||a.src.alertOut.y-b.src.alertOut.y||(String(a.r.id)<String(b.r.id)?-1:1));
   const bundled=rules.length>6,mine=n=>placed.filter(p=>p.r.channelId===n.id);
-  const rt=(s0,node)=>edgePath([s0.x,s0.y],[node.in.x-14,node.in.y]);
+  const rt=(s0,node,src)=>east(src,s0,node.in,'alert:'+node.id);
   out.bundled=bundled;
   if(bundled){
    const used=out.alerts.filter(n=>mine(n).length),step=Math.min(6,Math.floor(56/Math.max(1,used.length)));
@@ -201,12 +219,13 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   }else{
    const step=Math.min(6,Math.floor(56/Math.max(1,placed.length)));
    placed.forEach(({r,src,gx},k)=>{
-    const node=out.alerts.find(n=>n.id===r.channelId),ep=rt(src.alertOut,node);node.count=(node.count||0)+1;
+    const node=out.alerts.find(n=>n.id===r.channelId),ep=rt(src.alertOut,node,src);node.count=(node.count||0)+1;
     out.rulePaths.push({id:r.id,ruleId:r.id,channelId:r.channelId,sourceKind:r.sourceKind,sourceId:r.sourceId,points:ep.points,d:ep.d});
    });
   }
   out.width=alertX+m.alertS+m.pad;
  }
+ if(busBottom)bottom=Math.max(bottom,busBottom+m.pad);
  out.height=bottom;out.x0=0;out.y0=0;
  const pos=opts.positions||{};
  const nodes=[...out.servers.map(n=>['server:'+n.id,n]),...[...out.sites,...out.unassigned].map(n=>['site:'+n.id,n]),...out.storage.map(n=>['storage:'+n.id,n]),...out.alerts.map(n=>['alert:'+n.id,n]),...out.domains.map(n=>['domain:'+n.id,n]),...(out.docknest?[['docknest:root',out.docknest]]:[])];
