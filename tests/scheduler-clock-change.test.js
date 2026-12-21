@@ -55,3 +55,27 @@ test('a genuinely missed run next to a half-hour clock change still raises a mis
   tickScheduler(new Date('2027-04-02T17:00:00Z'));
   assert.equal(db.prepare("SELECT count(*) AS n FROM audit_events WHERE action='backup.missed' AND target=?").get(siteId).n, 1);
 });
+
+test('a run inside a half-hour spring-forward gap moves forward by the gap, like in one-hour zones', async () => {
+  const { nextRunAfter } = await import('../src/next-run.js');
+  const after = (schedule, zone, from) => nextRunAfter(schedule, zone, new Date(from)).toISOString();
+  assert.equal(after('0 2 * * *', 'America/New_York', '2027-03-13T12:00:00Z'), '2027-03-14T07:00:00.000Z');
+  assert.equal(after('30 2 * * *', 'America/New_York', '2027-03-13T12:00:00Z'), '2027-03-14T07:30:00.000Z');
+  assert.equal(after('0 2 * * *', 'Australia/Lord_Howe', '2027-10-02T12:00:00Z'), '2027-10-02T15:30:00.000Z');
+  assert.equal(after('15 2 * * *', 'Australia/Lord_Howe', '2027-10-02T12:00:00Z'), '2027-10-02T15:45:00.000Z');
+  assert.equal(after('0 2 * * 0', 'Australia/Lord_Howe', '2027-10-01T12:00:00Z'), '2027-10-02T15:30:00.000Z');
+  assert.equal(after('0,15 2 * * *', 'Australia/Lord_Howe', '2027-10-02T15:30:00Z'), '2027-10-02T15:45:00.000Z');
+  assert.equal(after('0 2 * * *', 'Australia/Lord_Howe', '2027-10-02T15:30:00Z'), '2027-10-03T15:00:00.000Z');
+  assert.equal(after('45 2 * * *', 'Australia/Lord_Howe', '2027-10-02T12:00:00Z'), '2027-10-02T15:45:00.000Z');
+});
+
+test('the scheduler backs up on the half-hour spring-forward day instead of skipping it', () => {
+  const siteId = plannedSite('0 2 * * *', 'Australia/Lord_Howe', '2027-10-01T15:30:00.000Z');
+  tickScheduler(new Date('2027-10-01T15:31:00Z'));
+  assert.equal(nextRun(siteId), '2027-10-02T15:30:00.000Z');
+  db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE site_id=?").run('2027-10-01T15:35:00.000Z', siteId);
+  tickScheduler(new Date('2027-10-02T15:31:00Z'));
+  assert.equal(queued(siteId), 2);
+  assert.equal(nextRun(siteId), '2027-10-03T15:00:00.000Z');
+  assert.equal(invalid(siteId), 0);
+});

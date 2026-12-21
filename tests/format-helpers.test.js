@@ -26,3 +26,12 @@ test('timeZoneOptions includes the requested zone without duplicates',()=>{
  assert.ok(zones.includes('America/Phoenix'));
  assert.equal(zones.length,new Set(zones).size);
 });
+
+test('shortText cuts long text at a word and marks the cut with an ellipsis',async()=>{
+ const {shortText}=await import('../shared/plain-text.js');
+ assert.equal(shortText('Target is full',160),'Target is full');
+ assert.equal(shortText('one two three four',9),'one two…');
+ assert.equal(shortText('one two, three',8),'one two…');
+ assert.equal(shortText('abcdefghijklmnop',5),'abcde…');
+ assert.equal(shortText('line one\nline two',160),'line one line two');
+});

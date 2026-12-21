@@ -76,8 +76,8 @@ test('a month view counts results by worst state and plans only future days', ()
   const body = calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW);
   assert.equal(body.days.length, 42);
   assert.equal(body.today, '2026-12-20');
-  assert.deepEqual(day(body, '2026-12-14'), { date: '2026-12-14', succeeded: 2, failed: 1, review: 0, planned: 0 });
-  assert.deepEqual(day(body, '2026-12-18'), { date: '2026-12-18', succeeded: 0, failed: 0, review: 1, planned: 0 });
+  assert.deepEqual(day(body, '2026-12-14'), { date: '2026-12-14', succeeded: 2, failed: 1, review: 0, planned: 0, capped: false });
+  assert.deepEqual(day(body, '2026-12-18'), { date: '2026-12-18', succeeded: 0, failed: 0, review: 1, planned: 0, capped: false });
   assert.equal(day(body, '2026-12-15').succeeded, 0);
   assert.equal(day(body, '2026-12-19').planned, 0);
   assert.equal(day(body, '2026-12-20').planned, 0);
@@ -259,12 +259,72 @@ test('a half-hour daylight saving change does not stop the planned runs', () => 
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
 });
 
-test('a stored schedule zone this server does not know is planned in UTC and reported as UTC', () => {
+test('a stored schedule zone this server does not know is not planned, and the app is named instead', () => {
   policy('blog', '0 3 * * *', 'Mars/Base');
-  const blog = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW).items.find(item => item.siteName === 'blog');
-  assert.equal(blog.at, '2026-12-21T03:00:00.000Z');
-  assert.equal(blog.timezone, 'UTC');
+  const listed = calendarDay({ date: '2026-12-21', tz: 'UTC' }, NOW);
+  assert.equal(listed.items.some(item => item.siteName === 'blog'), false, 'no run is guessed in UTC');
+  assert.deepEqual(listed.unplanned, [{ siteId: sites.blog, siteName: 'blog', serverName: 'server-b', reason: 'unknown_zone' }]);
+  const month = calendarRange({ from: '2026-12-21', to: '2026-12-22', tz: 'UTC' }, NOW);
+  assert.equal(day(month, '2026-12-21').planned, 2);
+  assert.deepEqual(month.unplanned.map(entry => [entry.siteName, entry.reason]), [['blog', 'unknown_zone']]);
+  db.prepare('UPDATE policies SET timezone=?,schedule=? WHERE site_id=?').run('UTC', 'not a schedule', sites.blog);
+  assert.deepEqual(calendarRange({ from: '2026-12-21', to: '2026-12-22', tz: 'UTC' }, NOW).unplanned.map(entry => [entry.siteName, entry.reason]), [['blog', 'invalid_schedule']]);
   db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('a run inside a half-hour spring-forward gap is planned, shifted like the scheduler runs it', () => {
+  policy('blog', '0 2 * * *', 'Australia/Lord_Howe');
+  const now = Date.parse('2027-09-29T00:00:00Z');
+  const body = calendarRange({ from: '2027-09-29', to: '2027-10-06', tz: 'UTC' }, now);
+  for (const date of ['2027-09-30', '2027-10-01', '2027-10-02', '2027-10-03', '2027-10-04']) {
+    const listed = calendarDay({ date, tz: 'UTC' }, now).items.filter(item => item.siteName === 'blog');
+    assert.equal(listed.length, 1, date);
+    assert.equal(day(body, date).planned, calendarDay({ date, tz: 'UTC' }, now).items.length, date);
+  }
+  assert.deepEqual(calendarDay({ date: '2027-10-02', tz: 'UTC' }, now).items.filter(item => item.siteName === 'blog').map(item => item.at), ['2027-10-02T15:30:00.000Z']);
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('a day counts the same planned runs whichever month is shown', () => {
+  const extra = [];
+  try {
+    for (let index = 1; index <= 30; index++) {
+      const siteId = randomUUID(); extra.push(siteId);
+      db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverA, `zz-hourly-${index}`, '{}', iso(NOW - 90 * 86400_000));
+      db.prepare('INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)').run(siteId, `${index} * * * *`, 'Europe/Berlin');
+    }
+    const december = calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW), january = calendarRange({ from: '2026-12-27', to: '2027-02-06', tz: 'UTC' }, NOW);
+    for (const date of ['2026-12-27', '2026-12-31', '2027-01-09']) {
+      assert.equal(day(december, date).planned, day(january, date).planned, date);
+      assert.equal(day(december, date).planned, 30 * 24 + 2, date);
+      assert.equal(calendarDay({ date, tz: 'UTC' }, NOW).total, 30 * 24 + 2, date);
+    }
+    assert.equal(december.truncated, false);
+  } finally {
+    for (const siteId of extra) { db.prepare('DELETE FROM policies WHERE site_id=?').run(siteId); db.prepare('DELETE FROM sites WHERE id=?').run(siteId); }
+  }
+});
+
+test('a day with more runs than can be listed is marked as capped, the same in every view', () => {
+  policy('blog', '* * * * *');
+  const december = calendarRange({ from: '2026-11-29', to: '2027-01-09', tz: 'UTC' }, NOW), january = calendarRange({ from: '2026-12-27', to: '2027-02-06', tz: 'UTC' }, NOW);
+  assert.equal(day(december, '2026-12-31').capped, true);
+  assert.equal(day(december, '2026-12-31').planned, day(january, '2026-12-31').planned);
+  assert.equal(day(december, '2026-12-19').capped, false);
+  assert.equal(calendarDay({ date: '2026-12-31', tz: 'UTC' }, NOW).truncated, true);
+  db.prepare('DELETE FROM policies WHERE site_id=?').run(sites.blog);
+});
+
+test('a long failure reason is cut at a word with an ellipsis, and the full text is kept', () => {
+  const words = 'The storage server refused the upload because the bucket policy denies writes from this address range; check the bucket policy and the access key permissions, then run the backup again so the next copy is saved';
+  const jobId = job('shop-db', 'failed', '2026-12-11T02:30:30.000Z', { error: words });
+  const item = calendarDay({ date: '2026-12-11', tz: 'UTC' }, NOW).items.find(entry => entry.jobId === jobId);
+  assert.ok(item.reason.endsWith('…'), item.reason);
+  const kept = item.reason.slice(0, -1);
+  assert.ok(words.startsWith(kept) && /^[\s,.;:]/.test(words.slice(kept.length)) && !/[\s,;]$/.test(kept), item.reason);
+  assert.ok(item.reason.length <= 161);
+  assert.equal(item.reasonFull, words);
+  assert.equal(calendarDay({ date: '2026-12-14', tz: 'UTC' }, NOW).items.find(entry => entry.state === 'failed').reasonFull, null);
 });
 
 test('the planning budget is shared, so every app is listed and the page says when some runs are left out', () => {

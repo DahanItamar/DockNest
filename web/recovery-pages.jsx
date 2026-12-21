@@ -4,7 +4,7 @@ import {ZipDialog} from './zip-export.jsx';
 import {count} from './plural.js';
 import {ChevronDown} from './icons.jsx';
 import {BrandIcon} from './brand.jsx';
-import {StatusLabel,RowOpen,OverflowMenu} from './system.jsx';
+import {StatusLabel,RowOpen,OverflowMenu,AlertPanel} from './system.jsx';
 import {IconPin,IconPinnedOff,IconDownload} from '@tabler/icons-react';
 import './sites.css';
 import {describeSchedule} from './schedule.js';
@@ -43,11 +43,12 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
   return <article className="card site-card" key={site.id} aria-labelledby={`site-title-${site.id}`}>
    <div className="card-body site-card-body">
     <header className="site-card-head"><h2 className="card-title" title={site.name}><RowOpen chip icon={SiteHeadIcon} label={'Edit configuration for '+site.name} onClick={()=>onEdit(site)}><span className="row-title" id={`site-title-${site.id}`}>{site.name}</span></RowOpen></h2></header>
-    {policy.enabled?<StatusLabel state="success">Enabled</StatusLabel>:<StatusLabel state="queued">{policy.schedule?'Paused':'Not scheduled'}</StatusLabel>}
+    {policy.enabled&&policy.zoneUnknown?<StatusLabel state="needs-review">Paused</StatusLabel>:policy.enabled?<StatusLabel state="success">Enabled</StatusLabel>:<StatusLabel state="queued">{policy.schedule?'Paused':'Not scheduled'}</StatusLabel>}
+    {policy.zoneUnknown&&<AlertPanel variant="warning" title="Time zone unknown" action={<button type="button" className="cp-link" onClick={()=>onSchedule(site,policy)}>Choose a time zone</button>}>This server does not know the schedule time zone <bdi dir="auto">{policy.timezone||'(empty)'}</bdi>, so backups of this app do not run. Choose a time zone to restart them.</AlertPanel>}
     <dl className="def-list site-metadata">
      <div className="def-row"><dt>Server</dt><dd>{name(site.serverId,'servers')}</dd></div>
      <div className="def-row"><dt>{site.config?.kind==='static'?'Website files':'Containers'}</dt><dd className="container-labels">{site.config?.kind==='static'?<code>{site.config.documentRoot}</code>:site.config?.containers?.length?site.config.containers.map(container=><code key={container}>{container}</code>):<span>No containers configured</span>}</dd></div>
-     <div className="def-row"><dt>Schedule</dt><dd>{describeSchedule(policy.schedule)}<span className="t-caption">{policy.timezone||'Time zone not set'}</span></dd></div>
+     <div className="def-row"><dt>Schedule</dt><dd>{describeSchedule(policy.schedule)}<span className="t-caption" dir="auto">{policy.zoneUnknown?'Time zone unknown':policy.timezone||'Time zone not set'}</span></dd></div>
      {site.config?.runtime&&!isRootful(site.config.runtime)&&<div className="def-row"><dt>Engine</dt><dd><RuntimeBadge runtime={site.config.runtime}/><span className="t-caption runtime-row-note">{UNSUPPORTED_NOW}</span></dd></div>}
      <KeysRow site={site}/>
      <div className="def-row"><dt>Retention</dt><dd>{policy.retention!=null?`${count(policy.retention,'successful backup')}`:'Not configured'}</dd></div>
