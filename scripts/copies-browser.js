@@ -187,7 +187,7 @@ try {
     await dialog.waitFor({ state: 'detached' });
     const put = calls.filter(c => c.method === 'PUT').at(-1).body;
     assert.deepEqual(put, { mainTargetId: null, copies: [{ targetId: 't2', retention: 30 }, { targetId: 't3', retention: 14 }] });
-    assert.match(await page.locator('.notice').innerText(), /Storage saved/);
+    await page.locator('.nc-toast-success', { hasText: 'Storage saved' }).waitFor();
     await context.close();
   }
 
@@ -239,7 +239,7 @@ try {
         await oneLine(retry, label);
         const before = calls.length;
         await retry.first().click();
-        await page.waitForFunction(() => document.querySelector('.notice')?.textContent.includes('Copy queued'));
+        await page.locator('.nc-toast-success', { hasText: 'Copy queued' }).waitFor();
         const call = calls.slice(before).find(c => /\/retry$/.test(c.path));
         assert.ok(call && call.method === 'POST', 'retry posts to the copy route');
         assert.match(call.path, /^\/backups\/[^/]+\/copies\/t[23]\/retry$/);
@@ -370,7 +370,7 @@ try {
       }
       await dialog.getByLabel(/Type the app name to confirm/).fill(LONG_SITE);
       await dialog.getByRole('button', { name: 'Confirm restore' }).click();
-      await page.waitForFunction(() => document.querySelector('.notice')?.textContent.includes('Restore job queued'));
+      await page.locator('.nc-toast-success', { hasText: 'Restore job queued' }).waitFor();
       const restore = calls.find(c => /\/restore$/.test(c.path) && c.method === 'POST');
       assert.equal(restore.body.sourceTargetId, mainMissing ? undefined : 't2', label + ': sourceTargetId only when picked');
       await context.close();

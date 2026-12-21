@@ -30,7 +30,7 @@ try{
   for(const [route,slug] of routes){
    await page.setViewportSize({width:1440,height:1000});await navigate(route);
    if(route==='Apps & Schedules')await equalCards('.site-card');
-   if(route==='Storage'){await equalCards('.storage-card');const bars=await page.locator('.storage-card .storage-card-actions').evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height})));assert.ok(Math.abs(bars[0].y-bars[1].y)<1,'Storage action baselines');assert.ok(Math.abs(bars[0].height-bars[1].height)<1,'Storage action heights');}
+   if(route==='Storage'){await page.locator('.storage-card .storage-card-actions').nth(1).waitFor();await equalCards('.storage-card');const bars=await page.locator('.storage-card .storage-card-actions').evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height})));assert.ok(Math.abs(bars[0].y-bars[1].y)<1,'Storage action baselines');assert.ok(Math.abs(bars[0].height-bars[1].height)<1,'Storage action heights');}
    if(route==='Access')await equalCards('.access-grid>.panel');
    if(route==='Backups'){await page.locator('.backup-group>summary').first().click();assert.equal(await page.locator('.backup-group[open] .recovery-row').count(),2);await page.getByRole('button',{name:'More actions for backup acme-latest'}).click();assert.equal(await page.getByRole('menuitem',{name:'Download full ZIP acme-latest'}).count(),1);await page.keyboard.press('Escape');}
    await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:`${directory}/${slug}-${theme}.png`,fullPage:true});
