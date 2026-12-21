@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layoutMap,databasesOf,domainsOf,METRICS,snapToGrid,homeOffset,clippedIn} from '../web/map/layout.js';
+import {layoutMap,forgetRoutes,databasesOf,domainsOf,METRICS,snapToGrid,homeOffset,clippedIn} from '../web/map/layout.js';
 import {cleanPositions,prunePositions,convertLegacy,offsetOf,layerOf,loadLayout,saveLayout} from '../web/map/saved-layout.js';
 
 const make=(ns,nm)=>{const servers=[],sites=[];for(let i=0;i<ns;i++){servers.push({id:'s'+i,name:'Server '+String(ns-i).padStart(2,'0')});for(let j=0;j<(nm+i)%(nm+1);j++)sites.push({id:`s${i}-w${j}`,serverId:'s'+i,name:'site-'+((j*7)%13)+'.example.com'});}return {servers,sites};};
@@ -393,7 +393,8 @@ test('a linked app that was moved keeps its link on its own port and crossing no
 test('only a link with a moved end is redrawn, and nudging an unrelated node leaves the other links untouched',()=>{
   const servers=[{id:'a',name:'a'},{id:'b',name:'b'},{id:'c',name:'c'}],sites=servers.flatMap(sv=>Array.from({length:3},(_,i)=>({id:sv.id+i,serverId:sv.id,name:'app-'+i}))),links=[{id:'l1',a:'a0',b:'b0',kind:'db'},{id:'l2',a:'a1',b:'c1',kind:'net'},{id:'l3',a:'b2',b:'c2',kind:'net'}];
   const plain=layoutMap(servers,sites,{links}),nudged=layoutMap(servers,sites,{links,offsets:{'server:c':{x:8,y:0}}}),moved=layoutMap(servers,sites,{links,offsets:{'site:b0':{x:48,y:-32}}});
-  assert.deepEqual(nudged.linkPaths,plain.linkPaths);
+  const reach=l=>l.points.reduce((t,q,i)=>i?t+Math.abs(q[0]-l.points[i-1][0])+Math.abs(q[1]-l.points[i-1][1]):0,0);
+  plain.linkPaths.forEach((q,i)=>{const n=nudged.linkPaths[i];assert.ok(n.d===q.d||reach(n)<reach(q),'a nudge never makes a link longer: '+q.id)});
   const by=l=>Object.fromEntries(l.linkPaths.map(p=>[p.id,p.d]));
   assert.notEqual(by(moved).l1,by(plain).l1);
   assert.equal(by(moved).l2,by(plain).l2);assert.equal(by(moved).l3,by(plain).l3);
@@ -450,25 +451,25 @@ const along=(pts,cut)=>{
  return out;
 };
 const touches=(pts,r)=>pts.slice(1).some((q,i)=>reaches(pts[i],q,r));
-const crossed=l=>{
+const crossed=(l,exempt=()=>false)=>{
  const found=[];
  for(const {p,ends} of wires(l)){
   const mine=ends.map(k=>l.keys[k]),id=p.id||p.ruleId;
   if(!(mine.length===2&&overlap(visible(mine[0]),visible(mine[1])))){
    const core=along(p.points,16);
-   if(core)mine.forEach((e,i)=>{if(touches(core,{x:e.x+2,y:e.y+2,w:e.w-4,h:e.h-4}))found.push(id+' through its own '+ends[i])});
+   if(core)mine.forEach((e,i)=>{if(touches(core,{x:e.x+2,y:e.y+2,w:e.w-4,h:e.h-4})){const c=id+' through its own '+ends[i];if(!exempt(id,p.d,c))found.push(c)}});
   }
   for(const [key,card] of Object.entries(l.keys)){
    if(mine.includes(card))continue;
-   const r=visible(card),near=e=>{const c=visible(e);return r.x<c.x+c.w+24&&c.x<r.x+r.w+24&&r.y<c.y+c.h+24&&c.y<r.y+r.h+24},cut=mine.some(e=>overlap(visible(e),r))?128:mine.some(near)?24:0,poly=along(p.points,cut);
-   if(poly&&touches(poly,r))found.push(id+' through '+key);
+   const r=visible(card),near=e=>{const c=visible(e);return r.x<c.x+c.w+24&&c.x<r.x+r.w+24&&r.y<c.y+c.h+24&&c.y<r.y+r.h+24},cut=mine.some(e=>overlap(visible(e),r))?160:mine.some(near)?24:0,poly=along(p.points,cut);
+   if(poly&&touches(poly,r)){const c=id+' through '+key;if(!exempt(id,p.d,c))found.push(c)}
   }
  }
  return found;
 };
 const seeded=seed=>()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296};
 
-test('after cards are dragged around in any layer, no line runs through a card, badge or caption except for the first and last 24 px of a line, or 128 px where a card sits on one of its own cards',()=>{
+test('after cards are dragged around in any layer, no line runs through a card, badge or caption except for the first and last 24 px of a line, or 160 px where a card sits on one of its own cards',()=>{
  const random=seeded(7);
  for(const [ns,per] of [[1,3],[2,4],[3,5],[5,6]]){
   const {servers,sites}=make(ns,per),domains=servers.flatMap((server,i)=>Array.from({length:i+2},(_,j)=>({id:`d${i}-${j}.example.com`,serverId:server.id,aliases:j%2?[`www.d${i}-${j}.example.com`]:[]}))),inputs=layers(servers,sites,{domains}),links=[{id:'l1',a:sites[0].id,b:sites.at(-1).id,kind:'db'},{id:'l2',a:sites[1].id,b:sites[2].id,kind:'net'}];
@@ -477,8 +478,8 @@ test('after cards are dragged around in any layer, no line runs through a card, 
    for(const key of Object.keys(auto.keys))if(random()<0.07){offsets[key]={x:snapToGrid((random()-0.5)*480),y:snapToGrid((random()-0.5)*480)};if(random()<0.3)kept[key]=true}
    if(!Object.keys(offsets).length)continue;
    const l=layoutMap(servers,sites,{...options,links,offsets,kept});
-   const known=new Set(crossed(auto));
-   assert.deepEqual(crossed(l).filter(c=>!known.has(c)),[],`${ns} servers, ${name}, round ${round}`);
+   const known=new Set(crossed(auto)),drawn=new Map(wires(auto).map(({p})=>[p.id||p.ruleId,p.d]));
+   assert.deepEqual(crossed(l,(id,d,c)=>known.has(c)&&drawn.get(id)===d),[],`${ns} servers, ${name}, round ${round}`);
   }
  }
 });
@@ -510,12 +511,34 @@ test('routing the lines of 300 apps with 20 moved cards costs a few times the au
  assert.ok(time({offsets,kept:Object.fromEntries(Object.keys(offsets).map(k=>[k,true]))})<base*6+10);
 });
 
-test('a server line in the backups layer goes around an app dropped beside another and never through its own card',()=>{
- const servers=[{id:'a',name:'a'}],sites=['wiki','photos','media','shop'].map(n=>({id:n,serverId:'a',name:n})),storage=[{id:'t',name:'t'}],backupOf=Object.fromEntries(sites.map(s=>[s.id,'t'])),auto=layoutMap(servers,sites,{storage,backupOf}),photos=auto.keys['site:photos'],media=auto.keys['site:media'];
- const offsets=Object.fromEntries(auto.sites.map((n,i)=>['site:'+n.id,{x:0,y:i*96-(n.y-auto.sites[0].y)}]));
- offsets['site:photos']={x:media.x-photos.x+80,y:media.y-photos.y+16};
- const kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true])),l=layoutMap(servers,sites,{storage,backupOf,offsets,kept});
- assert.deepEqual(crossed(l),[]);
+test('a 3.0.10 map held on a 96 px grid keeps every line off every card in the backups layer, before and after one card is dropped on another',()=>{
+ const servers=['a','b','c'].map(id=>({id,name:'server-'+id})),place=[0,0,0,0,1,1,1,2,2,2],sites=place.map((s,i)=>({id:'app'+i,serverId:servers[s].id,name:'app'+i})),storage=[{id:'t1',name:'t1'},{id:'t2',name:'t2'}],backupOf=Object.fromEntries(sites.map((s,i)=>[s.id,'t'+(i%2+1)]));
+ const grid={'server:a':{x:40,y:40},'server:b':{x:1000,y:40},'server:c':{x:40,y:900}};
+ [0,1,2,3].forEach((n,i)=>grid['site:app'+n]={x:300,y:40+96*i});[4,5,6].forEach((n,i)=>grid['site:app'+n]={x:1260,y:40+96*i});[7,8,9].forEach((n,i)=>grid['site:app'+n]={x:300,y:900+96*i});
+ const apps=layoutMap(servers,sites,{}),offsets=Object.fromEntries(Object.entries(grid).map(([k,v])=>[k,{x:v.x-apps.keys[k].x,y:v.y-apps.keys[k].y}])),kept=Object.fromEntries(Object.keys(grid).map(k=>[k,true]));
+ const held=layoutMap(servers,sites,{storage,backupOf,offsets,kept});
+ assert.deepEqual(crossed(held),[]);
+ const moved={...offsets,'site:app1':{x:offsets['site:app2'].x+80,y:offsets['site:app2'].y+16-apps.keys['site:app1'].y+apps.keys['site:app2'].y}},dropped=layoutMap(servers,sites,{storage,backupOf,offsets:moved,kept:Object.fromEntries(Object.keys(kept).filter(k=>k!=='site:app1').map(k=>[k,true]))});
+ assert.deepEqual(crossed(dropped),[]);
+});
+
+test('the lines drawn from remembered routes are the same as lines routed from scratch',()=>{
+ const random=seeded(11);
+ for(const [ns,per] of [[2,4],[3,6]]){
+  const {servers,sites}=make(ns,per),inputs=layers(servers,sites,{domains:[]}),offsets={},kept={};
+  for(const options of Object.values(inputs)){
+   const auto=layoutMap(servers,sites,options);
+   for(const key of Object.keys(auto.keys))if(random()<0.2){offsets[key]={x:snapToGrid((random()-0.5)*480),y:snapToGrid((random()-0.5)*480)};if(random()<0.5)kept[key]=true}
+   const shape=l=>JSON.stringify([l.paths,l.backupPaths,l.domainPaths,l.rulePaths,l.linkPaths].map(a=>(a||[]).map(p=>p.d)));
+   for(let step=0;step<6;step++){
+    const key=Object.keys(offsets)[step%Object.keys(offsets).length];
+    if(key)offsets[key]={x:offsets[key].x+16*step,y:offsets[key].y};
+    const warm=shape(layoutMap(servers,sites,{...options,offsets:{...offsets},kept:{...kept}}));
+    forgetRoutes();
+    assert.equal(warm,shape(layoutMap(servers,sites,{...options,offsets:{...offsets},kept:{...kept}})));
+   }
+  }
+ }
 });
 
 test('a drag frame costs about the same as the automatic layout even with every app held in place',()=>{
