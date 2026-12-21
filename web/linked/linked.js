@@ -59,7 +59,8 @@ export function networkLines(appLinks,site,nameOf){
 export const SCAN_NOTE='Linked apps unknown, scan the server.';
 export const scanNoteFor=appLinks=>scanState(appLinks)==='ok'?'':SCAN_NOTE;
 
-export const impactFor=(servers,site,nameOf,action)=>{
+const groupLine=(site,group)=>group&&group.others>0?[{id:'group',before:`${site.name} is in the group ${group.name} with ${group.others} other ${group.others===1?'app':'apps'}.`,app:null,after:''}]:[];
+export const impactFor=(servers,site,nameOf,action,group=null)=>{
  const appLinks=appLinksOf(servers,site);
- return {items:warningsFor(appLinks,site,nameOf,action),info:networkLines(appLinks,site,nameOf),scan:scanNoteFor(appLinks)};
+ return {items:warningsFor(appLinks,site,nameOf,action),info:[...networkLines(appLinks,site,nameOf),...groupLine(site,group)],scan:scanNoteFor(appLinks)};
 };

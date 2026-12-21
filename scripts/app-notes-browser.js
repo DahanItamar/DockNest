@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+import path from 'node:path';
+import {launch,openMap,createMock,ids,shots,today,latest,dayOffset} from './groups-notes-fixture.js';
+
+if(shots)await mkdir(shots,{recursive:true});
+const errors=[],offOrigin=[];
+const picture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(shots,name)})};
+const openApp=async(page,id,narrow)=>{
+ if(narrow){await page.locator(`button[aria-label^="Details for ${id}"]`).first().click();return page.getByRole('dialog')}
+ await page.locator(`.map-site[data-site="${ids[id]}"]`).focus();await page.keyboard.press('Enter');
+ const panel=page.locator('.map-panel');await panel.waitFor();return panel;
+};
+const noOverflow=async(page,label)=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow')};
+const seed=(mock,key,text,reviewBy)=>{mock.notes[ids[key]]={text,reviewBy,updatedAt:'2026-11-01T10:00:00.000Z'}};
+const browser=await launch();
+
+try{
+ for(const [scheme,width,height] of [['light',1280,1100],['dark',1280,1100],['light',390,844],['dark',390,844]]){
+  const narrow=width<900,L=`${scheme} ${width}`;
+  const mock=createMock();
+  seed(mock,'photos','Family photo library.\nAsk the person who set up the share before changing the storage.',dayOffset(-20));
+  seed(mock,'shop','Runs the shop. Payment keys are in the password manager, not here.',dayOffset(90));
+  const {context,page}=await openMap(browser,mock,{scheme,width,height,touch:narrow,errors,offOrigin});
+  await page.locator(narrow?'.map-list':'.map-site').first().waitFor();
+
+  if(narrow){
+   assert.equal(await page.locator('.map-review-flag').count(),1,L+': one needs-review label in the list');
+   assert.equal(await page.getByRole('button',{name:/^Details for photos.*Needs review/}).count(),1);
+  }else{
+   const flagged=page.locator(`.map-site[data-site="${ids.photos}"]`);
+   assert.equal(await flagged.locator('.map-review-flag').textContent(),'Needs review');
+   assert.match(await flagged.getAttribute('aria-label'),/Needs review\./);
+   assert.equal(await page.locator('.map-review-flag').count(),1,L+': only the late note is flagged');
+   assert.equal(await page.locator('[role="alert"]').count(),0,L+': never an alert');
+  }
+
+  let panel=await openApp(page,'photos',narrow);
+  await panel.getByRole('heading',{name:'Notes'}).waitFor();
+  assert.equal(await panel.locator('.map-note-text').textContent(),'Family photo library.\nAsk the person who set up the share before changing the storage.');
+  await panel.getByText('Needs review',{exact:true}).waitFor();
+  await panel.getByText(/Review by/).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),1);
+  await picture(page,`notes-panel-${width}-${scheme}.png`);
+  await noOverflow(page,L+' panel');
+
+  await panel.getByRole('button',{name:'Mark as reviewed'}).click();
+  const edit=panel.locator('.map-note-edit');
+  await edit.getByText('Plain text. Not for passwords; use the sealed login note.').waitFor();
+  assert.equal(await edit.getByLabel('Note').inputValue(),'Family photo library.\nAsk the person who set up the share before changing the storage.');
+  const date=await edit.getByLabel('Review by').inputValue();
+  assert.ok(date>dayOffset(150)&&date<dayOffset(210),L+': the date moves about six months ahead: '+date);
+  assert.equal(await edit.getByLabel('Review by').getAttribute('min'),today);assert.equal(await edit.getByLabel('Review by').getAttribute('max'),latest);
+  await picture(page,`notes-edit-${width}-${scheme}.png`);
+
+  await edit.getByRole('button',{name:'In 3 months'}).click();
+  assert.ok((await edit.getByLabel('Review by').inputValue())>dayOffset(80));
+  await edit.getByRole('button',{name:'No date'}).click();
+  assert.equal(await edit.getByLabel('Review by').inputValue(),'');
+  await edit.getByRole('button',{name:'In a year'}).click();
+
+  const tooLong='x'.repeat(4001);
+  await edit.getByLabel('Note').fill(tooLong);
+  await edit.getByText('4,001 of 4,000').waitFor();
+  await edit.getByText('Keep the note under 4,000 characters.').waitFor();
+  assert.equal(await edit.getByRole('button',{name:'Save note'}).isDisabled(),true);
+  await edit.getByLabel('Note').fill('Keys:\n'+'-'.repeat(5)+'BEGIN OPENSSH PRIVATE KEY'+'-'.repeat(5)+'\nabc');
+  await edit.getByText('This looks like a private key. Keys do not belong in notes.').waitFor();
+  assert.equal(await edit.getByRole('button',{name:'Save note'}).isDisabled(),true);
+  await edit.getByLabel('Note').fill('');
+  await edit.getByText('Write the note before choosing a review date.').waitFor();
+  await edit.getByRole('button',{name:'No date'}).click();
+
+  const hostile='# Title\n[click](https://example.invalid) <script>window.__xss=1</script> <img src=x onerror="window.__xss=2"> "q" \'s\' & שלום';
+  assert.equal(await edit.getByLabel('Note').getAttribute('dir'),'auto',L+': the note editor follows the text direction');
+  await edit.getByLabel('Note').fill(hostile);
+  await edit.getByRole('button',{name:'In 6 months'}).click();
+  await edit.getByRole('button',{name:'Save note'}).click();
+  await panel.locator('.map-note-text').waitFor();
+  assert.equal(await panel.locator('.map-note-text').textContent(),hostile);
+  assert.equal(await panel.locator('.map-note-text').getAttribute('dir'),'auto',L+': the saved note follows the text direction');
+  assert.equal(await panel.locator('.map-note-text a, .map-note-text img, .map-note-text script, .map-note-text h1').count(),0,L+': plain text only');
+  assert.equal(await page.evaluate(()=>window.__xss),undefined);
+  const sent=mock.noteWrites.at(-1);
+  assert.deepEqual(Object.keys(sent.body).sort(),['expectedUpdatedAt','reviewBy','text']);
+  assert.equal(sent.body.expectedUpdatedAt,'2026-11-01T10:00:00.000Z');assert.equal(sent.body.text,hostile);assert.ok(sent.body.reviewBy>dayOffset(150));
+  assert.equal(await panel.getByText('Needs review',{exact:true}).count(),0,L+': saving a future date clears the label');
+  assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),0);
+
+  mock.failNext={status:409,json:{error:'This note was changed by someone else. Reload to see the latest.',code:'STALE'}};
+  await panel.getByRole('button',{name:'Edit note'}).click();
+  await panel.locator('.map-note-edit').getByLabel('Note').fill('Mine');
+  await panel.getByRole('button',{name:'Save note'}).click();
+  await panel.getByText('This note was changed by someone else. Cancel to see the latest version.').waitFor();
+  await panel.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await panel.locator('.map-note-text').textContent(),hostile,L+': Cancel shows the saved note');
+
+  await panel.getByRole('button',{name:'Edit note'}).click();
+  await panel.locator('.map-note-edit').getByLabel('Note').fill('');
+  await panel.locator('.map-note-edit').getByRole('button',{name:'No date'}).click();
+  await panel.getByRole('button',{name:'Save note'}).click();
+  await panel.getByText('No note yet. Not for passwords; use the sealed login note.').waitFor();
+  assert.equal(mock.notes[ids.photos],undefined,L+': an empty note without a date deletes it');
+  await context.close();
+ }
+
+ {
+  const mock=createMock();seed(mock,'photos','Ask Dana.',dayOffset(-3));
+  const {context,page}=await openMap(browser,mock,{role:'operator',height:1100,errors,offOrigin});
+  await page.locator('.map-site').first().waitFor();
+  let panel=await openApp(page,'photos',false);
+  await panel.locator('.map-note-text').waitFor();
+  await panel.getByText('Needs review',{exact:true}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'Edit note'}).count(),0,'operators only read');
+  assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),0);
+  await page.keyboard.press('Escape');
+  panel=await openApp(page,'wiki',false);
+  await panel.getByRole('heading',{name:'wiki'}).waitFor();
+  assert.equal(await panel.getByRole('heading',{name:'Notes'}).count(),0,'no empty Notes section for operators');
+  assert.equal(mock.noteWrites.length,0);
+  await context.close();
+ }
+
+ {
+  const mock=createMock();
+  const {context,page}=await openMap(browser,mock,{height:1100,errors,offOrigin});
+  await page.locator('.map-site').first().waitFor();
+  const panel=await openApp(page,'wiki',false);
+  await panel.getByText('No note yet. Not for passwords; use the sealed login note.').waitFor();
+  await panel.getByRole('button',{name:'Add note'}).click();
+  await panel.getByLabel('Note').fill('Hello');
+  await panel.getByRole('button',{name:'Save note'}).click();
+  await panel.locator('.map-note-text').waitFor();
+  assert.equal(await panel.locator('.map-note-meta').count(),0,'no date, no date line');
+  assert.equal(mock.noteWrites.at(-1).body.reviewBy,null);
+  assert.equal(mock.noteWrites.at(-1).body.expectedUpdatedAt,null);
+  await context.close();
+ }
+ assert.deepEqual(errors,[],'page errors');
+ assert.deepEqual(offOrigin,[],'requests that left the origin');
+ console.log('App notes browser checks passed.');
+}finally{await browser.close()}
