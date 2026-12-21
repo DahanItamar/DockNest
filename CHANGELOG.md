@@ -23,11 +23,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- Adding an app from a NAS server no longer labels a plain container as an Unraid template; plain containers appear under Other apps without a manager line.
+- Adding an app from a NAS server no longer labels a plain container as an Unraid template. Apps are grouped under one heading per manager, and plain containers appear under Other apps without a manager line.
 - A Map group that spans two servers now shows the number of apps in each frame instead of the group total.
-- Fit to screen on the Map now fits the whole map, even with several servers and many apps, and keeps every app clear of the toolbar.
+- Fit to screen on the Map now fits more of the map and keeps app names readable. On a very large install it starts at the top left, so the first server is in view; scroll or zoom to see the rest.
 - The linked apps reason in the Map side panel wraps and shows the full text on hover instead of running past the panel.
-- The Jobs page uses plain words for job types and stages (for example Move, Saving databases, Uploading), the Jobs count in the menu now matches the running and waiting numbers on the page, the waiting reason uses the normal text size, and the details icon lines up on restore test rows.
+- The Jobs page uses plain words for job types and stages (for example Move, Copying files, Transferring), the Jobs count in the menu and the notification bell now match the running and waiting numbers on the page, including edits and restore tests that are waiting for their next step, the waiting reason uses the normal text size, and the details icon lines up on restore test rows.
 - The app note limit now reads "Use up to 4,000 characters." because exactly 4,000 characters are allowed.
 - The New group dialog on the Map is sized to its content instead of leaving a large empty area.
 - The last step of the app wizard now shows the confirmed stop exit code when one is set.

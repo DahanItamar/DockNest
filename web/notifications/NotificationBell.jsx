@@ -26,7 +26,7 @@ export function NotificationBell({ summary, active = [], onOpenItem, onMarkAllRe
     {open && <section className="berry-popover nc-popover" role="dialog" aria-label="Notifications">
       <header><h2>Notifications</h2>{unread > 0 && <button type="button" className="nc-link" onClick={() => onMarkAllRead?.()}>Mark all read</button>}</header>
       {active.length > 0 && <button type="button" className="nc-pinned" onClick={close(onOpenJobs)}>
-        <span className="nc-spinner" aria-hidden="true" /><span className="nc-pinned-text"><b>{active.length === 1 ? '1 job running' : `${active.length} jobs running`}</b><small>{active.slice(0, 2).map(job => jobTypeLabel(job.type) + ' ' + jobPhase(job)).join(', ')}</small></span>
+        <span className="nc-spinner" aria-hidden="true" /><span className="nc-pinned-text"><b>{active.length === 1 ? '1 job running or waiting' : `${active.length} jobs running or waiting`}</b><small>{active.slice(0, 2).map(job => jobTypeLabel(job.type) + ' ' + jobPhase(job)).join(', ')}</small></span>
       </button>}
       {recent.length ? <ul className="nc-bell-list">{recent.map(item => <li key={item.id}>
         <button type="button" className={'nc-bell-item' + (item.read ? '' : ' unread')} onClick={close(() => onOpenItem?.(item))}>

@@ -4,7 +4,7 @@ import {AlertPanel,Stepper} from "./system.jsx";
 import React,{useEffect,useRef,useState} from 'react';
 
 import {containerName,containerGroups,suggestedGroups,STACK_MANAGERS} from './container-groups.js';
-import {MANAGER_LABELS,managerCaption,webUiText,TRUENAS_OLD,headingBefore} from './nas/nas.js';
+import {MANAGER_LABELS,managerCaption,webUiText,TRUENAS_OLD,headingBefore,sortByManager} from './nas/nas.js';
 import {RunDefinition} from './backup-coverage/RunDefinition.jsx';
 import {normalizeDomain} from '../shared/domains.js';
 import {coverageIndex,splitGroup,availableChoices,coveredCaption,hiddenCaption,hiddenOwners,ownerNames} from '../shared/backup-coverage.js';
@@ -82,7 +82,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  const freeContainers=splitGroup(containers,coverage,containerName).free;
  const suggested=suggestedGroups(freeContainers).map(group=>({id:'network:'+group.networks.join(','),name:group.networks.join(', '),kind:'network',compose:false,containers:group.containers.map(name=>freeContainers.find(container=>containerName(container)===name))})),grouped=new Set(suggested.flatMap(group=>group.containers.map(containerName)));
  const {shown:siteChoices,hidden}=availableChoices([...staticSites.map(site=>({...site,id:'static:'+site.documentRoot,containers:[]})),...suggested,...groups.flatMap(group=>group.kind==='standalone'?group.containers.filter(container=>!grouped.has(containerName(container))).map(container=>({...group,nasManager:container.nasApp?.manager||null,id:'container:'+containerName(container),name:containerName(container),containers:[container]})):[group])],coverage,containerName);
- const ordered=sortByEngine(siteChoices,groupRuntime);
+ const ordered=sortByEngine(sortByManager(siteChoices),groupRuntime);
  const pickedOnce=useRef(false);
  useEffect(()=>{if(!initialPick||pickedOnce.current||loading)return;const wanted=[].concat(initialPick),c=siteChoices.find(x=>wanted.length===1&&x.name===wanted[0])||siteChoices.find(x=>wanted.every(name=>x.containers.some(container=>containerName(container)===name)));if(!c)return;pickedOnce.current=true;if(c.kind==='static')selectStatic(c);else if(c.kind==='network')selectNames(wanted,wanted[0]);else selectNames(c.containers.map(containerName),c.name);},[loading,staticSites,containers]);
  const selected=[primary,...additional].filter(Boolean);
@@ -90,7 +90,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  const chosen=policy&&{...policy,type:isStatic?'full':policy.type},chosenSet=chosen&&choiceSet(chosen),policyOk=!chosen||choiceValid(chosen);
  const databases=detectDatabases({selected,containers,services:savedServices,engines});
  const stopCodeContainers=isStatic?[]:selected.filter(name=>!databases.some(db=>db.container===name)&&['auto','generic',undefined].includes(savedServices.find(service=>service.container===name)?.engine));
- const confirmedStops=stopCodeContainers.filter(name=>String(stopText[name]??'').trim()).map(name=>({name,code:String(stopText[name]).trim()}));
+ const confirmedStops=stopCodeContainers.filter(name=>String(stopText[name]??'').trim()).map(name=>({name,code:String(Number(String(stopText[name]).trim()))}));
  const detected=isStatic?{compose:false,composeFiles:[],configFiles:staticSites.find(site=>site.documentRoot===staticRoot)?.configFiles||initialSite?.config.configFiles||[],directory:staticRoot}:detectedConfiguration(containers,selected);
  const swarm=groups.some(group=>group.kind==='swarm'&&group.containers.some(container=>selected.includes(containerName(container))));
  const recreate=!initialSite&&!isStatic&&selected.length>0&&!detected.compose&&!swarm,order=['select',...(recreate?['recreate']:[]),'details',...(!initialSite&&policy?['plan']:[]),'review'],labels={select:'Select app',recreate:'Recreate',details:'App details',plan:'Backup plan',review:'Review & add'};

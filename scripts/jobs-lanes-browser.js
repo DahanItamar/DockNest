@@ -8,9 +8,9 @@ if (shots) await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
 const iso = minutesAgo => new Date(Date.now() - minutesAgo * 60000).toISOString();
 const servers = ['server-a', 'server-b', 'server-c', 'server-d'].map(id => ({ id, name: id }));
-const sites = [['wiki', 'server-a'], ['shop-db', 'server-b'], ['photos', 'server-a'], ['reports', 'server-b'], ['blog', 'server-b'], ['mail', 'server-c'], ['notes', 'server-d']].map(([name, serverId]) => ({ id: name, serverId, name, config: { kind: 'docker', containers: [name] } }));
+const sites = [['wiki', 'server-a'], ['shop-db', 'server-b'], ['photos', 'server-a'], ['reports', 'server-b'], ['blog', 'server-b'], ['mail', 'server-c'], ['notes', 'server-d'], ['docs', 'server-c']].map(([name, serverId]) => ({ id: name, serverId, name, config: { kind: 'docker', containers: [name] } }));
 const job = (siteId, status, stage, age, type = 'backup', details = {}) => ({ id: 'job-' + siteId, siteId, type, status, stage, createdAt: iso(age), details });
-const jobs = [job('wiki', 'running', 'dumping', 20), job('shop-db', 'running', 'uploading', 20), job('photos', 'queued', 'queued', 10), job('reports', 'queued', 'queued', 10), job('blog', 'completed', 'completed', 50), job('mail', 'move_queued', 'queued', 15, 'site-move', { sourceServerId: 'server-a', targetServerId: 'server-d' }), job('notes', 'queued', 'queued', 5)];
+const jobs = [job('wiki', 'running', 'copying', 20), job('shop-db', 'running', 'transferring', 20), job('photos', 'queued', 'queued', 10), job('reports', 'queued', 'queued', 10), job('blog', 'completed', 'completed', 50), job('mail', 'move_queued', 'queued', 15, 'site-move', { sourceServerId: 'server-a', targetServerId: 'server-d' }), job('notes', 'queued', 'queued', 5), job('docs', 'edit_waiting', 'backup', 4, 'site-edit')];
 const state = { servers, sites, policies: [], jobs, backups: [], audit: [], storage: { used: 0, total: 1e12 } };
 const errors = [];
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (const maxJobs of [2, 1]) {
@@ -33,7 +33,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await page.getByText('wiki').first().waitFor();
   const notice = page.getByRole('status').filter({ hasText: 'running' });
   if (maxJobs === 2) {
-    await notice.getByText('2 running, 4 waiting').waitFor();
+    await notice.getByText('2 running, 5 waiting').waitFor();
     await notice.getByText('Backups at the same time is set to 2. Each server runs one job at a time. Change it in Backup defaults.').waitFor();
     await page.getByText('After wiki on server-a', { exact: true }).first().waitFor();
     assert.equal(await page.getByText('After wiki on server-a', { exact: true }).count(), 2, 'the move waits for the job on its first server');
@@ -45,12 +45,12 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     assert.equal(await page.getByText(/^Waiting for the move of /).count(), 1, 'a job on the second server names the move that waits for the first');
     if (shots) await page.screenshot({ path: path.join(shots, `jobs-notice-${width}-${scheme}.png`) });
     const table = page.locator('table').first();
-    for (const raw of ['site-move', 'dumping', 'uploading']) assert.equal(await table.getByText(raw, { exact: true }).count(), 0, raw + ' is never shown raw');
-    await table.getByText('Saving databases', { exact: true }).waitFor();
-    await table.getByText('Uploading', { exact: true }).waitFor();
+    for (const raw of ['site-move', 'copying', 'transferring', 'edit_waiting']) assert.equal(await table.getByText(raw, { exact: true }).count(), 0, raw + ' is never shown raw');
+    await table.getByText('Copying files', { exact: true }).waitFor();
+    await table.getByText('Transferring', { exact: true }).waitFor();
     assert.equal(await table.locator('.job-name b', { hasText: /^Move$/ }).count(), 1, 'a move job is labelled Move');
     const badge = await page.getByRole('navigation').getByRole('button', { name: /^Jobs/ }).locator('.count').textContent();
-    assert.equal(Number(badge), 6, 'the Jobs badge counts the running and waiting jobs the notice counts: ' + badge);
+    assert.equal(Number(badge), 7, 'the Jobs badge counts the running and waiting jobs the notice counts: ' + badge);
     const wait = page.locator('.job-wait').first(), cell = table.locator('tbody td').nth(1);
     assert.equal(await wait.evaluate(element => getComputedStyle(element).fontSize), await cell.evaluate(element => getComputedStyle(element).fontSize), 'the waiting reason uses the row text size');
   } else {

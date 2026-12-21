@@ -977,8 +977,8 @@ try{
    assert.equal(await relative(),before,'stable layout');
    assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>/map|layout|position/i.test(k)&&!/map-layer/.test(k)).length),0,'nothing persisted');
    await page.getByRole('button',{name:'Fit to screen'}).click();
-   const kFit=await scaleOf(page);assert.ok(kFit>=0.4-0.001&&kFit<1,"fit scale between 40% and 100%");
-   if(kFit>0.401)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
+   const kFit=await scaleOf(page);assert.ok(kFit>=0.65-0.001&&kFit<1,"fit scale between 65% and 100%");
+   if(kFit>0.651)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
    const k0=await scaleOf(page);
    await page.getByRole('button',{name:'Zoom in'}).click();assert.ok(await scaleOf(page)>k0,'zoom in');
    await page.getByRole('button',{name:'Zoom out'}).click();await page.getByRole('button',{name:'Zoom out'}).click();assert.ok(await scaleOf(page)<k0,'zoom out');

@@ -63,7 +63,7 @@ try{
  assert.equal((await exit.getAttribute('aria-describedby')).split(' ').length,2,'help and error are both associated');
  await dialog.getByRole('button',{name:'Continue',exact:true}).click();
  await dialog.getByText(/proxy: Exit code 137/).waitFor();
- await exit.fill('2');
+ await exit.fill('02');
  await page.screenshot({path:shots+'/site-exit-code-1440.png'});
  const shared=dialog.getByLabel('Database files for web, worker');
  assert.equal(await shared.inputValue(),'/data/app.db\n/data/sessions.db');

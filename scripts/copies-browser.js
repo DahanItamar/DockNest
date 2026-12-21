@@ -1,3 +1,4 @@
+import './require-dist.js';
 import { allowedPort } from '../tests/listen-allowed.js';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

@@ -26,9 +26,9 @@ const checks = [
 ];
 const containers = [
   { name: 'media', image: 'example/media', state: 'running', running: true, labels: {}, mounts: [], ports: {}, nasApp: { manager: 'unraid-template', displayName: 'Media', webUi: 'http://[IP]:[PORT:8096]/', icon: null }, backupConfiguration: { configFiles: [] } },
+  { name: 'plain-box', image: 'example/plain', state: 'running', running: true, labels: {}, mounts: [], ports: {}, backupConfiguration: { configFiles: [] } },
   { name: 'notes', image: 'example/notes', state: 'running', running: true, labels: {}, mounts: [], ports: {}, nasApp: { manager: 'unraid-template', displayName: 'Notes', webUi: '<b>x</b>', icon: null }, backupConfiguration: { configFiles: [] } },
   { name: 'wiki-web', image: 'example/wiki', state: 'running', running: true, labels: { 'com.docker.compose.project': 'wiki' }, mounts: [], ports: {}, nasApp: { manager: 'unraid-compose-manager', displayName: 'wiki', project: 'wiki' }, backupConfiguration: { configFiles: [] } },
-  { name: 'plain-box', image: 'example/plain', state: 'running', running: true, labels: {}, mounts: [], ports: {}, backupConfiguration: { configFiles: [] } },
 ];
 const guide = {
   made: true, madeAt: '2026-11-20T10:00:00.000Z', madeBy: 'UI Reviewer', outdated: false, changes: [], notes: '',
@@ -80,6 +80,16 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Select app media', exact: true }).waitFor();
     assert.equal(await dialog.getByText('Unraid template · the Docker page keeps managing it').count(), 2, 'only the two template apps carry the Unraid caption');
+    const seen = [];
+    for (let page_ = 0; page_ < 6; page_++) {
+      seen.push(...await dialog.locator('h3.nas-group-heading').allTextContents());
+      const next = dialog.getByRole('button', { name: 'Discovered apps next page' });
+      if (await next.count() === 0 || await next.isDisabled()) break;
+      await next.click();
+    }
+    const merged = seen.filter((heading, at) => heading !== seen[at - 1]);
+    assert.deepEqual(merged, ['Unraid templates', 'Compose Manager', 'Other apps'], 'each manager heading appears once even when the discovered order is template, plain, template: ' + seen);
+    while (await dialog.getByRole('button', { name: 'Discovered apps previous page' }).count() && !await dialog.getByRole('button', { name: 'Discovered apps previous page' }).isDisabled()) await dialog.getByRole('button', { name: 'Discovered apps previous page' }).click();
     await dialog.getByLabel('Find an app').fill('plain-box');
     await dialog.getByRole('button', { name: 'Select app plain-box', exact: true }).waitFor();
     await shot(page, 'N2b-plain-container', scheme, width);

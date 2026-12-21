@@ -21,6 +21,7 @@ export function waitingReason(job, jobs, sites, servers) {
   }
   return null;
 }
-export const isActiveJob = job => RUNNING.has(job.status) || WAITING.has(job.status);
-export const jobPhase = job => RUNNING.has(job.status) ? 'running' : WAITING.has(job.status) ? 'waiting' : null;
-export const laneCounts = jobs => ({ running: jobs.filter(job => RUNNING.has(job.status)).length, waiting: jobs.filter(job => WAITING.has(job.status)).length });
+const ACTIVE = new Set([...RUNNING, ...WAITING, 'edit_waiting', 'test_waiting']);
+export const isActiveJob = job => ACTIVE.has(job.status);
+export const jobPhase = job => RUNNING.has(job.status) ? 'running' : ACTIVE.has(job.status) ? 'waiting' : null;
+export const laneCounts = jobs => ({ running: jobs.filter(job => RUNNING.has(job.status)).length, waiting: jobs.filter(job => ACTIVE.has(job.status) && !RUNNING.has(job.status)).length });
