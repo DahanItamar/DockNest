@@ -31,7 +31,8 @@ export function targetIdOfPath(file){
 function endpointKey(value,bucket){
  const text=String(value||'').trim().toLowerCase();
  let url;try{url=new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(text)?text:'https://'+text);}catch{return text.replace(/\/+$/,'');}
- const host=url.hostname.startsWith(bucket+'.')?url.hostname.slice(bucket.length+1):url.hostname;
+ const named=url.hostname.startsWith(bucket+'.')?url.hostname.slice(bucket.length+1):url.hostname,aws=/^s3[.-](?:[a-z0-9-]+\.)*amazonaws\.com(\.cn)?$/.exec(named);
+ const host=aws?'s3.amazonaws.com'+(aws[1]??''):named;
  const port=url.port&&!['80','443'].includes(url.port)?':'+url.port:'';
  return host+port+url.pathname.replace(/\/+$/,'');
 }

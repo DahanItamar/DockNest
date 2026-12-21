@@ -91,9 +91,9 @@ export async function retainCopies(siteId){
 }
 export const COPY_DELETE_RETRY_MS=15*60_000;
 function recordDeleteFailure(copy,error,at){
- const problem=error?.code==='DESTINATION_UNAVAILABLE'?'destination_unavailable':'remove_failed';
- db.prepare("UPDATE backup_copies SET delete_problem=?,delete_retry_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND status<>'deleted'").run(problem,at+COPY_DELETE_RETRY_MS,now(),copy.backup_id,copy.target_id);
- if(copy.delete_problem!==problem)audit('worker','backup.copy_delete_failed',copy.backup_id,{targetId:copy.target_id,reason:problem});
+ const problem=error?.code==='DESTINATION_UNAVAILABLE'?'destination_unavailable':'remove_failed',waitingFor=error?.code==='OTHER_DESTINATION_UNREACHABLE'?error.waitingFor:null;
+ db.prepare("UPDATE backup_copies SET delete_problem=?,delete_waiting_for=?,delete_retry_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND status<>'deleted'").run(problem,waitingFor,at+COPY_DELETE_RETRY_MS,now(),copy.backup_id,copy.target_id);
+ if(copy.delete_problem!==problem||(copy.delete_problem&&copy.delete_waiting_for)!==(waitingFor??null))audit('worker','backup.copy_delete_failed',copy.backup_id,{targetId:copy.target_id,reason:waitingFor?'other_destination_unreachable':problem,...(waitingFor?{waitingFor}:{})});
 }
 export async function maintainCopies(at=Date.now(),verify=null){
  const result={deleted:0,forgotten:0,deferred:0,pending:0};
@@ -118,14 +118,15 @@ export async function maintainCopies(at=Date.now(),verify=null){
  return result;
 }
 
+const waitingFor=targetId=>db.prepare("SELECT DISTINCT delete_waiting_for AS id FROM backup_copies WHERE target_id=? AND status<>'deleted' AND delete_problem IS NOT NULL AND delete_waiting_for IS NOT NULL ORDER BY delete_waiting_for").all(targetId).map(row=>{const summary=targetSummary(row.id);return {id:row.id,name:summary?.name??'Removed destination',folder:summary?.mode==='folder'};});
 const prefixOf=targetId=>{const summary=targetSummary(targetId);return summary&&['sftp','s3','rclone','folder'].includes(summary.mode)?summary.mode+':'+targetId+':':null;};
 export function destinationUsage(targetId){
- const copies=db.prepare("SELECT COUNT(*) AS n,COUNT(DISTINCT c.backup_id) AS backups,COALESCE(SUM(b.size),0) AS bytes,COALESCE(SUM(c.delete_state IS NOT NULL),0) AS deleting,COALESCE(SUM(c.delete_problem IS NOT NULL),0) AS stuck,COALESCE(SUM(c.delete_problem='destination_unavailable'),0) AS unavailable,MIN(CASE WHEN c.delete_problem IS NOT NULL THEN c.delete_retry_at END) AS retry FROM backup_copies c LEFT JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted'").get(targetId);
+ const copies=db.prepare("SELECT COUNT(*) AS n,COUNT(DISTINCT c.backup_id) AS backups,COALESCE(SUM(b.size),0) AS bytes,COALESCE(SUM(c.delete_state IS NOT NULL),0) AS deleting,COALESCE(SUM(c.delete_problem IS NOT NULL),0) AS stuck,COALESCE(SUM(c.delete_problem='destination_unavailable'),0) AS unavailable,COALESCE(SUM(c.delete_problem IS NOT NULL AND c.delete_waiting_for IS NOT NULL),0) AS waiting,MIN(CASE WHEN c.delete_problem IS NOT NULL THEN c.delete_retry_at END) AS retry FROM backup_copies c LEFT JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted'").get(targetId);
  const site=sql=>db.prepare(sql).all(targetId).map(row=>({id:row.id,name:row.name}));
  const prefix=prefixOf(targetId);
  const main=prefix?db.prepare('SELECT COUNT(*) AS n FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').get(prefix+'%').n:0;
  const kits=db.prepare("SELECT COUNT(*) AS n FROM manager_backups WHERE target_id=? AND status IN ('queued','running','completed')").get(targetId).n+db.prepare('SELECT COUNT(*) AS n FROM manager_backup_copies WHERE target_id=?').get(targetId).n;
- return {copies:copies.n,copyBackups:copies.backups,bytes:copies.bytes,copiesDeleting:copies.deleting,copiesNotDeleted:copies.stuck,copiesDestinationUnavailable:copies.unavailable,nextDeleteAttemptAt:copies.stuck&&copies.retry?new Date(copies.retry).toISOString():null,
+ return {copies:copies.n,copyBackups:copies.backups,bytes:copies.bytes,copiesDeleting:copies.deleting,copiesNotDeleted:copies.stuck,copiesDestinationUnavailable:copies.unavailable,copiesWaitingForOther:copies.waiting,waitingFor:waitingFor(targetId),nextDeleteAttemptAt:copies.stuck&&copies.retry?new Date(copies.retry).toISOString():null,
   mainForSites:site('SELECT s.id,s.name FROM site_storage t JOIN sites s ON s.id=t.site_id WHERE t.main_target_id=? ORDER BY s.name,s.id'),
   copyForSites:site('SELECT s.id,s.name FROM site_storage_copies t JOIN sites s ON s.id=t.site_id WHERE t.target_id=? ORDER BY s.name,s.id'),
   mainBackups:main,recoveryKits:kits,onlyPackageBackups:onlyPackageBackups(targetId),isDefault:db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get()?.value===targetId};

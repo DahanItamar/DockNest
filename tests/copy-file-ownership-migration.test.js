@@ -76,7 +76,7 @@ test('a release on schema 35 keeps running on a newer database', () => withDatab
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backup_copies WHERE file_owned=0").get().n, 6, 'rows an older release adds are not marked as DockNest-written');
 }));
 
-test('migration 37 remembers which damaged copy files DockNest wrote, once, and a release on schema 36 keeps running on it', () => withDatabase((db, file) => {
+test('migration 37 remembers which damaged copy files DockNest wrote and which destination a delete waits for, once, and a release on schema 36 keeps running on it', () => withDatabase((db, file) => {
   const damaged = migrations.find(migration => migration.name === 'copy-damaged-file');
   assert.equal(damaged.version, 37); assert.equal(damaged.compatible, true);
   migrate(db, { file, list: upTo(35), log: quiet });
@@ -91,6 +91,7 @@ test('migration 37 remembers which damaged copy files DockNest wrote, once, and 
   damaged.up(db);
   assert.equal(marks().damaged, 0, 'a second run does not backfill again');
   assert.throws(() => db.prepare("UPDATE backup_copies SET damaged_file=2 WHERE target_id='damaged'").run(), /CHECK/);
+  assert.throws(() => db.prepare("UPDATE backup_copies SET delete_waiting_for=? WHERE target_id='damaged'").run('x'.repeat(65)), /CHECK/);
   const messages = [];
   assert.deepEqual(migrate(db, { file, list: upTo(36), log: message => messages.push(message) }), { from: 37, to: 37, snapshot: null });
   assert.match(messages.join('\n'), /only adds compatible objects/);

@@ -14,7 +14,9 @@ const { digest, seal } = await import('../src/crypto.js');
 const { config } = await import('../src/config.js');
 const storage = await import('../src/storage.js');
 const { COPY_ERRORS, retryCopy, copyPathProblem, copyFileHooks, recoverInterruptedCopies } = await import('../src/artifact-journal.js');
-const { maintainCopies, executeCopy, copyHooks } = await import('../src/backup-copies.js');
+const { maintainCopies, executeCopy, copyHooks, retainCopies } = await import('../src/backup-copies.js');
+const { enforceLimits } = await import('../src/storage-limit.js');
+const { folderState } = await import('../src/storage/folder.js');
 const { sameLocation, copyPathFor, updateSiteStorage } = await import('../src/site-storage.js');
 const { listenAllowed } = await import('./listen-allowed.js');
 const server = await listenAllowed(app);
@@ -28,6 +30,7 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 const headers = { 'content-type': 'application/json', Cookie: 'dbm_session=' + token, Origin: process.env.APP_ORIGIN, 'x-csrf-token': 'fixture-csrf' };
 const post = (route, body = {}) => fetch(base + route, { method: 'POST', headers, body: JSON.stringify(body) }).then(async response => ({ status: response.status, body: await response.json() }));
 const deleteCopies = targetId => post(`/storage-targets/${targetId}/copies/delete`, { includeLastPackages: true });
+const removeDestination = targetId => fetch(`${base}/storage-targets/${targetId}`, { method: 'DELETE', headers }).then(async response => ({ status: response.status, body: await response.json() }));
 const exists = value => stat(value).then(() => true, () => false);
 
 function addFolder(name, folder, rootValue = '/docknest') {
@@ -309,4 +312,126 @@ test('S3 destinations whose endpoints differ only in scheme, trailing slash, def
   assert.equal(sameLocation(first, bucket('Other bucket', 'https://s3.example.invalid', 'archive', '/docknest')), false);
   assert.equal(sameLocation(first, bucket('Other port', 'https://s3.example.invalid:9000', 'backups', '/docknest')), false);
   assert.equal(sameLocation(first, bucket('Other prefix', 'https://s3.example.invalid', 'backups', '/docknest-two')), false);
+});
+
+test('AWS S3 endpoints that differ only by region are the same storage, other providers stay apart', () => {
+  const bucket = (endpoint, bucketName) => {
+    const targetId = id();
+    db.prepare('INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'Bucket', 's3.invalid', 443, '', 'not-sftp', 's3-access-key', seal('{}'), '/docknest', 0, 'connected', at);
+    db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(targetId, JSON.stringify({ endpoint, bucket: bucketName, region: 'us-east-1' }));
+    return targetId;
+  };
+  const global = bucket('https://s3.amazonaws.com', 'alpha');
+  for (const endpoint of ['https://s3.eu-west-1.amazonaws.com', 'https://alpha.s3.eu-west-1.amazonaws.com', 'https://s3-us-west-2.amazonaws.com', 'https://s3.dualstack.us-east-2.amazonaws.com']) assert.equal(sameLocation(global, bucket(endpoint, 'alpha')), true, endpoint);
+  assert.equal(sameLocation(global, bucket('https://s3.eu-west-1.amazonaws.com', 'beta')), false);
+  assert.equal(sameLocation(global, bucket('https://s3.cn-north-1.amazonaws.com.cn', 'alpha')), false, 'the China partition is separate');
+  assert.equal(sameLocation(bucket('https://acc1.r2.cloudflarestorage.invalid', 'alpha'), bucket('https://acc2.r2.cloudflarestorage.invalid', 'alpha')), false);
+  assert.equal(sameLocation(bucket('https://s3.eu-west-1.example.invalid', 'alpha'), bucket('https://s3.example.invalid', 'alpha')), false, 'only AWS drops the region');
+});
+
+function appSite(name) {
+  const site = id();
+  db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(site, serverId, name, JSON.stringify({ containers: ['app'] }), at);
+  return site;
+}
+async function siteBackup(site, main, day, size = 6) {
+  const jobId = id(), backupId = randomUUID(), captured = `2026-12-0${day}T00:00:00.000Z`;
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at) VALUES(?,?,'backup','completed','completed',?,?,?)").run(jobId, site, captured, captured, captured);
+  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId, site, jobId, captured, `${main.prefix}/docknest/BACKUP/site/${backupId}.enc`, size, 'a'.repeat(64), '{}', 0, 1, captured);
+  await writeFile(main.file(backupId + '.enc'), 'backup');
+  return backupId;
+}
+
+test('with the main destination offline and on other storage, retention, the space limit and Delete copies still empty the copy destination, which can then be removed', async () => {
+  const main = await folderTarget('Offline main'), spare = await folderTarget('Reachable copy'), site = appSite('Shop');
+  const ids = [];
+  for (let day = 1; day <= 4; day++) ids.push(await siteBackup(site, main, day, 1024 ** 3));
+  for (const backupId of ids) { copyOf(backupId, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`); await writeFile(spare.file(backupId + '.enc'), 'backup'); }
+  updateSiteStorage(site, { mainTargetId: main.targetId, copies: [{ targetId: spare.targetId, retention: 3 }] }, user);
+  await rename(main.disk, main.disk + '-away');
+  try {
+    assert.equal(await retainCopies(site), 1, 'retention removes the oldest copy');
+    assert.equal(await exists(spare.file(ids[0] + '.enc')), false);
+    db.prepare("INSERT INTO storage_target_limits(target_id,limit_bytes,updated_at) VALUES(?,?,?)").run(spare.targetId, 2 * 1024 ** 3, at);
+    assert.equal((await enforceLimits())[spare.targetId].state, 'ok', 'the space limit is met');
+    assert.equal(await exists(spare.file(ids[1] + '.enc')), false);
+    db.prepare('DELETE FROM storage_target_limits WHERE target_id=?').run(spare.targetId);
+    assert.equal((await deleteCopies(spare.targetId)).status, 202);
+    assert.deepEqual(await maintainCopies(), { deleted: 2, forgotten: 0, deferred: 0, pending: 0 });
+    for (const backupId of ids) assert.equal(await exists(spare.file(backupId + '.enc')), false);
+    updateSiteStorage(site, { mainTargetId: null, copies: [] }, user);
+    assert.equal((await removeDestination(spare.targetId)).status, 200);
+  } finally { await rename(main.disk + '-away', main.disk); }
+  for (const backupId of ids) assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup');
+});
+
+async function overlappingOffline(name) {
+  const disk = join(mounts, name + '-' + randomUUID());
+  await mkdir(join(disk, 'old', 'docknest', 'BACKUP', 'site'), { recursive: true });
+  await mkdir(join(disk, 'docknest', 'BACKUP', 'site'), { recursive: true });
+  const main = addFolder(name + ' old disk', join(disk, 'old')), outer = addFolder(name + ' whole disk', disk, '/');
+  const backupId = backupRow(backupId => `folder:${main}:/docknest/BACKUP/site/${backupId}.enc`);
+  await writeFile(join(disk, 'old', 'docknest', 'BACKUP', 'site', backupId + '.enc'), 'backup');
+  copyOf(backupId, outer, `folder:${outer}:/docknest/BACKUP/site/${backupId}.enc`);
+  const copyFile = join(disk, 'docknest', 'BACKUP', 'site', backupId + '.enc');
+  await writeFile(copyFile, 'backup');
+  await rename(join(disk, 'old'), join(disk, 'old-away'));
+  return { disk, main, outer, backupId, copyFile, back: () => rename(join(disk, 'old-away'), join(disk, 'old')) };
+}
+
+test('with an offline main destination that may share the copy storage, the copy is kept and removal names that destination; reconnecting it lets the copy go', async () => {
+  const { main, outer, backupId, copyFile, back } = await overlappingOffline('Reconnect');
+  assert.equal((await deleteCopies(outer)).status, 202);
+  const at = Date.now();
+  assert.deepEqual(await maintainCopies(at), { deleted: 0, forgotten: 0, deferred: 0, pending: 1 });
+  assert.equal(await exists(copyFile), true, 'the copy file is kept');
+  assert.equal(copyRow(backupId, outer).delete_problem, 'remove_failed');
+  assert.equal(copyRow(backupId, outer).delete_waiting_for, main);
+  const audit = db.prepare("SELECT detail FROM audit_events WHERE action='backup.copy_delete_failed' AND target=?").all(backupId).map(row => JSON.parse(row.detail));
+  assert.deepEqual(audit, [{ targetId: outer, reason: 'other_destination_unreachable', waitingFor: main }]);
+  const usage = await fetch(`${base}/storage-targets/${outer}/usage`, { headers }).then(response => response.json());
+  assert.equal(usage.copiesWaitingForOther, 1);
+  assert.deepEqual(usage.waitingFor, [{ id: main, name: 'Reconnect old disk', folder: true }]);
+  const refused = await removeDestination(outer);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /DockNest keeps 1 backup copy here until it can reach "Reconnect old disk", which may hold the main backups in the same place \(reconnect "Reconnect old disk", or if it is gone for good select Remove the records only on "Reconnect old disk"\)/);
+  assert.doesNotMatch(refused.body.error, /could not delete/);
+  await back();
+  assert.deepEqual(await maintainCopies(at + 16 * 60_000), { deleted: 1, forgotten: 0, deferred: 0, pending: 0 });
+  assert.equal(await exists(copyFile), false);
+  assert.equal((await removeDestination(outer)).status, 200);
+});
+
+test('with an offline main destination that may share the copy storage and is gone for good, Remove the records only on it lets the copy destination be removed', async () => {
+  const { main, outer, backupId, back } = await overlappingOffline('Gone');
+  try {
+    assert.equal((await deleteCopies(outer)).status, 202);
+    assert.equal((await maintainCopies()).pending, 1);
+    assert.equal((await removeDestination(outer)).status, 409);
+    const forgot = await post(`/storage-targets/${main}/lost-files/forget`, { confirm: true });
+    assert.equal(forgot.status, 200, JSON.stringify(forgot.body));
+    await maintainCopies(Date.now() + 16 * 60_000);
+    assert.equal(copyRow(backupId, outer).status, 'deleted');
+    assert.equal((await removeDestination(outer)).status, 200);
+  } finally { await back(); }
+});
+
+test('the folder mount check ignores copies being deleted and counts a file renamed for deletion as present', async () => {
+  const main = await folderTarget('Mount main'), spare = await folderTarget('Mount copy');
+  const only = await backupOn(main);
+  copyOf(only, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${only}.enc`);
+  await rm(join(spare.disk, '.docknest-destination'));
+  await writeFile(spare.file(only + '.enc.deleting'), 'backup');
+  const options = storage.targetOptions(spare.targetId);
+  assert.equal(await folderState(options), 'ready', 'a crash leftover still proves the right disk is mounted');
+  await rm(spare.file(only + '.enc.deleting'));
+  assert.equal(await folderState(options), 'unmounted', 'with nothing recorded present the folder still looks unmounted');
+  await writeFile(spare.file(only + '.enc.deleting'), 'backup');
+  assert.equal((await deleteCopies(spare.targetId)).status, 202);
+  await rm(spare.file(only + '.enc.deleting'));
+  assert.equal(await folderState(options), 'ready', 'a copy being deleted on purpose is not evidence');
+  await writeFile(spare.file(only + '.enc.deleting'), 'backup');
+  await rm(join(spare.disk, '.docknest-destination'), { force: true });
+  assert.deepEqual(await maintainCopies(), { deleted: 1, forgotten: 0, deferred: 0, pending: 0 });
+  assert.equal(await exists(spare.file(only + '.enc.deleting')), false);
 });

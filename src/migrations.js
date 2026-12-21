@@ -276,9 +276,12 @@ function copyFileOwnership(db) {
   db.exec('CREATE INDEX IF NOT EXISTS backups_path ON backups(path)');
 }
 function copyDamagedFile(db) {
-  if (new Set(db.prepare('PRAGMA table_info(backup_copies)').all().map(column => column.name)).has('damaged_file')) return;
-  db.exec('ALTER TABLE backup_copies ADD COLUMN damaged_file INTEGER NOT NULL DEFAULT 0 CHECK (damaged_file IN (0,1))');
-  db.prepare("UPDATE backup_copies SET damaged_file=1 WHERE file_owned=1 AND status NOT IN ('verified','deleted') AND last_error=?").run(COPY_DAMAGED_ERROR);
+  const existing = new Set(db.prepare('PRAGMA table_info(backup_copies)').all().map(column => column.name));
+  if (!existing.has('damaged_file')) {
+    db.exec('ALTER TABLE backup_copies ADD COLUMN damaged_file INTEGER NOT NULL DEFAULT 0 CHECK (damaged_file IN (0,1))');
+    db.prepare("UPDATE backup_copies SET damaged_file=1 WHERE file_owned=1 AND status NOT IN ('verified','deleted') AND last_error=?").run(COPY_DAMAGED_ERROR);
+  }
+  if (!existing.has('delete_waiting_for')) db.exec('ALTER TABLE backup_copies ADD COLUMN delete_waiting_for TEXT CHECK (delete_waiting_for IS NULL OR length(delete_waiting_for) <= 64)');
 }
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));

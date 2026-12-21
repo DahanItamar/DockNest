@@ -356,18 +356,28 @@ function siblingFiles(copy){
  const others=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified'").all(copy.backup_id,copy.target_id).map(row=>row.path);
  return [...new Set([main,...others].filter(file=>file&&targetSummary(targetIdOfPath(file))))];
 }
-async function presentFiles(files){const found=[];for(const file of files)if(await fileExists(file))found.push(file);return found;}
+const otherUnreachable=targetId=>Object.assign(new Error('A destination that may share this storage could not be reached.'),{code:'OTHER_DESTINATION_UNREACHABLE',waitingFor:targetId});
+async function siblingState(copy){
+ const present=[],gone=[];
+ for(const file of siblingFiles(copy)){
+  let found;
+  try{found=await fileExists(file);}
+  catch{const other=targetIdOfPath(file);if(sameLocation(copy.target_id,other)||samePlace(copy.target_id,other))throw otherUnreachable(other);continue;}
+  (found?present:gone).push(file);
+ }
+ return {present,gone};
+}
 async function allPresent(files){for(const file of files)if(!await fileExists(file))return false;return true;}
 async function settleDeleting(copy){
  const temporary=copy.path+DELETING;
  if(!await fileExists(temporary))return null;
- if(await allPresent(siblingFiles(copy))){await removeFile(temporary);return null;}
+ if(!(await siblingState(copy)).gone.length){await removeFile(temporary);return null;}
  if(!await fileExists(copy.path))await copyFileHooks.rename(temporary,copy.path);
  return 'shared_file';
 }
 async function removeOwnedFile(copy){
  if(!await fileExists(copy.path))return null;
- const expected=await presentFiles(siblingFiles(copy)),temporary=copy.path+DELETING;
+ const expected=(await siblingState(copy)).present,temporary=copy.path+DELETING;
  await copyFileHooks.rename(copy.path,temporary);
  let intact;
  try{intact=await allPresent(expected);}catch(error){await copyFileHooks.rename(temporary,copy.path);throw error;}
@@ -390,7 +400,7 @@ export async function copyIsMainFile(copy){
   if(!onDisk(file))continue;
   const overlap=sameLocation(copy.target_id,targetIdOfPath(file));
   let other;
-  try{other=await diskStat(file);}catch{if(overlap)return true;continue;}
+  try{other=await diskStat(file);}catch{if(overlap)throw otherUnreachable(targetIdOfPath(file));continue;}
   if(!other)continue;
   if(!identityKnown(candidate)||!identityKnown(other)){if(overlap)return true;continue;}
   if(sameFile(candidate,other))return true;

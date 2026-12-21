@@ -306,3 +306,10 @@ test('removalAdvice says when copies wait for the destination settings and when 
   assert.match(both.steps, /^DockNest cannot delete 1 copy here because .* DockNest could not delete 2 copies here\. /);
   assert.doesNotMatch(both.steps, /Remove the destination again/);
 });
+
+test('copies kept while another destination that may share the storage is offline name that destination and the way out', () => {
+  const base = { copies: 2, copiesDeleting: 2, copiesNotDeleted: 2, copiesDestinationUnavailable: 0, copiesWaitingForOther: 2, mainForSites: [], copyForSites: [], mainBackups: 0, isDefault: false };
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'a', name: 'USB disk', folder: true }] }).steps, 'DockNest keeps 2 copies here until it can reach "USB disk", which may hold the main backups in the same place. Reconnect "USB disk", or if it is gone for good select Remove the records only on "USB disk".');
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'b', name: 'Offsite box', folder: false }] }).steps, 'DockNest keeps 2 copies here until it can reach "Offsite box", which may hold the main backups in the same place. Reconnect "Offsite box", or if it is gone for good delete those copy files on this storage yourself.');
+  assert.equal(removalAdvice({ ...base, waitingFor: [{ id: 'a', name: 'USB disk', folder: true }] }).deleteLabel, 'Try deleting again');
+});
