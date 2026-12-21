@@ -156,7 +156,14 @@ try{
  const before=posts.filter(path=>path.endsWith('/storage-targets/connect')).length;
  const hold=async route=>{await new Promise(resolve=>setTimeout(resolve,750));await route.continue();};
  await page.route('**/api/storage-targets/connect',hold);
- await sftp.getByRole('button',{name:'Test & connect'}).focus();await page.keyboard.press('Enter');await page.keyboard.press('Enter');
+ const connect=sftp.getByRole('button',{name:'Test & connect'});
+ const diagnose=async()=>JSON.stringify(await page.evaluate(()=>({active:document.activeElement?.tagName+':'+(document.activeElement?.textContent||document.activeElement?.name||''),valid:document.querySelector('form.storage-form')?.checkValidity()})));
+ await connect.focus();
+ assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Test & connect','the connect button must hold focus before Enter: '+await diagnose());
+ const sent=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/api/storage-targets/connect'),{timeout:10000}).catch(async error=>{throw new Error('Enter did not send the connect request: '+await diagnose()+': '+error.message);});
+ await page.keyboard.press('Enter');await sent;
+ assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Testing…','the button must show Testing… after the first Enter: '+await diagnose());
+ await page.keyboard.press('Enter');
  await sftp.locator('#storage-form-error').waitFor({timeout:30000});
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
