@@ -12,6 +12,8 @@
 .map-root .lk-row:hover .map-name{text-decoration:underline;text-underline-offset:2px}
 .map-root .lk-row:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .map-root .lk-row>span,.map-root .lk-note>span{display:flex;flex-direction:column;min-width:0}
+.map-root .lk-list>li>button.lk-row{white-space:normal}
+.map-root .lk-list>li>button.lk-row .map-name,.map-root .lk-list>li>button.lk-row .map-caption{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .map-root .lk-row svg,.map-root .lk-note svg,.map-root .lk-hint svg{flex:none;margin-top:2px}
 .map-root .lk-note{display:flex;gap:12px;align-items:flex-start;padding:8px 0;color:var(--text-muted)}
 .map-root .lk-warn{color:var(--warning)}

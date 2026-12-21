@@ -71,6 +71,9 @@ try{
  await dialog.locator('.sq-group',{hasText:'cache'}).getByRole('button',{name:'Add database file'}).click();
  await dialog.getByLabel('Database files for cache').fill('/data/cache.db');
  await dialog.getByRole('button',{name:'Continue',exact:true}).click();
+ await dialog.getByRole('heading',{name:'Review your app'}).waitFor();
+ assert.equal(await dialog.locator('.setup-review dt',{hasText:'Confirmed stop exit code'}).locator('xpath=following-sibling::dd[1]').textContent(),'proxy: 2','the review shows the confirmed stop exit code');
+ await page.screenshot({path:shots+'/site-exit-review-1440.png'});
  await dialog.getByRole('checkbox',{name:/reviewed external dependencies/}).check();
  await dialog.getByRole('checkbox',{name:/normal stop/}).check();
  await dialog.getByRole('checkbox',{name:/No containers or processes/}).check();
@@ -147,6 +150,7 @@ try{
  const failedRow=page.locator('tbody tr',{hasText:'restore test'}).filter({hasText:'Failed at check health'});
  await failedRow.waitFor();
  await page.locator('tbody tr',{hasText:'6 steps, 4 min'}).waitFor();
+ {const xs=await page.getByRole('button',{name:'View job'}).evaluateAll(buttons=>buttons.filter(b=>b.offsetParent).map(b=>Math.round(b.getBoundingClientRect().x)));assert.ok(xs.length>=3&&Math.max(...xs)-Math.min(...xs)<=1,'the details icon sits in one column for job and restore test rows: '+xs);}
  await page.getByRole('button',{name:'Show steps'}).first().click();
  const failedStep=page.locator('tr.test-step.is-fail');
  await failedStep.getByText('Check health').waitFor();

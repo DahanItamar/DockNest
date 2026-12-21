@@ -42,7 +42,7 @@ import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
 
 const bytes=v=>v?formatBytes(v):'';
-const MIN=0.2,MAX=2,FIT_MIN=0.8;
+const MIN=0.2,MAX=2,FIT_MIN=0.8,FIT_FLOOR=0.4;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const short=(v,n=40)=>typeof v==='string'&&v.length>n?v.slice(0,Math.ceil((n-1)/2))+'…'+v.slice(-Math.floor((n-1)/2)):v;
 const HIT=16;
@@ -334,7 +334,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const fit=useCallback(()=>{
   const el=view.current;if(!el)return;
   const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
-  const k=clamp(Math.min(w/layout.width,h/layout.height),FIT_MIN,1);
+  const k=clamp(Math.min(w/layout.width,h/layout.height),FIT_FLOOR,1);
   setT({k,...homeOffset(layout,k,w,h)});
  },[layout.x0,layout.y0,layout.width,layout.height]);
  const [viewH,setViewH]=useState(null);

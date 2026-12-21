@@ -21,4 +21,6 @@ export function waitingReason(job, jobs, sites, servers) {
   }
   return null;
 }
+export const isActiveJob = job => RUNNING.has(job.status) || WAITING.has(job.status);
+export const jobPhase = job => RUNNING.has(job.status) ? 'running' : WAITING.has(job.status) ? 'waiting' : null;
 export const laneCounts = jobs => ({ running: jobs.filter(job => RUNNING.has(job.status)).length, waiting: jobs.filter(job => WAITING.has(job.status)).length });

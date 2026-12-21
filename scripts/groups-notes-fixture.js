@@ -6,7 +6,7 @@ export const ids={wiki:'11111111-1111-4111-8111-111111111111',photos:'22222222-2
 const day=(offset)=>{const d=new Date();d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)};
 export const latest=()=>{const d=new Date();d.setUTCFullYear(d.getUTCFullYear()+5);return d.toISOString().slice(0,10)};
 export const dayOffset=day;
-const servers=[
+export const servers=[
  {id:'a',name:'server-a',host:'a.example.invalid',port:22,username:'root',status:'connected',capabilities:{freeBytes:57*1024**3}},
  {id:'b',name:'server-b',host:'b.example.invalid',port:22,username:'root',status:'connected',capabilities:{freeBytes:13*1024**3}}
 ];
@@ -75,7 +75,7 @@ function noteApi(mock,route,siteId,req,role){
 
 export async function launch(){return chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true})}
 
-export async function openMap(browser,mock,{role='admin',width=1280,height=900,scheme='light',touch=false,sites=baseSites(),errors=[],offOrigin=[]}={}){
+export async function openMap(browser,mock,{role='admin',width=1280,height=900,scheme='light',touch=false,sites=baseSites(),servers:fleet=servers,errors=[],offOrigin=[]}={}){
  const origin=new URL(base).origin;
  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',colorScheme:scheme,hasTouch:touch});
  await context.addInitScript(s=>{try{localStorage.setItem('docknest-theme',s)}catch{}},scheme);
@@ -86,7 +86,7 @@ export async function openMap(browser,mock,{role='admin',width=1280,height=900,s
   const req=route.request(),endpoint=new URL(req.url()).pathname;
   const auth={authenticated:true,setupRequired:false,csrfToken:'fixture',user:{id:'u1',name:'Fixture user',role},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+28800000};
   const withFlags=sites.map(s=>({...s,hasNote:!!mock.notes[s.id],reviewDue:!!mock.notes[s.id]?.reviewBy&&mock.notes[s.id].reviewBy<day(0)}));
-  const state={servers,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,get capturedAt(){return new Date().toISOString()}}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
+  const state={servers:fleet,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,get capturedAt(){return new Date().toISOString()}}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
   if(endpoint.startsWith('/api/map-groups'))return groupsApi(mock,route,endpoint,req);
   const noteMatch=/^\/api\/sites\/([^/]+)\/note$/.exec(endpoint);
   if(noteMatch)return noteApi(mock,route,noteMatch[1],req,role);

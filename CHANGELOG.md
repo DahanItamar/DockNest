@@ -23,6 +23,14 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Adding an app from a NAS server no longer labels a plain container as an Unraid template; plain containers appear under Other apps without a manager line.
+- A Map group that spans two servers now shows the number of apps in each frame instead of the group total.
+- Fit to screen on the Map now fits the whole map, even with several servers and many apps, and keeps every app clear of the toolbar.
+- The linked apps reason in the Map side panel wraps and shows the full text on hover instead of running past the panel.
+- The Jobs page uses plain words for job types and stages (for example Move, Saving databases, Uploading), the Jobs count in the menu now matches the running and waiting numbers on the page, the waiting reason uses the normal text size, and the details icon lines up on restore test rows.
+- The app note limit now reads "Use up to 4,000 characters." because exactly 4,000 characters are allowed.
+- The New group dialog on the Map is sized to its content instead of leaving a large empty area.
+- The last step of the app wizard now shows the confirmed stop exit code when one is set.
 - Adding an app from a NAS server now shows each app's manager (for example "Unraid template · the Docker page keeps managing it") and its web page setting.
 - The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of the month view and a note says so.
 - In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.
