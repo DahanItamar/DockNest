@@ -80,6 +80,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  {
   const {page,calls}=await open(theme,width);
   if(!phone){
+   await page.locator('[data-node^="domain:"]').first().waitFor();
    assert.equal(await page.locator('[data-node^="domain:"]').count(),7,'one node per domain (www.shop is inside the shop node)');
    assert.equal(await page.locator('.map-lines .dwire[marker-end]').count(),0,'no arrowheads on domain lines');
    assert.ok(await page.locator('[data-node="domain:shop.example.invalid"] .map-caption',{hasText:'+ www'}).count(),'the www name is shown quietly inside the node');

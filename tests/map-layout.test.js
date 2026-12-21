@@ -307,3 +307,51 @@ test('a node dropped on a group frame it does not belong to is moved out of the 
   assert.deepEqual(anyOverlap(l),[]);
   for(const f of l.frames)if(f.id==='g1')assert.ok(!overlap(l.keys[key].block,f),'moved card is outside the foreign frame');
 });
+
+test('a layout saved by 3.0.10 keeps every app where it was relative to its server after the upgrade',()=>{
+  const servers=['a','b','c','d','e','f'].map(id=>({id,name:'server-'+id})),sites=[];
+  servers.forEach((s,i)=>{for(let j=0;j<4+(i%3);j++)sites.push({id:s.id+j,serverId:s.id,name:'app-'+s.id+j})});
+  const old=layoutMap(servers,sites,{singleColumn:true}),saved={};
+  for(const id of ['b1','c0','e2'])saved['site:'+id]=(n=>({x:n.x+64,y:n.y}))(old.sites.find(x=>x.id===id));
+  saved['server:c']=(n=>({x:n.x,y:n.y+32}))(old.servers.find(x=>x.id==='c'));
+  const {offsets,rest}=convertLegacy(saved,{apps:layoutMap(servers,sites,{singleColumn:true}).autos});
+  assert.deepEqual(rest,{});
+  const was=layoutMap(servers,sites,{singleColumn:true,positions:saved}),now=layoutMap(servers,sites,{offsets});
+  assert.ok(new Set(now.servers.map(s=>s.x)).size>1,'the new layout packs servers into columns');
+  const relTo=(l,id)=>{const s=l.sites.find(x=>x.id===id),own=l.servers.find(x=>x.id===s.serverId);return [s.x-own.x,s.y-own.y]};
+  for(const s of sites)assert.deepEqual(relTo(now,s.id),relTo(was,s.id),s.id);
+  const gap=(l,a,b)=>{const p=l.servers.find(x=>x.id===a),q=l.servers.find(x=>x.id===b);return [q.x-p.x,q.y-p.y]};
+  assert.ok(Math.abs(gap(now,'b','c')[1]-gap(layoutMap(servers,sites,{}),'b','c')[1]-32)<=400);
+});
+
+test('forcing one column leaves a layout that is already one column unchanged, in every layer',()=>{
+  const {servers,sites}=make(2,3),inputs=layers(servers,sites,{domains:domainsFor(servers)});
+  for(const options of Object.values(inputs)){
+    const natural=layoutMap(servers,sites,options),one=layoutMap(servers,sites,{...options,singleColumn:true});
+    assert.deepEqual(Object.fromEntries(Object.entries(one.keys).map(([k,n])=>[k,[n.x,n.y]])),Object.fromEntries(Object.entries(natural.keys).map(([k,n])=>[k,[n.x,n.y]])));
+  }
+  const many=make(6,8),packed=layoutMap(many.servers,many.sites,{}),single=layoutMap(many.servers,many.sites,{singleColumn:true});
+  assert.ok(new Set(packed.servers.map(s=>s.x)).size>1);assert.equal(new Set(single.servers.map(s=>s.x)).size,1);
+});
+
+test('many apps piled on one place resolve within a fixed amount of work',()=>{
+  const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:300},(_,i)=>({id:'a'+i,serverId:'s'+(i%6),name:'app'+i})),siteGroup={};
+  sites.forEach((s,i)=>{if(i%3===0)siteGroup[s.id]={id:'g'+(i%2),name:'G'}});
+  const base=layoutMap(servers,sites,{siteGroup}),target=base.sites[10],offsets={};
+  for(const s of sites.slice(0,40)){const n=base.sites.find(x=>x.id===s.id);offsets['site:'+s.id]={x:target.x-n.x,y:target.y-n.y}}
+  let t=performance.now();layoutMap(servers,sites,{siteGroup,offsets});
+  assert.ok(performance.now()-t<250,'first layout');
+  t=performance.now();for(let i=0;i<10;i++)layoutMap(servers,sites,{siteGroup,offsets,positions:{'site:a299':{x:i,y:i}}});
+  assert.ok((performance.now()-t)/10<50,'a drag frame reuses the answer');
+});
+
+test('a linked app that was moved keeps its link on its own port and crossing no card',()=>{
+  const servers=[{id:'a',name:'a'},{id:'b',name:'b'}],sites=['a','b'].flatMap(serverId=>Array.from({length:4},(_,i)=>({id:serverId+i,serverId,name:'app-'+i}))),links=[{id:'l1',a:'a0',b:'b0',kind:'db'},{id:'l2',a:'a1',b:'b2',kind:'net'}];
+  const plain=layoutMap(servers,sites,{links}),n=plain.sites.find(s=>s.id==='b0'),offsets={'site:b0':{x:48,y:-32}},l=layoutMap(servers,sites,{links,offsets}),moved=l.sites.find(s=>s.id==='b0');
+  for(const p of l.linkPaths){
+    const a=l.sites.find(s=>s.id===p.a),b=l.sites.find(s=>s.id===p.b);
+    assert.deepEqual(p.points[0],[a.out.x,a.out.y]);assert.deepEqual(p.points.at(-1),[b.out.x,b.out.y]);
+    for(const card of [...l.servers,...l.sites]){if(card.id===p.a||card.id===p.b)continue;for(const seg of segments(p))assert.ok(!hitsRect(seg,card.block),`${p.id} crosses ${card.id}`)}
+  }
+  assert.notEqual(moved.x,n.x);
+});

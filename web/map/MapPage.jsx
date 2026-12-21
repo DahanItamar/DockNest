@@ -13,7 +13,7 @@ import {DomainPanel,AppDomains,DomainRows} from './Domains.jsx';
 import {createConnectionsClient} from '../connections/client.js';
 import {count} from '../plural.js';
 import {layoutMap,groupForList,databasesOf,domainsOf,edgePath,METRICS,snapToGrid,homeOffset,clippedIn} from './layout.js';
-import {loadLayout,saveLayout,convertLegacy,offsetOf,prunePositions} from './saved-layout.js';
+import {loadLayout,saveLayout,convertLegacy,offsetOf,layerOf,prunePositions} from './saved-layout.js';
 import {createMovesClient,blocked,why,friendly,ackNotes} from './moves-client.js';
 import {createLaunchClient,stateText} from './launch-client.js';
 import {createSelfHealClient} from '../self-heal/self-heal-client.js';
@@ -152,7 +152,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  useEffect(()=>{
   if(!Object.keys(legacy).length)return;
   const ready={apps:servers.length>0||sites.length>0,backups:Boolean(targets),alerts:canAlert,domains:Boolean(dom.view)};
-  const autos=Object.fromEntries(Object.entries(ready).map(([name,on])=>[name,on?layoutMap(servers,col.sites,{...layerInputs(name,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup}).autos:null]));
+  const needed=new Set(Object.keys(legacy).map(layerOf)),autos=Object.fromEntries(Object.entries(ready).map(([name,on])=>[name,on&&needed.has(name)?layoutMap(servers,col.sites,{...layerInputs(name,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:true}).autos:null]));
   const {offsets,rest}=convertLegacy(legacy,autos);
   if(Object.keys(rest).length===Object.keys(legacy).length)return;
   setPositions(p=>({...offsets,...p}));setLegacy(rest);
