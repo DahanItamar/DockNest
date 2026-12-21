@@ -130,7 +130,7 @@ const crosses=(p,q,r)=>{
  }
  return true;
 };
-function maze(rects,a,b,reach){
+function maze(rects,a,b,reach,budget){
  const S=16,round=v=>Math.round(v*100)/100;
  const x0=Math.max(0,Math.min(a[0],b[0])-reach),y0=Math.max(0,Math.min(a[1],b[1])-reach),x1=Math.max(a[0],b[0])+reach,y1=Math.max(a[1],b[1])+reach;
  rects=rects.filter(r=>r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0);
@@ -155,7 +155,7 @@ function maze(rects,a,b,reach){
  for(let d=0;d<4;d++){dist[start*4+d]=0;push(0,start*4+d)}
  const step=[[1,0],[-1,0],[0,1],[0,-1]];
  let end=-1,pops=0;
- while(heap.length&&pops++<12000){
+ while(heap.length&&pops++<12000&&budget.left-->0){
   const [f,s]=pop(),node=s>>2,d=s&3,i=Math.floor(node/ny),j=node%ny,c=dist[s];if(f>c+aim(i,j)+1e-9)continue;
   if(node===goal){end=s;break}
   for(let e=0;e<4;e++){
@@ -185,7 +185,7 @@ function makeRouter(nodes,m,moved,search){
   }
   return true;
  };
- let used=0;const reach={bottom:0,right:0};
+ let used=0;const reach={bottom:0,right:0},work={left:40000};
  const calm=(points,skip)=>{
   if([...skip].some(n=>moved.has(n)))return false;
   const x0=Math.min(...points.map(q=>q[0])),x1=Math.max(...points.map(q=>q[0])),y0=Math.min(...points.map(q=>q[1])),y1=Math.max(...points.map(q=>q[1]));
@@ -197,7 +197,7 @@ function makeRouter(nodes,m,moved,search){
   const outs=[...Array.from({length:48},(_,i)=>a[0]+i*8),...rights.filter(x=>x>=a[0]+16)],backs=[...Array.from({length:48},(_,i)=>b[0]-i*8),...lefts.filter(x=>x<=b[0]-16)];
   let pts=[...outs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b]),...backs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b])].find(c=>free(c,skip));
   if(!pts){
-   const found=search?maze(all.filter(e=>!skip.has(e.n)).map(e=>e.r),a,b,240):null;
+   const found=search?maze(all.filter(e=>!skip.has(e.n)).map(e=>e.r),a,b,240,work):null;
    if(found&&free(found,skip)){pts=found;for(const q of pts)reach.bottom=Math.max(reach.bottom,q[1])}
   }
   if(!pts){
