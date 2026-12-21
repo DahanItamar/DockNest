@@ -4,7 +4,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
-## [3.0.11] - 2026-12-21
+## [3.0.11] - 2026-12-22
 
 ### Added
 
