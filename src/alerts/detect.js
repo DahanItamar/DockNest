@@ -214,12 +214,19 @@ function detectStorage(since) {
 
 function detectMissed(since) {
   let count = 0, last = since;
-  const rows = db.prepare("SELECT id,target,detail,created_at FROM audit_events WHERE action='backup.missed' AND created_at>? ORDER BY created_at,id LIMIT 100").all(since);
+  const rows = db.prepare("SELECT id,action,target,detail,created_at FROM audit_events WHERE (action='backup.missed' OR (action='schedule.invalid' AND json_extract(detail,'$.reason') IN ('unknown_zone','invalid_schedule'))) AND created_at>? ORDER BY created_at,id LIMIT 100").all(since);
+  const paused = new Set();
   for (const row of rows) {
     last = row.created_at;
     let detail = {}; try { detail = JSON.parse(row.detail || '{}'); } catch {  }
     const info = db.prepare('SELECT s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM sites s JOIN servers v ON v.id=s.server_id WHERE s.id=?').get(row.target ?? '');
     if (!info) continue;
+    if (row.action === 'schedule.invalid') {
+      if (paused.has(info.site_id)) continue;
+      paused.add(info.site_id);
+      count += emit({ type: 'backup.failed', code: detail.reason === 'unknown_zone' ? 'zone_unknown' : 'invalid_schedule', key: `occ:paused:${row.id}`, at: row.created_at, siteId: info.site_id, serverId: info.server_id, siteName: info.site, serverName: info.server });
+      continue;
+    }
     const due = typeof detail.scheduledFor === 'string' && !Number.isNaN(Date.parse(detail.scheduledFor)) ? detail.scheduledFor : row.created_at;
     count += emit({ type: 'backup.failed', code: 'missed', key: `occ:missed:${row.id}`, at: due, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server });
   }

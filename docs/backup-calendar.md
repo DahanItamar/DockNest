@@ -25,12 +25,15 @@ reason it failed. Select a finished item to open its job details. Planned items 
   Apps with their schedule switched off are not planned. Apps that were removed from active apps keep their history
   but have nothing planned.
 - A planned time is a promise from the schedule, not a guarantee. A run can start later when a server is busy.
+- An app whose schedule uses a time zone this server does not know, or whose schedule cannot be read, is not planned.
+  The calendar names it in a note above the legend. DockNest pauses its backups until you choose a time zone or save
+  the schedule again.
 
 ## Limits
 
-The calendar asks for at most 42 days at a time, which covers any month view. An app that runs more than 100 times in
-that window shows a note that some planned runs are not listed. The calendar only reads data: it does not change
-schedules or start anything.
+The calendar asks for at most 42 days at a time, which covers any month view. Each day lists a limited number of planned
+runs per app, the same whichever month you look at. A day that has more shows a + after its count, and a note says
+that some planned runs are not shown. The calendar only reads data: it does not change schedules or start anything.
 
 ## For administrators
 

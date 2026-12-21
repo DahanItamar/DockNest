@@ -32,6 +32,10 @@ for (const [name, server] of [['wiki', 'server-a'], ['photos', 'server-a'], ['sh
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(sites[name], servers[server], name, JSON.stringify({ containers: [name] }), iso(now - 400 * 86400_000));
 }
 db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(sites['old-app'], iso(now - 86400_000));
+sites['legacy-app'] = id();
+db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(sites['legacy-app'], servers['server-b'], 'legacy-app', JSON.stringify({ containers: ['legacy-app'] }), iso(now - 500 * 86400_000));
+db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,'0 4 * * *','Mars/Olympus_Mons',7)").run(sites['legacy-app']);
+const LONG_REASON = 'The storage server refused the upload because the bucket policy denies writes from this address range; check the bucket policy and the access key permissions, then run the backup again so the next copy is saved';
 for (const [name, schedule] of [['wiki', '0 2 * * *'], ['photos', '10 2 * * *'], ['shop-db', '30 2 * * *'], ['blog', '0 3 * * *']]) db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,?,?,7)").run(sites[name], schedule, name === 'blog' ? 'America/New_York' : 'UTC');
 const job = (name, status, finished, error = null, type = 'backup') => {
   const jobId = id(), end = Date.parse(finished);
@@ -45,6 +49,7 @@ for (const [offset, shop] of [[-1, 'failed'], [-5, 'completed'], [-6, 'completed
 job('blog', 'recovery_required', at(-3, 3, 1), 'Remote recovery needs review');
 job('wiki', 'completed', at(-3, 2, 1));
 job('old-app', 'completed', at(-4, 2, 1));
+job('wiki', 'failed', at(-9, 2, 1), LONG_REASON);
 const testJob = job('blog', 'completed', at(-2, 5, 0), null, 'restore-test');
 const testId = randomUUID();
 db.prepare('UPDATE jobs SET details=? WHERE id=?').run(JSON.stringify({ testId }), testJob);
@@ -234,6 +239,68 @@ try {
     await context.close();
   }
 
+  {
+    const { context, page } = await open(1280, 'light');
+    const warning = page.locator('.cal .alert-panel');
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /1 app is not planned[\s\S]*legacy-app uses a time zone this server does not know/);
+    assert.equal(await warning.locator('.cal-unplanned b').getAttribute('dir'), 'auto');
+    await pick(page, dateOf(-9));
+    const reason = page.locator('.cal-day .cal-item small').first();
+    assert.equal(await reason.getAttribute('title'), LONG_REASON, 'the full reason stays available');
+    assert.match(await reason.innerText(), /access key permissions…$/, 'the reason is cut at a word with an ellipsis');
+    await noOverlap(page, 'long reason');
+    await shoot(page, 'calendar-light-1280-not-planned.png');
+    await page.route('**/api/calendar?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, truncated: true, days: body.days.map(day => day.date === dateOf(1) ? { ...day, capped: true } : day) } }); });
+    await page.getByRole('button', { name: 'Next month' }).click();
+    await page.locator('.cal-grid[aria-busy=false]').waitFor();
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.locator('.cal-grid[aria-busy=false]').waitFor();
+    const capped = await show(page, dateOf(1));
+    assert.match(await capped.locator('.cal-count').innerText(), /^\d+\+$/, 'a capped day says there are more');
+    assert.match(await capped.locator('.cal-sr').textContent(), /at least \d+ planned/);
+    assert.match(await page.locator('.cal').innerText(), /Days marked \+ have more/);
+    await noClipping(page, 'capped day');
+    await page.unroute('**/api/calendar?*');
+    const menu = page.getByRole('button', { name: 'Open navigation' });
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Apps/ }).click();
+    const card = page.locator('article.site-card', { hasText: 'legacy-app' });
+    await card.waitFor();
+    assert.match(await card.innerText(), /Paused[\s\S]*Time zone unknown[\s\S]*Mars\/Olympus_Mons[\s\S]*Choose a time zone to restart them/);
+    await shoot(page, 'apps-light-1280-zone-unknown.png');
+    await card.getByRole('button', { name: 'Choose a time zone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Backup schedule' });
+    await dialog.waitFor();
+    await dialog.getByText('does not know the saved time zone').waitFor();
+    const zone = dialog.getByLabel('Time zone', { exact: true });
+    await zone.waitFor();
+    assert.equal(await zone.inputValue(), '', 'the unknown zone is not shown as another zone');
+    assert.equal(await zone.locator('option:checked').innerText(), 'Choose a time zone');
+    assert.equal(await zone.locator('option[value=""]').isDisabled(), true);
+    assert.equal(await zone.getAttribute('aria-invalid'), 'true');
+    await dialog.getByText('Choose a time zone. This server does not know the saved one.').waitFor();
+    const saveSchedule = dialog.getByRole('button', { name: 'Save schedule' });
+    assert.equal(await saveSchedule.isDisabled(), true, 'Save waits for a known zone');
+    assert.equal(await dialog.getByText('Enter a valid five-field cron expression.').count(), 0);
+    await shoot(page, 'schedule-dialog-zone-unknown.png');
+    const sent = [];
+    await page.route('**/api/sites/*/policy', route => { sent.push('policy'); return route.fulfill({ status: 400, json: { error: 'Choose a valid time zone.' } }); });
+    await page.route('**/api/sites/*/incremental', route => { if (route.request().method() === 'PUT') sent.push('incremental'); return route.fallback(); });
+    await zone.selectOption('Europe/Berlin');
+    assert.equal(await zone.inputValue(), 'Europe/Berlin');
+    await dialog.getByRole('radio', { name: 'Incremental' }).check();
+    await page.waitForFunction(() => !document.querySelector('form.inc-form button[type=submit]').disabled, null, { timeout: 3000 }).catch(() => assert.fail('Save turns on once a zone is chosen'));
+    await saveSchedule.click();
+    await dialog.getByText('Choose a valid time zone.').waitFor();
+    assert.deepEqual(sent, ['policy'], 'nothing else is saved when the schedule is refused');
+    await page.unroute('**/api/sites/*/policy');
+    await page.unroute('**/api/sites/*/incremental');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await context.close();
+  }
+
   for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) {
     const { context, page } = await open(width, scheme);
     await show(page, dateOf(-1));
@@ -289,7 +356,7 @@ try {
   server.close();
   db.close?.();
 }
-const real = failures.filter(entry => !/Failed to load resource: the server responded with a status of 500/.test(entry));
+const real = failures.filter(entry => !/Failed to load resource: the server responded with a status of 500/.test(entry) && !/status of 400 .*\/api\/sites\/[^/]+\/policy$/.test(entry));
 if (real.length) { console.error('Calendar browser checks failed:\n' + real.join('\n')); process.exit(1); }
 console.log('Calendar browser checks passed.');
 process.exit(0);

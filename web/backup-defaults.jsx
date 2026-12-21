@@ -7,6 +7,7 @@ import {parseSchedule,scheduleCron} from './backup-defaults-schedule.js';
 import {TYPES,TypeSegment} from './incremental/IncrementalChoice.jsx';
 import {SetEditor,formOf,setOf,formValid,typeSummary,TYPE_NAMES} from './schedule-choice.jsx';
 import {useParallelJobs} from './jobs-lanes.jsx';
+import {AlertPanel} from './system.jsx';
 
 const LANES=[1,2,3,4];
 function LanesSegment({value,onChange,disabled}){
@@ -35,7 +36,7 @@ export function BackupDefaultsDialog({api,saved,onClose,onSaved}){
  const invalid={full:!formValid('full',forms.full),incremental:!formValid('incremental',forms.incremental)};
  const wrong=invalid.full?'full':invalid.incremental?'incremental':null,value=wrong?null:{startAs,full:setOf('full',forms.full),incremental:setOf('incremental',forms.incremental)};
  const normal=set=>({...set,schedule:scheduleCron(parseSchedule(set.schedule))});
- const defaultsDirty=!value||JSON.stringify(value)!==JSON.stringify({startAs:saved.startAs,full:normal(saved.full),incremental:normal(saved.incremental)});
+ const defaultsDirty=saved.zoneUnknown===true||!value||JSON.stringify(value)!==JSON.stringify({startAs:saved.startAs,full:normal(saved.full),incremental:normal(saved.incremental)});
  const lanesDirty=chosenLanes!==null&&chosenLanes!==savedLanes,dirty=defaultsDirty||lanesDirty;
  async function save(event){
   event.preventDefault();event.stopPropagation();if(busy||!dirty)return;
@@ -52,6 +53,7 @@ export function BackupDefaultsDialog({api,saved,onClose,onSaved}){
  const edit=update=>setForms(previous=>({...previous,[tab]:update(previous[tab])}));
  return createPortal(<div className="map-root"><Sheet title="Backup defaults" labelId="backup-defaults-title" className="bd-dialog dialog-edge map-fit" onClose={onClose} actions={<><button type="button" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" form="backup-defaults-form" className="primary" disabled={busy||!dirty}>{busy?'Saving…':'Save defaults'}</button></>}><form id="backup-defaults-form" className="backup-defaults" onSubmit={save} noValidate>
   <p className="t-caption">New apps start with these settings. Existing apps keep their own.</p>
+  {saved.zoneUnknown===true&&<AlertPanel variant="warning" title="Choose a default time zone">Your saved default time zone is not known on this server. New apps cannot be added and launches use the server's time zone until you choose one.</AlertPanel>}
   <TypeTabs value={tab} onChange={setTab} invalid={invalid}/>
   <div role="tabpanel" id="bd-panel" aria-labelledby={'bd-tab-'+tab}><SetEditor id="bd" api={api} type={tab} form={forms[tab]} onChange={edit} disabled={busy}/></div>
   <TypeSegment id="bd-use" label="New apps use" value={startAs} onChange={setStartAs} disabled={busy}/>

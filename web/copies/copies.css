@@ -29,9 +29,9 @@
 .cp-label-word{flex:none;font-weight:500}
 .cp-retry{flex:none;white-space:nowrap;padding:0 16px}
 
-.site-metadata .cp-link{width:auto;min-height:0;height:auto;padding:0;border:0;background:var(--transparent);color:var(--link);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:500}
-.site-metadata .cp-link:hover{text-decoration:underline}
-.site-metadata .cp-link:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.site-metadata .cp-link,.site-card-body>.alert-panel .cp-link{width:auto;min-height:0;height:auto;padding:0;border:0;background:var(--transparent);color:var(--link);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:500}
+.site-metadata .cp-link:hover,.site-card-body>.alert-panel .cp-link:hover{text-decoration:underline}
+.site-metadata .cp-link:focus-visible,.site-card-body>.alert-panel .cp-link:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .site-metadata .cp-missing{margin-top:4px;font-size:var(--fs-caption);line-height:var(--lh-caption)}
 
 .cp-removal{display:flex;flex-direction:column;gap:8px}

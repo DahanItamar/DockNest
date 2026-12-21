@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CheckCircle2, CircleX, AlertTriangle, Clock, X, CalendarOff as IconCalendarOff } from '../icons.jsx';
-import { EmptyState, IconButton } from '../system.jsx';
+import { AlertPanel, EmptyState, IconButton } from '../system.jsx';
 import { describeSchedule } from '../schedule.js';
 import { duration, byteSize } from '../job-details.jsx';
 import { WEEKDAYS, WEEKDAY_INITIALS, WORDS, STATE_NAMES, todayIn, shiftMonth, addDays, monthGrid, monthTitle, dateTitle, dayState, dayAnnouncement, monthIsEmpty, daySummary } from './calendar-model.js';
@@ -36,7 +36,7 @@ function Cell({ cell, day, today, selected, roving, onSelect, onFocus }) {
   return <button type="button" className={classes} tabIndex={roving ? 0 : -1} data-date={cell.date} onFocus={() => onFocus(cell.date)} onClick={() => onSelect(cell.date)}>
     <span className="cal-sr">{day ? dayAnnouncement(day, today) : cell.date}</span>
     <span className="cal-num" aria-hidden="true">{Number(cell.date.slice(8))}</span>
-    {Icon && <span className="cal-result" aria-hidden="true"><Icon size={16} stroke={1.75} /><span className="cal-count">{info.count}</span><span className="cal-word">{WORDS[info.state]}</span></span>}
+    {Icon && <span className="cal-result" aria-hidden="true"><Icon size={16} stroke={1.75} /><span className="cal-count">{info.count}{info.capped ? '+' : ''}</span><span className="cal-word">{WORDS[info.state]}</span></span>}
   </button>;
 }
 
@@ -47,7 +47,7 @@ function Item({ item, tz, onOpenJob }) {
   const facts = [item.serverName, test && 'Restore test', item.state === 'scheduled' && (test ? item.cadence : describeSchedule(item.schedule)), away, item.sizeBytes != null && byteSize(item.sizeBytes), item.durationSeconds != null && duration(item.durationSeconds), item.reason].filter(Boolean);
   const body = <>
     <span className="cal-time">{clock(item.at, tz)}</span>
-    <span className="cal-what"><b>{item.siteName}</b><small>{facts.join(' · ')}</small></span>
+    <span className="cal-what"><b dir="auto">{item.siteName}</b><small dir="auto" title={item.reasonFull || undefined}>{facts.join(' · ')}</small></span>
     <span className={'cal-status is-' + item.state}><Icon size={16} stroke={1.75} aria-hidden="true" />{STATE_NAMES[item.state]}</span>
   </>;
   return <li>{item.jobId ? <button type="button" className="cal-item" onClick={() => onOpenJob(item.jobId)}>{body}</button> : <div className="cal-item">{body}</div>}</li>;
@@ -140,7 +140,10 @@ export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSc
           {['succeeded', 'failed', 'review', 'scheduled'].map(state => { const Icon = ICONS[state]; return <li key={state}><span className={'cal-key is-' + state}><Icon size={16} stroke={1.75} aria-hidden="true" /></span>{{ succeeded: 'All succeeded', failed: 'Failed', review: 'Needs review', scheduled: 'Scheduled' }[state]}</li>; })}
           <li><span className="cal-key is-none" aria-hidden="true" />Nothing</li>
         </ul>
-        {data?.truncated && <p className="cal-note">Some planned runs are not shown.</p>}
+        {data?.truncated && <p className="cal-note">Some planned runs are not shown. Days marked + have more.</p>}
+        {data?.unplanned?.length > 0 && <AlertPanel variant="warning" title={data.unplanned.length === 1 ? '1 app is not planned' : `${data.unplanned.length} apps are not planned`} action={<button type="button" onClick={onEditSchedules}>Edit schedules</button>}>
+          <span className="cal-unplanned">{data.unplanned.map(entry => <span key={entry.siteId}><b dir="auto">{entry.siteName}</b> {entry.reason === 'unknown_zone' ? 'uses a time zone this server does not know. Choose a time zone to plan its backups.' : 'has a schedule DockNest cannot read. Save its schedule again.'}</span>)}</span>
+        </AlertPanel>}
         {empty && (hasJobs
           ? <EmptyState icon={IconCalendarOff} title="Nothing in this month">No backup ran and none is scheduled.</EmptyState>
           : <EmptyState icon={IconCalendarOff} title="No backups yet" action={<button type="button" className="primary" onClick={onSchedule}>Schedule a backup</button>}>The calendar fills in after the first backup runs, and shows what is scheduled next.</EmptyState>)}

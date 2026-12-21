@@ -179,6 +179,24 @@ test('a pasted Compose launch runs every step, saves the site with day-one backu
   assert.ok(!everything.includes(SECRET) && !everything.includes('mariadb:11'), 'no value or Compose text in answers, audit rows, logs or stored rows');
 });
 
+test('a launch on a server whose first app has an unknown schedule time zone takes a known zone instead of failing', async () => {
+  const server = serverRow('zone-srv'); calls = []; script = {};
+  const legacy = randomUUID(), later = randomUUID();
+  db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(legacy, server, 'legacy.example.com', '{}', '2020-01-01T00:00:00.000Z');
+  db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,'0 2 * * *','Mars/Olympus_Mons',7)").run(legacy);
+  db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(later, server, 'later.example.com', '{}', '2020-01-02T00:00:00.000Z');
+  db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,1,'0 3 * * *','Europe/Berlin',7)").run(later);
+  const id = (await admin('POST', `/servers/${server}/launch`, pasted('zone.example.com'))).body.launch.id;
+  await drive();
+  const siteId = db.prepare('SELECT site_id FROM site_launches WHERE id=?').get(id).site_id;
+  assert.ok(siteId, 'the app is saved');
+  const policy = db.prepare('SELECT timezone,next_run FROM policies WHERE site_id=?').get(siteId);
+  assert.equal(policy.timezone, 'Europe/Berlin');
+  assert.ok(policy.next_run);
+  assert.equal(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='launch.saved' AND target=?").get(id).detail).timezone, 'Europe/Berlin');
+  finishBackups(siteId); await drive();
+});
+
 test('the maintenance page is set up after save; if that fails the launch still succeeds, with no teardown and no alert', async () => {
   const server = serverRow('maint-srv'); calls = []; script = {}; maintenanceCalls = [];
   const id = (await admin('POST', `/servers/${server}/launch`, pasted('maint.example.com'))).body.launch.id;

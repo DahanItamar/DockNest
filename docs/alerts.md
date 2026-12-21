@@ -60,7 +60,7 @@ saved token can never be pointed at a new server by editing the server alone.
 
 | Event | When it fires | Repeats |
 | --- | --- | --- |
-| `backup.failed` | A backup of an app ended failed or needing recovery, or a scheduled backup did not start on time (titled "Backup missed", see below) | Same app: at most once per 10 minutes; a missed run once per miss |
+| `backup.failed` | A backup of an app ended failed or needing recovery, a scheduled backup did not start on time (titled "Backup missed", see below), or its schedule was paused (titled "Backups paused") | Same app: at most once per 10 minutes; a missed run once per miss |
 | `backup.succeeded` | A backup finished | Same app: at most once per 10 minutes |
 | `move.finished` | An app move completed, was rolled back, or failed | Once per move state |
 | `move.needs_you` | A move waits for the DNS change, for your OK to switch, or for your decision | Once per move state |
@@ -106,6 +106,16 @@ so every line that already reports failed backups reports it too. Nothing to set
 - An app that needs recovery already has its own alert and waits for you, so it is not reported as missed as well.
 - Upgrades: an installation upgraded from 2.16 starts checking from the moment it runs 3.0.0. A run that is already
   overdue at that moment (for example behind a backup that never finished) alerts once; older runs are not replayed.
+
+## Paused schedules
+
+When DockNest cannot work out an app's next run, it pauses that app's scheduled backups instead of starting one on
+every tick, and raises the app's `backup.failed` alert once per pause, titled "Backups paused". This happens when the schedule uses
+a time zone the server does not know (for example a zone saved by an old version, or one removed by a system update),
+or when the saved schedule cannot be read. The app card shows Time zone unknown with a Choose a time zone button, and
+the calendar names the app as not planned. Choose a time zone or save the schedule again to plan the next run. Backup
+now still works while a schedule is paused. A schedule saved without any time zone, by an install from before time zones
+were required, is not paused: it runs in UTC, as it always did.
 
 ## Certificates
 

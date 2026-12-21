@@ -6,12 +6,13 @@ import { reasonFor } from './reasons.js';
 export const EVENTS = Object.freeze(['backup.failed', 'backup.succeeded', 'move.finished', 'move.needs_you', 'server.unreachable', 'server.disk_low', 'update.available', 'restore_test.failed', 'restore_test.couldnt_run', 'restore_test.recovered', 'restore_test.needs_you', 'backup.copy_failed', 'backup.copy_recovered', 'backup.copy_gave_up', 'certificate.expiring', 'certificate.renewal_failed', 'edit.rolled_back', 'edit.needs_you', 'self_heal.restarted', 'self_heal.gave_up', 'launch.needs_you', 'selfbackup.kit_check_failed', 'config.changed', 'runbook.outdated', 'storage.reconnect_needed', 'storage.protection_lost', 'report.failed', 'backup.damaged', 'storage.check_couldnt_run', 'storage.limit_unmet']);
 export const EVERY_CHANNEL_EVENTS = Object.freeze(['emergency.key_changed']);
 export const SOURCE_KINDS = Object.freeze(['docknest', 'server', 'site']);
+export const PAUSED_CODES = Object.freeze(['zone_unknown', 'invalid_schedule']);
 export const DISK_USED_PERCENT = 90;
 export const DISK_FREE_BYTES = 5 * 1024 ** 3;
 export const DEDUPE_MS = 10 * 60_000;
 export const STATE_DEDUPE_MS = Object.freeze({ 'server.unreachable': 6 * 3600_000, 'server.disk_low': 24 * 3600_000 });
 
-const clean = (value, fallback = 'an app') => String(value ?? '').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || fallback;
+export const cleanName = (value, fallback = 'an app') => String(value ?? '').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || fallback;
 const timeOf = (iso, timeZone = 'UTC') => {
   const date = new Date(iso); if (Number.isNaN(date.getTime())) return '';
   const format = zone => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(date);
@@ -22,11 +23,14 @@ const gb = formatBytes;
 const daysText = value => { const days = Math.max(0, Math.floor(Number(value) || 0)); return days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`; };
 
 const lockedText = hours => { const value = Math.max(1, Math.floor(Number(hours) || 0)); return value < 24 ? `${value} hours` : value < 48 ? '1 day' : `${Math.floor(value / 24)} days`; };
-export function messageFor(event) {
-  const site = clean(event.siteName), server = clean(event.serverName, 'your server'), target = clean(event.targetName, 'the new server'), when = clock(event.at, event.timeZone);
+const clean = cleanName;
+export function messageFor(event, { withTime = true } = {}) {
+  const site = clean(event.siteName), server = clean(event.serverName, 'your server'), target = clean(event.targetName, 'the new server'), when = withTime ? clock(event.at, event.timeZone) : '';
   switch (event.type) {
     case 'backup.failed':
       if (event.code === 'still_locked') return `App still locked: ${site} on ${server} has waited for Review recovery for ${lockedText(event.lockedHours)}, so its backups are not running. Open DockNest to check it.`;
+      if (event.code === 'zone_unknown') return `Backups paused: ${site} on ${server} uses a schedule time zone this server does not know, so its backups do not run until you choose a time zone. Open DockNest to choose one.`;
+      if (event.code === 'invalid_schedule') return `Backups paused: ${site} on ${server} has a schedule DockNest cannot read, so its backups do not run until you save the schedule again. Open DockNest to fix it.`;
       if (event.code === 'missed') return `Backup missed: ${site} on ${server} did not run when it was due${when}. Open DockNest to check it.`;
       return `Backup failed: ${site} on ${server}${when}. Open DockNest to see why.`;
     case 'backup.succeeded': return `${clean(event.kind, 'Backup')} finished: ${site} on ${server}${when}.`;
@@ -100,7 +104,7 @@ export function jobLink(jobId, origin = config.origin) {
 export function templateFor(event, { origin = config.origin } = {}) {
   const at = event.at ?? new Date().toISOString();
   if (event.type === 'move.finished' && !event.detail) event = { ...event, detail: 'completed' };
-  const title = event.type === 'move.finished' ? ({ rolled_back: 'Move undone', failed: 'Move stopped' }[event.detail] ?? 'Move finished') : event.type === 'update.available' ? 'Update available' : event.type === 'test' ? 'DockNest test message' : event.type === 'certificate.expiring' && event.code === 'expired' ? 'Certificate expired' : event.type === 'backup.failed' && event.code === 'missed' ? 'Backup missed' : event.type === 'backup.failed' && event.code === 'still_locked' ? 'App still locked' : TITLES[event.type];
+  const title = event.type === 'move.finished' ? ({ rolled_back: 'Move undone', failed: 'Move stopped' }[event.detail] ?? 'Move finished') : event.type === 'update.available' ? 'Update available' : event.type === 'test' ? 'DockNest test message' : event.type === 'certificate.expiring' && event.code === 'expired' ? 'Certificate expired' : event.type === 'backup.failed' && event.code === 'missed' ? 'Backup missed' : event.type === 'backup.failed' && PAUSED_CODES.includes(event.code) ? 'Backups paused' : event.type === 'backup.damaged' && event.code === 'missing' ? 'Backup missing' : event.type === 'backup.damaged' && event.code === 'chain_broken' ? 'Backups damaged' : event.type === 'storage.protection_lost' && event.code !== 'not-protected' ? 'Delete protection not confirmed' : event.type === 'backup.failed' && event.code === 'still_locked' ? 'App still locked' : TITLES[event.type];
   if (!title) return null;
   const reason = reasonFor(event.type, event.code ?? event.detail, { target: clean(event.targetName, 'the new server'), version: event.type === 'update.available' ? clean(event.version, 'update') : '', destination: clean(event.destinationName, 'the copy destination'), free: event.freeBytes === undefined ? '' : gb(event.freeBytes), used: Math.round(Number(event.usedPercent) || 0), days: event.type === 'certificate.expiring' ? daysText(event.daysLeft) : '' });
   return {

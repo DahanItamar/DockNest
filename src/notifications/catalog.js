@@ -1,3 +1,4 @@
+import { PAUSED_CODES } from '../alerts/events.js';
 export const SEVERITIES = Object.freeze(['error', 'warning', 'info', 'success']);
 export const CATEGORIES = Object.freeze(['backups', 'restore_tests', 'storage', 'system']);
 export const NOTIFY_ONLY = Object.freeze({
@@ -34,7 +35,7 @@ const PAGE = {
 };
 export function linkFor(event) {
   if (/^[A-Za-z0-9-]{8,64}$/.test(String(event.jobId ?? ''))) return `job:${event.jobId}`;
-  const page = PAGE[event.type] ?? (event.type.startsWith('backup') || event.type.startsWith('restore') ? 'Jobs' : null);
+  const page = event.type === 'backup.failed' && PAUSED_CODES.includes(event.code) ? 'Apps & Schedules' : PAGE[event.type] ?? (event.type.startsWith('backup') || event.type.startsWith('restore') ? 'Jobs' : null);
   return page ? `route:${page}` : null;
 }
 export const validLink = link => link === null || /^job:[A-Za-z0-9-]{8,64}$/.test(link) || (/^route:/.test(link) && ROUTES.includes(link.slice(6)));

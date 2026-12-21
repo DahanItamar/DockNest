@@ -9,6 +9,7 @@ import {isIncremental} from './incremental/model.js';
 import {chainDownloadUrl} from './incremental/incremental-client.js';
 import {StatusLabel,AlertPanel} from './system.jsx';
 import {describeSchedule} from './schedule.js';
+import {shortText} from '../shared/plain-text.js';
 import './dashboard.css';
 import {Paginated} from './pagination.jsx';
 import {formatDate} from './date-format.js';
@@ -63,7 +64,7 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
 
         <section className="dash-panel dash-sites" aria-labelledby="dash-sites-title">
           <header className="dash-panel-head"><div><h2 id="dash-sites-title">Apps at a glance</h2></div><button className="dash-link" onClick={()=>navigate('Apps & Schedules')}>Manage apps <ArrowRight size={16}/></button></header>
-          {attention.length>0?<AlertPanel variant={attentionFailed?'error':'warning'} title={`${attention.length} ${attention.length===1?'app needs':'apps need'} attention`} action={<button type="button" className="text link-btn dash-alert-action" onClick={()=>attentionJob.status==='recovery_required'?open({type:'recovery',item:attentionJob}):open({type:'job',item:attentionJob})}>{attentionJob.status==='recovery_required'?'Review recovery':'Open job'}</button>}>{attentionJob.error?String(attentionJob.error).slice(0,160):attentionFailed?'The latest backup job failed.':'A job needs recovery review before your next capture.'}</AlertPanel>:<div className="dash-summary">
+          {attention.length>0?<AlertPanel variant={attentionFailed?'error':'warning'} title={`${attention.length} ${attention.length===1?'app needs':'apps need'} attention`} action={<button type="button" className="text link-btn dash-alert-action" onClick={()=>attentionJob.status==='recovery_required'?open({type:'recovery',item:attentionJob}):open({type:'job',item:attentionJob})}>{attentionJob.status==='recovery_required'?'Review recovery':'Open job'}</button>}>{attentionJob.error?<span dir="auto" title={String(attentionJob.error)}>{shortText(attentionJob.error,160)}</span>:attentionFailed?'The latest backup job failed.':'A job needs recovery review before your next capture.'}</AlertPanel>:<div className="dash-summary">
             <span className="dash-summary-icon"><BrandIcon name="sites" size={20}/></span>
             <div><strong>{s.sites.length?'Your apps, in one place':s.servers.length?'Choose your first app':'Start with your first Docker host'}</strong><p>{s.sites.length?'Expand an app to browse its recovery points.':s.servers.length?'Select the containers that make up the app you want to protect.':'Connect a server, then choose the apps you want to back up.'}</p></div>
           </div>}
@@ -75,7 +76,7 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
               return <details className="dash-site" key={site.id}>
                 <summary><span className="dash-site-identity"><span className="dash-site-icon"><BrandIcon name="sites" size={18}/></span><span><b>{site.name}</b><small><BrandIcon name="server" size={12}/>{name(site.serverId,'servers')}</small></span></span>
                   <span className="dash-site-latest"><LastTest card={tests[site.id]}/></span>
-                  <span className="dash-site-schedule"><b>{!policy?'Not scheduled':policy.enabled?shortSchedule(describeSchedule(policy.schedule)):'Paused'}</b></span>
+                  <span className="dash-site-schedule"><b>{!policy?'Not scheduled':policy.enabled&&policy.zoneUnknown?'Paused: time zone unknown':policy.enabled?shortSchedule(describeSchedule(policy.schedule)):'Paused'}</b></span>
                   <ChevronDown size={18} className="dash-chevron"/>
                 </summary>
                 <div className="dash-site-history"><div className="dash-history-heading"><span>Recovery history</span><span className="rt-links"><button className="dash-link" disabled={busy||!!tests[site.id]?.active} onClick={()=>onRunTest(site)}><Restore size={14}/> Run test</button><button className="dash-link" onClick={()=>navigate('Backups')}>Open library <ArrowRight size={14}/></button></span></div>

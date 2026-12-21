@@ -613,7 +613,7 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'selfbackup.kit_check_failed': ['Self Backup kit check failed', 'The newest recovery kit did not open with the passphrase DockNest keeps. Open DockNest to see why.'],
     'config.changed': ['Configuration changed', 'The Compose or env files changed outside Safe Edit. Open DockNest to review them.'],
     'storage.reconnect_needed': ['Storage needs you', 'Sign in again to the copy destination. Backups to it fail until you press Reconnect in DockNest.'],
-    'storage.protection_lost': ['Delete protection lost', 'DockNest can no longer prove that backups on the copy destination cannot be deleted. Open DockNest to check the storage.'],
+    'storage.protection_lost': ['Delete protection not confirmed', 'DockNest can no longer prove that backups on the copy destination cannot be deleted. Open DockNest to check the storage.'],
     'runbook.outdated': ['Recovery Guide out of date', 'Apps, servers, storage or the emergency kit changed since the Recovery Guide was made. Make a new one and replace the printed copy.'],
     'report.failed': ['Client report failed', 'The scheduled client report could not be emailed after several tries. Open DockNest to download it instead.'],
     'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],
@@ -631,6 +631,9 @@ test('template: every event has a title, a catalogue reason, the names the owner
   assert.deepEqual([events.templateFor({ ...base, type: 'server.unreachable' }).site, events.templateFor({ ...base, type: 'update.available' }).server], ['', '']);
   assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'rolled_back' }).title, 'Move undone'); assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'failed' }).reason, 'The app did not move to new-srv. Open DockNest to see why.');
   assert.match(events.templateFor({ ...base, type: 'move.needs_you', detail: 'dns' }).reason, /Change the DNS record to point to new-srv/);
+  assert.deepEqual(['missing', 'chain_broken', 'damaged'].map(code => events.templateFor({ ...base, type: 'backup.damaged', code }).title), ['Backup missing', 'Backups damaged', 'Backup damaged']);
+  assert.equal(events.templateFor({ ...base, type: 'storage.protection_lost', code: 'not-protected' }).title, 'Delete protection lost');
+  for (const code of ['zone_unknown', 'invalid_schedule']) { const template = events.templateFor({ ...base, type: 'backup.failed', code }); assert.equal(template.title, 'Backups paused', code); assert.match(template.reason, /does not run its backups/, code); }
   assert.equal(events.templateFor({ ...base, type: 'backup.failed', code: 'recovery_required' }).reason, 'The backup stopped and the app needs recovery. Open DockNest to continue.');
   assert.equal(events.templateFor({ ...base, type: 'backup.failed', code: 'something-new' }).reason, 'The backup did not finish. Open DockNest to see why.', 'an unknown code falls back to the event\'s sentence');
   assert.equal(reasons.reasonFor('nonsense', 'x'), reasons.UNKNOWN_REASON); assert.equal(reasons.reasonFor('constructor', 'x'), reasons.UNKNOWN_REASON); assert.equal(events.templateFor({ type: 'nonsense' }), null);

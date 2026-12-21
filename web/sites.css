@@ -2,6 +2,7 @@
 .site-card-head{display:flex;align-items:center;gap:12px}
 .site-card-head .card-title{margin:0;min-width:0;flex:1;display:flex;align-items:center;gap:12px}
 .site-card-body>.status{margin:8px 0 16px}
+.site-card-body>.alert-panel{margin:0 0 var(--dn-space-4)}
 .site-metadata .def-row{min-height:calc(var(--lh-body) + 24px)}
 .site-metadata .def-row:nth-child(2),.site-metadata .def-row:nth-child(3){min-height:calc(var(--lh-body) + var(--lh-caption) + 24px)}
 .site-metadata dd{display:flex;flex-direction:column;align-items:flex-end}

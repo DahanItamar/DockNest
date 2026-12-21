@@ -13,7 +13,7 @@ export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,
   let alive=true;setLoadError('');
   Promise.all([api('/settings/backup-defaults').catch(()=>null),isStatic?{enabled:false,interval:DEFAULT_BACKUPS-1}:client.get(site.id)]).then(([defaults,incremental])=>{
    if(!alive)return;
-   const own={schedule:policy?.schedule||'0 2 * * *',timezone:policy?.timezone||'Asia/Jerusalem',retention:policy?.retention||7},type=incremental.enabled?'incremental':'full';
+   const own={schedule:policy?.schedule||'0 2 * * *',timezone:policy?.zoneUnknown?'':policy?.timezone===''?'UTC':policy?.timezone||'Asia/Jerusalem',retention:policy?.retention||7},type=incremental.enabled?'incremental':'full';
    const known=validDefaults(defaults),base=known?defaults:{full:own,incremental:{...own,interval:incremental.interval}};
    const mine={...own,interval:type==='incremental'?incremental.interval:base.incremental.interval};
    setData(incremental);setDefaults(known?defaults:null);setValue(choiceOf(type,{...base,[type]:mine},{enabled:Boolean(policy?.enabled),own:{[type]:!known||!sameSet(type,mine,defaults[type])}}));
@@ -31,14 +31,15 @@ export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,
   setBusy(true);setError(null);
   try{
    const set=choiceSet({...value,type:incremental?'incremental':'full'}),interval=set.interval??data.interval;
-   if(canChooseType&&!isStatic&&(incremental!==data.enabled||interval!==data.interval))await client.save(site.id,{enabled:incremental,interval});
    await api('/sites/'+encodeURIComponent(site.id)+'/policy',{enabled:value.enabled,schedule:set.schedule,timezone:set.timezone,retention:set.retention},'POST');
+   if(canChooseType&&!isStatic&&(incremental!==data.enabled||interval!==data.interval))await client.save(site.id,{enabled:incremental,interval});
    onSaved(data.enabled&&!incremental?'Schedule saved. The next backup will be full.':'Schedule saved.');
   }catch(failure){failed(failure)}finally{setBusy(false)}
  }
  return <form className="modal-body site-wizard inc-form" onSubmit={save} noValidate>
-  <p className="t-caption app-schedule-intro">Schedule for <b>{site.name}</b>. Old backups are deleted only after a new backup succeeds and is verified.</p>
-  <ScheduleChoice id="app-schedule" api={api} value={value} onChange={setValue} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} nextFull={!data.enabled||data.fullNext} onChangeDefaults={canChooseType&&defaults?()=>setEditDefaults(true):undefined}/>
+  <p className="t-caption app-schedule-intro">Schedule for <b dir="auto">{site.name}</b>. Old backups are deleted only after a new backup succeeds and is verified.</p>
+  {policy?.zoneUnknown&&<AlertPanel variant="warning" title="Choose a time zone">This server does not know the saved time zone <bdi dir="auto">{policy.timezone}</bdi>, so backups of this app are paused. Choose a time zone below, then save.</AlertPanel>}
+  <ScheduleChoice id="app-schedule" startOpen={Boolean(policy?.zoneUnknown)} api={api} value={value} onChange={setValue} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} nextFull={!data.enabled||data.fullNext} onChangeDefaults={canChooseType&&defaults?()=>setEditDefaults(true):undefined}/>
   {editDefaults&&<BackupDefaultsDialog api={api} saved={defaults} onClose={()=>setEditDefaults(false)} onSaved={next=>{setDefaults(next);setValue(previous=>withDefaults(previous,next));}}/>}
   {data.available===false&&<AlertPanel variant="info" title="Not available">Incremental backups need a Docker app on a server with the latest helper.</AlertPanel>}
   {!incremental&&data.enabled&&<AlertPanel variant="info" title="Existing chains stay">Switching to Full makes the next backup full. Older backups can still be restored.</AlertPanel>}

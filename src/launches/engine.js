@@ -17,6 +17,7 @@ import { launchActive } from './hold.js';
 import { launchDomain, slugFor, parseRepoUrl, checkRef, checkComposePath, checkEnv, LaunchInputError } from './validate.js';
 import { deployKeyForLaunch, deployKeyRow } from './deploy-keys.js';
 import { STEP_ORDER, LABELS, STEP_LIMITS, HEALTH, REMOVE_WINDOW_MS, RATE, OPEN_STATES, nextAction, cancelable, busyStep, saved, plainReason } from './state.js';
+import { knownZone } from '../next-run.js';
 
 const iso = ms => new Date(ms).toISOString();
 const httpError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
@@ -434,7 +435,7 @@ function quietTime(serverId, chosen) {
   for (let slot = 0; slot < 16; slot++) { const hour = 2 + Math.floor(slot / 4), minute = (slot % 4) * 15; if (!used.has(`${minute} ${hour} * * *`)) return { hour, minute }; }
   return { hour: 3, minute: 0 };
 }
-const policyZone = serverId => (defaults => defaults.saved ? defaults[defaults.startAs].timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at LIMIT 1').get(serverId)?.timezone ?? 'UTC';
+const policyZone = serverId => (defaults => defaults.saved ? knownZone(defaults[defaults.startAs].timezone) : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at').all(serverId).map(row => knownZone(row.timezone)).find(Boolean) ?? 'UTC';
 export const AFTER_DNS_FAILURES = Object.freeze(['RATE_LIMITED', 'CAA_REFUSED', 'CERT_FAILED', 'NO_ACCOUNT_EMAIL']);
 const certificateState = steps => {
   const step = steps.find(item => item.step === 'certificate');
@@ -489,7 +490,7 @@ function saveSite(launch, steps) {
       .run(siteId, testServer ? 1 : 0, testServer?.id ?? null, testServer ? firstDueAt(siteId, 'weekly', launchTransport.now()) : null, reason, at, launch.created_by);
     db.prepare('UPDATE site_launches SET site_id=?,updated_at=? WHERE id=?').run(siteId, at, launch.id);
     setStep(launch.id, 'save', { state: 'done', started_at: at, finished_at: at, attempt: 1 });
-    audit('worker', 'launch.saved', launch.id, { server: launch.server_id, site: siteId, schedule, restoreTests: !!testServer, confirmed: ['exclusiveSources', 'externalReferences', 'cleanShutdown'] });
+    audit('worker', 'launch.saved', launch.id, { server: launch.server_id, site: siteId, schedule, timezone: zone, ...(defaults.zoneUnknown ? { defaultsZoneUnknown: true } : {}), restoreTests: !!testServer, confirmed: ['exclusiveSources', 'externalReferences', 'cleanShutdown'] });
   });
 }
 export const FIRST_BACKUP_TRIES = 200;
