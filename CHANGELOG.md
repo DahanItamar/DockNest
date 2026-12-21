@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.11] - 2026-12-22
+
 ### Added
 
 - Map groups: put apps into named groups such as a client or a project. Groups show as frames on the Map and as headings in the phone list, collapse to one node, and can be filtered. Administrators manage groups; deleting a group never touches its apps and has an Undo.
