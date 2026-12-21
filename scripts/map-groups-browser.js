@@ -201,7 +201,7 @@ try{
   await page.getByRole('dialog',{name:'New group'}).getByText('1 app: blog').waitFor();
   await page.getByRole('dialog',{name:'New group'}).getByRole('button',{name:'Cancel'}).click();
 
-  await page.getByRole('button',{name:'Export map'}).click();
+  await page.getByRole('button',{name:'More map actions'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]);
   const svg=await (await import('node:fs/promises')).readFile(await download.path(),'utf8');
   assert.match(svg,/stroke-dasharray="6 4"/);assert.ok(svg.includes('Family media')&&svg.includes('Client A'));assert.ok(!svg.includes('<b>'),'the exported names are escaped');

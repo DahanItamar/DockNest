@@ -183,6 +183,8 @@ async function dragSiteToEmpty(page,siteId){
  await page.mouse.move(src.x-40,Math.min(vp.y+vp.height-60,src.y+90),{steps:5});await page.mouse.up();
 }
 const dialog=page=>page.getByRole('dialog');
+const openMore=async page=>{await page.getByRole('button',{name:'More map actions'}).click();await page.getByRole('menu',{name:'More map actions'}).waitFor()};
+const pickMore=async(page,name)=>{await openMore(page);await page.getByRole('menuitem',{name}).click()};
 async function reverify(page){const d=page.getByRole('dialog');await d.getByLabel('Password').fill('pw');await d.getByLabel('Authenticator code').fill('123456');await d.getByRole('button',{name:'Verify and continue'}).click();await d.getByRole('group',{name:'Please confirm it is you'}).waitFor({state:'detached'});}
 async function trapped(page){
  for(let i=0;i<8;i++){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('dialog')),true,'focus trapped');}
@@ -190,7 +192,7 @@ async function trapped(page){
 async function moveFlow(page,scheme){
  Object.assign(mock,{previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',blockA:false,changeOnce:false,dnsWrong:false,needNginx:false,jobStatus:'running',installs:[]});
  const save=page.getByRole('button',{name:'Save changes'});
- assert.equal(await save.isDisabled(),true,'save starts disabled');
+ assert.equal(await save.count(),0,'save is hidden when nothing is unsaved');
  await page.locator(`.map-site[data-site="${SHOP}"]`).focus();await page.keyboard.press('Enter');
  await page.locator('.map-panel').getByRole('button',{name:'Move to…'}).click();
  await dialog(page).getByRole('heading',{name:'Move shop.example.com to'}).waitFor();
@@ -199,22 +201,24 @@ async function moveFlow(page,scheme){
  await page.waitForFunction(()=>![...document.querySelectorAll('dialog button')].some(b=>/Checking/.test(b.textContent)));
  await dialog(page).getByRole('button',{name:/^media-box/}).click();
  await page.getByText(/will move to media-box/).waitFor();
- await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
+ await page.getByRole('button',{name:'Save changes'}).waitFor();
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
- assert.equal(await save.isDisabled(),true);
+ assert.equal(await save.count(),0);
  await dragSite(page,SHOP,'Quiet server',false);
  await page.locator('.map-server.blocked').getByText('This server is not connected. Reconnect it first.').waitFor();
  await shot(page,scheme,'1440-1-drag-blocked');
  await page.mouse.up();
  await page.getByText(/cannot move to Quiet server.*not connected/).waitFor();
- assert.equal(await save.isDisabled(),true,'blocked target keeps save off');
+ assert.equal(await save.count(),0,'blocked target keeps save off');
  await dragSite(page,SHOP,'media-box',false);
  await page.locator('.map-server.target').waitFor();
  await shot(page,scheme,'1440-2-drag');
  await page.mouse.up();
  await page.getByText(/will move to media-box/).waitFor();
- await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
+ await page.getByRole('button',{name:'Save changes'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),1);
+ await page.getByRole('status').filter({hasText:'Unsaved changes'}).waitFor();
+ if(shots)await page.locator('.map-toolbar').screenshot({path:path.join(shots,`map-toolbar-unsaved-${scheme}.png`)});
  await shot(page,scheme,'1440-3-pending');
  await save.click();
  await dialog(page).getByRole('heading',{name:'Ready to move'}).waitFor();
@@ -222,7 +226,7 @@ async function moveFlow(page,scheme){
  await assertQuietFooters(d,'Move preview footer');
  const gap=await d.evaluate(e=>({sheet:e.getBoundingClientRect().height,body:e.querySelector('.map-dialog-body').scrollHeight+e.querySelector('.map-dialog-foot').offsetHeight}));
  assert.ok(gap.sheet<=gap.body+2,'the move preview fits its content, no empty gap above the buttons: '+JSON.stringify(gap));
- assert.deepEqual(await page.locator('.map-toolbar button').evaluateAll(bs=>bs.filter(b=>!b.classList.contains('link-action')).map(b=>b.textContent.trim())),['Save changes'],'only Save changes is a real button in the toolbar');
+ assert.equal(await page.locator('.map-toolbar .primary').count(),1,'Save changes is the only primary button in the toolbar');assert.equal(await page.locator('.map-toolbar .link-action').count(),0,'no underlined link actions in the toolbar');await page.getByRole('status').filter({hasText:'Unsaved changes'}).waitFor();
  await d.getByText('shop.example.com',{exact:false}).first().waitFor();
  await d.getByText('3 minutes').waitFor();await d.getByText('30 s').waitFor();await d.getByText('7 days').waitFor();
  const adv=d.getByRole('button',{name:'Advanced settings'});
@@ -329,9 +333,10 @@ mock.needReauth=true;await rm.click();
  assert.deepEqual(mock.removals,[{confirmation:'shop.example.com',deleteData:true}]);
  mock.listMoves=[];mock.askRemove=false;
  await d.getByRole('button',{name:'Close'}).click();await dialog(page).waitFor({state:'detached'});
- assert.equal(await save.isDisabled(),true,'pending cleared after finish');
+ assert.equal(await save.count(),0,'pending cleared after finish');
+ await page.waitForFunction(()=>document.activeElement?.classList.contains('map-viewport'));
  mock.phase='running';
- for(let i=0;i<5&&await save.isDisabled();i++){await page.waitForLoadState('networkidle');await dragSite(page,SHOP,'media-box');}
+ for(let i=0;i<5&&!await save.count();i++){await page.waitForLoadState('networkidle');await dragSite(page,SHOP,'media-box');}
  await save.click();
  await d.getByRole('button',{name:'Move',exact:true}).click();
  await d.getByRole('button',{name:'Cancel'}).click();
@@ -400,7 +405,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
 
 async function stateIsClean(page,label){
  const save=page.getByRole('button',{name:'Save changes'});
- assert.equal(await save.isDisabled(),true,label+': save stays off');
+ assert.equal(await save.count(),0,label+': save stays off');
  assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),0,label+': nothing to cancel');
  assert.equal(await page.locator('.map-lines path.warn, .map-lines path.pending').count(),0,label+': no changed line');
  assert.equal(await page.locator('.map-site.lost').count(),0,label+': no site is unconnected');
@@ -420,7 +425,7 @@ async function panelChecks(page,scheme){
  assert.equal(await panel.getByText('1, 2, 3').count(),0);
  await panel.getByText('nas-backup').waitFor();await panel.getByText('office-box').waitFor();
  assert.equal(await panel.getByRole('button',{name:'Open app'}).count(),1);assert.equal(await panel.getByRole('button',{name:'Move to…'}).count(),1);
- assert.equal(await save.isDisabled(),true,'a click is not a change');
+ assert.equal(await save.count(),0,'a click is not a change');
  assert.equal(await page.locator('.map-lines path.warn, .map-lines path.pending').count(),0);
  assert.equal(await page.locator('.map-db, .map-domain').count(),0,'no database or domain nodes');
  await size();await shot(page,scheme,'1440-2a-details-site');
@@ -500,11 +505,11 @@ async function reconnectChecks(page,scheme){
  await dragSiteToEmpty(page,'3');
  await page.locator('.map-site.lost').waitFor();
  await page.getByText('Connect every app to a server to save').waitFor();
- assert.equal(await save.isDisabled(),true,'save is off while a site is not connected');
+ assert.equal(await save.count(),0,'save is off while a site is not connected');
  await page.locator('.map-site.lost .map-caption',{hasText:'Not connected'}).waitFor();
  assert.equal(await page.locator('.map-lines path.warn').count(),1,'dashed amber line');
  assert.equal(await page.locator('.map-lines path.wire').count(),4,'other lines stay');
- assert.equal((await save.evaluate(e=>getComputedStyle(e).backgroundColor))===(await page.getByRole('button',{name:'Cancel',exact:true}).evaluate(e=>getComputedStyle(e).backgroundColor)),false,'save looks disabled');
+ assert.equal(await page.getByRole('status').filter({hasText:'Unsaved changes'}).count(),0,'nothing to save while an app is not connected');
  await shot(page,scheme,'1440-3b-not-connected');
  const p5=await page.locator('[data-port-site="5"]').first().boundingBox();await page.mouse.move(p5.x+p5.width/2,p5.y+p5.height/2);await page.mouse.down();
  await page.getByText('Save or cancel the current change first.').waitFor();
@@ -518,7 +523,7 @@ async function reconnectChecks(page,scheme){
  await stateIsClean(page,'back on its own server');
  await dragSiteToEmpty(page,'3');await page.locator('.map-site.lost').waitFor();
  await dragSite(page,'3','media-box');
- await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
+ await page.getByRole('button',{name:'Save changes'}).waitFor();
  assert.equal(await page.getByText('Connect every app to a server to save').count(),0);
  assert.equal(await page.locator('.map-lines path.pending').count(),1,'new line');
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -539,7 +544,7 @@ async function installFlow(page,scheme){
  if(await page.getByRole('button',{name:'Cancel',exact:true}).count())await page.getByRole('button',{name:'Cancel',exact:true}).click();
  Object.assign(mock,{needNginx:true,needReauth:false,installs:[],jobStatus:'running',blockA:false});
  await dragSite(page,SHOP,'media-box');
- await page.waitForFunction(()=>!document.querySelector('.map-toolbar .primary').disabled);
+ await page.getByRole('button',{name:'Save changes'}).waitFor();
  await save.click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();
  await d.getByText('media-box needs nginx.',{exact:false}).first().waitFor();
@@ -738,13 +743,13 @@ async function layoutFlow(scheme){
  await page.mouse.click(vp.x+8,vp.y+8);assert.equal(await page.locator('.map-lines .lit').count(),0,'a click on the empty canvas clears it');
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'Fit to screen'}).click();
  const node=page.locator('.map-site[data-site="s2"]'),before=await node.boundingBox();
- assert.equal(await page.getByRole('button',{name:'Tidy up'}).isDisabled(),false,'Tidy up is always clickable');assert.equal(await page.getByRole('button',{name:'Undo'}).isDisabled(),true,'nothing to undo yet');
+ await openMore(page);assert.equal(await page.getByRole('menuitem',{name:'Tidy up'}).isDisabled(),false,'Tidy up is always clickable');await page.keyboard.press('Escape');assert.equal(await page.getByRole('button',{name:'Undo'}).isDisabled(),true,'nothing to undo yet');
  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+90,before.y+before.height/2+60,{steps:6});await page.mouse.up();
  const after=await node.boundingBox();assert.ok(after.x-before.x>60&&after.y-before.y>40,'the node moved');
  assert.equal(await page.locator('.map-panel').count(),0,'a drag does not open the panel');
  await page.keyboard.press('Control+z');await page.waitForTimeout(150);const undone=await node.boundingBox();assert.ok(Math.abs(undone.x-before.x)<6&&Math.abs(undone.y-before.y)<6,'undo puts it back '+JSON.stringify([before,after,undone]));
  await page.keyboard.press('Control+Shift+z');await page.waitForTimeout(150);assert.ok((await node.boundingBox()).x-before.x>60,'redo');
- await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(150);const tidy=await node.boundingBox();assert.ok(Math.abs(tidy.x-before.x)<6&&Math.abs(tidy.y-before.y)<6,'Tidy up re-sorts at once');
+ await pickMore(page,'Tidy up');await page.waitForTimeout(150);const tidy=await node.boundingBox();assert.ok(Math.abs(tidy.x-before.x)<6&&Math.abs(tidy.y-before.y)<6,'Tidy up re-sorts at once');
  await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(150);assert.ok((await node.boundingBox()).x-before.x>60,'undo after Tidy up brings the layout back');
  await page.getByRole('button',{name:'Add to the map'}).click();
  await page.locator('.map-panel').getByRole('button',{name:/Alert node/}).dragTo(page.locator('.map-viewport'),{targetPosition:{x:300,y:400}});
@@ -759,7 +764,7 @@ async function layoutFlow(scheme){
  await panel.getByRole('link',{name:'cinderbean.com',exact:true}).waitFor();await panel.getByRole('button',{name:'Copy cinderbean.com',exact:true}).waitFor();await panel.getByText('432 MB').waitFor();await panelShot(panel,scheme,'site-1440');await copyLayout(panel);await panel.getByText(/Next run/).waitFor();await shot(page,scheme,'1440-details-site');
  await page.keyboard.press('Escape');await pick(page,'Backups');await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');await panel.getByText('Apps using it').waitFor();assert.match(await panel.locator('.map-defs>div',{hasText:'Delete protection'}).innerText(),/Protected \(append-only\)/);assert.equal(await page.locator('[data-node="storage:t1"] .map-badge.ok').count(),1);assert.equal(await page.locator('[data-node="storage:t2"] .map-badge.warn').count(),1);assert.match(await page.locator('[data-node="storage:t2"]').getAttribute('aria-label'),/Delete protection: Not protected/);await panel.getByText('Last upload').waitFor();
  await context.close();
- {const {context:c2,page:p2}=await open({role:'operator',appState:alertState});await p2.locator('.map-site[data-site="s2"]').waitFor();assert.equal(await p2.getByRole('button',{name:'Tidy up'}).count(),0,'no layout buttons for operators');
+ {const {context:c2,page:p2}=await open({role:'operator',appState:alertState});await p2.locator('.map-site[data-site="s2"]').waitFor();await p2.getByRole('button',{name:'More map actions'}).click();assert.equal(await p2.getByRole('menuitem',{name:'Tidy up'}).count(),0,'no layout actions for operators');assert.equal(await p2.getByRole('button',{name:'New group'}).count()+await p2.getByRole('button',{name:'Undo',exact:true}).count(),0,'no group or undo buttons for operators');await p2.keyboard.press('Escape');
   const b0=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s0=await p2.locator('.map-server').first().boundingBox();await p2.mouse.move(b0.x+30,b0.y+30);await p2.mouse.down();await p2.mouse.move(b0.x+130,b0.y+130,{steps:4});await p2.mouse.up();
   const b1=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s1=await p2.locator('.map-server').first().boundingBox();assert.ok(Math.abs((b1.x-b0.x)-(s1.x-s0.x))<1,'the whole map panned, the node did not move on its own');await c2.close();}
 }
@@ -787,14 +792,14 @@ async function layersFlow(scheme){
   assert.equal(await page.locator('.map-alert').count(),2);
   assert.equal(await page.locator('.map-lines path.backup').count(),0,'and no backup lines');
   await pick(page,'Backups');
-  await page.getByRole('button',{name:'Export map'}).click();
+  await openMore(page);
   await page.getByText('Saves the map as you see it. Names and links only.').waitFor();
   const [png]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as PNG'}).click()]);
   assert.match(png.suggestedFilename(),/^docknest-map-\d{4}-\d{2}-\d{2}\.png$/);
   const pngBytes=await readFile(await png.path());
   assert.deepEqual([...pngBytes.subarray(0,8)],[137,80,78,71,13,10,26,10],'a real PNG');assert.ok(pngBytes.length>3000,'the PNG has content');
   await page.getByText(/^Map saved as docknest-map-.*\.png\.$/).waitFor();
-  await page.getByRole('button',{name:'Export map'}).click();
+  await openMore(page);
   const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]);
   assert.match(svg.suggestedFilename(),/\.svg$/);
   const svgText=await readFile(await svg.path(),'utf8');
@@ -835,7 +840,7 @@ async function glideTest(scheme){
  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+120,before.y+before.height/2+80,{steps:6});await page.mouse.up();
  const moved=await node.boundingBox();assert.ok(moved.x-before.x>80,'dragging by hand is immediate');
  const sampler=page.evaluate(()=>new Promise(res=>{const el=document.querySelector('.map-site[data-site="s2"]'),line=document.querySelector('.map-lines [data-wire="s2"]'),xs=[],ds=new Set(),t0=performance.now();const f=()=>{xs.push(el.getBoundingClientRect().x);ds.add(line.getAttribute('d'));if(performance.now()-t0<1100)requestAnimationFrame(f);else res({xs,lines:ds.size})};requestAnimationFrame(f)}));
- await page.getByRole('button',{name:'Tidy up'}).click();
+ await pickMore(page,'Tidy up');
  const {xs,lines}=await sampler,end=await node.boundingBox();
  assert.ok(Math.abs(xs[0]-moved.x)<=6,'it starts where it was');assert.ok(Math.abs(end.x-before.x)<40&&end.x<moved.x-40,'it ends at the automatic place');
  const mid=xs.filter(x=>x<moved.x-3&&x>before.x+3);assert.ok(mid.length>=3,'it glides through places in between '+JSON.stringify(xs.filter((_,i)=>i%4===0).map(Math.round)));
@@ -857,7 +862,7 @@ async function crossLayerTest(scheme){
  const {context,page}=await open({scheme,appState:alertState,layer:'alerts'});
  const server=page.locator('.map-server').first(),app=page.locator('.map-site[data-site="s2"]');
  await app.waitFor();await page.getByRole('button',{name:'Fit to screen'}).click();
- const autoApps=async()=>{await pick(page,'Apps');await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(150);const a=[await place(server),await place(app)];await pick(page,'Alerts');await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(150);return a};
+ const autoApps=async()=>{await pick(page,'Apps');await pickMore(page,'Tidy up');await page.waitForTimeout(150);const a=[await place(server),await place(app)];await pick(page,'Alerts');await page.getByRole('button',{name:'Undo'}).click();await page.waitForTimeout(150);return a};
  const autoAlerts=[await place(server),await place(app)],autoAppLayer=await autoApps();
  for(const [loc,index] of [[server,0],[app,1]]){
   const b=await loc.boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+48,b.y+b.height/2+32,{steps:6});await page.mouse.up();
@@ -873,7 +878,7 @@ async function crossLayerTest(scheme){
   assert.deepEqual(await place(loc),there,'Redo moves it again');
   await pick(page,'Alerts');await page.waitForTimeout(450);
   assert.deepEqual(await place(loc),moved,'back on Alerts it is where it was dragged');await neat(page,'Alerts again');
-  await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(450);
+  await pickMore(page,'Tidy up');await page.waitForTimeout(450);
  }
  await context.close();
  const {context:plain,page:first}=await open({scheme,appState:alertState});
@@ -887,7 +892,7 @@ async function crossLayerTest(scheme){
  await legacy.reload();await legacy.locator('.berry-sidebar').waitFor();await legacy.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a reload keeps the place');
  assert.deepEqual(await legacy.evaluate(kept),stored,'and converts nothing a second time');
- await legacy.getByRole('button',{name:'Tidy up'}).click();await legacy.waitForTimeout(450);
+ await pickMore(legacy,'Tidy up');await legacy.waitForTimeout(450);
  assert.equal(await legacy.evaluate(kept),null,'Tidy up forgets the saved layout and the one-column hold');
  await old.close();
  const {context:plain2,page:first2}=await open({scheme,appState:alertState});
@@ -919,7 +924,7 @@ async function freeDragTest(){
  await page.getByRole('button',{name:'Fit to screen'}).click();await inView(page,node,'Fit shows the moved node');
  await reopen(page);
  assert.deepEqual(await place(node),far,'the moved node stays after a reload');await inView(page,node,'and opens in view');
- await page.getByRole('button',{name:'Tidy up'}).click();await page.waitForTimeout(150);
+ await pickMore(page,'Tidy up');await page.waitForTimeout(150);
  assert.deepEqual(await place(node),auto,'Tidy up puts it back in the automatic layout');await neat(page,'after Tidy up');
  assert.deepEqual((await viewBox(page)).slice(0,2),[0,0],'and the canvas starts at 0 again');
  await reopen(page);assert.deepEqual(await place(node),auto,'Tidy up is kept after a reload');
@@ -1064,10 +1069,9 @@ try{
    const {context,page}=await open({scheme});
    await page.locator('.map-site').first().waitFor();
    const save=page.getByRole('button',{name:'Save changes'});
-   assert.equal(await save.isDisabled(),true);
-   assert.equal(await save.evaluate(e=>{const bg=el=>getComputedStyle(el).backgroundColor,own=bg(e);let p=e.parentElement;while(p&&/rgba\(0, 0, 0, 0\)|transparent/.test(bg(p)))p=p.parentElement;return own!==bg(p||document.body)&&!/rgba\(0, 0, 0, 0\)/.test(own)}),true,'disabled save is a filled grey button');
-   const row=await page.locator('.map-toolbar').boundingBox(),sb=await save.boundingBox();
-   assert.ok(sb.y>=row.y-1&&sb.y+sb.height<=row.y+row.height+1&&sb.height>=39,'save sits inside its toolbar row');
+   assert.equal(await save.count(),0);
+   assert.equal(await page.getByRole('status').filter({hasText:'Unsaved changes'}).count(),0,'no unsaved status when clean');
+   {const row=await page.locator('.map-toolbar').boundingBox(),kids=await page.locator('.map-toolbar button, .map-toolbar select, .map-toolbar label').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {y:r.y,h:r.height}}));assert.ok(kids.every(k=>k.y>=row.y-1&&k.y+k.h<=row.y+row.height+1),'the toolbar is one row');}
    const kStart=await scaleOf(page);
    await page.locator('.map-site[data-site="3"]').focus();await page.keyboard.press('Delete');
    await page.locator('.map-site.lost').waitFor();

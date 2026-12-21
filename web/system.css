@@ -96,8 +96,7 @@ button.link-action:disabled,.map-root button.link-action:disabled{background:tra
 .link-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
 @media(max-width:767px){.link-row button.link-action{min-height:44px}}
 :root:root :is(.modal-foot,.map-dialog-foot,.card-footer,.form-actions) button.link-action{min-width:0;min-height:var(--control-height);padding:4px 12px;white-space:nowrap}
-:root:root .map-root .map-toolbar button.link-action{min-height:var(--control-height);padding:4px 8px}
-@media(max-width:767px){:root:root :is(.modal-foot,.card-footer,.form-actions) button.link-action,:root:root .map-root .map-toolbar button.link-action{min-height:44px}}
+@media(max-width:767px){:root:root :is(.modal-foot,.card-footer,.form-actions) button.link-action{min-height:44px}}
 .map-root .map-dialog-foot button.link-action,.map-root .map-panel-foot button.link-action{min-height:44px;padding-inline:8px}
 
 @media(max-width:899px){button:not(.icon,[role=switch],.theme-toggle,.berry-bell,.alert-panel-close,.berry-menu,.berry-nav-toggle),a.link-ext,.link-btn,.sr-info,.cp-link,.site-metadata .cp-link,button.text.link-btn,.berry-customizer a{min-height:var(--dn-control-h-touch)}a.link-ext,.cp-link,.site-metadata .cp-link,.sr-info,.berry-customizer a{display:inline-flex;align-items:center}.sr-info{min-width:var(--dn-control-h-touch);justify-content:center}}

@@ -21,6 +21,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Each storage destination and its node on the Map show Delete protection: Protected, Not protected, Unknown or Not applicable. Protected is shown only when DockNest has proven it: an Object Lock read back from the newest S3 backup, or an SFTP account the last test found append-only. A new Delete protection lost alert appears in the app when a protected destination stops being protected, and can be sent on a DockNest alert line. See [docs/storage-backends.md](docs/storage-backends.md#delete-protection).
 - API tokens on the Access page let a script or another tool start a backup or a restore test without sharing your login. Each token works only for the apps and actions you pick, is shown once, always expires within 365 days and can be revoked at any time. DockNest keeps only a fingerprint of it. See [docs/api-tokens.md](docs/api-tokens.md).
 
+### Changed
+
+- Map toolbar is simpler: Undo and Redo are icon buttons, Tidy up and Export moved into a More menu, Save changes and Cancel appear only when something is unsaved, and a New group button is always visible.
+
 ### Fixed
 
 - Map: the group menu (Rename, Collapse, Remove) now opens with a solid background above the map, stays readable at any zoom, and no longer blends into the apps behind it.
