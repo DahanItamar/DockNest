@@ -285,6 +285,19 @@ try{
  await mkdir(join(missingPath,'docknest','shop'),{recursive:true});
  await writeFile(join(missingPath,'docknest','shop','older-backup.enc'),'synthetic');
  db.prepare('UPDATE sessions SET authenticated_at=?').run(Date.now()-86400000);
+ for(const size of [{width:1280,height:900},{width:390,height:844}]){
+  await page.setViewportSize(size);
+  await diskPanel.getByRole('button',{name:'Confirm right disk'}).evaluate(node=>node.scrollIntoView({block:'end'}));
+  await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
+  const folded=diskPanel.getByRole('group',{name:'Please confirm it is you'});
+  await folded.waitFor();
+  await page.waitForTimeout(400);
+  const verify=await folded.getByRole('button',{name:'Verify and continue'}).evaluate(node=>{const box=node.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight});
+  assert.ok(verify,'the Verify button is inside the viewport at '+size.width+' px');
+  await folded.getByRole('button',{name:'Not now'}).click();
+  await folded.waitFor({state:'detached'});
+ }
+ await page.setViewportSize({width:1440,height:1000});
  await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
  const reauthBox=diskPanel.getByRole('group',{name:'Please confirm it is you'});
  await reauthBox.waitFor();

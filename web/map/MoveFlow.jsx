@@ -22,14 +22,14 @@ export function Sheet({title,labelId,onClose,children,actions,className,fixedHea
 }
 
 function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'}){
- const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),first=useRef(null);
- useEffect(()=>{first.current?.focus()},[]);
+ const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),first=useRef(null),box=useRef(null);
+ useEffect(()=>{box.current?.scrollIntoView?.({block:'nearest'});first.current?.focus({preventScroll:true})},[]);
  async function verify(){
   setBusy(true);setError('');
   try{await client.reauth(password,code.trim());await onVerified()}
   catch(e){setError(e.status===401?'That password or code was not right. Try again.':friendly(e));setBusy(false)}
  }
- return <div className="map-reauth" role="group" aria-labelledby="map-reauth-title">
+ return <div ref={box} className="map-reauth" role="group" aria-labelledby="map-reauth-title">
   <b id="map-reauth-title">Please confirm it is you</b>
   <p>Enter the shared password and a fresh code from your authenticator.</p>
   <label className="map-field">Password<input ref={first} type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={!!error||undefined}/></label>
