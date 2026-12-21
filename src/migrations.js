@@ -240,6 +240,28 @@ CREATE TRIGGER IF NOT EXISTS map_groups_limit BEFORE INSERT ON map_groups WHEN (
 export const appNotesSchema = `
 CREATE TABLE IF NOT EXISTS app_notes (site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),review_by TEXT CHECK (review_by IS NULL OR review_by GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),updated_at TEXT NOT NULL,updated_by TEXT NOT NULL CHECK (length(updated_by) <= 64));
 `;
+const SETTLED_RUN = row => `EXISTS(SELECT 1 FROM storage_check_runs WHERE id IN (${row}) AND state<>'running')`;
+const changeTriggers = [
+  ['backups_insert', 'AFTER INSERT ON backups', ''],
+  ['backups_update', 'AFTER UPDATE OF id ON backups', 'OLD.id IS NOT NEW.id'],
+  ['backups_delete', 'AFTER DELETE ON backups', ''],
+  ['main_removed_insert', 'AFTER INSERT ON backup_main_removed', ''],
+  ['main_removed_update', 'AFTER UPDATE OF backup_id ON backup_main_removed', 'OLD.backup_id IS NOT NEW.backup_id'],
+  ['main_removed_delete', 'AFTER DELETE ON backup_main_removed', ''],
+  ['copies_insert', 'AFTER INSERT ON backup_copies', ''],
+  ['copies_update', 'AFTER UPDATE OF backup_id,target_id,status ON backup_copies', 'OLD.backup_id IS NOT NEW.backup_id OR OLD.target_id IS NOT NEW.target_id OR OLD.status IS NOT NEW.status'],
+  ['copies_delete', 'AFTER DELETE ON backup_copies', ''],
+  ['items_update', 'AFTER UPDATE OF run_id,backup_id,target_id,role,state,checked_at ON storage_check_items', SETTLED_RUN('OLD.run_id,NEW.run_id')],
+  ['items_delete', 'AFTER DELETE ON storage_check_items', SETTLED_RUN('OLD.run_id')],
+  ['runs_insert', 'AFTER INSERT ON storage_check_runs', "NEW.state<>'running'"],
+  ['runs_update', 'AFTER UPDATE OF id,state,started_at,finished_at ON storage_check_runs', ''],
+  ['runs_delete', 'AFTER DELETE ON storage_check_runs', ''],
+];
+export const storageCheckChangesSchema = `
+CREATE TABLE IF NOT EXISTS storage_check_changes (id INTEGER PRIMARY KEY CHECK (id = 1),n INTEGER NOT NULL DEFAULT 0 CHECK (typeof(n) = 'integer'));
+INSERT OR IGNORE INTO storage_check_changes(id,n) VALUES(1,0);
+${changeTriggers.map(([name, event, when]) => `CREATE TRIGGER IF NOT EXISTS storage_check_changes_${name} ${event}${when ? ` WHEN ${when}` : ''} BEGIN UPDATE storage_check_changes SET n=n+1 WHERE id=1; END;`).join('\n')}
+`;
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));
   if (!existing.has('source_target_id')) db.exec('ALTER TABLE restore_test_settings ADD COLUMN source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64)');
@@ -370,6 +392,7 @@ export const migrations = [
   { version: 32, name: 'storage-lock-evidence', compatible: true, up: db => db.exec(storageLockEvidenceSchema) },
   { version: 33, name: 'map-groups', compatible: true, up: db => db.exec(mapGroupsSchema) },
   { version: 34, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
+  { version: 35, name: 'storage-check-changes', compatible: true, up: db => db.exec(storageCheckChangesSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

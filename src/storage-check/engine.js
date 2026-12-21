@@ -68,8 +68,8 @@ function counts(runId) {
   for (const row of db.prepare('SELECT state,COUNT(*) AS n FROM storage_check_items WHERE run_id=? GROUP BY state').all(runId)) result[row.state] = row.n;
   return result;
 }
-export const CURRENT_PROBLEM = `i.state IN ('damaged','missing') AND i.checked_at IS NOT NULL
-  AND NOT EXISTS(SELECT 1 FROM storage_check_items n WHERE n.backup_id=i.backup_id AND n.target_id=i.target_id AND n.role=i.role AND n.state IN ('passed','damaged','missing') AND n.checked_at>i.checked_at)
+export const CURRENT_PROBLEM = `i.state IN ('damaged','missing') AND i.checked_at IS NOT NULL AND i.run_id NOT IN (SELECT id FROM storage_check_runs WHERE state='running')
+  AND NOT EXISTS(SELECT 1 FROM storage_check_items n WHERE n.backup_id=i.backup_id AND n.target_id=i.target_id AND n.role=i.role AND n.state IN ('passed','damaged','missing') AND n.checked_at>i.checked_at AND n.run_id NOT IN (SELECT id FROM storage_check_runs WHERE state='running'))
   AND (i.role='main' AND EXISTS(SELECT 1 FROM backups x WHERE x.id=i.backup_id AND x.verified=0) AND i.backup_id NOT IN (SELECT backup_id FROM backup_main_removed)
     OR i.role='copy' AND EXISTS(SELECT 1 FROM backup_copies c WHERE c.backup_id=i.backup_id AND c.target_id=i.target_id AND c.status='gave_up'))`;
 function prune() {

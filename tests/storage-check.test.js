@@ -426,3 +426,82 @@ test('copies removed from a destination no longer count there, while a copy that
   assert.equal(after.targets.env.passed, before.targets.env.passed);
   assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(third));
 });
+
+const settledParts = view => ({ targets: view.targets, last: view.last, runs: view.runs });
+function assertCurrent(message) {
+  const shown = settledParts(storageCheckView());
+  db.prepare('UPDATE storage_check_changes SET n=n+1 WHERE id=1').run();
+  assert.deepEqual(shown, settledParts(storageCheckView()), message);
+  return shown;
+}
+const itemState = (backupId, targetId, state) => db.prepare('UPDATE storage_check_items SET state=? WHERE run_id=? AND backup_id=? AND target_id=?').run(state, storageCheckView().last.id, backupId, targetId);
+test('the check summary stays current when retention, copies, removed records, results or a restore swap rows and every count stays the same', async () => {
+  const plain = site('swap-plain-app');
+  siteStorage.updateSiteStorage(plain, { mainTargetId: null, copies: [] }, 'test');
+  const oldest = await publish(plain), removedLater = await publish(plain), removedEarlier = await publish(plain);
+  db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(removedEarlier, pathOf(removedEarlier), stamp());
+  const copied = site('swap-copy-app');
+  siteStorage.updateSiteStorage(copied, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const kept = await publish(copied), parent = await publish(copied), child = await publish(copied);
+  await runCopies();
+  journal.markCopyDeleted(copyRow(child));
+  check.startRun('manual', 'admin'); await runCheck();
+  const start = storageCheckView();
+
+  db.prepare('DELETE FROM backups WHERE id=?').run(oldest);
+  await publish(plain);
+  const retention = assertCurrent('retention removed the oldest backup while a new one was published');
+  assert.equal(retention.targets.env.passed, start.targets.env.passed - 1);
+  assert.equal(retention.last.passed, start.last.passed - 1);
+
+  journal.markCopyDeleted(copyRow(parent));
+  db.prepare("UPDATE backup_copies SET status='pending' WHERE backup_id=? AND target_id=?").run(child, bucketId);
+  const swapped = assertCurrent('one copy was removed while another was queued again');
+  assert.equal(swapped.targets[bucketId].passed, start.targets[bucketId].passed - 1);
+
+  db.prepare('DELETE FROM backup_main_removed WHERE backup_id=?').run(removedEarlier);
+  db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(removedLater, pathOf(removedLater), stamp());
+  const removed = assertCurrent('one removed record was replaced by another');
+  assert.equal(removed.targets.env.passed, swapped.targets.env.passed - 1);
+
+  itemState(kept, bucketId, 'damaged');
+  const saved = join(root, 'check-results.sqlite');
+  db.prepare('VACUUM INTO ?').run(saved);
+  const flagged = assertCurrent('a copy result changed to damaged');
+  itemState(kept, bucketId, 'passed'); itemState(kept, 'env', 'damaged');
+  const moved = assertCurrent('the damaged result moved from the copy to the main backup');
+  assert.deepEqual([moved.targets.env.damaged, moved.targets[bucketId].damaged], [flagged.targets.env.damaged + 1, flagged.targets[bucketId].damaged - 1]);
+
+  db.prepare('ATTACH DATABASE ? AS saved').run(saved);
+  try {
+    db.prepare('DELETE FROM storage_check_items WHERE run_id=?').run(moved.last.id);
+    db.prepare('INSERT INTO storage_check_items SELECT * FROM saved.storage_check_items WHERE run_id=?').run(moved.last.id);
+  } finally { db.exec('DETACH DATABASE saved'); await rm(saved, { force: true }); }
+  const restored = assertCurrent('the check results were restored from a saved copy');
+  assert.deepEqual(restored, flagged);
+  itemState(kept, bucketId, 'passed');
+});
+
+test('while a check runs, the damage list and the totals come from the last finished check; what the running check finds shows in its progress and joins the list when it ends', async () => {
+  const siteId = site('live-app');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [] }, 'test');
+  const backupId = await publish(siteId);
+  check.startRun('manual', 'admin'); await runCheck();
+  const before = storageCheckView(), listed = view => view.problems.items.some(item => item.backupId === backupId);
+  await damage(pathOf(backupId));
+  const run = check.startRun('manual', 'admin');
+  restrict(run.id, `backup_id='${backupId}'`);
+  const item = check.claimStorageCheckItem();
+  assert.equal((await check.executeStorageCheckItem(item)).state, 'damaged');
+  const during = storageCheckView();
+  assert.equal(during.active.damaged, 1, 'the progress shows what the running check found');
+  assert.equal(listed(during), false);
+  assert.equal(during.problems.count, before.problems.count);
+  assert.deepEqual(settledParts(during), settledParts(before));
+  check.tickStorageCheck();
+  const after = storageCheckView();
+  assert.equal(after.active, null);
+  assert.equal(listed(after), true);
+  assert.equal(after.problems.count, before.problems.count + 1);
+  assert.equal(after.targets.env.damaged, 1);
+});
