@@ -1,5 +1,5 @@
 import { db,transaction,audit } from './db.js';
-import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,isRemoteFile } from './storage.js';
+import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST } from './storage.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary } from './site-storage.js';
@@ -316,7 +316,6 @@ export function keptCopies(backupId){
 }
 export const liveCopies=backupId=>db.prepare("SELECT * FROM backup_copies WHERE backup_id=? AND status<>'deleted' ORDER BY target_id").all(backupId);
 async function removeIfPresent(file){try{await removeFile(file);}catch(error){if(!missing(error))throw error;}}
-export const copyOnOwnDestination=copy=>isRemoteFile(String(copy.path))&&targetIdOfPath(copy.path)===copy.target_id&&!db.prepare('SELECT 1 FROM backups WHERE path=?').get(copy.path);
 export const copyFileWritten=copy=>copy.status==='verified'||(Boolean(copy.verified_at)&&copy.last_error!==COPY_ERRORS.conflict);
 export async function removeCopyFiles(copy,{partialOnly=false}={}){
  await removeIfPresent(copy.path+'.partial').catch(()=>{});

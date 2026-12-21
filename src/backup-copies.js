@@ -1,9 +1,10 @@
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { db,audit,transaction } from './db.js';
 import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity } from './storage.js';
-import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyOnOwnDestination,copyFileWritten } from './artifact-journal.js';
+import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyFileWritten } from './artifact-journal.js';
 import { claimableJobExists } from './job-claim.js';
 import { enforceLimits } from './storage-limit.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,targetIdOfPath,targetSummary } from './site-storage.js';
@@ -81,21 +82,43 @@ export async function retainCopies(siteId){
  }
  return removed;
 }
+export const COPY_DELETE_RETRY_MS=15*60_000;
+const STORED_PATH=/^([a-z0-9]+):[^:/]*:(.*)$/s;
+export function copyPathProblem(copy){
+ const stored=STORED_PATH.exec(String(copy.path??''));
+ if(db.prepare('SELECT 1 FROM backups WHERE path=?').get(copy.path))return 'main_path';
+ if(!stored||targetIdOfPath(copy.path)!==copy.target_id)return 'other_destination';
+ const options=targetOptions(copy.target_id);
+ if(stored[1]!==options.mode)return 'other_destination';
+ const root=options.root==='/'?'':String(options.root??'').replace(/\/+$/,''),inside=path.posix.resolve('/',stored[2]);
+ if(/[\u0000-\u001f\u007f\\]/.test(stored[2])||!inside.startsWith(root+'/'))return 'outside_destination';
+ return null;
+}
+function forgetCopyRecord(copy,reason){
+ markCopyDeleted(copy);
+ audit('worker','retention.copy_record_forgotten',copy.backup_id,{targetId:copy.target_id,reason});
+}
 export async function maintainCopies(at=Date.now(),verify=null){
- const result={deleted:0,deferred:0,pending:0};
+ const result={deleted:0,forgotten:0,deferred:0,pending:0};
  if(verify)await recoverInterruptedCopies(verify).catch(()=>{});
- const due=db.prepare("SELECT * FROM backup_copies WHERE status<>'deleted' AND status<>'copying' AND (delete_state='pending' OR (delete_state='deferred' AND delete_after<=?))").all(at);
+ const due=db.prepare("SELECT * FROM backup_copies WHERE status<>'deleted' AND status<>'copying' AND ((delete_state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (delete_state='deferred' AND delete_after<=?))").all(at,at);
  for(const copy of due){
   try{
    if(copy.delete_state==='pending'?readLeaseHeld(copy.backup_id):deletionBlocked(copy.backup_id)){result.pending++;continue;}
-   if(!copyOnOwnDestination(copy))throw new Error('copy path outside its destination');
+   const problem=copyPathProblem(copy);
+   if(problem){forgetCopyRecord(copy,problem);result.forgotten++;continue;}
    if(!copyFileWritten(copy)){await removeCopyFiles(copy,{partialOnly:true});settleAfterCopyRemoval(copy);result.deleted++;continue;}
    (await removeCopy(copy))==='deferred'?result.deferred++:result.deleted++;
-  }catch{result.pending++;audit('worker','retention.reconciliation_pending',copy.backup_id,{targetId:copy.target_id});}
+  }catch{
+   result.pending++;
+   db.prepare("UPDATE backup_copies SET next_attempt_at=?,updated_at=? WHERE backup_id=? AND target_id=? AND delete_state='pending' AND status<>'deleted'").run(at+COPY_DELETE_RETRY_MS,now(),copy.backup_id,copy.target_id);
+   audit('worker','retention.reconciliation_pending',copy.backup_id,{targetId:copy.target_id});
+  }
  }
  for(const copy of db.prepare("SELECT * FROM backup_copies c WHERE c.status NOT IN ('deleted','copying') AND c.delete_state IS NULL AND NOT EXISTS(SELECT 1 FROM backups b WHERE b.id=c.backup_id)").all()){
   try{
-   if(!copyOnOwnDestination(copy))throw new Error('copy path outside its destination');
+   const problem=copyPathProblem(copy);
+   if(problem){forgetCopyRecord(copy,problem);result.forgotten++;continue;}
    if(!copyFileWritten(copy))await removeCopyFiles(copy,{partialOnly:true});
    else if((await deleteCopyFiles(copy)).deferred){result.deferred++;continue;}
    markCopyDeleted(copy);result.deleted++;audit('worker','backup.copy_orphan_removed',copy.backup_id,{targetId:copy.target_id});
@@ -106,12 +129,12 @@ export async function maintainCopies(at=Date.now(),verify=null){
 
 const prefixOf=targetId=>{const summary=targetSummary(targetId);return summary&&['sftp','s3','rclone','folder'].includes(summary.mode)?summary.mode+':'+targetId+':':null;};
 export function destinationUsage(targetId){
- const copies=db.prepare("SELECT COUNT(*) AS n,COUNT(DISTINCT c.backup_id) AS backups,COALESCE(SUM(b.size),0) AS bytes FROM backup_copies c LEFT JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted'").get(targetId);
+ const copies=db.prepare("SELECT COUNT(*) AS n,COUNT(DISTINCT c.backup_id) AS backups,COALESCE(SUM(b.size),0) AS bytes,COALESCE(SUM(c.delete_state IS NOT NULL),0) AS deleting,COALESCE(SUM(c.delete_state='pending' AND c.next_attempt_at IS NOT NULL),0) AS stuck,MIN(CASE WHEN c.delete_state='pending' THEN c.next_attempt_at END) AS retry FROM backup_copies c LEFT JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted'").get(targetId);
  const site=sql=>db.prepare(sql).all(targetId).map(row=>({id:row.id,name:row.name}));
  const prefix=prefixOf(targetId);
  const main=prefix?db.prepare('SELECT COUNT(*) AS n FROM backups WHERE path LIKE ? AND id NOT IN (SELECT backup_id FROM backup_main_removed)').get(prefix+'%').n:0;
  const kits=db.prepare("SELECT COUNT(*) AS n FROM manager_backups WHERE target_id=? AND status IN ('queued','running','completed')").get(targetId).n+db.prepare('SELECT COUNT(*) AS n FROM manager_backup_copies WHERE target_id=?').get(targetId).n;
- return {copies:copies.n,copyBackups:copies.backups,bytes:copies.bytes,
+ return {copies:copies.n,copyBackups:copies.backups,bytes:copies.bytes,copiesDeleting:copies.deleting,copiesNotDeleted:copies.stuck,nextDeleteAttemptAt:copies.stuck&&copies.retry?new Date(copies.retry).toISOString():null,
   mainForSites:site('SELECT s.id,s.name FROM site_storage t JOIN sites s ON s.id=t.site_id WHERE t.main_target_id=? ORDER BY s.name,s.id'),
   copyForSites:site('SELECT s.id,s.name FROM site_storage_copies t JOIN sites s ON s.id=t.site_id WHERE t.target_id=? ORDER BY s.name,s.id'),
   mainBackups:main,recoveryKits:kits,onlyPackageBackups:onlyPackageBackups(targetId),isDefault:db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get()?.value===targetId};
@@ -127,7 +150,7 @@ export function requestDestinationCopyDeletion(targetId,{includePinned=false,inc
   if(last&&!includeLastPackages)throw Object.assign(new Error(`${last} ${last===1?'backup exists':'backups exist'} only on this destination. Deleting these copies deletes ${last===1?'it':'them'}. Confirm to continue.`),{status:409,code:'last_packages',lastPackages:last});
   const pinned=db.prepare("SELECT COUNT(*) AS n FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted' AND b.pinned=1").get(targetId).n;
   if(pinned&&!includePinned)throw Object.assign(new Error(`${pinned} of these copies belong to pinned backups. Confirm to delete them too.`),{status:409,code:'pinned_copies',pinned});
-  const deleting=db.prepare("UPDATE backup_copies SET delete_state='pending',next_attempt_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted' AND (delete_state IS NULL OR delete_state='deferred')").run(now(),targetId).changes;
+  const deleting=db.prepare("UPDATE backup_copies SET delete_state='pending',next_attempt_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted' AND (delete_state IS NULL OR delete_state='deferred' OR (delete_state='pending' AND next_attempt_at IS NOT NULL))").run(now(),targetId).changes;
   const sites=db.prepare('DELETE FROM site_storage_copies WHERE target_id=?').run(targetId).changes;
   audit(actor,'storage.copies_delete',targetId,{deleting,sitesUpdated:sites,includePinned:Boolean(includePinned),lastPackages:includeLastPackages?last:0});
   return {deleting};

@@ -43,7 +43,7 @@ export function RemovalPanel({state,target}){
  const cancel=<button key="cancel" type="button" disabled={off} onClick={state.cancel}>Cancel</button>;
  return <div className="cp-removal" data-phase={removal.phase}>
   {removal.phase==='confirm'&&<AlertPanel variant="warning" title={'Remove '+target.name+'?'} action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.remove}>Remove</button>)}>DockNest forgets this destination. Files already stored there stay.</AlertPanel>}
-  {removal.phase==='in_use'&&<AlertPanel variant="error" title="This destination is still in use" action={actions(cancel,filesLost(target)?<button key="forget" type="button" className="danger" disabled={off} onClick={state.askForget}>Remove the records only</button>:advice?.canDeleteCopies&&<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false)}>Delete copies</button>)}>
+  {removal.phase==='in_use'&&<AlertPanel variant="error" title="This destination is still in use" action={actions(cancel,filesLost(target)?<button key="forget" type="button" className="danger" disabled={off} onClick={state.askForget}>Remove the records only</button>:advice?.canDeleteCopies&&<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false)}>{advice.deleteLabel}</button>)}>
    <span className="cp-usage">{usageLines(removal.usage,formatBytes).map(line=><span key={line}>{line}</span>)}</span>
    {filesLost(target)?'DockNest cannot reach the files in this folder, so it cannot delete them. You can remove its records of them instead.':advice?.steps}
   </AlertPanel>}
