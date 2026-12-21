@@ -1,0 +1,143 @@
+name: Pull request triage
+# Privileged second half of pull request triage, started when "Pull request intake" completes. It adds area labels
+# (.github/labeler.yml), a size label (size/xs to size/xl; package-lock.json, dist/ and build/ do not count) and a
+# thank-you on someone's first pull request. The pull request is found through the API by the head commit and head
+# repository GitHub reports for the run, and only one open match is accepted. It never checks out, downloads or runs
+# anything from the pull request; changed files, author and labels come from the API.
+on:
+  workflow_run:
+    workflows: [Pull request intake]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: pull-request-triage-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  resolve:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pull-request.outputs.number }}
+    steps:
+      - id: pull-request
+        name: Find the pull request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const headSha = run && run.head_sha;
+            const headRepository = run && run.head_repository && run.head_repository.full_name;
+            if (typeof headSha !== 'string' || !/^[0-9a-f]{40}$/.test(headSha) || typeof headRepository !== 'string') {
+              core.notice('The run has no usable head commit or head repository; nothing to do.');
+              return;
+            }
+            const open = await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', per_page: 100 });
+            const matches = open.filter((pull) => pull.head && pull.head.sha === headSha && pull.head.repo && pull.head.repo.full_name === headRepository);
+            if (matches.length !== 1) {
+              core.notice(`${matches.length} open pull requests have this head commit; nothing to do.`);
+              return;
+            }
+            const number = matches[0].number;
+            if (!Number.isSafeInteger(number) || number < 1) {
+              core.setFailed('The pull request number is not a positive integer.');
+              return;
+            }
+            core.setOutput('number', String(number));
+  labels:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          pr-number: ${{ needs.resolve.outputs.number }}
+          sync-labels: false
+  size:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Set the size label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+        with:
+          script: |
+            const raw = process.env.PR_NUMBER || '';
+            if (!/^[1-9][0-9]{0,9}$/.test(raw)) {
+              core.setFailed('The pull request number is not a positive integer.');
+              return;
+            }
+            const number = Number(raw);
+            const limits = [['size/xs', 20], ['size/s', 100], ['size/m', 400], ['size/l', 1000]];
+            const xl = 'size/xl';
+            const sizeLabels = [...limits.map(([name]) => name), xl];
+            const ignored = (name) => name === 'package-lock.json' || name.startsWith('dist/') || name.startsWith('build/');
+            const files = await github.paginate(github.rest.pulls.listFiles, { ...context.repo, pull_number: number, per_page: 100 });
+            const total = files.filter((file) => !ignored(file.filename)).reduce((sum, file) => sum + file.additions + file.deletions, 0);
+            const match = limits.find(([, max]) => total < max);
+            const label = match ? match[0] : xl;
+            core.info(`Counted ${total} changed lines; label ${label}.`);
+            const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            const current = pull.labels.map((item) => item.name);
+            await github.rest.issues.addLabels({ ...context.repo, issue_number: number, labels: [label] });
+            for (const stale of current.filter((name) => name !== label && sizeLabels.includes(name))) {
+              await github.rest.issues.removeLabel({ ...context.repo, issue_number: number, name: stale });
+            }
+            if (label === xl && !current.includes(xl)) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: number,
+                body: 'This PR exceeds the recommended size of 1000 lines. Please make sure you are NOT addressing multiple issues with one PR. Note this PR might be rejected due to its size.'
+              });
+            }
+  welcome:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Thank a first-time contributor
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+        with:
+          script: |
+            const raw = process.env.PR_NUMBER || '';
+            if (!/^[1-9][0-9]{0,9}$/.test(raw)) {
+              core.setFailed('The pull request number is not a positive integer.');
+              return;
+            }
+            const number = Number(raw);
+            const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            const author = pull.user;
+            if (!author || author.type === 'Bot' || author.login.toLowerCase() === context.repo.owner.toLowerCase()) {
+              core.info('The author is the maintainer or a bot; no thank-you.');
+              return;
+            }
+            const created = await github.paginate(github.rest.issues.listForRepo, { ...context.repo, creator: author.login, state: 'all', per_page: 100 });
+            if (created.some((item) => item.pull_request && item.number < number)) {
+              core.info('The author opened a pull request before; no thank-you.');
+              return;
+            }
+            const opening = 'Thank you for your first pull request to DockNest.';
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number: number, per_page: 100 });
+            if (comments.some((comment) => comment.user && comment.user.login === 'github-actions[bot]' && typeof comment.body === 'string' && comment.body.startsWith(opening))) {
+              core.info('The thank-you is already posted.');
+              return;
+            }
+            const body = [
+              `${opening} The Verify checks run automatically, and a maintainer will review it soon.`,
+              '',
+              'Please see [CONTRIBUTING.md](https://github.com/DahanItamar/DockNest/blob/main/CONTRIBUTING.md), and add a line under `[Unreleased]` in CHANGELOG.md for anything users will notice.'
+            ].join('\n');
+            await github.rest.issues.createComment({ ...context.repo, issue_number: number, body });

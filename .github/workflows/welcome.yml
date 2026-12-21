@@ -1,11 +1,9 @@
 name: Welcome
-# One short, plain acknowledgement on every new issue (wording for feature requests and for reports), and a thank-you
-# on someone's first pull request. Issues the maintainer opens get nothing. It posts one comment with the workflow token
-# and never checks out or runs code from the issue or pull request.
+# One short, plain acknowledgement on every new issue (wording for feature requests and for reports). Issues the
+# maintainer opens get nothing. It posts one comment with the workflow token and never checks out or runs code from the
+# issue. The thank-you on someone's first pull request is in pull-request-triage.yml.
 on:
   issues:
-    types: [opened]
-  pull_request_target:
     types: [opened]
 permissions:
   contents: read
@@ -38,18 +36,3 @@ jobs:
           fi
           body=$(printf '%s\n' "$body" | sed 's/^          //')
           gh issue comment "$NUMBER" --repo "$REPOSITORY" --body "$body"
-  pull-request:
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.type != 'Bot' && github.event.pull_request.user.login != github.repository_owner
-    runs-on: ubuntu-26.04
-    permissions:
-      issues: write
-      pull-requests: write
-    steps:
-      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
-        with:
-          # Required by the action even though this job only runs for pull requests; issues are answered above.
-          issue_message: Thank you for opening this issue.
-          pr_message: |
-            Thank you for your first pull request to DockNest. The Verify checks run automatically, and a maintainer will review it soon.
-
-            Please see [CONTRIBUTING.md](https://github.com/DahanItamar/DockNest/blob/main/CONTRIBUTING.md), and add a line under `[Unreleased]` in CHANGELOG.md for anything users will notice.
