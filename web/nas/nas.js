@@ -23,6 +23,8 @@ export function groupManager(containers) {
 }
 export const MANAGER_HEADINGS = Object.freeze({ 'unraid-template': 'Unraid templates', 'unraid-compose-manager': 'Compose Manager', 'synology-project': 'Container Manager projects', 'truenas-app': 'TrueNAS apps', other: 'Other apps' });
 export const headingKey = group => (Object.hasOwn(MANAGER_LABELS, group?.nasManager) ? group.nasManager : 'other');
+const HEADING_ORDER = Object.keys(MANAGER_HEADINGS);
+export const sortByManager = groups => [...groups].sort((a, b) => HEADING_ORDER.indexOf(headingKey(a)) - HEADING_ORDER.indexOf(headingKey(b)));
 export const managerCount = groups => new Set((groups || []).map(headingKey)).size;
 export const headingBefore = (groups, at, all = groups) => (managerCount(all) >= 2 && (at === 0 || headingKey(groups[at - 1]) !== headingKey(groups[at])) ? MANAGER_HEADINGS[headingKey(groups[at])] : null);
 export const managerCaption = manager => (manager ? `${MANAGER_LABELS[manager]} · ${MANAGER_NOTES[manager]}` : '');

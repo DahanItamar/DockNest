@@ -1,3 +1,4 @@
+import './require-dist.js';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';

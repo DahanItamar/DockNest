@@ -9,6 +9,7 @@ import {catalogued,EXPLAIN} from './report/catalogue.js';
 import {SqliteFix} from './sqlite-fix.jsx';
 import {sqliteFailure} from './sqlite-files.js';
 import {backupKindText} from './incremental/model.js';
+import {jobTypeLabel} from './job-labels.js';
 
 export const FIELD_LABELS={backupId:'Backup ID',restoreId:'Restore ID',targetServerId:'Target server ID',downtimeSeconds:'Service downtime',sourceReady:'Source ready',verification:'Verification',integrity:'Package integrity',isolatedRestore:'Isolated restore',notAttached:'Not attached',application:'Application check',status:'Status',method:'Method',networkMode:'Network mode',containerIds:'Container IDs',result:'Result',error:'Error',scope:'Check scope',checks:'Checks',passed:'Passed',restoreTested:'Restore tested',diagnostics:'Diagnostics',failure:'Failure point',lastStage:'Last stage',errorType:'Error type',remoteReported:'Reported by server',at:'Recorded at'};
 const HIDDEN_JOB_FIELDS=new Set(['id','siteId','site_id','type','status','stage','error','details','createdAt','created_at','startedAt','started_at','finishedAt','finished_at']);
@@ -186,7 +187,7 @@ export function JobDetails({job,siteName,onRefresh,siteKind,nas,containers,inter
  useEffect(()=>{if(!running)return;const id=setInterval(()=>{const f=refreshRef.current;f&&Promise.resolve(f()).catch(()=>{});},5000);return()=>clearInterval(id);},[running]);
  async function refresh(){setRefreshing(true);setFailure('');setFeedback('');try{await onRefresh();setFeedback('Refreshed.');}catch(e){setFailure(e.message||'Could not refresh this job. Try again.');}finally{setRefreshing(false);}}
  async function copy(){try{await navigator.clipboard.writeText(json);setFeedback('JSON copied.');}catch{setFeedback('Could not copy. Select the JSON text and copy it manually.');}}
- const made=job.type==='backup'&&details.incremental,type=job.type==='scrub'?'Integrity check':made?backupKindText(made.backupKind,made.chainPosition,interval):sentence(job.type||'Job');
+ const made=job.type==='backup'&&details.incremental,type=job.type==='scrub'?'Integrity check':made?backupKindText(made.backupKind,made.chainPosition,interval):jobTypeLabel(job.type);
  return <div className="job-details dn-jd">
   {failure&&<p className="job-refresh-error" role="alert">{failure}</p>}{feedback&&<div className="job-feedback" role="status">{feedback}</div>}
   <section className={'dn-hero '+(bad?'is-bad':done?'is-ok':'is-run')} aria-label="Job outcome"><div className="dn-hero-text"><div className="dn-hero-title"><h3>{type}</h3><StatusLabel value={job.status}/></div><p>{siteName||siteId||'App not recorded'}</p></div>

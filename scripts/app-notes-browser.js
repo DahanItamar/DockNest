@@ -62,7 +62,7 @@ try{
   const tooLong='x'.repeat(4001);
   await edit.getByLabel('Note').fill(tooLong);
   await edit.getByText('4,001 of 4,000').waitFor();
-  await edit.getByText('Keep the note under 4,000 characters.').waitFor();
+  await edit.getByText('Use up to 4,000 characters.').waitFor();
   assert.equal(await edit.getByRole('button',{name:'Save note'}).isDisabled(),true);
   await edit.getByLabel('Note').fill('Keys:\n'+'-'.repeat(5)+'BEGIN OPENSSH PRIVATE KEY'+'-'.repeat(5)+'\nabc');
   await edit.getByText('This looks like a private key. Keys do not belong in notes.').waitFor();

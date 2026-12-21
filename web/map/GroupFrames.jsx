@@ -49,7 +49,7 @@ export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
   setBusy(true);setError('');
   try{await onSave(clean)}catch(err){setError(err.message||'The group could not be saved.');setBusy(false)}
  }
- return <Sheet title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
+ return <Sheet className="map-fit" title={mode==='create'?'New group':'Rename group'} labelId="map-group-title" onClose={busy?undefined:onCancel} actions={<><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button type="submit" form="map-group-form" className="primary" disabled={!!problem||busy}>{mode==='create'?'Create group':'Save name'}</button></>}>
   <form id="map-group-form" onSubmit={save} className="map-gform">
    {apps?.length>0&&<p className="map-caption">{count(apps.length,'app')}: {apps.join(', ')}</p>}
    <label className="map-field">Group name<input type="text" dir="auto" value={name} maxLength={MAX_NAME} autoComplete="off" onChange={e=>setName(e.target.value)} aria-invalid={!!(name&&problem)} aria-describedby="map-group-hint"/></label>

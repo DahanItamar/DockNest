@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { laneCounts, waitingReason } from '../web/jobs-lanes-model.js';
+import { isActiveJob, jobPhase, laneCounts, waitingReason } from '../web/jobs-lanes-model.js';
 
 const servers = [{ id: 'server-a', name: 'server-a' }, { id: 'server-b', name: 'server-b' }, { id: 'server-c', name: 'server-c' }];
 const sites = [['wiki', 'server-a'], ['photos', 'server-a'], ['shop-db', 'server-b'], ['reports', 'server-b'], ['mail', 'server-a'], ['blog', 'server-c']].map(([id, serverId]) => ({ id, serverId }));
@@ -69,4 +69,12 @@ test('a move waits for running jobs on either of its servers', () => {
 
 test('lane counts count running and waiting jobs', () => {
   assert.deepEqual(laneCounts([job('j1', 'wiki', 'running', 0), move('m1', 'mail', 1), job('j2', 'reports', 'queued', 2), job('d1', 'blog', 'completed', 3)]), { running: 1, waiting: 2 });
+});
+
+test('jobs waiting between phases count as active and waiting, but never get an After reason', () => {
+  const edit = job('e', 'wiki', 'edit_waiting', 1, {}, 'site-edit'), check = job('t', 'photos', 'test_waiting', 2, {}, 'restore-test'), running = job('r', 'shop-db', 'running', 3);
+  for (const waiting of [edit, check]) { assert.equal(isActiveJob(waiting), true); assert.equal(jobPhase(waiting), 'waiting'); assert.equal(reason(waiting, [running, waiting]), null); }
+  assert.equal(isActiveJob(job('c', 'wiki', 'completed', 1)), false);
+  assert.equal(isActiveJob(job('f', 'wiki', 'failed', 1)), false);
+  assert.deepEqual(laneCounts([edit, check, running]), { running: 1, waiting: 2 });
 });

@@ -75,7 +75,7 @@ test('bad input is refused: too long, private keys, dates, unknown keys, wrong t
   assert.equal((await put(apps.shop, { reviewBy: null, expectedUpdatedAt: null, text: 'x'.repeat(4000) })).status, 200);
   const again = async body => put(apps.shop, { reviewBy: null, expectedUpdatedAt: await stamp(), text: 'x', ...body });
   let response = await again({ text: 'x'.repeat(4001) });
-  assert.equal(response.status, 400); assert.equal(response.body.code, 'TOO_LONG');
+  assert.equal(response.status, 400); assert.equal(response.body.code, 'TOO_LONG'); assert.match(response.body.error, /Use up to 4,000 characters\./);
   assert.equal((await again({ text: '😀'.repeat(4000) })).status, 200, 'characters are counted, not code units');
   const dashes = '-'.repeat(5), pem = ['BEGIN RSA PRIVATE KEY', 'BEGIN OPENSSH PRIVATE KEY', 'begin private key', 'BEGIN PGP PRIVATE KEY BLOCK', 'BEGIN EC PRIVATE KEY'].map(label => dashes + label + dashes);
   for (const header of pem) { response = await again({ text: `notes\n${header}\nabc\n` }); assert.equal(response.status, 400, header); assert.equal(response.body.code, 'LOOKS_LIKE_KEY'); }

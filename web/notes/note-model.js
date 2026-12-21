@@ -10,7 +10,7 @@ export function addMonths(day,months){
 export const dayLabel=day=>{const d=new Date(day+'T12:00:00');return Number.isNaN(d.getTime())?day:d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})};
 export const length=text=>[...String(text)].length;
 export function problemWith({text,reviewBy,today,latest,kept}){
- if(length(text)>MAX_NOTE)return `Keep the note under ${MAX_NOTE.toLocaleString('en-US')} characters.`;
+ if(length(text)>MAX_NOTE)return `Use up to ${MAX_NOTE.toLocaleString('en-US')} characters.`;
  if(looksLikeKey(text))return 'This looks like a private key. Keys do not belong in notes.';
  if(reviewBy&&!text.trim())return 'Write the note before choosing a review date.';
  if(reviewBy&&today&&reviewBy<today&&reviewBy!==kept)return 'Choose a review date from today on.';

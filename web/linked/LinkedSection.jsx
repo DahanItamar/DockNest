@@ -15,7 +15,7 @@ export function LinkedSection({site,servers,nameOf,onOpen}){
  return <section className="lk-section" aria-labelledby="lk-title">
   <h3 id="lk-title" className="map-group-title">Linked apps</h3>
   {known&&<ul className="lk-list">
-   {links.map(link=><li key={link.otherAppId}><button type="button" className="lk-row" onClick={e=>onOpen(link.otherAppId,e.currentTarget)}><IconLink size={18} stroke={1.75} aria-hidden="true"/><span><span className="map-name">{nameOf(link.otherAppId)}</span><span className="map-caption">{reasonOf(link,nameOf(link.otherAppId))}</span></span></button></li>)}
+   {links.map(link=><li key={link.otherAppId}><button type="button" className="lk-row" onClick={e=>onOpen(link.otherAppId,e.currentTarget)}><IconLink size={18} stroke={1.75} aria-hidden="true"/><span><span className="map-name" dir="auto" title={nameOf(link.otherAppId)}>{nameOf(link.otherAppId)}</span><span className="map-caption" dir="auto" title={reasonOf(link,nameOf(link.otherAppId))}>{reasonOf(link,nameOf(link.otherAppId))}</span></span></button></li>)}
    {hubs.map(hub=><li key={hub.network} className="lk-note"><IconNetwork size={18} stroke={1.75} aria-hidden="true"/><span>{hubLine(hub)}</span></li>)}
    {unowned.map(entry=><li key={entry.container} className="lk-note lk-warn"><IconAlertTriangle size={18} stroke={1.75} aria-hidden="true"/><span>{unownedLine(entry)}</span></li>)}
   </ul>}

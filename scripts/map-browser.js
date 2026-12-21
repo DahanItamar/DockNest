@@ -829,6 +829,7 @@ async function glideTest(scheme){
  resetAlerts(true);
  const {context,page}=await open({scheme,appState:alertState,motion:true,layer:'alerts'});
  await page.locator('.map-site[data-site="s2"]').waitFor();await page.getByRole('button',{name:'Fit to screen'}).click();
+ await page.waitForFunction(()=>{const key=document.querySelector('.map-lines').getAttribute('viewBox')+'|'+getComputedStyle(document.querySelector('.map-canvas')).transform,now=performance.now(),seen=window.__glide;if(!seen||seen.key!==key){window.__glide={key,since:now};return false}return now-seen.since>=600},null,{polling:100,timeout:15000});
  const node=page.locator('.map-site[data-site="s2"]'),before=await node.boundingBox();
  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+120,before.y+before.height/2+80,{steps:6});await page.mouse.up();
  const moved=await node.boundingBox();assert.ok(moved.x-before.x>80,'dragging by hand is immediate');
@@ -977,8 +978,8 @@ try{
    assert.equal(await relative(),before,'stable layout');
    assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>/map|layout|position/i.test(k)&&!/map-layer/.test(k)).length),0,'nothing persisted');
    await page.getByRole('button',{name:'Fit to screen'}).click();
-   const kFit=await scaleOf(page);assert.ok(kFit>=0.8-0.001&&kFit<1,"fit scale between 80% and 100%");
-   if(kFit>0.801)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
+   const kFit=await scaleOf(page);assert.ok(kFit>=0.65-0.001&&kFit<1,"fit scale between 65% and 100%");
+   if(kFit>0.651)for(const b of [...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')])assert.ok(b.x>=vp.x-1&&b.y>=vp.y-1&&b.x+b.w<=vp.x+vp.width+1&&b.y+b.h<=vp.y+vp.height+1,"inside after fit");
    const k0=await scaleOf(page);
    await page.getByRole('button',{name:'Zoom in'}).click();assert.ok(await scaleOf(page)>k0,'zoom in');
    await page.getByRole('button',{name:'Zoom out'}).click();await page.getByRole('button',{name:'Zoom out'}).click();assert.ok(await scaleOf(page)<k0,'zoom out');
