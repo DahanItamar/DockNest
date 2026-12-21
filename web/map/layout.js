@@ -81,7 +81,7 @@ function resolveMoved(nodes,off,abs,kept,siteGroup,m){
  if(!moved.length)return held;
  const sig=resolveKey(nodes,off,abs,kept,siteGroup,m),known=RESOLVE_CACHE.get(sig);
  if(known)return known;
- const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===m.serverS?60:44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
+ const isMoved=new Set(moved.map(([k])=>k)),box=(n,dx,dy)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===m.serverS?60:n.aliases?(n.aliases.length?44:28):44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
  const frameKey=(k,n)=>k.startsWith('site:')&&siteGroup[n.id]?siteGroup[n.id].id+'|'+(n.serverId||''):null;
  const frameOf=rects=>({x:Math.min(...rects.map(r=>r.x))-m.frameSide,y:Math.min(...rects.map(r=>r.y))-m.frameTop+4,w:0,h:0,x1:Math.max(...rects.map(r=>r.x+r.w))+m.frameSide,y1:Math.max(...rects.map(r=>r.y+r.h))+m.framePad});
  const boxOf=f=>({x:f.x,y:f.y,w:f.x1-f.x,h:f.y1-f.y});
@@ -131,11 +131,12 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  const lanes=rules.length>6?new Set(rules.map(r=>r.channelId)).size:rules.length,bandH=on?Math.max(112,48+m.laneGap*lanes):0,base=on?m.pad+bandH+8:m.pad;
  const links=opts.links||[],linkLanes=Math.min(links.length,6),linkW=linkLanes?m.linkBase+linkLanes*m.linkLane:0;
  let ox=0,y=base;
- const domainNode=(d,top,x=DOMX)=>{const cy=top+D.size/2,n={id:d.id,serverId:d.serverId||null,parentId:par[d.id]||null,aliases:d.aliases||[],partOf:d.partOf||null,pending:!!d.pending,ownerSiteId:d.ownerSiteId||null,x,y:top,w:D.size,h:D.size,cy};n.block={x:x+D.size/2-D.label/2,y:top,w:D.label,h:D.block};n.out={x:x+D.size,y:cy};out.domains.push(n);return n};
- const treeHeight=n=>{const ks=kids.get(n.id)||[];return Math.max(D.block,ks.length?ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap:0)};
+ const tall=d=>D.block+((d.aliases||[]).length?16:0);
+ const domainNode=(d,top,x=DOMX)=>{const cy=top+D.size/2,n={id:d.id,serverId:d.serverId||null,parentId:par[d.id]||null,aliases:d.aliases||[],partOf:d.partOf||null,pending:!!d.pending,ownerSiteId:d.ownerSiteId||null,x,y:top,w:D.size,h:D.size,cy};n.block={x:x+D.size/2-D.label/2,y:top,w:D.label,h:tall(d)};n.out={x:x+D.size,y:cy};out.domains.push(n);return n};
+ const treeHeight=n=>{const ks=kids.get(n.id)||[];return Math.max(tall(n),ks.length?ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap:0)};
  const stackHeight=roots=>roots.length?roots.reduce((t,r)=>t+treeHeight(r),0)+(roots.length-1)*D.gap:0;
  function placeTree(d,top,depth){
-  const h=treeHeight(d),n=domainNode(d,top+(h-D.block)/2+(D.block-D.size)/2,DOMX+ox-depth*STEP),ks=kids.get(d.id)||[];
+  const h=treeHeight(d),n=domainNode(d,top+(h-tall(d))/2+(tall(d)-D.size)/2,DOMX+ox-depth*STEP),ks=kids.get(d.id)||[];
   if(ks.length){
    n.in={x:n.x,y:n.cy};
    let sy=top+(h-(ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap))/2;

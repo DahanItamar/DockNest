@@ -276,7 +276,7 @@ test('no line of an alert source crosses a card, with one column or several, and
 });
 
 const cardsOf=l=>[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...l.domains,...(l.docknest?[l.docknest]:[])];
-const visible=n=>{const top=n.y-7,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===METRICS.serverS?57:41));return {x:n.block.x,y:top,w:n.block.w,h:bottom-top}};
+const visible=n=>{const top=n.y-7,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===METRICS.serverS?57:n.aliases?(n.aliases.length?41:25):41));return {x:n.block.x,y:top,w:n.block.w,h:bottom-top}};
 const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(visible(a[i]),visible(a[j])))found.push(a[i].id+'|'+a[j].id);return found};
 
 test('a node moved in one layer never lands on another card after a layer switch, at any nudge size',()=>{
@@ -413,5 +413,12 @@ test('a 3.0.10 column spaced 96px or 80px apart stays exactly where it was saved
     assert.deepEqual(anyOverlap(moved).filter(p=>p.split('|').includes('a3')),[]);
     assert.notDeepEqual([moved.keys['site:a3'].x,moved.keys['site:a3'].y],[saved['site:a5'].x,saved['site:a5'].y]);
     for(const n of moved.sites)if(n.id!=='a3')assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y]);
+  }
+});
+
+test('the automatic layout of every layer has no overlapping card, badge or caption, including domains with a www alias',()=>{
+  for(const [ns,per] of [[1,2],[2,3],[4,6],[6,8]]){
+    const {servers,sites}=make(ns,per),domains=servers.flatMap((server,i)=>Array.from({length:i+2},(_,j)=>({id:`d${i}-${j}.example.com`,serverId:server.id,aliases:j%2?[`www.d${i}-${j}.example.com`]:[]}))),inputs=layers(servers,sites,{domains});
+    for(const [name,options] of Object.entries(inputs))assert.deepEqual(anyOverlap(layoutMap(servers,sites,options)),[],`${ns} servers, ${name}`);
   }
 });
