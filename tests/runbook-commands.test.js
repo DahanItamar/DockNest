@@ -14,8 +14,8 @@ const args = (script, names) => {
 };
 const syntax = script => assert.equal(spawnSync('sh', ['-n', '-c', script], { encoding: 'utf8' }).status, 0, script);
 const hidden = revealer({}), shown = revealer({ addresses: true, logins: true });
-const sftp = { mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 2222, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: "pa ss'w$rd`x\"", root: '/srv/backups' };
-const s3 = { mode: 's3', name: 'Bucket', endpoint: 'https://s3.example.net', region: 'eu-west-1', bucket: 'family-backups', pathStyle: true, accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret/key+value', root: 'docknest' };
+const sftp = { id: 't', mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 2222, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: "pa ss'w$rd`x\"", root: '/srv/backups' };
+const s3 = { id: 't', mode: 's3', name: 'Bucket', endpoint: 'https://s3.example.net', region: 'eu-west-1', bucket: 'family-backups', pathStyle: true, accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret/key+value', root: 'docknest' };
 const longPath = `/srv/backups/BACKUP/web-1--${'1'.repeat(36)}/shop--${'2'.repeat(36)}/backup_2026-11-19_03-00-00Z--${'3'.repeat(36)}.tar.gz.enc`;
 const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, ...extra });
 const compose = { folder: 'shop--abc', name: 'Shop', kind: 'compose', composeFiles: ['/srv/shop/compose.yaml', '/srv/shop/compose.prod.yaml'], configFiles: ['/srv/shop/.env'], containers: ['shop-web', 'shop-db'], domains: ['shop.example.com'], services: [{ container: 'shop-db', engine: 'postgres', sqliteFiles: [] }] };
@@ -41,7 +41,7 @@ test('a long word is folded into pieces the shell joins back, and no line is wid
 
 test('a long Hebrew path is folded by its measured width, fits the box and reads back whole', needsShell, () => {
   const hebrew = '/srv/האתרים-של-המשפחה/חנות-הספרים-של-דנה-ורון-בתל-אביב/הגדרות-השרת-הראשי/compose.yaml';
-  const app = { ...compose, composeFiles: [hebrew], configFiles: [] }, steps = restoreCommands({ app, backup: composeBackup, storage: sftp, reveal: hidden });
+  const app = { ...compose, composeFiles: [hebrew], configFiles: [] }, steps = restoreCommands({ app, backup: composeBackup, storages: [sftp], reveal: hidden });
   for (const line of steps.flatMap(item => item.command.split('\n'))) assert.ok(commandFits(line), line);
   const check = checkCommands({ app: { ...app, services: [], domains: [] } });
   assert.ok(check.split('\n').length > 1 && check.split('\n').every(commandFits), 'the Hebrew path is folded to fit');
@@ -98,7 +98,7 @@ test('install: the release tag of this version, the kit opened and put in place,
 });
 
 test('restore a Compose project: download, decrypt, images, data folders, Compose files, then up', needsShell, () => {
-  const steps = restoreCommands({ app: compose, backup: composeBackup, storage: sftp, reveal: hidden }), text = all(steps);
+  const steps = restoreCommands({ app: compose, backup: composeBackup, storages: [sftp], reveal: hidden }), text = all(steps);
   syntax(text);
   assert.deepEqual(steps.map(item => item.text), [
     "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.",
@@ -121,13 +121,13 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   assert.match(text, /package\/config-2\.tar -C \/srv\/shop$/m);
   assert.match(text, /^docker tag "\$\(field snapshotImages 1\)" postgres:16$/m);
   assert.match(text, /^cd \/srv\/shop && docker compose -f \/srv\/shop\/compose\.yaml -f \/srv\/shop\/compose\.prod\.yaml up -d$/m);
-  const shared = restoreCommands({ app: compose, backup: backup([{ name: 'a', image: 'app:1', mounts: [] }, { name: 'b', image: 'app:1', mounts: [] }]), storage: sftp, reveal: hidden });
+  const shared = restoreCommands({ app: compose, backup: backup([{ name: 'a', image: 'app:1', mounts: [] }, { name: 'b', image: 'app:1', mounts: [] }]), storages: [sftp], reveal: hidden });
   assert.match(all(shared), /^docker tag "\$\(field containers 1 Image\)" app:1$/m, 'two containers of one image keep the original image');
 });
 
 test('restore a single container from its snapshot, with its bind and volume mounts', needsShell, () => {
   const app = { ...compose, kind: 'container', composeFiles: [], configFiles: [], name: "Dana's app" };
-  const text = all(restoreCommands({ app, backup: backup([{ name: 'dana-app', image: 'ghost:5', mounts: [{ type: 'bind', destination: '/var/lib/ghost/content' }, { type: 'volume', destination: '/data' }] }]), storage: s3, reveal: hidden }));
+  const text = all(restoreCommands({ app, backup: backup([{ name: 'dana-app', image: 'ghost:5', mounts: [{ type: 'bind', destination: '/var/lib/ghost/content' }, { type: 'volume', destination: '/data' }] }]), storages: [s3], reveal: hidden }));
   syntax(text);
   assert.match(text, /^docker create --name dana-app --restart unless-stopped --mount "type=bind/m);
   assert.ok(text.includes('"type=bind,src=$(field containers 0 Mounts 0 Source),dst=/var/lib/ghost/content"'));
@@ -140,7 +140,7 @@ test('restore a single container from its snapshot, with its bind and volume mou
 const bash = spawnSync('bash', ['-c', 'exit 0']).status === 0;
 test('a mount path with "!" survives history expansion when pasted into an interactive bash', { skip: !bash && 'needs bash' }, () => {
   const destination = '/data/a!b "q" $x `y` \\z';
-  const text = all(restoreCommands({ app: { ...compose, kind: 'container', composeFiles: [], configFiles: [] }, backup: backup([{ name: 'app', image: 'app:1', mounts: [{ type: 'bind', destination }] }]), storage: s3, reveal: hidden }));
+  const text = all(restoreCommands({ app: { ...compose, kind: 'container', composeFiles: [], configFiles: [] }, backup: backup([{ name: 'app', image: 'app:1', mounts: [{ type: 'bind', destination }] }]), storages: [s3], reveal: hidden }));
   const lines = text.split('\n'), start = lines.findIndex(item => item.startsWith('docker create '));
   let end = start;
   while (lines[end].endsWith('\\')) end++;
@@ -153,7 +153,7 @@ test('a mount path with "!" survives history expansion when pasted into an inter
 
 test('restore a static website: files and nginx settings back, then nginx reloaded', needsShell, () => {
   const app = { folder: 'docs--x', name: 'Docs', kind: 'static', documentRoot: '/var/www/docs site', configFiles: ['/etc/nginx/sites-enabled/docs'], composeFiles: [], domains: ['docs.example.com'] };
-  const text = all(restoreCommands({ app, backup: backup([]), storage: sftp, reveal: hidden }));
+  const text = all(restoreCommands({ app, backup: backup([]), storages: [sftp], reveal: hidden }));
   syntax(text);
   assert.ok(!/docker (load|compose|create)/.test(text), 'a static website needs no containers');
   assert.match(text, /^mkdir -p \/var\/www && tar --xattrs --acls --numeric-owner --skip-old-files -xpf package\/static-files\.tar -C \/var\/www$/m);
@@ -164,7 +164,7 @@ test('restore a static website: files and nginx settings back, then nginx reload
 
 test('restore an incremental chain: every package downloaded, then decrypt-backup --chain and restore-chain', needsShell, () => {
   const chain = [{ targetId: 't', path: '/srv/backups/BACKUP/s/backup_1--full.tar.gz.enc' }, { targetId: 't', path: '/srv/backups/BACKUP/s/backup_2--inc.tar.gz.enc' }];
-  const text = all(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[1], fileName: 'backup_2--inc.tar.gz.enc', chain }, storage: sftp, reveal: hidden }));
+  const text = all(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[1], fileName: 'backup_2--inc.tar.gz.enc', chain }, storages: [sftp], reveal: hidden }));
   syntax(text);
   assert.equal(text.match(/^docker run --rm --user 0:0 /gm).length, 2);
   assert.match(text, /decrypt-backup\.js --chain backup_2--inc\.tar\.gz\.enc/);
@@ -185,6 +185,38 @@ test('checks for each database engine, SQLite files, containers and domains', ne
   assert.deepEqual(sqlite.slice(0, 3), ['cp', 'w:/d/x.db', '/root/docknest-restore/f/check-x.db']);
 });
 
+test('a local folder is mounted and copied from, a cloud drive is reached through a named rclone remote, never as SFTP', needsShell, () => {
+  const folder = { id: 'f0f0f0f0-1111', mode: 'folder', name: 'USB disk', folder: '/backups/usb', root: '/docknest' };
+  const drive = { id: 'd1d1d1d1-2222', mode: 'rclone', name: 'Team drive', backend: 'drive', root: '/docknest' };
+  const smb = { id: 'e2e2e2e2-3333', mode: 'rclone', name: 'Office share', backend: 'smb', share: 'family backups', root: '/' };
+  const path = '/docknest/BACKUP/web-1--a/shop--b/backup_2026-11-19_03-00-00Z--c.tar.gz.enc';
+  assert.deepEqual(args(fetchCommand(folder, { path }, '/root/r/x.enc', shown), ['cp']), [`/mnt/docknest-f0f0f0f0${path}`, '/root/r/x.enc']);
+  assert.deepEqual(args(fetchCommand(drive, { path }, '/root/r/x.enc', shown), ['rclone']), ['copyto', `docknest-d1d1d1d1:${path.slice(1)}`, '/root/r/x.enc']);
+  assert.deepEqual(args(fetchCommand(smb, { path: '/BACKUP/x.enc' }, '/root/r/x.enc', hidden), ['rclone']), ['copyto', 'docknest-e2e2e2e2:<storage-share>/BACKUP/x.enc', '/root/r/x.enc']);
+  assert.deepEqual(args(fetchCommand(smb, { path: '/BACKUP/x.enc' }, '/root/r/x.enc', revealer({ addresses: true })), ['rclone']), ['copyto', 'docknest-e2e2e2e2:family backups/BACKUP/x.enc', '/root/r/x.enc']);
+  assert.equal(storageCheckCommand(folder, hidden), 'ls -l /mnt/docknest-f0f0f0f0/docknest/BACKUP/');
+  assert.equal(storageCheckCommand(drive, hidden), 'rclone lsf docknest-d1d1d1d1:docknest/BACKUP/');
+  assert.throws(() => fetchCommand({ id: 'x', mode: 'tape' }, { path }, '/root/x', hidden), /Unknown storage kind/);
+  const chain = [{ targetId: folder.id, path: '/docknest/BACKUP/s/backup_1--full.tar.gz.enc' }, { targetId: drive.id, path: '/docknest/BACKUP/s/backup_2--inc.tar.gz.enc' }, { targetId: drive.id, path: '/docknest/BACKUP/s/backup_3--inc.tar.gz.enc' }];
+  const steps = restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[2], fileName: 'backup_3--inc.tar.gz.enc', chain }, storages: [sftp, folder, drive], reveal: hidden }), text = all(steps);
+  syntax(text);
+  for (const line of steps.flatMap(item => item.command.split('\n'))) assert.ok(commandFits(line), line);
+  assert.deepEqual(steps.slice(0, 6).map(item => item.text.split('.')[0]), ['Connect the disk or network share behind the local folder USB disk to this server and mount it at /mnt/docknest-f0f0f0f0', 'Check that it is the right disk', 'Install rclone 1', 'Connect rclone to Team drive (Google Drive)', 'Check that rclone reaches Team drive', 'Make a private folder for this app and download its backup into it']);
+  assert.match(steps[3].text, /name it docknest-d1d1d1d1\. .*This guide holds no login for it\. .*full access/);
+  assert.match(text, /^cp \/mnt\/docknest-f0f0f0f0\/docknest\/BACKUP\/s\/backup_1--full\.tar\.gz\.enc \/root\/docknest-restore\/shop--abc\/backup_1--full\.tar\.gz\.enc$/m);
+  assert.equal(text.match(/^rclone copyto /gm).length, 2);
+  assert.match(text, /^echo '[0-9a-f]{64}  \/root\/rclone-download\/rclone\.zip' \| sha256sum -c - && python3 -m zipfile -e /m, 'rclone is installed only after its checksum matches');
+  assert.ok(!text.includes('--hostpubsha256') && !text.includes('sftp://'));
+  assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup into it.');
+  assert.throws(() => restoreCommands({ app: compose, backup: composeBackup, storages: [folder], reveal: hidden }), /does not know/);
+  const kit = all(installCommands({ version: '3.0.0', kit: { targetId: folder.id, path: '/docknest/BACKUP/docknest-recovery/k.dkit' }, storage: folder, reveal: hidden }));
+  syntax(kit);
+  assert.match(kit, /^cp \/mnt\/docknest-f0f0f0f0\/docknest\/BACKUP\/docknest-recovery\/k\.dkit \/root\/docknest-kit-files\/docknest-recovery\.dkit$/m);
+  const emergency = all(installCommands({ version: '3.0.0', kit: { targetId: drive.id, path: '/docknest/BACKUP/docknest-recovery/k.dkit' }, storage: drive, reveal: hidden, emergency: { kit: { targetId: drive.id, path: '/docknest/BACKUP/docknest-recovery/emergency/e.dkem' } } }));
+  syntax(emergency);
+  assert.match(emergency, /^rclone copyto docknest-d1d1d1d1:docknest\/BACKUP\/docknest-recovery\/emergency\/emergency-open\.js \/root\/docknest-kit-files\/emergency\/emergency-open\.js$/m);
+});
+
 test('fuzz: any names, paths and images give lines that fit the box, parse in a shell and read back the same', needsShell, () => {
   let seed = 42;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -193,7 +225,7 @@ test('fuzz: any names, paths and images give lines that fit the box, parse in a 
     const size = round % 2 ? 40 : 200, value = text(size);
     const app = { folder: 'app--x', name: 'App', kind: ['container', 'compose', 'static'][round % 3], documentRoot: '/' + text(size), composeFiles: ['/' + text(size)], configFiles: ['/' + text(size)], containers: [text(size)], domains: [text(size)], services: [{ container: text(size), engine: ENGINE_IDS[round % ENGINE_IDS.length], sqliteFiles: ['/' + text(size)] }] };
     const fuzzed = backup([{ name: text(size), image: text(size), mounts: [{ type: 'bind', destination: '/' + text(size) }, { type: 'volume', destination: '/' + text(size) }] }]);
-    const script = [...restoreCommands({ app, backup: fuzzed, storage: sftp, reveal: hidden }).map(item => item.command), checkCommands({ app })].join('\n');
+    const script = [...restoreCommands({ app, backup: fuzzed, storages: [sftp], reveal: hidden }).map(item => item.command), checkCommands({ app })].join('\n');
     for (const line of script.split('\n')) assert.ok(commandFits(line), line);
     syntax(script);
     assert.deepEqual(args(fetchCommand(sftp, { path: '/' + value }, '/root/x/out', shown), ['docker']).at(-1), `sftp://192.0.2.10:2222/${value.split('/').map(encodeURIComponent).join('/')}`);

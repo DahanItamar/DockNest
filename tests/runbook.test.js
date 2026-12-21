@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { startSftpFixture } from './sftp-fixture.js';
 import { readText as pdfText, readLines } from './pdf-text.js';
-const readText = pdf => pdfText(pdf).replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
+const unfold = text => text.replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
+const readText = pdf => unfold(pdfText(pdf));
 const root = await mkdtemp(join(tmpdir(), 'docknest-runbook-'));
 Object.assign(process.env, { DATA_DIR: root, MASTER_KEY_FILE: join(root, 'master.key'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
@@ -199,7 +200,7 @@ test('an incremental backup: its whole chain is downloaded; a missing parent or 
   assert.match(whole, /decrypt-backup\.js --chain/);
   db.prepare('UPDATE backups SET path=? WHERE id=?').run('/var/lib/docknest/backups/full.tar.gz.enc', full.backupId);
   let page = await restore();
-  assert.equal(page.independent, undefined, 'no commands when a package of the chain is not on SFTP or S3 storage');
+  assert.equal(page.independent, undefined, 'no commands when a package of the chain is not on a known storage destination');
   assert.match(page.note, /only DockNest can restore it/);
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run(id(), increment.backupId);
   page = await restore();
@@ -261,6 +262,72 @@ test('after each Self Backup a redacted copy is written next to the kit and repl
   assert.equal(copies().length, 1, 'the newer copy replaced the older one');
   assert.notEqual(copies()[0], first);
   assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='runbook.copy_written'").get());
+});
+
+test('a newest backup on a local folder, a cloud drive or across both still gives a guide with honest steps and no login', async () => {
+  const destination = (name, authType, kind, settings, credential) => {
+    const targetId = id();
+    db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, `${kind}.invalid`, 1, '', 'not-sftp', authType, seal(credential), '/docknest', 0, 'connected', now(), now());
+    db.prepare('INSERT INTO storage_target_settings VALUES(?,?,?)').run(targetId, kind, JSON.stringify(settings));
+    return targetId;
+  };
+  const DRIVE_TOKEN = 'ya29.fixture-drive-token', SMB_PASSWORD = 'fixture-smb-obscured';
+  const disk = destination('USB disk', 'local', 'folder', { path: '/backups/usb', sameDisk: false }, '{}');
+  const drive = destination('Team drive', 'rclone', 'rclone', { backend: 'drive', account: 'owner@example.invalid' }, JSON.stringify({ token: { access_token: DRIVE_TOKEN } }));
+  const share = destination('Office share', 'rclone', 'rclone', { backend: 'smb', host: 'nas.example.invalid', share: 'family-backups' }, JSON.stringify({ username: 'fixture-user', passwordObscured: SMB_PASSWORD }));
+  const container = name => [{ name: '/' + name, image: name + ':1', mounts: [{ type: 'bind', destination: '/data' }] }];
+  const placed = (name, targetId, scheme, at = '2026-11-20T03:00:00.000Z') => {
+    const siteId = site(name, { kind: 'docker', containers: [name.toLowerCase()], domains: [] }), made = backup(siteId, container(name.toLowerCase()), at);
+    db.prepare('UPDATE backups SET path=? WHERE id=?').run(`${scheme}:${targetId}:/docknest/BACKUP/web-1--${server}/${siteId}/backup_2026-11-20_03-00-00Z--${made.backupId}.tar.gz.enc`, made.backupId);
+    db.prepare('INSERT INTO site_storage VALUES(?,?,?)').run(siteId, targetId, now());
+    return { siteId, ...made };
+  };
+  const onDisk = placed('Photos', disk, 'folder'), onDrive = placed('Recipes', drive, 'rclone'), onShare = placed('Ledger', share, 'rclone');
+  const mixedSite = site('Mixed', { kind: 'docker', containers: ['mixed'], domains: [] });
+  const full = backup(mixedSite, container('mixed'), '2026-11-19T03:00:00.000Z'), increment = backup(mixedSite, container('mixed'), '2026-11-20T03:00:00.000Z');
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run(`folder:${disk}:/docknest/BACKUP/web-1--${server}/${mixedSite}/backup_2026-11-19_03-00-00Z--${full.backupId}.tar.gz.enc`, full.backupId);
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run(`rclone:${drive}:/docknest/BACKUP/web-1--${server}/${mixedSite}/backup_2026-11-20_03-00-00Z--${increment.backupId}.tar.gz.enc`, increment.backupId);
+  db.prepare("INSERT INTO backup_chain_links VALUES(?,'full','chain-mixed',NULL,0)").run(full.backupId);
+  db.prepare("INSERT INTO backup_chain_links VALUES(?,'incremental','chain-mixed',?,1)").run(increment.backupId, full.backupId);
+  db.prepare('INSERT INTO site_storage_copies VALUES(?,?,NULL,?)').run(onDisk.siteId, drive, now());
+  db.prepare('INSERT INTO app_notes(site_id,body,review_by,updated_at,updated_by) VALUES(?,?,NULL,?,?)').run(onDisk.siteId, 'The photo disk is the grey one on the shelf.', now(), administrator);
+
+  const response = await request('/runbook');
+  assert.equal(response.status, 200);
+  const page = await response.json(), text = JSON.stringify(page), app = name => page.guide.apps.find(item => item.name === name), commands = name => unfold(app(name).restore.independent.map(item => item.command).join('\n'));
+  for (const secret of [DRIVE_TOKEN, SMB_PASSWORD, 'fixture-user', 'nas.example.invalid', 'owner@example.invalid', 'family-backups']) assert.ok(!text.includes(secret), 'no login or address of a cloud drive');
+  const mount = `/mnt/docknest-${disk.slice(0, 8)}`, driveRemote = `docknest-${drive.slice(0, 8)}`, shareRemote = `docknest-${share.slice(0, 8)}`;
+  assert.ok(app('Photos').restore.independent.some(item => item.text.includes(mount) && item.text.includes('USB disk')), 'the folder is mounted on the new server first');
+  assert.match(commands('Photos'), new RegExp(`^cp '?${mount}/docknest/BACKUP/web-1--${server}/${onDisk.siteId}/backup_\\S+--${onDisk.backupId}\\.tar\\.gz\\.enc'? '?/root/docknest-restore/`, 'm'));
+  assert.ok(!commands('Photos').includes('sftp://') && !commands('Photos').includes('--hostpubsha256'), 'a folder is never fetched as SFTP');
+  assert.match(commands('Recipes'), /sha256sum -c -/, 'rclone is checked against its published checksum');
+  assert.ok(app('Recipes').restore.independent.some(item => item.text.includes(driveRemote) && item.text.includes('Team drive')), 'rclone is connected under the named remote');
+  assert.match(commands('Recipes'), new RegExp(`^rclone copyto '?${driveRemote}:docknest/BACKUP/web-1--${server}/${onDrive.siteId}/backup_\\S+ '?/root/docknest-restore/`, 'm'));
+  assert.match(commands('Ledger'), new RegExp(`^rclone copyto '${shareRemote}:<storage-share>/docknest/BACKUP/web-1--${server}/${onShare.siteId}/`, 'm'), 'the share name is a placeholder without addresses');
+  assert.match(commands('Mixed'), new RegExp(`^cp '?${mount}/docknest/BACKUP/\\S+--${full.backupId}\\.tar\\.gz\\.enc`, 'm'));
+  assert.match(commands('Mixed'), new RegExp(`^rclone copyto '?${driveRemote}:docknest/BACKUP/\\S+--${increment.backupId}\\.tar\\.gz\\.enc`, 'm'));
+  assert.match(commands('Mixed'), /decrypt-backup\.js --chain/);
+  assert.equal(commands('Mixed').match(/sha256sum -c -/g).length, 1, 'rclone is installed once per app page');
+  assert.deepEqual(page.guide.fleet.storage.filter(item => ['USB disk', 'Team drive'].includes(item.name)).map(item => [item.name, item.kind, item.holds]), [['USB disk', 'Local folder', []], ['Team drive', 'Cloud drive or network share', ['off-site copies']]]);
+  assert.ok(page.guide.startHere.storage.some(item => item.text.includes('USB disk') && item.text.includes('/backups/usb')), 'DockNest gets the same folder again');
+  const withAddresses = buildGuide(await loadInventory(), { version: '3.0.0', appIds: [onShare.siteId], include: { addresses: true } });
+  assert.match(unfold(withAddresses.apps[0].restore.independent.map(item => item.command).join('\n')), new RegExp(`rclone copyto '?${shareRemote}:family-backups/docknest/`));
+  const pdfText = readText((await pdf({ apps: [onDisk.siteId, onDrive.siteId, onShare.siteId, mixedSite], include: { logins: true, addresses: true } })).bytes);
+  for (const secret of [DRIVE_TOKEN, SMB_PASSWORD]) assert.ok(!pdfText.includes(secret), 'the PDF never prints a cloud drive login');
+  assert.ok(pdfText.includes(mount) && pdfText.includes(driveRemote));
+  assert.ok(pdfText.includes('Notes from your team') && pdfText.includes('The photo disk is the grey one on the shelf.'), 'app notes still print');
+  for (const siteId of [onDisk.siteId, onDrive.siteId, onShare.siteId, mixedSite]) db.prepare('INSERT INTO site_archives VALUES(?,?)').run(siteId, now());
+});
+
+test('the page never shows a raw program error when the guide cannot be made', async () => {
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run('broken-target', 'Broken', 's3.invalid', 443, '', 'not-sftp', 's3-access-key', seal('{}'), 'x', 0, 'connected', now(), now());
+  const broken = site('Broken', { kind: 'docker', containers: ['broken'], domains: [] }), made = backup(broken, [], '2026-11-21T03:00:00.000Z');
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run(`s3:broken-target:x/BACKUP/b/${made.backupId}.tar.gz.enc`, made.backupId);
+  const response = await request('/runbook'), body = await response.json();
+  assert.equal(response.status, 500);
+  assert.equal(body.error, 'DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.');
+  db.prepare('INSERT INTO site_archives VALUES(?,?)').run(broken, now());
+  db.prepare("DELETE FROM storage_targets WHERE id='broken-target'").run();
 });
 
 test('no secret reaches the logs, the audit trail, job details or settings', async () => {

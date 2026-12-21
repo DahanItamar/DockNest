@@ -17,10 +17,14 @@ const pdfSchema = z.object({
 const loginNoteSchema = z.object({ note: z.string().max(MAX_NOTE, 'Keep the note under 4,000 characters.') }).strict();
 const notesSchema = z.object({ notes: z.string().max(4000, 'Keep the note under 4,000 characters.') }).strict();
 const failed = () => Object.assign(new Error('The PDF could not be created. Nothing was saved. Try again.'), { status: 500 });
+const GUIDE_FAILED = 'DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.';
+function pageGuide(inventory) {
+  try { return buildGuide(inventory, { version: VERSION }); } catch { throw Object.assign(new Error(GUIDE_FAILED), { status: 500 }); }
+}
 
 export const runbookRoutes = Router();
 runbookRoutes.use(requireAdmin);
-runbookRoutes.get('/', async (_req, res) => res.json({ ...(await runbookStatus()), guide: buildGuide(await loadInventory(), { version: VERSION }) }));
+runbookRoutes.get('/', async (_req, res) => res.json({ ...(await runbookStatus()), guide: pageGuide(await loadInventory()) }));
 runbookRoutes.post('/notes', rateLimit('runbook-notes', 30), (req, res) => { saveNotes(notesSchema.parse(req.body).notes, req.user.id); res.json({ saved: true }); });
 runbookRoutes.post('/apps/:id/login-note', requireRecentAuth, rateLimit('runbook-login-note', 30), (req, res) => {
   const { note } = loginNoteSchema.parse(req.body);

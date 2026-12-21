@@ -1,13 +1,15 @@
 import path from 'node:path';
 import { backupRoot } from '../backup-layout.js';
 import { commandFits } from './pdf.js';
+import { RCLONE_VERSION, RCLONE_SHA256 } from '../storage/rclone-pin.js';
+import { BACKENDS, backendLabel } from '../storage/rclone-errors.js';
 
 export const REPOSITORY = 'https://github.com/DahanItamar/DockNest.git';
 export const KIT = '/root/docknest-kit';
 export const RESTORE_ROOT = '/root/docknest-restore';
 export const PLACEHOLDERS = Object.freeze({
   storageAddress: '<storage-address>', storagePort: '<storage-port>', storageUser: '<storage-user>', storagePassword: '<storage-password>',
-  storageBucket: '<storage-bucket>', storageAccessKey: '<storage-access-key>', storageSecretKey: '<storage-secret-key>',
+  storageBucket: '<storage-bucket>', storageAccessKey: '<storage-access-key>', storageSecretKey: '<storage-secret-key>', storageShare: '<storage-share>',
 });
 
 export function quote(value) {
@@ -74,7 +76,13 @@ const hostKeyHash = hex => Buffer.from(hex, 'hex').toString('base64');
 export const CURL_IMAGE = 'curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69';
 export const CURL = 'docknest-curl:8.11.1';
 export const STORAGE_KEY = '/root/storage-key';
+export const storageHandle = storage => `docknest-${storage.id.slice(0, 8)}`;
+export const folderMount = storage => `/mnt/${storageHandle(storage)}`;
+const rclonePath = (storage, objectPath, reveal) => `${storageHandle(storage)}:${storage.backend === 'smb' ? reveal.address(storage.share, PLACEHOLDERS.storageShare) + '/' : ''}${objectPath.replace(/^\/+/, '')}`;
 export function fetchCommand(storage, { path: objectPath = '', query = '' }, output, reveal) {
+  if (storage.mode === 'folder') return output ? command('cp', path.posix.join(folderMount(storage), objectPath), output) : command('ls', '-l', path.posix.join(folderMount(storage), objectPath) + '/');
+  if (storage.mode === 'rclone') return output ? command('rclone', 'copyto', rclonePath(storage, objectPath, reveal), output) : command('rclone', 'lsf', rclonePath(storage, objectPath, reveal));
+  if (storage.mode !== 's3' && storage.mode !== 'sftp') throw new Error('Unknown storage kind');
   const folder = output ? path.posix.dirname(output) : null, key = storage.mode === 'sftp' && storage.auth === 'key';
   const curl = ['docker', 'run', '--rm', '--user', '0:0', ...(folder ? ['-v', `${folder}:${folder}`, '-w', folder] : []), ...(storage.mode === 'sftp' ? ['-v', '/root/.ssh:/root/.ssh:ro'] : []), ...(key ? ['-v', `${STORAGE_KEY}:${STORAGE_KEY}:ro`] : []), CURL, '--fail', '--silent', '--show-error'];
   const target = output ? ['--output', path.posix.basename(output)] : [];
@@ -102,7 +110,37 @@ export function trustCommand(storage, reveal) {
   return [command('mkdir', '-p', '-m', '0700', '/root/.ssh'), command('docker', 'run', '--rm', '-v', '/root/.ssh:/root/.ssh', '--entrypoint', 'sh', KEYSCAN_IMAGE, '-c', raw(`'${KEYSCAN}'`), 'sh', reveal.address(storage.host), String(reveal.address(storage.port, PLACEHOLDERS.storagePort)), storage.hostKey)].join('\n');
 }
 export const trusted = (storage, reveal) => (storage.mode === 'sftp' ? [{ text: "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.", command: trustCommand(storage, reveal) }] : []);
-export const storageCheckCommand = (storage, reveal) => fetchCommand(storage, storage.mode === 's3' ? { query: '?list-type=2&max-keys=20' } : { path: backupRoot(storage.root) + '/' }, null, reveal);
+export const storageCheckCommand = (storage, reveal) => fetchCommand(storage, storage.mode === 's3' ? { query: '?list-type=2&max-keys=20' } : { path: backupRoot(storage.root) + (storage.mode === 'folder' ? '' : '/') }, null, reveal);
+
+const RCLONE_FILES = '/root/rclone-download', RCLONE_ZIP = `rclone-v${RCLONE_VERSION}-linux-amd64`;
+const RCLONE_SIGN_IN = {
+  drive: ' When it asks for the scope, choose full access to all files, so rclone sees the files DockNest wrote.',
+  onedrive: ' Choose the same drive DockNest used.',
+  webdav: ' Enter the same address, vendor, user name and password DockNest used.',
+  smb: ' Enter the same server, user name and password DockNest used.',
+};
+const rcloneInstall = () => ({
+  text: `Install rclone ${RCLONE_VERSION}, the tool DockNest used for cloud drives and network shares, and check it is the published file. This is the build for x86-64 (amd64) servers. If the check does not print OK, stop.`,
+  command: [
+    command('mkdir', '-p', '-m', '0700', RCLONE_FILES),
+    command('docker', 'run', '--rm', '--user', '0:0', '-v', `${RCLONE_FILES}:${RCLONE_FILES}`, '-w', RCLONE_FILES, CURL, '--fail', '--silent', '--show-error', '--location', '--output', 'rclone.zip', `https://downloads.rclone.org/v${RCLONE_VERSION}/${RCLONE_ZIP}.zip`),
+    command('echo', `${RCLONE_SHA256}  ${RCLONE_FILES}/rclone.zip`, raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'python3', '-m', 'zipfile', '-e', `${RCLONE_FILES}/rclone.zip`, RCLONE_FILES, raw('&&'), 'install', '-m', '0755', `${RCLONE_FILES}/${RCLONE_ZIP}/rclone`, '/usr/local/bin/rclone'),
+  ].join('\n'),
+});
+export function reach(storage, reveal) {
+  if (storage.mode === 'sftp') return trusted(storage, reveal);
+  if (storage.mode === 'folder') return [
+    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server and mount it at ${folderMount(storage)}.`, command: command('mkdir', '-p', folderMount(storage)) },
+    { text: `Check that it is the right disk. This lists the backup folder of ${storage.name}.`, command: storageCheckCommand(storage, reveal) },
+  ];
+  if (storage.mode === 'rclone') return [
+    rcloneInstall(),
+    { text: `Connect rclone to ${storage.name} (${backendLabel(storage.backend)}). Choose New remote and name it ${storageHandle(storage)}. It asks you to sign in. This guide holds no login for it.${RCLONE_SIGN_IN[storage.backend] ?? ''}${BACKENDS[storage.backend]?.oauth ? ' On a server without a web browser, answer No when it offers to open one and follow what it prints.' : ''}`, command: command('rclone', 'config') },
+    { text: `Check that rclone reaches ${storage.name}. This lists its backup folder.`, command: storageCheckCommand(storage, reveal) },
+  ];
+  return [];
+}
+const once = steps => steps.filter((item, index) => steps.findIndex(other => other.text === item.text && other.command === item.command) === index);
 
 export function installCommands({ version, kit, storage, reveal, emergency = null }) {
   const files = `${KIT}-files`, steps = [
@@ -114,14 +152,14 @@ export function installCommands({ version, kit, storage, reveal, emergency = nul
   if (kit && storage && emergency) {
     const folder = path.posix.dirname(emergency.kit.path);
     steps.push(
-      ...trusted(storage, reveal),
+      ...reach(storage, reveal),
       { text: emergency.kit.tool ? 'Copy the emergency kit and the tool that opens it from the backup storage, then check the tool is the one DockNest published.' : 'Copy the emergency folder from the backup storage. The tool that opens the kit is in it.', command: [command('mkdir', '-p', '-m', '0700', `${files}/emergency`), fetchCommand(storage, { path: emergency.kit.tool?.path ?? `${folder}/emergency-open.js` }, `${files}/emergency/emergency-open.js`, reveal), fetchCommand(storage, emergency.kit, `${files}/emergency/${path.posix.basename(emergency.kit.path)}`, reveal), ...(emergency.kit.tool ? [command('echo', `${emergency.kit.tool.sha256}  ${files}/emergency/emergency-open.js`, raw('|'), 'sha256sum', '-c', '-')] : [])].join('\n') },
       { text: emergency.kit.tool ? 'Ask the people who hold the parts to type them in, one at a time, when the tool asks. The tool is checked first. If the check does not print OK, stop: the tool is not the one DockNest published.' : 'Ask the people who hold the parts to type them in, one at a time, when the tool asks.', command: [command('cd', `${files}/emergency`), emergency.kit.tool ? command('echo', `${emergency.kit.tool.sha256}  emergency-open.js`, raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'node', 'emergency-open.js', 'open', '.', `${files}/opened`) : command('node', 'emergency-open.js', 'open', '.', `${files}/opened`), command('cd', raw('-'))].join('\n') },
     );
     opened = { kit: `${files}/opened/docknest-recovery.dkit`, passphrase: `${files}/opened/recovery-passphrase.txt` };
   } else if (kit && storage) {
     steps.push(
-      ...trusted(storage, reveal),
+      ...reach(storage, reveal),
       { text: 'Download the newest recovery kit from the backup storage.', command: [command('mkdir', '-p', '-m', '0700', files), fetchCommand(storage, kit, `${files}/docknest-recovery.dkit`, reveal)].join('\n') },
       { text: 'Type the recovery passphrase into a private file. It is not in this guide.', command: [command('install', '-m', '600', '/dev/null', `${files}/recovery.passphrase`), command('nano', `${files}/recovery.passphrase`)].join('\n') },
     );
@@ -141,11 +179,13 @@ const appFolder = app => `${RESTORE_ROOT}/${app.folder}`;
 const composeArgs = files => files.flatMap(file => ['-f', file]);
 const restorable = mount => mount.type === 'bind' || mount.type === 'volume';
 
-export function restoreCommands({ app, backup, storage, reveal }) {
-  const folder = appFolder(app), steps = [];
-  const fetchAll = (backup.chain ?? [backup.location]).map(location => fetchCommand(storage, location, `${folder}/${path.posix.basename(location.path)}`, reveal));
-  steps.push(...trusted(storage, reveal));
-  steps.push({ text: 'Make a private folder for this app and download its backup into it.', command: [command('mkdir', '-p', '-m', '0700', folder), command('cd', folder), ...fetchAll].join('\n') });
+export function restoreCommands({ app, backup, storages, reveal }) {
+  const folder = appFolder(app), steps = [], locations = backup.chain ?? [backup.location];
+  const placed = locations.map(location => ({ location, storage: storages.find(item => item.id === location.targetId) }));
+  if (placed.some(item => !item.storage)) throw new Error('A backup is on storage this guide does not know');
+  const fetchAll = placed.map(item => fetchCommand(item.storage, item.location, `${folder}/${path.posix.basename(item.location.path)}`, reveal));
+  steps.push(...once([...new Set(placed.map(item => item.storage))].flatMap(item => reach(item, reveal))));
+  steps.push({ text: `Make a private folder for this app and ${placed.every(item => item.storage.mode === 'folder') ? 'copy' : 'download'} its backup into it.`, command: [command('mkdir', '-p', '-m', '0700', folder), command('cd', folder), ...fetchAll].join('\n') });
   if (backup.chain) {
     steps.push({ text: 'Check and decrypt the whole backup chain with the recovery kit.', command: command('node', `${KIT}/recovery/decrypt-backup.js`, '--chain', backup.fileName, `${KIT}/master.key`, 'chain') });
     steps.push({ text: 'Rebuild the files. It prints where each folder belongs and the images to load, in order. Put each folder there and load each image before you start the app.', command: command('python3', `${KIT}/recovery/helper.py`, 'restore-chain', 'chain', 'files') });
