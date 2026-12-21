@@ -37,7 +37,7 @@ export function GroupFilter({groups,value,onChange}){
 }
 
 export function SelectionBar({total,onGroup,onClear}){
- if(!total)return <div className="map-selbar" role="status"><span>Hold Shift and click apps, then choose Group them.</span><span className="map-selbar-actions"><button type="button" className="link-action" onClick={onClear}>Cancel</button></span></div>;
+ if(!total)return <div className="map-selbar" role="status"><span>Click or tap apps to pick them, then choose Group them.</span><span className="map-selbar-actions"><button type="button" className="link-action" onClick={onClear}>Cancel</button></span></div>;
  return <div className="map-selbar" role="status"><span>{count(total,'app')} selected</span><span className="map-selbar-actions"><button type="button" className="primary" onClick={onGroup}><Folders size={16} stroke={1.75} aria-hidden="true"/>Group them</button><button type="button" className="link-action" onClick={onClear}>Clear selection</button></span></div>;
 }
 

@@ -10,12 +10,23 @@ const bar=async(page,name)=>{if(shots)await page.locator('.map-toolbar').screens
 const domains=[ids.wiki,ids.photos,ids.media,ids.shop].map(id=>({domain:'app-'+id.slice(0,2)+'.example.invalid',serverId:'a',siteId:id,hops:null,worst:'unknown',checkedAt:null,trigger:null}));
 const browser=await launch();
 const sameRow=async page=>{
- const boxes=await page.locator('.map-toolbar').evaluate(t=>{const r=t.getBoundingClientRect(),items=[...t.querySelectorAll('.map-layers,.map-gfilter,.map-tb-end>button,.map-tb-end>.map-unsaved,.map-tb-end>.overflow-menu')].filter(e=>e.offsetParent!==null).map(e=>{const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,right:b.right}});return {height:r.height,right:r.right,items}});
+ const boxes=await page.locator('.map-toolbar').evaluate(t=>{const r=t.getBoundingClientRect(),items=[...t.querySelectorAll('.map-layers,.map-tb-end>*')].filter(e=>e.offsetParent!==null&&!e.classList.contains('map-tb-sep')&&!e.classList.contains('sr-only')).map(e=>{const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,left:b.left,right:b.right}});return {height:r.height,left:r.left,right:r.right,items}});
  const mid=boxes.items.map(b=>(b.top+b.bottom)/2);
  assert.ok(Math.max(...mid)-Math.min(...mid)<=2,'everything in the toolbar shares one row: '+JSON.stringify(boxes));
  assert.ok(boxes.height<=48,'the toolbar is one row high: '+boxes.height);
- assert.ok(boxes.items.every(b=>b.right<=boxes.right+1),'nothing spills out of the toolbar');
+ assert.ok(boxes.items.every(b=>b.right<=boxes.right+1&&b.left>=boxes.left-1),'nothing spills out of the toolbar: '+JSON.stringify(boxes));
 };
+const dragTo=async(page,siteId,serverName)=>{
+ const src=await page.locator(`[data-port-site="${siteId}"]`).first().boundingBox(),t=await page.locator('.map-server',{hasText:serverName}).first().boundingBox();
+ await page.mouse.move(src.x+src.width/2,src.y+src.height/2);await page.mouse.down();
+ await page.mouse.move(t.x+t.width/2,t.y+t.height/2,{steps:6});await page.mouse.up();
+};
+const dragToEmpty=async(page,siteId)=>{
+ const src=await page.locator(`[data-port-site="${siteId}"]`).first().boundingBox(),vp=await page.locator('.map-viewport').boundingBox();
+ await page.mouse.move(src.x+src.width/2,src.y+src.height/2);await page.mouse.down();
+ await page.mouse.move(src.x-40,Math.min(vp.y+vp.height-60,src.y+90),{steps:5});await page.mouse.up();
+};
+const movesOk=page=>page.route('**/api/moves**',r=>r.request().method()==='GET'?r.fulfill({json:{moves:[]}}):r.fulfill({json:{ok:true,verdict:'ready',blockers:[],warnings:[],notes:[]}}));
 const overflow=async page=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,'no horizontal overflow')};
 
 try{
@@ -54,15 +65,22 @@ try{
 
    await page.getByRole('button',{name:'New group'}).click();
    const hint=page.locator('.map-selbar');
-   await hint.getByText('Hold Shift and click apps, then choose Group them.').waitFor();
+   await hint.getByText('Click or tap apps to pick them, then choose Group them.').waitFor();
    await picture(page,'toolbar-1440-light-hint.png');
    await hint.getByRole('button',{name:'Cancel'}).click();
    assert.equal(await page.locator('.map-selbar').count(),0,'Cancel closes the hint');
+   await page.waitForFunction(()=>document.activeElement?.textContent==='New group');
    await page.getByRole('button',{name:'New group'}).click();
    await page.locator('.map-selbar').waitFor();
-   await page.locator(`.map-site[data-site="${ids.wiki}"]`).click({modifiers:['Shift']});
+   await page.locator(`.map-site[data-site="${ids.wiki}"]`).click();
    await page.locator('.map-selbar').getByText('1 app selected').waitFor();
-   assert.equal(await page.getByText('Hold Shift and click apps').count(),0,'the hint turns into the normal bar');
+   assert.equal(await page.locator('.map-panel').count(),0,'a plain click picks the app instead of opening it');
+   assert.equal(await page.getByText('Click or tap apps').count(),0,'the hint turns into the normal bar');
+   await page.locator(`.map-site[data-site="${ids.photos}"]`).focus();await page.keyboard.press('Enter');
+   await page.locator('.map-selbar').getByText('2 apps selected').waitFor();
+   await page.keyboard.press('Space');
+   await page.locator('.map-selbar').getByText('1 app selected').waitFor();
+   assert.equal(await page.locator('.map-panel').count(),0,'Enter and Space pick the app while grouping');
    await page.locator(`.map-site[data-site="${ids.blog}"]`).click({modifiers:['Shift']});
    await page.locator('.map-selbar').getByText('2 apps selected').waitFor();
    await page.getByRole('button',{name:'New group'}).click();
@@ -83,6 +101,49 @@ try{
   await context.close();
  }
 
+
+ for(const scheme of ['light','dark'])for(const width of [1440,1280,1024,900,820]){
+  if(scheme==='dark'&&width<1024)continue;
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{scheme,width,height:1000,errors,offOrigin,domains,alerts:true});
+  await movesOk(page);
+  await page.locator('.map-gframe').first().waitFor();
+  const tag=`${scheme} ${width}`;
+  await sameRow(page);await overflow(page);
+  await bar(page,`bar-${scheme}-${width}-clean.png`);
+  await dragTo(page,ids.blog,'server-a');
+  await page.getByRole('button',{name:'Save changes'}).waitFor();
+  await page.getByRole('status').filter({hasText:'Unsaved changes'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'New group'}).count(),0,tag+': filter and New group make room while unsaved');
+  assert.equal(await page.getByRole('button',{name:'More map actions'}).isVisible(),true);
+  assert.equal(await page.getByRole('radio',{name:/Domains/}).count(),1,tag+': tabs keep their names');
+  await sameRow(page);await overflow(page);
+  await bar(page,`bar-${scheme}-${width}-unsaved.png`);
+  if(scheme==='light'&&[1280,1024,900].includes(width))await picture(page,`page-${scheme}-${width}-unsaved.png`);
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement?.classList.contains('map-viewport'));
+  assert.equal(await page.getByRole('button',{name:'Save changes'}).count(),0);
+  await dragToEmpty(page,ids.blog);
+  await page.getByRole('status').filter({hasText:'Connect every app to a server to save'}).waitFor();
+  await sameRow(page);await overflow(page);
+  await bar(page,`bar-${scheme}-${width}-unconnected.png`);
+  await context.close();
+ }
+
+ {
+  const many=Array.from({length:50},(_,i)=>({id:`aaaaaaaa-0000-4000-8000-${String(i).padStart(12,'0')}`,name:'app-'+i,serverId:'a',config:{containers:[0],domains:[]}}));
+  const mock=createMock();mock.groups=many.map((m,i)=>({id:'g-'+i,name:'Group '+i,siteIds:[m.id],updatedAt:'2026-12-01T00:00:00.000Z'}));
+  const {context,page}=await openMap(browser,mock,{width:1440,height:1000,errors,offOrigin,sites:many});
+  await page.getByRole('button',{name:'New group'}).waitFor();
+  const button=page.getByRole('button',{name:'New group'});
+  assert.equal(await button.getAttribute('aria-disabled'),'true','the group limit disables New group');
+  const reason=await button.evaluate(e=>document.getElementById(e.getAttribute('aria-describedby'))?.textContent);
+  assert.equal(reason,'You can have up to 50 groups.');
+  await button.click({force:true});
+  assert.equal(await page.locator('.map-selbar').count(),0,'a disabled New group opens nothing');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  await bar(page,'bar-max-groups.png');
+  await context.close();
+ }
  {
   const mock=createMock(),{context,page}=await openMap(browser,mock,{role:'operator',errors,offOrigin});
   await page.locator('.map-site').first().waitFor();
