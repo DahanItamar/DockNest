@@ -130,6 +130,46 @@ const crosses=(p,q,r)=>{
  }
  return true;
 };
+function maze(rects,a,b,reach){
+ const S=16,round=v=>Math.round(v*100)/100;
+ const x0=Math.max(0,Math.min(a[0],b[0])-reach),y0=Math.max(0,Math.min(a[1],b[1])-reach),x1=Math.max(a[0],b[0])+reach,y1=Math.max(a[1],b[1])+reach;
+ rects=rects.filter(r=>r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0);
+ const line=(lo,hi,p,q)=>{const s=new Set();for(const o of [p,q])for(let v=o-Math.ceil((o-lo)/S)*S;v<=hi;v+=S)s.add(round(v));return [...s].sort((u,w)=>u-w)};
+ const xs=line(x0,x1,a[0],b[0]),ys=line(y0,y1,a[1],b[1]),nx=xs.length,ny=ys.length,blocked=new Uint8Array(nx*ny);
+ const from=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<v)lo=mid+1;else hi=mid}return lo};
+ for(const r of rects)for(let i=from(xs,r.x-6);i<nx&&xs[i]<=r.x+r.w+6;i++)for(let j=from(ys,r.y-6);j<ny&&ys[j]<=r.y+r.h+6;j++)blocked[i*ny+j]=1;
+ const start=from(xs,round(a[0]))*ny+from(ys,round(a[1])),goal=from(xs,round(b[0]))*ny+from(ys,round(b[1]));
+ const roomy=node=>{
+  const seen=new Set([node]),queue=[node];
+  for(let k=0;k<queue.length&&seen.size<600;k++){
+   const i=Math.floor(queue[k]/ny),j=queue[k]%ny;
+   for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]){const ni=i+di,nj=j+dj;if(ni<0||nj<0||ni>=nx||nj>=ny)continue;const to=ni*ny+nj;if(blocked[to]||seen.has(to))continue;seen.add(to);queue.push(to)}
+  }
+  return seen.size>=600;
+ };
+ if(!roomy(start)||!roomy(goal))return null;
+ const dist=new Float64Array(nx*ny*4).fill(Infinity),prev=new Int32Array(nx*ny*4).fill(-1),heap=[];
+ const push=(c,s)=>{heap.push([c,s]);let i=heap.length-1;while(i>0){const p=(i-1)>>1;if(heap[p][0]<=heap[i][0])break;[heap[p],heap[i]]=[heap[i],heap[p]];i=p}};
+ const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,s=i;if(l<heap.length&&heap[l][0]<heap[s][0])s=l;if(r<heap.length&&heap[r][0]<heap[s][0])s=r;if(s===i)break;[heap[s],heap[i]]=[heap[i],heap[s]];i=s}}return top};
+ const gx=xs[Math.floor(goal/ny)],gy=ys[goal%ny],aim=(i,j)=>Math.abs(xs[i]-gx)+Math.abs(ys[j]-gy);
+ for(let d=0;d<4;d++){dist[start*4+d]=0;push(0,start*4+d)}
+ const step=[[1,0],[-1,0],[0,1],[0,-1]];
+ let end=-1,pops=0;
+ while(heap.length&&pops++<12000){
+  const [f,s]=pop(),node=s>>2,d=s&3,i=Math.floor(node/ny),j=node%ny,c=dist[s];if(f>c+aim(i,j)+1e-9)continue;
+  if(node===goal){end=s;break}
+  for(let e=0;e<4;e++){
+   const ni=i+step[e][0],nj=j+step[e][1];if(ni<0||nj<0||ni>=nx||nj>=ny)continue;
+   const to=ni*ny+nj;if(blocked[to]&&to!==goal)continue;
+   const cost=c+Math.abs(xs[ni]-xs[i])+Math.abs(ys[nj]-ys[j])+(e===d?0:40),t=to*4+e;
+   if(cost<dist[t]){dist[t]=cost;prev[t]=s;push(cost+aim(ni,nj),t)}
+  }
+ }
+ if(end<0)return null;
+ const pts=[];for(let s=end;s>=0;s=prev[s]){const node=s>>2;pts.push([xs[Math.floor(node/ny)],ys[node%ny]])}
+ pts.reverse();
+ return pts.filter((q,k)=>k===0||k===pts.length-1||(q[0]-pts[k-1][0])*(pts[k+1][1]-q[1])!==(q[1]-pts[k-1][1])*(pts[k+1][0]-q[0]));
+}
 function makeRouter(nodes,m,moved){
  const CELL=128,grid=new Map(),all=[];
  const key=(i,j)=>(i+4096)*8192+j+4096;
@@ -154,8 +194,12 @@ function makeRouter(nodes,m,moved){
  const fit=(ep,a,b,skip)=>{
   if(free(ep.points,skip))return ep;
   const rights=all.map(e=>e.r.x+e.r.w+8).sort((p,q)=>p-q),lefts=all.map(e=>e.r.x-8).sort((p,q)=>q-p);
-  const outs=[...Array.from({length:8},(_,i)=>a[0]+16+i*8),...rights.filter(x=>x>=a[0]+16)],backs=[...Array.from({length:8},(_,i)=>b[0]-16-i*8),...lefts.filter(x=>x<=b[0]-16)];
-  let pts=[...outs.slice(0,24).map(x=>[a,[x,a[1]],[x,b[1]],b]),...backs.slice(0,24).map(x=>[a,[x,a[1]],[x,b[1]],b])].find(c=>free(c,skip));
+  const outs=[...Array.from({length:48},(_,i)=>a[0]+i*8),...rights.filter(x=>x>=a[0]+16)],backs=[...Array.from({length:48},(_,i)=>b[0]-i*8),...lefts.filter(x=>x<=b[0]-16)];
+  let pts=[...outs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b]),...backs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b])].find(c=>free(c,skip));
+  if(!pts){
+   const open=all.filter(e=>!skip.has(e.n)).map(e=>e.r),found=maze(open,a,b,240);
+   if(found&&free(found,skip)){pts=found;for(const q of pts)reach.bottom=Math.max(reach.bottom,q[1])}
+  }
   if(!pts){
    const lane=floor+24+used*8;used++;
    const out=outs.find(x=>free([a,[x,a[1]],[x,lane]],skip))??outs.find(x=>free([[x,a[1]],[x,lane]],skip))??a[0]+16,back=backs.find(x=>free([[x,lane],[x,b[1]],b],skip))??backs.find(x=>free([[x,lane],[x,b[1]]],skip))??b[0]-16;

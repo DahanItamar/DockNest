@@ -458,11 +458,12 @@ const seeded=seed=>()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/42
 
 test('after cards are dragged around in any layer, no line runs through a card, badge or caption except one within 24px of the line\'s own cards',()=>{
  const random=seeded(7);
- for(const [ns,per] of [[1,3],[2,4]]){
+ for(const [ns,per] of [[1,3],[2,4],[3,5],[5,6]]){
   const {servers,sites}=make(ns,per),domains=servers.flatMap((server,i)=>Array.from({length:i+2},(_,j)=>({id:`d${i}-${j}.example.com`,serverId:server.id,aliases:j%2?[`www.d${i}-${j}.example.com`]:[]}))),inputs=layers(servers,sites,{domains}),links=[{id:'l1',a:sites[0].id,b:sites.at(-1).id,kind:'db'},{id:'l2',a:sites[1].id,b:sites[2].id,kind:'net'}];
   for(const [name,options] of Object.entries(inputs))for(let round=0;round<20;round++){
    const auto=layoutMap(servers,sites,{...options,links}),offsets={},kept={};
    for(const key of Object.keys(auto.keys))if(random()<0.07){offsets[key]={x:snapToGrid((random()-0.5)*480),y:snapToGrid((random()-0.5)*480)};if(random()<0.3)kept[key]=true}
+   if(!Object.keys(offsets).length)continue;
    const l=layoutMap(servers,sites,{...options,links,offsets,kept});
    assert.deepEqual(crossed(l),[],`${ns} servers, ${name}, round ${round}`);
   }
