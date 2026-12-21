@@ -33,7 +33,7 @@ export function CardCheck({result}){
  if(!result)return <div className="sc-last"><ShieldCheck size={20} stroke={1.75} aria-hidden="true"/><span><b>Never checked</b><small>Run a check to read every backup and compare it with its saved fingerprint.</small></span></div>;
  const bad=problemsOf(result)>0,partial=!bad&&(result.unreachable||result.skipped);
  const Icon=bad||partial?TriangleAlert:ShieldCheck;
- return <div className={'sc-last'+(bad?' is-bad':partial?' is-partial':'')}><Icon size={20} stroke={1.75} aria-hidden="true"/><span><b>Last checked {age(result.checkedAt)}</b><small>{resultText(result)}</small></span></div>;
+ return <div className={'sc-last'+(bad?' is-bad':partial?' is-partial':'')}><Icon size={20} stroke={1.75} aria-hidden="true"/><span><b>Last checked {age(result.checkedAt)}</b><small>{readAny(result)?resultText(result):'No backups stored here now'}</small></span></div>;
 }
 
 function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){

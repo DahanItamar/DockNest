@@ -505,3 +505,25 @@ test('while a check runs, the damage list and the totals come from the last fini
   assert.equal(after.problems.count, before.problems.count + 1);
   assert.equal(after.targets.env.damaged, 1);
 });
+
+test('a destination whose backups were all removed after a check keeps its last check time with nothing counted; a destination never checked has no entry', async () => {
+  const addTarget = (name, root) => {
+    const targetId = randomUUID();
+    db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, name, url.hostname, Number(url.port), s3.options.bucket, '', 's3-access-key', seal(JSON.stringify(s3.credentials)), root, 0, 'connected', stamp(), stamp());
+    db.prepare("INSERT INTO storage_target_settings VALUES(?,'s3',?)").run(targetId, JSON.stringify({ endpoint: s3.options.endpoint, region: s3.options.region, bucket: s3.options.bucket, pathStyle: true, objectLock: null }));
+    return targetId;
+  };
+  const emptied = addTarget('emptied-bucket', '/docknest-emptied'), unused = addTarget('unused-bucket', '/docknest-unused');
+  const siteId = site('emptied-app');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: emptied, retention: null }] }, 'test');
+  const first = await publish(siteId), second = await publish(siteId);
+  await runCopies();
+  check.startRun('manual', 'admin'); await runCheck();
+  const before = storageCheckView();
+  assert.equal(before.targets[emptied].passed, 2);
+  for (const backupId of [first, second]) journal.markCopyDeleted(db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, emptied));
+  const after = storageCheckView();
+  assert.deepEqual(after.targets[emptied], { checkedAt: before.targets[emptied].checkedAt, passed: 0, damaged: 0, missing: 0, unreachable: 0, skipped: 0 });
+  assert.equal(after.targets[unused], undefined);
+  assert.equal(after.last.passed, before.last.passed - 2);
+});

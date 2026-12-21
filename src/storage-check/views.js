@@ -4,7 +4,7 @@ import { activeRun, settingsView, estimate, CURRENT_PROBLEM } from './engine.js'
 
 const PROBLEM_LIMIT = 50, STATES = ['passed', 'damaged', 'missing', 'unreachable', 'skipped'];
 const STORED = "EXISTS(SELECT 1 FROM backups x WHERE x.id=i.backup_id) AND CASE i.role WHEN 'main' THEN NOT EXISTS(SELECT 1 FROM backup_main_removed m WHERE m.backup_id=i.backup_id) ELSE EXISTS(SELECT 1 FROM backup_copies c WHERE c.backup_id=i.backup_id AND c.target_id=i.target_id AND c.status<>'deleted') END";
-const RUN_SQL = `SELECT i.target_id,i.state,COUNT(*) AS n,COUNT(i.checked_at) AS checked,MAX(i.checked_at) AS checked_at FROM storage_check_items i WHERE i.run_id=? AND i.target_id NOT IN (SELECT value FROM json_each(?)) AND ${STORED} GROUP BY i.target_id,i.state`;
+const RUN_SQL = `SELECT i.target_id,i.state,${STORED} AS stored,COUNT(*) AS n,COUNT(i.checked_at) AS checked,MAX(i.checked_at) AS checked_at FROM storage_check_items i WHERE i.run_id=? AND i.target_id NOT IN (SELECT value FROM json_each(?)) GROUP BY i.target_id,i.state,stored`;
 const settled = { key: null, targets: {}, last: null };
 const nameOf = targetId => targetSummary(targetId)?.name ?? 'Removed destination';
 function runView(row, current = null) {
@@ -13,19 +13,21 @@ function runView(row, current = null) {
   return { id: row.id, trigger: row.trigger, state: row.state, startedAt: row.started_at, finishedAt: row.finished_at, total: row.total, bytes: row.bytes, done: live ? done.n : row.total, bytesDone: live ? done.bytes : row.bytes, passed: tally.passed ?? 0, damaged: tally.damaged ?? 0, missing: tally.missing ?? 0, unreachable: tally.unreachable ?? 0, skipped: tally.skipped ?? 0 };
 }
 function readSettled(latestId) {
-  const targets = {}, read = db.prepare(RUN_SQL);
+  const targets = {}, emptied = {}, read = db.prepare(RUN_SQL);
   let last = latestId && db.prepare('SELECT 1 FROM storage_check_items WHERE run_id=? LIMIT 1').get(latestId) ? {} : null;
   for (const { id } of db.prepare("SELECT id FROM storage_check_runs WHERE state<>'running' ORDER BY started_at DESC,id DESC").all()) {
     const found = {}, latest = id === latestId;
     for (const row of read.all(id, JSON.stringify(latest ? [] : Object.keys(targets)))) {
-      if (latest) last[row.state] = (last[row.state] ?? 0) + row.n;
+      if (latest && row.stored) last[row.state] = (last[row.state] ?? 0) + row.n;
       if (!row.checked || targets[row.target_id]) continue;
+      if (!row.stored) { if (!(row.target_id in emptied) || emptied[row.target_id].run === id && row.checked_at > emptied[row.target_id].checkedAt) emptied[row.target_id] = { run: id, checkedAt: row.checked_at }; continue; }
       const view = found[row.target_id] ??= { checkedAt: row.checked_at, passed: 0, damaged: 0, missing: 0, unreachable: 0, skipped: 0 };
       if (row.checked_at > view.checkedAt) view.checkedAt = row.checked_at;
       if (STATES.includes(row.state)) view[row.state] = row.checked;
     }
     Object.assign(targets, found);
   }
+  for (const [targetId, { checkedAt }] of Object.entries(emptied)) targets[targetId] ??= { checkedAt, passed: 0, damaged: 0, missing: 0, unreachable: 0, skipped: 0 };
   return { targets, last };
 }
 function settledView(latest) {
