@@ -269,6 +269,7 @@ try{
  assert.equal(await vaultCard.getByRole('group',{name:'Please confirm it is you'}).count(),1);
  await vaultCard.getByRole('button',{name:'Not now'}).click();
  await vaultCard.getByRole('group',{name:'Please confirm it is you'}).waitFor({state:'detached'});
+ await page.waitForFunction(()=>document.activeElement?.textContent==='Remove',null,{timeout:5000}).catch(()=>{});
  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Remove','focus returns to the button that needed the check');
  await vaultCard.getByRole('button',{name:'Cancel'}).click();
  assert.deepEqual(removals,[],'nothing was removed');
