@@ -58,8 +58,8 @@ jobs:
           pr-number: ${{ needs.resolve.outputs.number }}
           sync-labels: false
   size:
-    needs: resolve
-    if: needs.resolve.outputs.number != ''
+    needs: [resolve, labels]
+    if: ${{ !cancelled() && needs.resolve.outputs.number != '' }}
     runs-on: ubuntu-26.04
     permissions:
       pull-requests: write
@@ -103,7 +103,7 @@ jobs:
     if: needs.resolve.outputs.number != ''
     runs-on: ubuntu-26.04
     permissions:
-      issues: write
+      issues: read
       pull-requests: write
     steps:
       - name: Thank a first-time contributor
