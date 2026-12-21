@@ -77,6 +77,7 @@ async function open({role='admin',width=1440,height=900,scheme='light',motion=tr
    mock.jobs.unshift({id:'job-t9',siteId:m[1],type:'restore-test',status:'test_queued',stage:'check_space',createdAt:new Date().toISOString(),details:{testId:'t9'}});
    return json(route,{id:'t9',jobId:'job-t9'},202);
   }
+  if(endpoint==='/api/restore-tests/summary')return json(route,{sites:Object.fromEntries(sites.map(site=>[site.id,{last:mock.cards[site.id]?.last??null,active:mock.cards[site.id]?.active??null}]))});
   if((m=endpoint.match(/^\/api\/restore-tests\/([^/]+)\/(cancel|cleanup)$/))){(m[2]==='cancel'?mock.cancels:mock.cleanups).push(m[1]);if(m[2]==='cancel')mock.details.running.cancelRequested=true;return json(route,{ok:true},202);}
   if((m=endpoint.match(/^\/api\/restore-tests\/([^/]+)$/)))return mock.details[m[1]==='t9'?'running':m[1]]?json(route,mock.details[m[1]==='t9'?'running':m[1]]):json(route,{error:'Not found'},404);
   return json(route,endpoint==='/api/auth/status'?auth:endpoint==='/api/state'?state():endpoint==='/api/version'?{version:'0.0.0'}:endpoint==='/api/updates/progress'?{active:false,state:'idle'}:{});

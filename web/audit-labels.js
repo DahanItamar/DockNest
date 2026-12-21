@@ -14,7 +14,7 @@ const ACTIONS={
  'maintenance.design':'Maintenance page designed','maintenance.set':'Maintenance mode changed',
  'api_token.created':'API token created','api_token.revoked':'API token revoked','api_token.removed':'API token removed','api_token.used':'API token used','api_token.denied':'API token refused',
  'access.invitation_created':'Invitation created','access.invitation_revoked':'Invitation revoked','access.account_revoked':'Account revoked','access.universal_password_changed':'Shared password changed',
- 'retention.deferred':'Retention deferred','retention.failed':'Retention failed','retention.reconciliation_pending':'Retention check pending','schedule.invalid':'Schedule paused',
+ 'retention.deferred':'Retention deferred','retention.failed':'Retention failed','retention.reconciliation_pending':'Retention check pending','retention.copy_record_forgotten':'Copy record forgotten','backup.copy_delete_failed':'Copy not deleted','schedule.invalid':'Schedule paused',
  'boot_recovery.installed':'Boot recovery installed','publication.reconciled':'Publication reconciled','publication.reconciliation_pending':'Publication check pending','publication.completed_package_review_required':'Publication needs review',
 };
 export function auditActionLabel(code){

@@ -5,7 +5,7 @@ import { requireAdmin, recentlyVerified } from '../auth.js';
 import { cancelRestoreTest, retryRestoreTestCleanup, acknowledgeRestoreTestCleanup, advanceRestoreTest, loadTest } from './engine.js';
 import { saveSettings, settingsRow, settingsView } from './settings.js';
 import { runTestNow } from './scheduler.js';
-import { cardFor, cardQuery, detailFor } from './views.js';
+import { cardFor, cardQuery, detailFor, summaryFor } from './views.js';
 
 export const restoreTestRoutes = express.Router();
 const send = (res, error) => res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.field ? { field: error.field } : {}) });
@@ -33,6 +33,7 @@ restoreTestRoutes.post('/sites/:id/restore-tests', handle((req, res) => {
   const body = z.object({ backupId: z.uuid().optional() }).strict().parse(req.body ?? {});
   res.status(202).json(runTestNow(siteOf(req.params.id), { backupId: body.backupId ?? null, actor: req.user.id }));
 }));
+restoreTestRoutes.get('/restore-tests/summary', handle((_req, res) => res.json(summaryFor())));
 restoreTestRoutes.get('/restore-tests/:id', handle((req, res) => res.json(detailFor(testOf(req.params.id).id))));
 restoreTestRoutes.post('/restore-tests/:id/cancel', handle((req, res) => {
   const test = testOf(req.params.id);

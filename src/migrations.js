@@ -263,6 +263,18 @@ CREATE TABLE IF NOT EXISTS storage_check_changes (id INTEGER PRIMARY KEY CHECK (
 INSERT OR IGNORE INTO storage_check_changes(id,n) VALUES(1,0);
 ${changeTriggers.map(([name, event, when]) => `CREATE TRIGGER IF NOT EXISTS storage_check_changes_${name} ${event}${when ? ` WHEN ${when}` : ''} BEGIN UPDATE storage_check_changes SET n=n+1 WHERE id=1; END;`).join('\n')}
 `;
+export const COPY_DAMAGED_ERROR = 'The storage check found this copy damaged: it no longer matches the backup. Retry replaces it.';
+function copyFileOwnership(db) {
+  const existing = new Set(db.prepare('PRAGMA table_info(backup_copies)').all().map(column => column.name));
+  if (!existing.has('file_owned')) {
+    db.exec('ALTER TABLE backup_copies ADD COLUMN file_owned INTEGER NOT NULL DEFAULT 0 CHECK (file_owned IN (0,1))');
+    db.prepare("UPDATE backup_copies SET file_owned=1 WHERE status='verified' OR (status IN ('gave_up','failed','pending') AND verified_at IS NOT NULL AND last_error=?)").run(COPY_DAMAGED_ERROR);
+  }
+  if (!existing.has('delete_problem')) db.exec("ALTER TABLE backup_copies ADD COLUMN delete_problem TEXT CHECK (delete_problem IS NULL OR delete_problem IN ('remove_failed','destination_unavailable'))");
+  if (!existing.has('delete_retry_at')) db.exec("ALTER TABLE backup_copies ADD COLUMN delete_retry_at INTEGER CHECK (delete_retry_at IS NULL OR typeof(delete_retry_at) = 'integer')");
+  db.exec('CREATE INDEX IF NOT EXISTS restore_tests_site_result ON restore_tests(site_id,result,finished_at,id)');
+  db.exec('CREATE INDEX IF NOT EXISTS backups_path ON backups(path)');
+}
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));
   if (!existing.has('source_target_id')) db.exec('ALTER TABLE restore_test_settings ADD COLUMN source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64)');
@@ -394,6 +406,7 @@ export const migrations = [
   { version: 33, name: 'map-groups', compatible: true, up: db => db.exec(mapGroupsSchema) },
   { version: 34, name: 'app-notes', compatible: true, up: db => db.exec(appNotesSchema) },
   { version: 35, name: 'storage-check-changes', compatible: true, up: db => db.exec(storageCheckChangesSchema) },
+  { version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

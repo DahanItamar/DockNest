@@ -1,8 +1,10 @@
 import { db,transaction,audit } from './db.js';
-import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST } from './storage.js';
+import path from 'node:path';
+import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions } from './storage.js';
+import { COPY_DAMAGED_ERROR } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
-import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary } from './site-storage.js';
+import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary,locationOf } from './site-storage.js';
 import { recordChainLink,hasDependents } from './incremental.js';
 const now=()=>new Date().toISOString();
 const missing=error=>error.code==='ENOENT'||error.code===2;
@@ -96,7 +98,6 @@ export async function finishDeletion(backupId){
  if(verified)markMainRemoved(backup,verified.target_id);
  for(const copy of liveCopies(backupId)){
   if(kept.has(copy.target_id))continue;
-  if(copy.status!=='verified'){await removeCopyFiles(copy,{partialOnly:true});markCopyDeleted(copy);continue;}
   if(!(await deleteCopyFiles(copy)).deferred)markCopyDeleted(copy);
  }
  if(db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(backupId))return {mainRemoved:true};
@@ -106,7 +107,7 @@ function dropBackupRow(backupId){
  db.prepare('DELETE FROM downloads WHERE backup_id=? AND expires_at<=?').run(backupId,Date.now());
  db.prepare('DELETE FROM backups WHERE id=?').run(backupId);
  db.prepare('DELETE FROM backup_main_removed WHERE backup_id=?').run(backupId);
- db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND status<>'deleted'").run(now(),backupId);
+ db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE backup_id=? AND status<>'deleted'").run(now(),backupId);
 }
 const lostFilesBusy=()=>Object.assign(new Error('A restore, download or job is using files on this destination. Try again when it finishes.'),{status:409,publicCode:'lost_files_busy'});
 export function forgetLostFiles(targetId,prefix,actor){
@@ -135,7 +136,7 @@ export function forgetLostFiles(targetId,prefix,actor){
     kept++;
    }else{dropBackupRow(backup.id);dropped++;}
   }
-  const forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(now(),targetId).changes;
+  const forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(now(),targetId).changes;
   for(const backupId of copies)if(db.prepare("SELECT 1 FROM backups WHERE id=? AND id IN (SELECT backup_id FROM backup_main_removed) AND NOT EXISTS(SELECT 1 FROM backup_copies WHERE backup_id=backups.id AND status='verified')").get(backupId)){dropBackupRow(backupId);dropped++;}
   const recoveryKits=db.prepare('DELETE FROM manager_backup_copies WHERE target_id=?').run(targetId).changes+db.prepare("DELETE FROM manager_backups WHERE target_id=? AND status IN ('completed','failed')").run(targetId).changes;
   const result={backupsRemoved:dropped,backupsKeptByCopy:kept,copiesRemoved:forgottenCopies,recoveryKitsRemoved:recoveryKits};
@@ -189,7 +190,7 @@ export const COPY_ERRORS=Object.freeze({
  source:'The main copy could not be read.',
  destination_missing:'The copy destination was removed.',
  same_destination:'The copy destination is the same place as the main copy.',
- damaged:'The storage check found this copy damaged: it no longer matches the backup. Retry replaces it.',
+ damaged:COPY_DAMAGED_ERROR,
  missing:'The storage check could not find this copy on the destination. Retry copies it again.',
 });
 export function copyRetryPlan(attempts,firstFailedAt,at=Date.now()){
@@ -217,7 +218,7 @@ function scheduleAncestorCopies(backupId,targetId,server,site){
   const parent=db.prepare('SELECT id,path FROM backups WHERE id=?').get(link.parent_id);if(!parent)break;
   let copyPath;try{copyPath=copyPathFor(targetId,server,site,parent.path);}catch{break;}
   count+=db.prepare("INSERT OR IGNORE INTO backup_copies(backup_id,target_id,path,status,attempts,created_at,updated_at) VALUES(?,?,?,'pending',0,?,?)").run(parent.id,targetId,copyPath,now(),now()).changes;
-  count+=db.prepare("UPDATE backup_copies SET status='pending',attempts=0,first_failed_at=NULL,next_attempt_at=NULL,delete_state=NULL,delete_after=NULL,updated_at=? WHERE backup_id=? AND target_id=? AND status IN ('deleted','gave_up')").run(now(),parent.id,targetId).changes;
+  count+=db.prepare("UPDATE backup_copies SET status='pending',attempts=0,first_failed_at=NULL,next_attempt_at=NULL,delete_state=NULL,delete_after=NULL,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE backup_id=? AND target_id=? AND status IN ('deleted','gave_up')").run(now(),parent.id,targetId).changes;
   link=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?').get(parent.id);
  }
  return count;
@@ -241,7 +242,7 @@ export function completeCopy(copy,{adopted=false}={}){
  return transaction(()=>{
   const row=db.prepare("SELECT c.alerted,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.backup_id=? AND c.target_id=? AND c.status='copying'").get(copy.backup_id,copy.target_id);
   if(!row)return false;
-  db.prepare("UPDATE backup_copies SET status='verified',verified_at=?,last_error=NULL,next_attempt_at=NULL,alerted=0,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),now(),copy.backup_id,copy.target_id);
+  db.prepare("UPDATE backup_copies SET status='verified',verified_at=?,last_error=NULL,next_attempt_at=NULL,alerted=0,file_owned=1,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id)};
   audit('worker','backup.copy_verified',copy.backup_id,{...detail,...(adopted?{adopted:true}:{})});
   if(row.alerted)audit('worker','backup.copy_recovered',copy.backup_id,detail);
@@ -254,7 +255,7 @@ export function failCopy(copy,code,at=Date.now()){
   const row=db.prepare("SELECT c.*,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.backup_id=? AND c.target_id=? AND c.status='copying'").get(copy.backup_id,copy.target_id);
   if(!row)return null;
   const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at);
-  db.prepare('UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,updated_at=? WHERE backup_id=? AND target_id=?').run(plan.status,attempts,first,plan.nextAttemptAt,COPY_ERRORS[reason],now(),copy.backup_id,copy.target_id);
+  db.prepare("UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,file_owned=CASE WHEN ?='conflict' THEN 0 ELSE file_owned END,updated_at=? WHERE backup_id=? AND target_id=?").run(plan.status,attempts,first,plan.nextAttemptAt,COPY_ERRORS[reason],reason,now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id),reason,attempts};
   if(!row.alerted)audit('worker','backup.copy_failed',copy.backup_id,detail);
   if(plan.status==='gave_up')audit('worker','backup.copy_gave_up',copy.backup_id,detail);
@@ -290,6 +291,7 @@ export async function recoverInterruptedCopies(verify){
  for(const copy of db.prepare("SELECT c.*,b.checksum,b.size,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.status='copying'").all()){
   try{
    const temporary=copy.path+'.partial';
+   if(copyPathProblem(copy)){failCopy(copy,'conflict');result.failed++;continue;}
    if(await fileExists(copy.path)){
     if(!await authenticateCopyFile(copy.path,copy,verify)){failCopy(copy,'conflict');result.failed++;continue;}
     await removeCopyFiles(copy,{partialOnly:true});
@@ -316,12 +318,43 @@ export function keptCopies(backupId){
 }
 export const liveCopies=backupId=>db.prepare("SELECT * FROM backup_copies WHERE backup_id=? AND status<>'deleted' ORDER BY target_id").all(backupId);
 async function removeIfPresent(file){try{await removeFile(file);}catch(error){if(!missing(error))throw error;}}
+const STORED_PATH=/^([a-z0-9]+):[^:/]*:(.*)$/s;
+const storedValue=file=>{const match=STORED_PATH.exec(String(file??''));return match?{mode:match[1],raw:match[2],value:path.posix.resolve('/',match[2])}:null;};
+const samePlace=(first,second)=>{if(first===second)return true;const a=locationOf(first),b=locationOf(second);return Boolean(a&&b&&a.kind===b.kind&&a.place===b.place);};
+function mainBackupAt(targetId,stored){
+ const places=['env',...db.prepare('SELECT id FROM storage_targets').all().map(row=>row.id)].filter(id=>samePlace(id,targetId));
+ const find=db.prepare('SELECT 1 FROM backups WHERE path=?');
+ return places.some(id=>find.get(`${stored.mode}:${id==='env'?'':id}:${stored.value}`));
+}
+export function copyPathProblem(copy){
+ const stored=storedValue(copy.path);
+ if(db.prepare('SELECT 1 FROM backups WHERE path=?').get(String(copy.path))||(stored&&mainBackupAt(copy.target_id,stored)))return 'main_path';
+ if(!stored||targetIdOfPath(copy.path)!==copy.target_id)return 'other_destination';
+ let options;
+ try{options=targetOptions(copy.target_id);}catch{throw Object.assign(new Error('The copy destination settings are missing.'),{code:'DESTINATION_UNAVAILABLE'});}
+ if(stored.mode!==options.mode)return 'other_destination';
+ const root=options.root==='/'?'':String(options.root??'').replace(/\/+$/,'');
+ if(/[\u0000-\u001f\u007f\\]/.test(stored.raw)||!stored.value.startsWith(root+'/'))return 'outside_destination';
+ return null;
+}
+export const copyFileOwned=copy=>copy.status==='verified'||(copy.file_owned===1&&copy.last_error!==COPY_ERRORS.conflict);
+export const releaseCopyFile=copy=>db.prepare('UPDATE backup_copies SET file_owned=0,updated_at=? WHERE backup_id=? AND target_id=?').run(now(),copy.backup_id,copy.target_id);
 export async function removeCopyFiles(copy,{partialOnly=false}={}){
+ const whole=!partialOnly&&copyFileOwned(copy);
+ let problem;
+ try{problem=copyPathProblem(copy);}catch(error){if(whole)throw error;return null;}
+ if(problem)return problem;
  await removeIfPresent(copy.path+'.partial').catch(()=>{});
- if(!partialOnly)await removeIfPresent(copy.path);
+ if(whole)await removeIfPresent(copy.path);
+ return null;
 }
 export async function deleteCopyFiles(copy,at=Date.now()){
- try{await removeCopyFiles(copy);return {deleted:true};}
+ try{
+  const problem=await removeCopyFiles(copy);
+  if(!problem)return {deleted:true};
+  audit('worker','retention.copy_record_forgotten',copy.backup_id,{targetId:copy.target_id,reason:problem});
+  return {deleted:true,forgotten:problem};
+ }
  catch(error){
   if(keptByStorage(error)){
    const changed=db.prepare("UPDATE backup_copies SET delete_state='deferred',delete_after=?,retain_until=NULL,updated_at=? WHERE backup_id=? AND target_id=? AND (delete_after IS NULL OR delete_after<>?)").run(KEPT_UNTIL_RETEST,now(),copy.backup_id,copy.target_id,KEPT_UNTIL_RETEST).changes;
@@ -339,7 +372,7 @@ export function restoreCopyDeletion(copy){
  db.prepare('UPDATE backup_copies SET delete_state=?,delete_after=?,retain_until=?,updated_at=? WHERE backup_id=? AND target_id=?').run(copy.delete_state??null,copy.delete_after??null,copy.retain_until??null,now(),copy.backup_id,copy.target_id);
 }
 export function markCopyDeleted(copy){
- db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,delete_after=NULL,next_attempt_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),copy.backup_id,copy.target_id);
+ db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,delete_after=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?").run(now(),copy.backup_id,copy.target_id);
 }
 export function settleAfterCopyRemoval(copy){
  return transaction(()=>{

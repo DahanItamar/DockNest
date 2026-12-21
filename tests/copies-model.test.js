@@ -198,36 +198,42 @@ test('removalAdvice builds ordered steps and main/copies flags', () => {
       copies: 0,
       copyForSites: []
     }),
-    { steps: '', canDeleteCopies: false, main: false }
+    { steps: '', canDeleteCopies: false, deleteLabel: null, main: false }
   );
   assert.deepEqual(removalAdvice({}), {
     steps: '',
     canDeleteCopies: false,
+    deleteLabel: null,
     main: false
   });
   assert.deepEqual(removalAdvice({ isDefault: true }), {
     steps: 'Choose another default destination first (Use for backups).',
     canDeleteCopies: false,
+    deleteLabel: null,
     main: true
   });
   assert.deepEqual(removalAdvice({ mainForSites: [{ name: 'App' }] }), {
     steps: 'Change those apps to another main destination.',
     canDeleteCopies: false,
+    deleteLabel: null,
     main: true
   });
   assert.deepEqual(removalAdvice({ mainBackups: 2 }), {
     steps: 'Backups with their main copy here are removed by retention; they are not touched.',
     canDeleteCopies: false,
+    deleteLabel: null,
     main: true
   });
   assert.deepEqual(removalAdvice({ copies: 1 }), {
     steps: 'Deleting copies keeps each backup’s main copy.',
     canDeleteCopies: true,
+    deleteLabel: 'Delete copies',
     main: false
   });
   assert.deepEqual(removalAdvice({ copyForSites: [{ name: 'App' }] }), {
     steps: 'Deleting copies keeps each backup’s main copy.',
     canDeleteCopies: true,
+    deleteLabel: 'Delete copies',
     main: false
   });
   assert.deepEqual(
@@ -241,6 +247,7 @@ test('removalAdvice builds ordered steps and main/copies flags', () => {
       steps:
         'Choose another default destination first (Use for backups). Change those apps to another main destination. Backups with their main copy here are removed by retention; they are not touched. Deleting copies keeps each backup’s main copy.',
       canDeleteCopies: true,
+      deleteLabel: 'Delete copies',
       main: true
     }
   );
@@ -263,4 +270,27 @@ test('sourceUsable allows verified sources and main role sources', () => {
   for (const status of ['pending', 'copying', 'failed', 'gave_up', undefined]) {
     assert.equal(sourceUsable({ role: 'copy', status }), false);
   }
+});
+
+test('removalAdvice explains copies DockNest could not delete and offers to try again', () => {
+  const stuck = removalAdvice({ copies: 2, copiesDeleting: 2, copiesNotDeleted: 2, copyForSites: [] });
+  assert.equal(stuck.canDeleteCopies, true);
+  assert.equal(stuck.deleteLabel, 'Try deleting again');
+  assert.equal(stuck.steps, 'DockNest could not delete 2 copies here. Select Test to check that DockNest can still reach this destination and delete files on it, or delete those files on the storage yourself. DockNest tries again every 15 minutes, or select Try deleting again.');
+  const waiting = removalAdvice({ copies: 3, copiesDeleting: 3, copiesNotDeleted: 0, copyForSites: [] });
+  assert.deepEqual(waiting, { steps: 'Remove the destination again when the copies are deleted.', canDeleteCopies: false, deleteLabel: null, main: false });
+  const mixed = removalAdvice({ copies: 3, copiesDeleting: 1, copiesNotDeleted: 1, copyForSites: [] });
+  assert.equal(mixed.deleteLabel, 'Delete copies');
+  assert.match(mixed.steps, /^DockNest could not delete 1 copy here\. .* Deleting copies keeps each backup’s main copy\.$/);
+  assert.deepEqual(usageLines({ copies: 2, copyBackups: 2, bytes: 10, copiesDeleting: 2, copiesNotDeleted: 2 }, value => value + ' B'), ['2 copies of 2 backups (10 B)', '2 copies could not be deleted yet']);
+  assert.deepEqual(usageLines({ copies: 2, copyBackups: 2, bytes: 10, copiesDeleting: 2, copiesNotDeleted: 0 }, value => value + ' B'), ['2 copies of 2 backups (10 B)', '2 copies being deleted now']);
+});
+
+test('removalAdvice says when copies wait for the destination settings and when files could not be removed', () => {
+  const unavailable = removalAdvice({ copies: 1, copiesDeleting: 1, copiesNotDeleted: 1, copiesDestinationUnavailable: 1, copyForSites: [] });
+  assert.equal(unavailable.deleteLabel, 'Try deleting again');
+  assert.equal(unavailable.steps, 'DockNest cannot delete 1 copy here because the connection settings of this destination are missing. Edit the destination and connect it again, then select Try deleting again.');
+  const both = removalAdvice({ copies: 3, copiesDeleting: 3, copiesNotDeleted: 3, copiesDestinationUnavailable: 1, copyForSites: [] });
+  assert.match(both.steps, /^DockNest cannot delete 1 copy here because .* DockNest could not delete 2 copies here\. /);
+  assert.doesNotMatch(both.steps, /Remove the destination again/);
 });

@@ -135,13 +135,13 @@ const rcloneInstall = () => ({
     command(assign('rclone_arm64', raw(RCLONE_SHA256_ARM64))),
     ['case "$(uname -m)" in', '  x86_64|amd64) arch=amd64 sum=$rclone_amd64 ;;', '  aarch64|arm64) arch=arm64 sum=$rclone_arm64 ;;', "  *) arch= sum= ; echo 'This server is not x86-64 or arm64. Stop here.' ;;", 'esac'].join('\n'),
     command('test', '-n', raw('"$arch"'), raw('&&'), 'docker', 'run', '--rm', '--user', '0:0', '-v', `${RCLONE_FILES}:${RCLONE_FILES}`, '-w', RCLONE_FILES, CURL, '--fail', '--silent', '--show-error', '--location', '--output', 'rclone.zip', join(`https://downloads.rclone.org/v${RCLONE_VERSION}/${RCLONE_NAME}`, raw('$arch'), '.zip')),
-    command('echo', join(raw('$sum'), `  ${RCLONE_FILES}/rclone.zip`), raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'python3', '-m', 'zipfile', '-e', `${RCLONE_FILES}/rclone.zip`, RCLONE_FILES, raw('&&'), 'install', '-m', '0755', join(`${RCLONE_FILES}/${RCLONE_NAME}`, raw('$arch'), '/rclone'), '/usr/local/bin/rclone'),
+    command('test', '-n', raw('"$arch"'), raw('&&'), 'echo', join(raw('$sum'), `  ${RCLONE_FILES}/rclone.zip`), raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'python3', '-m', 'zipfile', '-e', `${RCLONE_FILES}/rclone.zip`, RCLONE_FILES, raw('&&'), 'install', '-m', '0755', join(`${RCLONE_FILES}/${RCLONE_NAME}`, raw('$arch'), '/rclone'), '/usr/local/bin/rclone'),
   ].join('\n'),
 });
 export function reach(storage, reveal) {
   if (storage.mode === 'sftp') return trusted(storage, reveal);
   if (storage.mode === 'folder') return [
-    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server. Mount it read-only, so the folder DockNest used is at ${folderMount(storage)} and nothing on it can change. Replace ${PLACEHOLDERS.folderDevice} with the disk or share. If that folder is inside the disk, mount the disk somewhere else, then bind that folder to ${folderMount(storage)} with mount --bind -o ro.`, command: [command('mkdir', '-p', folderMount(storage)), command('mount', '-o', 'ro', PLACEHOLDERS.folderDevice, folderMount(storage))].join('\n') },
+    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server. Mount it read-only, so the folder DockNest used is at ${folderMount(storage)} and nothing on it can change. Replace ${PLACEHOLDERS.folderDevice} with the disk or share. If that folder is inside the disk, mount the disk somewhere else, then bind that folder to ${folderMount(storage)} with mount --bind -o ro. For a network share, add its type: -t nfs for an NFS share (server:/folder), or -t cifs for an SMB share (//server/share) with -o ro,username=${PLACEHOLDERS.storageUser}, and it asks for the password.`, command: [command('mkdir', '-p', folderMount(storage)), command('mount', '-o', 'ro', PLACEHOLDERS.folderDevice, folderMount(storage))].join('\n') },
     { text: `Check that it is the right disk. This lists the backup folder of ${storage.name}.`, command: storageCheckCommand(storage, reveal) },
   ];
   if (storage.mode === 'rclone') return [

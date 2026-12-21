@@ -4,7 +4,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrate, migrations, compatFloor } from '../src/migrations.js';
+import { migrate, migrations, compatFloor, schemaVersion } from '../src/migrations.js';
 
 const quiet = () => {}, ours = migrations.find(migration => migration.name === 'storage-check-changes');
 const upTo = version => migrations.filter(migration => migration.version <= version);
@@ -97,6 +97,6 @@ test('a database copy made the way the recovery kit makes it keeps the counter a
     assert.equal(start, counter(db));
     copy.prepare("DELETE FROM backups WHERE id='b1'").run();
     assert.equal(copy.prepare('SELECT n FROM storage_check_changes').get().n, start + 1);
-    assert.deepEqual(migrate(copy, { file: copyFile, log: quiet }), { from: 35, to: 35, snapshot: null });
+    assert.deepEqual(migrate(copy, { file: copyFile, log: quiet }), { from: schemaVersion, to: schemaVersion, snapshot: null });
   } finally { copy.close(); }
 }));
