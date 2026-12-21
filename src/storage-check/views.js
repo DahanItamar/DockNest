@@ -1,11 +1,13 @@
 import { db } from '../db.js';
 import { targetSummary } from '../site-storage.js';
 import { activeRun, settingsView, estimate, CURRENT_PROBLEM } from './engine.js';
+import { storageCheckChangeTriggers } from '../migrations.js';
 
 const PROBLEM_LIMIT = 50, STATES = ['passed', 'damaged', 'missing', 'unreachable', 'skipped'];
 const STORED = "EXISTS(SELECT 1 FROM backups x WHERE x.id=i.backup_id) AND CASE i.role WHEN 'main' THEN NOT EXISTS(SELECT 1 FROM backup_main_removed m WHERE m.backup_id=i.backup_id) ELSE EXISTS(SELECT 1 FROM backup_copies c WHERE c.backup_id=i.backup_id AND c.target_id=i.target_id AND c.status<>'deleted') END";
 const RUN_SQL = `SELECT i.target_id,i.state,${STORED} AS stored,COUNT(*) AS n,COUNT(i.checked_at) AS checked,MAX(i.checked_at) AS checked_at FROM storage_check_items i WHERE i.run_id=? AND i.target_id NOT IN (SELECT value FROM json_each(?)) GROUP BY i.target_id,i.state,stored`;
 const settled = { key: null, targets: {}, last: null };
+const MARK_SQL = "SELECT n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN (SELECT value FROM json_each(?))) AS guards FROM storage_check_changes WHERE id=1", GUARDS = JSON.stringify(storageCheckChangeTriggers);
 const nameOf = targetId => targetSummary(targetId)?.name ?? 'Removed destination';
 function runView(row, current = null) {
   const live = row.state === 'running', done = live ? db.prepare("SELECT COUNT(*) AS n,COALESCE(SUM(size),0) AS bytes FROM storage_check_items WHERE run_id=? AND state NOT IN ('pending','checking')").get(row.id) : null;
@@ -31,7 +33,7 @@ function readSettled(latestId) {
   return { targets, last };
 }
 function settledView(latest) {
-  const mark = db.prepare('SELECT n FROM storage_check_changes WHERE id=1').get(), key = mark ? `${mark.n}|${latest?.id}` : null;
+  const mark = db.prepare(MARK_SQL).get(GUARDS), key = mark?.guards === storageCheckChangeTriggers.length ? `${mark.n}|${latest?.id}` : null;
   if (key === null || settled.key !== key) Object.assign(settled, { key, ...readSettled(latest?.id) });
   return settled;
 }

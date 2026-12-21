@@ -257,6 +257,7 @@ const changeTriggers = [
   ['runs_update', 'AFTER UPDATE OF id,state,started_at,finished_at ON storage_check_runs', ''],
   ['runs_delete', 'AFTER DELETE ON storage_check_runs', ''],
 ];
+export const storageCheckChangeTriggers = changeTriggers.map(([name]) => `storage_check_changes_${name}`);
 export const storageCheckChangesSchema = `
 CREATE TABLE IF NOT EXISTS storage_check_changes (id INTEGER PRIMARY KEY CHECK (id = 1),n INTEGER NOT NULL DEFAULT 0 CHECK (typeof(n) = 'integer'));
 INSERT OR IGNORE INTO storage_check_changes(id,n) VALUES(1,0);

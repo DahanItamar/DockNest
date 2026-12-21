@@ -527,3 +527,21 @@ test('a destination whose backups were all removed after a check keeps its last 
   assert.equal(after.targets[unused], undefined);
   assert.equal(after.last.passed, before.last.passed - 2);
 });
+
+test('when a change trigger is missing, the summary is read fresh every time instead of from the cache', async () => {
+  const { storageCheckChangesSchema } = await import('../src/migrations.js');
+  const siteId = site('unguarded-app');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [] }, 'test');
+  const gone = await publish(siteId); await publish(siteId);
+  check.startRun('manual', 'admin'); await runCheck();
+  db.exec('DROP TRIGGER storage_check_changes_backups_delete');
+  try {
+    const before = storageCheckView(), mark = db.prepare('SELECT n FROM storage_check_changes').get().n;
+    db.prepare('DELETE FROM backups WHERE id=?').run(gone);
+    assert.equal(db.prepare('SELECT n FROM storage_check_changes').get().n, mark, 'nothing moved the counter');
+    const after = storageCheckView();
+    assert.equal(after.targets.env.passed, before.targets.env.passed - 1);
+    assert.equal(after.last.passed, before.last.passed - 1);
+  } finally { db.exec(storageCheckChangesSchema); }
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='storage_check_changes_backups_delete'").get());
+});
