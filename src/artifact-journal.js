@@ -116,7 +116,7 @@ export function forgetLostFiles(targetId,prefix,actor){
   const copies=db.prepare("SELECT backup_id FROM backup_copies WHERE target_id=? AND status<>'deleted'").all(targetId).map(row=>row.backup_id);
   const kits=db.prepare('SELECT id,status FROM manager_backups WHERE target_id=?').all(targetId);
   if([...main.map(backup=>backup.id),...copies].some(readLeaseHeld)||kits.some(kit=>['queued','running'].includes(kit.status))||db.prepare('SELECT 1 FROM manager_backup_downloads d JOIN manager_backups m ON m.id=d.backup_id WHERE m.target_id=? AND d.expires_at>?').get(targetId,Date.now()))throw lostFilesBusy();
-  const elsewhere=db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY verified_at DESC,target_id LIMIT 1");
+  const elsewhere=db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified' ORDER BY verified_at DESC,target_id LIMIT 1");
   const onLost=new Set(main.map(backup=>backup.id)),parentOf=db.prepare('SELECT parent_id FROM backup_chain_links WHERE backup_id=?'),decided=new Map();
   const usable=backupId=>{
    if(decided.has(backupId))return decided.get(backupId);
@@ -136,10 +136,16 @@ export function forgetLostFiles(targetId,prefix,actor){
     kept++;
    }else{dropBackupRow(backup.id);dropped++;}
   }
+  const cancelled=new Map();
+  for(const backupId of keep)for(const copy of db.prepare("SELECT target_id FROM backup_copies WHERE backup_id=? AND target_id<>? AND status='verified' AND delete_state IS NOT NULL").all(backupId,targetId)){
+   db.prepare('UPDATE backup_copies SET delete_state=NULL,delete_after=NULL,delete_problem=NULL,delete_waiting_for=NULL,delete_retry_at=NULL,updated_at=? WHERE backup_id=? AND target_id=?').run(now(),backupId,copy.target_id);
+   cancelled.set(copy.target_id,(cancelled.get(copy.target_id)??0)+1);
+  }
+  const copiesKept=[...cancelled].map(([id,backups])=>{const name=targetSummary(id)?.name??'Removed destination',one=backups===1;return {targetId:id,targetName:name,backups,message:`Kept ${one?'the copy':backups+' copies'} on "${name}" that ${one?'was':'were'} being deleted, because ${one?'its main backup is':'their main backups are'} gone and ${one?'it':'they'} can only be restored from copies now.`};});
   const forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(now(),targetId).changes;
   for(const backupId of copies)if(db.prepare("SELECT 1 FROM backups WHERE id=? AND id IN (SELECT backup_id FROM backup_main_removed) AND NOT EXISTS(SELECT 1 FROM backup_copies WHERE backup_id=backups.id AND status='verified')").get(backupId)){dropBackupRow(backupId);dropped++;}
   const recoveryKits=db.prepare('DELETE FROM manager_backup_copies WHERE target_id=?').run(targetId).changes+db.prepare("DELETE FROM manager_backups WHERE target_id=? AND status IN ('completed','failed')").run(targetId).changes;
-  const result={backupsRemoved:dropped,backupsKeptByCopy:kept,copiesRemoved:forgottenCopies,recoveryKitsRemoved:recoveryKits};
+  const result={backupsRemoved:dropped,backupsKeptByCopy:kept,copiesRemoved:forgottenCopies,recoveryKitsRemoved:recoveryKits,...(copiesKept.length?{copiesKept}:{})};
   audit(actor,'storage.lost_files_forgotten',targetId,result);
   return result;
  });
@@ -400,7 +406,7 @@ export async function copyIsMainFile(copy){
   if(!onDisk(file))continue;
   const overlap=sameLocation(copy.target_id,targetIdOfPath(file));
   let other;
-  try{other=await diskStat(file);}catch{if(overlap)throw otherUnreachable(targetIdOfPath(file));continue;}
+  try{other=await diskStat(file);}catch{if(overlap&&file!==removed)throw otherUnreachable(targetIdOfPath(file));continue;}
   if(!other)continue;
   if(!identityKnown(candidate)||!identityKnown(other)){if(overlap)return true;continue;}
   if(sameFile(candidate,other))return true;

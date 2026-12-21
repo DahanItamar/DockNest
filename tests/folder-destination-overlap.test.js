@@ -13,7 +13,7 @@ const { db, id } = await import('../src/db.js');
 const { digest, seal } = await import('../src/crypto.js');
 const { config } = await import('../src/config.js');
 const storage = await import('../src/storage.js');
-const { COPY_ERRORS, retryCopy, copyPathProblem, copyFileHooks, recoverInterruptedCopies } = await import('../src/artifact-journal.js');
+const { COPY_ERRORS, retryCopy, copyPathProblem, copyFileHooks, recoverInterruptedCopies, packagePath } = await import('../src/artifact-journal.js');
 const { maintainCopies, executeCopy, copyHooks, retainCopies } = await import('../src/backup-copies.js');
 const { enforceLimits } = await import('../src/storage-limit.js');
 const { folderState } = await import('../src/storage/folder.js');
@@ -402,18 +402,49 @@ test('with an offline main destination that may share the copy storage, the copy
   assert.equal((await removeDestination(outer)).status, 200);
 });
 
-test('with an offline main destination that may share the copy storage and is gone for good, Remove the records only on it lets the copy destination be removed', async () => {
-  const { main, outer, backupId, back } = await overlappingOffline('Gone');
+test('with an offline main destination that may share the copy storage and is gone for good, Remove the records only on it keeps the last copy, and deleting it again lets the copy destination be removed', async () => {
+  const { main, outer, backupId, copyFile, back } = await overlappingOffline('Gone');
   try {
     assert.equal((await deleteCopies(outer)).status, 202);
     assert.equal((await maintainCopies()).pending, 1);
     assert.equal((await removeDestination(outer)).status, 409);
     const forgot = await post(`/storage-targets/${main}/lost-files/forget`, { confirm: true });
     assert.equal(forgot.status, 200, JSON.stringify(forgot.body));
-    await maintainCopies(Date.now() + 16 * 60_000);
-    assert.equal(copyRow(backupId, outer).status, 'deleted');
+    assert.equal(forgot.body.backupsKeptByCopy, 1);
+    assert.equal(copyRow(backupId, outer).status, 'verified');
+    assert.equal(copyRow(backupId, outer).delete_state, null);
+    const refused = await removeDestination(outer);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /holds 1 backup copy/);
+    const again = await deleteCopies(outer);
+    assert.equal(again.status, 202, JSON.stringify(again.body));
+    assert.deepEqual(await maintainCopies(Date.now() + 16 * 60_000), { deleted: 1, forgotten: 0, deferred: 0, pending: 0 });
+    assert.equal(await exists(copyFile), false);
+    assert.equal(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId), undefined, 'the last copy is gone, so is the backup');
     assert.equal((await removeDestination(outer)).status, 200);
   } finally { await back(); }
+});
+
+test('Remove the records only on a lost main destination keeps a copy that was waiting to be deleted, cancels that delete and says so', async () => {
+  const main = await folderTarget('Lost main'), spare = await folderTarget('Last copy');
+  const backupId = await backupOn(main), copyPath = `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`;
+  copyOf(backupId, spare.targetId, copyPath); await writeFile(spare.file(backupId + '.enc'), 'backup');
+  db.prepare("UPDATE backup_copies SET delete_state='pending',delete_problem='remove_failed',delete_waiting_for=?,delete_retry_at=? WHERE backup_id=? AND target_id=?").run(main.targetId, Date.now() + 900_000, backupId, spare.targetId);
+  await rename(main.disk, main.disk + '-dead');
+  try {
+    const forgot = await post(`/storage-targets/${main.targetId}/lost-files/forget`, { confirm: true });
+    assert.equal(forgot.status, 200, JSON.stringify(forgot.body));
+    const message = 'Kept the copy on "Last copy" that was being deleted, because its main backup is gone and it can only be restored from copies now.';
+    assert.deepEqual(forgot.body, { backupsRemoved: 0, backupsKeptByCopy: 1, copiesRemoved: 0, recoveryKitsRemoved: 0, copiesKept: [{ targetId: spare.targetId, targetName: 'Last copy', backups: 1, message }] });
+    assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='storage.lost_files_forgotten' AND target=?").get(main.targetId).detail), forgot.body);
+    assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(backupId), 'the backup record stays');
+    const row = copyRow(backupId, spare.targetId);
+    assert.deepEqual([row.status, row.delete_state, row.delete_problem, row.delete_waiting_for, row.delete_retry_at], ['verified', null, null, null, null]);
+    assert.equal(packagePath(db.prepare('SELECT * FROM backups WHERE id=?').get(backupId)), copyPath, 'restores read the copy');
+    await maintainCopies(Date.now() + 3600_000);
+    assert.deepEqual([copyRow(backupId, spare.targetId).status, copyRow(backupId, spare.targetId).delete_state], ['verified', null], 'the worker leaves the kept copy alone');
+    assert.equal(await readFile(spare.file(backupId + '.enc'), 'utf8'), 'backup', 'the copy file is untouched');
+  } finally { await rename(main.disk + '-dead', main.disk); }
 });
 
 test('the folder mount check ignores copies being deleted and counts a file renamed for deletion as present', async () => {
