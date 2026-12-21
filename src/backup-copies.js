@@ -3,7 +3,7 @@ import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { db,audit,transaction } from './db.js';
 import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity } from './storage.js';
-import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyPathProblem,releaseCopyFile } from './artifact-journal.js';
+import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyPathProblem,releaseCopyFile,copyIsMainFile } from './artifact-journal.js';
 import { claimableJobExists } from './job-claim.js';
 import { enforceLimits } from './storage-limit.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,targetIdOfPath,targetSummary } from './site-storage.js';
@@ -33,10 +33,12 @@ export async function executeCopy(copy,verify){
   if(problem)throw new CopyFailure('conflict');
   safe=true;
   if(await fileExists(copy.path)){
+   if(await copyIsMainFile(copy))throw new CopyFailure('same_destination');
    if(await authenticateCopyFile(copy.path,copy,verify)){completeCopy(copy,{adopted:true});return {status:'verified',adopted:true};}
    if(copy.last_error!==COPY_ERRORS.damaged||copy.file_owned!==1)throw new CopyFailure('conflict');
    if(!await authenticateCopyFile(copy.source,copy,verify).catch(()=>false))throw new CopyFailure('source');
-   try{await removeCopyFiles(copy);}catch{throw new CopyFailure('conflict');}
+   try{problem=await removeCopyFiles(copy);}catch{throw new CopyFailure('unreachable');}
+   if(problem)throw new CopyFailure(problem==='main_path'?'same_destination':'conflict');
   }
   if(copy.file_owned===1)releaseCopyFile(copy);
   await checkCopyCapacity(options,copy.size);

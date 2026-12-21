@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { db,audit,transaction } from './db.js';
 import { config } from './config.js';
 import { activeStorage,targetOptions,targetMode,targetPrefix } from './storage.js';
@@ -27,22 +28,42 @@ export function targetIdOfPath(file){
  const match=/^(sftp|s3|rclone|folder):([^:/]*):/.exec(String(file??''));
  return match&&match[2]!==''?match[2]:'env';
 }
+const targetSettings=targetId=>{try{return JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(targetId)?.settings||'{}');}catch{return {};}};
+const diskPath=value=>path.resolve(String(value)).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()||'/';
+const underFolder=(folder,value)=>path.join(String(folder),...String(value||'/').split('/').filter(Boolean));
+function diskFolderOf(targetId){
+ if(targetId==='env')return config.storage.mode==='local'?config.backupDir:null;
+ const row=db.prepare('SELECT auth_type FROM storage_targets WHERE id=?').get(targetId);
+ if(!row||targetMode(row)!=='folder')return null;
+ return targetSettings(targetId).path||null;
+}
+const diskTargets=()=>[...(config.storage.mode==='local'?['env']:[]),...db.prepare("SELECT id FROM storage_targets WHERE auth_type='local' ORDER BY created_at,id").all().map(row=>row.id)];
+export function diskAliases(targetId,value){
+ const folder=targetId==='env'?null:diskFolderOf(targetId);if(!folder)return [];
+ const file=path.resolve(underFolder(folder,value)),key=diskPath(file),slashed=file.replace(/\\/g,'/');
+ return diskTargets().flatMap(other=>{
+  const base=diskFolderOf(other),root=base&&diskPath(base);
+  if(!root||!(root==='/'||key.startsWith(root+'/')))return [];
+  const rest=(slashed.length===key.length?slashed:key).slice(root==='/'?0:root.length).split('/').filter(Boolean);
+  return other==='env'?[path.join(base,...rest)]:[`folder:${other}:/${rest.join('/')}`];
+ });
+}
 export function locationOf(targetId){
  if(targetId==='env'){
-  if(config.storage.mode==='local')return {kind:'local',place:config.backupDir.toLowerCase(),root:'/'};
+  if(config.storage.mode==='local')return {kind:'disk',place:'',root:diskPath(config.backupDir)};
   return {kind:'sftp',place:`${config.storage.host.toLowerCase()}:${config.storage.port}`,root:config.storage.root.replace(/\/+$/,'')||'/'};
  }
  const row=db.prepare('SELECT * FROM storage_targets WHERE id=?').get(targetId);if(!row)return null;
  if(targetMode(row)==='s3'){
-  let settings={};try{settings=JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(row.id)?.settings||'{}');}catch{ }
+  const settings=targetSettings(row.id);
   return {kind:'s3',place:`${String(settings.endpoint||'').toLowerCase()}|${String(settings.bucket||row.username).toLowerCase()}`,root:(row.root||'/').replace(/\/+$/,'')||'/'};
  }
  if(targetMode(row)==='folder'){
-  let settings={};try{settings=JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(row.id)?.settings||'{}');}catch{ }
-  return {kind:'folder',place:String(settings.path||row.id).toLowerCase(),root:(row.root||'/').replace(/\/+$/,'')||'/'};
+  const settings=targetSettings(row.id);
+  return settings.path?{kind:'disk',place:'',root:diskPath(underFolder(settings.path,row.root))}:{kind:'disk',place:row.id,root:'/'};
  }
  if(targetMode(row)==='rclone'){
-  let settings={};try{settings=JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(row.id)?.settings||'{}');}catch{ }
+  const settings=targetSettings(row.id);
   return {kind:'rclone',place:`${settings.backend}|${String(settings.account||settings.endpoint||settings.host||row.id).toLowerCase()}|${String(settings.share||'').toLowerCase()}|${settings.driveId||''}`,root:(row.root||'/').replace(/\/+$/,'')||'/'};
  }
  return {kind:'sftp',place:`${row.host.toLowerCase()}:${row.port}`,root:row.root.replace(/\/+$/,'')||'/'};
@@ -52,6 +73,17 @@ export function sameLocation(first,second){
  if(first===second)return true;
  const a=locationOf(first),b=locationOf(second);
  return Boolean(a&&b&&a.kind===b.kind&&a.place===b.place&&nested(a.root,b.root));
+}
+export async function folderSpots(folder,root){
+ const wanted=underFolder(folder,root);
+ return [...new Set([diskPath(wanted),diskPath(await realpath(wanted).catch(()=>wanted))])];
+}
+export function overlappingFolder(spots){
+ for(const targetId of diskTargets()){
+  const used=locationOf(targetId);
+  if(used?.kind==='disk'&&used.place===''&&spots.some(spot=>nested(spot,used.root)))return targetSummary(targetId);
+ }
+ return null;
 }
 export function copyPathFor(targetId,server,site,mainPath){
  const summary=targetSummary(targetId);if(!summary||!['sftp','s3','rclone','folder'].includes(summary.mode))throw fail(409,'unknown_destination','Copy destinations must be connected SFTP, S3, cloud drive or folder destinations.');
@@ -108,7 +140,7 @@ export function updateSiteStorage(siteId,body,actor){
   db.prepare('DELETE FROM site_storage_copies WHERE site_id=?').run(siteId);
   for(const copy of copies)db.prepare('INSERT INTO site_storage_copies(site_id,target_id,retention,created_at) VALUES(?,?,?,?)').run(siteId,copy.targetId,copy.retention??null,previous.get(copy.targetId)?.created_at??at);
   const listed=new Set(copies.map(copy=>copy.targetId));
-  for(const targetId of previous.keys())if(!listed.has(targetId))db.prepare("UPDATE backup_copies SET status='deleted',next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status IN ('pending','failed','gave_up') AND backup_id IN (SELECT id FROM backups WHERE site_id=?)").run(at,targetId,siteId);
+  for(const targetId of previous.keys())if(!listed.has(targetId))db.prepare("UPDATE backup_copies SET delete_state=CASE WHEN delete_state='deferred' THEN delete_state ELSE 'pending' END,next_attempt_at=NULL,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status IN ('pending','failed','gave_up') AND backup_id IN (SELECT id FROM backups WHERE site_id=?)").run(at,targetId,siteId);
   audit(actor,'site.storage_update',siteId,{mainTargetId,copies:copies.map(copy=>({targetId:copy.targetId,retention:copy.retention??null}))});
  });
  return siteStorageView(siteId);

@@ -9,6 +9,7 @@ import * as oauth from './storage/rclone-oauth.js';
 import * as folder from './storage/folder.js';
 import { BACKENDS, backendLabel } from './storage/rclone-errors.js';
 import { destinationUsage } from './backup-copies.js';
+import { folderSpots, overlappingFolder } from './site-storage.js';
 import { fetchRootFolderId } from './storage/drive-root.js';
 import { RECONNECT_STATUS, loadSecrets, replaceToken, saveSettings, settingsOf } from './storage/rclone-state.js';
 
@@ -116,14 +117,18 @@ rcloneRoutes.post('/rclone/connect', requireRecentAuth, rateLimit('rclone-connec
   res.status(201).json(rcloneView(row, 0));
 });
 
+const folderOverlap = other => Object.assign(new Error(`The destination "${other.name}" already uses this folder, a folder inside it, or a folder around it. Two destinations on the same folder could remove each other's backups. Choose a folder that no other destination uses.`), { status: 409, expose: true, publicCode: 'folder_overlap' });
 rcloneRoutes.post('/local/connect', requireRecentAuth, rateLimit('rclone-connect', 20), async (req, res) => {
   const data = z.object({ name, path: z.string().min(1).max(500), root: prefix, acceptSameDisk: z.boolean().default(false) }).parse(req.body), targetId = id();
-  const checked = await folder.checkFolder(data.path);
+  const checked = await folder.checkFolder(data.path), spots = await folderSpots(checked.path, data.root), overlap = overlappingFolder(spots);
+  if (overlap) throw folderOverlap(overlap);
   if (checked.sameDisk && !data.acceptSameDisk) return res.status(409).json({ error: 'This folder is on the same disk as DockNest. A disk failure would lose the backups together with DockNest.', code: 'same_disk', sameDisk: true });
   const options = { id: targetId, mode: 'folder', name: data.name, folder: checked.path, root: '/' + data.root };
   await folder.test(options);
   const now = new Date().toISOString();
   transaction(() => {
+    const taken = overlappingFolder(spots);
+    if (taken) throw folderOverlap(taken);
     db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, data.name, 'folder.invalid', 1, '', 'not-sftp', 'local', seal('{}'), '/' + data.root, 0, 'connected', now, now);
     db.prepare("INSERT INTO storage_target_settings VALUES(?,'folder',?)").run(targetId, JSON.stringify({ path: checked.path, sameDisk: checked.sameDisk }));
     db.prepare("INSERT OR IGNORE INTO settings VALUES('backup_storage_target',?)").run(targetId);

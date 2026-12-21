@@ -1,10 +1,10 @@
 import { db,transaction,audit } from './db.js';
 import path from 'node:path';
-import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions } from './storage.js';
+import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile } from './storage.js';
 import { COPY_DAMAGED_ERROR } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
-import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary,locationOf } from './site-storage.js';
+import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary,locationOf,diskAliases } from './site-storage.js';
 import { recordChainLink,hasDependents } from './incremental.js';
 const now=()=>new Date().toISOString();
 const missing=error=>error.code==='ENOENT'||error.code===2;
@@ -88,8 +88,8 @@ export const deletionDeferred=(backupId,at=Date.now())=>Boolean(db.prepare('SELE
 export async function finishDeletion(backupId){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);if(!backup)return;
  if(deletionBlocked(backupId)){db.prepare('DELETE FROM retention_operations WHERE backup_id=?').run(backupId);return;}
- const kept=new Set(keptCopies(backupId).map(copy=>copy.target_id));
- try{if(await fileExists(backup.path))await removeFile(backup.path);}
+ const keptRows=keptCopies(backupId),kept=new Set(keptRows.map(copy=>copy.target_id));
+ try{if(await fileExists(backup.path)&&!await sharesMainFile(keptRows,backup.path))await removeFile(backup.path);}
  catch(error){
   if(keptByStorage(error)){keepForStorage(backupId);return {deferred:true,kept:true};}
   if(error?.code!=='EOBJECTLOCKED')throw error;deferDeletion(backupId,error.retainUntil);return {deferred:true};
@@ -157,7 +157,7 @@ export async function removeMainPackage(backupId,keptOn){
  if(!backup||mainRemoved(backupId)||!kept)return {removed:false};
  const sizes=[];
  for(const file of [backup.path,kept.path]){try{sizes.push(Number((await statFile(file)).size));}catch(error){return missing(error)?{removed:false,mismatch:true}:{removed:false};}}
- if(sizes[0]!==sizes[1])return {removed:false,mismatch:true};
+ if(sizes[0]!==sizes[1]||await sharesMainFile([{backup_id:backupId,target_id:keptOn,path:kept.path}],backup.path))return {removed:false,mismatch:true};
  if(db.prepare('INSERT OR IGNORE INTO storage_limit_operations VALUES(?,?,?,?)').run(backupId,targetIdOfPath(backup.path),keptOn,now()).changes!==1)return {removed:false};
  try{if(await fileExists(backup.path))await removeFile(backup.path);}
  catch(error){db.prepare('DELETE FROM storage_limit_operations WHERE backup_id=?').run(backupId);if(keptByStorage(error)||error?.code==='EOBJECTLOCKED')return {removed:false,refused:true};throw error;}
@@ -254,8 +254,9 @@ export function failCopy(copy,code,at=Date.now()){
  return transaction(()=>{
   const row=db.prepare("SELECT c.*,b.site_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.backup_id=? AND c.target_id=? AND c.status='copying'").get(copy.backup_id,copy.target_id);
   if(!row)return null;
-  const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at);
-  db.prepare("UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,file_owned=CASE WHEN ?='conflict' THEN 0 ELSE file_owned END,updated_at=? WHERE backup_id=? AND target_id=?").run(plan.status,attempts,first,plan.nextAttemptAt,COPY_ERRORS[reason],reason,now(),copy.backup_id,copy.target_id);
+  const attempts=row.attempts+1,first=row.first_failed_at??at,plan=copyRetryPlan(attempts,first,at),losesFile=['conflict','same_destination'].includes(reason);
+  const error=row.file_owned===1&&row.last_error===COPY_ERRORS.damaged&&!losesFile?COPY_ERRORS.damaged:COPY_ERRORS[reason];
+  db.prepare("UPDATE backup_copies SET status=?,attempts=?,first_failed_at=?,next_attempt_at=?,last_error=?,alerted=1,file_owned=CASE WHEN ? THEN 0 ELSE file_owned END,updated_at=? WHERE backup_id=? AND target_id=?").run(plan.status,attempts,first,plan.nextAttemptAt,error,losesFile?1:0,now(),copy.backup_id,copy.target_id);
   const detail={siteId:row.site_id,targetId:copy.target_id,targetName:targetNameOf(copy.target_id),reason,attempts};
   if(!row.alerted)audit('worker','backup.copy_failed',copy.backup_id,detail);
   if(plan.status==='gave_up')audit('worker','backup.copy_gave_up',copy.backup_id,detail);
@@ -293,6 +294,7 @@ export async function recoverInterruptedCopies(verify){
    const temporary=copy.path+'.partial';
    if(copyPathProblem(copy)){failCopy(copy,'conflict');result.failed++;continue;}
    if(await fileExists(copy.path)){
+    if(await copyIsMainFile(copy)){failCopy(copy,'same_destination');result.failed++;continue;}
     if(!await authenticateCopyFile(copy.path,copy,verify)){failCopy(copy,'conflict');result.failed++;continue;}
     await removeCopyFiles(copy,{partialOnly:true});
     completeCopy(copy,{adopted:true});result.adopted++;continue;
@@ -320,11 +322,12 @@ export const liveCopies=backupId=>db.prepare("SELECT * FROM backup_copies WHERE 
 async function removeIfPresent(file){try{await removeFile(file);}catch(error){if(!missing(error))throw error;}}
 const STORED_PATH=/^([a-z0-9]+):[^:/]*:(.*)$/s;
 const storedValue=file=>{const match=STORED_PATH.exec(String(file??''));return match?{mode:match[1],raw:match[2],value:path.posix.resolve('/',match[2])}:null;};
-const samePlace=(first,second)=>{if(first===second)return true;const a=locationOf(first),b=locationOf(second);return Boolean(a&&b&&a.kind===b.kind&&a.place===b.place);};
+const samePlace=(first,second)=>{if(first===second)return true;const a=locationOf(first),b=locationOf(second);return Boolean(a&&b&&a.kind!=='disk'&&a.kind===b.kind&&a.place===b.place);};
 function mainBackupAt(targetId,stored){
- const places=['env',...db.prepare('SELECT id FROM storage_targets').all().map(row=>row.id)].filter(id=>samePlace(id,targetId));
  const find=db.prepare('SELECT 1 FROM backups WHERE path=?');
- return places.some(id=>find.get(`${stored.mode}:${id==='env'?'':id}:${stored.value}`));
+ if(stored.mode==='folder'&&diskAliases(targetId,stored.value).some(file=>find.get(file)))return true;
+ const places=['env',...db.prepare('SELECT id FROM storage_targets').all().map(row=>row.id)].filter(id=>samePlace(id,targetId));
+ return places.some(id=>find.get(`${stored.mode}:${id}:${stored.value}`));
 }
 export function copyPathProblem(copy){
  const stored=storedValue(copy.path);
@@ -338,11 +341,37 @@ export function copyPathProblem(copy){
  return null;
 }
 export const copyFileOwned=copy=>copy.status==='verified'||(copy.file_owned===1&&copy.last_error!==COPY_ERRORS.conflict);
+const onDisk=file=>!isRemoteFile(String(file))||String(file).startsWith('folder:');
+async function diskStat(file){try{return await statFile(file);}catch(error){if(missing(error))return null;throw error;}}
+const identityKnown=attrs=>Number.isFinite(attrs?.ino)&&attrs.ino!==0&&Number.isFinite(attrs.dev);
+const sameFile=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+async function sharesMainFile(copies,mainPath){
+ for(const copy of copies){
+  try{if(await copyIsMainFile(copy))return true;}catch{if(sameLocation(copy.target_id,targetIdOfPath(mainPath)))return true;}
+ }
+ return false;
+}
+export async function copyIsMainFile(copy){
+ if(!onDisk(copy.path))return false;
+ const candidate=await diskStat(copy.path);if(!candidate)return false;
+ const main=db.prepare('SELECT path FROM backups WHERE id=?').get(copy.backup_id)?.path,removed=db.prepare('SELECT original_path FROM backup_main_removed WHERE backup_id=?').get(copy.backup_id)?.original_path;
+ const others=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND target_id<>? AND status<>'deleted'").all(copy.backup_id,copy.target_id).map(row=>row.path);
+ for(const file of new Set([main,removed,...others].filter(Boolean))){
+  if(!onDisk(file))continue;
+  const overlap=sameLocation(copy.target_id,targetIdOfPath(file));
+  let other;
+  try{other=await diskStat(file);}catch{if(overlap)return true;continue;}
+  if(!other)continue;
+  if(!identityKnown(candidate)||!identityKnown(other)){if(overlap)return true;continue;}
+  if(sameFile(candidate,other))return true;
+ }
+ return false;
+}
 export const releaseCopyFile=copy=>db.prepare('UPDATE backup_copies SET file_owned=0,updated_at=? WHERE backup_id=? AND target_id=?').run(now(),copy.backup_id,copy.target_id);
 export async function removeCopyFiles(copy,{partialOnly=false}={}){
  const whole=!partialOnly&&copyFileOwned(copy);
  let problem;
- try{problem=copyPathProblem(copy);}catch(error){if(whole)throw error;return null;}
+ try{problem=copyPathProblem(copy)??(await copyIsMainFile(copy)?'main_path':null);}catch(error){if(whole)throw error;return null;}
  if(problem)return problem;
  await removeIfPresent(copy.path+'.partial').catch(()=>{});
  if(whole)await removeIfPresent(copy.path);
