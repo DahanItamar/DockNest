@@ -26,10 +26,10 @@ test('online dump warnings: only for apps that asked, one per database that kept
 test('the Recovery Guide tells how to load a dump before the app starts', () => {
   const app = { folder: 'shop', name: 'Shop', kind: 'docker', composeFiles: [], configFiles: [] };
   const backup = { location: { targetId: 't', path: '/srv/backups/shop/backup_1.tar.gz.enc' }, fileName: 'backup_1.tar.gz.enc', containers: [{ name: 'shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }], chain: null };
-  const storage = { mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 22, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: 'example', root: '/srv/backups' }, reveal = revealer({});
-  const plain = restoreCommands({ app, backup, storage, reveal });
+  const storage = { id: 't', mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 22, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: 'example', root: '/srv/backups' }, reveal = revealer({});
+  const plain = restoreCommands({ app, backup, storages: [storage], reveal });
   assert.ok(!plain.some(step => step.text.includes('online dump')));
-  const steps = restoreCommands({ app, backup: { ...backup, dumps: ['shop-db'] }, storage, reveal });
+  const steps = restoreCommands({ app, backup: { ...backup, dumps: ['shop-db'] }, storages: [storage], reveal });
   const index = steps.findIndex(step => step.text.includes('saved shop-db as an online dump'));
   assert.ok(index > 0 && index === steps.length - 2, 'right before the app starts');
   assert.match(steps[index].command, /^sed -n '\/\^# Database dumps\/,\$p' package\/restore-guide\.md$/);
