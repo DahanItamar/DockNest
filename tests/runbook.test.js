@@ -274,7 +274,7 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   const DRIVE_TOKEN = 'ya29.fixture-drive-token', SMB_PASSWORD = 'fixture-smb-obscured';
   const disk = destination('USB disk', 'local', 'folder', { path: '/backups/usb', sameDisk: false }, '{}');
   const drive = destination('Team drive', 'rclone', 'rclone', { backend: 'drive', account: 'owner@example.invalid' }, JSON.stringify({ token: { access_token: DRIVE_TOKEN } }));
-  const share = destination('Office share', 'rclone', 'rclone', { backend: 'smb', host: 'nas.example.invalid', share: 'family-backups' }, JSON.stringify({ username: 'fixture-user', passwordObscured: SMB_PASSWORD }));
+  const share = destination('Office share', 'rclone', 'rclone', { backend: 'smb', host: 'nas.example.invalid', port: 1445, domain: 'FIXTUREHOME', share: 'family-backups' }, JSON.stringify({ username: 'fixture-user', passwordObscured: SMB_PASSWORD }));
   const container = name => [{ name: '/' + name, image: name + ':1', mounts: [{ type: 'bind', destination: '/data' }] }];
   const placed = (name, targetId, scheme, at = '2026-11-20T03:00:00.000Z') => {
     const siteId = site(name, { kind: 'docker', containers: [name.toLowerCase()], domains: [] }), made = backup(siteId, container(name.toLowerCase()), at);
@@ -295,7 +295,7 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   const response = await request('/runbook');
   assert.equal(response.status, 200);
   const page = await response.json(), text = JSON.stringify(page), app = name => page.guide.apps.find(item => item.name === name), commands = name => unfold(app(name).restore.independent.map(item => item.command).join('\n'));
-  for (const secret of [DRIVE_TOKEN, SMB_PASSWORD, 'fixture-user', 'nas.example.invalid', 'owner@example.invalid', 'family-backups']) assert.ok(!text.includes(secret), 'no login or address of a cloud drive');
+  for (const secret of [DRIVE_TOKEN, SMB_PASSWORD, 'fixture-user', 'nas.example.invalid', 'owner@example.invalid', 'family-backups', 'FIXTUREHOME']) assert.ok(!text.includes(secret), 'no login or address of a cloud drive');
   const mount = `/mnt/docknest-${disk.slice(0, 8)}`, driveRemote = `docknest-${drive.slice(0, 8)}`, shareRemote = `docknest-${share.slice(0, 8)}`;
   assert.ok(app('Photos').restore.independent.some(item => item.text.includes(mount) && item.text.includes('USB disk')), 'the folder is mounted on the new server first');
   assert.match(commands('Photos'), new RegExp(`^cp '?${mount}/docknest/BACKUP/web-1--${server}/${onDisk.siteId}/backup_\\S+--${onDisk.backupId}\\.tar\\.gz\\.enc'? '?/root/docknest-restore/`, 'm'));
@@ -312,6 +312,7 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   assert.ok(page.guide.startHere.storage.some(item => item.text.includes('USB disk') && item.text.includes('/backups/usb')), 'DockNest gets the same folder again');
   const withAddresses = buildGuide(await loadInventory(), { version: '3.0.0', appIds: [onShare.siteId], include: { addresses: true } });
   assert.match(unfold(withAddresses.apps[0].restore.independent.map(item => item.command).join('\n')), new RegExp(`rclone copyto '?${shareRemote}:family-backups/docknest/`));
+  assert.ok(withAddresses.apps[0].restore.independent.some(item => item.text.includes('the server nas.example.invalid, port 1445, domain FIXTUREHOME')));
   const pdfText = readText((await pdf({ apps: [onDisk.siteId, onDrive.siteId, onShare.siteId, mixedSite], include: { logins: true, addresses: true } })).bytes);
   for (const secret of [DRIVE_TOKEN, SMB_PASSWORD]) assert.ok(!pdfText.includes(secret), 'the PDF never prints a cloud drive login');
   assert.ok(pdfText.includes(mount) && pdfText.includes(driveRemote));
@@ -326,6 +327,12 @@ test('the page never shows a raw program error when the guide cannot be made', a
   const response = await request('/runbook'), body = await response.json();
   assert.equal(response.status, 500);
   assert.equal(body.error, 'DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.');
+  assert.ok(printed.includes('Recovery Guide could not be built (ERR_INVALID_URL)'), 'the log says what failed');
+  const failedPdf = await pdf({ apps: [broken] });
+  assert.equal(failedPdf.response.status, 500);
+  assert.equal(JSON.parse(failedPdf.bytes.toString()).error, 'The PDF could not be created. Nothing was saved. Try again.');
+  assert.ok(printed.includes('Recovery Guide PDF could not be built (ERR_INVALID_URL)'));
+  assert.ok(!printed.some(line => line.includes('Invalid URL')), 'never the error message, which may hold a path or a host');
   db.prepare('INSERT INTO site_archives VALUES(?,?)').run(broken, now());
   db.prepare("DELETE FROM storage_targets WHERE id='broken-target'").run();
 });

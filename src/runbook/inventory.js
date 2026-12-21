@@ -22,7 +22,7 @@ export const runbookState = () => db.prepare('SELECT * FROM runbook_state WHERE 
 
 function storageTarget(row, logins) {
   const settings = json(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(row.id)?.settings, null);
-  if (row.auth_type === 'rclone') return { id: row.id, name: row.name, mode: 'rclone', backend: settings?.backend ?? '', ...(settings?.backend === 'smb' ? { share: settings.share ?? '' } : {}), root: row.root };
+  if (row.auth_type === 'rclone') return { id: row.id, name: row.name, mode: 'rclone', backend: settings?.backend ?? '', ...(settings?.backend === 'smb' ? { share: settings.share ?? '', server: settings.host ?? '', ...(settings.port ? { serverPort: settings.port } : {}), ...(settings.domain ? { domain: settings.domain } : {}) } : {}), root: row.root };
   if (row.auth_type === 'local') return { id: row.id, name: row.name, mode: 'folder', folder: settings?.path ?? '', root: row.root };
   const mode = row.auth_type === 's3-access-key' ? 's3' : 'sftp';
   const base = mode === 's3'

@@ -4,7 +4,8 @@ async function csrfToken(){
 }
 export const PDF_FAILED='The PDF could not be created. Nothing was saved. Try again.';
 export const GUIDE_FAILED='DockNest could not put the Recovery Guide together. Nothing was changed. Try again, and if it keeps failing, check the DockNest log.';
-export const loadError=e=>e.status>=400&&e.status<500&&e.status!==422&&e.message?e.message:GUIDE_FAILED;
+export const GUIDE_UNREACHABLE='DockNest did not answer. Check your connection to it, then try again.';
+export const loadError=e=>!e.status?GUIDE_UNREACHABLE:e.status>=400&&e.status<500&&e.status!==422&&e.message?e.message:GUIDE_FAILED;
 export function pdfBody({apps,include}){
  return {apps,include:{addresses:!!include.addresses,logins:!!include.logins,commands:!!include.commands,tests:!!include.tests,schedules:!!include.schedules,notes:!!include.notes,appNotes:!!include.appNotes}};
 }

@@ -25,7 +25,7 @@ async function open(theme,width,{role='admin',kind='ok',pdf,loadFails=false,load
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{name:'Person',role},serverTime:now,idleExpiresAt:now+1800000,absoluteExpiresAt:now+28800000}}));
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
- await page.route('**/api/runbook',r=>loadFails?r.fulfill(loadFailure):r.fulfill({json:data??page_data(kind)}));
+ await page.route('**/api/runbook',r=>loadFails?(loadFailure==='offline'?r.abort('internetdisconnected'):r.fulfill(loadFailure)):r.fulfill({json:data??page_data(kind)}));
  await page.route('**/api/runbook/notes',r=>{calls.notes.push(r.request().postDataJSON());r.fulfill({json:{saved:true}})});
  await page.route('**/api/auth/reauth',r=>{calls.reauth.push(r.request().postDataJSON());reauthFails?r.fulfill({status:401,json:{error:'bad'}}):r.fulfill({json:{ok:true}})});
  await page.route('**/api/runbook/pdf',async r=>{const body=r.request().postDataJSON();calls.pdf.push(body);await (pdf?.(r,body,calls)??r.fulfill({status:200,contentType:'application/pdf',headers:{'Content-Disposition':'attachment; filename="recovery-guide.pdf"'},body:Buffer.from('%PDF-1.7 fixture')}))});
@@ -189,6 +189,16 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  const page=await open('light',1280,{loadFails:true});
  await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
+ await page.close();
+}
+
+for(const theme of ['light','dark']){
+ const page=await open(theme,1280,{loadFails:true,loadFailure:'offline'});
+ await page.getByText('The Recovery Guide could not be loaded',{exact:true}).waitFor();
+ await page.getByText('DockNest did not answer. Check your connection to it, then try again.',{exact:true}).waitFor();
+ assert.equal(await page.getByText(/could not put the Recovery Guide together|Failed to fetch/).count(),0,'a lost connection is not reported as a broken guide');
+ await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
+ await noOverflow(page,'offline');await shot(page,'offline',theme,1280,false);
  await page.close();
 }
 

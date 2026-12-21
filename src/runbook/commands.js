@@ -1,15 +1,15 @@
 import path from 'node:path';
 import { backupRoot } from '../backup-layout.js';
 import { commandFits } from './pdf.js';
-import { RCLONE_VERSION, RCLONE_SHA256 } from '../storage/rclone-pin.js';
-import { BACKENDS, backendLabel } from '../storage/rclone-errors.js';
+import { RCLONE_VERSION, RCLONE_SHA256, RCLONE_SHA256_ARM64 } from '../storage/rclone-pin.js';
+import { BACKENDS } from '../storage/rclone-errors.js';
 
 export const REPOSITORY = 'https://github.com/DahanItamar/DockNest.git';
 export const KIT = '/root/docknest-kit';
 export const RESTORE_ROOT = '/root/docknest-restore';
 export const PLACEHOLDERS = Object.freeze({
   storageAddress: '<storage-address>', storagePort: '<storage-port>', storageUser: '<storage-user>', storagePassword: '<storage-password>',
-  storageBucket: '<storage-bucket>', storageAccessKey: '<storage-access-key>', storageSecretKey: '<storage-secret-key>', storageShare: '<storage-share>',
+  storageBucket: '<storage-bucket>', storageAccessKey: '<storage-access-key>', storageSecretKey: '<storage-secret-key>', storageShare: '<storage-share>', folderDevice: '<disk-or-share>',
 });
 
 export function quote(value) {
@@ -64,6 +64,7 @@ const OWNER = pythonFunction('owner', [
 
 export function revealer({ addresses = false, logins = false } = {}) {
   return {
+    addresses,
     address: (value, placeholder = PLACEHOLDERS.storageAddress) => (addresses ? value : placeholder),
     login: (value, placeholder) => (logins ? value : placeholder),
   };
@@ -112,30 +113,40 @@ export function trustCommand(storage, reveal) {
 export const trusted = (storage, reveal) => (storage.mode === 'sftp' ? [{ text: "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.", command: trustCommand(storage, reveal) }] : []);
 export const storageCheckCommand = (storage, reveal) => fetchCommand(storage, storage.mode === 's3' ? { query: '?list-type=2&max-keys=20' } : { path: backupRoot(storage.root) + (storage.mode === 'folder' ? '' : '/') }, null, reveal);
 
-const RCLONE_FILES = '/root/rclone-download', RCLONE_ZIP = `rclone-v${RCLONE_VERSION}-linux-amd64`;
+const RCLONE_FILES = '/root/rclone-download', RCLONE_NAME = `rclone-v${RCLONE_VERSION}-linux-`;
+const RCLONE_KINDS = { drive: 'Google Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', webdav: 'a WebDAV server', smb: 'an SMB share' };
+const smbSignIn = (storage, reveal) => {
+  if (!reveal.addresses) return ` Enter the same server, port, domain, user name and password DockNest used. In the commands below, replace ${PLACEHOLDERS.storageShare} with the name of the share.`;
+  const details = [`the server ${storage.server}`, ...(storage.serverPort ? [`port ${storage.serverPort}`] : []), ...(storage.domain ? [`domain ${storage.domain}`] : [])];
+  return ` Enter ${details.join(', ')}, and the same user name and password DockNest used.`;
+};
 const RCLONE_SIGN_IN = {
-  drive: ' When it asks for the scope, choose full access to all files, so rclone sees the files DockNest wrote.',
-  onedrive: ' Choose the same drive DockNest used.',
-  webdav: ' Enter the same address, vendor, user name and password DockNest used.',
-  smb: ' Enter the same server, user name and password DockNest used.',
+  drive: () => ' When it asks for the scope, choose read-only access to all files (drive.readonly). That is enough to list and download the backups DockNest wrote. Answer No when it asks about a Shared Drive.',
+  onedrive: () => ' Choose the same drive DockNest used.',
+  webdav: () => ' Enter the same address, vendor, user name and password DockNest used.',
+  smb: smbSignIn,
 };
 const rcloneInstall = () => ({
-  text: `Install rclone ${RCLONE_VERSION}, the tool DockNest used for cloud drives and network shares, and check it is the published file. This is the build for x86-64 (amd64) servers. If the check does not print OK, stop.`,
+  text: `Install rclone ${RCLONE_VERSION}, the tool DockNest used for cloud drives and network shares, and check it is the published file. It picks the build for this server, x86-64 or arm64. If it says the server is neither, or the check does not print OK, stop.`,
   command: [
     command('mkdir', '-p', '-m', '0700', RCLONE_FILES),
-    command('docker', 'run', '--rm', '--user', '0:0', '-v', `${RCLONE_FILES}:${RCLONE_FILES}`, '-w', RCLONE_FILES, CURL, '--fail', '--silent', '--show-error', '--location', '--output', 'rclone.zip', `https://downloads.rclone.org/v${RCLONE_VERSION}/${RCLONE_ZIP}.zip`),
-    command('echo', `${RCLONE_SHA256}  ${RCLONE_FILES}/rclone.zip`, raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'python3', '-m', 'zipfile', '-e', `${RCLONE_FILES}/rclone.zip`, RCLONE_FILES, raw('&&'), 'install', '-m', '0755', `${RCLONE_FILES}/${RCLONE_ZIP}/rclone`, '/usr/local/bin/rclone'),
+    command('rm', '-f', `${RCLONE_FILES}/rclone.zip`),
+    command(assign('rclone_amd64', raw(RCLONE_SHA256))),
+    command(assign('rclone_arm64', raw(RCLONE_SHA256_ARM64))),
+    ['case "$(uname -m)" in', '  x86_64|amd64) arch=amd64 sum=$rclone_amd64 ;;', '  aarch64|arm64) arch=arm64 sum=$rclone_arm64 ;;', "  *) arch= sum= ; echo 'This server is not x86-64 or arm64. Stop here.' ;;", 'esac'].join('\n'),
+    command('test', '-n', raw('"$arch"'), raw('&&'), 'docker', 'run', '--rm', '--user', '0:0', '-v', `${RCLONE_FILES}:${RCLONE_FILES}`, '-w', RCLONE_FILES, CURL, '--fail', '--silent', '--show-error', '--location', '--output', 'rclone.zip', join(`https://downloads.rclone.org/v${RCLONE_VERSION}/${RCLONE_NAME}`, raw('$arch'), '.zip')),
+    command('echo', join(raw('$sum'), `  ${RCLONE_FILES}/rclone.zip`), raw('|'), 'sha256sum', '-c', '-', raw('&&'), 'python3', '-m', 'zipfile', '-e', `${RCLONE_FILES}/rclone.zip`, RCLONE_FILES, raw('&&'), 'install', '-m', '0755', join(`${RCLONE_FILES}/${RCLONE_NAME}`, raw('$arch'), '/rclone'), '/usr/local/bin/rclone'),
   ].join('\n'),
 });
 export function reach(storage, reveal) {
   if (storage.mode === 'sftp') return trusted(storage, reveal);
   if (storage.mode === 'folder') return [
-    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server and mount it at ${folderMount(storage)}.`, command: command('mkdir', '-p', folderMount(storage)) },
+    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server. Mount it read-only, so the folder DockNest used is at ${folderMount(storage)} and nothing on it can change. Replace ${PLACEHOLDERS.folderDevice} with the disk or share. If that folder is inside the disk, mount the disk somewhere else, then bind that folder to ${folderMount(storage)} with mount --bind -o ro.`, command: [command('mkdir', '-p', folderMount(storage)), command('mount', '-o', 'ro', PLACEHOLDERS.folderDevice, folderMount(storage))].join('\n') },
     { text: `Check that it is the right disk. This lists the backup folder of ${storage.name}.`, command: storageCheckCommand(storage, reveal) },
   ];
   if (storage.mode === 'rclone') return [
     rcloneInstall(),
-    { text: `Connect rclone to ${storage.name} (${backendLabel(storage.backend)}). Choose New remote and name it ${storageHandle(storage)}. It asks you to sign in. This guide holds no login for it.${RCLONE_SIGN_IN[storage.backend] ?? ''}${BACKENDS[storage.backend]?.oauth ? ' On a server without a web browser, answer No when it offers to open one and follow what it prints.' : ''}`, command: command('rclone', 'config') },
+    { text: `Connect rclone to ${storage.name} (${RCLONE_KINDS[storage.backend] ?? 'a cloud drive'}). Choose New remote and name it ${storageHandle(storage)}. It asks you to sign in. This guide holds no login for it.${RCLONE_SIGN_IN[storage.backend]?.(storage, reveal) ?? ''}${BACKENDS[storage.backend]?.oauth ? ' On a server without a web browser, answer No when it offers to open one and follow what it prints.' : ''}`, command: command('rclone', 'config') },
     { text: `Check that rclone reaches ${storage.name}. This lists its backup folder.`, command: storageCheckCommand(storage, reveal) },
   ];
   return [];
@@ -171,7 +182,7 @@ export function installCommands({ version, kit, storage, reveal, emergency = nul
       { text: 'Put the master key and the database in place.', command: [command('cp', `${KIT}/master.key`, 'data/master.key'), command('docker', 'volume', 'create', 'docknest_state'), command('docker', 'run', '--rm', '-v', 'docknest_state:/data', '-v', `${KIT}:/kit:ro`, 'node:24-bookworm-slim', 'sh', '-c', 'cp /kit/state.sqlite /data/state.sqlite && chown 1000:1000 /data/state.sqlite')].join('\n') },
     );
   }
-  steps.push({ text: 'Start DockNest. It gets its HTTPS certificate by itself.', command: command('docker', 'compose', '--profile', 'https', 'up', '-d', '--build') });
+  steps.push({ text: 'Start DockNest. It gets its HTTPS certificate by itself. If you run your own HTTPS reverse proxy, leave out --profile https.', command: command('docker', 'compose', '--profile', 'https', 'up', '-d', '--build') });
   return steps;
 }
 

@@ -94,7 +94,7 @@ test('install: the release tag of this version, the kit opened and put in place,
   assert.match(split, /^node emergency-open\.js open \. \/root\/docknest-kit-files\/opened$/m);
   assert.match(split, /recovery-kit\.js restore \/root\/docknest-kit-files\/opened\/docknest-recovery\.dkit \/root\/docknest-kit \/root\/docknest-kit-files\/opened\/recovery-passphrase\.txt$/m);
   assert.ok(!split.includes('nano /root/docknest-kit-files/recovery.passphrase'), 'with the split, the tool gives the passphrase file');
-  assert.deepEqual(installCommands({ version: '3.0.0', kit: null, storage: null, reveal: hidden }).map(item => item.text).slice(-1), ['Start DockNest. It gets its HTTPS certificate by itself.']);
+  assert.deepEqual(installCommands({ version: '3.0.0', kit: null, storage: null, reveal: hidden }).map(item => item.text).slice(-1), ['Start DockNest. It gets its HTTPS certificate by itself. If you run your own HTTPS reverse proxy, leave out --profile https.']);
 });
 
 test('restore a Compose project: download, decrypt, images, data folders, Compose files, then up', needsShell, () => {
@@ -201,11 +201,13 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   const steps = restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[2], fileName: 'backup_3--inc.tar.gz.enc', chain }, storages: [sftp, folder, drive], reveal: hidden }), text = all(steps);
   syntax(text);
   for (const line of steps.flatMap(item => item.command.split('\n'))) assert.ok(commandFits(line), line);
-  assert.deepEqual(steps.slice(0, 6).map(item => item.text.split('.')[0]), ['Connect the disk or network share behind the local folder USB disk to this server and mount it at /mnt/docknest-f0f0f0f0', 'Check that it is the right disk', 'Install rclone 1', 'Connect rclone to Team drive (Google Drive)', 'Check that rclone reaches Team drive', 'Make a private folder for this app and download its backup into it']);
-  assert.match(steps[3].text, /name it docknest-d1d1d1d1\. .*This guide holds no login for it\. .*full access/);
+  assert.deepEqual(steps.slice(0, 6).map(item => item.text.split('.')[0]), ['Connect the disk or network share behind the local folder USB disk to this server', 'Check that it is the right disk', 'Install rclone 1', 'Connect rclone to Team drive (Google Drive)', 'Check that rclone reaches Team drive', 'Make a private folder for this app and download its backup into it']);
+  assert.match(steps[0].text, /Mount it read-only, so the folder DockNest used is at \/mnt\/docknest-f0f0f0f0 /);
+  assert.match(text, /^mount -o ro '<disk-or-share>' \/mnt\/docknest-f0f0f0f0$/m);
+  assert.match(steps[3].text, /^Connect rclone to Team drive \(Google Drive\)\. .*name it docknest-d1d1d1d1\. .*This guide holds no login for it\. .*read-only access to all files \(drive\.readonly\)\. .*Answer No when it asks about a Shared Drive\./);
   assert.match(text, /^cp \/mnt\/docknest-f0f0f0f0\/docknest\/BACKUP\/s\/backup_1--full\.tar\.gz\.enc \/root\/docknest-restore\/shop--abc\/backup_1--full\.tar\.gz\.enc$/m);
   assert.equal(text.match(/^rclone copyto /gm).length, 2);
-  assert.match(text, /^echo '[0-9a-f]{64}  \/root\/rclone-download\/rclone\.zip' \| sha256sum -c - && python3 -m zipfile -e /m, 'rclone is installed only after its checksum matches');
+  assert.match(text, /^echo "\$sum  \/root\/rclone-download\/rclone\.zip" \| sha256sum -c - && python3 -m zipfile -e /m, 'rclone is installed only after its checksum matches');
   assert.ok(!text.includes('--hostpubsha256') && !text.includes('sftp://'));
   assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup into it.');
   assert.throws(() => restoreCommands({ app: compose, backup: composeBackup, storages: [folder], reveal: hidden }), /does not know/);
@@ -215,6 +217,23 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   const emergency = all(installCommands({ version: '3.0.0', kit: { targetId: drive.id, path: '/docknest/BACKUP/docknest-recovery/k.dkit' }, storage: drive, reveal: hidden, emergency: { kit: { targetId: drive.id, path: '/docknest/BACKUP/docknest-recovery/emergency/e.dkem' } } }));
   syntax(emergency);
   assert.match(emergency, /^rclone copyto docknest-d1d1d1d1:docknest\/BACKUP\/docknest-recovery\/emergency\/emergency-open\.js \/root\/docknest-kit-files\/emergency\/emergency-open\.js$/m);
+});
+
+test('rclone: the build for this server is chosen by uname, an unknown machine stops before any download, and SMB details follow the addresses option', needsShell, () => {
+  const drive = { id: 'd1d1d1d1-2222', mode: 'rclone', name: 'Team drive', backend: 'drive', root: '/' };
+  const install = restoreCommands({ app: compose, backup: { ...composeBackup, location: { targetId: drive.id, path: '/BACKUP/x.enc' } }, storages: [drive], reveal: hidden })[0].command;
+  for (const line of install.split('\n')) assert.ok(commandFits(line), line);
+  const run = machine => spawnSync('sh', ['-c', [`uname() { echo ${machine}; }`, "docker() { echo \"download $*\"; }", "sha256sum() { read -r sum file; echo \"sum=$sum\"; return 1; }", "mkdir() { :; }", "rm() { :; }", install].join('\n')], { encoding: 'utf8' }).stdout;
+  assert.match(run('x86_64'), /download .*rclone-v1\.76\.0-linux-amd64\.zip\nsum=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7\n$/);
+  assert.match(run('aarch64'), /download .*rclone-v1\.76\.0-linux-arm64\.zip\nsum=ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78\n$/);
+  const other = run('riscv64');
+  assert.match(other, /This server is not x86-64 or arm64\. Stop here\./);
+  assert.ok(!/^download /m.test(other), 'nothing is downloaded on another machine');
+  const smb = { id: 'e2e2e2e2-3333', mode: 'rclone', name: 'Office share', backend: 'smb', share: 'family', server: 'nas.example.invalid', serverPort: 1445, domain: 'HOME', root: '/' };
+  const connect = reveal => restoreCommands({ app: compose, backup: { ...composeBackup, location: { targetId: smb.id, path: '/BACKUP/x.enc' } }, storages: [smb], reveal })[1].text;
+  assert.match(connect(hidden), /^Connect rclone to Office share \(an SMB share\)\. .*Enter the same server, port, domain, user name and password DockNest used\. In the commands below, replace <storage-share> with the name of the share\.$/);
+  assert.ok(!/nas\.example|1445|HOME/.test(connect(hidden)));
+  assert.match(connect(revealer({ addresses: true })), /Enter the server nas\.example\.invalid, port 1445, domain HOME, and the same user name and password DockNest used\.$/);
 });
 
 test('fuzz: any names, paths and images give lines that fit the box, parse in a shell and read back the same', needsShell, () => {

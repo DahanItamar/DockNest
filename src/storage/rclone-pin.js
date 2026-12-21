@@ -1,3 +1,4 @@
 export const RCLONE_VERSION='1.76.0';
 export const RCLONE_SHA256='b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7';
+export const RCLONE_SHA256_ARM64='ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78';
 export const RCLONE_MINIMUM={major:1,minor:70};

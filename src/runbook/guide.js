@@ -107,7 +107,7 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
         'Open DockNest and sign in with an administrator account.',
         'Open Storage. Each backup storage should say Connected.',
         'If one does not, choose it, enter its login details and test the connection.',
-        ...inventory.storage.filter(storage => storage.mode === 'folder').map(storage => step(`${storage.name} is a local folder. Mount the same disk into DockNest${storage.folder ? ` at ${storage.folder}` : ''} again: add it and DOCKNEST_LOCAL_STORAGE to compose.override.yaml as on the old server, start DockNest again, then choose Test on ${storage.name}.`, 'docker compose --profile https up -d', include)),
+        ...inventory.storage.filter(storage => storage.mode === 'folder').map(storage => step(`${storage.name} is a local folder. Mount the same disk into DockNest${storage.folder ? ` at ${storage.folder}` : ''} again: add it and DOCKNEST_LOCAL_STORAGE to compose.override.yaml as on the old server, start DockNest again (leave out --profile https if you run your own HTTPS reverse proxy), then choose Test on ${storage.name}.`, 'docker compose --profile https up -d', include)),
         ...(mainStorage ? [...trusted(mainStorage, reveal).map(item => step(item.text, item.command, include)), ...(['rclone', 'folder'].includes(mainStorage.mode) ? [] : [step(`Check from the server that ${mainStorage.name} answers. This lists its backup folder.`, storageCheckCommand(mainStorage, reveal), include)])] : []),
       ].map(item => (typeof item === 'string' ? { text: item } : item)),
     },
