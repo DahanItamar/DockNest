@@ -7,10 +7,10 @@ const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5173', shots = proce
 if (shots) await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
 const iso = minutesAgo => new Date(Date.now() - minutesAgo * 60000).toISOString();
-const servers = [{ id: 'server-a', name: 'server-a' }, { id: 'server-b', name: 'server-b' }];
-const sites = [['wiki', 'server-a'], ['shop-db', 'server-b'], ['photos', 'server-a'], ['reports', 'server-b'], ['blog', 'server-b']].map(([name, serverId]) => ({ id: name, serverId, name, config: { kind: 'docker', containers: [name] } }));
-const job = (siteId, status, stage, age) => ({ id: 'job-' + siteId, siteId, type: 'backup', status, stage, createdAt: iso(age), details: {} });
-const jobs = [job('wiki', 'running', 'copying', 20), job('shop-db', 'running', 'copying', 20), job('photos', 'queued', 'queued', 10), job('reports', 'queued', 'queued', 10), job('blog', 'completed', 'completed', 50)];
+const servers = ['server-a', 'server-b', 'server-c', 'server-d'].map(id => ({ id, name: id }));
+const sites = [['wiki', 'server-a'], ['shop-db', 'server-b'], ['photos', 'server-a'], ['reports', 'server-b'], ['blog', 'server-b'], ['mail', 'server-c'], ['notes', 'server-d']].map(([name, serverId]) => ({ id: name, serverId, name, config: { kind: 'docker', containers: [name] } }));
+const job = (siteId, status, stage, age, type = 'backup', details = {}) => ({ id: 'job-' + siteId, siteId, type, status, stage, createdAt: iso(age), details });
+const jobs = [job('wiki', 'running', 'copying', 20), job('shop-db', 'running', 'copying', 20), job('photos', 'queued', 'queued', 10), job('reports', 'queued', 'queued', 10), job('blog', 'completed', 'completed', 50), job('mail', 'move_queued', 'queued', 15, 'move', { sourceServerId: 'server-a', targetServerId: 'server-d' }), job('notes', 'queued', 'queued', 5)];
 const state = { servers, sites, policies: [], jobs, backups: [], audit: [], storage: { used: 0, total: 1e12 } };
 const errors = [];
 for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (const maxJobs of [2, 1]) {
@@ -33,16 +33,22 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await page.getByText('wiki').first().waitFor();
   const notice = page.getByRole('status').filter({ hasText: 'running' });
   if (maxJobs === 2) {
-    await notice.getByText('2 running, 2 waiting').waitFor();
+    await notice.getByText('2 running, 4 waiting').waitFor();
     await notice.getByText('Backups at the same time is set to 2. Each server runs one job at a time. Change it in Backup defaults.').waitFor();
-    await page.getByText('After wiki on server-a', { exact: true }).waitFor();
+    await page.getByText('After wiki on server-a', { exact: true }).first().waitFor();
+    assert.equal(await page.getByText('After wiki on server-a', { exact: true }).count(), 2, 'the move waits for the job on its first server');
     await page.getByText('After shop-db on server-b', { exact: true }).waitFor();
-    assert.equal(await page.getByText(/^After /).count(), 2, 'only waiting jobs name what they wait for');
+    const moveWait = page.locator('.job-wait').filter({ hasText: 'Waiting for the move of mail to start' });
+    await moveWait.waitFor();
+    assert.equal(await moveWait.locator('span[dir="auto"]').textContent(), 'mail');
+    assert.equal(await page.getByText(/^After /).count(), 3, 'only waiting jobs name what they wait for');
+    assert.equal(await page.getByText(/^Waiting for the move of /).count(), 1, 'a job on the second server names the move that waits for the first');
     if (shots) await page.screenshot({ path: path.join(shots, `jobs-notice-${width}-${scheme}.png`) });
   } else {
     await page.waitForTimeout(200);
     assert.equal(await notice.count(), 0, 'with one at a time the Jobs page looks as before');
     assert.equal(await page.getByText(/^After /).count(), 0);
+    assert.equal(await page.getByText(/^Waiting for the move of /).count(), 0);
   }
   await context.close();
 }

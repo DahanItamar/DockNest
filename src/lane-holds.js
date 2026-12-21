@@ -3,7 +3,7 @@ import { db } from './db.js';
 import { LEASE_NAME } from './worker-lease.js';
 
 const FIRST = 'lane_hold:', AFTER = 'lane_hold;';
-export const LANE_HELD = serverExprs => `EXISTS(SELECT 1 FROM settings h JOIN worker_lease hw ON hw.name='${LEASE_NAME}' AND hw.holder=json_extract(h.value,'$.holder') AND hw.expires_at>CAST(strftime('%s','now') AS INTEGER)*1000 WHERE h.key>='${FIRST}' AND h.key<'${AFTER}' AND json_extract(h.value,'$.serverId') IN (${serverExprs}))`;
+export const LANE_HELD = serverExprs => `EXISTS(SELECT 1 FROM settings h JOIN worker_lease hw ON hw.name='${LEASE_NAME}' AND hw.holder=json_extract(h.value,'$.holder') WHERE h.key>='${FIRST}' AND h.key<'${AFTER}' AND json_extract(h.value,'$.serverId') IN (${serverExprs}))`;
 export const laneHeld = serverId => Boolean(db.prepare(`SELECT ${LANE_HELD('?')} AS held`).get(String(serverId)).held);
 export const clearLaneHolds = () => db.prepare('DELETE FROM settings WHERE key>=? AND key<?').run(FIRST, AFTER).changes;
 

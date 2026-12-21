@@ -257,6 +257,16 @@ test('server cleanup refuses while a finished job still works on the server, and
   assert.equal(busyReason(serverId), null);
   assert.equal(clearLaneHolds(), 1, 'the next worker clears it at start');
   crashed.resolve(); await stale;
+  const stalled = deferred();
+  const slow = holdingJob(async () => { await stalled.promise; }, holder)({ site_id: siteRow(serverId, 'slow'), details: '{}' });
+  db.prepare('UPDATE worker_lease SET expires_at=? WHERE holder=?').run(Date.now() - 1000, holder);
+  assert.equal(busyReason(serverId), 'A job is still finishing on this server.', 'a worker that stalls past its lease still holds the server');
+  const successor = randomUUID();
+  assert.ok(acquireLease(db, successor, { ttl: 3600000 }).takeover);
+  assert.equal(busyReason(serverId), null, 'once another worker takes the lease the old holds stop counting');
+  releaseLease(db, successor);
+  stalled.resolve(); await slow;
+  acquireLease(db, holder, { ttl: 3600000 });
   releaseLease(db, holder);
   const unleased = deferred();
   const orphan = holdingJob(async () => { await unleased.promise; }, holder)({ site_id: siteRow(serverId, 'orphan'), details: '{}' });

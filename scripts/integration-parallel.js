@@ -33,7 +33,7 @@ export async function runParallelScenario({ run, until, hosts, servers, db, reco
     db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'site-move','move_queued','queued',?,?)").run(moveJob, holder, new Date(Date.now() + 1000).toISOString(), JSON.stringify({ moveId: randomUUID(), sourceServerId: servers[0].id, targetServerId: servers[1].id }));
     const lateJob = randomUUID();
     db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,'{}')").run(lateJob, lateSite, new Date(Date.now() + 2000).toISOString());
-    assert.ok(acquireLease(db, lease).acquired, 'the scenario holds the worker lease');
+    assert.ok(acquireLease(db, lease, { ttl: 3600000 }).acquired, 'the scenario holds the worker lease');
     const spans = {}, running = new Map(), lanes = laneWork(lease);
     let moveClaimedAt = null, overlap = false, lateClaimed = false;
     const deadline = Date.now() + 900000;
