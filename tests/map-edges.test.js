@@ -53,6 +53,6 @@ test('the layout draws every kind of line with the new curves, in the automatic 
   for (const l of [layoutMap(servers, sites, opts), layoutMap(servers, sites, { ...opts, positions: { 'site:x': { x: 900, y: 40 } } })]) {
     for (const p of [...l.paths, ...l.backupPaths, ...l.domainPaths.filter(d => !d.stub)]) assert.match(p.d, /^M[-\d. ]+ (C|L|[-\d. ]+L)/, p.id + ': ' + p.d);
     assert.ok(l.paths.every(p => !/ Q| L[-\d. ]+ L/.test(p.d.replace(/^M\S+ \S+ L\S+ \S+$/, ''))) || l.custom, 'no right-angle elbows in the automatic layout');
-    for (const p of l.linkPaths) assert.match(p.d, /^M[-\d. ]+ C/);
+    for (const p of l.linkPaths) assert.match(p.d, l.custom && ['site:x', 'site:y'].some(k => l.keys[k].x !== l.autos[k].x || l.keys[k].y !== l.autos[k].y) ? /^M[-\d. ]+ L/ : /^M[-\d. ]+ C/);
   }
 });

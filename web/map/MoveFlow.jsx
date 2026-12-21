@@ -4,9 +4,9 @@ import {LinkedLines,LinkedImpact} from '../linked/LinkedWarning.jsx';
 import {FINISHED,STOP_POLLING,BUSY_WORD,duration,why,warningText,friendly,ackNotes,PACKAGE_NAME,installChecks,jobSteps,jobState} from './moves-client.js';
 import {isDomainWarning} from './domains-model.js';
 
-export function Sheet({title,labelId,onClose,children,actions,className,fixedHead}){
+export function Sheet({title,labelId,onClose,children,actions,className,fixedHead,focusFirst}){
  const ref=useRef(null);
- useEffect(()=>{const d=ref.current;if(d&&!d.open){d.showModal();d.querySelector('h2')?.focus()}return()=>{if(d?.open)d.close()}},[]);
+ useEffect(()=>{const d=ref.current;if(d&&!d.open){d.showModal();(focusFirst&&d.querySelector(focusFirst)||d.querySelector('h2'))?.focus()}return()=>{if(d?.open)d.close()}},[]);
  function trap(e){
   if(e.key!=='Tab')return;
   const items=[...ref.current.querySelectorAll('button,input,a[href],select,textarea,[tabindex]')].filter(el=>!el.disabled&&el.tabIndex>=0&&el.offsetParent!==null);

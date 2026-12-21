@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {AlertPanel,StatusLabel} from './system.jsx';
 import {validDefaults,BackupDefaultsDialog} from './backup-defaults.jsx';
 import {ScheduleChoice,choiceOf,choiceValid,choiceSet,sameSet,withDefaults} from './schedule-choice.jsx';
@@ -8,7 +8,8 @@ import './incremental/incremental.css';
 export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,onSaved,onSessionExpired}){
  const isStatic=site.config?.kind==='static';
  const [data,setData]=useState(null),[value,setValue]=useState(null),[defaults,setDefaults]=useState(null),[editDefaults,setEditDefaults]=useState(false),[loadError,setLoadError]=useState('');
- const [tries,setTries]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(null);
+ const [tries,setTries]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(null),form=useRef(null),ready=Boolean(value);
+ useEffect(()=>{if(ready)form.current?.querySelector(policy?.zoneUnknown?'.bd-zone select':'input:checked,select,input:not([type=radio])')?.focus()},[ready]);
  useEffect(()=>{
   let alive=true;setLoadError('');
   Promise.all([api('/settings/backup-defaults').catch(()=>null),isStatic?{enabled:false,interval:DEFAULT_BACKUPS-1}:client.get(site.id)]).then(([defaults,incremental])=>{
@@ -36,7 +37,7 @@ export function AppScheduleDialog({api,client,site,policy,canChooseType,onClose,
    onSaved(data.enabled&&!incremental?'Schedule saved. The next backup will be full.':'Schedule saved.');
   }catch(failure){failed(failure)}finally{setBusy(false)}
  }
- return <form className="modal-body site-wizard inc-form" onSubmit={save} noValidate>
+ return <form ref={form} className="modal-body site-wizard inc-form" onSubmit={save} noValidate>
   <p className="t-caption app-schedule-intro">Schedule for <b dir="auto">{site.name}</b>. Old backups are deleted only after a new backup succeeds and is verified.</p>
   {policy?.zoneUnknown&&<AlertPanel variant="warning" title="Choose a time zone">This server does not know the saved time zone <bdi dir="auto">{policy.timezone}</bdi>, so backups of this app are paused. Choose a time zone below, then save.</AlertPanel>}
   <ScheduleChoice id="app-schedule" startOpen={Boolean(policy?.zoneUnknown)} api={api} value={value} onChange={setValue} canChooseType={canChooseType} fullOnly={isStatic} disabled={busy} nextFull={!data.enabled||data.fullNext} onChangeDefaults={canChooseType&&defaults?()=>setEditDefaults(true):undefined}/>

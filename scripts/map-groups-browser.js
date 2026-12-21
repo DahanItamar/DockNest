@@ -136,6 +136,7 @@ try{
   await bar.getByRole('button',{name:'Group them'}).click();
   const dialog=page.getByRole('dialog',{name:'New group'});
   await dialog.getByText('2 apps: wiki, blog').waitFor();
+  assert.equal(await dialog.getByLabel('Group name').evaluate(element=>element===document.activeElement),true,'the group name field has the first focus');
   await picture(page,'groups-new-dialog.png');
   {const box=await dialog.boundingBox(),body=await dialog.locator('.map-dialog-body').evaluate(e=>e.scrollHeight),foot=await dialog.locator('.map-dialog-foot').evaluate(e=>e.getBoundingClientRect().height);assert.ok(box.height<=body+foot+2,'the New group dialog is sized to its content, not 600px tall ('+box.height+' for '+(body+foot)+')')}
   await dialog.getByLabel('Group name').fill('media');

@@ -292,7 +292,7 @@ try {
     await nav(page, 'Storage');
     const card = page.locator('.storage-card', { hasText: 'Google Drive needs you to sign in again' });
     await card.waitFor().catch(async e => { if (shots) await page.screenshot({ path: join(shots, 'debug.png'), fullPage: true }); throw e; });
-    assert.equal(await card.getByRole('button', { name: 'Use for new backups' }).count(), 0);
+    assert.equal(await card.getByRole('button', { name: 'Use for backups' }).count(), 0);
     await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await shot(page, 'D4-reconnect', scheme, width);
     if (scheme === 'light' && width === 1280) {
