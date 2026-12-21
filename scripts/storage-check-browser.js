@@ -36,10 +36,10 @@ const seed = (targetId, siteId, count, size, { verified = 1 } = {}) => {
     backups.push({ backupId, targetId, siteId, size });
   }
 };
-const offsite = target('offsite-bucket'), archive = target('archive-bucket'), nas = target('nas-bucket');
+const offsite = target('offsite-bucket'), archive = target('archive-bucket'), nas = target('nas-bucket'), emptied = target('emptied-bucket');
 seed(offsite, 'shop-db', 10, 12 * GB); seed(offsite, 'wiki', 23, 4 * GB);
 seed(archive, 'crm', 20, 20 * GB); seed(archive, 'docs', 13, 4 * GB);
-seed(nas, 'chat', 1, 260 * GB); seed(nas, 'media', 1, 260 * GB);
+seed(nas, 'chat', 1, 260 * GB); seed(nas, 'media', 1, 260 * GB); seed(emptied, 'docs', 1, GB);
 const limit = (targetId, bytes, kept, state = 'ok', reason = null) => db.prepare('INSERT INTO storage_target_limits(target_id,limit_bytes,state,reason,protected_bytes,checked_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(targetId, bytes, state, reason, kept, iso(now), iso(now));
 limit(offsite, 500 * GB, 16 * GB); limit(archive, 500 * GB, 24 * GB); limit(nas, 500 * GB, 520 * GB, 'unmet', 'protected');
 const damaged = backups.find(item => item.targetId === archive && item.siteId === 'crm');
@@ -47,6 +47,7 @@ db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(damaged.backupId);
 const runId = randomUUID(), checked = backups.filter(item => item.targetId !== nas), finished = iso(now - 2 * HOUR);
 db.prepare("INSERT INTO storage_check_runs(id,trigger,state,total,bytes,passed,damaged,missing,unreachable,skipped,requested_by,started_at,finished_at) VALUES(?,'manual','completed',?,?,?,1,0,0,0,?,?,?)").run(runId, checked.length, checked.reduce((sum, item) => sum + item.size, 0), checked.length - 1, user, iso(now - 3 * HOUR), finished);
 for (const item of checked) db.prepare("INSERT INTO storage_check_items(run_id,backup_id,target_id,role,path,size,state,checked_at) VALUES(?,?,?,'main',?,?,?,?)").run(runId, item.backupId, item.targetId, 'fixture', item.size, item === damaged ? 'damaged' : 'passed', finished);
+for (const item of backups.filter(entry => entry.targetId === emptied)) db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(item.backupId, 'fixture', iso(now - HOUR));
 
 const server = app.listen(port, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${port}`;
@@ -85,6 +86,7 @@ try {
     assert.match(await card(page, 'archive-bucket').locator('.sc-last').innerText(), /Last checked 2 hours ago\s+1 damaged, 32 OK/);
     assert.match(await card(page, 'offsite-bucket').locator('.sc-last').innerText(), /33 backups OK/);
     assert.match(await card(page, 'nas-bucket').locator('.sc-last').innerText(), /Never checked/);
+    assert.match(await card(page, 'emptied-bucket').locator('.sc-last').innerText(), /Last checked 2 hours ago\s+No backups stored here now/);
     assert.match(await card(page, 'offsite-bucket').locator('.sl-usage').innerText(), /42% of the limit/);
     assert.equal(await card(page, 'offsite-bucket').locator('progress.sl-bar.is-ok').count(), 1);
     assert.match(await card(page, 'archive-bucket').locator('.sl-usage').innerText(), /Close to the limit[\s\S]*90% of the limit|90% of the limit[\s\S]*Close to the limit/);
@@ -141,8 +143,15 @@ try {
     const input = limitDialog.getByLabel('Space limit in GB (optional)');
     assert.equal(await input.inputValue(), '500');
     await input.fill('0.5');
-    await limitDialog.getByText('Enter a number of GB, at least 1.1, or leave this empty.').waitFor();
+    await limitDialog.getByText('Enter a plain number of GB, at least 1.1 GB, or leave this empty.').waitFor();
     assert.equal(await limitDialog.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled'), 'true');
+    for (const text of ['1e3', '0x20', '1,5e3', '12abc', '-5', '1 000']) {
+      await input.fill(text);
+      await limitDialog.getByText('Enter a plain number of GB, at least 1.1 GB, or leave this empty.').waitFor();
+      assert.equal(await limitDialog.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled'), 'true', text);
+    }
+    await input.fill('99999999999999');
+    await limitDialog.getByText('That limit is larger than DockNest can store. Enter a smaller number of GB.').waitFor();
     await input.fill('10');
     await limitDialog.getByText('The newest backups of your apps already need 16 GB. Choose 16 GB or more, or leave this empty.').waitFor();
     await shot(page, 'storage-limit-too-low', 1280, scheme, false);

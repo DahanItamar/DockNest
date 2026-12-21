@@ -22,16 +22,17 @@ export function Sheet({title,labelId,onClose,children,actions,className,fixedHea
 }
 
 function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'}){
- const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),first=useRef(null),box=useRef(null);
+ useEffect(()=>{box.current?.scrollIntoView?.({block:'nearest'});first.current?.focus({preventScroll:true})},[]);
  async function verify(){
   setBusy(true);setError('');
   try{await client.reauth(password,code.trim());await onVerified()}
   catch(e){setError(e.status===401?'That password or code was not right. Try again.':friendly(e));setBusy(false)}
  }
- return <div className="map-reauth" role="group" aria-labelledby="map-reauth-title">
+ return <div ref={box} className="map-reauth" role="group" aria-labelledby="map-reauth-title">
   <b id="map-reauth-title">Please confirm it is you</b>
   <p>Enter the shared password and a fresh code from your authenticator.</p>
-  <label className="map-field">Password<input type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={!!error||undefined}/></label>
+  <label className="map-field">Password<input ref={first} type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={!!error||undefined}/></label>
   <label className="map-field">Authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} aria-invalid={!!error||undefined}/></label>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   <div className="map-reauth-actions"><button type="button" onClick={onCancel}>Not now</button><button type="button" className="primary" disabled={busy||!password||code.trim().length<6} onClick={verify}>{verifyLabel}</button></div>
@@ -39,11 +40,12 @@ function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'
 }
 export function useGuard(client,{verifyLabel}={}){
  const [need,setNeed]=useState(null);
- const run=async(fn,onError)=>{
+ const back=opener=>setTimeout(()=>{if(opener?.isConnected)opener.focus()},0);
+ const run=async(fn,onError,opener=document.activeElement)=>{
   try{return await fn()}
-  catch(e){if(e.code==='REAUTH_REQUIRED'){setNeed({fn,onError});return}if(onError)onError(e);else throw e}
+  catch(e){if(e.code==='REAUTH_REQUIRED'){setNeed({fn,onError,opener});return}if(onError)onError(e);else throw e}
  };
- const prompt=need&&<ReauthBox verifyLabel={verifyLabel} client={client} onCancel={()=>setNeed(null)} onVerified={async()=>{const n=need;setNeed(null);await run(n.fn,n.onError)}}/>;
+ const prompt=need&&<ReauthBox verifyLabel={verifyLabel} client={client} onCancel={()=>{back(need.opener);setNeed(null)}} onVerified={async()=>{const n=need;setNeed(null);await run(n.fn,n.onError,n.opener);back(n.opener)}}/>;
  return {run,prompt,waiting:!!need};
 }
 

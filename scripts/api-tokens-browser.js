@@ -21,7 +21,7 @@ db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_a
 db.prepare("INSERT INTO settings VALUES('worker_heartbeat',?)").run(JSON.stringify({ running: true, lastSeen: iso() }));
 db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,status,created_at) VALUES(?,?,?,?,?,?,?,'connected',?)").run(serverId, 'Server 1', '192.0.2.10', 22, 'root', 'fixture', '0'.repeat(64), iso());
 const site = name => { const siteId = randomUUID(); db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, name, JSON.stringify({ containers: [name.toLowerCase() + '-web'] }), iso()); return siteId; };
-const shop = site('Shop'), wiki = site('Wiki'), ledger = site('Ledger');
+const longName = 'מערכת גיבוי של חנות ההזמנות הראשית ושל כל הסניפים באזור המרכז'; const shop = site('Shop'), wiki = site('Wiki'), ledger = site('Ledger'), long = site(longName);
 const server = app.listen(port, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
 const call = (token, path, method = 'POST') => fetch(base + path, { method, headers: { Authorization: 'Bearer ' + token } });
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
@@ -66,6 +66,16 @@ try {
   await create.getByRole('checkbox', { name: /Back up now/ }).check();
   await create.getByRole('radio', { name: '30 days' }).check();
   assert.equal(await create.locator('.field-error').count(), 0);
+  await page.waitForTimeout(500);
+  const segment = await create.locator('.at-presets label.selected').evaluate(label => {
+    const paint = value => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; const context = canvas.getContext('2d'); context.fillStyle = value; context.fillRect(0, 0, 1, 1); return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const light = rgb => { const [r, g, b] = rgb.map(channel => { const unit = channel / 255; return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const style = getComputedStyle(label), text = paint(style.color), ground = paint(style.backgroundColor), track = paint(getComputedStyle(label.parentElement).backgroundColor);
+    const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    return { text: ratio(text, ground), edge: style.borderTopColor !== 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '1px', ground: ratio(ground, track) };
+  });
+  assert.ok(segment.text >= 4.5, 'the selected expiry text meets AA: ' + segment.text);
+  assert.ok(segment.edge, 'the selected expiry segment has a visible outline');
   await create.screenshot({ path: join(shots, 'create-light.png'), animations: 'disabled' });
   await create.getByRole('button', { name: 'Create token', exact: true }).click();
   await create.getByText('Please confirm it is you', { exact: true }).waitFor();
@@ -112,7 +122,7 @@ try {
   const other = (name, apps, actions, days, at = Date.now()) => createToken({ name, apps, actions, expiresInDays: days }, user, at).item.id;
   other('Uptime monitor', [wiki], ['restore-test'], 5);
   revokeToken(other('Old deploy hook', [ledger], ['backup'], 90, Date.now() - 20 * DAY), user, Date.now() - 2 * DAY);
-  other('CI pipeline', [shop, wiki, ledger], ['backup', 'restore-test'], 30, Date.now() - 40 * DAY);
+  other('CI pipeline', [shop, wiki, ledger, long], ['backup', 'restore-test'], 30, Date.now() - 40 * DAY);
   await page.reload();
   await page.getByRole('navigation').getByRole('button', { name: 'Access', exact: true }).click();
   await card.getByText('4 tokens', { exact: true }).waitFor();
@@ -124,6 +134,9 @@ try {
   assert.equal(await row('Old deploy hook').getAttribute('class'), 'at-dead');
   assert.equal(await row('CI pipeline').getByRole('button', { name: 'Remove CI pipeline' }).count(), 1);
   assert.equal(await row('Nightly script').getByRole('button', { name: 'Remove Nightly script' }).count(), 0, 'a working token cannot be removed without revoking it first');
+  const chip = row('CI pipeline').locator('.at-chip', { hasText: 'מערכת גיבוי' });
+  const chipShape = await chip.evaluate(node => { const cell = node.closest('td').getBoundingClientRect(), box = node.getBoundingClientRect(); return { clipped: node.scrollWidth > node.clientWidth, ellipsis: getComputedStyle(node).textOverflow, inside: box.right <= cell.right + 1 && box.left >= cell.left - 1, title: node.title, dir: node.dir }; });
+  assert.deepEqual(chipShape, { clipped: true, ellipsis: 'ellipsis', inside: true, title: longName, dir: 'auto' }, 'a long app name is cut with an ellipsis inside its cell and keeps its full name as a title');
   assert.equal(await overflow(page), false);
   await card.screenshot({ path: join(shots, 'table-light.png'), animations: 'disabled' });
 
@@ -137,6 +150,8 @@ try {
   await revoke.waitFor({ state: 'detached' });
   await card.getByText(/^Nightly script was revoked\./).waitFor();
   await row('Nightly script').getByText(/^Revoked /).waitFor();
+  await card.getByText('missing, wrong, expired or revoked', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Remove Nightly script', 'focus lands on the revoked token row');
   const refused = await call(token, `/api/automation/apps/${shop}/backup`);
   assert.equal(refused.status, 401, 'a revoked token stops working at once');
   assert.equal((await refused.json()).code, 'TOKEN_INVALID');

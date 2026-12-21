@@ -23,6 +23,12 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Storage: when a folder looks unmounted and the sign-in check has expired, "Confirm right disk" now asks you to confirm it is you next to the button and moves focus there. The same applies to Remove destination, Remove the records only and Delete copies.
+- API tokens: long app names are shortened with an ellipsis and show the full name on hover, the revoke message now says what a script receives (the token is missing, wrong, expired or revoked), focus moves to the revoked token's row, and the selected expiry choice is easier to see.
+- Space limit: the smallest limit is shown as "1.1 GB", and only plain numbers are accepted, so "1e3" is no longer read as 1000 GB.
+- Storage check and destination cards no longer count backups that a space limit or retention has already removed, and their totals update as soon as a backup or copy is added or removed. A destination that was checked but no longer holds any backups shows its last check time with "No backups stored here now" instead of "Never checked".
+- While a storage check runs, the damaged backups list and the totals show the last finished check, and the progress line shows what the running check has found so far. New findings join the list when the check ends or is stopped.
+- The Storage page heading "Remote backup destinations" is now "Backup destinations", because it also lists local folders.
 - Adding an app from a NAS server no longer labels a plain container as an Unraid template. Apps are grouped under one heading per manager, and plain containers appear under Other apps without a manager line.
 - A Map group that spans two servers now shows the number of apps in each frame instead of the group total.
 - Fit to screen on the Map now fits more of the map and keeps app names readable. On a very large install it starts at the top left, so the first server is in view; scroll or zoom to see the rest.

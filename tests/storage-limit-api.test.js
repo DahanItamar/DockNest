@@ -50,6 +50,7 @@ test('preview, confirm and save a limit: the server re-plans and refuses a stale
   const tooLow = await admin('GET', `/storage-targets/${bucketId}/limit?bytes=${GiB}`);
   assert.equal(tooLow.body.canBeMet, false);
   assert.equal((await admin('GET', `/storage-targets/${bucketId}/limit?bytes=1000`)).status, 400);
+  for (const bad of ['1e10', '5e9', '0x40000000', '1.5e10', '+6000000000', ' 6000000000', '6000000000.0']) assert.equal((await admin('GET', `/storage-targets/${bucketId}/limit?bytes=${encodeURIComponent(bad)}`)).status, 400, bad);
   const unconfirmed = await admin('PUT', `/storage-targets/${bucketId}/limit`, { limitBytes: 5 * GiB });
   assert.equal(unconfirmed.status, 409); assert.equal(unconfirmed.body.code, 'confirm_deletes'); assert.deepEqual(unconfirmed.body.wouldDelete, preview.body.wouldDelete);
   db.prepare('UPDATE backups SET pinned=1 WHERE id=?').run(backups[0]);
