@@ -3,7 +3,7 @@ import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { db,audit,transaction } from './db.js';
 import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity } from './storage.js';
-import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies } from './artifact-journal.js';
+import { COPY_ERRORS,fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyOnOwnDestination,copyFileWritten } from './artifact-journal.js';
 import { claimableJobExists } from './job-claim.js';
 import { enforceLimits } from './storage-limit.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,targetIdOfPath,targetSummary } from './site-storage.js';
@@ -88,13 +88,16 @@ export async function maintainCopies(at=Date.now(),verify=null){
  for(const copy of due){
   try{
    if(copy.delete_state==='pending'?readLeaseHeld(copy.backup_id):deletionBlocked(copy.backup_id)){result.pending++;continue;}
-   if(copy.status!=='verified'){await removeCopyFiles(copy,{partialOnly:true});settleAfterCopyRemoval(copy);result.deleted++;continue;}
+   if(!copyOnOwnDestination(copy))throw new Error('copy path outside its destination');
+   if(!copyFileWritten(copy)){await removeCopyFiles(copy,{partialOnly:true});settleAfterCopyRemoval(copy);result.deleted++;continue;}
    (await removeCopy(copy))==='deferred'?result.deferred++:result.deleted++;
   }catch{result.pending++;audit('worker','retention.reconciliation_pending',copy.backup_id,{targetId:copy.target_id});}
  }
  for(const copy of db.prepare("SELECT * FROM backup_copies c WHERE c.status NOT IN ('deleted','copying') AND c.delete_state IS NULL AND NOT EXISTS(SELECT 1 FROM backups b WHERE b.id=c.backup_id)").all()){
   try{
-   if((await deleteCopyFiles(copy)).deferred){result.deferred++;continue;}
+   if(!copyOnOwnDestination(copy))throw new Error('copy path outside its destination');
+   if(!copyFileWritten(copy))await removeCopyFiles(copy,{partialOnly:true});
+   else if((await deleteCopyFiles(copy)).deferred){result.deferred++;continue;}
    markCopyDeleted(copy);result.deleted++;audit('worker','backup.copy_orphan_removed',copy.backup_id,{targetId:copy.target_id});
   }catch{result.pending++;}
  }
