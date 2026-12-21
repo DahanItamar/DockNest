@@ -58,11 +58,13 @@ export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,
   const follow=e=>{if(inside(e))return;if(visible())place();else setOpen(false)};
   const wheel=e=>{
    if(inside(e))return;
-   requestAnimationFrame(()=>{
+   const settle=frames=>requestAnimationFrame(()=>{
     if(!trigger.current)return;
     const t=trigger.current.getBoundingClientRect();
     if(Math.abs(t.left-anchor.current.x)>4||Math.abs(t.top-anchor.current.y)>4)setOpen(false);
+    else if(frames>1)settle(frames-1);
    });
+   settle(4);
   };
   if(floating){addEventListener('resize',follow);addEventListener('scroll',follow,true);addEventListener('wheel',wheel,{passive:true})}
   const box=list.current.getBoundingClientRect(),clip=root.current.closest('dialog,.table-wrap')?.getBoundingClientRect(),limit=Math.min(innerHeight,clip?clip.bottom:innerHeight);

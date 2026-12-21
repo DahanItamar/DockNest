@@ -72,6 +72,11 @@ try{
    await page.evaluate(()=>window.dispatchEvent(new Event('scroll')));
    await page.waitForTimeout(100);
    assert.equal(await list.count(),1,scheme+': a wheel over the menu and a tiny scroll keep it open');
+   const view=await page.locator('.map-viewport').boundingBox();
+   await page.mouse.move(view.x+60,view.y+view.height-60);
+   await page.mouse.wheel(0,120);
+   await list.waitFor({state:'detached'});
+   await button.click();
    await page.getByRole('button',{name:'Group menu for Media'}).click();
    assert.equal(await list.count(),0,scheme+': opening a second menu closes the first');
    assert.equal(await page.getByRole('menu').count(),1);
