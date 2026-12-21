@@ -46,6 +46,25 @@ export function cardFor(siteId, { cursor, backupId } = {}) {
   };
 }
 
+const LAST_BY_SITE = `SELECT * FROM (SELECT t.id,t.site_id,t.result,t.finished_at,t.restore_seconds,t.failed_step,t.reason,t.server_id,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.finished_at DESC,t.id DESC) AS n FROM restore_tests t WHERE t.result IS NOT NULL) WHERE n=1`;
+const ACTIVE_BY_SITE = `SELECT * FROM (SELECT t.*,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.created_at DESC,t.id DESC) AS n FROM restore_tests t WHERE t.result IS NULL OR t.cleanup='pending') WHERE n=1`;
+export function summaryFor() {
+  const sites = db.prepare('SELECT id FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at,id').all();
+  const last = new Map(db.prepare(LAST_BY_SITE).all().map(row => [row.site_id, row]));
+  const active = new Map(db.prepare(ACTIVE_BY_SITE).all().map(row => [row.site_id, row]));
+  const names = new Map(db.prepare('SELECT id,name FROM servers').all().map(row => [row.id, row.name]));
+  const recovery = recoveryBySite();
+  const out = {};
+  for (const { id } of sites) {
+    const row = last.get(id), running = active.get(id);
+    out[id] = {
+      last: row ? { id: row.id, result: row.result, finishedAt: row.finished_at, restoreSeconds: row.restore_seconds, recovery: recovery.get(id) ?? null, failedStep: row.failed_step, reason: row.reason, serverName: names.get(row.server_id) ?? null } : null,
+      active: running ? { id: running.id, state: testState(running), step: running.step ?? 'check_space' } : null,
+    };
+  }
+  return { sites: out };
+}
+
 export function detailFor(testId) {
   const test = loadTest(testId);
   if (!test) return null;

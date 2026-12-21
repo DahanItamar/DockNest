@@ -6,7 +6,8 @@ import {
   testIdOf,
   isTestJob,
   settingsError,
-  runError
+  runError,
+  pollDelay
 } from '../web/restore-tests/restore-tests-client.js';
 
 test('saveSettings changes REVERIFY_REQUIRED to REAUTH_REQUIRED', async () => {
@@ -111,4 +112,18 @@ test('runError returns its default message', () => {
     runError(),
     'Could not start the test. Try again.'
   );
+});
+
+test('summary reads every app in one request', async () => {
+  const calls = [];
+  const client = createRestoreTestsClient((...args) => { calls.push(args); return Promise.resolve({ sites: {} }); });
+  await client.summary();
+  assert.deepEqual(calls, [['/restore-tests/summary']]);
+});
+
+test('pollDelay polls every 5 seconds only while a test is active', () => {
+  assert.equal(pollDelay({ a: { last: null, active: null }, b: { last: null, active: { id: 't', state: 'running', step: 'copy_backup' } } }), 5000);
+  assert.equal(pollDelay({ a: { last: null, active: null } }), 30000);
+  assert.equal(pollDelay({}), 30000);
+  assert.equal(pollDelay(null), 30000);
 });
