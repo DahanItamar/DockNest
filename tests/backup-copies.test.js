@@ -463,8 +463,11 @@ test('a destination removed from the site list: unmade copies are cancelled, mad
   const a = await publish(siteId, day(1)); await runCopies();
   const b = await publish(siteId, day(2));
   setCopies(siteId, []);
-  assert.equal(copyRow(b, bucket).status, 'deleted', 'a pending copy to a removed destination is cancelled');
-  assert.equal(copyRow(a, dead).status, 'deleted', 'and so is a failed one');
+  assert.equal(copyRow(b, bucket).delete_state, 'pending', 'a pending copy to a removed destination is cancelled');
+  assert.equal(copyRow(a, dead).delete_state, 'pending', 'and so is a failed one');
+  await copies.maintainCopies();
+  assert.equal(copyRow(b, bucket).status, 'deleted');
+  assert.equal(copyRow(a, dead).status, 'deleted');
   db.prepare("UPDATE backup_copies SET status='failed',next_attempt_at=0 WHERE backup_id=? AND target_id=?").run(b, bucket);
   const claimed = journal.claimCopy();
   assert.equal([a, b].includes(claimed?.backup_id), false, 'claimCopy checks the site list');

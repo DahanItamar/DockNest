@@ -11,6 +11,9 @@ export const STORAGE_ERRORS={
  invalid_retention:{reason:'Keep must be a whole number from 1 to 365.',action:'Enter a number in that range.'}
 };
 export function storageError(error){
+ const {copyName,mainName,otherName}=error?.data||{};
+ if(error?.code==='copy_equals_main'&&copyName&&mainName)return {reason:`"${copyName}" and the main destination "${mainName}" use the same folder.`,action:`Remove the copy on "${copyName}" from this app, or choose a destination on another folder.`};
+ if(error?.code==='duplicate_copy'&&copyName&&otherName)return {reason:`"${otherName}" and "${copyName}" use the same folder.`,action:'Keep only one of them as a copy, or choose a destination on another folder.'};
  const known=STORAGE_ERRORS[error?.code];
  return known||{reason:error?.message||'Storage could not be saved.',action:'Check the choices and try again.'};
 }
@@ -44,6 +47,8 @@ export function siteStorageSummary(site){
 export function usageLines(usage,size){
  const lines=[];
  if(usage.copies>0)lines.push(count(usage.copies,'copy','copies')+' of '+count(usage.copyBackups,'backup')+' ('+size(usage.bytes)+')');
+ if(usage.copiesNotDeleted>0)lines.push(count(usage.copiesNotDeleted,'copy','copies')+' could not be deleted yet');
+ else if(usage.copiesDeleting>0)lines.push(count(usage.copiesDeleting,'copy','copies')+' being deleted now');
  const names=list=>(list||[]).map(site=>site.name).join(', ');
  if(usage.copyForSites?.length)lines.push('Extra copy destination for '+count(usage.copyForSites.length,'app')+': '+names(usage.copyForSites));
  if(usage.onlyPackageBackups>0)lines.push(count(usage.onlyPackageBackups,'backup')+(usage.onlyPackageBackups===1?' exists':' exist')+' only here and will be lost');
@@ -55,13 +60,20 @@ export function usageLines(usage,size){
 }
 
 export function removalAdvice(usage){
- const main=usage.isDefault||usage.mainBackups>0||usage.mainForSites?.length>0,copies=usage.copies>0||usage.copyForSites?.length>0;
+ const stuck=usage.copiesNotDeleted>0,waiting=(usage.copiesDeleting||0)-(usage.copiesNotDeleted||0);
+ const fresh=usage.copies-(usage.copiesDeleting||0)>0||usage.copyForSites?.length>0;
+ const main=usage.isDefault||usage.mainBackups>0||usage.mainForSites?.length>0,copies=fresh||stuck;
  const steps=[];
  if(usage.isDefault)steps.push('Choose another default destination first (Use for backups).');
  if(usage.mainForSites?.length)steps.push('Change those apps to another main destination.');
  if(usage.mainBackups>0)steps.push('Backups with their main copy here are removed by retention; they are not touched.');
- if(copies)steps.push('Deleting copies keeps each backup’s main copy.');
- return {steps:steps.join(' '),canDeleteCopies:copies,main};
+ const unavailable=usage.copiesDestinationUnavailable||0,held=usage.copiesWaitingForOther||0,failed=(usage.copiesNotDeleted||0)-unavailable-held;
+ if(held>0)steps.push('DockNest keeps '+count(held,'copy','copies')+' here until it can reach '+(usage.waitingFor||[]).map(other=>'"'+other.name+'"').join(', ')+', which may hold the main backups in the same place. '+(usage.waitingFor||[]).map(other=>'Reconnect "'+other.name+'", or if it is gone for good '+(other.folder?'select Remove the records only on "'+other.name+'".':'delete those copy files on this storage yourself.')).join(' '));
+ if(unavailable>0)steps.push('DockNest cannot delete '+count(unavailable,'copy','copies')+' here because the connection settings of this destination are missing. Edit the destination and connect it again, then select Try deleting again.');
+ if(failed>0)steps.push('DockNest could not delete '+count(failed,'copy','copies')+' here. Select Test to check that DockNest can still reach this destination and delete files on it, or delete those files on the storage yourself. DockNest tries again every 15 minutes, or select Try deleting again.');
+ if(!stuck&&waiting>0&&!fresh)steps.push('Remove the destination again when the copies are deleted.');
+ if(fresh)steps.push('Deleting copies keeps each backup’s main copy.');
+ return {steps:steps.join(' '),canDeleteCopies:copies,deleteLabel:fresh?'Delete copies':stuck?'Try deleting again':null,main};
 }
 
 export const sourceText=source=>source.name+(source.role==='main'?' (main)':' (copy)')+(source.status&&source.status!=='verified'?', '+String(source.status).replace(/_/g,' '):'');

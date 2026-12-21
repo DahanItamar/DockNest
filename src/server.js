@@ -412,7 +412,7 @@ app.put('/api/sites/:id/storage', requireAdmin, requireRecentAuth, (req, res) =>
   const site = getSite(req.params.id);
   if (db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) return res.status(409).json({ error: 'This app was removed from active apps.', code: 'site_removed' });
   try { res.json(updateSiteStorage(site.id, req.body, req.user.id)); }
-  catch (error) { if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code }); throw error; }
+  catch (error) { if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code, ...error.names }); throw error; }
 });
 app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
   const site=getSite(req.params.id);

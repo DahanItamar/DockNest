@@ -1,6 +1,7 @@
 export function createRestoreTestsClient(api){
  const id=x=>encodeURIComponent(x);
  return {
+  summary:()=>api('/restore-tests/summary'),
   card:(siteId,cursor)=>api('/sites/'+id(siteId)+'/restore-tests'+(cursor?'?cursor='+id(cursor):'')),
   saveSettings:(siteId,settings)=>api('/sites/'+id(siteId)+'/restore-tests/settings',settings,'PUT').catch(e=>{if(e?.code==='REVERIFY_REQUIRED')e.code='REAUTH_REQUIRED';throw e}),
   reauth:(password,code)=>api('/auth/reauth',{password,code}),
@@ -18,6 +19,8 @@ export const JOB_TYPE='restore-test';
 export const STEP_KEYS=['check_space','copy_backup','restore_copy','start_containers','check_health','clean_up'];
 export const STEP_LABELS={check_space:'Check space',copy_backup:'Copy backup',restore_copy:'Restore copy',start_containers:'Start containers',check_health:'Check health',clean_up:'Clean up'};
 export const MANUAL_TESTS_PER_DAY=6;
+export const ACTIVE_POLL_MS=5000,IDLE_POLL_MS=30000;
+export const pollDelay=sites=>Object.values(sites||{}).some(card=>card?.active)?ACTIVE_POLL_MS:IDLE_POLL_MS;
 
 export function testIdOf(job){
  let d=job?.details;if(typeof d==='string'){try{d=JSON.parse(d)}catch{d=null}}

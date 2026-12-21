@@ -15,7 +15,7 @@ export function GroupFrames({frames,dimmed,collapsedIds,canEdit,onRename,onToggl
   return <div key={f.id+'|'+(f.serverId||'')} role="group" aria-label={`Group ${f.name}, ${count(f.count,'app')}`} className={'map-gframe'+(dimmed(f.id)?' dim':'')} style={{left:f.x,top:f.y,width:f.w,height:f.h}}>
    <div className="map-gtitle" onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()}>
     <Folders size={14} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto" title={f.name}>{f.name}</span><span className="map-caption">{count(f.count,'app')}</span>
-    <OverflowMenu label={'Group menu for '+f.name} items={items} note={canEdit?'Removing a group never removes its apps.':undefined}/>
+    <OverflowMenu floating label={'Group menu for '+f.name} items={items} note={canEdit?'Removing a group never removes its apps.':undefined}/>
    </div>
   </div>;
  });

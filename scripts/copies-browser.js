@@ -154,7 +154,7 @@ try {
   {
     const refused = [];
     const { context, page, calls } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
-      if (/^\/sites\/site-1\/storage$/.test(path) && method === 'PUT' && refused.length) return route.fulfill({ status: 400, json: { error: 'x', code: refused.shift() } });
+      if (/^\/sites\/site-1\/storage$/.test(path) && method === 'PUT' && refused.length) { const next = refused.shift(); return route.fulfill({ status: 400, json: typeof next === 'string' ? { error: 'x', code: next } : next }); }
     } });
     await go(page, wide, 'Apps & Schedules');
     for (const code of ['copy_equals_main', 'duplicate_copy', 'too_many_copies', 'unknown_destination', 'invalid_retention']) {
@@ -173,13 +173,16 @@ try {
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await dialog.waitFor({ state: 'detached' });
     }
-    refused.push('copy_equals_main');
+    refused.push({ error: 'x', code: 'copy_equals_main', copyName: 'Office USB disk', mainName: 'Office NAS' });
     await page.locator('.site-card', { hasText: LONG_SITE }).getByRole('button', { name: /^Change storage for/ }).click();
     let dialog = page.getByRole('dialog', { name: 'App storage' });
     await dialog.getByLabel('Main destination').waitFor();
     await dialog.getByLabel('Main destination').selectOption('t2');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await dialog.getByRole('alert').waitFor();
+    const named = await dialog.getByRole('alert').innerText();
+    assert.match(named, /"Office USB disk" and the main destination "Office NAS" use the same folder/);
+    assert.match(named, /Remove the copy on "Office USB disk" from this app, or choose a destination on another folder/);
     assert.deepEqual(calls.filter(c => c.method === 'PUT').at(-1).body.mainTargetId, 't2');
     await shot(page, 'storage-dialog-error-1280-light');
     await dialog.getByLabel('Main destination').selectOption('');
@@ -309,6 +312,71 @@ try {
     const text = await inUse.innerText();
     assert.match(text, /default destination/); assert.match(text, /4 backups keep their main copy here/); assert.match(text, /1 recovery kit/); assert.match(text, /Choose another default/);
     assert.equal(await inUse.getByRole('button', { name: 'Delete copies' }).count(), 0, 'nothing to delete but main backups');
+    await context.close();
+  }
+
+  for (const scheme of ['light', 'dark']) for (const viewport of [wide, phone]) {
+    const tag = (viewport.width === 1280 ? '1280' : '390') + '-' + scheme;
+    const { context, page, calls, errors } = await open(viewport, scheme, { onApi: ({ path, method, route }) => {
+      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 2, copyBackups: 2, bytes: 3 * GB, copiesDeleting: 2, copiesNotDeleted: 2, mainForSites: [], copyForSites: [] } });
+      if (path === '/storage-targets/t2/copies/delete' && method === 'POST') return route.fulfill({ status: 202, json: { deleting: 2 } });
+    } });
+    await go(page, viewport, 'Storage');
+    await page.getByRole('button', { name: 'More actions for ' + TARGETS[1].name, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Remove ' + TARGETS[1].name }).click();
+    await page.getByRole('alert').filter({ hasText: 'Remove ' + TARGETS[1].name }).getByRole('button', { name: 'Remove', exact: true }).click();
+    const inUse = page.getByRole('alert').filter({ hasText: 'still in use' });
+    await inUse.waitFor();
+    const text = await inUse.innerText();
+    assert.match(text, /2 copies could not be deleted yet/, tag);
+    assert.match(text, /DockNest could not delete 2 copies here\. Select Test to check that DockNest can still reach this destination and delete files on it, or delete those files on the storage yourself\. DockNest tries again every 15 minutes, or select Try deleting again\./, tag);
+    assert.equal(await inUse.getByRole('button', { name: 'Delete copies' }).count(), 0, tag);
+    await oneLine(inUse.getByRole('button'), tag);
+    await inUse.scrollIntoViewIfNeeded();
+    await shot(page, 'destination-copies-not-deleted-' + tag);
+    await noOverflow(page, tag + ' copies not deleted');
+    await inUse.getByRole('button', { name: 'Try deleting again' }).click();
+    await page.waitForFunction(() => document.body.textContent.includes('Deleting 2 copies'));
+    assert.equal(calls.filter(c => c.path === '/storage-targets/t2/copies/delete').length, 1);
+    assert.deepEqual(errors, [], tag);
+    await context.close();
+  }
+
+  for (const scheme of ['light', 'dark']) {
+    const tag = '390-' + scheme;
+    const { context, page, errors } = await open(phone, scheme, { onApi: ({ path, method, route }) => {
+      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 1, copyBackups: 1, bytes: GB, copiesDeleting: 1, copiesNotDeleted: 1, copiesDestinationUnavailable: 1, mainForSites: [], copyForSites: [] } });
+    } });
+    await go(page, phone, 'Storage');
+    await page.getByRole('button', { name: 'More actions for ' + TARGETS[1].name, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Remove ' + TARGETS[1].name }).click();
+    await page.getByRole('alert').filter({ hasText: 'Remove ' + TARGETS[1].name }).getByRole('button', { name: 'Remove', exact: true }).click();
+    const inUse = page.getByRole('alert').filter({ hasText: 'still in use' });
+    await inUse.waitFor();
+    const text = await inUse.innerText();
+    assert.match(text, /DockNest cannot delete 1 copy here because the connection settings of this destination are missing\. Edit the destination and connect it again, then select Try deleting again\./, tag);
+    assert.doesNotMatch(text, /Select Test/, tag);
+    assert.equal(await inUse.getByRole('button', { name: 'Try deleting again' }).count(), 1, tag);
+    await inUse.scrollIntoViewIfNeeded();
+    await shot(page, 'destination-settings-missing-' + tag);
+    await noOverflow(page, tag + ' settings missing');
+    assert.deepEqual(errors, [], tag);
+    await context.close();
+  }
+
+  {
+    const { context, page } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
+      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 3 * GB, copiesDeleting: 3, copiesNotDeleted: 0, mainForSites: [], copyForSites: [] } });
+    } });
+    await go(page, wide, 'Storage');
+    await page.getByRole('button', { name: 'More actions for ' + TARGETS[1].name, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Remove ' + TARGETS[1].name }).click();
+    await page.getByRole('alert').filter({ hasText: 'Remove ' + TARGETS[1].name }).getByRole('button', { name: 'Remove', exact: true }).click();
+    const inUse = page.getByRole('alert').filter({ hasText: 'still in use' });
+    await inUse.waitFor();
+    const text = await inUse.innerText();
+    assert.match(text, /3 copies being deleted now/); assert.match(text, /Remove the destination again when the copies are deleted\./);
+    assert.equal(await inUse.getByRole('button', { name: /Delete copies|Try deleting again/ }).count(), 0, 'nothing to start while the deletion runs');
     await context.close();
   }
 

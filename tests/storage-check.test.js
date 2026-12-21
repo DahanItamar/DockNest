@@ -141,6 +141,8 @@ test('a damaged main package fails closed, a damaged copy gives up and is replac
   assert.match(JSON.parse(integrity(damagedMain).evidence).method, /storage check/);
   assert.equal(copyRow(damagedCopy).status, 'gave_up'); assert.equal(copyRow(damagedCopy).last_error, journal.COPY_ERRORS.damaged);
   assert.equal(copyRow(missingCopy).status, 'gave_up'); assert.equal(copyRow(missingCopy).last_error, journal.COPY_ERRORS.missing);
+  assert.equal(copyRow(damagedCopy).file_owned, 1, 'the damaged file is still the one DockNest wrote'); assert.equal(copyRow(missingCopy).file_owned, 0, 'a missing file is no longer DockNest\'s to delete');
+  assert.equal(copyRow(damagedCopy).damaged_file, 1, 'the check remembers the damaged file is DockNest\'s own'); assert.equal(copyRow(missingCopy).damaged_file, 0);
   assert.equal(verified(damagedCopy), 1, 'a damaged copy leaves the good main package verified');
   const damagedAudits = audits('backup.damaged').filter(row => row.detail.siteId === siteId);
   assert.deepEqual(damagedAudits.map(row => row.detail.code).sort(), ['damaged', 'damaged', 'missing']);
@@ -150,7 +152,7 @@ test('a damaged main package fails closed, a damaged copy gives up and is replac
   assert.equal(view.problems.items[0].siteName, 'wiki');
   assert.deepEqual(journal.retryCopy(damagedCopy, bucketId).found, true);
   await runCopies();
-  assert.equal(copyRow(damagedCopy).status, 'verified', 'retry replaced the damaged copy');
+  assert.equal(copyRow(damagedCopy).status, 'verified', 'retry replaced the damaged copy'); assert.equal(copyRow(damagedCopy).damaged_file, 0);
   assert.equal(await engine.verifyEncrypted(copyRow(damagedCopy).path), db.prepare('SELECT checksum FROM backups WHERE id=?').get(damagedCopy).checksum);
   journal.retryCopy(missingCopy, bucketId); await runCopies();
   assert.equal(copyRow(missingCopy).status, 'verified');
@@ -169,6 +171,7 @@ test('a conflicting copy file that the check never called damaged is still never
   db.prepare("UPDATE backup_copies SET status='gave_up',last_error=? WHERE backup_id=? AND target_id=?").run(journal.COPY_ERRORS.unreachable, backupId, bucketId);
   journal.retryCopy(backupId, bucketId); await runCopies();
   assert.equal(copyRow(backupId).status, 'failed'); assert.equal(copyRow(backupId).last_error, journal.COPY_ERRORS.conflict);
+  assert.equal(copyRow(backupId).file_owned, 0); assert.equal(copyRow(backupId).damaged_file, 0);
 });
 
 test('an unreachable destination or a missing managed folder changes nothing and raises one could-not-run event', async () => {
