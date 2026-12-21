@@ -9,6 +9,7 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  let design={...maintenanceDefaults};
  const state={servers:[{id:'host',name:'Production'}],sites:[{id:'site',name:'Storefront',serverId:'host',config:{domains:['store.example.invalid'],healthUrl:'https://store.example.invalid/health'}}],backups:[],jobs:[],audit:[],policies:[],storage:{used:0,total:1e12}};
+ await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Administrator',role:'admin'}}}));
  await page.route('**/api/state',r=>r.fulfill({json:{...state,maintenance:design}}));
  let saved;await page.route('**/api/maintenance',r=>{saved=r.request().postDataJSON();design={...saved};return r.fulfill({json:saved})});
@@ -42,7 +43,7 @@ try{
  let enabled;await page.route('**/api/sites/site/maintenance',r=>{enabled=r.request().postDataJSON();return r.fulfill({json:{ok:true}})});
  await page.getByRole('button',{name:'Enable',exact:true}).click();assert.equal(enabled,undefined,'Enable still needs confirmation');
  await page.getByRole('button',{name:'Confirm change',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance change requested.'}).waitFor();assert.deepEqual(enabled,{enabled:true});
- await page.getByRole('button',{name:'Dismiss message',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('.nc-toast'));
  for(const theme of ['light']){if(theme==='dark')await page.getByRole('button',{name:'Switch to dark theme',exact:true}).click();
   for(const [width,height,suffix]of [[1440,1000,''],[390,844,'-mobile']]){await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'docs/design/full-site-implemented/maintenance-'+theme+suffix+'.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)}
  }

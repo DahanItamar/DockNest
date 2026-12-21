@@ -9,12 +9,12 @@ export const LINUX_SHARDS = Object.freeze({
 });
 
 export const BROWSER_SHARDS = Object.freeze({
-  1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal'],
-  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit', 'rtl-names'],
-  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'api-tokens'],
-  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar', 'map-groups', 'app-notes', 'jobs-lanes'],
+  1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal', 'copies', 'nas', 'rebrand', 'zip', 'brand', 'podman', 'map-groups', 'app-notes'],
+  2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit', 'rtl-names', 'notifications', 'pagination', 'maintenance', 'dashboard', 'site-setup'],
+  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'clients-drives', 'updates', 'launch', 'servers', 'api-tokens'],
+  4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar', 'a11y', 'incremental', 'performance', 'jobs-lanes'],
 });
-export const BROWSER_NOT_IN_CI = Object.freeze(['dashboard', 'servers', 'rebrand', 'pagination', 'maintenance', 'notifications', 'clients-drives', 'copies', 'incremental', 'updates', 'zip', 'launch', 'nas', 'a11y']);
+export const BROWSER_NOT_IN_CI = Object.freeze([]);
 
 export const shardNumbers = map => Object.keys(map).map(Number).sort((a, b) => a - b);
 export const allScenarios = map => shardNumbers(map).flatMap(shard => map[shard]);

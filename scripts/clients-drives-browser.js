@@ -269,7 +269,7 @@ try {
     await pickProvider(page, 'Local folder');
     await dialog.getByText('Needs a folder mounted into DockNest').waitFor();
     assert.match(await dialog.locator('.dr-code pre').innerText(), /DOCKNEST_LOCAL_STORAGE: \/backups\/usb/);
-    assert.equal(await dialog.getByRole('button', { name: 'Test & connect' }).getAttribute('aria-disabled'), 'true', 'Connect stays off without a folder');
+    await dialog.locator('button[aria-disabled="true"]', { hasText: 'Test & connect' }).waitFor();
     await dialog.getByLabel('Folder inside DockNest').fill('/backups/usb');
     await dialog.getByRole('button', { name: 'Test & connect' }).click();
     await dialog.getByText(/Mount a folder into DockNest first|not inside a path listed/).first().waitFor();

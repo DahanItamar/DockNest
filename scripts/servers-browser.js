@@ -60,7 +60,7 @@ try{
  assert.equal(await page.locator('.server-card').count(),1);
  assert.ok(await page.locator('.server-card').evaluate(el=>el.getBoundingClientRect().width<=document.querySelector('.server-grid').getBoundingClientRect().width+1),'Single result keeps the standard card width');
  await page.getByLabel('Filter Servers').fill('');
- await page.getByRole('button',{name:'Dismiss message'}).click();
+ await page.waitForFunction(()=>!document.querySelector('.nc-toast'));
  for(const width of [1920,1440,1280,1024,768,390,320]){await page.setViewportSize({width,height:900});await measure();}
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:directory+'/servers-mobile.png',fullPage:true});

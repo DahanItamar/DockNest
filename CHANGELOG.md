@@ -23,6 +23,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Adding an app from a NAS server now shows each app's manager (for example "Unraid template · the Docker page keeps managing it") and its web page setting.
 - The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of the month view and a note says so.
 - In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.
 - The calendar grid works with the keyboard: arrow keys move between days and Escape closes the day list and returns to the day.
