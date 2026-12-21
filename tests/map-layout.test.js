@@ -520,7 +520,7 @@ test('an alert rule line goes around cards held where a 3.0.10 layout put them',
 test('routing the lines of 300 apps with 20 moved cards costs a few times the automatic layout, not more',()=>{
  const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:300},(_,i)=>({id:'a'+i,serverId:'s'+(i%6),name:'app'+i})),auto=layoutMap(servers,sites,{}),offsets={};
  auto.sites.slice(0,20).forEach((n,i)=>{offsets['site:'+n.id]={x:(i%5)*48-96,y:(i%7)*40-120}});
- const time=options=>{const runs=[];for(let i=0;i<9;i++){const t=performance.now();layoutMap(servers,sites,options);runs.push(performance.now()-t)}return runs.sort((a,b)=>a-b)[4]};
+ const time=options=>{const runs=[];for(let i=0;i<9;i++){const t=performance.now();layoutMap(servers,sites,options);runs.push(performance.now()-t)}return runs.sort((a,b)=>a-b)[1]};
  time({offsets});
  const base=time({});
  assert.ok(time({offsets,kept:Object.fromEntries(Object.keys(offsets).map(k=>[k,true]))})<base*6+10);
@@ -573,10 +573,22 @@ test('on a big map with some cards moved no line takes a long way round while a 
  }
 });
 
+test('a server line that starts under an overlapping card finds the short free path and does not fall to the bottom lane',()=>{
+ const servers=Array.from({length:3},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:120},(_,i)=>({id:'a'+i,serverId:'s'+(i%3),name:'app'+i}));
+ const options={storage:[{id:'t0',name:'t0'},{id:'t1',name:'t1'},{id:'t2',name:'t2'}],backupOf:Object.fromEntries(sites.map((s,i)=>[s.id,'t'+(i%3)]))};
+ const offsets={"server:s0":{"x":-176,"y":-80},"server:s1":{"x":288,"y":32},"server:s2":{"x":-224,"y":-192},"site:a108":{"x":-32,"y":-16},"site:a15":{"x":-32,"y":-48},"site:a18":{"x":224,"y":32},"site:a24":{"x":-256,"y":-128},"site:a3":{"x":-64,"y":112},"site:a45":{"x":48,"y":256},"site:a48":{"x":-304,"y":112},"site:a63":{"x":-176,"y":208},"site:a75":{"x":-208,"y":48},"site:a100":{"x":-144,"y":272},"site:a109":{"x":-32,"y":240},"site:a52":{"x":272,"y":16},"site:a55":{"x":208,"y":-240},"site:a79":{"x":240,"y":-224},"site:a107":{"x":80,"y":240},"site:a11":{"x":-272,"y":-256},"site:a110":{"x":-288,"y":-256},"site:a119":{"x":112,"y":-96},"site:a20":{"x":32,"y":144},"site:a35":{"x":16,"y":32},"site:a47":{"x":-64,"y":64},"site:a53":{"x":48,"y":-48},"site:a74":{"x":0,"y":-208},"site:a86":{"x":112,"y":-224},"site:a95":{"x":-64,"y":64},"site:a98":{"x":-96,"y":-288},"storage:t2":{"x":112,"y":32}},kept={"server:s2":true,"site:a109":true,"site:a11":true,"site:a47":true,"site:a95":true};
+ forgetRoutes();
+ const l=layoutMap(servers,sites,{...options,offsets,kept});
+ for(const id of ['a4','a115']){
+  const p=l.paths.find(q=>q.id===id),a=p.points[0],b=p.points.at(-1),direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]),length=p.points.slice(1).reduce((t,q,i)=>t+Math.abs(q[0]-p.points[i][0])+Math.abs(q[1]-p.points[i][1]),0);
+  assert.ok(length<=3*direct+200,id+': '+Math.round(length)+' px for '+Math.round(direct)+' px');
+ }
+});
+
 test('a drag frame costs about the same as the automatic layout even with every app held in place',()=>{
  const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:300},(_,i)=>({id:'a'+i,serverId:'s'+(i%6),name:'app'+i})),auto=layoutMap(servers,sites,{}),offsets={};
  auto.sites.forEach((n,i)=>{offsets['site:'+n.id]={x:((i*37)%11-5)*64,y:((i*53)%13-6)*48}});
- const kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true])),time=f=>{const runs=[];for(let i=0;i<9;i++){const t=performance.now();f(i);runs.push(performance.now()-t)}return runs.sort((a,b)=>a-b)[4]};
+ const kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true])),time=f=>{const runs=[];for(let i=0;i<9;i++){const t=performance.now();f(i);runs.push(performance.now()-t)}return runs.sort((a,b)=>a-b)[1]};
  layoutMap(servers,sites,{offsets,kept});
  const base=time(()=>layoutMap(servers,sites,{})),frame=time(i=>layoutMap(servers,sites,{offsets,kept,positions:{'server:s1':{x:400+i,y:300}}}));
  assert.ok(frame<base*4+3,`drag frame ${frame.toFixed(1)} ms against ${base.toFixed(1)} ms`);

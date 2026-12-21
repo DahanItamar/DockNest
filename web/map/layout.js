@@ -35,16 +35,21 @@ export function elbow(points,r=8){
 export const EDGE={handle:20,drop:130,side:40,radius:16,curvature:0.25};
 const control=(d,c)=>d>=0?0.5*d:c*25*Math.sqrt(-d);
 const num=n=>Math.round(n*100)/100;
-export function edgePath(a,b,{forward=false,curvature=EDGE.curvature}={}){
- const [sx,sy]=a,[tx,ty]=b;
+function edgeGeometry(a,b,forward,curvature){
+ const sx=a[0],sy=a[1],tx=b[0],ty=b[1];
  if(!forward&&sx>=tx-EDGE.handle){
   const by=Math.max(sy+EDGE.drop,ty+EDGE.side),points=[[sx,sy],[sx+EDGE.side,sy],[sx+EDGE.side,by],[tx-EDGE.side,by],[tx-EDGE.side,ty],[tx,ty]];
-  return {d:elbow(points,EDGE.radius),points,kind:'back',labelX:num((sx+tx)/2),labelY:by};
+  return {points,kind:'back',labelX:num((sx+tx)/2),labelY:by,make:()=>elbow(points,EDGE.radius)};
  }
- if(sy===ty)return {d:'M'+sx+' '+sy+' L'+tx+' '+ty,points:[a,b],kind:'straight',labelX:num((sx+tx)/2),labelY:sy};
+ if(sy===ty)return {points:[a,b],kind:'straight',labelX:num((sx+tx)/2),labelY:sy,make:()=>'M'+sx+' '+sy+' L'+tx+' '+ty};
  const c1=sx+control(tx-sx,curvature),c2=tx-control(tx-sx,curvature);
- const points=Array.from({length:33},(_,i)=>{const t=i/32,u=1-t;return [num(u*u*u*sx+3*u*u*t*c1+3*u*t*t*c2+t*t*t*tx),num(u*u*u*sy+3*u*u*t*sy+3*u*t*t*ty+t*t*t*ty)]});
- return {d:'M'+sx+' '+sy+' C'+num(c1)+' '+sy+' '+num(c2)+' '+ty+' '+tx+' '+ty,points,kind:'bezier',labelX:num((sx+3*c1+3*c2+tx)/8),labelY:num((sy+ty)/2)};
+ const points=new Array(33);
+ for(let i=0;i<33;i++){const t=i/32,u=1-t;points[i]=[num(u*u*u*sx+3*u*u*t*c1+3*u*t*t*c2+t*t*t*tx),num(u*u*u*sy+3*u*u*t*sy+3*u*t*t*ty+t*t*t*ty)]}
+ return {points,kind:'bezier',labelX:num((sx+3*c1+3*c2+tx)/8),labelY:num((sy+ty)/2),make:()=>'M'+sx+' '+sy+' C'+num(c1)+' '+sy+' '+num(c2)+' '+ty+' '+tx+' '+ty};
+}
+export function edgePath(a,b,{forward=false,curvature=EDGE.curvature}={}){
+ const g=edgeGeometry(a,b,forward,curvature);
+ return {d:g.make(),points:g.points,kind:g.kind,labelX:g.labelX,labelY:g.labelY};
 }
 export function domainTree(doms){
  const byId=new Map(doms.map(d=>[d.id,d])),par={},kids=new Map();
@@ -122,11 +127,23 @@ function resolveMoved(nodes,off,abs,kept,siteGroup,m){
 }
 const extent=(n,dx,dy,m)=>{const top=n.y-8,bottom=Math.max(n.block.y+n.block.h,n.y+n.h+(n.w===m.serverS?60:n.aliases?(n.aliases.length?44:28):44));return {x:n.block.x+dx,y:top+dy,w:n.block.w,h:bottom-top}};
 const crosses=(p,q,r)=>{
- let t0=0,t1=1;const dx=q[0]-p[0],dy=q[1]-p[1];
- for(const [d,lo,hi,o] of [[dx,r.x+0.5,r.x+r.w-0.5,p[0]],[dy,r.y+0.5,r.y+r.h-0.5,p[1]]]){
-  if(d===0){if(o<=lo||o>=hi)return false;continue}
-  let a=(lo-o)/d,b=(hi-o)/d;if(a>b)[a,b]=[b,a];
-  t0=Math.max(t0,a);t1=Math.min(t1,b);if(t0>=t1)return false;
+ let t0=0,t1=1;
+ const dx=q[0]-p[0],dy=q[1]-p[1];
+ if(dx===0){if(p[0]<=r.x+0.5||p[0]>=r.x+r.w-0.5)return false}
+ else{
+  let a=(r.x+0.5-p[0])/dx,b=(r.x+r.w-0.5-p[0])/dx;
+  if(a>b){const t=a;a=b;b=t}
+  if(a>t0)t0=a;
+  if(b<t1)t1=b;
+  if(t0>=t1)return false;
+ }
+ if(dy===0){if(p[1]<=r.y+0.5||p[1]>=r.y+r.h-0.5)return false}
+ else{
+  let a=(r.y+0.5-p[1])/dy,b=(r.y+r.h-0.5-p[1])/dy;
+  if(a>b){const t=a;a=b;b=t}
+  if(a>t0)t0=a;
+  if(b<t1)t1=b;
+  if(t0>=t1)return false;
  }
  return true;
 };
@@ -147,115 +164,190 @@ function trimmed(pts,cut){
  }
  return out;
 }
-const spanOf=pts=>pts.slice(1).reduce((s,q,i)=>s+Math.abs(q[0]-pts[i][0])+Math.abs(q[1]-pts[i][1]),0);
-const DI=[1,-1,0,0],DJ=[0,0,1,-1],POOL={axis:[new Float64Array(0),new Float64Array(0)],blocked:new Uint8Array(0),hb:new Uint8Array(0),vb:new Uint8Array(0),dist:new Float64Array(0),prev:new Int32Array(0),seen:new Int32Array(0),gen:0},HEAP={k:new Float64Array(4096),v:new Int32Array(4096),n:0};
-function heapPush(c,s){
- if(HEAP.n===HEAP.k.length){const k=new Float64Array(HEAP.n*2),v=new Int32Array(HEAP.n*2);k.set(HEAP.k);v.set(HEAP.v);HEAP.k=k;HEAP.v=v}
- const K=HEAP.k,V=HEAP.v;let i=HEAP.n++;
- while(i>0){const q=(i-1)>>1;if(K[q]<=c)break;K[i]=K[q];V[i]=V[q];i=q}
- K[i]=c;V[i]=s;
+const spanOf=pts=>{let s=0;for(let i=1;i<pts.length;i++)s+=Math.abs(pts[i][0]-pts[i-1][0])+Math.abs(pts[i][1]-pts[i-1][1]);return s};
+const POOL={cx:new Float64Array(256),cy:new Float64Array(256),axis:[new Float64Array(512),new Float64Array(512)],blocked:new Uint8Array(16384),hb:new Uint8Array(16384),vb:new Uint8Array(16384),dist:new Float64Array(32768),prev:new Int32Array(32768),seen:new Int32Array(32768),gen:0,trace:new Float64Array(1024)},HEAP={k:new Float64Array(4096),v:new Int32Array(4096)};
+const MG={xs:POOL.axis[0],ys:POOL.axis[1],nx:0,ny:0};
+function lowerBound(arr,v){let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<v)lo=mid+1;else hi=mid}return lo}
+function upperBound(arr,v){let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<=v)lo=mid+1;else hi=mid}return lo}
+function addCoords(list,n){
+ const cx=POOL.cx,cy=POOL.cy;
+ for(let k=0;k<list.length;k++){const r=list[k];cx[n]=r.x-8;cx[n+1]=r.x+r.w+8;cy[n]=r.y-8;cy[n+1]=r.y+r.h+8;n+=2}
+ return n;
 }
-function heapPop(){
- const K=HEAP.k,V=HEAP.v,top=V[0],n=--HEAP.n;
- if(n>0){const c=K[n],s=V[n];let i=0;for(;;){let l=2*i+1;if(l>=n)break;if(l+1<n&&K[l+1]<K[l])l++;if(K[l]>=c)break;K[i]=K[l];V[i]=V[l];i=l}K[i]=c;V[i]=s}
- return top;
+function axisOf(src,n,lo,hi,slot){
+ if(POOL.axis[slot].length<n)POOL.axis[slot]=new Float64Array(n*2);
+ const t=POOL.axis[slot].subarray(0,n);
+ t.set(src.subarray(0,n));
+ t.sort();
+ let m=0;
+ for(let k=0;k<n;k++){const v=t[k];if(v>=lo&&v<=hi&&(m===0||v!==t[m-1]))t[m++]=v}
+ return t.subarray(0,m);
+}
+function markSolid(r,full){
+ const xs=MG.xs,ys=MG.ys,nx=MG.nx,ny=MG.ny,blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb;
+ const rx0=r.x-6,rx1=r.x+r.w+6,ry0=r.y-6,ry1=r.y+r.h+6,i0=lowerBound(xs,rx0),ib=lowerBound(xs,rx1),j0=lowerBound(ys,ry0),jb=lowerBound(ys,ry1);
+ const ia=i0<nx&&xs[i0]===rx0?i0+1:i0,i1=ib<nx&&xs[ib]===rx1?ib+1:ib,ja=j0<ny&&ys[j0]===ry0?j0+1:j0,j1=jb<ny&&ys[jb]===ry1?jb+1:jb;
+ if(j1>j0)for(let i=i0;i<i1;i++)blocked.fill(1,i*ny+j0,i*ny+j1);
+ if(full){
+  const hi0=ia>1?ia-1:0,hi1=nx-1<ib?nx-1:ib,vj0=ja>1?ja-1:0,vj1=ny-1<jb?ny-1:jb;
+  for(let i=hi0;i<hi1;i++)if(jb>ja)hb.fill(1,i*ny+ja,i*ny+jb);
+  if(vj1>vj0)for(let i=ia;i<ib;i++)vb.fill(1,i*ny+vj0,i*ny+vj1);
+  return;
+ }
+ if(ia===ib&&ia>0&&ia<nx)for(let j=ja;j<jb;j++)hb[(ia-1)*ny+j]=1;
+ if(ja===jb&&ja>0&&ja<ny)for(let i=ia;i<ib;i++)vb[i*ny+ja-1]=1;
+}
+function clearBox(r,grow,px,py,allow){
+ const xs=MG.xs,ys=MG.ys,nx=MG.nx,ny=MG.ny,blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb,near=allow>=0;
+ const rx0=r.x-grow,rx1=r.x+r.w+grow,ry0=r.y-grow,ry1=r.y+r.h+grow,i0=lowerBound(xs,rx0),i1=upperBound(xs,rx1),j0=lowerBound(ys,ry0),j1=upperBound(ys,ry1);
+ if(!near){
+  if(j1>j0){
+   for(let i=i0;i<i1;i++)blocked.fill(0,i*ny+j0,i*ny+j1);
+   for(let i=i0;i<i1-1;i++)hb.fill(0,i*ny+j0,i*ny+j1);
+   if(j1-1>j0)for(let i=i0;i<i1;i++)vb.fill(0,i*ny+j0,i*ny+j1-1);
+  }
+  return;
+ }
+ for(let i=i0;i<i1;i++){const dx=Math.abs(xs[i]-px);for(let j=j0;j<j1;j++)if(dx+Math.abs(ys[j]-py)<=allow)blocked[i*ny+j]=0}
+ const ia=upperBound(xs,rx0),ib=lowerBound(xs,rx1),ja=upperBound(ys,ry0),jb=lowerBound(ys,ry1);
+ for(let j=ja;j<jb;j++)for(let i=Math.max(0,ia-1);i<Math.min(nx-1,ib);i++)if(Math.abs(xs[i]-px)+Math.abs(ys[j]-py)<=allow&&Math.abs(xs[i+1]-px)+Math.abs(ys[j]-py)<=allow)hb[i*ny+j]=0;
+ for(let i=ia;i<ib;i++)for(let j=Math.max(0,ja-1);j<Math.min(ny-1,jb);j++)if(Math.abs(xs[i]-px)+Math.abs(ys[j]-py)<=allow&&Math.abs(xs[i]-px)+Math.abs(ys[j+1]-py)<=allow)vb[i*ny+j]=0;
+}
+function inZone(r,a,b){
+ return r.x-6<a[0]+60&&r.x+r.w+6>a[0]-60&&r.y-6<a[1]+60&&r.y+r.h+6>a[1]-60||r.x-6<b[0]+60&&r.x+r.w+6>b[0]-60&&r.y-6<b[1]+60&&r.y+r.h+6>b[1]-60;
+}
+function outsideOwn(own,x,y){for(let k=0;k<own.length;k++){const r=own[k];if(x>r.x&&x<r.x+r.w&&y>r.y&&y<r.y+r.h)return false}return true}
+function clearStubs(p,own){
+ const xs=MG.xs,ys=MG.ys,ny=MG.ny,blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb;
+ const pi=lowerBound(xs,Math.round(p[0]*100)/100),pj=lowerBound(ys,Math.round(p[1]*100)/100);
+ const ia=lowerBound(xs,p[0]-20),ib=upperBound(xs,p[0]+20),ja=lowerBound(ys,p[1]-20),jb=upperBound(ys,p[1]+20);
+ for(let i=ia;i<ib;i++)if(outsideOwn(own,xs[i],p[1])){blocked[i*ny+pj]=0;if(i+1<ib&&outsideOwn(own,xs[i+1],p[1]))hb[i*ny+pj]=0}
+ for(let j=ja;j<jb;j++)if(outsideOwn(own,p[0],ys[j])){blocked[pi*ny+j]=0;if(j+1<jb&&outsideOwn(own,p[0],ys[j+1]))vb[pi*ny+j]=0}
+}
+function searchGrid(start,goal,work){
+ const xs=MG.xs,ys=MG.ys,nx=MG.nx,ny=MG.ny,blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb;
+ const total=nx*ny*2;
+ if(POOL.dist.length<total){POOL.dist=new Float64Array(total);POOL.prev=new Int32Array(total);POOL.seen=new Int32Array(total)}
+ const need=4*(work.left>0?work.left:0)+8;
+ if(HEAP.k.length<need){HEAP.k=new Float64Array(need);HEAP.v=new Int32Array(need)}
+ const dist=POOL.dist,prev=POOL.prev,seen=POOL.seen,gen=++POOL.gen,K=HEAP.k,V=HEAP.v;
+ let n=0;
+ const gx=xs[Math.floor(goal/ny)],gy=ys[goal%ny];
+ for(let d=0;d<2;d++){const t=start*2+d;dist[t]=0;seen[t]=gen;prev[t]=-1;{let q=n++;const hc=0,ht=t;while(q>0){const p=(q-1)>>1;if(K[p]<=hc)break;K[q]=K[p];V[q]=V[p];q=p}K[q]=hc;V[q]=ht}}
+ while(n&&work.left-->0){
+  const f=K[0],s=V[0];
+  n--;
+  if(n>0){const hc=K[n],hs=V[n];let q=0;for(;;){let l=2*q+1;if(l>=n)break;if(l+1<n&&K[l+1]<K[l])l++;if(K[l]>=hc)break;K[q]=K[l];V[q]=V[l];q=l}K[q]=hc;V[q]=hs}
+  const node=s>>1,d=s&1,i=(node/ny)|0,j=node-i*ny,c=dist[s],xi=xs[i],yj=ys[j];
+  if(f>c+WEIGHT*(Math.abs(xi-gx)+Math.abs(yj-gy))+1e-9)continue;
+  if(node===goal)return s;
+ if(i+1<nx){
+   const to=node+ny;
+   if(!blocked[to]&&!hb[i*ny+j]){
+    const t=to*2+0,cost=c+xs[i+1]-xi+(d===0?0:40);
+    if(seen[t]!==gen||cost<dist[t]){
+     seen[t]=gen;dist[t]=cost;prev[t]=s;
+     {let q=n++;const hc=cost+WEIGHT*(Math.abs(xs[i+1]-gx)+Math.abs(yj-gy)),ht=t;while(q>0){const p=(q-1)>>1;if(K[p]<=hc)break;K[q]=K[p];V[q]=V[p];q=p}K[q]=hc;V[q]=ht}
+    }
+   }
+  }
+ if(i>0){
+   const to=node-ny;
+   if(!blocked[to]&&!hb[(i-1)*ny+j]){
+    const t=to*2+0,cost=c+xi-xs[i-1]+(d===0?0:40);
+    if(seen[t]!==gen||cost<dist[t]){
+     seen[t]=gen;dist[t]=cost;prev[t]=s;
+     {let q=n++;const hc=cost+WEIGHT*(Math.abs(xs[i-1]-gx)+Math.abs(yj-gy)),ht=t;while(q>0){const p=(q-1)>>1;if(K[p]<=hc)break;K[q]=K[p];V[q]=V[p];q=p}K[q]=hc;V[q]=ht}
+    }
+   }
+  }
+ if(j+1<ny){
+   const to=node+1;
+   if(!blocked[to]&&!vb[i*ny+j]){
+    const t=to*2+1,cost=c+ys[j+1]-yj+(d===1?0:40);
+    if(seen[t]!==gen||cost<dist[t]){
+     seen[t]=gen;dist[t]=cost;prev[t]=s;
+     {let q=n++;const hc=cost+WEIGHT*(Math.abs(xi-gx)+Math.abs(ys[j+1]-gy)),ht=t;while(q>0){const p=(q-1)>>1;if(K[p]<=hc)break;K[q]=K[p];V[q]=V[p];q=p}K[q]=hc;V[q]=ht}
+    }
+   }
+  }
+ if(j>0){
+   const to=node-1;
+   if(!blocked[to]&&!vb[i*ny+j-1]){
+    const t=to*2+1,cost=c+yj-ys[j-1]+(d===1?0:40);
+    if(seen[t]!==gen||cost<dist[t]){
+     seen[t]=gen;dist[t]=cost;prev[t]=s;
+     {let q=n++;const hc=cost+WEIGHT*(Math.abs(xi-gx)+Math.abs(ys[j-1]-gy)),ht=t;while(q>0){const p=(q-1)>>1;if(K[p]<=hc)break;K[q]=K[p];V[q]=V[p];q=p}K[q]=hc;V[q]=ht}
+    }
+   }
+  }
+ }
+ return -1;
 }
 function maze(rects,soft,own,a,b,reach,work,allow){
- const round=v=>Math.round(v*100)/100;
  const x0=Math.min(a[0],b[0])-reach,y0=Math.min(a[1],b[1])-reach,x1=Math.max(a[0],b[0])+reach,y1=Math.max(a[1],b[1])+reach;
-  const gx0=[a[0],b[0],a[0]-16,a[0]+16,b[0]-16,b[0]+16],gy0=[a[1],b[1],a[1]-16,a[1]+16,b[1]-16,b[1]+16];
- for(const list of [rects,soft,own])for(const r of list){gx0.push(r.x-8,r.x+r.w+8);gy0.push(r.y-8,r.y+r.h+8)}
- const axis=(list,lo,hi,slot)=>{
-  if(POOL.axis[slot].length<list.length)POOL.axis[slot]=new Float64Array(list.length*2);
-  const t=POOL.axis[slot].subarray(0,list.length);
-  for(let k=0;k<t.length;k++)t[k]=list[k];
-  t.sort();
-  let n=0;
-  for(let k=0;k<t.length;k++){const v=t[k];if(v>=lo&&v<=hi&&(n===0||v!==t[n-1]))t[n++]=v}
-  return t.subarray(0,n);
- };
- const xs=axis(gx0,x0,x1,0),ys=axis(gy0,y0,y1,1),nx=xs.length,ny=ys.length;
+ const need=6+2*(rects.length+soft.length+own.length);
+ if(POOL.cx.length<need){POOL.cx=new Float64Array(need*2);POOL.cy=new Float64Array(need*2)}
+ const cx=POOL.cx,cy=POOL.cy;
+ cx[0]=a[0];cx[1]=b[0];cx[2]=a[0]-16;cx[3]=a[0]+16;cx[4]=b[0]-16;cx[5]=b[0]+16;
+ cy[0]=a[1];cy[1]=b[1];cy[2]=a[1]-16;cy[3]=a[1]+16;cy[4]=b[1]-16;cy[5]=b[1]+16;
+ let n=addCoords(rects,6);n=addCoords(soft,n);n=addCoords(own,n);
+ const xs=axisOf(cx,n,x0,x1,0),ys=axisOf(cy,n,y0,y1,1),nx=xs.length,ny=ys.length;
  if(nx*ny>90000)return null;
  const cells=nx*ny;
  if(POOL.blocked.length<cells){POOL.blocked=new Uint8Array(cells*2);POOL.hb=new Uint8Array(cells*2);POOL.vb=new Uint8Array(cells*2)}
- const blocked=POOL.blocked,hb=POOL.hb,vb=POOL.vb;blocked.fill(0,0,cells);hb.fill(0,0,cells);vb.fill(0,0,cells);
- const from=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<v)lo=mid+1;else hi=mid}return lo};
- const above=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<=v)lo=mid+1;else hi=mid}return lo};
- const mark=(r,grow,value,near,full)=>{
-  const rx0=r.x-grow,rx1=r.x+r.w+grow,ry0=r.y-grow,ry1=r.y+r.h+grow,i0=from(xs,rx0),i1=above(xs,rx1),j0=from(ys,ry0),j1=above(ys,ry1);
-  if(value){
-   for(let i=i0;i<i1;i++){const row=i*ny;for(let j=j0;j<j1;j++)blocked[row+j]=1}
-   const ia=above(xs,rx0),ib=from(xs,rx1),ja=above(ys,ry0),jb=from(ys,ry1);
-   if(full){
-    for(let j=ja;j<jb;j++)for(let i=Math.max(0,ia-1);i<Math.min(nx-1,ib);i++)hb[i*ny+j]=1;
-    for(let i=ia;i<ib;i++)for(let j=Math.max(0,ja-1);j<Math.min(ny-1,jb);j++)vb[i*ny+j]=1;
-    return;
-   }
-   if(ia===ib&&ia>0&&ia<nx)for(let j=ja;j<jb;j++)hb[(ia-1)*ny+j]=1;
-   if(ja===jb&&ja>0&&ja<ny)for(let i=ia;i<ib;i++)vb[i*ny+ja-1]=1;
-   return;
-  }
-  const inside=(i,j)=>!near||Math.abs(xs[i]-near[0])+Math.abs(ys[j]-near[1])<=allow;
-  for(let i=i0;i<i1;i++)for(let j=j0;j<j1;j++)if(inside(i,j))blocked[i*ny+j]=0;
-  if(near){
-   const ia=above(xs,rx0),ib=from(xs,rx1),ja=above(ys,ry0),jb=from(ys,ry1);
-   for(let j=ja;j<jb;j++)for(let i=Math.max(0,ia-1);i<Math.min(nx-1,ib);i++)if(inside(i,j)&&inside(i+1,j))hb[i*ny+j]=0;
-   for(let i=ia;i<ib;i++)for(let j=Math.max(0,ja-1);j<Math.min(ny-1,jb);j++)if(inside(i,j)&&inside(i,j+1))vb[i*ny+j]=0;
-  }else{
-   for(let i=i0;i<i1-1;i++)for(let j=j0;j<j1;j++)hb[i*ny+j]=0;
-   for(let i=i0;i<i1;i++)for(let j=j0;j<j1-1;j++)vb[i*ny+j]=0;
-  }
- };
- const zone=r=>[a,b].some(p=>r.x-6<p[0]+60&&r.x+r.w+6>p[0]-60&&r.y-6<p[1]+60&&r.y+r.h+6>p[1]-60);
- for(const r of rects)mark(r,6,1,null,zone(r));
- for(const r of soft)mark(r,6,1,null,true);
- for(const p of [a,b]){mark({x:p[0]-24,y:p[1]-24,w:48,h:48},0,0);for(const r of soft)mark(r,6,0,p)}
- for(const r of own)mark(r,6,1,null,true);
- for(const p of [a,b]){
-  const pi=from(xs,round(p[0])),pj=from(ys,round(p[1])),outside=(x,y)=>!own.some(r=>x>r.x&&x<r.x+r.w&&y>r.y&&y<r.y+r.h);
-  const ia=from(xs,p[0]-20),ib=above(xs,p[0]+20),ja=from(ys,p[1]-20),jb=above(ys,p[1]+20);
-  for(let i=ia;i<ib;i++)if(outside(xs[i],p[1])){blocked[i*ny+pj]=0;if(i+1<ib&&outside(xs[i+1],p[1]))hb[i*ny+pj]=0}
-  for(let j=ja;j<jb;j++)if(outside(p[0],ys[j])){blocked[pi*ny+j]=0;if(j+1<jb&&outside(p[0],ys[j+1]))vb[pi*ny+j]=0}
+ POOL.blocked.fill(0,0,cells);POOL.hb.fill(0,0,cells);POOL.vb.fill(0,0,cells);
+ MG.xs=xs;MG.ys=ys;MG.nx=nx;MG.ny=ny;
+ for(let k=0;k<rects.length;k++)markSolid(rects[k],inZone(rects[k],a,b));
+ for(let k=0;k<soft.length;k++)markSolid(soft[k],true);
+ for(let q=0;q<2;q++){
+  const p=q?b:a;
+  clearBox({x:p[0]-24,y:p[1]-24,w:48,h:48},0,0,0,-1);
+  for(let k=0;k<soft.length;k++)clearBox(soft[k],6,p[0],p[1],allow);
  }
- const start=from(xs,round(a[0]))*ny+from(ys,round(a[1])),goal=from(xs,round(b[0]))*ny+from(ys,round(b[1]));
- blocked[start]=0;blocked[goal]=0;
- const total=nx*ny*2;
- if(POOL.dist.length<total){POOL.dist=new Float64Array(total);POOL.prev=new Int32Array(total);POOL.seen=new Int32Array(total)}
- const dist=POOL.dist,prev=POOL.prev,seen=POOL.seen,gen=++POOL.gen;
- HEAP.n=0;
- const gx=xs[Math.floor(goal/ny)],gy=ys[goal%ny];
- for(let d=0;d<2;d++){const t=start*2+d;dist[t]=0;seen[t]=gen;prev[t]=-1;heapPush(0,t)}
- let end=-1;
- while(HEAP.n&&work.left-->0){
-  const f=HEAP.k[0],s=heapPop(),node=s>>1,d=s&1,i=Math.floor(node/ny),j=node-i*ny,c=dist[s];
-  if(f>c+WEIGHT*(Math.abs(xs[i]-gx)+Math.abs(ys[j]-gy))+1e-9)continue;
-  if(node===goal){end=s;break}
-  for(let e=0;e<4;e++){
-   const ni=i+DI[e],nj=j+DJ[e];if(ni<0||nj<0||ni>=nx||nj>=ny)continue;
-   const to=ni*ny+nj;if(blocked[to]||(e<2?hb[(e?ni:i)*ny+j]:vb[i*ny+(e===2?j:nj)]))continue;
-   const cost=c+Math.abs(xs[ni]-xs[i])+Math.abs(ys[nj]-ys[j])+((e>>1)===d?0:40),t=to*2+(e>>1);
-   if(seen[t]!==gen||cost<dist[t]){seen[t]=gen;dist[t]=cost;prev[t]=s;heapPush(cost+WEIGHT*(Math.abs(xs[ni]-gx)+Math.abs(ys[nj]-gy)),t)}
-  }
- }
+ for(let k=0;k<own.length;k++)markSolid(own[k],true);
+ clearStubs(a,own);clearStubs(b,own);
+ const round=v=>Math.round(v*100)/100;
+ const start=lowerBound(xs,round(a[0]))*ny+lowerBound(ys,round(a[1])),goal=lowerBound(xs,round(b[0]))*ny+lowerBound(ys,round(b[1]));
+ POOL.blocked[start]=0;POOL.blocked[goal]=0;
+ const end=searchGrid(start,goal,work);
  if(end<0)return null;
- const pts=[];for(let s=end;s>=0;s=prev[s]){const node=s>>1;pts.push([xs[Math.floor(node/ny)],ys[node%ny]])}
- pts.reverse();
- return pts.filter((q,k)=>k===0||k===pts.length-1||(q[0]-pts[k-1][0])*(pts[k+1][1]-q[1])!==(q[1]-pts[k-1][1])*(pts[k+1][0]-q[0]));
+ const prev=POOL.prev;
+ let count=0;
+ for(let s=end;s>=0;s=prev[s])count++;
+ if(POOL.trace.length<count)POOL.trace=new Float64Array(count*4);
+ const trace=POOL.trace;
+ let at=count;
+ for(let s=end;s>=0;s=prev[s]){const node=s>>1,i=(node/ny)|0;at--;trace[at*2]=xs[i];trace[at*2+1]=ys[node-i*ny]}
+ const pts=[];
+ for(let k=0;k<count;k++){
+  const qx=trace[k*2],qy=trace[k*2+1];
+  if(k>0&&k<count-1&&(qx-trace[k*2-2])*(trace[k*2+3]-qy)===(qy-trace[k*2-1])*(trace[k*2+2]-qx))continue;
+  pts.push([qx,qy]);
+ }
+ return pts;
 }
 let ROUTE_MEMO={rects:new Map(),lines:new Map(),shifted:new Set()};
 export const forgetRoutes=()=>{ROUTE_MEMO={rects:new Map(),lines:new Map(),shifted:new Set()}};
-const REACH=520,STAGES=[[64,1500],[REACH-40,3000]],TRIES=3,WEIGHT=4;
+const REACH=520,STAGES=[[64,1500],[REACH-40,3000]],TRIES=3,WEIGHT=4,ALLOWS=[128,112,96,80,64,48];
 function makeRouter(nodes,m,moved,quick){
  const CELL=128,grid=new Map(),all=[];
  const key=(i,j)=>(i+4096)*8192+j+4096;
- for(const [,n] of nodes){const r=extent(n,0,0,m),e={n,r};all.push(e);for(let i=Math.floor(r.x/CELL);i<=Math.floor((r.x+r.w)/CELL);i++)for(let j=Math.floor(r.y/CELL);j<=Math.floor((r.y+r.h)/CELL);j++){const c=key(i,j);if(!grid.has(c))grid.set(c,[]);grid.get(c).push(e)}}
+ for(const [,n] of nodes){const r=extent(n,0,0,m),e={n,r,seen:0};all.push(e);for(let i=Math.floor(r.x/CELL);i<=Math.floor((r.x+r.w)/CELL);i++)for(let j=Math.floor(r.y/CELL);j<=Math.floor((r.y+r.h)/CELL);j++){const c=key(i,j);if(!grid.has(c))grid.set(c,[]);grid.get(c).push(e)}}
  const shifted=all.filter(e=>moved.has(e.n)).map(e=>e.r);
  const floor=Math.max(0,...all.map(e=>e.r.y+e.r.h));
  const clear=(pts,skip,only)=>{
   for(let k=1;k<pts.length;k++){
-   const p=pts[k-1],q=pts[k];
-   for(let i=Math.floor(Math.min(p[0],q[0])/CELL);i<=Math.floor(Math.max(p[0],q[0])/CELL);i++)for(let j=Math.floor(Math.min(p[1],q[1])/CELL);j<=Math.floor(Math.max(p[1],q[1])/CELL);j++){
-    const list=grid.get(key(i,j));if(list)for(const e of list)if(!skip.has(e.n)&&(!only||only.has(e.n))&&crosses(p,q,e.r))return false;
+   const p=pts[k-1],q=pts[k],px=p[0],py=p[1],qx=q[0],qy=q[1];
+   const sx0=px<qx?px:qx,sx1=px<qx?qx:px,sy0=py<qy?py:qy,sy1=py<qy?qy:py;
+   const i0=Math.floor(sx0/CELL),i1=Math.floor(sx1/CELL),j0=Math.floor(sy0/CELL),j1=Math.floor(sy1/CELL);
+   for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){
+    const list=grid.get(key(i,j));
+    if(list)for(let t=0;t<list.length;t++){
+     const e=list[t],r=e.r;
+     if(sx1<=r.x+0.5||sx0>=r.x+r.w-0.5||sy1<=r.y+0.5||sy0>=r.y+r.h-0.5)continue;
+     if(!skip.has(e.n)&&(!only||only.has(e.n))&&crosses(p,q,r))return false;
+    }
    }
   }
   return true;
@@ -265,8 +357,10 @@ function makeRouter(nodes,m,moved,quick){
   const found=new Set();
   for(const n of skip){
    const r=extent(n,0,0,m),core={x:r.x+4,y:r.y+4,w:r.w-8,h:r.h-8};
-   for(let i=Math.floor(core.x/CELL);i<=Math.floor((core.x+core.w)/CELL);i++)for(let j=Math.floor(core.y/CELL);j<=Math.floor((core.y+core.h)/CELL);j++){
-    const list=grid.get(key(i,j));if(list)for(const e of list)if(!skip.has(e.n)&&core.x<e.r.x+e.r.w&&e.r.x<core.x+core.w&&core.y<e.r.y+e.r.h&&e.r.y<core.y+core.h)found.add(e.n);
+   const i1=Math.floor((core.x+core.w)/CELL),j1=Math.floor((core.y+core.h)/CELL);
+   for(let i=Math.floor(core.x/CELL);i<=i1;i++)for(let j=Math.floor(core.y/CELL);j<=j1;j++){
+    const list=grid.get(key(i,j));
+    if(list)for(let t=0;t<list.length;t++){const e=list[t];if(!skip.has(e.n)&&core.x<e.r.x+e.r.w&&e.r.x<core.x+core.w&&core.y<e.r.y+e.r.h&&e.r.y<core.y+core.h)found.add(e.n)}
    }
   }
   softCache.set(skip,found);
@@ -284,7 +378,7 @@ function makeRouter(nodes,m,moved,quick){
  };
  const free=(pts,skip)=>{
   const soft=overlapping(skip),mid=trimmed(pts,24);
-  if(mid&&!clear(mid,new Set([...skip,...soft])))return false;
+  if(mid&&!clear(mid,soft.size?new Set([...skip,...soft]):skip))return false;
   if(soft.size){const far=trimmed(pts,160);if(far&&!clear(far,skip,soft))return false}
   const core=trimmed(pts,16);
   if(core)for(const n of skip){const r=ownBox(n);for(let k=1;k<core.length;k++)if(crosses(core[k-1],core[k],r))return false}
@@ -292,31 +386,63 @@ function makeRouter(nodes,m,moved,quick){
  };
  
  const calm=(points,skip)=>{
-  if([...skip].some(n=>moved.has(n)))return false;
-  const x0=Math.min(...points.map(q=>q[0])),x1=Math.max(...points.map(q=>q[0])),y0=Math.min(...points.map(q=>q[1])),y1=Math.max(...points.map(q=>q[1]));
-  return !shifted.some(r=>x1>r.x-40&&x0<r.x+r.w+40&&y1>r.y-40&&y0<r.y+r.h+40&&points.slice(1).some((q,i)=>crosses(points[i],q,{x:r.x-40,y:r.y-40,w:r.w+80,h:r.h+80})));
+  for(const n of skip)if(moved.has(n))return false;
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(let k=0;k<points.length;k++){const q=points[k];if(q[0]<x0)x0=q[0];if(q[0]>x1)x1=q[0];if(q[1]<y0)y0=q[1];if(q[1]>y1)y1=q[1]}
+  for(let s=0;s<shifted.length;s++){
+   const r=shifted[s];
+   if(!(x1>r.x-40&&x0<r.x+r.w+40&&y1>r.y-40&&y0<r.y+r.h+40))continue;
+   const g={x:r.x-40,y:r.y-40,w:r.w+80,h:r.h+80};
+   for(let k=1;k<points.length;k++)if(crosses(points[k-1],points[k],g))return false;
+  }
+  return true;
  };
  let stamp=0;
  const within=(x0,y0,x1,y1)=>{
   const out=[];stamp++;
-  for(let i=Math.floor(x0/CELL);i<=Math.floor(x1/CELL);i++)for(let j=Math.floor(y0/CELL);j<=Math.floor(y1/CELL);j++){
+  const i1=Math.floor(x1/CELL),j1=Math.floor(y1/CELL);
+  for(let i=Math.floor(x0/CELL);i<=i1;i++)for(let j=Math.floor(y0/CELL);j<=j1;j++){
    const list=grid.get(key(i,j));
-   if(list)for(const e of list)if(e.seen!==stamp&&e.r.x<x1&&e.r.x+e.r.w>x0&&e.r.y<y1&&e.r.y+e.r.h>y0){e.seen=stamp;out.push(e)}
+   if(list)for(let t=0;t<list.length;t++){const e=list[t],r=e.r;if(e.seen!==stamp&&r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0){e.seen=stamp;out.push(e)}}
   }
   return out;
  };
  const api={slot:0,lane:false,floor},fit=(ep,a,b,skip,rightEnd=false)=>{
   if(quick||free(ep.points,skip))return ep;
-  const direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]),soft=overlapping(skip),hard=new Set([...skip,...soft]);
+  const direct=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]),soft=overlapping(skip),hard=soft.size?new Set([...skip,...soft]):skip;
   const limitOut=ray(a[0],a[1],1,hard),limitBack=rightEnd?ray(b[0],b[1],1,hard):ray(b[0],b[1],-1,hard);
-  const reachOut=Array.from({length:TRIES},(_,i)=>a[0]+16+i*8).filter(x=>x<=limitOut),reachBack=Array.from({length:TRIES},(_,i)=>rightEnd?b[0]+16+i*8:b[0]-16-i*8).filter(x=>rightEnd?x<=limitBack:x>=limitBack);
-  let pts=direct<64&&free([a,b],skip)?[a,b]:[...reachOut,...reachBack].map(x=>[a,[x,a[1]],[x,b[1]],b]).find(c=>free(c,skip));
+  const rise=Math.abs(a[1]-b[1]),upright=(x)=>{
+   const out=Math.abs(x-a[0]),back=Math.abs(b[0]-x);
+   if(out+rise+back<=48)return true;
+   const cutA=out<24?24-out:0,cutB=back<24?24-back:0;
+   if(rise<=cutA+cutB)return true;
+   const step=b[1]>a[1]?1:-1;
+   return clear([[x,a[1]+step*cutA],[x,b[1]-step*cutB]],hard);
+  };
+  let pts=direct<64&&free([a,b],skip)?[a,b]:null;
+  if(!pts){
+   for(let i=0;i<TRIES;i++){
+    const x=a[0]+16+i*8;
+    if(x>limitOut||!upright(x))continue;
+    const c=[a,[x,a[1]],[x,b[1]],b];
+    if(free(c,skip)){pts=c;break}
+   }
+  }
+  if(!pts){
+   for(let i=0;i<TRIES;i++){
+    const x=rightEnd?b[0]+16+i*8:b[0]-16-i*8;
+    if(rightEnd?x>limitBack:x<limitBack)continue;
+    if(!upright(x))continue;
+    const c=[a,[x,a[1]],[x,b[1]],b];
+    if(free(c,skip)){pts=c;break}
+   }
+  }
   if(!pts||spanOf(pts)>direct*2+160){
    const own=[...skip].map(ownBox);
    search:for(const [reach,limit] of STAGES){
     const work={left:limit},local=within(Math.min(a[0],b[0])-reach,Math.min(a[1],b[1])-reach,Math.max(a[0],b[0])+reach,Math.max(a[1],b[1])+reach),open=[],near=[];
     for(const e of local){if(soft.has(e.n))near.push(e.r);else if(!skip.has(e.n))open.push(e.r)}
-    for(const allow of [128,48]){
+    for(const allow of ALLOWS){
      const found=maze(open,near,own,a,b,reach,work,allow);
      if(!found)break;
      if(free(found,skip)){if(!pts||spanOf(found)<spanOf(pts))pts=found;break search}
@@ -512,7 +638,10 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
    n.x+=dx;n.y+=dy;n.block={...n.block,x:n.block.x+dx,y:n.block.y+dy};for(const q of ports){q.x+=dx;q.y+=dy}
   }
   const shiftedNodes=new Set(nodes.filter(([k])=>{const q=pos[k],o=out.autos[k];return q&&o&&(q.x!==o.x||q.y!==o.y)}).map(([,n])=>n)),route=makeRouter(nodes,m,shiftedNodes,!!opts.positions),gen=(a,b,ends,was)=>{
-   const fresh=()=>route.fit(edgePath([a.x,a.y],[b.x-14,b.y]),[a.x,a.y],[b.x-14,b.y],new Set(ends));
+   const fresh=()=>{
+    const from=[a.x,a.y],to=[b.x-14,b.y],seed=edgeGeometry(from,to,false,EDGE.curvature),out=route.fit(seed,from,to,new Set(ends));
+    return out===seed?{points:seed.points,d:seed.make(),kind:seed.kind}:out;
+   };
    if(!was||!route.keeps(was.points,ends))return fresh();
    if(spanOf(was.points)<=2*(Math.abs(a.x-b.x+14)+Math.abs(a.y-b.y))+160)return was;
    const ep=fresh();
