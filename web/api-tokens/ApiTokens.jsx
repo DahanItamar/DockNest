@@ -137,12 +137,12 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
   const [refocus, setRefocus] = useState(null);
   useEffect(() => {
     if (!refocus || dialog || busy || !data) return;
-    (Array.from(document.querySelectorAll('.at-panel .row-actions button')).find(button => button.getAttribute('aria-label') === 'Remove ' + refocus) || document.getElementById('at-title'))?.focus();
+    (Array.from(document.querySelectorAll('.at-panel .row-actions button')).find(button => button.dataset.token === refocus) || document.getElementById('at-title'))?.focus();
     setRefocus(null);
   }, [refocus, dialog, busy, data]);
   async function revoke(token) {
     setBusy(true);
-    try { await api(`/api-tokens/${token.id}/revoke`, {}); setNotice(`${token.name} was revoked. Scripts that use it are refused from now on: the app answers that the token is missing, wrong, expired or revoked.`); setDialog(null); await load(); setRefocus(token.name); }
+    try { await api(`/api-tokens/${token.id}/revoke`, {}); setNotice(`${token.name} was revoked. Scripts that use it are refused from now on: the app answers that the token is missing, wrong, expired or revoked.`); setDialog(null); await load(); setRefocus(token.id); }
     catch (e) { if (e.status === 401) onSessionExpired?.(); else setError(e.message || 'The token could not be revoked.'); }
     setBusy(false);
   }
@@ -169,7 +169,7 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
             <td><Chips items={token.actions.map(action => ({ key: action, label: ACTION_LABELS[action] }))} /></td>
             <td><Expiry token={token} now={now} /></td>
             <td>{used(token.lastUsedAt)}</td>
-            <td><div className="row-actions">{live ? <button type="button" disabled={busy} onClick={() => setDialog({ type: 'revoke', token })} aria-label={'Revoke ' + token.name}>Revoke</button> : <button type="button" className="link-action" disabled={busy} onClick={() => remove(token)} aria-label={'Remove ' + token.name}>Remove</button>}</div></td>
+            <td><div className="row-actions">{live ? <button type="button" disabled={busy} onClick={() => setDialog({ type: 'revoke', token })} aria-label={'Revoke ' + token.name}>Revoke</button> : <button type="button" className="link-action" disabled={busy} onClick={() => remove(token)} aria-label={'Remove ' + token.name} data-token={token.id}>Remove</button>}</div></td>
           </tr>;
         })}</DataTable></div>
         <p className="at-foot t-caption">A token can only start a backup or a restore test on the apps you choose. It cannot read backups, change settings or restore over a live app. {working >= (data.limits?.maxActive ?? 25) ? `You have ${working} working tokens, the most allowed.` : ''}</p>

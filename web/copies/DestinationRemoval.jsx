@@ -21,9 +21,9 @@ export function useDestinationRemoval(client,{onDone,onSessionExpired}){
  }
  return {
   removal,busy,prompt:guard.prompt,waiting:guard.waiting,
-  ask:target=>setRemoval({target,phase:'confirm',usage:null,error:''}),
-  askForget:()=>setRemoval(r=>({...r,phase:'forget',error:''})),
-  askConfirmFolder:target=>setRemoval({target,phase:'right_disk',usage:null,error:''}),
+  ask:target=>{if(pending.current||guard.waiting)return;setRemoval({target,phase:'confirm',usage:null,error:''})},
+  askForget:()=>{if(pending.current||guard.waiting)return;setRemoval(r=>({...r,phase:'forget',error:''}))},
+  askConfirmFolder:target=>{if(pending.current||guard.waiting)return;setRemoval({target,phase:'right_disk',usage:null,error:''})},
   cancel:()=>setRemoval(null),
   remove:()=>run(async()=>{const target=removal.target;await client.removeDestination(target.id);setRemoval(null);await onDone('Destination removed. Files already stored there were not touched.')}),
   forget:()=>run(async()=>{const target=removal.target,result=await client.forgetLostFiles(target.id);setRemoval(null);await onDone('Removed the records of '+count(result.backupsRemoved,'backup')+', '+count(result.copiesRemoved,'copy','copies')+' and '+count(result.recoveryKitsRemoved,'recovery kit')+' on '+target.name+'.'+(result.backupsKeptByCopy?' '+count(result.backupsKeptByCopy,'backup')+(result.backupsKeptByCopy===1?' stays':' stay')+' available from a copy.':'')+' No files were touched.')}),

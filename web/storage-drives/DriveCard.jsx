@@ -14,9 +14,9 @@ function Usage({ used, capacity }) {
     {percent != null && <progress value={percent} max="100" aria-label="Capacity used" />}</div>;
 }
 
-export function DriveCardBody({ target, used, onConfirmFolder }) {
+export function DriveCardBody({ target, used, onConfirmFolder, locked }) {
   const facts = driveFacts(target), label = SENTENCE_LABELS[target.backend] || 'The destination', local = target.kind === 'local';
-  const rightDisk = onConfirmFolder && <button type="button" onClick={onConfirmFolder}>This is the right disk</button>;
+  const rightDisk = onConfirmFolder && <button type="button" disabled={locked} onClick={onConfirmFolder}>This is the right disk</button>;
   return <>
     <dl className="def-list">
       {local ? <div className="def-row"><dt>Folder</dt><dd><code>{target.path}</code></dd></div> : <>

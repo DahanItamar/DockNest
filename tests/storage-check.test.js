@@ -409,3 +409,20 @@ test('backups removed after a check no longer count in the last check or in the 
   assert.equal(after.targets.env.passed, before.targets.env.passed - 2);
   assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(kept));
 });
+
+test('copies removed from a destination no longer count there, while a copy that gave up still does', async () => {
+  const siteId = site('copy-counts-app');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId: bucketId, retention: null }] }, 'test');
+  const first = await publish(siteId), second = await publish(siteId), third = await publish(siteId);
+  await runCopies();
+  check.startRun('manual', 'admin');
+  await runCheck();
+  const before = storageCheckView();
+  db.prepare("UPDATE backup_copies SET status='deleted' WHERE backup_id=? AND target_id=?").run(first, bucketId);
+  db.prepare("UPDATE backup_copies SET status='gave_up' WHERE backup_id=? AND target_id=?").run(second, bucketId);
+  const after = storageCheckView();
+  assert.equal(after.targets[bucketId].passed, before.targets[bucketId].passed - 1);
+  assert.equal(after.last.passed, before.last.passed - 1);
+  assert.equal(after.targets.env.passed, before.targets.env.passed);
+  assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(third));
+});

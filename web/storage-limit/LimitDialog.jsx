@@ -32,7 +32,7 @@ export function LimitUsage({limit,onRaise}){
 export function LimitDialog({api,target,Field,onClose,onSaved,onSessionExpired}){
  const ref=useRef(null),guard=useReauth(useMemo(()=>({reauth:(password,code)=>api('/auth/reauth',{password,code})}),[api]));
  const current=target.limit?.limitBytes,[text,setText]=useState(current?String(Math.round(current/GB*10)/10):''),[preview,setPreview]=useState(null),[checking,setChecking]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const plain=/^\d+([.,]\d+)?$/.test(text.trim()),gb=plain?Number(text.trim().replace(',','.')):NaN,empty=text.trim()==='',valid=empty||(Number.isFinite(gb)&&gb>=MIN_GB),bytes=empty||!valid?null:Math.round(gb*GB);
+ const plain=/^\d+([.,]\d+)?$/.test(text.trim()),gb=plain?Number(text.trim().replace(',','.')):NaN,empty=text.trim()==='',tooBig=plain&&gb*GB>Number.MAX_SAFE_INTEGER,valid=empty||(Number.isFinite(gb)&&gb>=MIN_GB&&!tooBig),bytes=empty||!valid?null:Math.round(gb*GB);
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();setTimeout(()=>d?.querySelector('input[name="limitGb"]')?.focus(),0);return()=>{if(d?.open)d.close();};},[]);
  useEffect(()=>{
   setConfirm(false);setPreview(null);setError('');
@@ -42,7 +42,7 @@ export function LimitDialog({api,target,Field,onClose,onSaved,onSessionExpired})
   return()=>{live=false;clearTimeout(timer);};
  },[bytes]);
  const tooLow=preview&&!preview.canBeMet,kept=preview?.keptByStorage,deletes=preview?.wouldDelete?.backups>0;
- const fieldError=!valid?`Enter a plain number of GB, at least ${MIN_GB} GB, or leave this empty.`:tooLow?`The newest backups of your apps already need ${formatBytes(preview.protectedBytes)}. Choose ${roundUpGb(preview.protectedBytes)} GB or more, or leave this empty.`:kept?'This storage is append-only and refuses deletes, so DockNest cannot keep it under a limit.':'';
+ const fieldError=tooBig?'That limit is larger than DockNest can store. Enter a smaller number of GB.':!valid?`Enter a plain number of GB, at least ${MIN_GB} GB, or leave this empty.`:tooLow?`The newest backups of your apps already need ${formatBytes(preview.protectedBytes)}. Choose ${roundUpGb(preview.protectedBytes)} GB or more, or leave this empty.`:kept?'This storage is append-only and refuses deletes, so DockNest cannot keep it under a limit.':'';
  const blocked=busy||guard.waiting||!valid||(bytes!=null&&(checking||!preview||tooLow||kept))||(empty&&!current);
  async function save(event){
   event.preventDefault();if(blocked)return;

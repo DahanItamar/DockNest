@@ -40,11 +40,12 @@ function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'
 }
 export function useGuard(client,{verifyLabel}={}){
  const [need,setNeed]=useState(null);
- const run=async(fn,onError)=>{
+ const back=opener=>setTimeout(()=>{if(opener?.isConnected)opener.focus()},0);
+ const run=async(fn,onError,opener=document.activeElement)=>{
   try{return await fn()}
-  catch(e){if(e.code==='REAUTH_REQUIRED'){setNeed({fn,onError});return}if(onError)onError(e);else throw e}
+  catch(e){if(e.code==='REAUTH_REQUIRED'){setNeed({fn,onError,opener});return}if(onError)onError(e);else throw e}
  };
- const prompt=need&&<ReauthBox verifyLabel={verifyLabel} client={client} onCancel={()=>setNeed(null)} onVerified={async()=>{const n=need;setNeed(null);await run(n.fn,n.onError)}}/>;
+ const prompt=need&&<ReauthBox verifyLabel={verifyLabel} client={client} onCancel={()=>{back(need.opener);setNeed(null)}} onVerified={async()=>{const n=need;setNeed(null);await run(n.fn,n.onError,n.opener);back(n.opener)}}/>;
  return {run,prompt,waiting:!!need};
 }
 

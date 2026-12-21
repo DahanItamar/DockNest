@@ -147,6 +147,8 @@ try {
       await limitDialog.getByText('Enter a plain number of GB, at least 1.1 GB, or leave this empty.').waitFor();
       assert.equal(await limitDialog.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled'), 'true', text);
     }
+    await input.fill('99999999999999');
+    await limitDialog.getByText('That limit is larger than DockNest can store. Enter a smaller number of GB.').waitFor();
     await input.fill('10');
     await limitDialog.getByText('The newest backups of your apps already need 16 GB. Choose 16 GB or more, or leave this empty.').waitFor();
     await shot(page, 'storage-limit-too-low', 1280, scheme, false);

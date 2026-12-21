@@ -3,7 +3,7 @@
 .at-messages{padding:var(--edge) var(--edge) 0}
 .at-messages .alert-panel{margin:0}
 .at-chips{display:flex;flex-wrap:wrap;gap:var(--dn-space-1);min-width:0}
-.at-chip{display:block;box-sizing:border-box;max-width:100%;min-height:24px;line-height:22px;padding:0 var(--spacing);border:1px solid var(--border-subtle);border-radius:var(--dn-radius-sm);background:var(--surface-muted);font-size:var(--fs-caption);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.at-chip{display:block;box-sizing:border-box;max-width:100%;min-height:24px;line-height:var(--dn-leading-sm);padding:1px var(--spacing);border:1px solid var(--border-subtle);border-radius:var(--dn-radius-sm);background:var(--surface-muted);font-size:var(--fs-caption);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .at-state{display:inline-flex;align-items:center;gap:var(--dn-space-1)}
 .at-warning{color:var(--dn-warning-text);font-weight:var(--dn-weight-medium)}
 .at-muted{color:var(--text-muted)}
