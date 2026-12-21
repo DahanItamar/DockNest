@@ -27,6 +27,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Map: after you move cards, lines from a server to its apps and alert rule lines go around the cards in their way instead of running through them. Lines that were already clear keep their shape.
 - Map: the group menu (Rename, Collapse, Remove) now opens with a solid background above the map, stays readable at any zoom, and no longer blends into the apps behind it.
 - Large installs no longer hit the request limit: the Overview reads the restore test state of every app in one request instead of one per app, checks every 5 seconds only while a test runs and every 30 seconds otherwise, and pauses while the browser tab is hidden. The restore test summary and recovery time stay fast with many apps and a long test history.
 - Delete copies now also removes the file of a copy that the storage check found damaged. It removes only files DockNest wrote for that copy inside that destination and never a main backup. A file someone else put where a copy was is kept. A copy record that points at a main backup (also through another destination on the same folder) or outside its destination is forgotten without touching any file. A copy file that cannot be removed is tried again every 15 minutes, and Remove destination says how many copies could not be deleted, what to check (or that the destination connection settings are missing), and offers Try deleting again. Delete copies asked for while a copy runs starts as soon as that copy stops.

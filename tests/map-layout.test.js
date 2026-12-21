@@ -422,3 +422,75 @@ test('the automatic layout of every layer has no overlapping card, badge or capt
     for(const [name,options] of Object.entries(inputs))assert.deepEqual(anyOverlap(layoutMap(servers,sites,options)),[],`${ns} servers, ${name}`);
   }
 });
+
+const reaches=(p,q,r)=>{
+ let t0=0,t1=1;const dx=q[0]-p[0],dy=q[1]-p[1];
+ for(const [d,lo,hi,o] of [[dx,r.x+0.5,r.x+r.w-0.5,p[0]],[dy,r.y+0.5,r.y+r.h-0.5,p[1]]]){
+  if(d===0){if(o<=lo||o>=hi)return false;continue}
+  let a=(lo-o)/d,b=(hi-o)/d;if(a>b)[a,b]=[b,a];
+  t0=Math.max(t0,a);t1=Math.min(t1,b);if(t0>=t1)return false;
+ }
+ return true;
+};
+const wires=l=>[
+ ...l.paths.map(p=>({p,ends:['server:'+p.serverId,'site:'+p.id]})),
+ ...l.backupPaths.map(p=>({p,ends:['site:'+p.id,'storage:'+p.storageId]})),
+ ...l.domainPaths.filter(p=>!p.stub).map(p=>({p,ends:['domain:'+p.id,p.parentId?'domain:'+p.parentId:'server:'+p.serverId]})),
+ ...l.rulePaths.map(p=>({p,ends:[p.bundle||p.sourceKind==='docknest'?'docknest:root':p.sourceKind+':'+p.sourceId,'alert:'+p.channelId]})),
+ ...l.linkPaths.map(p=>({p,ends:['site:'+p.a,'site:'+p.b]}))
+];
+const crossed=l=>{
+ const found=[];
+ for(const {p,ends} of wires(l)){
+  const mine=new Set(ends.map(k=>l.keys[k]));
+  if([...mine].some(e=>Object.values(l.keys).some(o=>o!==e&&overlap(visible(e),visible(o)))))continue;
+  for(const [key,card] of Object.entries(l.keys)){
+   if(mine.has(card))continue;
+   const r=visible(card),within=q=>q[0]>r.x&&q[0]<r.x+r.w&&q[1]>r.y&&q[1]<r.y+r.h;
+   if(within(p.points[0])||within(p.points.at(-1)))continue;
+   if([...mine].some(e=>{const c=visible(e);return r.x<c.x+c.w+24&&c.x<r.x+r.w+24&&r.y<c.y+c.h+24&&c.y<r.y+r.h+24}))continue;
+   for(let i=1;i<p.points.length;i++)if(reaches(p.points[i-1],p.points[i],r)){found.push((p.id||p.ruleId)+' through '+key);break}
+  }
+ }
+ return found;
+};
+const seeded=seed=>()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296};
+
+test('after cards are dragged around in any layer, no line runs through a card, badge or caption except one within 24px of the line\'s own cards',()=>{
+ const random=seeded(7);
+ for(const [ns,per] of [[1,3],[2,4]]){
+  const {servers,sites}=make(ns,per),domains=servers.flatMap((server,i)=>Array.from({length:i+2},(_,j)=>({id:`d${i}-${j}.example.com`,serverId:server.id,aliases:j%2?[`www.d${i}-${j}.example.com`]:[]}))),inputs=layers(servers,sites,{domains}),links=[{id:'l1',a:sites[0].id,b:sites.at(-1).id,kind:'db'},{id:'l2',a:sites[1].id,b:sites[2].id,kind:'net'}];
+  for(const [name,options] of Object.entries(inputs))for(let round=0;round<20;round++){
+   const auto=layoutMap(servers,sites,{...options,links}),offsets={},kept={};
+   for(const key of Object.keys(auto.keys))if(random()<0.07){offsets[key]={x:snapToGrid((random()-0.5)*480),y:snapToGrid((random()-0.5)*480)};if(random()<0.3)kept[key]=true}
+   const l=layoutMap(servers,sites,{...options,links,offsets,kept});
+   assert.deepEqual(crossed(l),[],`${ns} servers, ${name}, round ${round}`);
+  }
+ }
+});
+
+test('a server line goes around the card of the app that was dropped in its way',()=>{
+ const servers=[{id:'a',name:'a'}],sites=['wiki','photos','media','shop'].map(n=>({id:n,serverId:'a',name:n})),auto=layoutMap(servers,sites,{});
+ const photos=auto.keys['site:photos'],media=auto.keys['site:media'],offsets={'site:photos':{x:media.x-photos.x+200,y:media.y-photos.y+16},'site:media':{x:0,y:0}};
+ const l=layoutMap(servers,sites,{offsets:{'site:photos':offsets['site:photos']}});
+ assert.deepEqual(crossed(l),[]);
+ assert.ok(!/ C/.test(l.paths.find(p=>p.id==='photos').d),'the plain curve is replaced');
+ assert.equal(l.paths.find(p=>p.id==='wiki').d,auto.paths.find(p=>p.id==='wiki').d);
+ assert.deepEqual(layoutMap(servers,sites,{}).paths.map(p=>p.d),auto.paths.map(p=>p.d));
+});
+
+test('an alert rule line goes around cards held where a 3.0.10 layout put them',()=>{
+ const {servers,sites}=make(2,4),options=layers(servers,sites,{domains:[]}).alerts,auto=layoutMap(servers,sites,options),first=auto.keys['site:'+sites[0].id],channel=auto.alerts[0];
+ const offsets=Object.fromEntries(auto.sites.map((n,i)=>['site:'+n.id,{x:channel.x-n.x-300,y:first.y-n.y+i*96}])),kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true]));
+ const l=layoutMap(servers,sites,{...options,offsets,kept});
+ assert.deepEqual(crossed(l),[]);
+ for(const n of l.sites)assert.deepEqual([n.x,n.y],[auto.keys['site:'+n.id].x+offsets['site:'+n.id].x,auto.keys['site:'+n.id].y+offsets['site:'+n.id].y]);
+});
+
+test('routing the lines of 300 apps with 20 moved cards costs under 10 ms',()=>{
+ const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:300},(_,i)=>({id:'a'+i,serverId:'s'+(i%6),name:'app'+i})),auto=layoutMap(servers,sites,{}),offsets={};
+ auto.sites.slice(0,20).forEach((n,i)=>{offsets['site:'+n.id]={x:(i%5)*48-96,y:(i%7)*40-120}});
+ const time=options=>{const runs=[];for(let i=0;i<9;i++){const t=performance.now();layoutMap(servers,sites,options);runs.push(performance.now()-t)}return runs.sort((a,b)=>a-b)[4]};
+ time({offsets});
+ assert.ok(time({offsets,kept:Object.fromEntries(Object.keys(offsets).map(k=>[k,true]))})-time({})<10);
+});
