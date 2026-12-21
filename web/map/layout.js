@@ -170,7 +170,7 @@ function maze(rects,a,b,reach){
  pts.reverse();
  return pts.filter((q,k)=>k===0||k===pts.length-1||(q[0]-pts[k-1][0])*(pts[k+1][1]-q[1])!==(q[1]-pts[k-1][1])*(pts[k+1][0]-q[0]));
 }
-function makeRouter(nodes,m,moved){
+function makeRouter(nodes,m,moved,search){
  const CELL=128,grid=new Map(),all=[];
  const key=(i,j)=>(i+4096)*8192+j+4096;
  for(const [,n] of nodes){const r=extent(n,0,0,m),e={n,r};all.push(e);for(let i=Math.floor(r.x/CELL);i<=Math.floor((r.x+r.w)/CELL);i++)for(let j=Math.floor(r.y/CELL);j<=Math.floor((r.y+r.h)/CELL);j++){const c=key(i,j);if(!grid.has(c))grid.set(c,[]);grid.get(c).push(e)}}
@@ -197,7 +197,7 @@ function makeRouter(nodes,m,moved){
   const outs=[...Array.from({length:48},(_,i)=>a[0]+i*8),...rights.filter(x=>x>=a[0]+16)],backs=[...Array.from({length:48},(_,i)=>b[0]-i*8),...lefts.filter(x=>x<=b[0]-16)];
   let pts=[...outs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b]),...backs.slice(0,64).map(x=>[a,[x,a[1]],[x,b[1]],b])].find(c=>free(c,skip));
   if(!pts){
-   const open=all.filter(e=>!skip.has(e.n)).map(e=>e.r),found=maze(open,a,b,240);
+   const found=search?maze(all.filter(e=>!skip.has(e.n)).map(e=>e.r),a,b,240):null;
    if(found&&free(found,skip)){pts=found;for(const q of pts)reach.bottom=Math.max(reach.bottom,q[1])}
   }
   if(!pts){
@@ -382,7 +382,7 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
    const dx=p.x-n.x,dy=p.y-n.y,ports=new Set([n.in,n.out,n.alertOut].filter(Boolean));
    n.x+=dx;n.y+=dy;n.block={...n.block,x:n.block.x+dx,y:n.block.y+dy};for(const q of ports){q.x+=dx;q.y+=dy}
   }
-  const shiftedNodes=new Set(nodes.filter(([k])=>{const q=pos[k],o=out.autos[k];return q&&o&&(q.x!==o.x||q.y!==o.y)}).map(([,n])=>n)),route=makeRouter(nodes,m,shiftedNodes),gen=(a,b,ends,was)=>was&&route.calm(was.points,ends)?was:route.fit(edgePath([a.x,a.y],[b.x-14,b.y]),[a.x,a.y],[b.x-14,b.y],new Set(ends));
+  const shiftedNodes=new Set(nodes.filter(([k])=>{const q=pos[k],o=out.autos[k];return q&&o&&(q.x!==o.x||q.y!==o.y)}).map(([,n])=>n)),route=makeRouter(nodes,m,shiftedNodes,!opts.positions),gen=(a,b,ends,was)=>was&&route.calm(was.points,ends)?was:route.fit(edgePath([a.x,a.y],[b.x-14,b.y]),[a.x,a.y],[b.x-14,b.y],new Set(ends));
   const sv=Object.fromEntries(out.servers.map(n=>[n.id,n])),st=Object.fromEntries(out.storage.map(n=>[n.id,n])),al=Object.fromEntries(out.alerts.map(n=>[n.id,n]));
   const wasPath=Object.fromEntries(out.paths.map(p=>[p.id,p])),wasBackup=Object.fromEntries(out.backupPaths.map(p=>[p.id,p]));
   out.paths=out.sites.filter(s=>sv[s.serverId]).map(s=>{const a=sv[s.serverId],ep=gen({x:a.x+a.w,y:a.y+a.h/2},{x:s.x,y:s.y+s.h/2},[a,s],wasPath[s.id]);return {id:s.id,serverId:a.id,points:ep.points,d:ep.d}});
