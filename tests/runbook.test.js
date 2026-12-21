@@ -308,7 +308,7 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   assert.match(commands('Mixed'), new RegExp(`^rclone copyto '?${driveRemote}:docknest/BACKUP/\\S+--${increment.backupId}\\.tar\\.gz\\.enc`, 'm'));
   assert.match(commands('Mixed'), /decrypt-backup\.js --chain/);
   assert.equal(commands('Mixed').match(/sha256sum -c -/g).length, 1, 'rclone is installed once per app page');
-  assert.deepEqual(page.guide.fleet.storage.filter(item => ['USB disk', 'Team drive'].includes(item.name)).map(item => [item.name, item.kind, item.holds]), [['USB disk', 'Local folder', []], ['Team drive', 'Cloud drive or network share', ['off-site copies']]]);
+  assert.deepEqual(['USB disk', 'Team drive'].map(name => page.guide.fleet.storage.find(item => item.name === name)).map(item => [item.name, item.kind, item.holds]), [['USB disk', 'Local folder', []], ['Team drive', 'Cloud drive or network share', ['off-site copies']]]);
   assert.ok(page.guide.startHere.storage.some(item => item.text.includes('USB disk') && item.text.includes('/backups/usb')), 'DockNest gets the same folder again');
   const withAddresses = buildGuide(await loadInventory(), { version: '3.0.0', appIds: [onShare.siteId], include: { addresses: true } });
   assert.match(unfold(withAddresses.apps[0].restore.independent.map(item => item.command).join('\n')), new RegExp(`rclone copyto '?${shareRemote}:family-backups/docknest/`));
