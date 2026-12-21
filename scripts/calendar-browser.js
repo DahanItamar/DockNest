@@ -272,7 +272,29 @@ try {
     const dialog = page.getByRole('dialog', { name: 'Backup schedule' });
     await dialog.waitFor();
     await dialog.getByText('does not know the saved time zone').waitFor();
+    const zone = dialog.getByLabel('Time zone', { exact: true });
+    await zone.waitFor();
+    assert.equal(await zone.inputValue(), '', 'the unknown zone is not shown as another zone');
+    assert.equal(await zone.locator('option:checked').innerText(), 'Choose a time zone');
+    assert.equal(await zone.locator('option[value=""]').isDisabled(), true);
+    assert.equal(await zone.getAttribute('aria-invalid'), 'true');
+    await dialog.getByText('Choose a time zone. This server does not know the saved one.').waitFor();
+    const saveSchedule = dialog.getByRole('button', { name: 'Save schedule' });
+    assert.equal(await saveSchedule.isDisabled(), true, 'Save waits for a known zone');
+    assert.equal(await dialog.getByText('Enter a valid five-field cron expression.').count(), 0);
     await shoot(page, 'schedule-dialog-zone-unknown.png');
+    const sent = [];
+    await page.route('**/api/sites/*/policy', route => { sent.push('policy'); return route.fulfill({ status: 400, json: { error: 'Choose a valid time zone.' } }); });
+    await page.route('**/api/sites/*/incremental', route => { if (route.request().method() === 'PUT') sent.push('incremental'); return route.fallback(); });
+    await zone.selectOption('Europe/Berlin');
+    assert.equal(await zone.inputValue(), 'Europe/Berlin');
+    await dialog.getByRole('radio', { name: 'Incremental' }).check();
+    await page.waitForFunction(() => !document.querySelector('form.inc-form button[type=submit]').disabled, null, { timeout: 3000 }).catch(() => assert.fail('Save turns on once a zone is chosen'));
+    await saveSchedule.click();
+    await dialog.getByText('Choose a valid time zone.').waitFor();
+    assert.deepEqual(sent, ['policy'], 'nothing else is saved when the schedule is refused');
+    await page.unroute('**/api/sites/*/policy');
+    await page.unroute('**/api/sites/*/incremental');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     await context.close();
@@ -333,7 +355,7 @@ try {
   server.close();
   db.close?.();
 }
-const real = failures.filter(entry => !/Failed to load resource: the server responded with a status of 500/.test(entry));
+const real = failures.filter(entry => !/Failed to load resource: the server responded with a status of 500/.test(entry) && !/status of 400 .*\/api\/sites\/[^/]+\/policy$/.test(entry));
 if (real.length) { console.error('Calendar browser checks failed:\n' + real.join('\n')); process.exit(1); }
 console.log('Calendar browser checks passed.');
 process.exit(0);

@@ -95,4 +95,43 @@ test('saving an unknown time zone is refused, and choosing a real one plans the 
   assert.equal(queued(siteId), 1);
 });
 
+test('pause records left by an older version neither flood the alerts nor hide a new pause', () => {
+  const stormy = plannedSite('stormy-app', '0 2 * * *', 'Mars/Olympus_Mons', '2026-12-20T02:00:00.000Z');
+  const quiet = plannedSite('quiet-app', '0 2 * * *', 'Mars/Olympus_Mons', '2026-12-20T02:00:00.000Z');
+  const legacy = db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)'), start = Date.now();
+  for (let index = 0; index < 300; index++) {
+    legacy.run(randomUUID(), 'scheduler', 'schedule.invalid', stormy, '{}', new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString());
+    legacy.run(randomUUID(), 'scheduler', 'schedule.invalid', stormy, '{}', new Date(start + index).toISOString());
+  }
+  for (let index = 0; index < 5; index++) legacy.run(randomUUID(), 'scheduler', 'schedule.invalid', quiet, '{}', new Date(start + index).toISOString());
+  ticks(stormy, ['2026-12-20T02:01:00Z', '2026-12-20T02:02:00Z', '2026-12-21T02:01:00Z']);
+  for (let pass = 0; pass < 10; pass++) detectJobsAndMoves();
+  for (const [siteId, name] of [[stormy, 'stormy-app'], [quiet, 'quiet-app']]) {
+    assert.deepEqual(paused(siteId).filter(Boolean), ['unknown_zone'], name);
+    const rows = db.prepare('SELECT title,count FROM notifications WHERE user_id=? AND body LIKE ?').all(userId, `%${name}%`);
+    assert.deepEqual(rows.map(row => ({ ...row })), [{ title: 'Backups paused', count: 1 }], name);
+  }
+});
+
+test('a schedule that is fixed and later loses its time zone again raises a new alert', () => {
+  const siteId = plannedSite('again-app', '0 2 * * *', 'Mars/Olympus_Mons', '2026-12-20T02:00:00.000Z');
+  ticks(siteId, ['2026-12-20T02:01:00Z']);
+  db.prepare("UPDATE policies SET timezone='Europe/Berlin' WHERE site_id=?").run(siteId);
+  ticks(siteId, ['2026-12-20T03:00:00Z']);
+  assert.ok(nextRun(siteId));
+  db.prepare("UPDATE policies SET timezone='Mars/Olympus_Mons' WHERE site_id=?").run(siteId);
+  ticks(siteId, ['2026-12-20T04:00:00Z', '2026-12-20T05:00:00Z']);
+  assert.deepEqual(paused(siteId), ['unknown_zone', 'unknown_zone']);
+});
+
+test('a schedule saved before time zones were required runs in UTC and is not paused', async () => {
+  const siteId = plannedSite('blank-app', '0 2 * * *', '', '2026-12-20T02:00:00.000Z');
+  ticks(siteId, ['2026-12-20T02:01:00Z']);
+  assert.equal(queued(siteId), 1);
+  assert.equal(nextRun(siteId), '2026-12-21T02:00:00.000Z');
+  assert.deepEqual(paused(siteId), []);
+  const state = await (await call('/state')).json();
+  assert.equal(state.policies.find(policy => policy.siteId === siteId).zoneUnknown, false);
+});
+
 test.after(() => { listener.close(); db.close?.(); });

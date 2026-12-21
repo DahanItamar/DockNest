@@ -79,3 +79,49 @@ test('the scheduler backs up on the half-hour spring-forward day instead of skip
   assert.equal(nextRun(siteId), '2027-10-03T15:00:00.000Z');
   assert.equal(invalid(siteId), 0);
 });
+
+test('a two-hour spring-forward gap runs each missing time once, never twice', async () => {
+  const { nextRunAfter } = await import('../src/next-run.js');
+  const runs = (schedule, zone, from, to) => { const out = []; for (let at = Date.parse(from); ;) { const next = nextRunAfter(schedule, zone, new Date(at)).getTime(); if (next >= Date.parse(to)) return out; out.push(new Date(next).toISOString()); at = next + 30_000; } };
+  const day = ['2027-03-27T12:00:00Z', '2027-03-28T22:00:00Z'];
+  assert.deepEqual(runs('0 2 * * *', 'Antarctica/Troll', ...day), ['2027-03-28T01:00:00.000Z']);
+  assert.deepEqual(runs('30 2 * * *', 'Antarctica/Troll', ...day), ['2027-03-28T01:30:00.000Z']);
+  assert.deepEqual(runs('0,30 2 * * *', 'Antarctica/Troll', ...day), ['2027-03-28T01:00:00.000Z', '2027-03-28T02:30:00.000Z']);
+  assert.deepEqual(runs('0 2 * * 0', 'Antarctica/Troll', '2027-03-21T12:00:00Z', '2027-04-03T12:00:00Z'), ['2027-03-28T01:00:00.000Z']);
+  assert.deepEqual(runs('0 2,3 * * *', 'Antarctica/Troll', ...day), ['2027-03-28T01:00:00.000Z', '2027-03-28T02:00:00.000Z']);
+  assert.deepEqual(runs('*/20 2 * * *', 'Europe/Berlin', ...day), ['2027-03-28T01:00:00.000Z', '2027-03-28T01:20:00.000Z', '2027-03-28T01:40:00.000Z']);
+});
+
+test('the next run is always after the time it is asked from, also when the clock goes back', async () => {
+  const { nextRunAfter } = await import('../src/next-run.js');
+  const cases = [['*/15 * * * *', 'Pacific/Chatham', '2027-04-03T13:00:00Z'], ['*/5 * * * *', 'Pacific/Chatham', '2027-04-03T13:00:00Z'], ['0 * * * *', 'Pacific/Chatham', '2027-04-03T13:00:00Z'], ['45 * * * *', 'Pacific/Chatham', '2027-04-03T13:00:00Z'], ['0 * * * *', 'Australia/Lord_Howe', '2027-04-03T14:00:00Z']];
+  for (const [schedule, zone, start] of cases) {
+    for (let at = Date.parse(start) + 60_000; at < Date.parse(start) + 30 * 60_000; at += 61_000) {
+      const next = nextRunAfter(schedule, zone, new Date(at)).getTime();
+      assert.ok(next > at, `${schedule} ${zone} from ${new Date(at).toISOString()} gave ${new Date(next).toISOString()}`);
+    }
+  }
+  assert.equal(nextRunAfter('*/15 * * * *', 'Pacific/Chatham', new Date('2027-04-03T13:05:00Z')).toISOString(), '2027-04-03T13:15:00.000Z');
+  assert.equal(nextRunAfter('0 * * * *', 'Pacific/Chatham', new Date('2027-04-03T13:05:00Z')).toISOString(), '2027-04-03T13:15:00.000Z');
+});
+
+test('the scheduler queues a run once when the clock goes back, not on every tick', () => {
+  const siteId = plannedSite('*/15 * * * *', 'Pacific/Chatham', '2027-04-03T13:00:00.000Z');
+  tickScheduler(new Date('2027-04-03T13:00:30Z'));
+  for (let at = Date.parse('2027-04-03T13:01:00Z'); at < Date.parse('2027-04-03T13:14:00Z'); at += 60_000) {
+    db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE site_id=? AND status='queued'").run(new Date(at).toISOString(), siteId);
+    tickScheduler(new Date(at));
+  }
+  assert.equal(queued(siteId), 1);
+  assert.equal(nextRun(siteId), '2027-04-03T13:15:00.000Z');
+});
+
+test('a schedule saved before time zones were required keeps running in UTC', async () => {
+  const { nextRunAfter } = await import('../src/next-run.js');
+  assert.equal(nextRunAfter('0 2 * * *', '', new Date('2027-01-10T12:00:00Z')).toISOString(), '2027-01-11T02:00:00.000Z');
+  const siteId = plannedSite('0 2 * * *', '', '2027-01-11T02:00:00.000Z');
+  tickScheduler(new Date('2027-01-11T02:01:00Z'));
+  assert.equal(queued(siteId), 1);
+  assert.equal(nextRun(siteId), '2027-01-12T02:00:00.000Z');
+  assert.equal(invalid(siteId), 0);
+});

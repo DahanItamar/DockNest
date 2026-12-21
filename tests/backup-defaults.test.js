@@ -218,3 +218,18 @@ test('backups at the same time: one by default, only an administrator changes it
  assert.ok(db.prepare("SELECT 1 FROM audit_events WHERE action='settings.parallel_jobs' AND json_extract(detail,'$.maxJobs')=3").get());
  db.prepare("DELETE FROM settings WHERE key='parallel_jobs'").run();
 });
+test('saved defaults with a time zone this server does not know are refused for a new app, not swapped in silence',async()=>{
+ db.prepare("INSERT INTO settings VALUES('backup_defaults',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({startAs:'full',full:{schedule:'0 2 * * *',timezone:'Mars/Olympus_Mons',retention:7},incremental:{schedule:'0 2 * * *',timezone:'UTC',retention:7,interval:6}}));
+ const refused=await admin('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'zone-default-app',config:{containers:['zone-default-app']}})});
+ assert.equal(refused.status,400);
+ assert.match((await refused.json()).error,/time zone this server does not know/);
+ assert.equal(db.prepare("SELECT 1 FROM sites WHERE name='zone-default-app'").get(),undefined);
+ const chosen=await createApp(admin,{name:'zone-chosen-app',config:{containers:['zone-chosen-app']},policy:{schedule:'0 1 * * *',timezone:'UTC',retention:3,enabled:true}});
+ assert.equal(policyRow(chosen).timezone,'UTC');
+ db.prepare("DELETE FROM settings WHERE key='backup_defaults'").run();
+});
+test('a time zone typed in another case is saved under its real name',async()=>{
+ const {saveBackupDefaults}=await import('../src/backup-defaults.js');
+ assert.equal(saveBackupDefaults(db,{...both,full:{...fullSet,timezone:'europe/berlin'}}).full.timezone,'Europe/Berlin');
+ db.prepare("DELETE FROM settings WHERE key='backup_defaults'").run();
+});

@@ -26,7 +26,7 @@ import { mkdir, rename, stat, readFile, appendFile, rm, statfs } from 'node:fs/p
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Writable } from 'node:stream';
-import { knownZone, nextRunAfter } from './next-run.js';
+import { scheduleZone, nextRunAfter } from './next-run.js';
 import { incrementalSettings,decideCapture,chainRecord,clearForceFull,setForceFull,FORCE,linkOf,loadChain,verifyChainLinks,inChain,ChainError,ChainIntegrityError,hasDependents,dependentsOf } from './incremental.js';
 import { takeCertificates } from './alerts/certificates.js';
 import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
@@ -591,20 +591,27 @@ export function recheckLockedSite(siteId,due){
   return true;
  },error=>{record({due,at:now(),passed:false,reason:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
 }
+const pausedSchedules=new Map();
+const pausedBefore=(siteId,reason)=>Boolean(db.prepare("SELECT 1 FROM audit_events WHERE action='schedule.invalid' AND target=? AND json_extract(detail,'$.reason')=? AND created_at>=COALESCE((SELECT MAX(created_at) FROM audit_events WHERE action='policy.update' AND target=?),'')").get(siteId,reason,siteId));
 function pauseSchedule(policy,reason){
  db.prepare('UPDATE policies SET next_run=NULL WHERE site_id=? AND next_run IS NOT NULL').run(policy.site_id);
- const since=db.prepare("SELECT MAX(created_at) AS at FROM audit_events WHERE action='policy.update' AND target=?").get(policy.site_id)?.at??'';
- if(!db.prepare("SELECT 1 FROM audit_events WHERE action='schedule.invalid' AND target=? AND created_at>=?").get(policy.site_id,since))audit('scheduler','schedule.invalid',policy.site_id,{reason});
+ const state=`${reason}\n${policy.schedule}\n${policy.timezone}`,known=pausedSchedules.get(policy.site_id);
+ if(known===state)return;
+ pausedSchedules.set(policy.site_id,state);
+ if(known===undefined&&pausedBefore(policy.site_id,reason))return;
+ audit('scheduler','schedule.invalid',policy.site_id,{reason});
 }
+const scheduleResumed=policy=>{if(pausedSchedules.get(policy.site_id))pausedSchedules.set(policy.site_id,null);};
 export function tickScheduler(currentDate=new Date()){
  if(deploymentHeld(db))return;
  const policies=db.prepare('SELECT * FROM policies WHERE enabled=1 AND site_id NOT IN (SELECT site_id FROM site_archives)').all();
  for(const policy of policies){
-  if(!knownZone(policy.timezone)){pauseSchedule(policy,'unknown_zone');continue;}
+  if(!scheduleZone(policy.timezone)){pauseSchedule(policy,'unknown_zone');continue;}
   const next=policy.next_run?new Date(policy.next_run):null;
-  if(next&&next>currentDate)continue;
+  if(next&&next>currentDate){scheduleResumed(policy);continue;}
   let upcoming;
   try{upcoming=nextRunAfter(policy.schedule,policy.timezone,currentDate).toISOString();}catch{pauseSchedule(policy,'invalid_schedule');continue;}
+  scheduleResumed(policy);
   try{
    if(next){noteMissed(policy,next,currentDate);if(busy(policy.site_id)||movingSite(policy.site_id)||editingSite(policy.site_id)){recheckLockedSite(policy.site_id,next.toISOString());continue;}enqueueBackup(policy.site_id);}
    db.prepare('UPDATE policies SET next_run=? WHERE site_id=?').run(upcoming,policy.site_id);

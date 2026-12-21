@@ -435,7 +435,7 @@ function quietTime(serverId, chosen) {
   for (let slot = 0; slot < 16; slot++) { const hour = 2 + Math.floor(slot / 4), minute = (slot % 4) * 15; if (!used.has(`${minute} ${hour} * * *`)) return { hour, minute }; }
   return { hour: 3, minute: 0 };
 }
-const policyZone = serverId => (defaults => defaults.saved ? defaults[defaults.startAs].timezone : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at').all(serverId).map(row => knownZone(row.timezone)).find(Boolean) ?? 'UTC';
+const policyZone = serverId => (defaults => defaults.saved ? knownZone(defaults[defaults.startAs].timezone) : null)(backupDefaults(db)) ?? db.prepare('SELECT p.timezone FROM policies p JOIN sites s ON s.id=p.site_id WHERE s.server_id=? ORDER BY s.created_at').all(serverId).map(row => knownZone(row.timezone)).find(Boolean) ?? 'UTC';
 export const AFTER_DNS_FAILURES = Object.freeze(['RATE_LIMITED', 'CAA_REFUSED', 'CERT_FAILED', 'NO_ACCOUNT_EMAIL']);
 const certificateState = steps => {
   const step = steps.find(item => item.step === 'certificate');

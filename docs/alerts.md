@@ -110,11 +110,12 @@ so every line that already reports failed backups reports it too. Nothing to set
 ## Paused schedules
 
 When DockNest cannot work out an app's next run, it pauses that app's scheduled backups instead of starting one on
-every tick, and raises the app's `backup.failed` alert once, titled "Backups paused". This happens when the schedule uses
+every tick, and raises the app's `backup.failed` alert once per pause, titled "Backups paused". This happens when the schedule uses
 a time zone the server does not know (for example a zone saved by an old version, or one removed by a system update),
 or when the saved schedule cannot be read. The app card shows Time zone unknown with a Choose a time zone button, and
 the calendar names the app as not planned. Choose a time zone or save the schedule again to plan the next run. Backup
-now still works while a schedule is paused.
+now still works while a schedule is paused. A schedule saved without any time zone, by an install from before time zones
+were required, is not paused: it runs in UTC, as it always did.
 
 ## Certificates
 

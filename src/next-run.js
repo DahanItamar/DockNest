@@ -12,10 +12,19 @@ const offsetAt = (ms, zone) => {
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
 };
 
+const ZONE_MEMO_ENTRIES = 1000;
+const zones = new Map();
 export function knownZone(zone) {
   if (typeof zone !== 'string' || !zone.trim()) return null;
-  try { return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { return null; }
+  if (zones.has(zone)) return zones.get(zone);
+  let known = null;
+  try { known = new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { }
+  if (zones.size >= ZONE_MEMO_ENTRIES) zones.clear();
+  zones.set(zone, known);
+  return known;
 }
+
+export const scheduleZone = zone => zone === '' ? 'UTC' : knownZone(zone);
 
 const changeBetween = (low, high, before, zone) => {
   let lo = low, hi = high;
@@ -23,7 +32,7 @@ const changeBetween = (low, high, before, zone) => {
   return hi;
 };
 
-export function nextClockChange(ms, zone, horizon = 3 * DAY_MS) {
+function nextClockChange(ms, zone, horizon = 3 * DAY_MS) {
   const before = offsetAt(ms, zone);
   for (let low = ms, high = ms + HOUR_MS; high <= ms + horizon; low = high, high += HOUR_MS) {
     if (offsetAt(high, zone) !== before) return Math.ceil(changeBetween(low, high, before, zone) / MINUTE_MS) * MINUTE_MS;
@@ -42,23 +51,57 @@ export function clockChanges(zone, fromMs, toMs) {
   return changes;
 }
 
-const gapRun = (schedule, gap, afterMs) => {
-  const wall = CronExpressionParser.parse(schedule, { tz: 'UTC', currentDate: new Date(Math.max(gap.wall - 1, gap.wall + afterMs - gap.at)) }).next().toDate().getTime();
-  return wall < gap.wall + gap.size ? gap.at + wall - gap.wall : null;
+const GAP_MEMO_ENTRIES = 2000;
+const gapMemo = new Map();
+const attemptAfter = (schedule, zone, ms) => CronExpressionParser.parse(schedule, { tz: zone, currentDate: new Date(ms) }).next().toDate();
+const wallSlots = (schedule, fromWall, toWall) => {
+  const parsed = CronExpressionParser.parse(schedule, { tz: 'UTC', currentDate: new Date(fromWall - 1) }), slots = [];
+  for (let wall = parsed.next().toDate().getTime(); wall < toWall; wall = parsed.next().toDate().getTime()) slots.push(wall);
+  return slots;
+};
+const parserRuns = (schedule, zone, fromMs, toMs) => {
+  const runs = [];
+  try {
+    for (let last = fromMs - 1, next = attemptAfter(schedule, zone, last).getTime(); next > last && next < toMs; last = next, next = attemptAfter(schedule, zone, last).getTime()) runs.push(next);
+  } catch { }
+  return runs;
 };
 
-export function gapRunBetween(schedule, zone, afterMs, beforeMs) {
+const shiftedRuns = (schedule, zone, gap) => {
+  const key = `${schedule}\n${zone}\n${gap.at}`;
+  if (gapMemo.has(key)) return gapMemo.get(key);
+  let runs = [];
+  try {
+    const shift = gap.at - gap.wall, after = gap.wall + gap.size - gap.at;
+    const missing = wallSlots(schedule, gap.wall, gap.wall + gap.size).map(wall => wall + shift);
+    const parsed = parserRuns(schedule, zone, gap.at, gap.at + gap.size);
+    const genuine = new Set(wallSlots(schedule, gap.wall + gap.size, gap.wall + 2 * gap.size).map(wall => wall - after));
+    const moved = parsed.filter(at => !genuine.has(at)).length;
+    runs = missing.slice(moved).filter(at => !parsed.includes(at));
+  } catch { }
+  if (gapMemo.size >= GAP_MEMO_ENTRIES) gapMemo.clear();
+  gapMemo.set(key, runs);
+  return runs;
+};
+
+const gapRunBetween = (schedule, zone, afterMs, beforeMs) => {
   for (const change of clockChanges(zone, afterMs - GAP_LOOKBACK_MS, beforeMs)) {
     if (change.size <= 0) continue;
-    const run = gapRun(schedule, change, afterMs);
-    if (run !== null && run > afterMs && run < beforeMs) return run;
+    const run = shiftedRuns(schedule, zone, change).find(at => at > afterMs && at < beforeMs);
+    if (run !== undefined) return run;
   }
   return null;
-}
+};
 
-const attemptAfter = (schedule, zone, ms) => CronExpressionParser.parse(schedule, { tz: zone, currentDate: new Date(ms) }).next().toDate();
+const steadyAfter = (schedule, zone, fromMs) => {
+  try {
+    const offset = offsetAt(fromMs, zone);
+    const at = CronExpressionParser.parse(schedule, { tz: 'UTC', currentDate: new Date(fromMs + offset) }).next().toDate().getTime() - offset;
+    return at > fromMs && clockChanges(zone, fromMs, at + 1000).length === 0 ? at : null;
+  } catch { return null; }
+};
 
-export function resumeAfter(schedule, zone, lastMs, onFailure) {
+function resumeAfter(schedule, zone, lastMs, onFailure) {
   let change = null;
   try { change = nextClockChange(lastMs, zone); } catch { }
   for (const from of [change, lastMs + MINUTE_MS, lastMs + HOUR_MS, lastMs + 2 * HOUR_MS, lastMs + DAY_MS]) {
@@ -69,18 +112,15 @@ export function resumeAfter(schedule, zone, lastMs, onFailure) {
 }
 
 export function plannedAfter(schedule, zone, fromMs, onFailure) {
-  let next;
-  try { next = attemptAfter(schedule, zone, fromMs).getTime(); } catch {
-    if (onFailure && onFailure() === false) return null;
-    const found = resumeAfter(schedule, zone, fromMs, onFailure);
-    if (!found) return null;
-    next = found.getTime();
-  }
+  let next = null;
+  try { next = attemptAfter(schedule, zone, fromMs).getTime(); } catch { if (onFailure && onFailure() === false) return null; }
+  if (next === null || next <= fromMs) next = steadyAfter(schedule, zone, fromMs) ?? resumeAfter(schedule, zone, fromMs, onFailure)?.getTime() ?? null;
+  if (next === null) return null;
   return gapRunBetween(schedule, zone, fromMs, next) ?? next;
 }
 
 export function nextRunAfter(schedule, timezone, from) {
-  const zone = knownZone(timezone);
+  const zone = scheduleZone(timezone);
   if (!zone) throw new RangeError('The schedule time zone is not known on this server.');
   const next = plannedAfter(schedule, zone, from.getTime());
   if (next === null) throw new Error('The schedule has no next run.');
