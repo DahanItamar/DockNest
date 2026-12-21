@@ -202,7 +202,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   createLaunchClient(api).forServer(panel.id).then(r=>{if(live)setRunning({id:panel.id,list:(Array.isArray(r?.launches)?r.launches:[]).filter(x=>x.state!=='done')})}).catch(()=>{});
   return()=>{live=false};
  },[panel?.kind,panel?.id,canMove,api,runTick]);
- function closeFlow(finished){setRunTick(n=>n+1);setFlow(null);if(finished){const moved='site:'+(flow?.siteId??edit?.siteId);setPositions(({[moved]:_,...rest})=>rest);setEdit(null);H.current={past:[],future:[]};bump(n=>n+1)}loadMoves();setTimeout(()=>{const o=opener.current;(o?.isConnected?o:view.current)?.focus?.()},0)}
+ function closeFlow(finished){setRunTick(n=>n+1);setFlow(null);if(finished){const moved='site:'+(flow?.siteId??edit?.siteId);setPositions(({[moved]:_,...rest})=>rest);setEdit(null);H.current={past:[],future:[]};bump(n=>n+1)}loadMoves();setTimeout(()=>{const o=opener.current;(!finished&&o?.isConnected?o:view.current)?.focus?.()},0)}
  function openMove(m,button){opener.current=button;setFlow({kind:'progress',siteId:m.siteId,targetId:m.targetServerId,moveId:m.id})}
  const strip=canMove&&moves.length>0&&<ul className="map-moves" aria-label="Moves">{moves.map(m=><li key={m.id}><span><b>{m.siteName}</b> <span className="map-caption">{m.actions?.resolve?.length?'Needs your attention':m.actions?.askRemoveOldCopy?'The old copy can be removed':m.state==='done'?'Moved. You can still switch back.':m.statusLine||'Moving'}</span></span><button type="button" onClick={e=>openMove(m,e.currentTarget)}>Open</button></li>)}</ul>;
  async function startMove(options){
@@ -626,10 +626,10 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    {canMove&&<><IconButton label="Undo" icon={IconArrowBackUp} disabled={!H.current.past.length} onClick={undo}/><IconButton label="Redo" icon={IconArrowForwardUp} disabled={!H.current.future.length} onClick={redo}/></>}
    {moreMenu}
    {changing&&<span className="map-tb-sep" aria-hidden="true"/>}
-   {unconnected&&<span className="map-warn" role="status" title="Connect every app to a server to save"><IconAlertTriangle size={18} stroke={1.75} aria-hidden="true"/><span className="map-tb-text">Connect every app to a server to save</span></span>}
-   {pending&&<span className="map-unsaved" role="status" title="Unsaved changes"><span className="map-unsaved-dot" aria-hidden="true"/><span className="map-tb-text">Unsaved changes</span></span>}
+   {unconnected&&<span className="map-warn" role="status" title="Connect every app to a server to save"><IconAlertTriangle size={18} stroke={1.75} aria-hidden="true"/><span className="map-tb-full">Connect every app to a server to save</span><span className="map-tb-brief" aria-hidden="true">Not connected</span></span>}
+   {pending&&<span className="map-unsaved" role="status" title="Unsaved changes"><span className="map-unsaved-dot" aria-hidden="true"/><span className="map-tb-text"><span className="map-tb-lead">Unsaved</span><span className="map-tb-extra"> changes</span></span></span>}
    {changing&&<button type="button" className="map-tb-ghost" onClick={cancelEdit}>Cancel</button>}
-   {changing&&pending&&<button type="button" className="primary" disabled={!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}><span>Save<span className="map-tb-text"> changes</span></span></button>}
+   {changing&&pending&&<button type="button" className="primary" disabled={!!flow} onClick={e=>{opener.current=e.currentTarget;openReview(pending.siteId,pending.targetId)}}><span>Save<span className="map-tb-extra"> changes</span></span></button>}
   </div></div>}
   {layerNote}
   {strip}

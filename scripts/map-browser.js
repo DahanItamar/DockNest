@@ -333,6 +333,7 @@ mock.needReauth=true;await rm.click();
  mock.listMoves=[];mock.askRemove=false;
  await d.getByRole('button',{name:'Close'}).click();await dialog(page).waitFor({state:'detached'});
  assert.equal(await save.count(),0,'pending cleared after finish');
+ await page.waitForFunction(()=>document.activeElement?.classList.contains('map-viewport'));
  mock.phase='running';
  for(let i=0;i<5&&!await save.count();i++){await page.waitForLoadState('networkidle');await dragSite(page,SHOP,'media-box');}
  await save.click();

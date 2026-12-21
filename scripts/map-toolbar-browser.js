@@ -27,6 +27,7 @@ const dragToEmpty=async(page,siteId)=>{
  await page.mouse.move(src.x-40,Math.min(vp.y+vp.height-60,src.y+90),{steps:5});await page.mouse.up();
 };
 const movesOk=page=>page.route('**/api/moves**',r=>r.request().method()==='GET'?r.fulfill({json:{moves:[]}}):r.fulfill({json:{ok:true,verdict:'ready',blockers:[],warnings:[],notes:[]}}));
+const wide=(page,selector)=>page.locator(selector).first().evaluate(e=>e.getBoundingClientRect().width>2);
 const overflow=async page=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,'no horizontal overflow')};
 
 try{
@@ -102,13 +103,16 @@ try{
  }
 
 
- for(const scheme of ['light','dark'])for(const width of [1440,1280,1024,900,820]){
+ for(const scheme of ['light','dark'])for(const width of [1440,1280,1100,1024,960,900,820,768]){
   if(scheme==='dark'&&width<1024)continue;
   const mock=createMock(),{context,page}=await openMap(browser,mock,{scheme,width,height:1000,errors,offOrigin,domains,alerts:true});
   await movesOk(page);
   await page.locator('.map-gframe').first().waitFor();
   const tag=`${scheme} ${width}`;
   await sameRow(page);await overflow(page);
+  const names=width!==900;
+  assert.equal(await wide(page,'.map-layers .map-layer-name'),names,tag+': tab names are '+(names?'visible':'icons only at 900 with the sidebar'));
+  assert.equal(await wide(page,'.map-layers input[value=domains]+svg'),true,tag+': tab icons stay');
   await bar(page,`bar-${scheme}-${width}-clean.png`);
   await dragTo(page,ids.blog,'server-a');
   await page.getByRole('button',{name:'Save changes'}).waitFor();
@@ -117,6 +121,11 @@ try{
   assert.equal(await page.getByRole('button',{name:'More map actions'}).isVisible(),true);
   assert.equal(await page.getByRole('radio',{name:/Domains/}).count(),1,tag+': tabs keep their names');
   await sameRow(page);await overflow(page);
+  assert.equal(await wide(page,'.map-layers .map-layer-name'),names,tag+': tab names while unsaved');
+  assert.equal(await wide(page,'.map-unsaved .map-tb-lead'),true,tag+': the word Unsaved is visible');
+  assert.equal(await page.locator('.map-unsaved .map-tb-extra').evaluate(e=>e.getBoundingClientRect().width>2),width>=1280,tag+': Unsaved changes in full only when there is room');
+  assert.equal(await page.locator('.map-tb-end .primary span span').evaluate(e=>e.getBoundingClientRect().width>2),width>=1280,tag+': Save changes in full only when there is room');
+  assert.equal(await page.locator('.map-tb-end .primary').innerText().then(t=>t.startsWith('Save')),true);
   await bar(page,`bar-${scheme}-${width}-unsaved.png`);
   if(scheme==='light'&&[1280,1024,900].includes(width))await picture(page,`page-${scheme}-${width}-unsaved.png`);
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -125,6 +134,8 @@ try{
   await dragToEmpty(page,ids.blog);
   await page.getByRole('status').filter({hasText:'Connect every app to a server to save'}).waitFor();
   await sameRow(page);await overflow(page);
+  assert.equal(await wide(page,'.map-warn .map-tb-brief'),width<1280,tag+': short warning only when narrow');
+  assert.equal(await wide(page,'.map-warn svg'),true);
   await bar(page,`bar-${scheme}-${width}-unconnected.png`);
   await context.close();
  }
@@ -145,9 +156,10 @@ try{
   await context.close();
  }
  {
-  const mock=createMock(),{context,page}=await openMap(browser,mock,{role:'operator',errors,offOrigin});
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{role:'operator',width:1024,errors,offOrigin,domains,alerts:true});
   await page.locator('.map-site').first().waitFor();
   assert.equal(await page.getByRole('button',{name:'New group'}).count(),0,'operators cannot group');
+  assert.equal(await page.locator('.map-layers .map-layer-name').first().evaluate(e=>e.getBoundingClientRect().width>2),true,'an operator at 1024 keeps the tab names');
   assert.equal(await page.getByRole('button',{name:'Undo',exact:true}).count(),0);
   await page.getByRole('button',{name:'More map actions'}).click();
   assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(),['Export as PNG','Export as SVG']);
