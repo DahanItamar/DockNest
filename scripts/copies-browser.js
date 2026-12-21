@@ -339,6 +339,28 @@ try {
     await context.close();
   }
 
+  for (const scheme of ['light', 'dark']) {
+    const tag = '390-' + scheme;
+    const { context, page, errors } = await open(phone, scheme, { onApi: ({ path, method, route }) => {
+      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 1, copyBackups: 1, bytes: GB, copiesDeleting: 1, copiesNotDeleted: 1, copiesDestinationUnavailable: 1, mainForSites: [], copyForSites: [] } });
+    } });
+    await go(page, phone, 'Storage');
+    await page.getByRole('button', { name: 'More actions for ' + TARGETS[1].name, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Remove ' + TARGETS[1].name }).click();
+    await page.getByRole('alert').filter({ hasText: 'Remove ' + TARGETS[1].name }).getByRole('button', { name: 'Remove', exact: true }).click();
+    const inUse = page.getByRole('alert').filter({ hasText: 'still in use' });
+    await inUse.waitFor();
+    const text = await inUse.innerText();
+    assert.match(text, /DockNest cannot delete 1 copy here because the connection settings of this destination are missing\. Edit the destination and connect it again, then select Try deleting again\./, tag);
+    assert.doesNotMatch(text, /Select Test/, tag);
+    assert.equal(await inUse.getByRole('button', { name: 'Try deleting again' }).count(), 1, tag);
+    await inUse.scrollIntoViewIfNeeded();
+    await shot(page, 'destination-settings-missing-' + tag);
+    await noOverflow(page, tag + ' settings missing');
+    assert.deepEqual(errors, [], tag);
+    await context.close();
+  }
+
   {
     const { context, page } = await open(wide, 'light', { onApi: ({ path, method, route }) => {
       if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 3 * GB, copiesDeleting: 3, copiesNotDeleted: 0, mainForSites: [], copyForSites: [] } });

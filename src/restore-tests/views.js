@@ -46,11 +46,13 @@ export function cardFor(siteId, { cursor, backupId } = {}) {
   };
 }
 
-const LAST_BY_SITE = `SELECT * FROM (SELECT t.id,t.site_id,t.result,t.finished_at,t.restore_seconds,t.failed_step,t.reason,t.server_id,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.finished_at DESC,t.id DESC) AS n FROM restore_tests t WHERE t.result IS NOT NULL) WHERE n=1`;
-const ACTIVE_BY_SITE = `SELECT * FROM (SELECT t.*,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.created_at DESC,t.id DESC) AS n FROM restore_tests t WHERE t.result IS NULL OR t.cleanup='pending') WHERE n=1`;
+const LAST_BY_SITE = `SELECT t.id,t.site_id,t.result,t.finished_at,t.restore_seconds,t.failed_step,t.reason,t.server_id FROM sites s JOIN json_each('["passed","failed","couldnt_run","cancelled"]') r JOIN restore_tests t ON t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=s.id AND p.result=r.value ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
+const newer = (row, other) => !other || (row.finished_at ?? '') > (other.finished_at ?? '') || ((row.finished_at ?? '') === (other.finished_at ?? '') && row.id > other.id);
+const ACTIVE_BY_SITE = `SELECT * FROM (SELECT t.*,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.created_at DESC,t.id DESC) AS n FROM restore_tests t WHERE (t.result IS NULL OR t.cleanup IN ('pending','failed')) AND (t.result IS NULL OR t.cleanup='pending')) WHERE n=1`;
 export function summaryFor() {
   const sites = db.prepare('SELECT id FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at,id').all();
-  const last = new Map(db.prepare(LAST_BY_SITE).all().map(row => [row.site_id, row]));
+  const last = new Map();
+  for (const row of db.prepare(LAST_BY_SITE).all()) if (newer(row, last.get(row.site_id))) last.set(row.site_id, row);
   const active = new Map(db.prepare(ACTIVE_BY_SITE).all().map(row => [row.site_id, row]));
   const names = new Map(db.prepare('SELECT id,name FROM servers').all().map(row => [row.id, row.name]));
   const recovery = recoveryBySite();
@@ -94,18 +96,19 @@ export function backupTestStates(backupIds) {
 }
 export const notTested = Object.freeze({ status: 'not-tested', testId: null, testedAt: null });
 
-const PASSED_NEWEST = `SELECT t.* FROM restore_tests t WHERE t.result='passed' AND t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=t.site_id AND p.result='passed' ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
+const NEWEST_PASSED = `SELECT t.* FROM sites s JOIN restore_tests t ON t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=s.id AND p.result='passed' ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
+const NEWEST_BACKUP = `SELECT s.id AS site_id,b.size FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.captured_at DESC,n.id DESC LIMIT 1)`;
 export function recoveryBySite(siteId = null, now = Date.now()) {
-  const scope = siteId ? ' AND t.site_id=?' : '', args = siteId ? [siteId] : [];
-  const tests = db.prepare(PASSED_NEWEST.replace('LIMIT 1)', `LIMIT 1)${scope}`)).all(...args);
+  const scope = siteId ? ' WHERE s.id=?' : '', args = siteId ? [siteId] : [];
+  const tests = db.prepare(NEWEST_PASSED + scope).all(...args);
   if (!tests.length) return new Map();
   const steps = new Map();
-  for (const row of db.prepare(`SELECT s.* FROM restore_test_steps s JOIN (${PASSED_NEWEST.replace('LIMIT 1)', `LIMIT 1)${scope}`)}) t ON t.id=s.test_id`).all(...args)) {
+  for (const row of db.prepare('SELECT * FROM restore_test_steps WHERE test_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tests.map(test => test.id)))) {
     if (!steps.has(row.test_id)) steps.set(row.test_id, []);
     steps.get(row.test_id).push(row);
   }
-  const latest = new Map(db.prepare(`SELECT b.site_id,b.size FROM backups b WHERE b.id=(SELECT n.id FROM backups n WHERE n.site_id=b.site_id ORDER BY n.captured_at DESC,n.id DESC LIMIT 1)${siteId ? ' AND b.site_id=?' : ''}`).all(...args).map(row => [row.site_id, row]));
-  const sizes = new Map(db.prepare(`SELECT b.id,b.size FROM backups b JOIN (${PASSED_NEWEST.replace('LIMIT 1)', `LIMIT 1)${scope}`)}) t ON t.backup_id=b.id`).all(...args).map(row => [row.id, row]));
+  const latest = new Map(db.prepare(NEWEST_BACKUP + scope).all(...args).map(row => [row.site_id, row]));
+  const sizes = new Map(db.prepare('SELECT id,size FROM backups WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tests.map(test => test.backup_id).filter(Boolean))).map(row => [row.id, row]));
   const cadences = new Map(db.prepare('SELECT site_id,cadence FROM restore_test_settings').all().map(row => [row.site_id, row.cadence]));
   const out = new Map();
   for (const test of tests) {

@@ -285,3 +285,12 @@ test('removalAdvice explains copies DockNest could not delete and offers to try 
   assert.deepEqual(usageLines({ copies: 2, copyBackups: 2, bytes: 10, copiesDeleting: 2, copiesNotDeleted: 2 }, value => value + ' B'), ['2 copies of 2 backups (10 B)', '2 copies could not be deleted yet']);
   assert.deepEqual(usageLines({ copies: 2, copyBackups: 2, bytes: 10, copiesDeleting: 2, copiesNotDeleted: 0 }, value => value + ' B'), ['2 copies of 2 backups (10 B)', '2 copies being deleted now']);
 });
+
+test('removalAdvice says when copies wait for the destination settings and when files could not be removed', () => {
+  const unavailable = removalAdvice({ copies: 1, copiesDeleting: 1, copiesNotDeleted: 1, copiesDestinationUnavailable: 1, copyForSites: [] });
+  assert.equal(unavailable.deleteLabel, 'Try deleting again');
+  assert.equal(unavailable.steps, 'DockNest cannot delete 1 copy here because the connection settings of this destination are missing. Edit the destination and connect it again, then select Try deleting again.');
+  const both = removalAdvice({ copies: 3, copiesDeleting: 3, copiesNotDeleted: 3, copiesDestinationUnavailable: 1, copyForSites: [] });
+  assert.match(both.steps, /^DockNest cannot delete 1 copy here because .* DockNest could not delete 2 copies here\. /);
+  assert.doesNotMatch(both.steps, /Remove the destination again/);
+});

@@ -141,6 +141,7 @@ test('a damaged main package fails closed, a damaged copy gives up and is replac
   assert.match(JSON.parse(integrity(damagedMain).evidence).method, /storage check/);
   assert.equal(copyRow(damagedCopy).status, 'gave_up'); assert.equal(copyRow(damagedCopy).last_error, journal.COPY_ERRORS.damaged);
   assert.equal(copyRow(missingCopy).status, 'gave_up'); assert.equal(copyRow(missingCopy).last_error, journal.COPY_ERRORS.missing);
+  assert.equal(copyRow(damagedCopy).file_owned, 1, 'the damaged file is still the one DockNest wrote'); assert.equal(copyRow(missingCopy).file_owned, 0, 'a missing file is no longer DockNest\'s to delete');
   assert.equal(verified(damagedCopy), 1, 'a damaged copy leaves the good main package verified');
   const damagedAudits = audits('backup.damaged').filter(row => row.detail.siteId === siteId);
   assert.deepEqual(damagedAudits.map(row => row.detail.code).sort(), ['damaged', 'damaged', 'missing']);
