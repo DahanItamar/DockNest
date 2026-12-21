@@ -42,33 +42,48 @@ export function OverflowMenu({label,items,disabled,open:controlled,onOpenChange,
  const [inner,setInner]=useState(false),open=controlled??inner,setOpen=value=>{setInner(value);onOpenChange?.(value)};
  const root=useRef(null),trigger=useRef(null),list=useRef(null),id=useId(),[up,setUp]=useState(false),[spot,setSpot]=useState(null);
  const enabled=()=>[...(list.current?.querySelectorAll('[role=menuitem]:not(:disabled)')||[])];
+ const anchor=useRef(null);
+ const place=()=>{
+  const t=trigger.current.getBoundingClientRect(),b=list.current.getBoundingClientRect(),m=8;
+  const left=Math.max(m,Math.min(t.right-b.width,innerWidth-b.width-m)),below=t.bottom+4,above=t.top-4-b.height;
+  anchor.current={x:t.left,y:t.top};
+  setSpot({left,top:below+b.height+m>innerHeight&&above>=m?above:Math.max(m,Math.min(below,innerHeight-b.height-m))});
+ };
  useEffect(()=>{
   if(!open)return;
   const away=e=>{if(!(root.current?.parentElement||root.current)?.contains(e.target)&&!list.current?.contains(e.target))setOpen(false)};
-  document.addEventListener('pointerdown',away);
-  const shut=()=>setOpen(false);
-  if(floating){addEventListener('resize',shut);addEventListener('wheel',shut,{passive:true});addEventListener('scroll',shut,true)}
+  document.addEventListener('pointerdown',away,true);
+  const visible=()=>{const t=trigger.current.getBoundingClientRect();return t.bottom>0&&t.top<innerHeight&&t.right>0&&t.left<innerWidth};
+  const inside=e=>e.target instanceof Node&&list.current?.contains(e.target);
+  const follow=e=>{if(inside(e))return;if(visible())place();else setOpen(false)};
+  const wheel=e=>{
+   if(inside(e))return;
+   requestAnimationFrame(()=>{
+    if(!trigger.current)return;
+    const t=trigger.current.getBoundingClientRect();
+    if(Math.abs(t.left-anchor.current.x)>4||Math.abs(t.top-anchor.current.y)>4)setOpen(false);
+   });
+  };
+  if(floating){addEventListener('resize',follow);addEventListener('scroll',follow,true);addEventListener('wheel',wheel,{passive:true})}
   const box=list.current.getBoundingClientRect(),clip=root.current.closest('dialog,.table-wrap')?.getBoundingClientRect(),limit=Math.min(innerHeight,clip?clip.bottom:innerHeight);
   setUp(box.bottom>limit&&root.current.getBoundingClientRect().top-box.height>(clip?clip.top:0));
   enabled()[0]?.focus();
-  return()=>{document.removeEventListener('pointerdown',away);if(floating){removeEventListener('resize',shut);removeEventListener('wheel',shut);removeEventListener('scroll',shut,true)}};
+  return()=>{document.removeEventListener('pointerdown',away,true);if(floating){removeEventListener('resize',follow);removeEventListener('scroll',follow,true);removeEventListener('wheel',wheel)}};
  },[open]);
  useLayoutEffect(()=>{
   if(!floating)return;
   if(!open){setSpot(null);return}
-  const t=trigger.current.getBoundingClientRect(),b=list.current.getBoundingClientRect(),m=8;
-  const left=Math.max(m,Math.min(t.right-b.width,innerWidth-b.width-m));
-  const below=t.bottom+4,above=t.top-4-b.height;
-  setSpot({left,top:below+b.height+m>innerHeight&&above>=m?above:Math.max(m,Math.min(below,innerHeight-b.height-m))});
+  place();
  },[open]);
  const key=e=>{
+  e.stopPropagation();
   const all=enabled(),at=all.indexOf(document.activeElement);
-  if(e.key==='Escape'){e.stopPropagation();e.preventDefault();setOpen(false);trigger.current?.focus();}
+  if(e.key==='Escape'){e.preventDefault();setOpen(false);trigger.current?.focus();}
   else if(e.key==='ArrowDown'){e.preventDefault();all[(at+1)%all.length]?.focus();}
   else if(e.key==='ArrowUp'){e.preventDefault();all[(at-1+all.length)%all.length]?.focus();}
   else if(e.key==='Home'){e.preventDefault();all[0]?.focus();}
   else if(e.key==='End'){e.preventDefault();all.at(-1)?.focus();}
-  else if(e.key==='Tab')setOpen(false);
+  else if(e.key==='Tab'){trigger.current?.focus();setOpen(false);}
  };
  const menuList=open&&<div className={'overflow-menu-list'+(floating?' floating':up?' up':'')} ref={list} style={floating?spot?{left:spot.left,top:spot.top}:{opacity:0}:undefined}><div role="menu" id={id} aria-label={label}>{items.map(({label:text,name,icon:Icon,onSelect,disabled:off})=><button type="button" role="menuitem" key={text} aria-label={name} disabled={off} onClick={()=>{setOpen(false);trigger.current?.focus();onSelect();}}>{Icon&&<Icon size={18} stroke={1.75} aria-hidden="true"/>}{text}</button>)}</div>{note&&<p className="overflow-menu-note">{note}</p>}</div>
  return <span className="overflow-menu" ref={root} onKeyDown={open?key:undefined}>

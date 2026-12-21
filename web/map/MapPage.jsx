@@ -448,6 +448,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   else if(item.kind==='alert'){addNode();setGhost(g)}
  }
  function key(e){
+  if(e.defaultPrevented)return;
   const step=48;let handled=true;
   if(e.key==='ArrowLeft')setT(p=>({...p,x:p.x+step}));
   else if(e.key==='ArrowRight')setT(p=>({...p,x:p.x-step}));
