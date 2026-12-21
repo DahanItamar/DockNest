@@ -22,7 +22,8 @@ export function Sheet({title,labelId,onClose,children,actions,className,fixedHea
 }
 
 function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'}){
- const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),first=useRef(null);
+ useEffect(()=>{first.current?.focus()},[]);
  async function verify(){
   setBusy(true);setError('');
   try{await client.reauth(password,code.trim());await onVerified()}
@@ -31,7 +32,7 @@ function ReauthBox({client,onVerified,onCancel,verifyLabel='Verify and continue'
  return <div className="map-reauth" role="group" aria-labelledby="map-reauth-title">
   <b id="map-reauth-title">Please confirm it is you</b>
   <p>Enter the shared password and a fresh code from your authenticator.</p>
-  <label className="map-field">Password<input type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={!!error||undefined}/></label>
+  <label className="map-field">Password<input ref={first} type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} aria-invalid={!!error||undefined}/></label>
   <label className="map-field">Authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} aria-invalid={!!error||undefined}/></label>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   <div className="map-reauth-actions"><button type="button" onClick={onCancel}>Not now</button><button type="button" className="primary" disabled={busy||!password||code.trim().length<6} onClick={verify}>{verifyLabel}</button></div>

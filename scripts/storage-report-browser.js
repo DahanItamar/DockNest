@@ -50,7 +50,7 @@ async function openStorage(viewport, colorScheme, { report, targets, reportStatu
   if (await consent.waitFor({ timeout: 4000 }).then(() => true, () => false)) { await consent.getByRole('button', { name: 'No, keep checks off' }).click(); await page.getByRole('dialog').waitFor({ state: 'detached' }); }
   if (viewport.width < 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await page.getByRole('button', { name: 'Storage', exact: true }).first().click();
-  await page.getByRole('heading', { name: 'Remote backup destinations' }).waitFor();
+  await page.getByRole('heading', { name: 'Backup destinations' }).waitFor();
   return { context, page, errors };
 }
 const box = locator => locator.boundingBox();

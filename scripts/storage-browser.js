@@ -167,8 +167,8 @@ try{
  await sftp.locator('#storage-form-error').waitFor({timeout:30000});
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
- await page.getByRole('heading',{name:'Remote backup destinations'}).waitFor();
- const openStorage=async()=>{if(await page.getByRole('button',{name:'Open navigation'}).isVisible())await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Remote backup destinations'}).waitFor();};
+ await page.getByRole('heading',{name:'Backup destinations'}).waitFor();
+ const openStorage=async()=>{if(await page.getByRole('button',{name:'Open navigation'}).isVisible())await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Backup destinations'}).waitFor();};
  const bucket=db.prepare("SELECT id FROM storage_targets WHERE auth_type='s3-access-key'").get().id;
  const s3Card=page.locator('.storage-card',{hasText:'S3 object storage'});
  assert.match(await s3Card.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Not protected/);
@@ -264,7 +264,17 @@ try{
  if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-empty-refused.png')});
  await mkdir(join(missingPath,'docknest','shop'),{recursive:true});
  await writeFile(join(missingPath,'docknest','shop','older-backup.enc'),'synthetic');
+ await page.route('**/api/auth/reauth',async route=>{db.prepare('UPDATE sessions SET authenticated_at=?').run(Date.now());await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({reauthenticated:true})});});
+ db.prepare('UPDATE sessions SET authenticated_at=?').run(Date.now()-86400000);
  await diskPanel.getByRole('button',{name:'Confirm right disk'}).click();
+ const reauthBox=diskPanel.getByRole('group',{name:'Please confirm it is you'});
+ await reauthBox.waitFor();
+ const reauthShape=await reauthBox.evaluate(node=>{const box=node.getBoundingClientRect();return {top:box.top,bottom:box.bottom,height:innerHeight,focused:document.activeElement?.closest('.map-reauth')===node}});
+ assert.ok(reauthShape.top>=0&&reauthShape.bottom<=reauthShape.height,'the sign-in check is visible next to the button');
+ assert.ok(reauthShape.focused,'focus moves into the sign-in check');
+ if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-right-disk-reauth.png')});
+ await reauthBox.getByLabel('Password').fill('synthetic-password');await reauthBox.getByLabel('Authenticator code').fill('123456');
+ await reauthBox.getByRole('button',{name:'Verify and continue'}).click();
  await page.getByText('DockNest uses the folder of Unmounted USB disk again. Select Test to check it.',{exact:true}).waitFor();
  assert.equal(await missingCard.getByText('Folder looks unmounted',{exact:true}).count(),0);
  assert.equal((await readFile(join(missingPath,'.docknest-destination'),'utf8')).trim(),missingFolder);

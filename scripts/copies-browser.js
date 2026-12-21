@@ -257,7 +257,7 @@ try {
         if (path === '/storage-targets/t2/copies/delete' && method === 'POST') return route.fulfill({ status: 202, json: { deleting: 3 } });
       } });
       await go(page, viewport, 'Storage');
-      await page.getByRole('heading', { name: 'Remote backup destinations' }).waitFor();
+      await page.getByRole('heading', { name: 'Backup destinations' }).waitFor();
       const card = page.locator('.sr-destinations');
       await card.waitFor();
       assert.deepEqual(await card.locator('thead th').allInnerTexts(), ['Destination', 'Main', 'Copies', 'Kept for chain', 'Total'], label);

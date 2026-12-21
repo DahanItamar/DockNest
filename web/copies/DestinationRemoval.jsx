@@ -52,5 +52,6 @@ export function RemovalPanel({state,target}){
   {removal.phase==='pinned'&&<AlertPanel variant="warning" title="Some backups are pinned" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(true)}>Delete pinned too</button>)}>Pinned backups keep their copies unless you include them.</AlertPanel>}
   {removal.phase==='last_packages'&&<AlertPanel variant="error" title="Backups would be lost" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false,true)}>Delete anyway</button>)}>{count(removal.only,'backup')} exist only here and will be lost. This cannot be undone.</AlertPanel>}
   {removal.error&&<AlertPanel variant="error">{removal.error}</AlertPanel>}
+  {state.prompt&&<div className="map-root">{state.prompt}</div>}
  </div>;
 }

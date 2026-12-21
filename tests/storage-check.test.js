@@ -395,3 +395,17 @@ test('known damage survives pruning and the same unfixed damage is reported once
   assert.ok(storageCheckView().problems.items.some(item => item.backupId === backupId), 'still listed after older checks are pruned');
   await writeFile(pathOf(backupId), await readFile(pathOf(backupId)));
 });
+
+test('backups removed after a check no longer count in the last check or in the per-destination totals', async () => {
+  const siteId = site('counts-app');
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [] }, 'test');
+  const kept = await publish(siteId), gone = await publish(siteId), gone2 = await publish(siteId);
+  check.startRun('manual', 'admin');
+  await runCheck();
+  const before = storageCheckView();
+  for (const id of [gone, gone2]) db.prepare('DELETE FROM backups WHERE id=?').run(id);
+  const after = storageCheckView();
+  assert.equal(after.last.passed, before.last.passed - 2);
+  assert.equal(after.targets.env.passed, before.targets.env.passed - 2);
+  assert.ok(db.prepare('SELECT 1 FROM backups WHERE id=?').get(kept));
+});

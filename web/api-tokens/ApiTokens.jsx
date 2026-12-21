@@ -34,7 +34,7 @@ function Expiry({ token, now }) {
   if (token.status === 'expiring') return <span className="at-expiry"><span className="at-state at-warning"><TriangleAlert size={16} stroke={1.75} aria-hidden="true" />{text}</span><small>{day(token.expiresAt)}</small></span>;
   return <span className="at-expiry"><span>{day(token.expiresAt)}</span><small>in {left} days</small></span>;
 }
-const Chips = ({ items }) => <span className="at-chips">{items.map(item => <span key={item.key} className={'at-chip' + (item.muted ? ' at-muted' : '')} dir="auto">{item.label}</span>)}</span>;
+const Chips = ({ items }) => <span className="at-chips">{items.map(item => <span key={item.key} className={'at-chip' + (item.muted ? ' at-muted' : '')} dir="auto" title={item.label}>{item.label}</span>)}</span>;
 
 function CreateDialog({ api, sites, limits, onClose, onCreated }) {
   const guard = useReauth({ reauth: (password, code) => api('/auth/reauth', { password, code }) }), nameRef = useRef(null);
@@ -134,9 +134,15 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
   }, [api]);
   useEffect(() => { load(); }, [load]);
   const close = () => { setDialog(null); setError(''); setTimeout(() => opener.current?.focus?.(), 0); };
+  const [refocus, setRefocus] = useState(null);
+  useEffect(() => {
+    if (!refocus || dialog || busy || !data) return;
+    (Array.from(document.querySelectorAll('.at-panel .row-actions button')).find(button => button.getAttribute('aria-label') === 'Remove ' + refocus) || document.getElementById('at-title'))?.focus();
+    setRefocus(null);
+  }, [refocus, dialog, busy, data]);
   async function revoke(token) {
     setBusy(true);
-    try { await api(`/api-tokens/${token.id}/revoke`, {}); setNotice(`${token.name} was revoked. Scripts that used it now get “not allowed”.`); setDialog(null); await load(); }
+    try { await api(`/api-tokens/${token.id}/revoke`, {}); setNotice(`${token.name} was revoked. Scripts that use it are refused from now on: the app answers that the token is missing, wrong, expired or revoked.`); setDialog(null); await load(); setRefocus(token.name); }
     catch (e) { if (e.status === 401) onSessionExpired?.(); else setError(e.message || 'The token could not be revoked.'); }
     setBusy(false);
   }
@@ -149,7 +155,7 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
   const tokens = data?.tokens || [], working = tokens.filter(token => ['active', 'expiring'].includes(token.status)).length;
   const create = <button type="button" className="primary" ref={opener} disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'create' }); }}><Plus size={16} aria-hidden="true" /> Create token</button>;
   return <section className="panel at-panel" aria-labelledby="at-title">
-    <div className="panel-head"><h2 id="at-title"><Key size={24} stroke={1.5} aria-hidden="true" />API tokens</h2><div className="at-head-actions"><span className="access-count">{countLabel(tokens.length, 'token')}</span>{create}</div></div>
+    <div className="panel-head"><h2 id="at-title" tabIndex={-1}><Key size={24} stroke={1.5} aria-hidden="true" />API tokens</h2><div className="at-head-actions"><span className="access-count">{countLabel(tokens.length, 'token')}</span>{create}</div></div>
     {error && !dialog && <div className="at-messages"><AlertPanel variant="error">{error}</AlertPanel></div>}
     {notice && <div className="at-messages"><AlertPanel variant="success" onDismiss={() => setNotice('')}>{notice}</AlertPanel></div>}
     {!data ? <p className="loading" role="status">Loading API tokens…</p> : !tokens.length

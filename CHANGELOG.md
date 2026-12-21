@@ -23,6 +23,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Storage: when a folder looks unmounted and the sign-in check has expired, "Confirm right disk" now asks you to confirm it is you next to the button and moves focus there. The same applies to Remove destination, Remove the records only and Delete copies.
+- API tokens: long app names are shortened with an ellipsis and show the full name on hover, the revoke message now says what a script receives (the token is missing, wrong, expired or revoked), focus moves to the revoked token's row, and the selected expiry choice is easier to see.
+- Space limit: the smallest limit is shown as "1.1 GB", and only plain numbers are accepted, so "1e3" is no longer read as 1000 GB.
+- Storage check and destination cards no longer count backups that a space limit or retention has already removed.
+- The Storage page heading "Remote backup destinations" is now "Backup destinations", because it also lists local folders.
 - Adding an app from a NAS server now shows each app's manager (for example "Unraid template · the Docker page keeps managing it") and its web page setting.
 - The backup calendar now plans runs scheduled at exactly midnight, and a day cell counts the same planned runs as its list. When several apps run very often, some of their planned runs are left out of the month view and a note says so.
 - In the calendar's day list, long failure reasons wrap instead of running under the status, and the summary counts only finished runs.

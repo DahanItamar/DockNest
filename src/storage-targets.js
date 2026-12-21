@@ -179,7 +179,7 @@ const limitBytes=z.number().int().min(MIN_LIMIT_BYTES,'Choose a limit of at leas
 const limitInput=z.object({limitBytes:limitBytes.nullable(),confirmDeletes:z.object({backups:z.number().int().min(0),bytes:z.number().int().min(0),token:z.string().regex(/^[a-f0-9]{32}$/)}).strict().nullable().default(null)}).strict();
 const preview=(plan,targetId)=>({usageBytes:plan.usageBytes,limitBytes:plan.limitBytes,protectedBytes:plan.protectedBytes,canBeMet:plan.canBeMet,wouldDelete:plan.wouldDelete,keptByStorage:keepsFiles(targetId),limit:limitView(targetId)});
 storageTargets.get('/:id/limit',rateLimit('storage-limit-preview',60,60_000),(req,res)=>{
- const target=knownTarget(req),bytes=req.query.bytes===undefined?undefined:z.coerce.number().pipe(limitBytes).parse(req.query.bytes);
+ const target=knownTarget(req),bytes=req.query.bytes===undefined?undefined:z.string().regex(/^\d{1,16}$/,'Enter the limit as a whole number of bytes.').transform(Number).pipe(limitBytes).parse(req.query.bytes);
  res.json(preview(planLimit(target.id,bytes),target.id));
 });
 storageTargets.put('/:id/limit',requireRecentAuth,rateLimit('storage-limit',20),(req,res)=>{

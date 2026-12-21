@@ -140,8 +140,13 @@ try {
     const input = limitDialog.getByLabel('Space limit in GB (optional)');
     assert.equal(await input.inputValue(), '500');
     await input.fill('0.5');
-    await limitDialog.getByText('Enter a number of GB, at least 1.1, or leave this empty.').waitFor();
+    await limitDialog.getByText('Enter a plain number of GB, at least 1.1 GB, or leave this empty.').waitFor();
     assert.equal(await limitDialog.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled'), 'true');
+    for (const text of ['1e3', '0x20', '1,5e3', '12abc', '-5', '1 000']) {
+      await input.fill(text);
+      await limitDialog.getByText('Enter a plain number of GB, at least 1.1 GB, or leave this empty.').waitFor();
+      assert.equal(await limitDialog.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled'), 'true', text);
+    }
     await input.fill('10');
     await limitDialog.getByText('The newest backups of your apps already need 16 GB. Choose 16 GB or more, or leave this empty.').waitFor();
     await shot(page, 'storage-limit-too-low', 1280, scheme, false);

@@ -3,16 +3,18 @@ import { targetSummary } from '../site-storage.js';
 import { activeRun, settingsView, estimate, CURRENT_PROBLEM } from './engine.js';
 
 const PROBLEM_LIMIT = 50;
+const STILL_STORED = "EXISTS(SELECT 1 FROM backups x WHERE x.id=i.backup_id) AND NOT (i.role='main' AND i.backup_id IN (SELECT backup_id FROM backup_main_removed))";
+const tallyOf = runId => Object.fromEntries(db.prepare(`SELECT i.state,COUNT(*) AS n FROM storage_check_items i WHERE i.run_id=? AND ${STILL_STORED} GROUP BY i.state`).all(runId).map(item => [item.state, item.n]));
 const nameOf = targetId => targetSummary(targetId)?.name ?? 'Removed destination';
 function runView(row) {
   const live = row.state === 'running', done = live ? db.prepare("SELECT COUNT(*) AS n,COALESCE(SUM(size),0) AS bytes FROM storage_check_items WHERE run_id=? AND state NOT IN ('pending','checking')").get(row.id) : null;
-  const tally = live ? Object.fromEntries(db.prepare('SELECT state,COUNT(*) AS n FROM storage_check_items WHERE run_id=? GROUP BY state').all(row.id).map(item => [item.state, item.n])) : row;
+  const kept = !live && db.prepare('SELECT 1 FROM storage_check_items WHERE run_id=? LIMIT 1').get(row.id), tally = live ? Object.fromEntries(db.prepare('SELECT state,COUNT(*) AS n FROM storage_check_items WHERE run_id=? GROUP BY state').all(row.id).map(item => [item.state, item.n])) : kept ? tallyOf(row.id) : row;
   return { id: row.id, trigger: row.trigger, state: row.state, startedAt: row.started_at, finishedAt: row.finished_at, total: row.total, bytes: row.bytes, done: live ? done.n : row.total, bytesDone: live ? done.bytes : row.bytes, passed: tally.passed ?? 0, damaged: tally.damaged ?? 0, missing: tally.missing ?? 0, unreachable: tally.unreachable ?? 0, skipped: tally.skipped ?? 0 };
 }
 function targetViews() {
   const result = {};
   for (const row of db.prepare(`SELECT i.target_id,i.run_id,MAX(i.checked_at) AS checked_at,SUM(i.state='passed') AS passed,SUM(i.state='damaged') AS damaged,SUM(i.state='missing') AS missing,SUM(i.state='unreachable') AS unreachable,SUM(i.state='skipped') AS skipped
-    FROM storage_check_items i JOIN storage_check_runs r ON r.id=i.run_id WHERE i.checked_at IS NOT NULL GROUP BY i.target_id,i.run_id ORDER BY r.started_at DESC,r.id DESC`).all()) {
+    FROM storage_check_items i JOIN storage_check_runs r ON r.id=i.run_id WHERE i.checked_at IS NOT NULL AND ${STILL_STORED} GROUP BY i.target_id,i.run_id ORDER BY r.started_at DESC,r.id DESC`).all()) {
     if (result[row.target_id]) continue;
     result[row.target_id] = { checkedAt: row.checked_at, passed: row.passed, damaged: row.damaged, missing: row.missing, unreachable: row.unreachable, skipped: row.skipped };
   }
