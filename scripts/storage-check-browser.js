@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { labelViolations } from './label-in-name.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const port = await allowedPort();
@@ -67,6 +68,7 @@ try {
     await page.getByRole('button', { name: 'Storage', exact: true }).first().click();
     await page.getByRole('heading', { name: 'Storage check' }).waitFor();
     await page.locator('.storage-card', { hasText: 'nas-bucket' }).waitFor();
+    assert.deepEqual(await labelViolations(page), [], 'every button name starts with or contains its visible text');
     return { context, page };
   };
   const shot = async (page, name, width, scheme, full = true) => { if (!shots) return; await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: full }); };
@@ -178,10 +180,15 @@ try {
       await page.getByRole('menuitem', { name: 'Space limit for offsite-bucket' }).click();
       await limitDialog.waitFor();
       await input.fill('');
+      const refreshed = { report: 0, check: 0 };
+      page.on('response', response => { const url = new URL(response.url()); if (response.request().method() === 'GET' && url.pathname === '/api/storage-report') refreshed.report++; if (response.request().method() === 'GET' && url.pathname === '/api/storage-checks') refreshed.check++; });
       await limitDialog.getByRole('button', { name: 'Remove limit' }).click();
       await limitDialog.waitFor({ state: 'detached' });
       await card(page, 'offsite-bucket').getByText('Space limit removed from offsite-bucket.').waitFor();
       assert.equal(await card(page, 'offsite-bucket').locator('.sl-usage').count(), 0);
+            for (let wait = 0; wait < 50 && (!refreshed.report || !refreshed.check); wait++) await page.waitForTimeout(100);
+      assert.ok(refreshed.report >= 1, 'a storage action reloads the space report without a page reload');
+      assert.ok(refreshed.check >= 1, 'a storage action reloads the storage check without a page reload');
       limit(offsite, 500 * GB, 16 * GB);
     }
     await context.close();
@@ -197,7 +204,7 @@ try {
     assert.doesNotMatch(await copyRow.innerText(), /It stays until/);
     await shot(page, 'storage-check-retry-copy', 1280, 'light');
     await page.setViewportSize({ width: 1280, height: 900 });
-    await copyRow.getByRole('button', { name: 'Retry the copy of shop-db to archive-bucket' }).click();
+    await copyRow.getByRole('button', { name: 'Retry copy: shop-db to archive-bucket' }).click();
     await page.getByText('Copy of shop-db to archive-bucket queued again.').waitFor();
     assert.equal(db.prepare('SELECT status FROM backup_copies WHERE backup_id=? AND target_id=?').get(copied.backupId, archive).status, 'pending');
     await page.getByRole('alert').filter({ hasText: '1 backup is damaged' }).waitFor();

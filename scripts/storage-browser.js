@@ -265,6 +265,9 @@ try{
  await vaultCard.getByRole('group',{name:'Please confirm it is you'}).waitFor();
  assert.equal(await missingCard.getByRole('button',{name:'This is the right disk'}).isDisabled(),true,'no other destination action starts while a sign-in check waits');
  assert.equal(await missingCard.locator('[data-phase]').count(),0);
+ await missingCard.getByRole('button',{name:'More actions for Unmounted USB disk'}).click();
+ {const item=page.getByRole('menuitem',{name:'Remove Unmounted USB disk'});assert.equal(await item.isDisabled(),true);assert.equal(await item.getAttribute('title'),'Finish the sign-in check first');const hint=await item.getAttribute('aria-describedby');assert.equal(await page.locator('#'+hint).textContent(),'Finish the sign-in check first');}
+ await page.keyboard.press('Escape');
  await missingCard.getByRole('button',{name:'This is the right disk'}).click({force:true}).catch(()=>{});
  assert.equal(await missingCard.getByRole('group',{name:'Please confirm it is you'}).count(),0,'the sign-in check never moves into another card');
  assert.equal(await vaultCard.getByRole('group',{name:'Please confirm it is you'}).count(),1);

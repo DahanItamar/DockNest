@@ -9,13 +9,16 @@ const id=n=>String(n).padStart(8,'0')+'-0000-4000-8000-000000000000';
 const names=['wiki','photos','media','shop','shop-db','blog','mail','notes','files','ledger'];
 const placement=[0,0,0,0,1,1,1,2,2,2];
 const sites=names.map((name,i)=>({id:id(i+1),name,serverId:['a','b','c'][placement[i]],config:{containers:[name+'-web',name+'-db'],domains:[name+'.example.invalid']}}));
+const many=[...sites,...Array.from({length:30},(_,i)=>({id:id(i+11),name:'app-'+(i+1),serverId:['a','b','c'][i%3],config:{containers:['app-'+(i+1)+'-web'],domains:['app-'+(i+1)+'.example.invalid']}}))];
 const scaleOf=page=>page.locator('.map-canvas').evaluate(e=>new DOMMatrixReadOnly(getComputedStyle(e).transform).a);
 const nodes=page=>page.evaluate(()=>[...document.querySelectorAll('.map-server,.map-site,.map-storage')].map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}}));
 const extra={id:'c',name:'server-c',host:'c.example.invalid',port:22,username:'root',status:'connected',capabilities:{freeBytes:30*1024**3}};
 const scenarios=[
  {label:'small',width:1440,height:1100,fleet:[servers[0]],list:sites.slice(0,4),all:true},
- {label:'large',width:1900,height:1200,fleet:[...servers,extra],list:sites},
- {label:'large',width:1440,height:1100,fleet:[...servers,extra],list:sites}
+ {label:'three-servers',width:1440,height:1100,fleet:[...servers,extra],list:sites,all:true},
+ {label:'three-servers',width:1900,height:1200,fleet:[...servers,extra],list:sites,all:true},
+ {label:'large',width:1900,height:1200,fleet:[...servers,extra],list:many},
+ {label:'large',width:1440,height:1100,fleet:[...servers,extra],list:many}
 ];
 const inside=(b,v)=>b.x>=v.x-1&&b.y>=v.y-1&&b.x+b.w<=v.x+v.width+1&&b.y+b.h<=v.y+v.height+1;
 const browser=await launch();
@@ -25,9 +28,21 @@ try{
   const mock=createMock();mock.groups=[{id:'g-split',name:'Split group',siteIds:[id(1),id(5),id(6)].filter(x=>list.some(site=>site.id===x)),updatedAt:'2026-12-01T00:00:00.000Z'}].filter(g=>g.siteIds.length);
   const {context,page}=await openMap(browser,mock,{width,height,sites:list,errors,offOrigin,servers:fleet});
   await page.locator('.map-site').first().waitFor();
+  {
+   const view=await page.locator('.map-viewport').boundingBox();
+   for(const box of await nodes(page)){
+    assert.ok(box.x>=view.x-1&&box.y>=view.y-1,`${tag}: the first view has no app or server above or left of the map (${box.x-view.x}, ${box.y-view.y})`);
+   }
+   for(const target of await page.locator('.map-server,.map-site').all()){
+    const b=await target.boundingBox();
+    if(!inside({x:b.x,y:b.y,w:b.width,h:b.height},view))continue;
+    const reachable=await target.evaluate(element=>{const r=element.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!hit&&element.contains(hit)});
+    assert.ok(reachable,`${tag}: every node in the first view can be clicked`);
+   }
+  }
   await page.getByRole('button',{name:'Fit to screen'}).click();
   if(shots)await page.screenshot({path:path.join(shots,`map-fit-${label}-${width}.png`)});
-  if(label==='large'){
+  if(label!=='small'){
    assert.equal(await page.getByRole('group',{name:'Group Split group, 2 apps'}).count(),1,`${tag}: the frame with two apps says so`);
    assert.equal(await page.getByRole('group',{name:'Group Split group, 1 app'}).count(),1,`${tag}: the frame with one app says so`);
   }

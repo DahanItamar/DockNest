@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditActionLabel,auditActorLabel} from '../web/audit-labels.js';
+import {readdirSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {auditActionLabel,hasAuditLabel,auditActorLabel} from '../web/audit-labels.js';
 
 test('known action codes return their audit page label',()=>{
  assert.equal(auditActionLabel('auth.login'),'Signed in');
@@ -49,4 +52,33 @@ test('auditActorLabel hides UUIDs and very long ids',()=>{
 
 test('auditActorLabel returns an unknown short actor unchanged',()=>{
  assert.equal(auditActorLabel('some-user'),'some-user');
+});
+
+const sourceFiles=dir=>readdirSync(dir,{withFileTypes:true}).flatMap(entry=>entry.isDirectory()?sourceFiles(join(dir,entry.name)):entry.name.endsWith('.js')?[join(dir,entry.name)]:[]);
+test('every audit action the backend writes has its own plain label',()=>{
+ const codes=new Set(),families=new Set();
+ for(const file of sourceFiles(fileURLToPath(new URL('../src',import.meta.url)))){
+  for(const line of readFileSync(file,'utf8').split('\n')){
+   if(/function audit|const audit/.test(line))continue;
+   const at=line.search(/\baudit\(/);
+   if(at>=0){
+    const call=line.slice(at);
+    for(const match of call.matchAll(/'([a-z_]+(?:[.-][a-z_]+)+)'(\s*\+|\s*[,)?:])/g))codes.add(match[1]);
+    for(const match of call.matchAll(/'([a-z_]+(?:[.-][a-z_]+)*\.)'\s*\+/g))families.add(match[1]);
+    for(const match of call.matchAll(/`([a-z_]+(?:\.[a-z_]+)*\.)\$\{/g))families.add(match[1]);
+   }
+   for(const match of line.matchAll(/'(self_heal\.[a-z_]+)'/g))codes.add(match[1]);
+  }
+ }
+ for(const family of families)codes.delete(family.slice(0,-1));
+ assert.ok(codes.size>150,'the source scan finds the audit actions');
+ const missing=[...codes].filter(code=>!hasAuditLabel(code)).sort();
+ assert.deepEqual(missing,[],'actions without a plain label');
+ const unlabelledFamilies=[...families].filter(prefix=>!hasAuditLabel(prefix+'x')).sort();
+ assert.deepEqual(unlabelledFamilies,[],'action families without a plain label');
+});
+test('actions with a changing ending keep a plain start',()=>{
+ assert.equal(auditActionLabel('launch.waiting_dns'),'App launch (waiting dns)');
+ assert.equal(auditActionLabel('move.step.copy_files.failed'),'App move step (copy files, failed)');
+ assert.equal(auditActionLabel('storage_check.completed'),'Storage check completed');
 });

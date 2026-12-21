@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import {labelViolations} from './label-in-name.js';
 
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5173', shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
@@ -29,8 +30,9 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
   await page.goto(base + '/');
   await page.getByRole('button', { name: 'Open account preferences' }).waitFor();
   if (width < 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-  await page.getByRole('navigation').getByRole('button', { name: 'Jobs', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: /^Jobs/ }).click();
   await page.getByText('wiki').first().waitFor();
+  assert.deepEqual(await labelViolations(page),[],'every button name contains its visible text');
   const notice = page.getByRole('status').filter({ hasText: 'running' });
   if (maxJobs === 2) {
     await notice.getByText('2 running, 5 waiting').waitFor();

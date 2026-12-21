@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { labelViolations } from './label-in-name.js';
 import { addDays } from '../web/calendar/calendar-model.js';
 
 const shots = process.env.SHOTS_DIR;
@@ -78,6 +79,7 @@ const open = async (width, scheme) => {
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Jobs/ }).click();
   await page.getByRole('tab', { name: 'Calendar' }).click();
   await page.locator('.cal-grid[aria-busy=false]').waitFor();
+  failures.push(...await labelViolations(page));
   return { context, page };
 };
 const show = async (page, date) => {
@@ -275,6 +277,8 @@ try {
     await dialog.getByText('does not know the saved time zone').waitFor();
     const zone = dialog.getByLabel('Time zone', { exact: true });
     await zone.waitFor();
+    await page.waitForFunction(() => document.activeElement?.closest('.bd-zone') !== null);
+    assert.equal(await zone.evaluate(element => element === document.activeElement), true, 'the unknown time zone select has the first focus, not Close');
     assert.equal(await zone.inputValue(), '', 'the unknown zone is not shown as another zone');
     assert.equal(await zone.locator('option:checked').innerText(), 'Choose a time zone');
     assert.equal(await zone.locator('option[value=""]').isDisabled(), true);

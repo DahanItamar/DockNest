@@ -1,4 +1,5 @@
 import {engineLabel,engineOnlineCopy} from '../../shared/database-engines.js';
+const FIT_BOX={w:1400,h:900};
 export const METRICS={pad:40,serverS:96,siteS:64,storageS:96,label:44,serverGap:140,rowGap:24,groupGap:32,storageGap:60,storagePitch:168,
  linkBase:56,linkLane:14,labelW:{server:160,site:144,storage:160,alert:160},alertS:64,alertGap:150,alertPitch:128,laneGap:28,frameTop:48,framePad:16,frameSide:16};
 const byName=(a,b)=>{const x=String(a.name||'').toLowerCase(),y=String(b.name||'').toLowerCase();return x<y?-1:x>y?1:String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0};
@@ -80,14 +81,12 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
  const rules=on?(opts.alerts.rules||[]).filter(r=>chs.some(c=>c.id===r.channelId)&&(r.sourceKind==='docknest'||(r.sourceKind==='server'?serverIds.has(r.sourceId):siteIds.has(r.sourceId)))):[];
  const lanes=rules.length>6?new Set(rules.map(r=>r.channelId)).size:rules.length,bandH=on?Math.max(112,48+m.laneGap*lanes):0,base=on?m.pad+bandH+8:m.pad;
  const links=opts.links||[],linkLanes=Math.min(links.length,6),linkW=linkLanes?m.linkBase+linkLanes*m.linkLane:0;
- const rightEdge=siteX+m.siteS,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
- const rowH=m.siteS+m.label;
- let y=base;
+ let ox=0,y=base;
  const domainNode=(d,top,x=DOMX)=>{const cy=top+D.size/2,n={id:d.id,serverId:d.serverId||null,parentId:par[d.id]||null,aliases:d.aliases||[],partOf:d.partOf||null,pending:!!d.pending,ownerSiteId:d.ownerSiteId||null,x,y:top,w:D.size,h:D.size,cy};n.block={x:x+D.size/2-D.label/2,y:top,w:D.label,h:D.block};n.out={x:x+D.size,y:cy};out.domains.push(n);return n};
  const treeHeight=n=>{const ks=kids.get(n.id)||[];return Math.max(D.block,ks.length?ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap:0)};
  const stackHeight=roots=>roots.length?roots.reduce((t,r)=>t+treeHeight(r),0)+(roots.length-1)*D.gap:0;
  function placeTree(d,top,depth){
-  const h=treeHeight(d),n=domainNode(d,top+(h-D.block)/2+(D.block-D.size)/2,DOMX-depth*STEP),ks=kids.get(d.id)||[];
+  const h=treeHeight(d),n=domainNode(d,top+(h-D.block)/2+(D.block-D.size)/2,DOMX+ox-depth*STEP),ks=kids.get(d.id)||[];
   if(ks.length){
    n.in={x:n.x,y:n.cy};
    let sy=top+(h-(ks.reduce((t,k)=>t+treeHeight(k),0)+(ks.length-1)*D.gap))/2;
@@ -100,15 +99,30 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   for(const r of roots){const h=treeHeight(r);each(placeTree(r,top,0));top+=h+D.gap}
   return top-D.gap;
  }
- const isRoot=d=>!par[d.id];
- for(const g of groups){
+ const colRight=siteX+m.siteS,isRoot=d=>!par[d.id],rowH=m.siteS+m.label;
+ const groupShape=g=>{
   const gid=s=>siteGroup[s.id]?.id||null,room=g.sites.map((s,i)=>({before:gid(s)&&gid(s)!==(i?gid(g.sites[i-1]):null)?m.frameTop:0,after:gid(s)&&gid(s)!==(i<g.sites.length-1?gid(g.sites[i+1]):null)?m.framePad:0}));
   const stack=g.sites.length?g.sites.length*rowH+(g.sites.length-1)*m.rowGap+room.reduce((t,r)=>t+r.before+r.after,0):0,block=m.serverS+m.label;
   const mineD=g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
-  const height=Math.max(g.server?block:0,stack,domStack);
+  return {room,stack,block,mineD,domStack,height:Math.max(g.server?block:0,stack,domStack)};
+ };
+ const shapes=new Map(groups.map(g=>[g,groupShape(g)])),colStep=colRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
+ const tailW=on?2*m.storageGap+16+m.storageS+m.alertGap+m.alertS+m.pad:storage.length?2*m.storageGap+16+m.storageS+m.pad:m.pad+48;
+ const place=cols=>{const tops=Array(cols).fill(0),at=new Map();for(const g of groups){const c=tops.indexOf(Math.min(...tops));at.set(g,c);tops[c]+=shapes.get(g).height+m.groupGap}return {at,tall:Math.max(...tops)-m.groupGap}};
+ const fitScale=cols=>{const {tall}=place(cols);return Math.min(1,FIT_BOX.w/(colRight+(cols-1)*colStep+tailW),FIT_BOX.h/(base+tall+m.pad))};
+ let cols=1;
+ if(!links.length&&!storage.length&&!on&&groups.length>1){
+  let best=fitScale(1);
+  for(let c=2;c<=Math.min(groups.length,4);c++){const v=fitScale(c);if(v>best*1.12){best=v;cols=c}}
+ }
+ const {at:colOf}=place(cols),shift=(cols-1)*colStep,rightEdge=colRight+shift,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
+ const colY=Array(cols).fill(base);
+ for(const g of groups){
+  const {room,stack,block,mineD,domStack,height}=shapes.get(g),col=colOf.get(g);
+  ox=col*colStep;y=colY[col];
   let node=null;
   if(g.server){
-   node={id:g.server.id,x:serverX,y:y+(height-block)/2,w:m.serverS,h:m.serverS};
+   node={id:g.server.id,x:serverX+ox,y:y+(height-block)/2,w:m.serverS,h:m.serverS};
    node.block={x:node.x+node.w/2-m.labelW.server/2,y:node.y,w:m.labelW.server,h:block};node.alertOut={x:node.x+node.w,y:node.y+m.serverS/2};
    if(mineD.length)node.in={x:node.x,y:node.y+m.serverS/2};
    out.servers.push(node);
@@ -117,18 +131,19 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   let top=y+(height-stack)/2;
   for(const [index,site] of g.sites.entries()){
    top+=room[index].before;
-   const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX,y:top,w:m.siteS,h:m.siteS,cy};
-   rect.block={x:siteX+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
-   rect.in={x:siteX,y:cy};rect.out={x:rightEdge,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;
+   const cy=top+m.siteS/2,rect={id:site.id,serverId:g.server?g.server.id:null,x:siteX+ox,y:top,w:m.siteS,h:m.siteS,cy};
+   rect.block={x:siteX+ox+m.siteS/2-m.labelW.site/2,y:top,w:m.labelW.site,h:rowH};
+   rect.in={x:siteX+ox,y:cy};rect.out={x:colRight+ox,y:cy};rect.alertOut=rect.out;rect.backupId=backupOf[site.id]||null;
    (g.server?out.sites:out.unassigned).push(rect);
    if(node){
-    const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX,ep=edgePath([x1,y1],[x2-14,cy]);
+    const x1=node.x+node.w,y1=node.y+m.serverS/2,x2=siteX+ox,ep=edgePath([x1,y1],[x2-14,cy]);
     out.paths.push({id:site.id,serverId:node.id,x1,y1,x2,y2:cy,points:ep.points,d:ep.d});
    }
    top+=rowH+room[index].after+m.rowGap;
   }
-  y+=height+m.groupGap;
+  colY[col]+=height+m.groupGap;
  }
+ ox=0;y=Math.max(...colY);
  for(const [kind,title] of [['nowhere','Points nowhere'],['unplaced','Not placed yet']]){
   const list=doms.filter(d=>isRoot(d)&&(!d.serverId||!serverIds.has(d.serverId))).filter(d=>(d.loose||'unplaced')===kind);
   if(!list.length)continue;
@@ -222,5 +237,6 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
 
 export const GRID=16;
 export const snapToGrid=v=>Math.round(v/GRID)*GRID||0;
-export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-size*k)/2;return free>=0||!l.custom?free:0};return {x:mid(w,l.width)-l.x0*k,y:mid(h,l.height)-l.y0*k}};
+const HOME_PAD=16;
+export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-size*k)/2;return free>=0?free:l.custom?0:HOME_PAD};return {x:mid(w,l.width)-l.x0*k,y:mid(h,l.height)-l.y0*k}};
 export const clippedIn=(l,t,w,h)=>t.x+l.x0*t.k<-2||t.y+l.y0*t.k<-2||t.x+(l.x0+l.width)*t.k>w+2||t.y+(l.y0+l.height)*t.k>h+2;

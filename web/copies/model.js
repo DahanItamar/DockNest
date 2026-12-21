@@ -46,9 +46,9 @@ export function usageLines(usage,size){
  if(usage.copies>0)lines.push(count(usage.copies,'copy','copies')+' of '+count(usage.copyBackups,'backup')+' ('+size(usage.bytes)+')');
  const names=list=>(list||[]).map(site=>site.name).join(', ');
  if(usage.copyForSites?.length)lines.push('Extra copy destination for '+count(usage.copyForSites.length,'app')+': '+names(usage.copyForSites));
- if(usage.onlyPackageBackups>0)lines.push(count(usage.onlyPackageBackups,'backup')+' exist only here and will be lost');
+ if(usage.onlyPackageBackups>0)lines.push(count(usage.onlyPackageBackups,'backup')+(usage.onlyPackageBackups===1?' exists':' exist')+' only here and will be lost');
  if(usage.isDefault)lines.push('This is the default destination.');
- if(usage.mainBackups>0)lines.push(count(usage.mainBackups,'backup')+' keep their main copy here');
+ if(usage.mainBackups>0)lines.push(usage.mainBackups===1?'1 backup keeps its main copy here':count(usage.mainBackups,'backup')+' keep their main copy here');
  if(usage.recoveryKits>0)lines.push(count(usage.recoveryKits,'recovery kit')+' stored here');
  if(usage.mainForSites?.length)lines.push('Main destination for '+count(usage.mainForSites.length,'app')+': '+names(usage.mainForSites));
  return lines;

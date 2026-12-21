@@ -21,11 +21,11 @@ export function resultText(counts){
 const readAny=counts=>['passed','damaged','missing','unreachable','skipped'].some(key=>counts[key]>0);
 const lastText=last=>!last?'Never':last.state==='stopped'&&!readAny(last)?'Stopped '+age(last.finishedAt)+' before any backup was read':(last.state==='stopped'?'Stopped ':'')+age(last.finishedAt)+' · '+resultText(last);
 
-export function useStorageCheck(api,onSessionExpired=()=>{},pulse=null){
+export function useStorageCheck(api,onSessionExpired=()=>{},pulse=null,stamp=0){
  const [view,setView]=useState(null),[error,setError]=useState('');
  const load=useCallback(()=>api('/storage-checks').then(next=>{setView(next);setError('');return next;}).catch(failure=>{if(failure.status===401)onSessionExpired();else setError('The storage check status is not available right now.');return null;}),[api]);
  const moved=pulse?[pulse.runId,pulse.state,pulse.done,pulse.total].join(':'):'';
- useEffect(()=>{load();},[load,moved]);
+ useEffect(()=>{load();},[load,moved,stamp]);
  return {view,error,reload:load};
 }
 
@@ -76,7 +76,7 @@ function DamagedTable({items,count,busy,onBackup,onRetry}){
    <td><span title={item.targetName}>{item.targetName}</span><small>{item.role==='copy'?'Copy':'Main backup'}</small></td>
    <td><StatusLabel state="failed">{item.state==='missing'?'Missing':'Damaged'}</StatusLabel><small>{item.state==='missing'?'The file is gone from the storage.':'It no longer matches its fingerprint.'}{item.role==='copy'?'':' It stays until a new backup replaces it and retention removes it.'}</small></td>
    <td className="num">{formatBytes(item.size)}</td>
-   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry the copy of '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up '+item.siteName+' again'} onClick={()=>onBackup(item)}>Back up again</button>}</td>
+   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry copy: '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up again: '+item.siteName} onClick={()=>onBackup(item)}>Back up again</button>}</td>
   </tr>)}</DataTable>
   {count>items.length&&<p className="t-caption">Showing the newest {items.length.toLocaleString()} of {count.toLocaleString()}.</p>}
  </div></section>;

@@ -154,9 +154,9 @@ test('usageLines formats singular, plural, and empty usage details in order', ()
     [
       '1 copy of 1 backup (512 B)',
       'Extra copy destination for 1 app: App',
-      '1 backup exist only here and will be lost',
+      '1 backup exists only here and will be lost',
       'This is the default destination.',
-      '1 backup keep their main copy here',
+      '1 backup keeps its main copy here',
       '1 recovery kit stored here',
       'Main destination for 1 app: App'
     ]

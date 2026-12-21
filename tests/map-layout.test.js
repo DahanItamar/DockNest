@@ -31,6 +31,16 @@ test('no overlaps (labels included) and sites sit beside their own server group'
  assert.ok(l.storage.every(t=>l.sites.every(s=>t.x>s.x+s.w)));
 });
 
+test('a small install without lines to other cards spreads its servers side by side and never overlaps',()=>{
+ const {servers,sites}=make(3,5),wrapped=layoutMap(servers,sites),single=layoutMap(servers,sites,storageFor(sites)),all=[...wrapped.servers,...wrapped.sites];
+ assert.ok(new Set(wrapped.servers.map(s=>s.x)).size>1,'servers use more than one column');
+ assert.ok(wrapped.width/wrapped.height>single.width/single.height*0.5&&wrapped.height<single.height,'the map is shorter than one column');
+ assert.equal(new Set(single.servers.map(s=>s.x)).size,1,'backup lines keep one column');
+ for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i].block,all[j].block),`${all[i].id} overlaps ${all[j].id}`);
+ for(const p of wrapped.paths){const s=wrapped.servers.find(x=>x.id===p.serverId),site=wrapped.sites.find(x=>x.id===p.id);assert.ok(site.x>s.x+s.w&&p.points.at(-1)[1]===site.in.y)}
+ assert.equal(layoutMap(servers.slice(0,1),sites).servers.length,1);
+ assert.equal(new Set(layoutMap(servers.slice(0,1),sites.filter(x=>x.serverId==='s0')).servers.map(s=>s.x)).size,1,'one server stays in one column');
+});
 const segments=p=>p.points.slice(1).map((q,i)=>[p.points[i],q]);
 const inside=(pt,r)=>pt[0]>r.x+0.5&&pt[0]<r.x+r.w-0.5&&pt[1]>r.y+0.5&&pt[1]<r.y+r.h-0.5;
 const hitsRect=(seg,r)=>{const [[x1,y1],[x2,y2]]=seg,minx=Math.min(x1,x2),maxx=Math.max(x1,x2),miny=Math.min(y1,y2),maxy=Math.max(y1,y2);return minx<r.x+r.w-0.5&&maxx>r.x+0.5&&miny<r.y+r.h-0.5&&maxy>r.y+0.5};
@@ -122,7 +132,7 @@ test('snapping, the home view and the out-of-view check use the same coordinates
  assert.deepEqual([-500,-9,-7,0,7,8,23].map(snapToGrid),[-496,-16,0,0,0,16,16]);
  const l={x0:-200,y0:-100,width:600,height:400};
  assert.deepEqual(homeOffset(l,1,1000,800),{x:400,y:300},'centred when it fits: x0 lands at the left edge of the centred box');
- assert.deepEqual(homeOffset(l,1,100,100),{x:-50,y:-50},'otherwise its middle is at the middle of the view (both ends cut equally)');
+ assert.deepEqual(homeOffset(l,1,100,100),{x:216,y:116},'otherwise it starts at its top left corner, a little inside the view, so nothing is cut off above or on the left');
  assert.deepEqual(homeOffset({...l,custom:true},1,100,100),{x:200,y:100},'a layout the owner arranged starts at its top left corner');
  assert.equal(clippedIn(l,{x:400,y:300,k:1},1000,800),false);
  assert.equal(clippedIn(l,{x:100,y:300,k:1},1000,800),true,'a node left of the view counts as out of view');

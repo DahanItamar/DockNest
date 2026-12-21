@@ -62,7 +62,7 @@ async function openGitHub(context,page,dialog,local,github){
 }
 async function openJob(page){
  if(page.viewportSize().width<=767)await page.getByRole('button',{name:'Open navigation'}).click();
- await page.getByRole('navigation').getByRole('button',{name:'Jobs',exact:true}).click();
+ await page.getByRole('navigation').getByRole('button',{name:/^Jobs/}).click();
  await page.getByRole('button',{name:'View job'}).first().click();
  return page.getByRole('dialog',{name:'Job details'});
 }

@@ -21,9 +21,9 @@ export function historyOf(growth,generatedAt){
 }
 const sinceLabel=date=>date?date.toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
 
-export function useStorageReport(api,onSessionExpired=()=>{}) {
+export function useStorageReport(api,onSessionExpired=()=>{},stamp=0) {
  const [state,setState]=useState({report:null,error:''});
- useEffect(()=>{let current=true;api('/storage-report').then(report=>{if(current)setState({report,error:''});}).catch(failure=>{if(!current)return;if(failure.status===401)onSessionExpired();else setState({report:null,error:'The storage report is not available right now.'});});return()=>{current=false;};},[]);
+ useEffect(()=>{let current=true;api('/storage-report').then(report=>{if(current)setState({report,error:''});}).catch(failure=>{if(!current)return;if(failure.status===401)onSessionExpired();else setState({report:null,error:'The storage report is not available right now.'});});return()=>{current=false;};},[stamp]);
  return state;
 }
 

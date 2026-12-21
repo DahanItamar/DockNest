@@ -232,8 +232,9 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
   assert.equal(wires,ids.length-0,'one line per node');
   assert.equal(await page.locator('.map-lines .dwire[marker-end]').count(),0,'no arrowheads');
   assert.equal(await page.locator('[data-handle="in:s1"]').count(),1,'one input dot on the server');
-  const midView=await page.locator('.map-viewport').boundingBox(),midServer=await page.locator('[data-node="server:s1"]').boundingBox();
-  assert.ok(Math.abs(midServer.y+midServer.height/2-(midView.y+midView.height/2))<midView.height/3,'the opening view is centred on the middle of the map');
+  const midView=await page.locator('.map-viewport').boundingBox();
+  const above=await page.locator('[data-node]').evaluateAll((nodes,top)=>nodes.filter(node=>node.getBoundingClientRect().y<top-1).length,midView.y);
+  assert.equal(above,0,'no node sits above the map in the opening view');
   const dot=await page.locator('[data-handle="in:s1"]').boundingBox(),viewBox=await page.locator('.map-viewport').boundingBox();
   assert.ok(dot.x>=viewBox.x&&dot.x<=viewBox.x+viewBox.width&&dot.y>=viewBox.y&&dot.y<=viewBox.y+viewBox.height,'the server input dot is in view');
   const side=await openDomain(page,false,'static.example.invalid');
@@ -255,6 +256,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  };
  for(const theme of ['light','dark']){
   const {page}=await open(theme,1280);
+  await page.getByRole('button',{name:'Fit to screen'}).click();
   await drag(page,'[data-port-domain="old.example.invalid"]','[data-node="server:s2"]');
   await page.getByText('This domain moves with its app. Add the app first.').waitFor();
   assert.equal(await page.locator('.map-lines .dwire.pending').count(),0,'a refused drop changes nothing');

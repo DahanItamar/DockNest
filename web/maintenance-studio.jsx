@@ -40,7 +40,7 @@ export function MaintenanceStudio({settings,busy,onSave,children}){
    </section>
    <section className="studio-canvas panel" aria-label="Maintenance live canvas">
     <header className="studio-canvas-toolbar"><div><span className="studio-kicker">LIVE CANVAS</span><h2>Visitor preview</h2></div><div className="studio-viewport" role="group" aria-label="Preview viewport"><button type="button" className="icon-button" aria-label="Desktop preview" aria-pressed={viewport==='desktop'} onClick={()=>setViewport('desktop')}><Monitor size={18}/></button><button type="button" className="icon-button" aria-label="Phone preview" aria-pressed={viewport==='phone'} onClick={()=>setViewport('phone')}><Smartphone size={18}/></button></div></header>
-    <div ref={stage} className={'studio-stage '+viewport}><div style={{width:previewWidth*scale,height:previewHeight*scale,flexShrink:0}}><iframe style={{width:previewWidth,height:previewHeight,transform:`scale(${scale})`,transformOrigin:'top left'}} title="Maintenance visitor preview" srcDoc={html} sandbox="allow-same-origin" className="visitor-canvas" /></div></div>
+    <div ref={stage} className={'studio-stage '+viewport}><div className="studio-frame" tabIndex={0} role="group" aria-label="Visitor preview" style={{width:previewWidth*scale,height:previewHeight*scale,flexShrink:0}}><iframe tabIndex={-1} style={{width:previewWidth,height:previewHeight,transform:`scale(${scale})`,transformOrigin:'top left'}} title="Maintenance visitor preview" srcDoc={html} sandbox="allow-same-origin" className="visitor-canvas" /></div></div>
     <footer className="studio-canvas-note"><span>{viewport==='phone'?'Phone / 390 px':'Desktop / 1100 px'}</span><span>Preview only</span></footer>
    </section>
   </div>
