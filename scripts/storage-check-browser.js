@@ -186,7 +186,7 @@ try {
       await limitDialog.waitFor({ state: 'detached' });
       await card(page, 'offsite-bucket').getByText('Space limit removed from offsite-bucket.').waitFor();
       assert.equal(await card(page, 'offsite-bucket').locator('.sl-usage').count(), 0);
-            for (let wait = 0; wait < 50 && (!refreshed.report || !refreshed.check); wait++) await page.waitForTimeout(100);
+      for (let wait = 0; wait < 50 && (!refreshed.report || !refreshed.check); wait++) await page.waitForTimeout(100);
       assert.ok(refreshed.report >= 1, 'a storage action reloads the space report without a page reload');
       assert.ok(refreshed.check >= 1, 'a storage action reloads the storage check without a page reload');
       limit(offsite, 500 * GB, 16 * GB);

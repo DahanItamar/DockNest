@@ -21,11 +21,11 @@ export function resultText(counts){
 const readAny=counts=>['passed','damaged','missing','unreachable','skipped'].some(key=>counts[key]>0);
 const lastText=last=>!last?'Never':last.state==='stopped'&&!readAny(last)?'Stopped '+age(last.finishedAt)+' before any backup was read':(last.state==='stopped'?'Stopped ':'')+age(last.finishedAt)+' · '+resultText(last);
 
-export function useStorageCheck(api,onSessionExpired=()=>{},pulse=null,stamp=0){
+export function useStorageCheck(api,onSessionExpired=()=>{},pulse=null){
  const [view,setView]=useState(null),[error,setError]=useState('');
  const load=useCallback(()=>api('/storage-checks').then(next=>{setView(next);setError('');return next;}).catch(failure=>{if(failure.status===401)onSessionExpired();else setError('The storage check status is not available right now.');return null;}),[api]);
  const moved=pulse?[pulse.runId,pulse.state,pulse.done,pulse.total].join(':'):'';
- useEffect(()=>{load();},[load,moved,stamp]);
+ useEffect(()=>{load();},[load,moved]);
  return {view,error,reload:load};
 }
 

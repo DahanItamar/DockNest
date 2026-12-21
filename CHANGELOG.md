@@ -31,7 +31,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The Storage page heading "Remote backup destinations" is now "Backup destinations", because it also lists local folders.
 - Adding an app from a NAS server no longer labels a plain container as an Unraid template. Apps are grouped under one heading per manager, and plain containers appear under Other apps without a manager line.
 - A Map group that spans two servers now shows the number of apps in each frame instead of the group total.
-- On a small install the Map now puts servers side by side, so Fit to screen shows every server and app at a readable size instead of one tall column. The Backups and Alerts layers and installs with linked-app lines keep one column.
+- On a small install the Map now puts servers side by side, so Fit to screen shows every server and app at a readable size instead of one tall column. Every layer uses the same columns, so a node you moved stays where it was when you switch layers.
 - The Map first view starts at the top left, so no server or app is cut off above the map or hidden under the toolbar.
 - The Storage page now refreshes the storage check, the damaged list, the banner, the By destination table and the totals after every destination action, such as removing a destination, retrying a copy or changing a space limit, without reloading the page.
 - Buttons on the Storage page now start their accessible name with the visible text: Retry copy, Back up again and Use for backups are read as "Retry copy: app to destination", "Back up again: app" and "Use for backups: destination".

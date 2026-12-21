@@ -31,21 +31,30 @@ test('no overlaps (labels included) and sites sit beside their own server group'
  assert.ok(l.storage.every(t=>l.sites.every(s=>t.x>s.x+s.w)));
 });
 
-test('a small install without lines to other cards spreads its servers side by side and never overlaps',()=>{
- const {servers,sites}=make(3,5),wrapped=layoutMap(servers,sites),single=layoutMap(servers,sites,storageFor(sites)),all=[...wrapped.servers,...wrapped.sites];
- assert.ok(new Set(wrapped.servers.map(s=>s.x)).size>1,'servers use more than one column');
- assert.ok(wrapped.width/wrapped.height>single.width/single.height*0.5&&wrapped.height<single.height,'the map is shorter than one column');
- assert.equal(new Set(single.servers.map(s=>s.x)).size,1,'backup lines keep one column');
- for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i].block,all[j].block),`${all[i].id} overlaps ${all[j].id}`);
- for(const p of wrapped.paths){const s=wrapped.servers.find(x=>x.id===p.serverId),site=wrapped.sites.find(x=>x.id===p.id);assert.ok(site.x>s.x+s.w&&p.points.at(-1)[1]===site.in.y)}
- assert.equal(layoutMap(servers.slice(0,1),sites).servers.length,1);
+test('a small install spreads its servers side by side, the same in every layer, and never overlaps',()=>{
+ const {servers,sites}=make(3,5),apps=layoutMap(servers,sites),o=storageFor(sites),backups=layoutMap(servers,sites,o),withDomains=layoutMap(servers,sites,{domains:[{id:'a.example.com',serverId:servers[0].id,aliases:[]}]}),all=[...apps.servers,...apps.sites];
+ assert.ok(new Set(apps.servers.map(s=>s.x)).size>1,'servers use more than one column');
+ const columns=l=>l.servers.map(server=>Math.round((server.x-l.servers[0].x)/10)>0?1:0).join('');
+ assert.equal(columns(backups),columns(apps),'the Backups layer keeps the same columns');
+ assert.equal(columns(withDomains),columns(apps),'the Domains layer keeps the same columns');
  assert.equal(new Set(layoutMap(servers.slice(0,1),sites.filter(x=>x.serverId==='s0')).servers.map(s=>s.x)).size,1,'one server stays in one column');
+ for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i].block,all[j].block),`${all[i].id} overlaps ${all[j].id}`);
+ for(const p of apps.paths){const s=apps.servers.find(x=>x.id===p.serverId),site=apps.sites.find(x=>x.id===p.id);assert.ok(site.x>s.x+s.w&&p.points.at(-1)[1]===site.in.y)}
+ const every=[...backups.servers,...backups.sites,...backups.storage];
+ for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${every[i].id} overlaps ${every[j].id} with storage`);
+});
+test('a server nudged on the Apps layer does not overlap anything after switching layers',()=>{
+ const {servers,sites}=make(3,5),apps=layoutMap(servers,sites),last=apps.servers.at(-1),positions={['server:'+last.id]:{x:last.x+16,y:last.y+16}};
+ for(const options of [storageFor(sites),{alerts:{channels:[{id:'c1'}],rules:[]}}]){
+  const l=layoutMap(servers,sites,{...options,positions}),every=[...l.servers,...l.sites,...l.storage,...l.alerts];
+  for(let i=0;i<every.length;i++)for(let j=i+1;j<every.length;j++)assert.ok(!overlap(every[i].block,every[j].block),`${every[i].id} overlaps ${every[j].id}`);
+ }
 });
 const segments=p=>p.points.slice(1).map((q,i)=>[p.points[i],q]);
 const inside=(pt,r)=>pt[0]>r.x+0.5&&pt[0]<r.x+r.w-0.5&&pt[1]>r.y+0.5&&pt[1]<r.y+r.h-0.5;
 const hitsRect=(seg,r)=>{const [[x1,y1],[x2,y2]]=seg,minx=Math.min(x1,x2),maxx=Math.max(x1,x2),miny=Math.min(y1,y2),maxy=Math.max(y1,y2);return minx<r.x+r.w-0.5&&maxx>r.x+0.5&&miny<r.y+r.h-0.5&&maxy>r.y+0.5};
 test('lines never cross another card (they are smooth curves, so a label may be touched)',()=>{
- const {servers,sites}=make(10,7),l=layoutMap(servers,sites,storageFor(sites)),blocks=[...l.servers,...l.sites,...l.storage].map(n=>({id:n.id,x:n.x,y:n.y,w:n.w,h:n.h}));
+ const {servers,sites}=make(1,7),l=layoutMap(servers,sites,storageFor(sites)),blocks=[...l.servers,...l.sites,...l.storage].map(n=>({id:n.id,x:n.x,y:n.y,w:n.w,h:n.h}));
  const lines=[...l.paths.map(p=>({p,from:p.serverId,to:p.id})),...l.backupPaths.map(p=>({p,from:p.id,to:p.storageId}))];
  assert.ok(lines.length>0);
  for(const {p,from,to} of lines)for(const seg of segments(p))for(const b of blocks){

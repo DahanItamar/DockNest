@@ -100,22 +100,22 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   return top-D.gap;
  }
  const colRight=siteX+m.siteS,isRoot=d=>!par[d.id],rowH=m.siteS+m.label;
- const groupShape=g=>{
+ const groupShape=(g,withDomains=true)=>{
   const gid=s=>siteGroup[s.id]?.id||null,room=g.sites.map((s,i)=>({before:gid(s)&&gid(s)!==(i?gid(g.sites[i-1]):null)?m.frameTop:0,after:gid(s)&&gid(s)!==(i<g.sites.length-1?gid(g.sites[i+1]):null)?m.framePad:0}));
   const stack=g.sites.length?g.sites.length*rowH+(g.sites.length-1)*m.rowGap+room.reduce((t,r)=>t+r.before+r.after,0):0,block=m.serverS+m.label;
-  const mineD=g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
+  const mineD=withDomains&&g.server?doms.filter(d=>isRoot(d)&&d.serverId===g.server.id):[],domStack=stackHeight(mineD);
   return {room,stack,block,mineD,domStack,height:Math.max(g.server?block:0,stack,domStack)};
  };
- const shapes=new Map(groups.map(g=>[g,groupShape(g)])),colStep=colRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
- const tailW=on?2*m.storageGap+16+m.storageS+m.alertGap+m.alertS+m.pad:storage.length?2*m.storageGap+16+m.storageS+m.pad:m.pad+48;
- const place=cols=>{const tops=Array(cols).fill(0),at=new Map();for(const g of groups){const c=tops.indexOf(Math.min(...tops));at.set(g,c);tops[c]+=shapes.get(g).height+m.groupGap}return {at,tall:Math.max(...tops)-m.groupGap}};
- const fitScale=cols=>{const {tall}=place(cols);return Math.min(1,FIT_BOX.w/(colRight+(cols-1)*colStep+tailW),FIT_BOX.h/(base+tall+m.pad))};
+ const shapes=new Map(groups.map(g=>[g,groupShape(g)])),plain=groups.map(g=>groupShape(g,false).height),colStep=colRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
+ const place=(cols,heights=plain)=>{const tops=Array(cols).fill(0),at=new Map();groups.forEach((g,i)=>{const c=tops.indexOf(Math.min(...tops));at.set(g,c);tops[c]+=heights[i]+m.groupGap});return {at,tall:Math.max(...tops)-m.groupGap}};
+ const plainRight=m.pad+m.serverS+m.serverGap+m.siteS,plainStep=plainRight-m.pad+m.labelW.site-m.siteS+m.storageGap/2;
+ const fitScale=cols=>Math.min(1,FIT_BOX.w/(plainRight+(cols-1)*plainStep+m.pad+48),FIT_BOX.h/(m.pad*2+place(cols).tall));
  let cols=1;
- if(!links.length&&!storage.length&&!on&&groups.length>1){
+ if(groups.length>1){
   let best=fitScale(1);
   for(let c=2;c<=Math.min(groups.length,4);c++){const v=fitScale(c);if(v>best*1.12){best=v;cols=c}}
  }
- const {at:colOf}=place(cols),shift=(cols-1)*colStep,rightEdge=colRight+shift,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
+ const colOf=place(cols).at,shift=(cols-1)*colStep,rightEdge=colRight+shift,channelB=rightEdge+linkW+m.storageGap+16,storageX=channelB+m.storageGap;
  const colY=Array(cols).fill(base);
  for(const g of groups){
   const {room,stack,block,mineD,domStack,height}=shapes.get(g),col=colOf.get(g);
