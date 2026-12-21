@@ -11,14 +11,14 @@ export const layerOf=key=>LAYER[key.slice(0,key.indexOf(':'))];
 export function loadLayout(userId){
  try{
   const saved=JSON.parse(localStorage.getItem(keyOf(userId))||'{}');
-  if(saved&&saved.v===2)return {offsets:cleanPositions(saved.offsets),legacy:cleanPositions(saved.legacy)};
-  return {offsets:{},legacy:cleanPositions(saved)};
- }catch{return {offsets:{},legacy:{}}}
+  if(saved&&saved.v===2)return {offsets:cleanPositions(saved.offsets),legacy:cleanPositions(saved.legacy),classic:saved.classic===true};
+  return {offsets:{},legacy:cleanPositions(saved),classic:false};
+ }catch{return {offsets:{},legacy:{},classic:false}}
 }
-export function saveLayout(userId,offsets,legacy={}){
+export function saveLayout(userId,offsets,legacy={},classic=false){
  try{
   const hasLegacy=Object.keys(legacy).length>0;
-  if(Object.keys(offsets).length||hasLegacy)localStorage.setItem(keyOf(userId),JSON.stringify({v:2,offsets,...(hasLegacy?{legacy}:{})}));
+  if(Object.keys(offsets).length||hasLegacy)localStorage.setItem(keyOf(userId),JSON.stringify({v:2,offsets,...(classic&&Object.keys(offsets).length?{classic:true}:{}),...(hasLegacy?{legacy}:{})}));
   else localStorage.removeItem(keyOf(userId));
  }catch{}
 }

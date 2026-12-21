@@ -102,12 +102,17 @@ test('saved layouts are read as distances, and old files are held back until the
  const store={};
  globalThis.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}};
  store['docknest-map-layout:u']=JSON.stringify({'site:a':{x:10,y:20}});
- assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'site:a':{x:10,y:20}}});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'site:a':{x:10,y:20}},classic:false});
  saveLayout('u',{'site:b':{x:1,y:2}},{});
  assert.deepEqual(JSON.parse(store['docknest-map-layout:u']),{v:2,offsets:{'site:b':{x:1,y:2}}});
- assert.deepEqual(loadLayout('u'),{offsets:{'site:b':{x:1,y:2}},legacy:{}});
+ assert.deepEqual(loadLayout('u'),{offsets:{'site:b':{x:1,y:2}},legacy:{},classic:false});
+ saveLayout('u',{'site:b':{x:1,y:2}},{},true);
+ assert.deepEqual(JSON.parse(store['docknest-map-layout:u']),{v:2,offsets:{'site:b':{x:1,y:2}},classic:true});
+ assert.equal(loadLayout('u').classic,true);
+ saveLayout('u',{},{'alert:c':{x:3,y:4}},true);
+ assert.equal(loadLayout('u').classic,false);
  saveLayout('u',{},{'alert:c':{x:3,y:4}});
- assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'alert:c':{x:3,y:4}}});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'alert:c':{x:3,y:4}},classic:false});
  saveLayout('u',{},{});
  assert.equal('docknest-map-layout:u' in store,false);
  delete globalThis.localStorage;
@@ -334,15 +339,39 @@ test('forcing one column leaves a layout that is already one column unchanged, i
   assert.ok(new Set(packed.servers.map(s=>s.x)).size>1);assert.equal(new Set(single.servers.map(s=>s.x)).size,1);
 });
 
+test('hand-arranged 3.0.10 maps come out exactly where they were, until Tidy up',()=>{
+  for(const [ns,per,across] of [[6,5,3],[9,4,3],[12,3,4]]){
+    const servers=Array.from({length:ns},(_,i)=>({id:'s'+i,name:'server-'+i})),sites=[];
+    servers.forEach(s=>{for(let j=0;j<per;j++)sites.push({id:`${s.id}-${j}`,serverId:s.id,name:'app-'+j})});
+    const old=layoutMap(servers,sites,{singleColumn:true}),saved={},top=old.servers[0].y;
+    servers.forEach((s,i)=>{
+      const dx=(i%across)*900,dy=Math.floor(i/across)*((per+1)*110)-old.servers.find(x=>x.id===s.id).y+top;
+      for(const n of [old.servers.find(x=>x.id===s.id),...old.sites.filter(x=>x.serverId===s.id)])saved[(n.serverId?'site:':'server:')+n.id]={x:n.x+dx,y:n.y+dy};
+    });
+    const was=layoutMap(servers,sites,{singleColumn:true,positions:saved}),{offsets,rest}=convertLegacy(saved,{apps:old.autos});
+    assert.deepEqual(rest,{});
+    const kept=layoutMap(servers,sites,{offsets,singleColumn:true});
+    for(const n of [...was.servers,...was.sites]){const m=[...kept.servers,...kept.sites].find(x=>x.id===n.id);assert.deepEqual([m.x,m.y],[n.x,n.y],`${ns} servers ${n.id}`)}
+    assert.deepEqual(anyOverlap(kept),anyOverlap(was));
+    const tidy=layoutMap(servers,sites,{});
+    assert.ok(tidy.servers.some((s,i)=>s.x!==kept.servers[i].x||s.y!==kept.servers[i].y),'Tidy up changes the layout');
+  }
+});
+
 test('many apps piled on one place resolve within a fixed amount of work',()=>{
-  const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=Array.from({length:300},(_,i)=>({id:'a'+i,serverId:'s'+(i%6),name:'app'+i})),siteGroup={};
-  sites.forEach((s,i)=>{if(i%3===0)siteGroup[s.id]={id:'g'+(i%2),name:'G'}});
-  const base=layoutMap(servers,sites,{siteGroup}),target=base.sites[10],offsets={};
-  for(const s of sites.slice(0,40)){const n=base.sites.find(x=>x.id===s.id);offsets['site:'+s.id]={x:target.x-n.x,y:target.y-n.y}}
-  let t=performance.now();layoutMap(servers,sites,{siteGroup,offsets});
-  assert.ok(performance.now()-t<250,'first layout');
-  t=performance.now();for(let i=0;i<10;i++)layoutMap(servers,sites,{siteGroup,offsets,positions:{'site:a299':{x:i,y:i}}});
-  assert.ok((performance.now()-t)/10<50,'a drag frame reuses the answer');
+  const servers=Array.from({length:6},(_,i)=>({id:'s'+i,name:'srv'+i})),sites=[];
+  servers.forEach(s=>{for(let j=0;j<50;j++)sites.push({id:`${s.id}-${j}`,serverId:s.id,name:'app-'+j})});
+  const siteGroup={};sites.forEach((s,i)=>{if(i%3===0)siteGroup[s.id]={id:'g'+(i%2),name:'G'}});
+  const auto=layoutMap(servers,sites,{siteGroup});
+  for(const n of [20,40]){
+    const offsets={};
+    auto.sites.slice(0,n).forEach((s,i)=>{offsets['site:'+s.id]={x:(i%7)*16-48+n,y:-(s.y-auto.sites[200].y)+(i%5)*8+n}});
+    let t=performance.now();const l=layoutMap(servers,sites,{siteGroup,offsets});
+    assert.ok(performance.now()-t<250,`first layout of ${n}`);
+    assert.deepEqual(anyOverlap(l),[],`${n} piled`);
+    t=performance.now();for(let i=0;i<10;i++)layoutMap(servers,sites,{siteGroup,offsets,positions:{['site:'+sites.at(-1).id]:{x:i,y:i}}});
+    assert.ok((performance.now()-t)/10<50,`a drag frame of ${n}`);
+  }
 });
 
 test('a linked app that was moved keeps its link on its own port and crossing no card',()=>{
@@ -354,4 +383,15 @@ test('a linked app that was moved keeps its link on its own port and crossing no
     for(const card of [...l.servers,...l.sites]){if(card.id===p.a||card.id===p.b)continue;for(const seg of segments(p))assert.ok(!hitsRect(seg,card.block),`${p.id} crosses ${card.id}`)}
   }
   assert.notEqual(moved.x,n.x);
+});
+
+test('only a link with a moved end is redrawn, and nudging an unrelated node leaves the other links untouched',()=>{
+  const servers=[{id:'a',name:'a'},{id:'b',name:'b'},{id:'c',name:'c'}],sites=servers.flatMap(sv=>Array.from({length:3},(_,i)=>({id:sv.id+i,serverId:sv.id,name:'app-'+i}))),links=[{id:'l1',a:'a0',b:'b0',kind:'db'},{id:'l2',a:'a1',b:'c1',kind:'net'},{id:'l3',a:'b2',b:'c2',kind:'net'}];
+  const plain=layoutMap(servers,sites,{links}),nudged=layoutMap(servers,sites,{links,offsets:{'server:c':{x:8,y:0}}}),moved=layoutMap(servers,sites,{links,offsets:{'site:b0':{x:48,y:-32}}});
+  assert.deepEqual(nudged.linkPaths,plain.linkPaths);
+  const by=l=>Object.fromEntries(l.linkPaths.map(p=>[p.id,p.d]));
+  assert.notEqual(by(moved).l1,by(plain).l1);
+  assert.equal(by(moved).l2,by(plain).l2);assert.equal(by(moved).l3,by(plain).l3);
+  const l1=moved.linkPaths.find(p=>p.id==='l1'),span=l1.points.reduce((s,q,i)=>i?s+Math.abs(q[0]-l1.points[i-1][0])+Math.abs(q[1]-l1.points[i-1][1]):0,0);
+  assert.ok(span<900,'a short bracket, not a loop under the map: '+span);
 });

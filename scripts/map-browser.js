@@ -883,10 +883,12 @@ async function crossLayerTest(scheme){
  const node=legacy.locator('.map-site[data-site="s2"]');await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a layout saved by an older version looks the same on Apps');
  const stored=await legacy.evaluate(kept);
- assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:1200,y:0}}},'it is saved once as a distance, and the moved-away app is dropped');
+ assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:1200,y:0}},classic:true},'it is saved once as a distance, kept on the one-column layout, and the moved-away app is dropped');
  await legacy.reload();await legacy.locator('.berry-sidebar').waitFor();await legacy.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a reload keeps the place');
  assert.deepEqual(await legacy.evaluate(kept),stored,'and converts nothing a second time');
+ await legacy.getByRole('button',{name:'Tidy up'}).click();await legacy.waitForTimeout(450);
+ assert.equal(await legacy.evaluate(kept),null,'Tidy up forgets the saved layout and the one-column hold');
  await old.close();
 }
 async function freeDragTest(){

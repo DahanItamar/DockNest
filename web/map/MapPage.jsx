@@ -111,7 +111,7 @@ function MapList({siteGroup,groupList,gfilter,collapsedGroups,onToggleGroup,onFi
 
 export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
- const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadLayout(user?.id).offsets),[legacy,setLegacy]=useState(()=>loadLayout(user?.id).legacy),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
+ const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadLayout(user?.id).offsets),[legacy,setLegacy]=useState(()=>loadLayout(user?.id).legacy),[classic,setClassic]=useState(()=>loadLayout(user?.id).classic),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
  const gClient=useMemo(()=>createGroupsClient(api||(()=>Promise.reject(new Error('Groups are not available.')))),[api]);
  const [groupData,setGroupData]=useState(null),[gview,setGview]=useState(()=>loadView(user?.id)),[gflow,setGflow]=useState(null),[gundo,setGundo]=useState(null),[gerr,setGerr]=useState(''),[picked,setPicked]=useState([]),[box,setBox]=useState(null);
@@ -147,16 +147,16 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const links=useMemo(()=>linkPairs(servers),[servers]);
  const col=useMemo(()=>collapseSites({sites,siteGroup,collapsed:gv.collapsed,backupOf,links}),[sites,siteGroup,gv.collapsed,backupOf,links]);
  const alertLayout=useMemo(()=>{const seen=new Set();return {channels:alerts.nodes,rules:alerts.rules.map(r=>r.sourceKind==='site'&&col.remap[r.sourceId]?{...r,sourceId:col.remap[r.sourceId]}:r).filter(r=>{const k=r.sourceKind==='site'?r.channelId+':'+r.sourceId:r.id;if(seen.has(k))return false;seen.add(k);return true})}},[alerts,col]);
- const shownInputs=useMemo(()=>({...layerInputs(layer,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup}),[layer,storage,col,alertLayout,domLayout,siteGroup]);
+ const shownInputs=useMemo(()=>({...layerInputs(layer,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:classic}),[layer,storage,col,alertLayout,domLayout,siteGroup,classic]);
  const target=useMemo(()=>layoutMap(servers,col.sites,{...shownInputs,offsets:positions,positions:livePos}),[servers,col.sites,shownInputs,positions,livePos]);
  useEffect(()=>{
   if(!Object.keys(legacy).length)return;
   const ready={apps:servers.length>0||sites.length>0,backups:Boolean(targets),alerts:canAlert,domains:Boolean(dom.view)};
-  const needed=new Set(Object.keys(legacy).map(layerOf)),autos=Object.fromEntries(Object.entries(ready).map(([name,on])=>[name,on&&needed.has(name)?layoutMap(servers,col.sites,{...layerInputs(name,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:true}).autos:null]));
+  const single=classic||!Object.keys(positions).length,needed=new Set(Object.keys(legacy).map(layerOf)),autos=Object.fromEntries(Object.entries(ready).map(([name,on])=>[name,on&&needed.has(name)?layoutMap(servers,col.sites,{...layerInputs(name,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:single}).autos:null]));
   const {offsets,rest}=convertLegacy(legacy,autos);
   if(Object.keys(rest).length===Object.keys(legacy).length)return;
-  setPositions(p=>({...offsets,...p}));setLegacy(rest);
- },[legacy,servers,sites,col,targets,canAlert,dom.view,storage,alertLayout,domLayout,siteGroup]);
+  setPositions(p=>({...offsets,...p}));if(single&&Object.keys(offsets).length)setClassic(true);setLegacy(rest);
+ },[legacy,classic,positions,servers,sites,col,targets,canAlert,dom.view,storage,alertLayout,domLayout,siteGroup]);
  const anim=useRef(null),shown=useRef(null),[tick,setTick]=useState(0);
  useLayoutEffect(()=>{
   const next=Object.fromEntries(Object.entries(target.keys).map(([k,n])=>[k,{x:n.x,y:n.y}])),from=shown.current;
@@ -318,20 +318,21 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const alertSource=(k,id)=>k==='docknest'?{kind:'docknest',id:null,name:'DockNest',from:layout.docknest?.alertOut}:k==='server'?{kind:'server',id,name:byId.servers[id]?.name,from:layout.servers.find(n=>n.id===id)?.alertOut}:{kind:'site',id,name:byId.sites[id]?.name,from:[...layout.sites,...layout.unassigned].find(n=>n.id===id)?.alertOut};
 
  useEffect(()=>{if(!focus?.siteId)return;if(byId.sites[focus.siteId]){setForcedApps(true);setSel({type:'node',key:'site:'+focus.siteId})}onFocused?.()},[focus]);
- useEffect(()=>saveLayout(user?.id,positions,legacy),[user?.id,positions,legacy]);
+ useEffect(()=>{if(classic&&!Object.keys(positions).length)setClassic(false)},[classic,positions]);
+ useEffect(()=>saveLayout(user?.id,positions,legacy,classic),[user?.id,positions,legacy,classic]);
  useEffect(()=>{
   const loaded=servers.length>0||sites.length>0,ids=list=>list.map(x=>x.id);
   setPositions(p=>prunePositions(p,{server:loaded?ids(servers):null,site:loaded?[...ids(sites),...col.sites.filter(x=>x.group).map(x=>x.id)]:null,storage:targets?ids(storage):null,alert:canAlert?ids(alerts.nodes):null,domain:dom.view?dom.view.domains.map(r=>r.domain):null}));
  },[servers,sites,col.sites,targets,storage,canAlert,alerts.nodes,dom.view]);
- const snap=()=>({positions,edit});
+ const snap=()=>({positions,edit,classic});
  function pushHist(){H.current.past.push(snap());if(H.current.past.length>50)H.current.past.shift();H.current.future=[];bump(n=>n+1)}
- function restore(from,to,word){const h=H.current;if(!h[from].length)return;h[to].push(snap());const v=h[from].pop();setPositions(v.positions);setEdit(v.edit);bump(n=>n+1);setNote(word)}
+ function restore(from,to,word){const h=H.current;if(!h[from].length)return;h[to].push(snap());const v=h[from].pop();setPositions(v.positions);setClassic(v.classic);setEdit(v.edit);bump(n=>n+1);setNote(word)}
  const undo=()=>restore('past','future','Undone.'),redo=()=>restore('future','past','Redone.');
  useEffect(()=>{
   const h=e=>{if(e.key==='Escape'){setSel(null);setPicked([]);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
- function tidy(){pushHist();setPositions({});setNote('The map is tidy again. Undo brings your layout back.')}
+ function tidy(){pushHist();setPositions({});setClassic(false);setNote('The map is tidy again. Undo brings your layout back.')}
 
  const home=useCallback(()=>{
   const el=view.current;if(!el)return;

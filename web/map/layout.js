@@ -71,8 +71,8 @@ function frameRects(placed,siteGroup,m){
   return {id:g.id,serverId,name:g.name,count:list.length,x:x0,y:y0,w:x1-x0,h:y1-y0};
  }).sort((a,b)=>a.y-b.y||(a.id<b.id?-1:1));
 }
-const RESOLVE_GAP=4,RESOLVE_REACH=24,RESOLVE_PROBES=8000,RESOLVE_EACH=2400,RESOLVE_CACHE=new Map();
-const RESOLVE_RING=(()=>{const a=[];for(let i=-RESOLVE_REACH;i<=RESOLVE_REACH;i++)for(let j=-RESOLVE_REACH;j<=RESOLVE_REACH;j++)if(i||j)a.push({x:j*16,y:i*16,d:i*i+j*j});return a.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x)})();
+const RESOLVE_GAP=4,RESOLVE_REACH=24,RESOLVE_EACH=4800,RESOLVE_CACHE=new Map();
+const RESOLVE_RING=(()=>{const a=[];for(let i=-RESOLVE_REACH;i<=RESOLVE_REACH;i++)for(let j=-RESOLVE_REACH;j<=RESOLVE_REACH;j++)if(i||j)a.push({x:j*16,y:i*16,d:i*i+j*j});a.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);const b=[];for(let i=-24;i<=24;i++)for(let j=-24;j<=24;j++)if(Math.max(Math.abs(i),Math.abs(j))>6)b.push({x:j*64,y:i*64,d:i*i+j*j});b.sort((p,q)=>p.d-q.d||p.y-q.y||p.x-q.x);return a.concat(b)})();
 const near=(a,b)=>a.x<b.x+b.w+RESOLVE_GAP&&b.x<a.x+a.w+RESOLVE_GAP&&a.y<b.y+b.h+RESOLVE_GAP&&b.y<a.y+a.h+RESOLVE_GAP;
 const resolveKey=(nodes,off,abs,siteGroup,m)=>m.frameSide+','+m.frameTop+','+m.framePad+'|'+nodes.map(([k,n])=>k+':'+n.x+','+n.y+','+n.block.x+','+n.block.y+','+n.block.w+','+n.block.h+(abs[k]?'!':off[k]?'>'+off[k].x+','+off[k].y:'')+(k.startsWith('site:')&&siteGroup[n.id]?'#'+siteGroup[n.id].id+'/'+(n.serverId||''):'')).join(';');
 function resolveMoved(nodes,off,abs,siteGroup,m){
@@ -92,7 +92,7 @@ function resolveMoved(nodes,off,abs,siteGroup,m){
  const lift=e=>{for(const c of e.cells){const a=grid.get(c);a.splice(a.indexOf(e),1)}};
  const hits=(r,skip,ok)=>{for(const c of cells(r)){const a=grid.get(c);if(a)for(const e of a)if(e!==skip&&near(r,e.r)&&(!ok||ok(e)))return true}return false};
  for(const e of fixed)put(e);for(const e of live)put(e);
- let budget=RESOLVE_PROBES;
+ let budget=live.length*RESOLVE_EACH;
  for(const me of live){
   const mine=frameKey(me.k,me.n),entries=[...fixed,...live.filter(o=>o!==me)];
   const mates=mine?entries.filter(e=>frameKey(e.k,e.n)===mine):[];
@@ -297,9 +297,16 @@ export function layoutMap(servers=[],sites=[],opts={},m=METRICS){
   out.nowhere=out.nowhere.filter(h=>!h.ids.some(id=>pos['domain:'+id]));
   out.rulePaths=out.rulePaths.map(p=>{const src=p.bundle?out.docknest:p.sourceKind==='docknest'?out.docknest:p.sourceKind==='server'?sv[p.sourceId]:[...out.sites,...out.unassigned].find(n=>n.id===p.sourceId),node=al[p.channelId],ep=gen(src.alertOut,node.in);return {...p,points:ep.points,d:ep.d}});
   const cardBottom=Math.max(...nodes.map(([,n])=>n.block.y+n.block.h)),byId=Object.fromEntries([...out.sites,...out.unassigned].map(r=>[r.id,r]));
-  let linkBottom=0;
+  let linkBottom=0;const away=k=>{const q=pos[k],o=out.autos[k];return Boolean(q&&o&&(q.x!==o.x||q.y!==o.y))};
+  const cut=(p0,p1,r)=>p0[0]===p1[0]?p0[0]>r.x+0.5&&p0[0]<r.x+r.w-0.5&&Math.max(p0[1],p1[1])>r.y+0.5&&Math.min(p0[1],p1[1])<r.y+r.h-0.5:p0[1]>r.y+0.5&&p0[1]<r.y+r.h-0.5&&Math.max(p0[0],p1[0])>r.x+0.5&&Math.min(p0[0],p1[0])<r.x+r.w-0.5;
   out.linkPaths=out.linkPaths.map((p,k)=>{
    const a=byId[p.a],b=byId[p.b];if(!a||!b||!a.out||!b.out)return p;
+   if(!away('site:'+p.a)&&!away('site:'+p.b))return p;
+   const others=nodes.filter(([,n])=>n!==a&&n!==b).map(([,n])=>n.block),edge=Math.max(a.out.x,b.out.x,a.block.x+a.block.w,b.block.x+b.block.w)+8;
+   for(let i=0;i<5;i++){
+    const x=edge+((k+i)%5)*6,pts=[[a.out.x,a.out.y],[x,a.out.y],[x,b.out.y],[b.out.x,b.out.y]];
+    if(!pts.slice(1).some((q,j)=>others.some(r=>cut(pts[j],q,r))))return {...p,points:pts,d:elbow(pts,8)};
+   }
    const lane=cardBottom+24+k*8,xa=Math.max(a.out.x,a.block.x+a.block.w)+8+(k%5)*6,xb=Math.max(b.out.x,b.block.x+b.block.w)+8+(k%5)*6,pts=[[a.out.x,a.out.y],[xa,a.out.y],[xa,lane],[xb,lane],[xb,b.out.y],[b.out.x,b.out.y]];
    linkBottom=Math.max(linkBottom,lane);
    return {...p,points:pts,d:elbow(pts,8)};
