@@ -60,17 +60,21 @@ saved token can never be pointed at a new server by editing the server alone.
 
 | Event | When it fires | Repeats |
 | --- | --- | --- |
-| `backup.failed` | A backup of an app ended failed or needing recovery, or a scheduled backup did not start on time (titled "Backup missed", see below) | Same app: at most once per 10 minutes; a missed run once per miss |
+| `backup.failed` | A backup of an app ended failed or needing recovery, a scheduled backup did not start on time (titled "Backup missed", see below), or its schedule was paused (titled "Backups paused") | Same app: at most once per 10 minutes; a missed run once per miss |
 | `backup.succeeded` | A backup finished | Same app: at most once per 10 minutes |
 | `move.finished` | An app move completed, was rolled back, or failed | Once per move state |
 | `move.needs_you` | A move waits for the DNS change, for your OK to switch, or for your decision | Once per move state |
 | `server.unreachable` | A server's SSH port did not answer twice in a row (checked every 5 minutes) | Same server: at most once per 6 hours |
 | `server.disk_low` | A server has less than 5 GB free, or more than 90 percent used when its size is known | Same server: at most once per 24 hours |
 | `update.available` | The update check found a newer release (only if update checks are on) | Once per release |
+| `storage.protection_lost` | A storage destination that was proven protected from deletes is no longer (Object Lock off or ended, append-only lost) or can no longer be proven. DockNest lines only, not ticked by default. See [delete protection](storage-backends.md#delete-protection) | Once per change |
 | `restore_test.failed`, `restore_test.couldnt_run`, `restore_test.recovered`, `restore_test.needs_you` | Restore tests, see [restore-tests.md](restore-tests.md) | Once per test |
 | `backup.copy_failed` | The first failed attempt of a backup copy (DockNest keeps retrying for 7 days) | Once per copy |
 | `backup.copy_recovered` | A copy that failed earlier was saved | Once per copy |
 | `backup.copy_gave_up` | A copy still failed after 7 days of retries (it can be retried in DockNest) | Once per copy |
+| `backup.damaged` | The storage check found a backup or copy of an app damaged or missing, see [storage-check.md](storage-check.md) | Once per check and app, again only when the result changes; damage that breaks incremental backups built on it is a separate alert |
+| `storage.check_couldnt_run` | The storage check could not reach a storage destination; nothing was changed | Once per check and destination |
+| `storage.limit_unmet` | A storage destination's space limit cannot be met safely, the storage could not be reached or refused a delete, or a backup there does not match its copy | Once per change of reason |
 | `certificate.expiring` | An app's TLS certificate expires within the warning days (14 by default), or has expired | Once per certificate, expiry date and stage (expires soon, then expired) |
 | `certificate.renewal_failed` | certbot's newest renewal run for an app's certificate failed | Once per failed certbot run; a later failed run alerts again |
 | `config.changed` | An app's Compose, env or configuration files (or a key in them) differ from known-good, seen at a readiness check, discovery or backup. See [keys-safe.md](keys-safe.md) | Once per new set of fingerprints |
@@ -102,6 +106,16 @@ so every line that already reports failed backups reports it too. Nothing to set
 - An app that needs recovery already has its own alert and waits for you, so it is not reported as missed as well.
 - Upgrades: an installation upgraded from 2.16 starts checking from the moment it runs 3.0.0. A run that is already
   overdue at that moment (for example behind a backup that never finished) alerts once; older runs are not replayed.
+
+## Paused schedules
+
+When DockNest cannot work out an app's next run, it pauses that app's scheduled backups instead of starting one on
+every tick, and raises the app's `backup.failed` alert once per pause, titled "Backups paused". This happens when the schedule uses
+a time zone the server does not know (for example a zone saved by an old version, or one removed by a system update),
+or when the saved schedule cannot be read. The app card shows Time zone unknown with a Choose a time zone button, and
+the calendar names the app as not planned. Choose a time zone or save the schedule again to plan the next run. Backup
+now still works while a schedule is paused. A schedule saved without any time zone, by an install from before time zones
+were required, is not paused: it runs in UTC, as it always did.
 
 ## Certificates
 
@@ -153,6 +167,34 @@ and 5 minutes (3 tries); a rejected login or a gone webhook fails at once; a pro
 for (up to 15 minutes, no try used). At most 20 messages per Connection per 10 minutes, at most 50 waiting (more fold
 into "N more alerts"), and nothing older than 24 hours is sent. A failed real send shows a warning on the Connections
 page and on the node. No alert is sent about a failed alert.
+
+## If an alert does not arrive
+
+Work through these in order; each links to the rule behind it.
+
+- **Is the login saved, and picked on the node?** A Connection under Administration, **Connections** holds the login
+  and destination, and the alert node on the Map must use a Connection of its provider. A node showing "Needs a
+  connection" sends nothing. See [Connections and alert nodes](#connections-and-alert-nodes). **Send test** on the
+  Connections page or the node checks that saved login; for WhatsApp and Teams a passing test only says the message
+  was accepted, not delivered.
+- **Is there a line from the right source?** Nothing is sent until a line connects DockNest, a server or an app to
+  the node, and the line's scope decides what it covers: DockNest the whole installation, a server that server and
+  its apps, an app only itself. See [Events](#events).
+- **Is the event ticked on that line?** New lines start with the failures only, and existing lines do not gain new
+  events by themselves; for example **Certificate expiring** and **Certificate renewal failed** must be ticked on
+  the line. The [Events](#events) table also gives each event's repeat window, so a second alert inside that window
+  is not a second message.
+- **Can DockNest reach the destination?** A self-hosted destination on your own network needs **Allow private
+  network** on and the Connection saved by an administrator while it is on, and some addresses are always refused.
+  See [Connections and alert nodes](#connections-and-alert-nodes) and
+  [Outbound safety](alert-channels.md#outbound-safety).
+- **Did a real send fail?** A failed real send shows a warning on the Connections page and on the node, and no alert
+  is sent about a failed alert. Retries, rate limits and the 24-hour cut-off are in [Delivery](#delivery).
+- **Was it a missed backup or a certificate?** A missed scheduled backup alerts once per miss, only after its grace,
+  and not at all for a disabled schedule or an archived app; while DockNest itself is down nothing can be sent.
+  See [Missed scheduled backups](#missed-scheduled-backups) and [Paused schedules](#paused-schedules). A certificate
+  alert needs the events ticked (above) and an app with TLS; warning days and when certificate facts are read are in
+  [Certificates](#certificates).
 
 ## API
 
