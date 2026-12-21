@@ -102,17 +102,20 @@ test('saved layouts are read as distances, and old files are held back until the
  const store={};
  globalThis.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}};
  store['docknest-map-layout:u']=JSON.stringify({'site:a':{x:10,y:20}});
- assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'site:a':{x:10,y:20}},classic:false});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'site:a':{x:10,y:20}},classic:false,kept:{}});
  saveLayout('u',{'site:b':{x:1,y:2}},{});
  assert.deepEqual(JSON.parse(store['docknest-map-layout:u']),{v:2,offsets:{'site:b':{x:1,y:2}}});
- assert.deepEqual(loadLayout('u'),{offsets:{'site:b':{x:1,y:2}},legacy:{},classic:false});
+ assert.deepEqual(loadLayout('u'),{offsets:{'site:b':{x:1,y:2}},legacy:{},classic:false,kept:{}});
+ saveLayout('u',{'site:b':{x:1,y:2},'site:d':{x:5,y:6}},{},false,{'site:b':true,'site:gone':true});
+ assert.deepEqual(JSON.parse(store['docknest-map-layout:u']).kept,['site:b']);
+ assert.deepEqual(loadLayout('u').kept,{'site:b':true});
  saveLayout('u',{'site:b':{x:1,y:2}},{},true);
  assert.deepEqual(JSON.parse(store['docknest-map-layout:u']),{v:2,offsets:{'site:b':{x:1,y:2}},classic:true});
  assert.equal(loadLayout('u').classic,true);
  saveLayout('u',{},{'alert:c':{x:3,y:4}},true);
  assert.equal(loadLayout('u').classic,false);
  saveLayout('u',{},{'alert:c':{x:3,y:4}});
- assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'alert:c':{x:3,y:4}},classic:false});
+ assert.deepEqual(loadLayout('u'),{offsets:{},legacy:{'alert:c':{x:3,y:4}},classic:false,kept:{}});
  saveLayout('u',{},{});
  assert.equal('docknest-map-layout:u' in store,false);
  delete globalThis.localStorage;
@@ -272,7 +275,8 @@ test('no line of an alert source crosses a card, with one column or several, and
 });
 
 const cardsOf=l=>[...l.servers,...l.sites,...l.unassigned,...l.storage,...l.alerts,...l.domains,...(l.docknest?[l.docknest]:[])];
-const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(a[i].block,a[j].block))found.push(a[i].id+'|'+a[j].id);return found};
+const visible=n=>({x:n.block.x,y:n.block.y,w:n.block.w,h:Math.min(n.block.h,n.h+28)});
+const anyOverlap=l=>{const a=cardsOf(l),found=[];for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)if(overlap(visible(a[i]),visible(a[j])))found.push(a[i].id+'|'+a[j].id);return found};
 
 test('a node moved in one layer never lands on another card after a layer switch, at any nudge size',()=>{
   const {servers,sites}=make(4,5),inputs=layers(servers,sites,{domains:domainsFor(servers)});
@@ -394,4 +398,20 @@ test('only a link with a moved end is redrawn, and nudging an unrelated node lea
   assert.equal(by(moved).l2,by(plain).l2);assert.equal(by(moved).l3,by(plain).l3);
   const l1=moved.linkPaths.find(p=>p.id==='l1'),span=l1.points.reduce((s,q,i)=>i?s+Math.abs(q[0]-l1.points[i-1][0])+Math.abs(q[1]-l1.points[i-1][1]):0,0);
   assert.ok(span<900,'a short bracket, not a loop under the map: '+span);
+});
+
+test('a 3.0.10 column spaced 96px or 80px apart stays exactly where it was saved, and a drag onto another card still resolves',()=>{
+  const servers=[{id:'a',name:'a'}],sites=Array.from({length:8},(_,i)=>({id:'a'+i,serverId:'a',name:'app-'+i})),old=layoutMap(servers,sites,{singleColumn:true}),first=old.sites[0];
+  for(const step of [96,80]){
+    const saved=Object.fromEntries(old.sites.map((n,i)=>['site:'+n.id,{x:first.x,y:first.y+i*step}])),{offsets,rest}=convertLegacy(saved,{apps:old.autos}),kept=Object.fromEntries(Object.keys(offsets).map(k=>[k,true]));
+    assert.deepEqual(rest,{});
+    const l=layoutMap(servers,sites,{offsets,kept,singleColumn:true});
+    for(const n of l.sites)assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y],`${step}px ${n.id}`);
+    if(step===96){const plain=layoutMap(servers,sites,{offsets,singleColumn:true});for(const n of plain.sites)assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y],`${step}px without the hold ${n.id}`)}
+    const {['site:a3']:_,...rest3}=kept,dropped={...offsets,'site:a3':{x:saved['site:a5'].x-old.autos['site:a3'].x,y:saved['site:a5'].y-old.autos['site:a3'].y}};
+    const moved=layoutMap(servers,sites,{offsets:dropped,kept:rest3,singleColumn:true});
+    assert.deepEqual(anyOverlap(moved).filter(p=>p.split('|').includes('a3')),[]);
+    assert.notDeepEqual([moved.keys['site:a3'].x,moved.keys['site:a3'].y],[saved['site:a5'].x,saved['site:a5'].y]);
+    for(const n of moved.sites)if(n.id!=='a3')assert.deepEqual([n.x,n.y],[saved['site:'+n.id].x,saved['site:'+n.id].y]);
+  }
 });

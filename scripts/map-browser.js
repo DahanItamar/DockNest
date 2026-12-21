@@ -883,13 +883,20 @@ async function crossLayerTest(scheme){
  const node=legacy.locator('.map-site[data-site="s2"]');await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a layout saved by an older version looks the same on Apps');
  const stored=await legacy.evaluate(kept);
- assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:1200,y:0}},classic:true},'it is saved once as a distance, kept on the one-column layout, and the moved-away app is dropped');
+ assert.deepEqual(stored,{v:2,offsets:{'site:s2':{x:1200,y:0}},classic:true,kept:['site:s2']},'it is saved once as a distance, kept on the one-column layout, and the moved-away app is dropped');
  await legacy.reload();await legacy.locator('.berry-sidebar').waitFor();await legacy.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await node.waitFor();await legacy.waitForTimeout(300);
  assert.deepEqual(await place(node),[absolute['site:s2'].x,absolute['site:s2'].y],'a reload keeps the place');
  assert.deepEqual(await legacy.evaluate(kept),stored,'and converts nothing a second time');
  await legacy.getByRole('button',{name:'Tidy up'}).click();await legacy.waitForTimeout(450);
  assert.equal(await legacy.evaluate(kept),null,'Tidy up forgets the saved layout and the one-column hold');
  await old.close();
+ const {context:plain2,page:first2}=await open({scheme,appState:alertState});
+ const b1=await place(first2.locator('.map-site[data-site="s1"]'));await plain2.close();
+ const tight={'site:s1':{x:b1[0],y:b1[1]},'site:s2':{x:b1[0],y:b1[1]+96},'site:s3':{x:b1[0],y:b1[1]+176},'site:s4':{x:b1[0],y:b1[1]+256}};
+ const {context:held,page:close}=await open({scheme,appState:alertState,saved:JSON.stringify(tight)});
+ await close.locator('.map-site[data-site="s4"]').waitFor();await close.waitForTimeout(300);
+ for(const [key,want] of Object.entries(tight))assert.deepEqual(await place(close.locator('.map-site[data-site="'+key.slice(5)+'"]')),[want.x,want.y],key+' stays exactly where an older version had it, even 96px and 80px apart');
+ await held.close();
 }
 async function freeDragTest(){
  resetAlerts(true);
