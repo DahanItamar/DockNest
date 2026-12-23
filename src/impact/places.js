@@ -15,7 +15,8 @@ import { sameLocation, targetSummary } from '../site-storage.js';
 export const impactLimits = { readMs: 3000, keepMs: 60_000 };
 const DISK_TYPES = new Set([0xef53, 0x58465342, 0x9123683e, 0x2fc12fc1, 0xf2f52010, 0xca451a4e, 0x794c7630, 0x3153464a, 0x52654973, 0x7366746e, 0x5346544e, 0x2011bab0, 0x4d44, 0x01021994]);
 const CLOUD_DRIVES = new Set(['drive', 'onedrive', 'dropbox']);
-const PROVIDER_HOST = /(?:^|\.)(?:r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|your-storagebox\.de|your-objectstorage\.com|digitaloceanspaces\.com|linodeobjects\.com|vultrobjects\.com|storage\.googleapis\.com|rsync\.net|s3\.[a-z0-9-]+\.scw\.cloud)$|(?:^|\.)s3[a-z0-9-]*\.(?:[a-z0-9-]+\.)*amazonaws\.com$/;
+const PROVIDER_HOST = /(?:^|\.)(?:r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|your-storagebox\.de|your-objectstorage\.com|digitaloceanspaces\.com|linodeobjects\.com|vultrobjects\.com|storage\.googleapis\.com|rsync\.net|s3\.[a-z]{2}-[a-z]{3}\.scw\.cloud)$/;
+const AMAZON_HOST = /(?:^|\.)s3(?:-website|-fips|-external-1|-accelerate|-object-lambda|-accesspoint(?:-fips)?|express-[a-z0-9]+-az\d+)?(?:\.dualstack)?(?:[.-][a-z]{2,4}(?:-[a-z]+)+-\d+)?(?:\.vpce)?\.amazonaws\.com$/;
 
 const reading = new Map(), kept = new Map();
 async function limited(key, read) {
@@ -59,11 +60,11 @@ function destinationRows() {
 }
 
 async function readServer(row) {
-  const host = hostName(row.host), facts = routingOf(row.id), looked = await addressesOf(host), seen = looked.filter(usable);
-  const scanned = (facts?.addresses ?? []).map(canonicalAddress).filter(address => address && usable(address)), own = [...seen, ...scanned.filter(address => !bridge(address))];
+  const host = hostName(row.host), facts = routingOf(row.id), reach = new Set((await addressesOf(host)).filter(usable));
+  const scanned = (facts?.addresses ?? []).map(canonicalAddress).filter(address => address && usable(address)), addresses = new Set([...reach, ...scanned.filter(address => !bridge(address))]);
   return {
-    ids: [row.id], hosts: new Set([host]), hostKeys: new Set([row.host_key.toLowerCase()]), names: new Set((facts?.routes ?? []).flatMap(route => route.domains ?? [])),
-    addresses: new Set(own), proof: new Set(own.filter(address => !containerNetwork(address))), scanned: scanned.length > 0, found: looked.length > 0,
+    ids: [row.id], hosts: new Set([host]), hostKeys: new Set([row.host_key.toLowerCase()]), routes: facts?.routes ?? [], addresses, reach, scanned: scanned.length > 0,
+    joins: new Set([...addresses].filter(address => !containerNetwork(address))), proof: new Set(scanned.filter(address => !containerNetwork(address) && (classify(address) === 'public' || reach.has(address)))),
   };
 }
 
@@ -71,11 +72,11 @@ const share = (one, other) => [...one].some(value => other.has(value));
 function groupMachines(servers) {
   const machines = [];
   for (const server of servers) {
-    for (const machine of machines.filter(entry => share(entry.hosts, server.hosts) || share(entry.proof, server.proof))) {
+    for (const machine of machines.filter(entry => share(entry.hosts, server.hosts) || share(entry.joins, server.joins))) {
       server.ids.push(...machine.ids);
-      for (const name of ['hosts', 'hostKeys', 'names', 'addresses', 'proof']) for (const value of machine[name]) server[name].add(value);
+      server.routes = [...server.routes, ...machine.routes];
+      for (const name of ['hosts', 'hostKeys', 'addresses', 'reach', 'joins', 'proof']) for (const value of machine[name]) server[name].add(value);
       server.scanned ||= machine.scanned;
-      server.found &&= machine.found;
       machines.splice(machines.indexOf(machine), 1);
     }
     machines.push(server);
@@ -83,14 +84,15 @@ function groupMachines(servers) {
   return machines;
 }
 
-const holds = (machine, destination) => machine.hosts.has(destination.host) || destination.addresses.some(address => machine.addresses.has(address));
+const routesOf = (machine, host) => machine.routes.filter(route => route.domains?.includes(host));
+const holds = (machine, destination) => machine.hosts.has(destination.host) || routesOf(machine, destination.host).length > 0 || destination.addresses.some(address => machine.addresses.has(address));
 
 export async function readPlaces() {
   const [servers, destinations] = await Promise.all([
     Promise.all(db.prepare('SELECT id,host,host_key FROM servers ORDER BY created_at,id').all().map(readServer)),
     Promise.all(destinationRows().map(async row => ('folder' in row
       ? { ...row, local: true, disk: Boolean(row.folder) && await onDisk(row.folder) }
-      : { ...row, local: false, provider: Boolean(row.cloud) || PROVIDER_HOST.test(row.host), addresses: await addressesOf(row.host) }))),
+      : { ...row, local: false, provider: Boolean(row.cloud) || PROVIDER_HOST.test(row.host) || AMAZON_HOST.test(row.host), addresses: await addressesOf(row.host) }))),
   ]);
   const machines = groupMachines(servers), dock = dockLocation(), dockMachine = machines.find(machine => machine.ids.includes(dock.serverId)) ?? null;
   for (const destination of destinations) destination.machine = destination.local ? (destination.disk ? dockMachine : null) : machines.find(machine => holds(machine, destination)) ?? null;
@@ -107,13 +109,21 @@ export function dockPlace({ dockMachine, dockWhy }, lost) {
   return share(lost.hostKeys, dockMachine.hostKeys) ? unknown('copies') : { place: 'elsewhere' };
 }
 
-const isPublic = address => classify(address) === 'public' && !cloudflareProxied(address);
-const isName = host => isIP(host) > 0 || host.includes('.') && !host.endsWith('.internal');
-function provenApart(destination, { addresses, found }) {
-  const own = [...addresses].filter(isPublic);
-  return found && isName(destination.host) && destination.addresses.length > 0 && destination.addresses.every(address => isPublic(address) && own.some(other => isIP(other) === isIP(address)));
+const ownNetwork = destination => isIP(destination.host) === 0 && (!destination.host.includes('.') || destination.host.endsWith('.internal')) || destination.addresses.some(address => !usable(address) || containerNetwork(address));
+const at = ({ addresses }, known) => addresses.length > 0 && addresses.every(address => known.has(address));
+const relayed = (machine, { host }) => routesOf(machine, host).some(route => !route.containers?.length);
+function provenMachine(destination, { machines, dockMachine }) {
+  if (destination.local) return destination.disk ? dockMachine : null;
+  return machines.find(machine => at(destination, machine.proof) && !relayed(machine, destination)) ?? null;
 }
-const obstacle = destination => (destination.addresses.some(cloudflareProxied) ? 'proxy' : destination.addresses.every(isPublic) ? 'compare' : 'network');
+function whyUnproven(destination, { machines, dockWhy }) {
+  if (destination.local) return !destination.disk ? 'mount' : dockWhy === 'scan' ? 'scan' : 'dock';
+  if (!destination.addresses.length) return 'lookup';
+  if (destination.addresses.some(cloudflareProxied)) return 'proxy';
+  if (machines.some(machine => at(destination, machine.proof))) return 'relay';
+  if (machines.some(machine => !machine.scanned && at(destination, machine.reach))) return 'scan';
+  return ownNetwork(destination) || machines.some(machine => at(destination, machine.reach)) ? 'compare' : 'network';
+}
 
 export function placeOnMachine(destination, lost, facts) {
   if (destination.local) {
@@ -122,15 +132,13 @@ export function placeOnMachine(destination, lost, facts) {
     return dock.place === 'here' ? GONE : dock.place === 'elsewhere' ? SAFE : unknown(dock.why === 'scan' ? 'scan' : 'dock');
   }
   if (destination.provider) return SAFE;
-  if (holds(lost, destination) || lost.names.has(destination.host)) return GONE;
+  if (holds(lost, destination)) return GONE;
   if (lost.hostKeys.has(destination.hostKey)) return unknown('copies');
   if (!destination.addresses.length) return unknown('lookup');
   if (!lost.scanned) return unknown('scan');
-  const other = facts.machines.find(machine => destination.addresses.every(address => machine.proof.has(address)));
-  if (other) return !other.scanned ? unknown('scan') : share(other.hostKeys, lost.hostKeys) ? unknown('copies') : SAFE;
-  if (provenApart(destination, lost)) return SAFE;
-  const why = obstacle(destination);
-  return unknown(why === 'compare' && !lost.found ? 'server' : why);
+  const other = provenMachine(destination, facts);
+  if (!other) return unknown(whyUnproven(destination, facts));
+  return share(other.hostKeys, lost.hostKeys) ? unknown('copies') : SAFE;
 }
 
 export function placeBesideStorage(destination, lost, facts) {
@@ -139,16 +147,11 @@ export function placeBesideStorage(destination, lost, facts) {
   if (network && !bucket && (destination.host === lost.host || destination.addresses.some(address => !cloudflareProxied(address) && lost.addresses.includes(address)))) return NEAR;
   if (destination.provider || lost.provider) return SAFE;
   if (destination.disk && lost.disk) return NEAR;
-  if (destination.local && !destination.disk) return unknown('mount');
   if (network && destination.hostKey && destination.hostKey === lost.hostKey) return unknown('copies');
-  const reasons = [];
-  for (const [one, other] of [[destination, lost], [lost, destination]]) {
-    if (!other.machine) continue;
-    const found = placeOnMachine(one, other.machine, facts);
-    if (found.place !== 'unknown') return found.place === 'gone' ? NEAR : SAFE;
-    reasons.push(one === destination || ['scan', 'dock'].includes(found.why) ? found.why : 'compare');
-  }
-  if (network && provenApart(destination, { addresses: lost.addresses, found: true }) && provenApart(lost, { addresses: destination.addresses, found: true })) return SAFE;
-  if (reasons.length) return unknown(reasons.find(why => why !== 'compare') ?? 'compare');
-  return unknown(destination.disk ? (facts.dockWhy === 'scan' ? 'scan' : 'dock') : !destination.addresses.length ? 'lookup' : obstacle(destination));
+  if ([[destination, lost], [lost, destination]].some(([one, { machine }]) => machine && (one.local ? one.machine === machine : holds(machine, one)))) return NEAR;
+  const [here, there] = [destination, lost].map(storage => provenMachine(storage, facts));
+  if (!here) return unknown(whyUnproven(destination, facts));
+  if (!there) return unknown(whyUnproven(lost, facts) === 'scan' ? 'scan' : 'origin');
+  if (!here.scanned || !there.scanned) return unknown('scan');
+  return share(here.hostKeys, there.hostKeys) ? unknown('copies') : SAFE;
 }

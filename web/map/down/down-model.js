@@ -4,11 +4,12 @@ import {count,plural} from '../../plural.js';
 const HOUR=3600000,SCAN='Scan your servers, then check again.',ASK_SCAN='Ask an administrator to scan your servers, then check again.';
 const STEPS={
  lookup:name=>`The address of ${name} could not be found. Test it on the Storage page, then check again.`,
- server:()=>'The address of the server could not be found. Test the server, then check again.',
  dock:name=>`${name} is a folder on the machine of DockNest. Check by hand which machine that is.`,
  mount:name=>`The folder of ${name} may be a network share. Check by hand which machine holds it.`,
- network:name=>`${name} has a private address. Add its machine as a server and scan it, or check by hand which machine holds it.`,
+ network:name=>`${name} is not on a server that DockNest knows. Add it as a server with this address and scan it, or check by hand which machine holds it.`,
  proxy:name=>`${name} is behind Cloudflare, which hides its machine. Check by hand which machine holds it.`,
+ relay:name=>`${name} is reached through another server that may only pass it on. Check by hand which machine holds it.`,
+ origin:name=>`The machine of the storage you opened is not known. Check by hand whether it also holds ${name}.`,
  compare:name=>`The addresses are not enough to tell. Check by hand which machine holds ${name}.`,
  copies:name=>`Two entries share one SSH key, so they may be one machine. Check by hand which machine holds ${name}.`,
  admin:name=>`Ask an administrator which machine holds ${name}.`,

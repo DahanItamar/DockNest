@@ -56,6 +56,6 @@ export function DownPanel({scope,name,api,admin,narrow,servers,domains,statusOf,
   {data&&<AppDomains title="Domains that point here" list={domains} statusOf={statusOf} onOpen={onDomain}/>}
   {data?.order&&data.apps.length>0&&<RestoreOrder order={data.order} rows={data.apps} admin={admin}/>}
   {data?.onServerId&&serverName(data.onServerId)&&<div><p className="map-down-text">This storage is on <bdi>{serverName(data.onServerId)}</bdi>.</p><button type="button" className="link-action" onClick={()=>onServer(data.onServerId)}>See what losing that server means</button></div>}
-  {data&&!storage&&<p className="map-caption map-down-text">Only apps in DockNest are listed. DockNest does not check whether another server has room.{removedLine(data.removedApps)}</p>}
+  {data&&!storage&&<p className="map-caption map-down-text">Only apps in DockNest are listed. A virtual machine added as its own server counts as elsewhere, even if it runs on this one. DockNest does not check whether another server has room.{removedLine(data.removedApps)}</p>}
  </SidePanel>;
 }
