@@ -48,7 +48,13 @@ test('style: only known settings, functions and selectors, whatever the spelling
   for (const [text, kind] of [['@import url(x);', 'styleFiles'], ['@IMPORT "x";', 'styleFiles'], ['@font-face{font-family:x;src:url(x)}', 'fonts'], ['@supports (a:b){p{color:red}}', 'styles'], ['@layer x{p{color:red}}', 'styles'], ['@media (width>1px){p{color:red}}', 'styles'], ['@media x{}</style>{p{color:red}}', 'styles'], ['a[href^="x"]{color:red}', 'styles'], [':is(a,b){color:red}', 'styles'], ['p:has(b){color:red}', 'styles'], ['p\\{{color:red}', 'styles'], ['</style><script>{color:red}', 'styles'], ['@keyframes x{y{color:red}}', 'styles'], ['@\\69mport "x";', 'styles'], ['p{color:red;b{color:red}}', 'styles']]) {
     const [kept, counts] = css(text); assert.ok(counts[kind] >= 1, text); assert.ok(kept === '' || text.startsWith('p{') || text.startsWith(':is'), text + ' -> ' + kept);
   }
-  assert.deepEqual(css('p{color:red'), ['p{color:red}', {}]); assert.deepEqual(css('<!-- p{color:red} -->')[0], 'p{color:red}');
+  assert.deepEqual(css('p{color:red'), ['p{color:red}', {}]); for (const end of ['-->', '--!>']) assert.deepEqual(css(`<!-- p{color:red} ${end} .a{color:blue}`), ['p{color:red}\n.a{color:blue}', {}]);
+});
+
+test('style longer than a file may be is refused before it is read', () => {
+  const long = '/* x */'.repeat(HTML_LIMITS.fileBytes / 7 + 1);
+  assert.equal(reason({ css: long, body: ['x'] }), 'large'); assert.equal(reason({ body: [['style', {}, [long]], 'x'] }), 'large');
+  assert.equal(reason({ css: long.slice(0, HTML_LIMITS.fileBytes), body: ['x'] }), null);
 });
 
 test('the style of a file reaches only its own part of the page', () => {

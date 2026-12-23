@@ -35,6 +35,16 @@ export function fixture() {
     alerts: { nodes: [], rules: [] },
   };
 }
+export async function mountMaintenance(page, sites) {
+  const shown = () => sites().map(site => ({ ...site, needed: site.config?.kind !== 'static' }));
+  const answers = {
+    '/api/maintenance/apps': () => ({ apps: shown().map(site => app(site.id, site.name, site.needed ? 'ready' : 'not_needed', { canSetUp: site.needed })) }),
+    '/api/maintenance/designs': () => ({ shared: maintenanceDefaults, own: [], apps: shown().filter(site => site.needed).map(site => ({ id: site.id, source: 'shared', clientId: null, clientsDiffer: false })) }),
+    '/api/maintenance/custom': () => ({ designs: [], limit: 50 }),
+    '/api/clients': () => ({ clients: [] }),
+  };
+  for (const [path, answer] of Object.entries(answers)) await page.route('**' + path, route => route.fulfill({ json: answer() }));
+}
 export async function mount(page, data, { role = 'admin', handle } = {}) {
   const calls = [];
   await page.route('**/api/**', async route => {

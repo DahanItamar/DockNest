@@ -127,7 +127,8 @@ export function cleanHtmlPage(input, cleanPicture = (type, data) => `data:image/
   const { counts, styles, removed, walk, settingsOf } = cleaner(cleanPicture), body = [];
   walk(input.body, body, TOP, 0);
   const settings = settingsOf('div', Object.fromEntries(['lang', 'dir', 'class', 'id', 'style'].map(key => [key, input[key] ?? ''])));
-  const page = { lang: settings.lang ?? '', dir: ['ltr', 'rtl'].includes(settings.dir) ? settings.dir : '', class: settings.class ?? '', id: settings.id ?? '', style: settings.style ?? '', css: writeCss(readCss([input.css ?? '', ...styles].join('\n'), removed)), body };
+  const sheet = [input.css ?? '', ...styles].join('\n'), css = sheet.length > HTML_LIMITS.fileBytes ? refuse('large') : writeCss(readCss(sheet, removed));
+  const page = { lang: settings.lang ?? '', dir: ['ltr', 'rtl'].includes(settings.dir) ? settings.dir : '', class: settings.class ?? '', id: settings.id ?? '', style: settings.style ?? '', css, body };
   if (!hasContent(body)) refuse('empty');
   const size = new TextEncoder().encode(JSON.stringify(page)).length, written = new TextEncoder().encode(page.css + writeNodes(body)).length;
   if (Math.max(size, written) > HTML_LIMITS.pageBytes) refuse('page');

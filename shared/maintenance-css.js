@@ -84,7 +84,7 @@ function declarationsOf(text, removed) {
   return kept.join(';');
 }
 export const cleanDeclarations = (text, removed) => declarationsOf(withoutComments(text), removed);
-const withoutComments = text => text.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').replace(/<!--|-->/g, ' ').replace(/\s+/g, space => (/[\n\r\f]/.test(space) ? '\n' : ' '));
+const withoutComments = text => text.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').replace(/<!--|--!?>/g, ' ').replace(/\s+/g, space => (/[\n\r\f]/.test(space) ? '\n' : ' '));
 
 function rulesOf(text, removed, inMedia) {
   const rules = [];

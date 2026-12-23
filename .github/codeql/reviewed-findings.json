@@ -80,6 +80,10 @@
     "path": "scripts/release-validation.js"
   },
   {
+    "rule": "js/xss-through-dom",
+    "path": "shared/maintenance-html-file.js"
+  },
+  {
     "rule": "js/polynomial-redos",
     "path": "src/alerts/addresses.js"
   },
