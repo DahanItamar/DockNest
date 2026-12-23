@@ -346,6 +346,14 @@ Release notes are also bundled in the image under `docs/releases/`. Name new not
 
 DockNest checks for updates only after an administrator agrees (see [the Update Center flow](#the-update-center-flow)). The **About** section in preferences shows the running version and links to the releases page.
 
+## Maintenance you turned on yourself (after 3.0.11)
+
+- Migration 40 (compatible) only adds a table with the maintenance state of each app. The first check, or the first backup if that comes first, takes over a page that was turned on by hand in an earlier version, with the time it went on. Until the server answers, DockNest keeps asking. A page that a backup turned on after the upgrade is never taken over. Nothing on your servers is published or set up again.
+- Boot recovery that is already installed on a server keeps the old behaviour: after a reboot during a backup it also turns off maintenance that you turned on. Install boot recovery again for the affected apps (next section).
+- Existing alert lines do not get the new events.
+
+**Going back to 3.0.11.** Turn off maintenance that has a time limit first: 3.0.11 does not know the limit, and its next backup of the app turns the page off. The new table and any waiting maintenance job are ignored. If someone turns maintenance on in 3.0.11 and you then upgrade again, turn it off and on once in the newer version, so that backups leave it on. `scripts/upgrade.sh` waits for a maintenance job like for any other job.
+
 ## Boot recovery after upgrades
 
 Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Boot recovery counts as installed only on the server it was installed on: after a move, `installed` is `false` until you install it on the new server, and switching the move back shows the old install again. When DockNest cannot prove which server an install was made on, for example because the app's settings were saved after an install made by 3.0.11 or older, it reports `installed: null`, `unproven: true` and `bootRecoveryOutdated: true`; install it again to settle it. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.
@@ -404,6 +412,14 @@ Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is s
 **Rolling back to 2.16.x.** All migrations since 2.16.4 are compatible, so 2.16.x starts on the upgraded database as is: `scripts/upgrade.sh --version v2.16.4` checks out that tag, rebuilds and starts it, with no snapshot restore and no `--allow-data-rollback`. What 2.16.x does not know stays in the database and is ignored (kit checks, domain checks, keys safe, Recovery Guide state). It shows again after you upgrade once more. The Update Center does not downgrade: it only upgrades, so a downgrade is a command-line task. If you also want the exact database from before the upgrade (for example because something looks wrong), use the snapshot DockNest wrote on the first start, `upgrade-snapshots/state-v18-to-v25-<UTC time>.sqlite` in the state volume (named `state-v18-to-v26-…` if migration 26 is included), with the steps in [Rolling back](#rolling-back). That discards every job, backup record and setting change made after the upgrade. The copy of `.env` and the secrets in `data/upgrade-backups/` is only needed if you changed them.
 
 **What the upgrade test checks.** The CI `upgrade` job (`npm run test:upgrade -- vX.Y.Z`, `scripts/upgrade-compat.js`) fills a database with the code of each released version since `minUpgradeFrom` (including v2.16.4): users, a session, a server, two apps with schedules, two backups, the Self Backup settings and its kit. It starts the current API on it and checks that the data and the session survive and that the new tables start empty. It then starts the old release on the upgraded database as is (when its migrations are all compatible), checks the downgrade guard, restores the pre-upgrade snapshot and checks that the old release reads its data again. It uses made-up data, not a real Docker host or a real Update Center run: the in-app path and a rollback on a real host are validated separately.
+
+## Maintenance designs in 3.0.12
+
+- Migrations 41 and 42 (compatible) only add three tables: for designs of a client or an app, for logos and pictures, and for designs of your own. The shared design stays where it was.
+- A saved design keeps its title, message and color, and gets the closest new theme: Studio becomes Split, Editorial becomes Door sign, Compact becomes Quiet. Pages stay light.
+- Pages already on your servers keep working and do not change by themselves. Press **Publish to all apps** in Maintenance to send the new one.
+
+**Going back to 3.0.11.** It opens the same database and still shows your title, message, color and the closest old layout. It ignores logos, contact details, designs of your own and designs of single apps or clients. If you save the design in 3.0.11, the shared logo, contact details and choice of design are gone after you upgrade again; your own designs and the designs of apps and clients stay.
 
 ## Stability contract
 

@@ -10,7 +10,6 @@ import { classify } from '../alerts/addresses.js';
 import { moveActive, installActive, installInfo, INSTALL_PACKAGES } from '../installs.js';
 import { cleanupHeld } from '../cleanup-hold.js';
 import { coverageConflict } from '../site-coverage.js';
-import { maintenanceDefaults, normalizeMaintenance } from '../../shared/maintenance-design.js';
 import { firstDueAt } from '../restore-tests/settings.js';
 import { LAUNCH_STEPS } from '../migrations.js';
 import { launchActive } from './hold.js';
@@ -277,7 +276,7 @@ export function removeLaunch(launchId, actor) {
     if (!site || db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) throw httpError(409, 'REMOVE_NOT_ALLOWED', 'The site of this launch was already removed.');
     if (site.server_id !== launch.server_id || db.prepare("SELECT 1 FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned')").get(site.id) || movingSite(site.id)) throw httpError(409, 'SITE_MOVED', 'The site has been moved or is being moved, so Remove launch no longer applies. Remove the site from its settings instead.');
     if (lockedSite(site.id)) throw httpError(409, 'SITE_NEEDS_RECOVERY', needsRecovery());
-    if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running')").get(site.id)) throw httpError(409, 'SITE_BUSY', 'The site has a job running. Remove the launch when it has finished.');
+    if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running','maintenance_queued','maintenance_running')").get(site.id)) throw httpError(409, 'SITE_BUSY', 'The site has a job running. Remove the launch when it has finished.');
     if (db.prepare('SELECT 1 FROM site_edits WHERE site_id=? AND result IS NULL').get(site.id)) throw httpError(409, 'SITE_BUSY', 'A Safe Edit of the site has not finished. Remove the launch when it has.');
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     db.prepare('UPDATE restore_test_settings SET enabled=0,next_due_at=NULL WHERE site_id=?').run(site.id);
@@ -462,14 +461,12 @@ export function siteConfig(launch, steps, siteId) {
   const services = fetch.services ?? [];
   const containers = (start.containerNames?.length ? start.containerNames : services.map(service => `${launch.slug}-${service.name}-1`)).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)).slice(0, 30);
   const composeFiles = (start.composeFiles?.length ? start.composeFiles : [`${folder}/app/${launch.compose_path ?? 'compose.yaml'}`]).filter(path => typeof path === 'string' && path.startsWith(folder + '/') && !path.split('/').includes('..')).slice(0, 20);
-  const maintenanceRow = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const stagingRoot = '/var/lib/docknest';
   return {
     kind: 'docker', containers, stagingRoot, deliveryMode: 'staged', exclusiveSourcesConfirmed: true, stopTimeout: 60, shutdownProfile: 'generic', cleanShutdownConfirmed: true, unresolvedDependencies: [], services: [],
     configFiles: [`${folder}/.env`], mountExclusions: [], mountExclusionsConfirmed: false, restoreReferences: [], temporaryMemoryFolders: [], composeFiles,
     externalReferencesConfirmed: true, maintenanceRequired: true, domains: [launch.domain], ...siteUrls(launch.domain, certificateState(steps)),
     maintenance: { required: true, directory: `${stagingRoot}/maintenance/${siteId}`, publicUrl: siteUrls(launch.domain, certificateState(steps)).publicUrl, healthUrl: '', probeOrigin: true, readableFlag: false },
-    maintenancePage: maintenanceRow ? normalizeMaintenance(JSON.parse(maintenanceRow.value)) : maintenanceDefaults,
     launch: { id: launch.id, folder },
   };
 }

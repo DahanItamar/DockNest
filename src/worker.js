@@ -24,6 +24,8 @@ import { tickLaunches } from './launches/engine.js';
 import { tickSelfHeal, recoverInterruptedHeals, purgeSelfHealEvents, healRunner, cancelRechecks, haltSelfHeal } from './self-heal/engine.js';
 import { syncStreams, stopStreams } from './self-heal/streams.js';
 import { recoverInterruptedDomainChecks } from './domains/jobs.js';
+import { maintenanceRunner, queueDueEnds, recoverInterruptedMaintenance, runMaintenanceJobs } from './maintenance/control.js';
+import { maintenanceChecks, tickChecks } from './maintenance/checks.js';
 import { settleAllProtection } from './storage/protection.js';
 import { tickApiTokenReminders } from './api-tokens/reminders.js';
 import { enforceLimits, limitsDirty, limitsSet, recoverLimitOperations } from './storage-limit.js';
@@ -46,6 +48,7 @@ failInterruptedInstalls();
 interruptLaunchSteps();
 recoverInterruptedHeals();
 recoverInterruptedDomainChecks();
+recoverInterruptedMaintenance();
 try{settleAllProtection();}catch{console.error('Delete protection states could not be recorded at start; they are recorded at the next storage test.');}
 recoverInterruptedStorageChecks();
 failInterruptedScrubs();
@@ -56,15 +59,17 @@ requeueInterruptedKitChecks();
 try{await recoverLimitOperations();}catch{console.error('Space limit recovery is pending; it is retried by maintenance.');}
 try{await recoverInterruptedCopies(verifyEncrypted);}catch{console.error('Backup copy recovery is pending; it is retried by the copy step.');}
 healRunner.active=()=>!stopping&&!lost;
+maintenanceRunner.active=maintenanceChecks.active=healRunner.active;
+function tickMaintenance(){try{queueDueEnds();runMaintenanceJobs();tickChecks();}catch{console.error('Maintenance work could not be started; it is tried again.');}}
 function heartbeat(running=true){db.prepare("INSERT INTO settings VALUES ('worker_heartbeat',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({running,lastSeen:new Date().toISOString()}));}
 function renew(){if(lost)return false;if(renewLease(db,holder))return true;lost=stopping=true;console.error('Worker lease lost to another process; no further jobs will be claimed.');try{haltSelfHeal();stopStreams();}catch{ }return false;}
 heartbeat();
-const heartbeatTimer=setInterval(()=>{try{if(!renew())return;heartbeat();}catch{console.error('The worker lease could not be renewed; it is tried again.');return;}if(!stopping)try{syncStreams();tickSelfHeal();tickClientReports();}catch{ }},LEASE_TTL_MS/4);
+const heartbeatTimer=setInterval(()=>{try{if(!renew())return;heartbeat();}catch{console.error('The worker lease could not be renewed; it is tried again.');return;}if(!stopping)try{syncStreams();tickSelfHeal();tickMaintenance();tickClientReports();}catch{ }},LEASE_TTL_MS/4);
 let signals=0;
 for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){console.error(`${event} received again; exiting without draining. The lease expires in ${LEASE_TTL_MS/1000}s and interrupted jobs become recovery_required on next start.`);process.exit(1);}stopping=true;console.log(`${event} received; draining: no new jobs will be claimed, waiting for the running jobs to finish.`);});
 try{
  let reconcileAt=0;
  const maintain=async()=>{if(Date.now()<reconcileAt){if(limitsDirty()&&!stopping)try{await enforceLimits();}catch{ }return;}const reconciliation=await reconcileArtifacts(verifyEncrypted,{checkCompleted:true,onJobCompleted:finishReconciledBackup});db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({...reconciliation,checkedAt:new Date().toISOString()}));if(!stopping)try{await pruneSelfBackups();}catch{ }if(!stopping)try{await maintainCopies(Date.now(),verifyEncrypted);}catch{ }if(!stopping)try{await recoverLimitOperations();await enforceLimits();}catch{ }try{purgeSelfHealEvents();}catch{ }try{purgeNotifications();}catch{ }reconcileAt=Date.now()+300000;};
- await runWorkerLoop({active:()=>!stopping&&renew(),maxJobs:()=>parallelJobs(db),maintain,maintenanceOverdue:()=>Date.now()>=reconcileAt+MAINTENANCE_OVERDUE_MS||limitsDirty()&&limitsSet(),selfBackupDue,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();tickApiTokenReminders();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,...laneWork(holder),claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,claimRepair:()=>claimVerificationRepair(),executeRepair:backup=>executeVerificationRepair(backup,{active:()=>!stopping&&!lost}),idle:()=>new Promise(r=>setTimeout(r,3000))});
-}finally{clearInterval(heartbeatTimer);stopStreams();cancelRechecks();await healRunner.running;if(!lost){heartbeat(false);releaseLease(db,holder);console.log('Worker drained; lease released.');}}
+ await runWorkerLoop({active:()=>!stopping&&renew(),maxJobs:()=>parallelJobs(db),maintain,maintenanceOverdue:()=>Date.now()>=reconcileAt+MAINTENANCE_OVERDUE_MS||limitsDirty()&&limitsSet(),selfBackupDue,tick:()=>{tickScheduler();tickSelfBackup();tickUpdateCheck({db});tickMoves();tickRestoreTestSchedule();tickRestoreTests();tickSiteEdits();tickLaunches();tickAlerts();tickReachability();syncStreams();tickSelfHeal();tickStorageCheck();tickMaintenance();tickApiTokenReminders();},claimSelfBackup,executeSelfBackup:async run=>{if(await executeSelfBackup(run))queueKitCheckAfterBackup();},claimKitCheck,executeKitCheck,...laneWork(holder),claimCopy:()=>claimCopy(),executeCopy:copy=>executeCopy(copy,verifyEncrypted),claimStorageCheck:()=>claimStorageCheckItem(),executeStorageCheck:executeStorageCheckItem,claimRepair:()=>claimVerificationRepair(),executeRepair:backup=>executeVerificationRepair(backup,{active:()=>!stopping&&!lost}),idle:()=>new Promise(r=>setTimeout(r,3000))});
+}finally{clearInterval(heartbeatTimer);stopStreams();cancelRechecks();await healRunner.running;await Promise.all([...maintenanceRunner.running.values(),maintenanceChecks.running]);if(!lost){heartbeat(false);releaseLease(db,holder);console.log('Worker drained; lease released.');}}
 process.exit(lost?1:0);

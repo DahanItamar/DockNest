@@ -56,6 +56,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  const [siteSearch,setSiteSearch]=useState('');
  const [browser,setBrowser]=useState('');
  const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[scan,setScan]=useState(0);
+ const [pageHeld,setPageHeld]=useState(''),[pageAccepted,setPageAccepted]=useState(false);
  const [settings,setSettings]=useState({probeOrigin:!!initialSite?.config.maintenance?.probeOrigin,name:initialSite?.name||'',healthUrl:initialSite?.config.healthUrl||'',domains:initialSite?.config.domains?.join(', ')||'',shutdownProfile:initialSite?.config.shutdownProfile||'generic',stagingRoot:initialSite?.config.stagingRoot||'/var/lib/docknest',deliveryMode:initialSite?.config.deliveryMode||'staged',configFiles:initialSite?.config.configFiles?.join('\n')||'',composeFiles:initialSite?.config.composeFiles?.join('\n')||'',externalReferencesConfirmed:false,cleanShutdownConfirmed:!!initialSite?.config.cleanShutdownConfirmed,exclusiveSourcesConfirmed:!!initialSite?.config.exclusiveSourcesConfirmed});
  const savedServices=Array.isArray(initialSite?.config.services)?initialSite.config.services:[];
  const [sqliteText,setSqliteText]=useState(()=>Object.fromEntries(savedServices.map(service=>[service.container,(service.sqliteFiles||[]).join('\n')]))),[sqliteSplit,setSqliteSplit]=useState([]),[sqliteAdding,setSqliteAdding]=useState([]);
@@ -68,7 +69,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  useEffect(()=>{
   let current=true;
   const preserve=firstDiscovery.current&&!!initialSite;firstDiscovery.current=false;
-  setContainers([]);setStaticSites([]);setSiteSearch('');if(!preserve){setStaticRoot('');setPrimary('');setAdditional([]);filesEdited.current={composeFiles:false,configFiles:false};healthEdited.current=false;domainsEdited.current=false;publicEdited.current=false;setPublicUrl('');}setBrowser('');setError('');setLoading(!!serverId);
+  setContainers([]);setStaticSites([]);setSiteSearch('');if(!preserve){setStaticRoot('');setPrimary('');setAdditional([]);filesEdited.current={composeFiles:false,configFiles:false};healthEdited.current=false;publicEdited.current=domainsEdited.current=!!initialSite;if(!initialSite)setPublicUrl('');}setBrowser('');setError('');setLoading(!!serverId);
   setSettings(previous=>({...previous,...(!nameEdited.current?{name:''}:{}),...(!preserve?{composeFiles:'',configFiles:'',externalReferencesConfirmed:false,cleanShutdownConfirmed:false,exclusiveSourcesConfirmed:false}:{})}));
   if(serverId)api('/servers/'+serverId+'/discover').then(result=>{
    if(current){setContainers((result.containers||[]).filter(container=>containerName(container)));setStaticSites(result.staticSites||[]);}
@@ -79,6 +80,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   return()=>{current=false;};
  },[serverId,scan]);
  const serverName=servers.find(server=>server.id===serverId)?.name,savedServer=initialSite?.serverId||initialSite?.server_id;
+ const holding=!!serverId&&pageHeld===serverId;
  const groups=containerGroups(containers),coverage=coverageIndex(sites,serverId,{exceptSiteId:initialSite?.id,keep:savedServer===serverId?initialSite.config:null});
  const freeContainers=splitGroup(containers,coverage,containerName).free;
  const suggested=suggestedGroups(freeContainers).map(group=>({id:'network:'+group.networks.join(','),name:group.networks.join(', '),kind:'network',compose:false,containers:group.containers.map(name=>freeContainers.find(container=>containerName(container)===name))})),grouped=new Set(suggested.flatMap(group=>group.containers.map(containerName)));
@@ -133,14 +135,18 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   const domains=settings.domains.split(',').map(normalizeDomain).filter(Boolean);
   const mergedServices=mergeStopExitCodes(mergeSqliteFiles(savedServices,Object.fromEntries(Object.entries(sqliteText).filter(([container])=>selected.includes(container)))),Object.fromEntries(Object.entries(stopText).filter(([container])=>stopCodeContainers.includes(container))));
   try{
-   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{type:chosen.type,...chosenSet,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(mergedServices.length?{services:mergedServices}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed}},initialSite?'PATCH':'POST');
+   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{type:chosen.type,...chosenSet,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(mergedServices.length?{services:mergedServices}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed},...(holding?{maintenancePageMayStay:true}:{})},initialSite?'PATCH':'POST');
    if(!initialSite&&!isStatic&&canSetUpMaintenance&&autoMaintenance&&domains.length){
     try{await api('/sites/'+site.id+'/maintenance/setup',{});onSaved(site,'App added with its maintenance page, tested on your domain. '+scheduleNote);}
     catch(error){if(error.status===401){onSessionExpired();return;}onSaved(site,'App added. The maintenance page was not set up: '+error.message+' Backups still work; visitors may see an error for a few seconds during each one.');}
     return;
    }
    onSaved(site,initialSite?undefined:'App added. '+scheduleNote);
-  }catch(error){if(error.status===401)onSessionExpired();else setError(error.message);}finally{setBusy(false);}
+  }catch(error){
+   if(error.status===401)onSessionExpired();
+   else if(initialSite&&serverId!==savedServer&&error.code==='maintenance_on'&&error.data?.serverUnreachable){setPageHeld(serverId);setPageAccepted(false);}
+   else{setPageHeld('');setError(error.message);}
+  }finally{setBusy(false);}
  }
  return <form className="modal-body site-wizard" onSubmit={submit}>
   <Stepper label="App setup steps" steps={order.map(name=>labels[name])} current={Math.max(0,order.indexOf(step))}/>
@@ -225,6 +231,10 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
    <p className="hint">{isStatic?'Saving does not start a backup. Connect storage, then use Check readiness. Static backups keep your website online and verify the captured files.':'Saving does not start a backup. Connect storage, then use Check readiness. '+(settings.deliveryMode==='direct'?'Direct capture keeps selected services stopped through verification and transfer.':'Selected services stop during the local copy and restart before upload.')}</p>
   </>}
   {error&&<AlertPanel variant="error" title={TRUENAS_OLD.test(error)?'This TrueNAS version is not supported':'The app could not be saved'}>{error}</AlertPanel>}
-  <div className="modal-foot"><button type="button" className="link-action" onClick={onCancel} disabled={busy}>Cancel</button>{step!==order[0]&&<button type="button" className="link-action" disabled={busy} onClick={()=>{setStep(value=>order[Math.max(0,order.indexOf(value)-1)]);setError('');}}>Back</button>}{onRecovery&&step==='review'?<button type="button" className="primary" onClick={onRecovery}>Review recovery</button>:<button className="primary" disabled={busy||loading||!hasSelection||(step==='select'&&!!error)}>{busy?'Saving app…':step==='review'?(initialSite?'Save configuration':'Add app'):'Continue'}</button>}</div>
+  {holding&&step==='review'&&<>
+   <AlertPanel variant="warning" title="The server cannot be reached">The maintenance page may still be showing{initialSite.config.domains?.[0]?<> at <bdi dir="ltr">{initialSite.config.domains[0]}</bdi></>:null}. DockNest cannot take it down after the app moves.</AlertPanel>
+   <label className="checkbox"><input type="checkbox" checked={pageAccepted} onChange={event=>setPageAccepted(event.target.checked)}/>I understand the page may still be there</label>
+  </>}
+  <div className="modal-foot"><button type="button" className="link-action" onClick={onCancel} disabled={busy}>Cancel</button>{step!==order[0]&&<button type="button" className="link-action" disabled={busy} onClick={()=>{setStep(value=>order[Math.max(0,order.indexOf(value)-1)]);setError('');}}>Back</button>}{onRecovery&&step==='review'?<button type="button" className="primary" onClick={onRecovery}>Review recovery</button>:<button className="primary" disabled={busy||loading||holding&&step==='review'&&!pageAccepted||!hasSelection||(step==='select'&&!!error)}>{busy?'Saving app…':step==='review'?(initialSite?'Save configuration':'Add app'):'Continue'}</button>}</div>
  </form>;
 }

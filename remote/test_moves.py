@@ -491,6 +491,23 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             helper.deploy_maintenance_dir(None,{'created':{'paths':[]}},{'maintenanceDirectory':str(page),'documentRoot':'/srv/site'});self.assertTrue((page/'enabled').exists(),'nginx of a static site never reads the flag')
             self.on(docker,helper.move_start_target,temporary);self.assertEqual(list(page.iterdir()),[],'a copy that starts again leaves no flag')
             deploy(page)
+    def test_a_persons_page_on_the_new_server_is_kept_and_only_a_flag_a_move_left_is_cleared(self):
+        paths=lambda p,own=False:pathlib.Path(p);deploy=lambda page:helper.deploy_maintenance_dir(None,{'created':{'paths':[]}},{'maintenanceDirectory':str(page)})
+        found=lambda page:helper.target_probe({'maintenance':str(page)})['maintenanceFlag']
+        def turn_on(page,owner=True):
+            cfg={'containers':['web'],'stagingRoot':str(page.parent),'maintenance':{'required':True,'directory':str(page),'publicUrl':'https://shop.example.invalid/','healthUrl':''}}
+            with patch('helper.public_probe',return_value=(503,b'dbm-maintenance-v1')),patch('helper.sync_maintenance_flag'),patch('helper.warn'),patch('helper.inspect',return_value=[{'Name':'/web','State':{'Running':True}}]):helper.maintenance(cfg,True,owner=owner)
+        for title,moved,then,content in [('a person first',False,turn_on,b'manual\n{"web": "web"}'),('a person over the flag of a move',True,turn_on,b'manual'),('a backup over the flag of a move',True,lambda page:turn_on(page,False),b''),('left by Switch back',True,None,None)]:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary,patch('helper.move_path',side_effect=paths),patch('helper.within',return_value=True),patch('helper.docker',return_value=b''):
+                page=pathlib.Path(temporary)/'page';page.mkdir();(page/'ready').touch();flag=page/'enabled';d=self.recorded(temporary);(d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
+                if moved:self.on(FakeDocker(container('n1','web',MOVED)),helper.move_stop_target,temporary);self.assertTrue((page/'enabled.move').exists());self.assertIsNone(found(page))
+                if then is None:
+                    deploy(page);self.assertEqual([item.name for item in page.iterdir()],['ready']);continue
+                then(page);self.assertFalse((page/'enabled.move').exists());self.assertEqual((flag.read_bytes(),found(page)),(content,str(flag)))
+                with self.assertRaisesRegex(ValueError,'maintenance page of this app is turned on'):deploy(page)
+                self.assertEqual(flag.read_bytes(),content)
+                helper.mark_flag(page);self.assertEqual(found(page),str(flag) if content else None,'a flag with an owner is never the one a move left')
+                self.on(FakeDocker(container('n1','web',MOVED,'exited')),helper.move_start_target,temporary);self.assertEqual(flag.exists(),bool(content));self.assertFalse((page/'enabled.move').exists())
     def run_op(self,op,req,docker_outputs,temporary):
         calls=[];events=io.StringIO()
         def docker(*args):

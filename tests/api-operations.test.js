@@ -256,13 +256,6 @@ test('static-site settings persist without Docker services and maintenance contr
 
 test.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(directory,{recursive:true,force:true});});
 
-test('maintenance design persists composition and supports previous clients',async()=>{
- const design={title:'A polished pause',message:'Please return soon.',color:'#5E35B1',layout:'editorial',theme:'light',typeScale:'bold'};
- let response=await request('/maintenance',{method:'PATCH',body:JSON.stringify(design)});assert.equal(response.status,200);assert.deepEqual(await response.json(),design);
- const state=await (await request('/state')).json();assert.deepEqual(state.maintenance,design);
- response=await request('/maintenance',{method:'PATCH',body:JSON.stringify({...design,layout:'unsafe'})});assert.equal(response.status,400);
- response=await request('/maintenance',{method:'PATCH',body:JSON.stringify({title:'Legacy',message:'Compatible',color:'#123456'})});assert.equal(response.status,200);const legacy=await response.json();assert.equal(legacy.layout,'studio');assert.equal(legacy.theme,'light');assert.equal(legacy.typeScale,'balanced');
-});
 test('version endpoint is public and exposes only the release and schema versions',async()=>{
  const {schemaVersion}=await import('../src/migrations.js'),{version}=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../package.json',import.meta.url),'utf8'));
  const response=await fetch(base+'/version');assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');

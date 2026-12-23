@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { targetIdOfPath } from './site-storage.js';
 
-const HIDDEN_TYPES = "('self-heal','domain-check','restore-test')";
+const HIDDEN_TYPES = "('self-heal','domain-check','restore-test','maintenance')";
 const INTEGRITY = "CASE WHEN COALESCE(v.status,'not-tested')='not-tested' THEN CASE b.verified WHEN 1 THEN 'passed' ELSE 'not-tested' END ELSE v.status END";
 const later = (left, right) => (!right || (left && left.key > right.key) ? left : right);
 

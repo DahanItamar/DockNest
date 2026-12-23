@@ -37,6 +37,8 @@ it. It never deletes your data by itself.
 
 ## Cancel and switch back
 
+- An app whose maintenance page a person turned on cannot be moved or switched back: turn maintenance off first. A switch
+  back is still possible when the new server is known to be unreachable.
 - **Cancel** is offered until the switch starts. Cancelling undoes everything the move created on the new server and,
   if the old app was already stopped, starts it again.
 - After the switch, **Cancel** is replaced by **Switch back** (within the 7 days). Switching back shows the

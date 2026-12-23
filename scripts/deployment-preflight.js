@@ -3,7 +3,7 @@ const mode=process.argv[2]||'check';
 try{
  if(!['check','hold','release'].includes(mode))throw new Error('Invalid mode');
  const result=transaction(()=>{
-  const pending=db.prepare("SELECT status,COUNT(*) AS count FROM jobs WHERE status IN ('queued','running','recovery_required') OR substr(status,1,5) IN ('edit_','heal_') GROUP BY status").all();
+  const pending=db.prepare("SELECT status,COUNT(*) AS count FROM jobs WHERE status IN ('queued','running','recovery_required') OR substr(status,1,5) IN ('edit_','heal_','maint') GROUP BY status").all();
   const artifacts=db.prepare("SELECT COUNT(*) AS count FROM artifact_operations WHERE state IN ('prepared','authenticated')").get().count;
   const deletions=db.prepare('SELECT COUNT(*) AS count FROM retention_operations').get().count;
   const reconciliation=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='artifact_reconciliation'").get()?.value||'{}');

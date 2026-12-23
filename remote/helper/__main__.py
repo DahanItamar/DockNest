@@ -9,9 +9,9 @@ from .backup import (
 from .incremental import (
     incremental_commit, incremental_discard)
 from .net import (
-    certbot_certificates, certificate_facts, skip_refused_probes)
+    certbot_certificates, certificate_facts)
 from .maintenance import (
-    deploy_maintenance, maintenance, setup_maintenance)
+    deploy_maintenance, setup_maintenance, switch_maintenance, sync_maintenance)
 from .discovery import (
     configuration_paths, discovered_volumes, hardening_report, inspect_each, link_report, list_project_files, nginx_sites, stack_managers, user_networks, web_hints)
 from .runspec import (
@@ -155,11 +155,8 @@ def main(req):
     elif op=='setup-maintenance':setup_maintenance(req)
     elif op=='verify-restore-recovery':verify_restore_recovery(req)
     elif op=='deploy-maintenance':deploy_maintenance(req)
-    elif op=='maintenance':
-        req['config'].setdefault('maintenance',{})['required']=True
-        refused=skip_refused_probes(req['config'])
-        if req['enabled'] and 'public' in refused:raise ValueError("Probe URL policy: %s. Update the app's public maintenance URL before enabling maintenance."%refused['public'])
-        maintenance(req['config'],req['enabled']);emit(result={'enabled':req['enabled']})
+    elif op=='maintenance':switch_maintenance(req)
+    elif op=='maintenance-sync':sync_maintenance(req)
     elif op=='cleanup':cleanup_staging(req);emit(result={'removed':True})
     elif op=='incremental-commit':incremental_commit(req)
     elif op=='incremental-discard':incremental_discard(req)

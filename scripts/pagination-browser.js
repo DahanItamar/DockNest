@@ -2,6 +2,7 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {idleStorageCheck} from './storage-check-fixture.js';
+import {mountMaintenance} from './maintenance-fixture.js';
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const directory=process.env.PAGINATION_EVIDENCE_DIR||'data/pagination-verification';
 await mkdir(directory,{recursive:true});
@@ -25,7 +26,8 @@ try{
  await page.route('**/api/storage-report',r=>r.fulfill({json:{generatedAt:new Date().toISOString(),storages:[],sites:[],totals:{packages:0,bytes:0,estimateUpToBytes:0,estimateUpToPercent:0},growth:{days:30,points:[],fromBytes:0,toBytes:0,changeBytes:0},method:''}}));
  await page.route('**/api/api-tokens',r=>r.fulfill({json:{tokens:[],limits:{maxActive:25,nameMax:60}}}));
  await page.route('**/api/access',r=>r.fulfill({json:{users,security:{idleMinutes:30,absoluteHours:8,invitationMinutes:15}}}));
- await page.addInitScript(()=>localStorage.setItem('docknest-theme','light'));
+ await mountMaintenance(page,()=>sites);
+ await page.addInitScript(()=>{if(self===top)localStorage.setItem('docknest-theme','light')});
  await page.goto(process.env.TEST_BASE_URL||'http://127.0.0.1:5173');
  const navigate=async name=>{if(await page.evaluate(()=>innerWidth<900&&!document.querySelector('.mobile-open')))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:name==='Overview'?'Dashboard':name,exact:true}).click();await page.evaluate(()=>document.fonts.ready);};
  await navigate('Audit');
@@ -122,7 +124,7 @@ try{
  let pin;await page.route('**/api/backups/backup-3/pin',r=>{pin=r.request().postDataJSON();return r.fulfill({json:{ok:true}})});
  await page.getByRole('button',{name:'More actions for backup backup-3'}).click();await page.getByRole('menuitem',{name:'Pin backup backup-3',exact:true}).click();await page.getByRole('status').filter({hasText:'Backup pinned.'}).waitFor();assert.deepEqual(pin,{pinned:true});
  await page.getByRole('button',{name:'Restore backup backup-3',exact:true}).click();await page.getByRole('dialog').getByLabel('Target server').waitFor();await page.getByRole('button',{name:'Close dialog'}).click();
- const routes=[['Overview','dashboard','.dash-site',5],['Servers','servers','.server-card',4],['Apps & Schedules','sites','.site-card',4],['Backups','backups','.backup-group',null],['Jobs','jobs','tbody tr',null],['Maintenance','maintenance','tbody tr',5],['Audit','audit','tbody tr',null],['Storage','storage','.storage-card',4],['Access','access','tbody tr',5]];
+ const routes=[['Overview','dashboard','.dash-site',5],['Servers','servers','.server-card',4],['Apps & Schedules','sites','.site-card',4],['Backups','backups','.backup-group',null],['Jobs','jobs','tbody tr',null],['Maintenance','maintenance','.mt-options [role=option]',45],['Audit','audit','tbody tr',null],['Storage','storage','.storage-card',4],['Access','access','tbody tr',5]];
  for(const theme of ['light']){
   if(theme==='dark')await page.getByRole('button',{name:'Switch to dark theme'}).click();
   for(const [route,slug,selector,count] of routes){

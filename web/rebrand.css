@@ -18,10 +18,6 @@
 .rebrand-page .access-grid .form-actions{margin-top:auto;padding-top:24px}
 .rebrand-page .access-rules{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:20px 24px;border:0;border-radius:var(--radius);background:var(--surface);font-size:var(--fs-caption);align-items:center;margin-bottom:24px}
 .rebrand-page .access-rules span{min-height:40px;line-height:1.5}
-.rebrand-page .maintenance-preview{min-width:0;background:var(--surface);border:0;border-radius:var(--radius);padding:40px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow-wrap:anywhere}
-.rebrand-page .maintenance-preview h2{font-size:var(--fs-title);line-height:1.3;max-width:100%;margin:16px 0}
-.rebrand-page .maintenance-preview p{font-size:var(--fs-body);line-height:1.6;max-width:48ch}
-.rebrand-page .maintenance-preview small{margin-top:24px;font-family:ui-monospace,Consolas,monospace;font-size:var(--fs-caption)}
 .rebrand-page table{width:100%;font-size:var(--fs-body)}
 .rebrand-page th{font-size:var(--fs-caption);text-transform:none;letter-spacing:.2px;padding:16px 24px;background:var(--surface-muted)}
 .rebrand-page td{padding:20px 24px;line-height:1.5;vertical-align:middle}
@@ -130,7 +126,7 @@
  .rebrand-page .backup-tree-file .actions>:only-child{grid-column:1/-1}
  .rebrand-page .backup-tree{padding:0}
  .rebrand-page .backup-tree details{margin-left:0;padding-left:8px}
- .rebrand-page .maintenance-preview{padding:32px 24px}
+
  .rebrand-page .modal-head,.rebrand-page .modal-body{padding:20px 16px}
  .rebrand-page .modal-body .form-grid{grid-template-columns:1fr;gap:0}
  .rebrand-page .modal-foot{gap:8px}

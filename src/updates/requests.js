@@ -24,7 +24,7 @@ export function recoveryReviewPending(database = db) {
 
 export function workRunning(database = db) {
   try {
-    return database.prepare("SELECT COUNT(*) AS count FROM jobs WHERE status IN ('queued','running') OR substr(status,1,5) IN ('edit_','heal_')").get().count > 0;
+    return database.prepare("SELECT COUNT(*) AS count FROM jobs WHERE status IN ('queued','running') OR substr(status,1,5) IN ('edit_','heal_','maint')").get().count > 0;
   } catch { return false; }
 }
 

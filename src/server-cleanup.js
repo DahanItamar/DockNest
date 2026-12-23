@@ -18,7 +18,7 @@ const testFields = () => (testMinAgeSeconds === null ? {} : { minAgeSeconds: tes
 export const CLEANUP_KINDS = Object.freeze(['containers', 'images', 'volumes', 'buildCache', 'runtimeData', 'runtimeContainers']);
 const PREVIEW_MS = 15 * 60_000, MAX_PREVIEWS = 50, MAX_ITEMS = 500, MAX_REFS = 2000;
 const REF = /^[a-zA-Z0-9][a-zA-Z0-9_.:/@-]{0,254}$/;
-const ACTIVE_JOB = "('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running')";
+const ACTIVE_JOB = "('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running','maintenance_queued','maintenance_running')";
 const RUNNING_MOVE = "('queued','running','waiting','rolling_back','recovery_required','switching_back')";
 const ENDED_MOVE = "('rolled_back','cancelled','failed','switched_back','cleaned')";
 const previews = new Map();
@@ -53,7 +53,7 @@ export function protectionFor(serverId) {
 }
 export function busyReason(serverId) {
   const job = db.prepare(`SELECT j.type FROM jobs j WHERE j.status IN ${ACTIVE_JOB} AND ? IN (COALESCE((SELECT server_id FROM sites WHERE id=j.site_id),''),COALESCE(json_extract(j.details,'$.targetServerId'),''),COALESCE(json_extract(j.details,'$.sourceServerId'),'')) LIMIT 1`).get(serverId);
-  if (job) return { restore: 'A restore is running on this server.', 'restore-test': 'A restore test is running on this server.', 'site-move': 'An app move is running on this server.', 'site-edit': 'A Safe Edit is running on this server.', 'self-heal': 'A self-heal restart is running on this server.' }[job.type] ?? 'A backup is running on this server.';
+  if (job) return { restore: 'A restore is running on this server.', 'restore-test': 'A restore test is running on this server.', 'site-move': 'An app move is running on this server.', 'site-edit': 'A Safe Edit is running on this server.', 'self-heal': 'A self-heal restart is running on this server.', maintenance: 'Maintenance is being switched on or off on this server.' }[job.type] ?? 'A backup is running on this server.';
   if (heldBy(serverId)) return 'A restore test is running on this server.';
   if (db.prepare('SELECT 1 FROM site_edits e JOIN sites s ON s.id=e.site_id WHERE e.result IS NULL AND s.server_id=?').get(serverId)) return 'A Safe Edit is running on this server.';
   if (db.prepare(`SELECT 1 FROM site_moves WHERE (source_server_id=? OR target_server_id=?) AND state IN ${RUNNING_MOVE}`).get(serverId, serverId)) return 'An app move is running on this server.';

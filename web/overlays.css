@@ -13,15 +13,13 @@
 }
 @media(prefers-reduced-motion:reduce){:root dialog{transition:none}@starting-style{dialog[open]{opacity:1;translate:none}}}
 
-:is(.tabs,.map-tabs,.studio-tabs){display:flex;flex:none;gap:var(--dn-space-1);overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--dn-border-subtle);padding:0}
-:is(.tabs,.map-tabs,.studio-tabs)::-webkit-scrollbar{display:none}
-:is(.tabs,.map-tabs,.studio-tabs) :is([role=tab],button){flex:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--dn-space-2);height:auto;min-height:var(--dn-control-h);margin:0 0 -1px;padding:0 var(--dn-space-3);border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--dn-text-secondary);font-weight:500;white-space:nowrap}
-:is(.tabs,.map-tabs,.studio-tabs) :is([role=tab],button):is([aria-selected=true],.on){background:transparent;color:var(--dn-text-primary);border-bottom-color:var(--dn-brand-9)}
-@media(hover:hover){:is(.tabs,.map-tabs,.studio-tabs) :is([role=tab],button):hover:not(:is([aria-selected=true],.on)){background:var(--dn-bg-hover);color:var(--dn-text-primary)}}
-:is(.tabs,.map-tabs,.studio-tabs) :is([role=tab],button):focus-visible{outline:var(--dn-focus-ring);outline-offset:-2px}
+:is(.tabs,.map-tabs){display:flex;flex:none;gap:var(--dn-space-1);overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--dn-border-subtle);padding:0}
+:is(.tabs,.map-tabs)::-webkit-scrollbar{display:none}
+:is(.tabs,.map-tabs) :is([role=tab],button){flex:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--dn-space-2);height:auto;min-height:var(--dn-control-h);margin:0 0 -1px;padding:0 var(--dn-space-3);border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--dn-text-secondary);font-weight:500;white-space:nowrap}
+:is(.tabs,.map-tabs) :is([role=tab],button):is([aria-selected=true],.on){background:transparent;color:var(--dn-text-primary);border-bottom-color:var(--dn-brand-9)}
+@media(hover:hover){:is(.tabs,.map-tabs) :is([role=tab],button):hover:not(:is([aria-selected=true],.on)){background:var(--dn-bg-hover);color:var(--dn-text-primary)}}
+:is(.tabs,.map-tabs) :is([role=tab],button):focus-visible{outline:var(--dn-focus-ring);outline-offset:-2px}
 .tabs{margin:0 0 var(--dn-space-6)}
-.studio-tabs{padding-inline:var(--dn-space-6)}
-@media(max-width:767px){.studio-tabs{padding-inline:var(--dn-space-4)}}
 
 .alert-panel{align-items:flex-start;gap:var(--dn-space-3);padding:var(--dn-space-3) var(--dn-space-4);border-radius:var(--dn-radius-lg)}
 .alert-panel-body{flex:1}

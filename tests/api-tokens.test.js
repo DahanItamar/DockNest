@@ -196,7 +196,7 @@ test('a backup-only token gets 403 on storage deletion, settings, restore, users
   const before = counts(), start = changes();
   const target = randomUUID(), backup = db.prepare('SELECT id FROM backups WHERE site_id=?').get(wiki.siteId).id;
   const cases = [
-    ['POST', `/API/Automation/apps/${shop.siteId}/backup`], ['DELETE', `/api/storage-targets/${target}`], ['DELETE', `/api/sites/${wiki.siteId}`], ['PUT', '/api/settings/backup-defaults'], ['PATCH', '/api/maintenance'],
+    ['POST', `/API/Automation/apps/${shop.siteId}/backup`], ['DELETE', `/api/storage-targets/${target}`], ['DELETE', `/api/sites/${wiki.siteId}`], ['PUT', '/api/settings/backup-defaults'], ['PUT', '/api/maintenance/designs/shared'],
     ['POST', `/api/backups/${backup}/restore`], ['POST', `/api/backups/${backup}/restore-plan`], ['GET', `/api/backups/${backup}/download`], ['POST', `/api/sites/${wiki.siteId}/backup`],
     ['GET', '/api/access'], ['POST', '/api/access/invitations'], ['POST', '/api/access/password'], ['GET', '/api/api-tokens'], ['POST', '/api/api-tokens'],
     ['GET', '/api/state'], ['GET', '/api/jobs/' + randomUUID()], ['GET', '/api/audit'], ['GET', '/api/runbook'], ['GET', `/api/sites/${wiki.siteId}/keys`], ['GET', '/api/connections'],

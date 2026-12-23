@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { storageCapacity } from '../storage.js';
-import { transport, siteInfo, enqueueBackup, uploadBackupTo, maintenanceHtml, jobRunners, captureHooks, discardIncrementalState, editingSite, lockedSite, needsRecovery } from '../engine.js';
+import { transport, siteInfo, enqueueBackup, uploadBackupTo, jobRunners, captureHooks, discardIncrementalState, editingSite, lockedSite, needsRecovery } from '../engine.js';
+import { maintenancePage } from '../maintenance/page.js';
 import { incrementalSettings, chainSize } from '../incremental.js';
 import { installActive } from '../installs.js';
 import { launchActive, launchHeld } from '../launches/hold.js';
@@ -18,6 +19,7 @@ import { checkDns, currentRecords, cloudflare, ipv4, cloudflareProxied } from '.
 import { moveDomains, checkDomains } from '../domains/check.js';
 import { jobClaimable, jobNeedsRecovery } from '../job-claim.js';
 import { MOVE_HOLDS_OLD } from './hold.js';
+import { blocksChanges, heldByPerson, maintenanceActive, requestCheck, forgetState } from '../maintenance/state.js';
 
 export const RETENTION_DAYS = 7;
 export const DRAFT_TTL_MS = 60 * 60 * 1000;
@@ -53,7 +55,7 @@ function saveStep(step) {
 function transition(move, to, changes = {}) {
   const next = applyTransition(move, to, now(), changes);
   saveMove(next);
-  if (['rolled_back', 'cancelled', 'failed', 'recovery_required'].includes(to)) audit('worker', 'move.' + to, move.id, { site: move.site_id });
+  if (['rolled_back', 'cancelled', 'failed', 'recovery_required'].includes(to)) { audit('worker', 'move.' + to, move.id, { site: move.site_id }); requestCheck(move.site_id); }
   return next;
 }
 
@@ -171,7 +173,7 @@ export async function previewFacts(siteId, targetServerId, options, ownMove = nu
     source: { id: source.id, name: source.name, addresses: [...new Set([...(await resolved(source.host)), ...(sourceFacts.addresses ?? [])])], ownership: sourceFacts.ownership },
     target: targetFacts ? { maintenanceFlag: targetFacts.probe?.maintenanceFlag, engines: targetEngines(target), id: target.id, name: target.name, reachable: true, hostKeyOk, ...targetFacts, existingPaths: targetFacts.probe?.existingPaths ?? [], folderUsers: targetFacts.probe?.folderUsers, unreadableContainers: targetFacts.probe?.unreadableContainers, socketProblems: targetFacts.probe?.socketProblems, conflicts: targetFacts.probe?.conflicts ?? {}, apparmorLoaded: targetFacts.probe?.apparmorLoaded, apparmorEnabled: targetFacts.probe?.apparmorEnabled, seccompPresent: targetFacts.probe?.seccompPresent, reservedPorts }
       : { id: target.id, name: target.name, reachable: target.id === source.id, hostKeyOk, freeBytes: 0 },
-    state: { sameServer: target.id === source.id, recovery: lockedSite(site.id) ? needsRecovery(site.name) : null, busy: !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type<>'site-move' AND status IN ('queued','running','recovery_required')").get(site.id) || !!editingSite(site.id),
+    state: { sameServer: target.id === source.id, recovery: lockedSite(site.id) ? needsRecovery(site.name) : null, busy: !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type<>'site-move' AND status IN ('queued','running','recovery_required')").get(site.id) || !!editingSite(site.id) || maintenanceActive(site.id), maintenanceOn: heldByPerson(site.id),
       archived: !!db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id), deploymentHold: deploymentHeld(db),
       activeMove: !!db.prepare("SELECT 1 FROM site_moves WHERE site_id=? AND id<>? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned')").get(site.id, ownMove ?? '') },
     backupStorage: capacity && capacity.available !== null ? { freeBytes: capacity.available } : undefined,
@@ -288,6 +290,7 @@ export async function startMove(moveId, { preflightHash: reviewed, moveAnyway = 
     const current = loadMove(moveId);
     if (current.state !== 'draft') throw httpError(409, 'This move has already started.');
     refuseWhileInstalling(current);
+    if (heldByPerson(current.site_id) || maintenanceActive(current.site_id)) throw httpError(409, 'Turn maintenance off before moving this app.');
     const started = applyTransition({ ...current, preflight: { result: preview.result, plan: preview.plan, moveAnyway: !!moveAnyway } }, 'queued', now());
     saveMove(started);
     const insert = db.prepare('INSERT INTO site_move_steps(move_id,step,attempt,state,started_at,finished_at,resources,result) VALUES(?,?,?,?,?,?,?,?)');
@@ -814,7 +817,7 @@ function giveUp(move, step, error) {
 
 const mappedPort = (plan, port) => plan.portMap.find(entry => entry.from === port)?.to ?? port;
 export const targetMaintenanceDirectory = site => `/var/lib/docknest/maintenance/${site.id}`;
-async function fallbackHtml() { try { return await maintenanceHtml(); } catch { return (await readFile(new URL('../../remote/maintenance.html', import.meta.url))).toString('base64'); } }
+const siteHtml = async siteId => (await maintenancePage(siteId).catch(() => readFile(new URL('../../remote/maintenance.html', import.meta.url)))).toString('base64');
 async function deploy(context, mode, backupId) {
   const { move, job, site, target, plan, signal } = context, { step } = context.current;
   const started = value => { if (mode !== 'live') return; const step = stepOf(loadSteps(move), 'deploy_final'); saveStep({ ...step, resources: { ...step.resources, started: value } }); };
@@ -823,7 +826,7 @@ async function deploy(context, mode, backupId) {
   if (mode === 'live' && (final.state !== 'done' || final.resources.resumeAttempted)) throw httpError(409, `${site.name} was started again after this final copy, so DockNest does not start the copy.`);
   const request = { operation: 'deploy-restore', moveId: move.id, job: job.id, mode, portMap: plan.portMap, networks: plan.networks, volumes: plan.volumes ?? [], handPlaced: plan.handPlaced ?? [], ...(plan.compose ? { compose: plan.compose } : {}),
     ...(move.options.envRewrite.length && plan.recordValue ? { envRewrite: { keys: move.options.envRewrite, from: plan.oldAddresses, to: plan.recordValue } } : {}),
-    ...(mode === 'live' && plan.domains.length ? { nginx: { siteId: site.id, domains: plan.domains, upstreamPort: plan.web ? mappedPort(plan, plan.web) : null, maintenanceDirectory: plan.maintenanceDirectory ?? targetMaintenanceDirectory(site), stagingRoot: site.config.stagingRoot || '/var/lib/docknest', maintenanceHtml: await fallbackHtml(), path: plan.healthPath } } : {}) };
+    ...(mode === 'live' && plan.domains.length ? { nginx: { siteId: site.id, domains: plan.domains, upstreamPort: plan.web ? mappedPort(plan, plan.web) : null, maintenanceDirectory: plan.maintenanceDirectory ?? targetMaintenanceDirectory(site), stagingRoot: site.config.stagingRoot || '/var/lib/docknest', maintenanceHtml: await siteHtml(site.id), path: plan.healthPath } } : {}) };
   if (mode === 'live' && plan.kind !== 'static' && plan.domains.length && !plan.web) throw httpError(409, 'DockNest could not find which port serves the website, so it cannot route the domain on the new server.');
   const status = await remote(target, { operation: 'deploy-status', moveId: move.id }, signal);
   if (status.deployed.includes(mode)) return status.finalized ? { mode, ...stepOf(loadSteps(move), step).resources } : remote(target, request, signal);
@@ -884,6 +887,7 @@ const STEPS = {
       const current = loadMove(move.id);
       if (current.state === 'completed') return;
       db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(target.id, site.id);
+      forgetState(site.id);
       const row = db.prepare('SELECT config FROM sites WHERE id=?').get(site.id), config = JSON.parse(row.config), previousDirectory = config.maintenance?.directory ?? null;
       if (plan.maintenanceDirectory && plan.maintenanceDirectory !== site.config.maintenance.directory) db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...config, maintenance: { ...config.maintenance, directory: plan.maintenanceDirectory } }), site.id);
       const step = loadSteps(current).find(item => item.step === 'finalize');
@@ -924,6 +928,7 @@ const OWNER_STEPS = {
       const current = loadMove(move.id);
       if (current.state !== 'switching_back') return;
       db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(source.id, site.id);
+      forgetState(site.id);
       const finalizeStep = loadSteps(current).find(item => item.step === 'finalize');
       if (finalizeStep?.state === 'done' && 'previousMaintenanceDirectory' in finalizeStep.resources) {
         const config = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(site.id).config), previous = finalizeStep.resources.previousMaintenanceDirectory;
@@ -997,6 +1002,7 @@ export async function switchBack(moveId, actor, { confirmation } = {}) {
     if (!move) throw httpError(404, 'Move not found.');
     if (!canSwitchBack(move, loadSteps(move))) throw httpError(409, 'Switch back is possible after the switch, while the old copy is kept.');
     if (moveJob(moveId)) throw httpError(409, 'DockNest is still working on this move. Wait a minute and press it again.');
+    if (move.state === 'completed' && (blocksChanges(move.site_id) || maintenanceActive(move.site_id))) throw httpError(409, 'Turn maintenance off first.');
     db.prepare('DELETE FROM site_move_steps WHERE move_id=? AND step=?').run(moveId, KEEP_STEP);
     addOwnerSteps(moveId, SWITCH_BACK_STEPS);
     if (unconfirmed) {

@@ -5,6 +5,7 @@ import { mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { writeHelperBundle } from '../src/helper-bundle.js';
+import { renderMaintenancePage } from '../shared/maintenance-page.js';
 
 const exec = promisify(execFile);
 const run = async (...args) => {
@@ -93,11 +94,14 @@ try {
     shardOf(LINUX_SHARDS,shard);evidence.shard=Number(shard);
   }
   if (only) {
-    if (!['self-heal','launch','mongo','dumps'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo" or "dumps", not "${only.slice(0, 40)}"`);
+    if (!['self-heal','launch','mongo','dumps','maintenance'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo", "dumps" or "maintenance", not "${only.slice(0, 40)}"`);
     evidence.only = only;
     if (only === 'dumps') {
       const {runOnlineDumpScenario}=await import('./integration-online-dumps.js');
       await runOnlineDumpScenario({run,until,hosts,servers,db,record});
+    } else if (only === 'maintenance') {
+      const {runMaintenanceScenario}=await import('./integration-maintenance.js');
+      await runMaintenanceScenario({run,until,hosts,servers,db,record,directory});
     } else if (only === 'mongo') {
       const {runMongoCompatibility}=await import('./integration-mongo.js');
       await runMongoCompatibility({run,until,hosts,servers,db,directory,evidence,record});
@@ -119,6 +123,7 @@ try {
   await run('exec',hosts[0],'python3','/qa-helper/test_restore_tests.py');
   await run('exec',hosts[0],'python3','/qa-helper/test_restore_gaps.py');
   await run('exec',hosts[0],'python3','/qa-helper/test_domains.py');
+  await run('exec',hosts[0],'python3','/qa-helper/test_maintenance.py');
   record('Linux helper unit tests preserve internal symlinks/hardlinks and reject archive traversal, device files and writes through symlinks');
   await run('cp', 'tests/integration/site', hosts[0] + ':/fixture-site');
   await run('exec', hosts[0], 'docker', 'build', '-t', 'docknest-fixture:local', '/fixture-site');
@@ -137,23 +142,29 @@ try {
   await run('exec',hosts[0],'sh','-c',"printf 'static-snapshot' > "+staticRoot+"/index.html; printf 'asset-snapshot' > "+staticRoot+"/assets/logo.txt; chmod 640 "+staticRoot+"/assets/logo.txt");
   const staticConfig=join(directory,'static.conf');await writeFile(staticConfig,staticDefinition);await run('cp',staticConfig,hosts[0]+':/etc/nginx/conf.d/static.conf');
   await writeFile(proxyFile,'events {}\nhttp {\ninclude /etc/nginx/conf.d/*.conf;\n'+proxy+'\n}\n');
-  await remote(servers[0],{operation:'deploy-maintenance',config:cfg,html:Buffer.from(await readFile('remote/maintenance.html')).toString('base64')});
+  const visitorPage=Buffer.from(renderMaintenancePage({template:'business',mode:'auto',businessName:'Harbor Lane Bakery',logo:'a'.repeat(64),email:'hello@example.com',phone:'+1 555 0100',statusUrl:'https://status.example.com'},{font:'data:font/woff2;base64,'+(await readFile('public/fonts/Roboto-Latin.woff2')).toString('base64'),logo:'data:image/png;base64,'+randomBytes(102400).toString('base64')}));
+  await remote(servers[0],{operation:'deploy-maintenance',config:cfg,html:visitorPage.toString('base64')});
   await run('cp',proxyFile,hosts[0]+':/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'nginx','-t','-c','/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'nginx','-c','/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'touch',cfg.maintenance.directory+'/ready');
-  await remote(servers[0],{operation:'maintenance',config:cfg,enabled:true});
+  const switchPage=async(config,enabled)=>{const answer=await remote(servers[0],{operation:'maintenance',siteKey:siteId,config,enabled});assert.deepEqual([answer.code,answer.on],[null,enabled]);};
+  await switchPage(cfg,true);
   const headers=await run('exec',hosts[0],'curl','-si','http://127.0.0.1:8082/');
   assert.match(headers,/503 Service Temporarily Unavailable/);assert.match(headers,/Retry-After: 30/i);assert.match(headers,/Cache-Control: no-store/i);assert.match(headers,/dbm-maintenance-v1/);
+  assert.equal((await run('exec',hosts[0],'sh','-c','curl -s http://127.0.0.1:8082/ | sha256sum')).slice(0,64),createHash('sha256').update(visitorPage).digest('hex'),'visitors get the whole page unchanged');
+  const pageCheck=()=>run('exec',hosts[0],'curl','-sI','-o','/dev/null','-w','%{http_code}','http://127.0.0.1:8082/');
+  assert.equal((await pageCheck()).trim(),'503');
   for(const [method,path] of [['GET','/api/action'],['POST','/submit'],['GET','/__backup_status']]){
     const response=await run('exec',hosts[0],'curl','-si','-X',method,'http://127.0.0.1:8082'+path);
     assert.match(response,/503 Service Temporarily Unavailable/);assert.match(response,/application\/json/);assert.doesNotMatch(response,/<script>/);
   }
-  await remote(servers[0],{operation:'maintenance',config:cfg,enabled:false});
+  await switchPage(cfg,false);
+  assert.ok(Number(await pageCheck())<502,'the open page sees that the app is back');
   const originCfg={...cfg,maintenance:{...cfg.maintenance,publicUrl:'http://example.invalid:8082/',probeOrigin:true}};
   assert.equal((await remote(servers[0],{operation:'readiness',config:originCfg})).ready,true);
-  await remote(servers[0],{operation:'maintenance',config:originCfg,enabled:true});
-  await remote(servers[0],{operation:'maintenance',config:originCfg,enabled:false});
+  await switchPage(originCfg,true);
+  await switchPage(originCfg,false);
   record('Read-only readiness and a local-origin hostname probe verify maintenance activation and recovery without external DNS');
   record('Real independent Nginx maintenance serves HTML 503/Retry-After/no-store for GET, JSON 503 for APIs and POST, and clears only after direct and public health checks');
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, 'QA fixture', JSON.stringify(cfg), new Date().toISOString());
@@ -389,6 +400,10 @@ try {
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
       await runSftpLayoutsScenario({run,until,hosts,servers,db,record});
+    },
+    'maintenance':async()=>{
+      const {runMaintenanceScenario}=await import('./integration-maintenance.js');
+      await runMaintenanceScenario({run,until,hosts,servers,db,record,directory});
     },
     'capture-failures':async()=>{
       const wrapper=join(directory,'tar-wrapper');

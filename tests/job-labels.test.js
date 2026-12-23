@@ -32,6 +32,7 @@ test('every stage the backend writes to a job has a plain label', () => {
 });
 
 test('labels are plain words, never the raw value', () => {
+  assert.deepEqual([jobTypeLabel('maintenance'), jobStageLabel('turning_on'), jobStageLabel('turning_off')], ['Maintenance', 'Turning on', 'Turning off']);
   for (const stage of KNOWN_STAGES) assert.doesNotMatch(jobStageLabel(stage), /_/, stage);
   assert.equal(jobStageLabel('source_ready'), 'Copy ready');
   assert.equal(jobStageLabel('some_new_stage'), 'Some new stage');

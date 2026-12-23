@@ -41,6 +41,12 @@ function addBackup(siteId, minute, { target = 'main', size = 1234, verified = 1,
   db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,0,?,?)').run(backupId, siteId, jobId, at(minute), `folder:${target}:/docknest/${backupId}.enc`, size, 'a'.repeat(64), '{}', verified, at(minute + 1));
   return backupId;
 }
+test('turning maintenance on or off never hides a failed job of the app, and a failed turn-off is not a failed backup', () => {
+  const shop = addSite('Paused shop'), failed = addJob(shop, 1, { type: 'scrub', status: 'failed' }), calm = addSite('Calm shop'); addJob(shop, 2, { type: 'maintenance' }); addJob(calm, 2, { type: 'maintenance', status: 'failed' });
+  const states = new Map(appBackupStates().map(row => [row.siteId, row]));
+  assert.equal(states.get(shop).attentionJob?.id, failed); assert.deepEqual([states.get(calm).attentionJob, states.get(calm).failedBackupJob], [null, null]);
+  db.prepare('DELETE FROM jobs WHERE site_id IN (?,?)').run(shop, calm); db.prepare('DELETE FROM sites WHERE id IN (?,?)').run(shop, calm);
+});
 const bulk = run => { db.exec('BEGIN'); run(); db.exec('COMMIT'); };
 
 const quiet = addSite('Quiet'), failing = addSite('Failing'), locked = addSite('Locked'), busy = addSite('Busy'), empty = addSite('Empty'), archived = addSite('Archived');

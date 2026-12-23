@@ -4,17 +4,19 @@ import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from '.
 import { ensureRuntimeImage } from './runtime-image.js';
 import { stoppedWaiting } from '../ssh-command.js';
 
-const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore']);
+const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const LOCK_FOLDER = '/var/lib/docknest/incremental';
+const takesAppLock = request => /^(maintenance|maintenance-sync|self-heal-restart|incremental-commit|incremental-discard|edit-.+)$/.test(request?.operation ?? '') || Boolean(request?.incremental);
 const CACHE_MS = 5 * 60 * 1000;
-const ready = new Map();
+const ready = new Map(), unshared = new Set();
 
 const parent = path => (typeof path === 'string' && path.startsWith('/') ? posix.dirname(path) : null);
 export function requestPaths(server, request, facts) {
   const config = request?.config && typeof request.config === 'object' ? request.config : {};
   const list = value => (Array.isArray(value) ? value : []);
-  return [facts?.stagingBase, request?.stagingBase, config.stagingRoot, config.documentRoot, config.maintenance?.directory,
+  return [facts?.stagingBase, request?.stagingBase, config.stagingRoot, config.documentRoot, config.maintenance?.directory, ...list(request?.apps).map(app => app?.config?.maintenance?.directory),
     ...list(config.composeFiles).map(parent), ...list(config.configFiles).map(parent)].filter(value => typeof value === 'string');
 }
 
@@ -29,6 +31,7 @@ async function bindSources(run, lead, names) {
 }
 async function containerNames(run, lead, request) {
   const configured = Array.isArray(request?.config?.containers) ? request.config.containers : null;
+  if (['maintenance', 'maintenance-sync'].includes(request?.operation)) return [];
   if (configured) return configured.filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 100);
   if (!LOOKING.has(request?.operation)) return [];
   const out = await run([...lead, 'docker', 'ps', '-aq', '--no-trunc']);
@@ -56,6 +59,13 @@ export async function computeRuntimeMounts({ server, request, run, identity, nas
   const allowed = [];
   for (const path of wanted) {
     try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking || !(error instanceof MountRefused)) throw error; }
+  }
+  if (takesAppLock(request)) {
+    try { allowed.push(await resolvedMount(run, lead, LOCK_FOLDER, { nasKind, create: true })); unshared.delete(server.id); } catch (error) {
+      if (!(error instanceof MountRefused)) throw error;
+      if (!unshared.has(server.id)) console.warn(`Server ${server.id}: the folder for app locks cannot be made or shared, so steps on this server run without a shared lock.`);
+      unshared.add(server.id);
+    }
   }
   return computeMounts(allowed, { nasKind });
 }

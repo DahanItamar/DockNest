@@ -418,7 +418,7 @@ class RecoveryReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d)/'none').mkdir();(pathlib.Path(d)/'none'/'enabled').write_text('')
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/')
-        self.assertIn('Maintenance remains enabled. Turn it off with Disable & check health',str(error.exception))
+        self.assertIn('Maintenance remains enabled. Turn it off on the Maintenance page',str(error.exception))
         listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/','http://127.0.0.1:%d/'%port)
@@ -1155,12 +1155,13 @@ class ProbePolicyUpgradeTests(unittest.TestCase):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d)/'ready').touch()
-            with patch('helper.emit'):
-                with self.assertRaisesRegex(ValueError,r"^Probe URL policy: .*public maintenance URL before enabling maintenance\."):main({'operation':'maintenance','enabled':True,'config':self.legacy(d)})
+            with patch('helper.emit') as emitted,patch('helper.heal_lock',return_value=True):
+                main({'operation':'maintenance','enabled':True,'siteKey':'shop','config':self.legacy(d)})
+                self.assertEqual((emitted.call_args.kwargs['result']['code'],emitted.call_args.kwargs['result']['on']),('probe_policy',False))
                 self.assertFalse((pathlib.Path(d)/'enabled').exists())
                 (pathlib.Path(d)/'enabled').touch();fetch=Mock()
                 with patch('helper.inspect',return_value=[{'State':{'Running':True}}]),patch('helper.sync_maintenance_flag'),patch('helper.fetch',fetch):
-                    main({'operation':'maintenance','enabled':False,'config':self.legacy(d)})
+                    main({'operation':'maintenance','enabled':False,'siteKey':'shop','config':self.legacy(d)})
                 fetch.assert_not_called();self.assertFalse((pathlib.Path(d)/'enabled').exists())
     def test_mid_job_policy_refusal_falls_back_to_container_health(self):
         with tempfile.TemporaryDirectory() as d:

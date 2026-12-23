@@ -15,7 +15,7 @@ from .backup import (
 from .net import (
     PROBE_LIMIT, health, probe_url, skip_refused_probes)
 from .maintenance import (
-    maintenance)
+    maintenance, maintenance_holder)
 from .discovery import (
     engine_rootless, inspect_each, nginx_sites, rootless_users)
 from .runtime import (
@@ -603,7 +603,7 @@ def deploy_maintenance_dir(d,state,n):
     if not n.get('documentRoot'):clear_left_flag(mdir)
     content=__import__('base64').b64decode(n.get('maintenanceHtml') or '')
     if content:
-        if len(content)>256*1024:raise ValueError('Maintenance asset exceeds size limit')
+        if len(content)>512*1024:raise ValueError('Maintenance asset exceeds size limit')
         (mdir/'maintenance.html').write_bytes(content);os.chmod(mdir/'maintenance.html',0o644)
     return mdir
 def deploy_restore(req):
@@ -1049,7 +1049,8 @@ def move_start_target(req):
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:
-        for name in ['enabled.move','enabled']:(move_path(n['maintenanceDirectory'],own=True)/name).unlink(missing_ok=True)
+        page=move_path(n['maintenanceDirectory'],own=True);drop_flag_mark(page)
+        if maintenance_holder(page) not in ('manual','unknown'):(page/'enabled').unlink(missing_ok=True)
     for p in records:p.unlink()
     emit(result={'started':len(running)})
 def move_unretire_source(req):

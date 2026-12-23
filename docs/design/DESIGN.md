@@ -10,7 +10,7 @@ Charts summarize loaded recovery points and jobs. Period controls, legends, tool
 
 Backup pagination measures available viewport space and collapsed site summaries to choose its row count. Partial pages retain that space so navigation stays in place. Resizing preserves the first visible site. Expanded histories remain in normal document flow. Sites and Servers retain four-card pages, while Jobs and Audit retain ten-row pages. Controls appear only when needed, without row-count dropdowns or sliders. Search resets the page, refresh preserves it and shrinking collections clamp it.
 
-Maintenance Studio provides three presets and desktop/phone previews. Saving does not activate maintenance. Its self-contained visitor renderer preserves health recovery behavior, embedded typography and reduced-motion support.
+Maintenance has three tabs: Apps (a list and a window that shows what visitors see), Designs (your own designs, the DockNest themes and the editor) and Text and brand. Saving a design does not change what visitors see and does not turn maintenance on; publishing sends the page to the server. Its self-contained visitor renderer preserves health recovery behavior, embedded typography and reduced-motion support.
 
 The header holds branding and useful controls; there is no duplicate bottom status strip. See the [logo guide](homebird-brand/README.md) and [mock screenshots](../media/README.md).
 

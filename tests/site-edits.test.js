@@ -254,6 +254,17 @@ test('the review token is one-use, expires after 15 minutes and is bound to user
   assert.equal((await admin('POST', `/sites/${siteId}/edit/apply`, { token: second.body.token, timeLimitSeconds: 30 })).status, 400);
 });
 
+test('a change is refused while maintenance is being switched, and asks for a new check of the page when it ends', async () => {
+  const { siteId } = site(), reviewed = await review(siteId), step = randomUUID();
+  db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder) VALUES(?,0,NULL)").run(siteId);
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'maintenance','maintenance_running','turning_on',?,'{}')").run(step, siteId, new Date(now).toISOString());
+  const refused = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
+  assert.equal(refused.status, 409); assert.equal(refused.body.code, 'SITE_BUSY');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(step);
+  assert.equal((await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token })).status, 202);
+  assert.equal((await admin('POST', `/sites/${siteId}/maintenance`, { enabled: true })).status, 409);
+});
+
 test('10 edits per site per hour; the 11th is refused with 429', async () => {
   const { siteId, serverId } = site();
   for (let index = 0; index < 10; index++) db.prepare("INSERT INTO site_edits(id,site_id,server_id,state,result,created_by,created_at) VALUES(?,?,?,'done','applied','x',?)").run(randomUUID(), siteId, serverId, new Date(now - index * 60_000).toISOString());

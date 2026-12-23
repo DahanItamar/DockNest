@@ -265,7 +265,7 @@ fails it is kept, and the "needs attention" state says so. Env-only and port-onl
 - YAML anchors shared by two services; `extends` from a common file in the project.
 - `.env` with comments, `export KEY=`, quoted values with `#`, CRLF line endings, a missing final newline.
 - No health check and no health URL: only "running and stable" counts; Review says so.
-- The app is already in maintenance; the edit keeps it on afterwards.
+- A person turned maintenance on before; the edit, its backup and a rollback keep it on afterwards.
 - A registry rate limit or private registry login failure during pull: fails before any write.
 - Server disk too full for the pre-change backup: refused at backup; too full for the data safety copy: refused before any write.
 - The file was edited by hand over SSH between load and Apply: refused, reload.

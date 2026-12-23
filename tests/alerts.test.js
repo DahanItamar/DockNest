@@ -535,6 +535,22 @@ test('message times use the site schedule zone, then the self-backup zone, then 
   db.exec("DELETE FROM settings WHERE key='manager_backup_config'");
 });
 
+test('a maintenance page that did not end alerts once, says it ended later, and only on lines that chose it', async () => {
+  reset(); db.exec("DELETE FROM settings WHERE key='alerts_cursor'");
+  const srv = server('page-srv', '203.0.113.12'), siteId = site(srv, 'paused.example.com'), channel = store.createChannel(tgNode(), 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: ['maintenance.needs_you', 'maintenance.recovered'] }, 'test');
+  store.createRule({ channelId: store.createChannel({ ...tgNode(), name: 'Older line' }, 'test').id, sourceKind: 'docknest', events: ['backup.failed'] }, 'test');
+  const start = Date.now() - 3 * 3600_000, later = minutes => new Date(start + minutes * 60000).toISOString(), audit = (action, detail, created) => db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'worker', action, siteId, JSON.stringify(detail), created);
+  detect.detectJobsAndMoves(new Date(start).toISOString());
+  audit('maintenance.end_failed', { code: 'unhealthy', try: 1, first: true }, later(1)); audit('maintenance.end_failed', { code: 'unhealthy', try: 2 }, later(2)); audit('maintenance.ended', { limitMinutes: 30, afterProblem: true }, later(7)); audit('maintenance.ended', { limitMinutes: 30 }, later(60));
+  detect.detectJobsAndMoves(); detect.detectJobsAndMoves();
+  const rows = db.prepare('SELECT event,message FROM alert_outbox ORDER BY created_at,event').all();
+  assert.deepEqual(rows.map(row => row.event).sort(), ['maintenance.needs_you', 'maintenance.recovered'], 'one alert and one all-clear');
+  assert.match(rows.find(row => row.event === 'maintenance.needs_you').message, /^Maintenance did not end: paused\.example\.com on page-srv at .* The time limit passed, but the app did not pass its health check\./);
+  assert.match(rows.find(row => row.event === 'maintenance.recovered').message, /^Maintenance ended: paused\.example\.com on page-srv is open to visitors again/);
+  for (const code of ['unhealthy', 'unreachable', 'public_check', 'other']) assert.match(events.templateFor({ type: 'maintenance.needs_you', code, siteName: 'a', serverName: 'b', at: later(1) }).reason, /^The time limit passed, but /);
+});
+
 test('migration versions are contiguous from 1 once version 7 exists', async () => {
   const { migrations } = await import('../src/migrations.js'), versions = migrations.map(item => item.version);
   if (!versions.includes(7)) return void console.log('skipped: migration 7 (server_installs, PR #67) is not on this branch yet');

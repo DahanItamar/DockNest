@@ -5,6 +5,7 @@ import path from 'node:path';
 import { prepareServerKey, serverReportCommand } from '../src/server-onboarding.js';
 import { LEGACY_BACKUP_DEFAULTS, previewRuns } from '../src/backup-defaults.js';
 import { idleStorageCheck } from './storage-check-fixture.js';
+import { mountMaintenance } from './maintenance-fixture.js';
 const baseUrl = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const screenshotDir = process.env.TEST_SCREENSHOT_DIR || 'data/screenshots';
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || 'chrome', headless: true });
@@ -61,6 +62,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   await page.screenshot({ path:path.join(screenshotDir,'dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('navigation').getByRole('button',{name:'Servers',exact:true}).click();
   const prepared = await prepareServerKey();
+  await mountMaintenance(page, () => [{ id: 'fixture-site', name: 'Shop' }]);
   await page.route('**/api/settings/backup-defaults', route => route.fulfill({json:{...LEGACY_BACKUP_DEFAULTS,saved:false}}));
   await page.route('**/api/settings/backup-defaults/preview', route => route.fulfill({json:previewRuns(route.request().postDataJSON())}));
   await page.route('**/api/servers/onboarding', route => route.fulfill({json:{reportCommand:serverReportCommand}}));
@@ -337,6 +339,7 @@ await page.screenshot({ path:path.join(screenshotDir,'setup-desktop.png'), fullP
   for (const name of ['Servers', 'Apps & Schedules', 'Backups', 'Jobs', 'Maintenance', 'Audit', 'Storage', 'Access']) {
     await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
     await page.locator('#content h1').waitFor();
+    if (name === 'Maintenance') { await page.getByRole('option', { name: 'Shop' }).waitFor(); await page.locator('iframe').first().waitFor(); }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'Dashboard must fit mobile viewport');

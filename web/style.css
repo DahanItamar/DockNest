@@ -73,7 +73,7 @@ select:not([multiple]):not([size]){appearance:none;padding-inline:12px 40px;back
  .rebrand-page .mobile-table td{display:block;min-width:0;max-width:100%;padding:0;border:0;overflow-wrap:anywhere;white-space:normal}
  .rebrand-page .mobile-table td::before{content:attr(data-label);display:block;margin-bottom:6px;color:var(--text-muted);font-size:var(--fs-caption);font-weight:500}
  .rebrand-page .mobile-table td:first-child,.rebrand-page .mobile-table td:last-child,.jobs-page .mobile-table td:nth-child(4){grid-column:1/-1}
- .audit-page .mobile-table td:nth-child(2),.audit-page .mobile-table td:nth-child(3),.maintenance-page .mobile-table td:nth-child(2){grid-column:1/-1}
+ .audit-page .mobile-table td:nth-child(2),.audit-page .mobile-table td:nth-child(3){grid-column:1/-1}
  .rebrand-page .mobile-table td .actions{min-width:0;max-width:100%;gap:8px}
  .rebrand-page .mobile-table td .actions>button,.rebrand-page .mobile-table td .actions>.button{max-width:100%;min-height:40px;white-space:normal}
  .rebrand-page .mobile-table td .truncate{max-width:none;white-space:normal;overflow:visible}

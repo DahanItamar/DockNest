@@ -4,7 +4,7 @@ import { searchWords, tooManySearchWords, TOO_MANY_SEARCH_WORDS } from '../share
 
 export const LISTED_BACKUPS = 1000;
 const LISTED_JOBS = 500;
-const UNFINISHED = "('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','test_waiting','edit_queued','edit_running','edit_waiting')";
+const UNFINISHED = "('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','test_waiting','edit_queued','edit_running','edit_waiting','maintenance_queued','maintenance_running')";
 const LISTED_TYPES = "type NOT IN ('self-heal','domain-check')";
 const newestFirst = (left, right) => left.created_at < right.created_at || (left.created_at === right.created_at && left.id < right.id) ? 1 : -1;
 

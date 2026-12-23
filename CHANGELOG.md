@@ -6,12 +6,36 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Added
 
+- Maintenance can end by itself: give it a time limit (5 minutes to 24 hours) when you turn it on. DockNest opens the app only when it is healthy; a one-time container that had finished before you turned maintenance on does not count. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
+- DockNest can put the maintenance page on all apps with one request, shows the result per app and can repeat only the ones that failed.
+- The Maintenance page is new. It lists your apps with what visitors see on each, turns the page on and off, publishes to all apps, and has a design editor with import and export of your own designs.
+- Nine designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split, Quiet and Ticket.
+- Designs of your own for the maintenance page, up to 50: choose layout, card, corners, font, sizes, button and background (a color, a gradient or a picture), and put the parts in your order. The text stays easy to read on every color and picture. Changing a design shows every app that uses it as having an old design until you publish again. Deleting one returns its apps to the design it started from.
+- Administrators can import an HTML page as a maintenance design. DockNest rebuilds it without scripts, forms and anything from other servers, and lists what was removed. Outside styles, web fonts and SVG drawings are lost, and the words of the page are not checked.
+- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them. The message names the containers that are not running. The history names who did it.
+- New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 - Find on the map: press / or the search button to find an app, server, backup storage, domain or group by name. The Map opens the layer or group needed to show it, and Done puts the view back as it was.
 - Need attention on the map: a button shows how many things are marked as needing attention and steps through them one by one, with the reason for each. On a phone it shows them as a list.
 - If this goes down: the panel of a server or a backup storage on the Map now shows what happens to each app if you lose it: recoverable, at risk, lost or unknown, with the reason, where the backup is kept and a suggested restore order. It says when DockNest itself runs on that server. It changes nothing. A backup counts as being elsewhere only with proof, for example a known cloud provider or another server that DockNest has scanned; otherwise it says Unknown and what to do about it. Operators see it for servers only.
 
+### Changed
+
+- The maintenance page visitors see is redrawn: clearer text, colors that are always easy to read, and a layout that fits phones and long texts. A design you saved keeps your words, color and layout. Pages already on your servers stay as they are until you publish them again.
+- A title, message or business name written in a right-to-left script is shown in its own direction on the maintenance page.
+
 ### Fixed
 
+- Changing the server while editing an app no longer empties its public website URL.
+- An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back. Neither the page nor its Try again button sends a form the visitor had filled in a second time.
+- The smaller text on the maintenance page had too little contrast.
+- When DockNest cannot use its database, for example because the disk is full, the message is a plain sentence instead of internal text.
+- A backup no longer turns off maintenance that you turned on yourself. The same is true for the watchdog that brings an app back after an interrupted backup, for boot recovery, for a move that continues after a restart, and for Safe Edit. Boot recovery that is already installed on a server keeps the old behaviour until you install it again there.
+- Turning on maintenance for an app whose page is not set up is now refused with that reason. Before, DockNest said it was on while visitors still saw the app.
+- When the health address of an app shows the maintenance page itself, DockNest notices it while turning maintenance on and opens the app again. Before, maintenance could then never be turned off.
+- Turning maintenance on or off no longer keeps the browser waiting: it runs as a job of the app, and the Jobs page shows the result. It waits for a running backup of the same app and not for other apps. The history names the person who did it.
+- An app cannot be removed, moved, or given another server, domain or maintenance folder while its maintenance page is on. Before, the page could stay up for good. When its server cannot be reached, you can remove the app or give it another server after you confirm that the page may still be showing on the old one. DockNest asks the server once more before it does that.
+- When the server's answer to a maintenance change is lost, DockNest keeps asking until it knows whether the page is on. A time limit you gave still counts from when you turned maintenance on, and you get one alert if DockNest cannot find out in time.
+- Self-heal knows that an app is in maintenance from the real state on the server, not from the last button press.
 - The Recovery Guide says "Restore it first" for an app whose database another app uses, also when the two apps share a folder or one depends on the other in Compose. Before, it said that they do not depend on another app.
 - Apps with separate folders are no longer shown as linked because another container, such as a Restic backup, mounts the folder above them. A read-only mount of that folder makes no links, and neither does a container you label `docknest.shared-mount=ignore`. The false links could also hide the "Restore it first" database order in the Recovery Guide. Scan each server once after the update, for example by opening Add app and selecting it, so DockNest sees which mounts are read-only. Reported by [@rhino53150](https://github.com/rhino53150) in [#473](https://github.com/DahanItamar/DockNest/issues/473).
 - Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.

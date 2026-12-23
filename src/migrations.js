@@ -223,6 +223,15 @@ export const runbookStateSchema = `
 CREATE TABLE IF NOT EXISTS runbook_state (id INTEGER PRIMARY KEY CHECK (id = 1),digest TEXT CHECK (digest IS NULL OR length(digest) = 64),parts TEXT CHECK (parts IS NULL OR length(parts) <= 1048576),made_at TEXT,made_by TEXT CHECK (made_by IS NULL OR length(made_by) <= 64),notes TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 4000));
 CREATE TABLE IF NOT EXISTS app_login_notes (site_id TEXT PRIMARY KEY REFERENCES sites(id),sealed TEXT NOT NULL CHECK (length(sealed) <= 16384),updated_at TEXT NOT NULL,updated_by TEXT NOT NULL CHECK (length(updated_by) <= 64));
 `;
+export const maintenanceDesignsSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_logos (sha256 TEXT PRIMARY KEY CHECK (length(sha256) = 64),type TEXT NOT NULL CHECK (type IN ('image/png','image/jpeg','image/webp')),width INTEGER NOT NULL,height INTEGER NOT NULL,bytes BLOB NOT NULL CHECK (length(bytes) <= 102400),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS maintenance_designs (id TEXT PRIMARY KEY,client_id TEXT UNIQUE REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT UNIQUE REFERENCES sites(id) ON DELETE CASCADE,design TEXT NOT NULL,logo_sha256 TEXT REFERENCES maintenance_logos(sha256),updated_at TEXT NOT NULL,CHECK ((client_id IS NULL) <> (site_id IS NULL)));
+CREATE INDEX IF NOT EXISTS maintenance_designs_logo ON maintenance_designs(logo_sha256);
+`;
+export const maintenanceCustomSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_custom (id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,kind TEXT NOT NULL CHECK (kind IN ('blocks','html')),base TEXT NOT NULL,look TEXT NOT NULL CHECK (length(CAST(look AS BLOB)) <= 245760),picture_sha256 TEXT REFERENCES maintenance_logos(sha256),revision INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS maintenance_custom_picture ON maintenance_custom(picture_sha256);
+`;
 export const clientReportsSchema = `
 CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),agency TEXT CHECK (agency IS NULL OR length(agency) <= 80),contact TEXT CHECK (contact IS NULL OR length(contact) <= 120),accent TEXT CHECK (accent IS NULL OR length(accent) <= 32),include TEXT NOT NULL DEFAULT '{}' CHECK (length(include) <= 512),schedule_enabled INTEGER NOT NULL DEFAULT 0 CHECK (schedule_enabled IN (0,1)),timezone TEXT NOT NULL DEFAULT 'UTC',connection_id TEXT REFERENCES connections(id) ON DELETE SET NULL,recipients TEXT NOT NULL DEFAULT '[]' CHECK (length(recipients) <= 1024),next_due_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS client_apps (client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,PRIMARY KEY (client_id,site_id));
@@ -398,6 +407,30 @@ CREATE TRIGGER IF NOT EXISTS restore_test_findings_no_delete BEFORE DELETE ON re
 export const storageLockEvidenceSchema = `
 CREATE TABLE IF NOT EXISTS storage_lock_evidence (target_id TEXT PRIMARY KEY REFERENCES storage_targets(id) ON DELETE CASCADE,bucket_lock TEXT CHECK (bucket_lock IS NULL OR bucket_lock IN ('enabled','disabled','unreadable')),object_mode TEXT CHECK (object_mode IS NULL OR object_mode IN ('GOVERNANCE','COMPLIANCE')),object_retain_until TEXT CHECK (object_retain_until IS NULL OR length(object_retain_until) <= 40),object_checked_at TEXT,bucket_checked_at TEXT,last_state TEXT CHECK (last_state IS NULL OR last_state IN ('protected','not-protected','unknown','not-applicable')));
 `;
+const maintenanceStateSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_state (
+  site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  ready INTEGER,is_on INTEGER,on_since TEXT,holder TEXT CHECK (holder IN ('manual','job')),
+  page_sha256 TEXT,checked_at TEXT,tried_at TEXT,check_error TEXT,
+  owner_hold INTEGER NOT NULL DEFAULT 0,adopt_from TEXT,
+  limit_minutes INTEGER,limit_from TEXT,ends_at TEXT,
+  end_tries INTEGER NOT NULL DEFAULT 0,busy_tries INTEGER NOT NULL DEFAULT 0,next_try_at TEXT,end_error TEXT,alerted_at TEXT,
+  request TEXT CHECK (request IN ('check','publish')),requested_at TEXT,requested_by TEXT,
+  until_answered INTEGER NOT NULL DEFAULT 0,check_tries INTEGER NOT NULL DEFAULT 0,next_check_at TEXT,
+  publish_error TEXT,published_at TEXT,setup_error TEXT
+);
+`;
+function maintenanceState(db) {
+  db.exec(maintenanceStateSchema);
+  const asked = new Map();
+  for (const row of db.prepare("SELECT target,detail FROM audit_events WHERE action='maintenance.set' ORDER BY created_at,rowid").iterate()) {
+    let enabled = false;
+    try { enabled = JSON.parse(row.detail).enabled === true; } catch { }
+    asked.set(row.target, enabled);
+  }
+  const hold = db.prepare("INSERT OR IGNORE INTO maintenance_state(site_id,owner_hold,adopt_from,request,requested_at,requested_by,until_answered) SELECT id,1,?1,'check',?1,'upgrade',1 FROM sites WHERE id=?2 AND id NOT IN (SELECT site_id FROM site_archives) AND CASE WHEN json_valid(config) THEN json_extract(config,'$.kind') END IS NOT 'static'");
+  for (const [siteId, enabled] of asked) if (enabled && siteId) hold.run(new Date().toISOString(), siteId);
+}
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -447,6 +480,9 @@ export const migrations = [
   { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
   { version: 38, name: 'boot-recovery-servers', compatible: true, up: bootRecoveryServers },
   { version: 39, name: 'verification-history-indexes', compatible: true, up: db => db.exec(verificationHistoryIndexes) },
+  { version: 40, name: 'maintenance-state', compatible: true, up: maintenanceState },
+  { version: 41, name: 'maintenance-designs', compatible: true, up: db => db.exec(maintenanceDesignsSchema) },
+  { version: 42, name: 'maintenance-custom', compatible: true, up: db => db.exec(maintenanceCustomSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

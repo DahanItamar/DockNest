@@ -107,7 +107,7 @@ try{
   await page.screenshot({path:'test-results/mobile/notifications-'+width+'.png',animations:'disabled'});
   await page.keyboard.press('Escape');assert.equal(await page.locator('.berry-popover').count(),0);
   await navigate('Overview');await page.getByText('View chart data',{exact:true}).click();await fits('Chart data at '+width);
-  for(const name of ['Jobs','Audit','Access','Maintenance']){
+  for(const name of ['Jobs','Audit','Access']){
    await navigate(name);await page.locator('.mobile-table').waitFor();await fits(name+' at '+width);
    assert.equal(await page.locator('.mobile-table tbody tr').first().evaluate(el=>getComputedStyle(el).display),'grid');
    if(name==='Audit'){await page.getByRole('button',{name:'View details'}).first().click();await page.getByRole('dialog').waitFor();assert.equal(await page.getByRole('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth),true,'Audit details fit '+width);await page.getByRole('button',{name:'Close dialog',exact:true}).click();await fits('Audit after details at '+width);}
@@ -125,5 +125,5 @@ try{
  assert.equal(await page.locator('.mobile-table tbody tr').first().locator('td').count(),5);
  await page.screenshot({path:'test-results/mobile/jobs-desktop.png',animations:'disabled'});
  assert.deepEqual(errors,[]);
- console.log('Mobile browser checks passed: notifications, chart data, Jobs, Audit, Access, maintenance, expanded details and pagination at 320/390/402/680px; header, drawer and card footers at 320-480px; desktop tables preserved. Synthetic fixtures only.');
+ console.log('Mobile browser checks passed: notifications, chart data, Jobs, Audit, Access, expanded details and pagination at 320/390/402/680px; header, drawer and card footers at 320-480px; desktop tables preserved. Synthetic fixtures only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

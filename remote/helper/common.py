@@ -49,7 +49,7 @@ def drop_flag_mark(directory):(directory/'enabled.move').unlink(missing_ok=True)
 def foreign_flag(directory):
     flag=directory/'enabled'
     if not os.path.lexists(flag):return None
-    try:return None if json.loads((directory/'enabled.move').read_text())==flag_identity(flag) else str(flag)
+    try:identity=flag_identity(flag);return None if identity[1]==0 and json.loads((directory/'enabled.move').read_text())==identity else str(flag)
     except (OSError,ValueError):return str(flag)
 
 def atomic_json(path,value):
