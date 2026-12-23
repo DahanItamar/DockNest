@@ -40,7 +40,10 @@ const SECRET = 'S3cr3t-Value-' + randomBytes(6).toString('hex');
 const COMPOSE = `services:\n  web:\n    image: nginx:1.27\n    environment:\n      DB_PASSWORD: \${DB_PASSWORD}\n  db:\n    image: mariadb:11\n`;
 let calls = [], script = {};
 const facts = (extra = {}) => ({ tools: { docker: true, compose: true, git: true, nginx: true, certbot: true, buildx: true }, freeBytes: 50e9, ports: { 80: true, 443: true }, nginxDomains: [], certLineages: [], dnsAnswers: { A: ['8.8.8.8'], AAAA: [] }, serverIps: ['8.8.8.8', '10.0.0.5', ['100', '64', '1', '2'].join('.'), '2a01:4f9:c010::20'], usedPorts: [22, 80, 443], checks: [{ id: 'docker', ok: true }], services: [{ name: 'web', ports: [80], build: false }, { name: 'db', ports: [], build: false }], ...extra });
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const LAUNCH_FIELDS = { 'launch-start': ['webService', 'webPort', 'loopbackPort'], 'launch-poll': ['loopbackPort'], 'launch-web': ['domain', 'loopbackPort'], 'launch-certificate': ['domain'] };
 engine.launchTransport.remote = async (server, request) => {
+  if (request.operation !== 'launch-host-key' && (!UUID.test(request.launchId) || !request.slug || (LAUNCH_FIELDS[request.operation] ?? []).some(field => !request[field]))) throw Object.assign(new Error('INVALID_REQUEST'), { remoteReported: true });
   calls.push({ server: server.name, request: structuredClone(request) });
   const answer = script[request.operation];
   if (typeof answer === 'function') return answer(request);

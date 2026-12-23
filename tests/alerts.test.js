@@ -266,7 +266,7 @@ test('the detector reads backups, moves, updates and disk without replaying hist
   assert.deepEqual(messages.map(row => row.event).sort(), ['backup.failed', 'backup.succeeded']);
   assert.ok(messages.some(row => row.message === 'Backup failed: shop.example.com on web-box at 03:00 UTC. Open DockNest to see why.'));
   assert.ok(!messages.some(row => /203\.0\.113|\d+\.\d+\.\d+\.\d+/.test(row.message)), 'no addresses');
-  const move = (state, waiting, updated) => { const moveId = randomUUID(); db.prepare('INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,waiting_for,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(moveId, state === 'waiting' ? siteId : site(srv, 'shop.example.com'), srv, target, state, waiting, '{}', '{}', 'h', 'a', updated, updated); return moveId; };
+  const move = (state, waiting, updated, left = {}) => { const moveId = randomUUID(); db.prepare('INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,waiting_for,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(moveId, state === 'waiting' ? siteId : site(srv, 'shop.example.com'), srv, target, state, waiting, '{}', JSON.stringify(left), 'h', 'a', updated, updated); return moveId; };
   db.exec('DELETE FROM alert_outbox');
   const waiting = move('waiting', 'dns', '2026-01-01T09:00:00.000Z');
   move('running', null, '2026-01-01T09:30:00.000Z'); move('completed', null, '2026-01-01T10:00:00.000Z');
@@ -275,6 +275,11 @@ test('the detector reads backups, moves, updates and disk without replaying hist
   assert.deepEqual(texts, ['move.finished|Move finished: shop.example.com now runs on new-srv.', 'move.needs_you|Move waiting for you: change the DNS record for shop.example.com to new-srv. Open DockNest for the record.']);
   db.prepare("UPDATE site_moves SET updated_at='2026-01-01T12:00:00.000Z' WHERE id=?").run(waiting);
   assert.equal(detect.detectJobsAndMoves('2026-01-01T13:00:00.000Z'), 0, 'a touched row in the same state does not alert again');
+  db.exec('DELETE FROM alert_outbox');
+  move('completed', null, '2026-01-01T13:01:00.000Z', { oldCopyRunning: true }); move('cancelled', null, '2026-01-01T13:02:00.000Z', { copyLeft: true }); move('rolled_back', null, '2026-01-01T13:03:00.000Z', { appStopped: true, copyLeft: true }); move('rolled_back', null, '2026-01-01T13:03:30.000Z', { appStopped: true });
+  move('cancelled', null, '2026-01-01T13:04:00.000Z'); move('switched_back', null, '2026-01-01T13:05:00.000Z', { copyLeft: false });
+  assert.equal(detect.detectJobsAndMoves('2026-01-01T13:06:00.000Z'), 4, 'a cancelled or switched back move alerts only when something is left behind');
+  assert.deepEqual(db.prepare('SELECT message FROM alert_outbox ORDER BY rowid').all().map(row => row.message), ['Move finished: shop.example.com now runs on new-srv. The old copy on web-box was not stopped and may start again.', 'Move ended: shop.example.com runs on web-box. The copy on new-srv was not removed and may still run there.', 'Move ended: shop.example.com does not run. DockNest could not start it on web-box. The copy on new-srv was not removed. Open DockNest for details.', 'Move ended: shop.example.com does not run. DockNest could not start it on web-box. Open DockNest for details.']);
   db.exec('DELETE FROM alert_outbox');
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 2 * 1024 ** 3 }), srv);
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 500 * 1024 ** 3 }), target);
