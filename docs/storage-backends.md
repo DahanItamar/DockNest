@@ -288,13 +288,16 @@ Design: [backup-copies.md](backup-copies.md). How 2.11.0 implements it:
   `backup.copy_gave_up`; they name the destination, never credentials.
 - **Retention.** Each destination keeps its own number of backups; a pin keeps a backup on every destination. If a
   destination uses Object Lock, only its copy waits for the lock to end.
-- **Restore from a copy.** Restore uses the main copy. If it is missing or fails authentication, DockNest uses the first
+- **Restore from a copy.** Restore uses the main copy. If it cannot be read or fails authentication, DockNest uses the first
   verified copy that authenticates (newest first) and says which destination it used in the job and the audit log. You
   can also choose a copy directly. A copy that fails authentication is never restored from.
+  When no file could be authenticated, nothing is restored, and the error says whether a storage could not be read or the
+  backup is damaged.
 - **Removing a destination.** A destination that still holds copies, main packages or recovery kits, is the default, or
   is used by an app cannot be removed. The Storage page shows how many copies and offers "Delete these copies". If some
   backups exist only on that destination, deleting asks for an extra confirmation (request flag `includeLastPackages`) because it deletes
-  those backups.
+  those backups. The count includes backups whose main package is not verified and whose last good copy is there, and the
+  backups that build on them.
 
 ## Verification status
 

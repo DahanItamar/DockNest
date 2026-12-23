@@ -21,12 +21,12 @@ const storage = await import('../src/storage.js');
 const { backupFilename } = await import('../src/backup-layout.js');
 const { siteMainStorage } = await import('../src/site-storage.js');
 const { recordVerification, backupVerification } = await import('../src/recovery-evidence.js');
-const { latestTestableBackup } = await import('../src/restore-tests/engine.js');
+const restoreTests = await import('../src/restore-tests/engine.js'), { latestTestableBackup } = restoreTests;
 const { folderReads } = await import('../src/storage/folder.js');
 const check = await import('../src/storage-check/engine.js');
 const { storageCheckView } = await import('../src/storage-check/views.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
-const { maintainCopies } = await import('../src/backup-copies.js');
+const { maintainCopies, onlyPackageBackups, requestDestinationCopyDeletion } = await import('../src/backup-copies.js');
 const { planLimit } = await import('../src/storage-limit.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-outage' }), sftp = await startSftpFixture();
 after(async () => { await s3.close(); await sftp.close?.(); db.close(); await rm(root, { recursive: true, force: true }); });
@@ -629,6 +629,190 @@ test('when a base is missing, the backups that build on it are not shown as veri
   await rename(diskFile(disk, base) + '.away', diskFile(disk, base));
   assert.deepEqual(await repairAll(), [[base, 'passed'], [child, 'passed']]);
   assert.equal(await plannable(child), true);
+  forget(app);
+});
+
+const helperCalls = [];
+restoreTests.testTransport.remote = async (_server, request) => {
+  helperCalls.push(request.operation);
+  if (request.operation === 'restore-test-check') return { ok: true, problems: [], facts: { nproc: 2 } };
+  if (request.operation === 'restore-test-teardown') return { removed: true, counts: {}, keptImages: 0 };
+  if (request.operation === 'restore-test-status') return { present: false };
+  throw Object.assign(new Error('The fixture test server stops here.'), { remoteReported: true });
+};
+async function restoreTest(app, backupId) {
+  const { id: testId } = restoreTests.createRestoreTest({ siteId: app.siteId, serverId: app.serverId, liveServer: true, backupId, actor: 'fixture' });
+  for (let round = 0; round < 12; round++) {
+    restoreTests.tickRestoreTests();
+    const job = engine.claimJob();
+    if (job) await engine.executeJob(job);
+    const row = restoreTests.loadTest(testId);
+    if (row.result && row.cleanup !== 'pending') return row;
+  }
+  throw new Error('the restore test did not end');
+}
+async function restoreJob(app, backupId, details = {}) {
+  const restoreId = randomUUID(), jobId = randomUUID();
+  db.prepare("INSERT INTO restores(id,backup_id,server_id,mode,plan,status,created_at) VALUES(?,?,?,'new-copy','{}','queued',?)").run(restoreId, backupId, app.serverId, stamp());
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId, app.siteId, stamp(), JSON.stringify({ restoreId, backupId, targetServerId: app.serverId, ...details }));
+  const { remote } = engine.transport, sent = [];
+  engine.transport.remote = async (_server, request) => { sent.push(request.operation); throw new Error('nothing may be sent'); };
+  try { await engine.executeJob(engine.claimJob()); } finally { engine.transport.remote = remote; }
+  return { ...db.prepare('SELECT status,error FROM jobs WHERE id=?').get(jobId), restore: db.prepare('SELECT status FROM restores WHERE id=?').get(restoreId).status, sent };
+}
+async function checkNow() {
+  check.startRun('manual', 'fixture');
+  for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+  check.tickStorageCheck();
+}
+
+test('a restore test while the storage is away ends as couldn\'t run and leaves the backup verified; a file that was read and is wrong fails', async () => {
+  const { disk, id } = await folderTarget('tested'), app = site(id), backupId = await publish(app);
+  const away = async () => { const row = await restoreTest(app, backupId); return [row.result, row.failed_step, row.reason, verified([backupId]), failures(backupId)]; };
+  const expected = ['couldnt_run', 'copy_backup', 'DockNest could not read this backup from its storage, so the test did not run. Check the storage destinations on the Storage page, then run the test again.', [1], 0];
+  await rename(disk, disk + '-away');
+  assert.deepEqual(await away(), expected, 'unmounted');
+  await mkdir(disk); await writeFile(join(disk, '.docknest-destination'), id + '\n');
+  assert.deepEqual(await away(), expected, 'an empty folder at the mount point');
+  await rm(disk, { recursive: true }); await rename(disk + '-away', disk);
+  assert.equal(latestTestableBackup(app.siteId).id, backupId);
+  const other = await publish(app);
+  await rename(diskFile(disk, backupId), diskFile(disk, backupId) + '.gone');
+  assert.deepEqual(await away(), expected, 'a missing file was not read either; the package check judges it');
+  await rename(diskFile(disk, backupId) + '.gone', diskFile(disk, backupId));
+  await spoil(diskFile(disk, backupId));
+  const bad = await restoreTest(app, backupId);
+  assert.deepEqual([bad.result, bad.failed_step, verified([backupId, other]), failures(backupId)], ['failed', 'copy_backup', [0, 1], 1]);
+  forget(app);
+});
+
+test('S3 errors and a lost SFTP connection during a restore test prove nothing either', async () => {
+  const bucket = s3Target(), first = site(bucket), stored = await publish(first), box = sftpTarget(), second = site(box), kept = await publish(second);
+  s3.faults.status = { status: 503 };
+  try { assert.equal((await restoreTest(first, stored)).result, 'couldnt_run'); } finally { s3.faults.status = null; }
+  db.prepare('UPDATE storage_targets SET port=1 WHERE id=?').run(box);
+  try { assert.equal((await restoreTest(second, kept)).result, 'couldnt_run'); } finally { db.prepare('UPDATE storage_targets SET port=? WHERE id=?').run(sftp.options.port, box); }
+  assert.deepEqual([verified([stored, kept]), failures(stored), failures(kept)], [[1, 1], 0, 0]);
+  forget(first); forget(second);
+});
+
+test('a restore test of an incremental ends as couldn\'t run while the storage of its base is away', async () => {
+  const near = await folderTarget('test-near'), far = await folderTarget('test-far'), app = site(far.id);
+  const base = await publish(app, { chain: { id: 'test-far', position: 0 } });
+  const child = await publish({ ...app, targetId: near.id }, { chain: { id: 'test-far', position: 1, parent: base } });
+  await rename(far.disk, far.disk + '-away');
+  const row = await restoreTest(app, child);
+  assert.deepEqual([row.result, row.reason], ['couldnt_run', `DockNest could not read backup ${base}, which this backup builds on, from its storage, so the test did not run. Check the storage destinations on the Storage page, then run the test again.`]);
+  assert.deepEqual([verified([base, child]), failures(base), failures(child)], [[1, 1], 0, 0]);
+  await rename(far.disk + '-away', far.disk);
+  forget(app);
+});
+
+test('a restore test that finds a damaged base marks the base and everything that builds on it, as a restore refuses them', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('tested-base');
+  await rename(away.disk, away.disk + '-off');
+  assert.equal((await restoreTest(app, child)).result, 'couldnt_run', 'its copy could not be read');
+  assert.deepEqual([verified([base, child, tip]), copyState(base, away.id).status, damage(base)], [[0, 1, 1], 'verified', ['damaged main']]);
+  await rename(away.disk + '-off', away.disk);
+  await spoil(diskFile(away.disk, base));
+  const row = await restoreTest(app, child);
+  assert.deepEqual([row.result, row.failed_step], ['failed', 'copy_backup']);
+  assert.match(row.reason, new RegExp(base));
+  assert.deepEqual([verified([base, child, tip]), copyState(base, away.id).status], [[0, 0, 0], 'gave_up']);
+  assert.deepEqual([await plannable(child), await plannable(tip)], [false, false]);
+  db.prepare('UPDATE backups SET verified=1 WHERE id IN (?,?)').run(child, tip);
+  assert.equal((await restoreTest(app, child)).result, 'failed');
+  assert.deepEqual(verified([base, child, tip]), [0, 0, 0], 'also when the base was already known as damaged');
+  forget(app);
+});
+
+test('a restore refuses while a file cannot be read, says so, and does not write that the backup failed', async () => {
+  const { disk, id } = await folderTarget('restored'), app = site(id), backupId = await publish(app);
+  await rename(disk, disk + '-away');
+  const away = await restoreJob(app, backupId);
+  assert.deepEqual([away.status, away.restore, away.sent], ['failed', 'failed', []]);
+  assert.equal(away.error, 'DockNest could not read this backup from its storage. Check the storage destinations on the Storage page, then try again.');
+  assert.deepEqual([verified([backupId]), failures(backupId), backupVerification(backupId).isolatedRestore.status], [[1], 0, 'not-tested']);
+  await rename(disk + '-away', disk);
+  await spoil(diskFile(disk, backupId));
+  const bad = await restoreJob(app, backupId);
+  assert.deepEqual([bad.status, bad.error, bad.sent], ['failed', 'Encrypted backup checksum differs from stored checksum', []]);
+  assert.equal(backupVerification(backupId).isolatedRestore.status, 'failed');
+  forget(app);
+});
+
+test('a restore of an incremental refuses on a damaged base whose copy is away, and names the storage, not damage', async () => {
+  const { away, app, base, tip } = await chainWithCopy('restore-doubt');
+  await rename(away.disk, away.disk + '-off');
+  const job = await restoreJob(app, tip);
+  assert.deepEqual([job.status, job.sent, job.error], ['failed', [], `DockNest could not read backup ${base}, which this backup builds on, from its storage. Check the storage destinations on the Storage page, then try again.`]);
+  await rename(away.disk + '-off', away.disk);
+  assert.equal(await plannable(tip), true);
+  forget(app);
+});
+
+test('Check now: a base already known as damaged, its storage away now, and its only copy found damaged leaves nothing that builds on it verified', async () => {
+  const main = await folderTarget('known-main'), near = await folderTarget('known-near'), away = await folderTarget('known-copy'), app = site(main.id);
+  const base = await publish(app, { chain: { id: 'known', position: 0 } }), child = await publish({ ...app, targetId: near.id }, { chain: { id: 'known', position: 1, parent: base } });
+  await copyTo(base, away.id); await spoil(diskFile(main.disk, base));
+  await scrub(base);
+  assert.deepEqual(verified([base, child]), [0, 1]);
+  await rename(main.disk, main.disk + '-off'); await spoil(diskFile(away.disk, base));
+  await checkNow();
+  assert.deepEqual([copyState(base, away.id).status, verified([base, child]), await plannable(child)], ['gave_up', [0, 0], false]);
+  assert.ok(damage(base).includes('chain_broken'));
+  await rename(main.disk + '-off', main.disk);
+  forget(app);
+});
+
+test('one wrong size reading proves nothing; the same wrong size twice is damage', async () => {
+  const { disk, id } = await folderTarget('sizes'), app = site(id), backupId = await publish(app), real = folderReads.stat;
+  const cycleWith = async sizes => {
+    folderReads.stat = async value => {
+      const attrs = await real(value);
+      if (value !== diskFile(disk, backupId) || !sizes.length) return attrs;
+      const size = sizes.shift();
+      if (size === 'error') throw Object.assign(new Error('i/o error'), { code: 'EIO' });
+      return new Proxy(attrs, { get: (target, key) => key === 'size' ? size ?? target.size : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
+    };
+    try { return (await cycle()).pending; } finally { folderReads.stat = real; }
+  };
+  for (const [name, sizes] of [['right the second time', [0]], ['two different sizes', [0, 100]], ['no second reading', [0, 'error']]]) {
+    assert.equal(await cycleWith(sizes), 1, name);
+    assert.deepEqual([verified([backupId]), failures(backupId), damage(backupId)], [[1], 0, []], name);
+  }
+  assert.equal(await cycleWith([]), 0);
+  assert.equal(await cycleWith([100, 100]), 1);
+  assert.deepEqual([verified([backupId]), failures(backupId), damage(backupId)], [[0], 1, ['damaged main']]);
+  forget(app);
+});
+
+test('removing the last good copy of a damaged base warns for the base and for every backup that builds on it', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('last-copy'), spare = await folderTarget('last-copy-spare');
+  await copyTo(tip, away.id);
+  assert.equal(onlyPackageBackups(away.id), 0, 'nothing is known as damaged yet');
+  await scrub(base);
+  assert.equal(onlyPackageBackups(away.id), 3);
+  assert.throws(() => requestDestinationCopyDeletion(away.id, {}, 'fixture'), error => error.code === 'last_packages' && error.lastPackages === 3 && /^3 backups exist only on this destination\./.test(error.message));
+  await copyTo(base, spare.id);
+  assert.equal(onlyPackageBackups(away.id), 0, 'another good copy is left');
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1]);
+  forget(app);
+});
+
+test('an integrity check says missing when the main file is missing, and damaged when it is damaged', async () => {
+  const main = await folderTarget('gone-main'), away = await folderTarget('gone-copy'), app = site(main.id);
+  const base = await publish(app, { chain: { id: 'gone-main', position: 0 } }), child = await publish(app, { chain: { id: 'gone-main', position: 1, parent: base } });
+  await copyTo(base, away.id);
+  await rm(diskFile(main.disk, base));
+  await rename(away.disk, away.disk + '-off');
+  assert.equal((await scrub(child)).error, 'A file that this backup needs is missing, and DockNest could not read another one. Check the storage destinations on the Storage page, then run the check again.');
+  assert.match(backupVerification(base).integrity.method, /missing/);
+  await rename(away.disk + '-off', away.disk);
+  const job = await scrub(base);
+  assert.deepEqual([job.status, job.error], ['failed', 'The main file of this backup is missing. Its copy on another storage is good, and a restore uses that copy.']);
+  assert.match(backupVerification(base).integrity.method, /missing/);
+  assert.deepEqual(verified([base, child]), [0, 1]);
   forget(app);
 });
 

@@ -175,7 +175,7 @@ test('helper verdicts: failed writes backup evidence without downgrading a manua
 
 test('a failed authentication is backup-side; a lost connection is not; reasons never carry paths or credentials', async () => {
   const f = fixture('copy');
-  answers.upload = async () => { throw new Error('Encrypted backup checksum differs from stored checksum'); };
+  answers.upload = async () => { throw Object.assign(new Error('Encrypted backup checksum differs from stored checksum'), { backupId: f.backupId, own: true, files: [{ targetId: 'env', role: 'main', state: 'damaged' }] }); };
   const bad = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id);
   assert.equal(bad.result, 'failed'); assert.equal(bad.failed_step, 'copy_backup');
   assert.equal(backupVerification(f.backupId).integrity.status, 'failed'); assert.equal(backupVerification(f.backupId).isolatedRestore.status, 'not-tested');

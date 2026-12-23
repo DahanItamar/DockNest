@@ -95,6 +95,11 @@ package, so the owner learns that the off-site copy itself restores.
     mark the main package unverified and writes no backup evidence.
   - A chain whose links do not match is still a failed test, as for the main package: that is the backup's fault, not the
     storage's.
+- A test of the main package reads it first, then any verified copy, for the backup and every package it builds on. It
+  fails only when every one of these files was read and is wrong. If one of them could not be read, for example because
+  its storage is away or the file is missing, the test ends as "couldn't run" and nothing is marked because of that file.
+  A file that was read and is wrong is recorded as damaged either way. When no good file of a package is left, the
+  backups that build on it are also no longer verified.
 - The result records what was read: `progress.source` (`role` main or copy, destination id and name; never paths).
   The test detail and the card's last test return `source` (`role`, `name`, `chosen`), the Copy backup step says "From
   the copy on <destination>", and passed or failed evidence carries `sourceTargetId`. A test of the main package that

@@ -131,7 +131,8 @@ export function destinationUsage(targetId){
   copyForSites:site('SELECT s.id,s.name FROM site_storage_copies t JOIN sites s ON s.id=t.site_id WHERE t.target_id=? ORDER BY s.name,s.id'),
   mainBackups:main,recoveryKits:kits,onlyPackageBackups:onlyPackageBackups(targetId),isDefault:db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get()?.value===targetId};
 }
-const onlyPackageSql="SELECT COUNT(DISTINCT c.backup_id) AS n FROM backup_copies c JOIN backup_main_removed m ON m.backup_id=c.backup_id WHERE c.target_id=? AND c.status='verified' AND NOT EXISTS(SELECT 1 FROM backup_copies o WHERE o.backup_id=c.backup_id AND o.target_id<>c.target_id AND o.status='verified' AND o.delete_state IS NULL)";
+const onlyPackageSql=`WITH RECURSIVE lost(id) AS (SELECT c.backup_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status='verified' AND (b.verified=0 OR b.id IN (SELECT backup_id FROM backup_main_removed)) AND NOT EXISTS(SELECT 1 FROM backup_copies o WHERE o.backup_id=c.backup_id AND o.target_id<>c.target_id AND o.status='verified' AND o.delete_state IS NULL)
+ UNION SELECT l.backup_id FROM backup_chain_links l JOIN lost ON l.parent_id=lost.id) SELECT COUNT(*) AS n FROM lost`;
 export const onlyPackageBackups=targetId=>db.prepare(onlyPackageSql).get(targetId).n;
 export const destinationInUse=usage=>Boolean(usage.copies||usage.mainForSites.length||usage.copyForSites.length||usage.mainBackups||usage.recoveryKits||usage.isDefault);
 export function requestDestinationCopyDeletion(targetId,{includePinned=false,includeLastPackages=false}={},actor){

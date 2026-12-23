@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { applyIntegrityOutcome, failCopyFile, goodPath, mainRemoved } from '../artifact-journal.js';
+import { applyIntegrityOutcome, failCopyFile, failStranded, goodPath, mainRemoved } from '../artifact-journal.js';
 import { verifyEncrypted, DAMAGED_ERROR } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { targetIdOfPath, targetSummary } from '../site-storage.js';
-import { dependentsOf, loadChain, verifyChainLinks } from '../incremental.js';
+import { loadChain, verifyChainLinks } from '../incremental.js';
 import { notVisibleOnProvider } from '../storage/rclone-errors.js';
 import { hiddenByClientChange } from '../storage/rclone-state.js';
 import { recheckProtection } from '../storage/protection-check.js';
@@ -158,13 +158,9 @@ export function chainSound(backupId) {
 }
 const itemKey = item => [item.run_id, item.backup_id, item.target_id];
 function unrecoverable(item) {
-  const states = db.prepare('SELECT target_id,state FROM storage_check_items WHERE run_id=? AND backup_id=?').all(item.run_id, item.backup_id);
-  if (!states.every(row => BAD.has(row.state))) return;
-  const checked = states.map(row => row.target_id);
-  if (db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified' AND delete_state IS NULL AND target_id NOT IN (SELECT value FROM json_each(?))").get(item.backup_id, JSON.stringify(checked))) return;
-  const removed = Boolean(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(item.backup_id)), dependents = dependentsOf(item.backup_id);
-  applyIntegrityOutcome({ failed: removed ? [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] : [], dependents, origin: 'the storage check' });
-  if (dependents.length) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, code: 'chain_broken', dependents: dependents.length });
+  if (goodPath(db.prepare('SELECT * FROM backups WHERE id=?').get(item.backup_id))) return;
+  if (mainRemoved(item.backup_id)) applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] });
+  failStranded(item.backup_id, { runId: item.run_id, origin: 'the storage check' });
 }
 const presentOn = (runId, targetId) => Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND target_id=? AND state IN ('passed','damaged') LIMIT 1").get(runId, targetId));
 const sameAsBefore = (item, state) => db.prepare("SELECT state FROM storage_check_items WHERE backup_id=? AND target_id=? AND role=? AND run_id<>? AND state IN ('passed','damaged','missing') ORDER BY checked_at DESC LIMIT 1").get(item.backup_id, item.target_id, item.role, item.run_id)?.state === state;

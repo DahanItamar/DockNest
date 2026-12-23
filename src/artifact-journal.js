@@ -490,7 +490,7 @@ export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin=
 }
 export const failCopyFile=(backupId,targetId,state,at)=>db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified'").run(COPY_ERRORS[state],state,state,new Date(at).toISOString(),backupId,targetId);
 export const notYetFailed=backupId=>Boolean(db.prepare("SELECT 1 FROM backups b LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity' WHERE b.id=? AND (b.verified=1 OR v.status='failed' AND json_extract(v.evidence,'$.method')=?)").get(backupId,PACKAGE_CHECK_METHOD));
-function failStranded(backupId,{runId,origin,jobId=null}){
+export function failStranded(backupId,{runId,origin,jobId=null}){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);if(!backup||goodPath(backup))return;
  const dependents=dependentsOf(backupId).filter(notYetFailed);if(!dependents.length)return;
  applyIntegrityOutcome({dependents,origin,jobId});
@@ -538,7 +538,7 @@ async function checkCompletedPackages(){
   if(unreachable.has(place)||file===operation.published&&mainRemoved(operation.backup_id)){pending++;continue;}
   try{
    const {size}=await statFile(file);witnesses.set(place,file);
-   if(size!==operation.size){pending++;failResized(operation,file,runId);}
+   if(size!==operation.size){pending++;if((await statFile(file).catch(()=>null))?.size===size)failResized(operation,file,runId);}
   }catch(error){
    pending++;
    if(missing(error)&&!(notVisibleOnProvider(error)&&hiddenByClientChange(file,operation.backup_created_at)))absent.push({operation,file,place});

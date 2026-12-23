@@ -5,7 +5,8 @@ import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite } fro
 import { runtimeSchema, isRootfulDocker } from '../runtime.js';
 import { chainSize, loadChain, verifyChainLinks } from '../incremental.js';
 import { targetSummary } from '../site-storage.js';
-import { recordTestVerification, recordVerification } from '../recovery-evidence.js';
+import { recordTestVerification } from '../recovery-evidence.js';
+import { failStranded, notYetFailed, recordDamage } from '../artifact-journal.js';
 import { secretValue } from '../moves/state.js';
 import { validateLimits, cpuProblem } from './limits.js';
 import { heldBy } from './hold.js';
@@ -99,6 +100,15 @@ export function copyChainProblem(backupId, targetId) {
 const copyUnavailableReason = (error, targetId) => error.own
   ? `The copy on ${storageName(targetId)} could not be read or did not pass authentication, so the test did not run. ${NO_FALLBACK}`
   : `Backup ${error.backupId}, which this backup builds on, could not be read from ${storageName(targetId)} or did not pass authentication, so the test did not run. ${NO_FALLBACK}`;
+const unreadReason = error => `DockNest could not read ${error.own ? 'this backup' : `backup ${error.backupId}, which this backup builds on,`} from its storage, so the test did not run. Check the storage destinations on the Storage page, then run the test again.`;
+const recordTestDamage = (test, backupId, damaged, failed) => transaction(() => {
+  const backup = db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
+  if (!backup) return;
+  const context = { runId: failed ? null : 'restore-test-' + test.id, origin: 'an automatic restore test', jobId: test.job_id };
+  for (const { targetId, role } of damaged) if (role === 'copy' || notYetFailed(backupId)) recordDamage(backup, { targetId, role, method: 'full package authentication failed during an automatic restore test', ...context });
+  failStranded(backupId, context);
+  if (damaged.length) audit('worker', 'backup.integrity_failed', backupId, { test: test.id });
+});
 const sourceRecord = source => source ? { role: source.role === 'copy' ? 'copy' : 'main', targetId: source.targetId ? String(source.targetId).slice(0, 64) : null, name: String(source.name ?? '').slice(0, 80) } : null;
 export const needsExternalStorage = manifest => (manifest?.excludedPaths || manifest?.backupPlan?.coverage?.excludedPaths || []).some(item => item?.requiredForRestore);
 export function createRestoreTest({ siteId, serverId, backupId = null, trigger = 'manual', limits = {}, internet = false, liveServer = false, probe = null, sourceTargetId = null, actor }) {
@@ -374,17 +384,11 @@ const STEP_RUNNERS = {
         conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: copyUnavailableReason(error, sourceTargetId) });
         return;
       }
-      if (error?.code === 'chain_broken') {
-        conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: error.message, checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
-        return;
-      }
-      if (/checksum differs|unable to authenticate|Unsupported backup format|Truncated backup/i.test(String(error?.message))) {
-        transaction(() => {
-          recordVerification(test.backup_id, 'integrity', { status: 'failed', method: 'full package authentication failed during an automatic restore test', testId: test.id }, test.job_id);
-          db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(test.backup_id);
-          audit('worker', 'backup.integrity_failed', test.backup_id, { test: test.id });
-        });
-        conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: 'The backup did not pass authentication (AES-256-GCM and its stored SHA256).', checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
+      if (error?.files || error?.code === 'chain_broken') {
+        const files = error.files ?? [], damaged = files.filter(file => file.state === 'damaged'), failed = damaged.length === files.length;
+        if (failed || damaged.length) recordTestDamage(test, error.backupId, damaged, failed);
+        if (!failed) conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: unreadReason(error) });
+        else conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: error.code === 'chain_broken' ? error.message : 'The backup did not pass authentication (AES-256-GCM and its stored SHA256).', checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
         return;
       }
       conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: error?.remoteReported ? plainReason(error.message) : 'The backup could not be copied to the test server.' });

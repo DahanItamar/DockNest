@@ -167,6 +167,8 @@ Read the reason on the test. Common ones:
 - **Time limit.** Raise the **Time limit** or use a faster test server.
 - **Low disk.** Free space on the test server.
 - **Test server unreachable.** Check the server's connection.
+- **Backup not read from its storage.** The storage of the backup, or of a backup it builds on, is away or a file is
+  missing there. The backup keeps its state. Check the destination on the Storage page, then run the test again.
 - **Needs an outside service.** The app cannot start without internet. Consider **Allow internet** and read the risks
   above.
 - **CPU above the server.** Lower the **CPU** limit to what the test server has.

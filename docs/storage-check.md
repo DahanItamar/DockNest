@@ -40,8 +40,8 @@ Without reading the packages, DockNest also looks every few minutes whether each
 size. This works with the storage check off.
 
 - Storage that cannot be reached changes nothing. Backups stay verified, and the look is repeated later.
-- A file with a different size is damaged. It is recorded as damaged with a "Backup damaged" alert, without a download,
-  also on S3 and cloud drives.
+- A file with a different size, read twice with the same result, is damaged. It is recorded as damaged with a "Backup
+  damaged" alert, without a download, also on S3 and cloud drives.
 - A file that is missing while another backup on the same storage is found makes the backup not verified. Backups that
   build on it are then not verified either, unless a verified copy of it is left.
 - When the storage answers but none of its backups are on it, nothing is marked. The storage card shows **No backups
