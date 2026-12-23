@@ -5,18 +5,50 @@ from .common import (
 from .paths import (
     lexical, maintenance_directory_problem, maintenance_link_escape, warn, within)
 from .net import (
-    ProbePolicyError, health, policy_fallback, probe_url, public_probe)
+    ProbePolicyError, fetch, health, policy_fallback, probe_url, public_probe, skip_refused_probes)
+from .heal import (
+    heal_lock)
 from .move import (
     DOMAIN, nginx_reload, process_running)
 # </build:header>
 class MaintenanceOptional(ValueError):pass
 MAINTENANCE_NOT_SET_UP='The maintenance page is not set up for this app, so visitors may see an error for the few seconds its containers are stopped.'
-def maintenance(cfg,enabled):
+MAINTENANCE_OWNER=b'manual'
+MAINTENANCE_PAGE_LIMIT=256*1024
+MAINTENANCE_ADOPT_AGE=120
+MAINTENANCE_SYNC_APPS=100
+class MaintenanceProblem(ValueError):
+    def __init__(self,message,code):super().__init__(message);self.code=code
+def maintenance_holder(directory):
+    flag=pathlib.Path(directory)/'enabled'
+    if os.path.islink(flag):return 'job'
+    try:fd=os.open(flag,os.O_RDONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0))
+    except FileNotFoundError:return None
+    except OSError as error:return 'job' if error.errno==errno.ELOOP else 'unknown'
+    try:return 'manual' if stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd,65)==MAINTENANCE_OWNER else 'job'
+    except OSError:return 'unknown'
+    finally:os.close(fd)
+def write_maintenance_owner(directory,owner=MAINTENANCE_OWNER,since=None):
+    flag=pathlib.Path(directory)/'enabled'
+    fd=os.open(flag,os.O_WRONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('Maintenance flag must be a regular file')
+        os.ftruncate(fd,0);os.write(fd,owner)
+    finally:os.close(fd)
+    if since is not None:os.utime(flag,ns=(since,since))
+def adopt_maintenance(cfg,minimum_age=0):
+    try:
+        directory=pathlib.Path(cfg['maintenance']['directory']);flag=directory/'enabled'
+        if not directory.is_absolute() or '..' in directory.parts or maintenance_link_escape(directory):return
+        info=os.lstat(flag)
+        if stat.S_ISREG(info.st_mode) and info.st_size==0 and time.time()-info.st_mtime>=minimum_age:write_maintenance_owner(directory,since=info.st_mtime_ns)
+    except Exception:pass
+def maintenance(cfg,enabled,owner=False):
     m=cfg.get('maintenance',{})
     if not m.get('required'):return
     directory=pathlib.Path(m['directory'])
     if not directory.is_absolute() or '..' in directory.parts:raise ValueError('Invalid maintenance directory')
-    if not (directory/'ready').is_file():
+    if not (directory/'ready').is_file() and (enabled or not owner):
         if enabled:warn(MAINTENANCE_NOT_SET_UP)
         return
     problem=maintenance_directory_problem(cfg,directory)
@@ -34,21 +66,29 @@ def maintenance(cfg,enabled):
                 else:os.chmod(flag,0o644)
         finally:os.close(fd)
     if enabled:
-        was_enabled=(directory/'enabled').exists()
+        was_enabled=(directory/'enabled').exists();holder=maintenance_holder(directory)
         enable_flag()
         try:
+            if owner and holder!='manual':write_maintenance_owner(directory)
             if 'public' not in cfg.get('_skippedProbes',()):
                 if not m.get('publicUrl'):raise ValueError('Public maintenance probe URL required')
                 status,body=public_probe(m,cfg.get('domains',()))
-                if status!=503 or b'dbm-maintenance-v1' not in body:raise ValueError('Maintenance probe is not the deployed HTTP 503 page')
+                if status!=503 or b'dbm-maintenance-v1' not in body:raise MaintenanceProblem('Maintenance probe is not the deployed HTTP 503 page','public_check')
+            if owner and maintenance_health_hidden(cfg):raise MaintenanceProblem('The health address shows the maintenance page','health_behind_page')
             sync_maintenance_flag(directory)
         except Exception:
             if not was_enabled:
                 (directory/'enabled').unlink(missing_ok=True)
                 sync_maintenance_flag(directory)
+            elif owner and holder!='manual':write_maintenance_owner(directory,b'')
             raise
     else:
-        if not health(cfg.get('_runningContainers',cfg['containers']),probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('Health probe failed; maintenance retained')
+        if not health(cfg.get('_runningContainers',cfg['containers']),probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise MaintenanceProblem('Health probe failed; maintenance retained','unhealthy')
+        holder=maintenance_holder(directory)
+        if not owner and holder in ('manual','unknown'):
+            if holder=='unknown':warn('DockNest could not read who turned the maintenance page on, so the page stays on.')
+            return
+        since=(directory/'enabled').stat().st_mtime_ns if holder=='manual' else None
         (directory/'enabled').unlink(missing_ok=True)
         if probe_url(cfg,'public'):
             try:
@@ -58,11 +98,105 @@ def maintenance(cfg,enabled):
                 sync_maintenance_flag(directory)
             except Exception:
                 enable_flag()
+                if holder=='manual':write_maintenance_owner(directory,since=since)
                 sync_maintenance_flag(directory)
-                raise ValueError('Public probe failed; maintenance retained')
+                raise MaintenanceProblem('Public probe failed; maintenance retained','public_check')
         else:sync_maintenance_flag(directory)
+def maintenance_health_hidden(cfg):
+    url=probe_url(cfg,'health')
+    if not url:return False
+    try:return b'dbm-maintenance-v1' in fetch(url,5,cfg.get('domains',()))[1]
+    except Exception:return False
+def maintenance_page_hash(directory):
+    try:
+        fd=os.open(pathlib.Path(directory)/'maintenance.html',os.O_RDONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_BINARY',0))
+        with os.fdopen(fd,'rb') as page:
+            if not stat.S_ISREG(os.fstat(page.fileno()).st_mode):return None
+            content=page.read(MAINTENANCE_PAGE_LIMIT+1)
+    except OSError:return None
+    return hashlib.sha256(content).hexdigest() if len(content)<=MAINTENANCE_PAGE_LIMIT else None
+def maintenance_state(directory):
+    directory=pathlib.Path(directory);flag=directory/'enabled'
+    try:since=flag.stat().st_mtime
+    except FileNotFoundError:since=None
+    on=since is not None
+    return {'ready':(directory/'ready').is_file(),'on':on,'holder':maintenance_holder(directory) if on else None,'onForSeconds':max(0,int(time.time()-since)) if on else None,'pageSha256':maintenance_page_hash(directory)}
+def maintenance_code(error):
+    if isinstance(error,MaintenanceProblem):return error.code
+    if isinstance(error,ProbePolicyError):return 'probe_policy'
+    if isinstance(error,OSError) and error.errno in (errno.ENOSPC,errno.EDQUOT):return 'disk_full'
+    if isinstance(error,(OSError,http.client.HTTPException)):return 'public_check'
+    return 'other'
+def maintenance_wait_lock(site,seconds=30):
+    deadline=time.monotonic()+seconds
+    while True:
+        try:lock=heal_lock(site)
+        except PermissionError:return True
+        if lock is not None or time.monotonic()>=deadline:return lock
+        time.sleep(1)
+def switch_maintenance(req):
+    cfg=req['config'];m=cfg.setdefault('maintenance',{});m['required']=True
+    directory=pathlib.Path(m.get('directory',''));enabled=req['enabled'] is True;due=req.get('dueSeconds')
+    if not directory.is_absolute() or '..' in directory.parts:raise ValueError('Invalid maintenance directory')
+    lock=maintenance_wait_lock(req.get('siteKey'))
+    if lock is None:emit(result={**maintenance_state(directory),'code':'busy'});return
+    try:code=switch_maintenance_code(cfg,directory,enabled,req,due)
+    finally:
+        if lock is not True:lock.close()
+    emit(result={**maintenance_state(directory),'code':code})
+def switch_maintenance_code(cfg,directory,enabled,req,due):
+    if req.get('ownerHold') is True:adopt_maintenance(cfg)
+    try:
+        refused=skip_refused_probes(cfg)
+        if enabled:
+            if not (directory/'ready').is_file():return 'not_set_up'
+            if 'public' in refused:return 'probe_policy'
+            if req.get('page') is not None:
+                try:write_maintenance_page(cfg,maintenance_page_content(req['page'],req.get('pageSha256')))
+                except Exception as error:return 'disk_full' if maintenance_code(error)=='disk_full' else 'publish_failed'
+            maintenance(cfg,True,owner=True)
+            return None
+        if not os.path.lexists(directory/'enabled'):return None
+        if due is not None:
+            state=maintenance_state(directory)
+            if state['holder']!='manual':return 'not_manual'
+            if req.get('ignoreAge') is not True and state['onForSeconds']<due:return 'not_due'
+            until=time.monotonic()+60
+            while time.monotonic()<until and not health(cfg['containers'],probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
+        maintenance(cfg,False,owner=True)
+        return None
+    except Exception as error:return maintenance_code(error)
+def maintenance_page_content(value,expected):
+    content=__import__('base64').b64decode(value)
+    if hashlib.sha256(content).hexdigest()!=expected:raise MaintenanceProblem('The page did not arrive complete','page_mismatch')
+    return content
+def sync_maintenance(req):
+    apps=req.get('apps');pages=req.get('pages') or {}
+    if not isinstance(apps,list) or not 1<=len(apps)<=MAINTENANCE_SYNC_APPS or not isinstance(pages,dict):raise ValueError('Invalid maintenance check')
+    result=[]
+    for app in apps:
+        entry={'id':str(app.get('id')),'published':False,'code':None}
+        try:sync_maintenance_app(app,pages,entry)
+        except Exception as error:entry['code']='disk_full' if maintenance_code(error)=='disk_full' else error.code if isinstance(error,MaintenanceProblem) else 'other'
+        result.append(entry)
+    emit(result={'apps':result})
+def sync_maintenance_app(app,pages,entry):
+    cfg=app['config'];directory=pathlib.Path(cfg['maintenance']['directory'])
+    if not directory.is_absolute() or '..' in directory.parts or maintenance_link_escape(directory):raise MaintenanceProblem('Unsafe maintenance directory','bad_directory')
+    if app.get('ownerHold') is True:adopt_maintenance(cfg,MAINTENANCE_ADOPT_AGE)
+    entry.update(maintenance_state(directory))
+    if entry['holder']=='unknown':raise MaintenanceProblem('Unreadable maintenance flag','unreadable')
+    if app.get('page') is None:return
+    if not entry['ready']:raise MaintenanceProblem('The maintenance page is not set up','not_set_up')
+    if entry['pageSha256']!=app['page']:
+        write_maintenance_page(cfg,maintenance_page_content(pages[app['page']],app['page']));entry['pageSha256']=maintenance_page_hash(directory)
+        if entry['pageSha256']!=app['page']:raise MaintenanceProblem('The page did not arrive complete','page_mismatch')
+        entry['published']=True
 def deploy_maintenance(req):
-    cfg=req['config'];m=cfg.get('maintenance',{})
+    p=write_maintenance_page(req['config'],__import__('base64').b64decode(req['html']))
+    emit(result={'distributed':True,'helperVersion':VERSION,'ready':False,'proxyIntegrationRequired':True,'directory':str(p)})
+def write_maintenance_page(cfg,content):
+    m=cfg.get('maintenance',{})
     p=pathlib.Path(m.get('directory',''))
     if not p.is_absolute() or '..' in p.parts:raise ValueError('Absolute maintenance directory required')
     if p.exists() and not p.is_dir():raise ValueError('Maintenance directory is not a directory')
@@ -73,8 +207,7 @@ def deploy_maintenance(req):
     staging=cfg.get('stagingRoot')
     if staging and within(lexical(p),lexical(staging)) and os.name=='posix' and os.geteuid()==0:private_staging_base(staging,traverse=True)
     p.mkdir(parents=True,exist_ok=True,mode=0o755)
-    content=__import__('base64').b64decode(req['html'])
-    if len(content)>256*1024:raise ValueError('Maintenance asset exceeds size limit')
+    if len(content)>MAINTENANCE_PAGE_LIMIT:raise ValueError('Maintenance asset exceeds size limit')
     temp=p/('maintenance.html.tmp-'+str(uuid.uuid4()))
     fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,0o644)
     try:
@@ -83,7 +216,7 @@ def deploy_maintenance(req):
             if hasattr(os,'fchmod'):os.fchmod(f.fileno(),0o644)
         os.replace(temp,p/'maintenance.html')
     finally:temp.unlink(missing_ok=True)
-    emit(result={'distributed':True,'helperVersion':VERSION,'ready':False,'proxyIntegrationRequired':True,'directory':str(p)})
+    return p
 
 MAINTENANCE_SNIPPETS=pathlib.Path('/etc/nginx/docknest')
 NGINX_SITE_FOLDERS=('/etc/nginx/sites-enabled','/etc/nginx/conf.d','/etc/nginx/http.d')
@@ -159,6 +292,7 @@ def setup_maintenance(req):
     directory=pathlib.Path(m.get('directory',''))
     if not directory.is_absolute() or '..' in directory.parts or re.search(r'[\s;{}"\'$\\]',str(directory)):raise ValueError('Unsupported maintenance directory')
     if (directory/'ready').is_file():emit(result={'configured':True,'alreadySetUp':True});return
+    if maintenance_holder(directory) in ('manual','unknown'):raise ValueError('Turn maintenance off first, then set up the maintenance page.')
     if not (directory/'maintenance.html').is_file():raise ValueError('Deploy the maintenance page before setting it up')
     domains=[d for d in cfg.get('domains',[]) if isinstance(d,str) and DOMAIN.fullmatch(d)]
     if not domains:raise ValueError('Add the app\'s domain in Edit configuration first')

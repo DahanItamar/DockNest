@@ -403,6 +403,29 @@ CREATE TRIGGER IF NOT EXISTS restore_test_findings_no_delete BEFORE DELETE ON re
 export const storageLockEvidenceSchema = `
 CREATE TABLE IF NOT EXISTS storage_lock_evidence (target_id TEXT PRIMARY KEY REFERENCES storage_targets(id) ON DELETE CASCADE,bucket_lock TEXT CHECK (bucket_lock IS NULL OR bucket_lock IN ('enabled','disabled','unreadable')),object_mode TEXT CHECK (object_mode IS NULL OR object_mode IN ('GOVERNANCE','COMPLIANCE')),object_retain_until TEXT CHECK (object_retain_until IS NULL OR length(object_retain_until) <= 40),object_checked_at TEXT,bucket_checked_at TEXT,last_state TEXT CHECK (last_state IS NULL OR last_state IN ('protected','not-protected','unknown','not-applicable')));
 `;
+const maintenanceStateSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_state (
+  site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  ready INTEGER,is_on INTEGER,on_since TEXT,holder TEXT CHECK (holder IN ('manual','job')),
+  page_sha256 TEXT,checked_at TEXT,tried_at TEXT,check_error TEXT,
+  owner_hold INTEGER NOT NULL DEFAULT 0,
+  limit_minutes INTEGER,ends_at TEXT,
+  end_tries INTEGER NOT NULL DEFAULT 0,next_try_at TEXT,end_error TEXT,alerted_at TEXT,
+  request TEXT CHECK (request IN ('check','publish')),requested_at TEXT,requested_by TEXT,
+  publish_error TEXT,published_at TEXT,setup_error TEXT
+);
+`;
+function maintenanceState(db) {
+  db.exec(maintenanceStateSchema);
+  const asked = new Map();
+  for (const row of db.prepare("SELECT target,detail FROM audit_events WHERE action='maintenance.set' ORDER BY created_at,rowid").iterate()) {
+    let enabled = false;
+    try { enabled = JSON.parse(row.detail).enabled === true; } catch { }
+    asked.set(row.target, enabled);
+  }
+  const hold = db.prepare("INSERT OR IGNORE INTO maintenance_state(site_id,owner_hold,request,requested_at,requested_by) SELECT id,1,'check',?,'upgrade' FROM sites WHERE id=? AND id NOT IN (SELECT site_id FROM site_archives)");
+  for (const [siteId, enabled] of asked) if (enabled && siteId) hold.run(new Date().toISOString(), siteId);
+}
 export const migrations = [
   { version: 1, name: 'baseline', repeatable: true, up: baseline },
   { version: 2, name: 'boot-recovery-installs', compatible: true, up: db => db.exec('CREATE TABLE IF NOT EXISTS boot_recovery_installs (site_id TEXT PRIMARY KEY REFERENCES sites(id),bundle_sha256 TEXT NOT NULL,helper_version INTEGER NOT NULL,installed_at TEXT NOT NULL)') },
@@ -452,6 +475,7 @@ export const migrations = [
   { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
   { version: 38, name: 'boot-recovery-servers', compatible: true, up: bootRecoveryServers },
   { version: 39, name: 'verification-history-indexes', compatible: true, up: db => db.exec(verificationHistoryIndexes) },
+  { version: 40, name: 'maintenance-state', compatible: true, up: maintenanceState },
   { version: 41, name: 'maintenance-designs', compatible: true, up: db => db.exec(maintenanceDesignsSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;

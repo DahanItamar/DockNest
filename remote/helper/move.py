@@ -15,7 +15,7 @@ from .backup import (
 from .net import (
     PROBE_LIMIT, health, probe_url, skip_refused_probes)
 from .maintenance import (
-    maintenance)
+    maintenance, maintenance_holder)
 from .discovery import (
     engine_rootless, nginx_sites, rootless_users)
 from .runtime import (
@@ -908,34 +908,47 @@ def move_test(req):
         result['http']={'port':int(http['port']),'status':status,'ok':status is not None and status<400 and b'dbm-maintenance-v1' not in body}
         if not result['http']['ok']:raise ValueError('The copy did not answer for %s (HTTP %s).'%(http['host'],status if status is not None else 'no response'))
     emit(result=result)
+def restore_policies(retired):
+    for c in retired.get('containers',[]):
+        policy=c.get('restartPolicy') if c.get('restartPolicy') in ['no','always','unless-stopped','on-failure'] else 'no'
+        docker('update','--restart='+policy,c['id'])
 def move_resume_source(req):
-    cfg=req['config'];running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
+    d=MOVES_ROOT/move_id(req);cfg=req['config'];running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
     if cfg.get('kind')=='static':emit(result={'resumed':True,'static':True});return
     cfg.setdefault('maintenance',{})
     skip_refused_probes(cfg)
     plan=backup_plan(cfg)
+    records=[p for p in [d/'retired.json',d/'retired.pending'] if p.is_file()]
+    if records:
+        present=set(docker('ps','-aq','--no-trunc').decode().split())
+        restore_policies({'containers':[c for c in json.loads(records[0].read_text()).get('containers',[]) if c['id'] in present]})
     if running:restart_services([cid for cid in plan['restartOrder'] if cid in running],plan['services'])
     cfg['_runningContainers']=running
     until=time.time()+120
     while running and time.time()<until and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
     if running and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old app did not become healthy; its maintenance page stays on.')
     if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
+    for p in records:p.unlink()
     emit(result={'resumed':True,'running':len(running)})
+def saved_containers(*records):
+    return next(({c['id']:c for c in json.loads(p.read_text()).get('containers',[])} for p in records if p.is_file()),{})
 def move_retire_source(req):
     mid=move_id(req);cfg=req['config']
     d,_=move_state(mid,create=True);record=d/'retired.json'
-    if record.is_file():emit(result=json.loads(record.read_text()));return
     if cfg.get('kind')=='static':result={'containers':[],'static':True}
     else:
-        cs=inspect(cfg.get('containers',[]))
-        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
-        atomic_json(record.with_suffix('.pending'),result)
+        cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending');saved=saved_containers(record,pending)
+        if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
+        before={cid:c['restartPolicy'] for cid,c in saved.items()}
+        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
+        atomic_json(pending,result)
         for c in cs:
             if c['State'].get('Running'):docker('stop','--time',str(int(cfg.get('stopTimeout',60))),c['Id'])
             docker('update','--restart=no',c['Id'])
     atomic_json(record,result);emit(result=result)
 def move_finalize_target(req):
-    mid=move_id(req);d,_=move_state(mid,create=True)
+    mid=move_id(req);d,state=move_state(mid)
+    if not state['deployed'].get('live'):raise ValueError('The copy of this move is not on this server')
     atomic_json(d/'finalized',{'at':time.time()});emit(result={'finalized':True})
 def move_certificate(req):
     mid=move_id(req);d,state=move_state(mid)
@@ -949,32 +962,46 @@ def move_certificate(req):
     live=pathlib.Path('/etc/letsencrypt/live')/('docknest-'+str(n['siteId']))
     write_nginx(d,state,mid,n,{'cert':str(live/'fullchain.pem'),'key':str(live/'privkey.pem')})
     emit(result={'status':'issued','certName':'docknest-'+str(n['siteId'])})
+LIVE_COPY=lambda mid:['--filter','label=docknest.move='+mid,'--filter','label=docknest.move.mode=live']
 def move_stop_target(req):
-    mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json'
-    if record.is_file():emit(result=json.loads(record.read_text()));return
+    mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json';saved=saved_containers(record,d/'stopped.pending')
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
-        flag.touch(mode=0o644)
-    ids=docker('ps','-aq','--filter','label=docknest.move='+mid,'--filter','label=docknest.move.mode=live').decode().split()
+        if not flag.exists():flag.touch(mode=0o644)
+    ids=docker('ps','-aq',*LIVE_COPY(mid)[:2 if req.get('withTestCopy') else 4]).decode().split()
     cs=inspect(ids) if ids else []
-    result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
+    if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
+    result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
     atomic_json(d/'stopped.pending',result)
     for c in cs:
         if c['State'].get('Running'):docker('stop','--time','60',c['Id'])
         docker('update','--restart=no',c['Id'])
     atomic_json(record,result);emit(result=result)
+def move_start_target(req):
+    mid=move_id(req);d,state=move_state(mid);live=state['deployed'].get('live')
+    if not live:raise ValueError('The copy of this move is not on this server')
+    records=[p for p in [d/'stopped.json',d/'stopped.pending'] if p.is_file()]
+    if not records:emit(result={'started':0});return
+    stopped=list(saved_containers(*records).values());present=set(docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split())
+    if any(c['id'] not in present for c in stopped):raise ValueError('A container of the copy is missing on this server')
+    restore_policies({'containers':stopped});was={c['name']:c['id'] for c in stopped if c.get('running')}
+    running=[was[name] for name in live.get('running') or [] if name in was]
+    if running:restart_services(running)
+    n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
+    if n:
+        page=move_path(n['maintenanceDirectory'],own=True)
+        if maintenance_holder(page) not in ('manual','unknown'):(page/'enabled').unlink(missing_ok=True)
+    for p in records:p.unlink()
+    emit(result={'started':len(running)})
 def move_unretire_source(req):
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'unretired.json'
     if not record.is_file():
         if done.is_file():emit(result=json.loads(done.read_text()));return
         raise ValueError('DockNest has no record of the stopped old copy for this move')
-    retired=json.loads(record.read_text())
-    for c in retired.get('containers',[]):
-        policy=c.get('restartPolicy') if c.get('restartPolicy') in ['no','always','unless-stopped','on-failure'] else 'no'
-        docker('update','--restart='+policy,c['id'])
+    retired=json.loads(record.read_text());restore_policies(retired)
     running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
     if cfg.get('kind')!='static' and running:
         cfg.setdefault('maintenance',{});skip_refused_probes(cfg);plan=backup_plan(cfg)

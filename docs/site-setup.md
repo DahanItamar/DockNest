@@ -26,6 +26,36 @@ Connect **Storage** and use **Check readiness**.
 
 If any step fails, DockNest puts every file back and reloads nginx. The app is still added and its backups still run without the page. Automatic setup needs nginx running on the server itself. For Caddy, Traefik, Nginx Proxy Manager or nginx inside a container, integrate the page by hand; without it, backups still work. Readiness reads configuration, health, proxy markers and storage metadata; it does not stop services or prove a real backup/restore. Docker capture still verifies clean stopping, maintenance activation, recovery and encrypted transfer. Unsupported devices, external volumes, shared writers, escaping links and privileged configurations remain blocked. Saved Compose files need review before a separate production cutover.
 
+### Turn maintenance on yourself
+
+Open **Maintenance** and choose **Enable** or **Disable & check health** next to the app. Both run as a job of that app; **Jobs** shows the result. They wait for work of the same app that is running, not for other apps.
+
+- **On** needs a page that is set up. DockNest checks that visitors get the page and that the app's health address does not show the page itself. If either check fails, it opens the app again and says why. An app that is unhealthy can still be put in maintenance.
+- **Off** checks the app's health and its public address first. If a check fails, the page stays up.
+- A page you turned on stays on until you turn it off or its time limit ends. Backups, their watchdog, moves and Safe Edit leave it on. This also holds for boot recovery installed by this version or later.
+- While it is on, the app cannot be removed, moved, or given another server, domain or maintenance folder. If its server is known to be unreachable, removing the app is allowed.
+
+**Time limit.** There is none unless you ask for one. At the limit DockNest checks the app's health for up to a minute, opens it and checks the public address. If that fails, the page stays up, one alert is sent ([Maintenance did not end](alerts.md)), and DockNest tries again after 1, 5, 15, 30 and 60 minutes. Then it waits for you.
+
+| When the limit is reached | What happens |
+| --- | --- |
+| A backup of the app is running | The app is opened after that backup, before its next one |
+| A job of the app needs attention | The page stays up until that job is solved |
+| DockNest is off or restarts | The page stays up; DockNest continues when it is back |
+| The clock of DockNest or of the server jumps | The time that really passed on the server counts, so the page does not end early |
+
+**What DockNest knows.** DockNest asks the server for the real state after its own work, after a change of the app's settings, and when someone asks for a check. It does not poll. When the server does not answer, the state is unknown and the last known state is kept beside it.
+
+The dashboard does not offer the time limit, the check and publishing to all apps yet. Signed-in users can use these routes; each has a limit per person:
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/maintenance/apps` | | State, time limit and last results of each app |
+| `POST /api/maintenance/check` | `{ "siteIds": [...] }`, or empty for all | 202 |
+| `POST /api/maintenance/publish` | `{ "siteIds": [...] }`, or empty for all | 202; the result per app is in the list |
+| `POST /api/sites/:id/maintenance` | `{ "enabled": true, "limitMinutes": 60, "publishFirst": true }`; only `enabled` is required | 202, or 409 with the reason |
+| `PATCH /api/sites/:id/maintenance/limit` | `{ "limitMinutes": 60 }` counted from now, or `null` for no limit | The new end |
+
 ## Coverage
 
 Coverage shows, per server, every container and volume and whether an app backs it up.

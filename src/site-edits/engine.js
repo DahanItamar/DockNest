@@ -9,6 +9,7 @@ import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, help
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
 import { confirmKnownGood, safeEditItems } from '../keys-safe/scan.js';
+import { checkAfterJob, maintenanceActive } from '../maintenance/state.js';
 
 export const editTiming = { scale: 1, pollSeconds: 10, retrySeconds: [30, 60, 120, 300, 600, 900], callSeconds: { 'edit-load': 120, 'edit-check': 180, 'edit-prepare': 1200, 'edit-apply': 600, 'edit-poll': 120, 'edit-rollback': 900, 'edit-finish': 300, 'edit-status': 120, discover: 120 } };
 export const editTransport = {
@@ -50,6 +51,7 @@ function goAttention(edit, attentionStep, reason) {
     moveTo(edit, 'attention', { attentionStep }, { reason: plain(reason), failed_step: PHASE_STEP[attentionStep] ?? 'roll_back' });
     if (PHASE_STEP[attentionStep]) setStep(edit.id, PHASE_STEP[attentionStep], 'failed', reason);
     audit('worker', 'site.edit.needs_attention', edit.site_id, { edit: edit.id, step: PHASE_STEP[attentionStep] ?? 'roll_back', ...auditChanges(edit) });
+    checkAfterJob(edit.site_id, true);
   });
 }
 const auditChanges = edit => ({ fields: edit.changes?.changed ?? [], envKeys: edit.changes?.env ?? {}, files: edit.changes?.files ?? [] });
@@ -66,6 +68,7 @@ function conclude(edit, result, { failedStep = null, reason = null } = {}) {
     if (failedStep && result !== 'rolled_back') { const row = loadSteps(edit.id).find(step => step.step === failedStep); if (row && row.state !== 'failed') setStep(edit.id, failedStep, 'failed', text); }
     for (const row of loadSteps(edit.id)) if (['pending', 'running'].includes(row.state)) setStep(edit.id, row.step, 'skipped');
     audit('worker', 'site.edit.' + result, edit.site_id, { edit: edit.id, ...(failedStep ? { step: failedStep } : {}), ...auditChanges(edit) });
+    checkAfterJob(edit.site_id, true);
     return true;
   });
 }
@@ -507,6 +510,7 @@ export function applySiteEdit(siteId, { token, timeLimitSeconds = LIMITS.timeLim
       if (movingSite(siteId)) throw httpError(409, 'MOVE_RUNNING', 'This app is being moved. Wait for the move to finish first.');
       if (editingSite(siteId)) throw httpError(409, 'EDIT_RUNNING', 'This app already has a change in progress.');
       if (busySite(siteId)) throw httpError(409, 'SITE_BUSY', 'This app is busy with a backup or restore. Try again when it finishes.');
+      if (maintenanceActive(siteId)) throw httpError(409, 'SITE_BUSY', 'Maintenance of this app is being switched on or off. Try again in a minute.');
       const recent = db.prepare('SELECT COUNT(*) AS n FROM site_edits WHERE site_id=? AND created_at>?').get(siteId, iso(clock() - 3600_000)).n;
       if (recent >= LIMITS.editsPerHour) throw httpError(429, 'RATE_LIMITED', 'This app had 10 changes in the last hour. Try again later.');
       const stored = storedInvocation(siteId);

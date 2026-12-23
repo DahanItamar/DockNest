@@ -619,6 +619,8 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],
     'storage.check_couldnt_run': ["Storage check couldn't run", 'The storage check could not reach the copy destination, so it checked and changed nothing there. Open DockNest to check the connection.'],
     'storage.limit_unmet': ['Space limit not met', 'The newest backup of each app on the copy destination already needs more than its space limit. DockNest deleted nothing. Raise the limit or add storage.'],
+    'maintenance.needs_you': ['Maintenance did not end', 'The time limit passed, but DockNest could not turn maintenance off. The maintenance page stays up. Open DockNest to check it.'],
+    'maintenance.recovered': ['Maintenance ended', 'DockNest tried again and the app is open to visitors.'],
   };
   assert.deepEqual(Object.keys(expected).sort(), [...events.EVENTS].sort(), 'the catalogue covers every event');
   for (const [type, [title, reason]] of Object.entries(expected)) {
@@ -630,6 +632,11 @@ test('template: every event has a title, a catalogue reason, the names the owner
   assert.deepEqual([events.templateFor({ ...base, type: 'backup.failed' }).site, events.templateFor({ ...base, type: 'backup.failed' }).server, events.templateFor({ ...base, type: 'backup.failed' }).time], ['shop', 'srv', '03:00 UTC']);
   assert.deepEqual([events.templateFor({ ...base, type: 'server.unreachable' }).site, events.templateFor({ ...base, type: 'update.available' }).server], ['', '']);
   assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'rolled_back' }).title, 'Move undone'); assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'failed' }).reason, 'The app did not move to new-srv. Open DockNest to see why.');
+  assert.deepEqual(['old_copy_left', 'copy_left', 'not_running', 'not_running_copy_left'].map(detail => { const { title, reason } = events.templateFor({ ...base, type: 'move.finished', detail }); return [title, reason]; }), [
+    ['Move finished, old copy left behind', 'The app now runs on new-srv. The old copy on srv was not stopped and may start again. Open DockNest for details.'],
+    ['Move ended, copy left behind', 'The app runs on srv. The copy on new-srv was not removed and may still run there. Open DockNest for details.'],
+    ['Move ended, app not running', 'The app does not run: DockNest could not start it on srv. Open DockNest for details.'],
+    ['Move ended, app not running', 'The app does not run: DockNest could not start it on srv. The copy on new-srv was not removed. Open DockNest for details.']]);
   assert.match(events.templateFor({ ...base, type: 'move.needs_you', detail: 'dns' }).reason, /Change the DNS record to point to new-srv/);
   assert.deepEqual(['missing', 'chain_broken', 'damaged'].map(code => events.templateFor({ ...base, type: 'backup.damaged', code }).title), ['Backup missing', 'Backups damaged', 'Backup damaged']);
   assert.equal(events.templateFor({ ...base, type: 'storage.protection_lost', code: 'not-protected' }).title, 'Delete protection lost');

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { connect } from '../ssh.js';
+import { startCommand } from '../ssh-command.js';
 import { helperSource } from '../helper-bundle.js';
 import { recordHealth, gaveUp, healClock, healRunner, tickSelfHeal } from './engine.js';
 import { STREAM, CONTAINER, CONTAINER_ID, STATUSES, WATCH_PER_SERVER, backoffMs, timing } from './limits.js';
@@ -35,7 +36,7 @@ const overfull = new Set();
 export function desiredStreams() {
   overfull.clear();
   const rows = db.prepare(`SELECT h.site_id,h.watched,h.updated_at,s.server_id,v.host,v.port,v.username,v.host_key,v.private_key,
-      (SELECT MAX(finished_at) FROM jobs j WHERE j.site_id=s.id AND j.type NOT IN ('self-heal','restore-test','domain-check')) AS last_work
+      (SELECT MAX(finished_at) FROM jobs j WHERE j.site_id=s.id AND j.type NOT IN ('self-heal','restore-test','domain-check','maintenance')) AS last_work
     FROM self_heal_settings h JOIN sites s ON s.id=h.site_id JOIN servers v ON v.id=s.server_id
     WHERE h.enabled=1 AND s.id NOT IN (SELECT site_id FROM site_archives) ORDER BY s.server_id,h.site_id`).all();
   const desired = new Map();
@@ -83,7 +84,7 @@ export class ServerStream {
     this.client = client;
     client.on('error', () => {});
     client.once('close', () => this.closed(client));
-    client.exec(COMMAND, { pty: false }, (error, channel) => {
+    startCommand(client, COMMAND, (error, channel) => {
       if (error || this.stopped) { try { client.end(); } catch {  } return; }
       this.channel = channel;
       let buffer = '';

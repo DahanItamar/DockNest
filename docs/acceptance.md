@@ -21,6 +21,7 @@ Automated checks cover only the behavior asserted by their test suite. Docker/SS
 - [ ] Restore to a clean compatible host without registry access. Verify images, DB rows, assets, UID/GID, modes, settings, and key application actions.
 - [ ] Verify restored copies use distinct names/ports and cannot send real emails, payments, or other outbound actions by default.
 - [ ] Verify maintenance 503/Retry-After/no-store responses on the original HTTPS domain and API JSON 503 responses; another app remains unaffected.
+- [ ] Turn maintenance on by hand, then run a full backup, an interrupted backup and a Safe Edit. Verify the page stays up each time and goes only when you turn it off or its time limit ends with a healthy app.
 - [ ] Verify maintenance is available with the central manager offline, polling reloads the original GET page after health recovery, and POST actions are never replayed.
 - [ ] Recover the central manager from independent state/backups/key copies; decrypt and restore without the original manager.
 - [ ] Review sanitized audit/job logs and verify no secrets are leaked.

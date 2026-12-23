@@ -36,7 +36,10 @@ const loadAnswer = (text = COMPOSE) => ({ files: [{ path: '/srv/shop/compose.yam
 const verdict = (extra = {}) => ({ ok: true, verdict: { changed: ['services.web.image'], envChanged: { added: [], replaced: [], removed: [] }, imageChanged: true, newPorts: [], hashes: [{ path: '/srv/shop/compose.yaml', before: sha(COMPOSE), after: 'b'.repeat(64) }], reviewedModelSha256: 'c'.repeat(64), ...extra } });
 const transportError = () => Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
 const remoteError = (code, message = 'Docker said: /etc/shadow root:x:secret') => Object.assign(new Error(message), { remoteReported: true, helperCode: code });
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const refuseLikeHelper = request => { if (request.operation.startsWith('edit-') && !(UUID.test(request.editId) && request.siteId && request.allowedRoots?.length && request.invocation)) throw remoteError('INVALID_REQUEST'); };
 se.editTransport.remote = async (_server, request, options) => {
+  refuseLikeHelper(request);
   calls.push({ ...request, options });
   if (answers[request.operation]) return answers[request.operation](request);
   switch (request.operation) {
@@ -249,6 +252,17 @@ test('the review token is one-use, expires after 15 minutes and is bound to user
   assert.equal(tokens.tokenCount() >= 1, true);
   assert.equal((await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: 'not-a-token' }))).body.code, 'REVIEW_EXPIRED');
   assert.equal((await admin('POST', `/sites/${siteId}/edit/apply`, { token: second.body.token, timeLimitSeconds: 30 })).status, 400);
+});
+
+test('a change is refused while maintenance is being switched, and asks for a new check of the page when it ends', async () => {
+  const { siteId } = site(), reviewed = await review(siteId), step = randomUUID();
+  db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder) VALUES(?,0,NULL)").run(siteId);
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'maintenance','maintenance_running','turning_on',?,'{}')").run(step, siteId, new Date(now).toISOString());
+  const refused = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
+  assert.equal(refused.status, 409); assert.equal(refused.body.code, 'SITE_BUSY');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(step);
+  assert.equal((await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token })).status, 202);
+  assert.equal((await admin('POST', `/sites/${siteId}/maintenance`, { enabled: true })).status, 409);
 });
 
 test('10 edits per site per hour; the 11th is refused with 429', async () => {
@@ -595,7 +609,7 @@ test('site locks: a queued backup refuses Apply; an unfinished edit refuses back
   db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(siteId);
 });
 
-test('claim predicates: edit_queued is claimed, edit_running holds the server, edit_waiting holds nothing', () => {
+test('claim predicates: edit_queued is claimed, edit_running holds the server, the edit_waiting status alone holds nothing', () => {
   const a = site('claim-a'), b = site('claim-b');
   db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(a.serverId, b.siteId);
   const job = (siteId, type, status, details = {}) => { const jobId = randomUUID(); db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,?,?,?,?,?)').run(jobId, siteId, type, status, 'x', new Date(now++).toISOString(), JSON.stringify(details)); return jobId; };
@@ -607,7 +621,7 @@ test('claim predicates: edit_queued is claimed, edit_running holds the server, e
   const backup = job(b.siteId, 'backup', 'queued');
   assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get(), undefined, 'the server is busy while an edit step runs');
   db.prepare("UPDATE jobs SET status='edit_waiting' WHERE id=?").run(editJob);
-  assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get().id, backup, 'a waiting poll holds nothing');
+  assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get().id, backup, 'the status holds nothing by itself; the running change does');
   db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(backup);
   db.prepare("UPDATE jobs SET status='edit_queued' WHERE id=?").run(editJob);
   assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get(), undefined, 'an edit step waits for a running backup on its server');
@@ -616,6 +630,46 @@ test('claim predicates: edit_queued is claimed, edit_running holds the server, e
   const row = db.prepare('SELECT status,stage FROM jobs WHERE id=?').get(editJob);
   assert.deepEqual({ ...row }, { status: 'edit_running', stage: 'x' });
   db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(editJob);
+});
+
+test('while a change is being checked no other app starts work on its server, so a broken change is rolled back at once', async () => {
+  const { siteId, serverId } = site('window'), neighbour = site('window-neighbour'), far = site('window-far');
+  db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(serverId, neighbour.siteId);
+  const editId = await apply(siteId);
+  let broken = false;
+  answers['edit-poll'] = () => (calls.some(call => call.operation === 'edit-rollback') ? { state: 'healthy' } : { state: broken ? 'unhealthy' : 'waiting' });
+  for (let round = 0; round < 12 && !edit(editId).progress.polls; round++) await drive(1);
+  assert.equal(edit(editId).progress.phase, 'check_health');
+  assert.equal(db.prepare("SELECT status FROM jobs WHERE type='site-edit' AND site_id=? ORDER BY rowid DESC LIMIT 1").get(siteId).status, 'edit_waiting');
+  const elsewhere = enqueueBackup(far.siteId).id, waiting = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, elsewhere, 'another server is not held');
+  assert.equal(claimJob(), undefined, 'the other app on this server waits for the change');
+  broken = true; now += 11_000;
+  for (let round = 0; round < 12 && edit(editId).result === null; round++) {
+    se.tickSiteEdits();
+    const job = claimJob();
+    if (!job) { now += 11_000; continue; }
+    assert.equal(job.type, 'site-edit', 'nothing gets between the failed check and the rollback');
+    await executeJob(job);
+  }
+  assert.equal(edit(editId).result, 'rolled_back');
+  assert.equal(claimJob()?.id, waiting, 'the server is free once the change has ended');
+});
+
+test('a change that needs attention, or was not applied yet, holds no other app back', async () => {
+  const { siteId, serverId } = site('attention'), neighbour = site('attention-neighbour');
+  db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(serverId, neighbour.siteId);
+  const editId = await apply(siteId);
+  answers['edit-poll'] = () => ({ state: 'unhealthy' }); answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_FAILED' });
+  se.tickSiteEdits();
+  completeBackup(claimJob());
+  const early = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, early, 'before the change is applied other apps still run');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(early);
+  await drive(20);
+  assert.equal(edit(editId).state, 'needs_attention');
+  const late = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, late);
 });
 
 test('deployment preflight: the hold waits for edit_* and heal_* jobs', () => {

@@ -160,7 +160,7 @@
 .map-root dialog.map-dialog{width:min(560px,calc(100vw - 32px));height:min(600px,calc(100dvh - 32px));padding:0;overflow:hidden;display:none;flex-direction:column}
 .map-root .map-dialog-body{flex:1;min-height:0;padding:24px;display:flex;flex-direction:column;gap:16px;overflow:auto;font-size:var(--fs-body);line-height:var(--lh-body)}
 .map-root .map-dialog-foot{flex:none}
-.map-root .map-dialog-foot button{width:148px;white-space:nowrap}
+.map-root .map-dialog-foot button{width:auto;min-width:148px;white-space:nowrap}
 @media(min-width:768px){.map-root dialog.map-dialog.map-fit{height:fit-content;max-height:min(600px,calc(100dvh - 32px))}.map-root dialog.map-dialog.map-fit .map-dialog-body{flex:0 1 auto}}
 .map-root .map-inline-actions{display:flex;gap:12px;flex-wrap:wrap}
 .map-root .map-inline-actions button{white-space:nowrap}
@@ -170,7 +170,7 @@
 .map-root .map-code button{white-space:nowrap}
 @media(max-width:767px){
   .map-root dialog.map-dialog{width:100vw;height:100dvh;max-width:none;max-height:none;border-radius:0}
- .map-root .map-dialog-foot button{width:auto}
+ .map-root .map-dialog-foot button{min-width:0}
  .map-root .map-controls button,.map-root .map-inline-actions button{min-height:44px}
 }
 

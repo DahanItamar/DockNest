@@ -346,6 +346,14 @@ Release notes are also bundled in the image under `docs/releases/`. Name new not
 
 DockNest checks for updates only after an administrator agrees (see [the Update Center flow](#the-update-center-flow)). The **About** section in preferences shows the running version and links to the releases page.
 
+## Maintenance you turned on yourself (after 3.0.11)
+
+- Migration 40 (compatible) only adds a table with the maintenance state of each app. The first check, or the first backup if that comes first, takes over a page that was turned on by hand in an earlier version, with the time it went on. Nothing on your servers is published or set up again.
+- Boot recovery that is already installed on a server keeps the old behaviour: after a reboot during a backup it also turns off maintenance that you turned on. Install boot recovery again for the affected apps (next section).
+- Existing alert lines do not get the new events.
+
+**Going back to 3.0.11.** Turn off maintenance that has a time limit first: 3.0.11 does not know the limit, and its next backup of the app turns the page off. The new table and any waiting maintenance job are ignored. If someone turns maintenance on in 3.0.11 and you then upgrade again, turn it off and on once in the newer version, so that backups leave it on. `scripts/upgrade.sh` waits for a maintenance job like for any other job.
+
 ## Boot recovery after upgrades
 
 Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Boot recovery counts as installed only on the server it was installed on: after a move, `installed` is `false` until you install it on the new server, and switching the move back shows the old install again. When DockNest cannot prove which server an install was made on, for example because the app's settings were saved after an install made by 3.0.11 or older, it reports `installed: null`, `unproven: true` and `bootRecoveryOutdated: true`; install it again to settle it. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.

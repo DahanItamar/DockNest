@@ -1,4 +1,4 @@
-import {maintenancePage} from './maintenance/page.js';
+import { currentPage } from './maintenance/current-page.js';
 import { db, parse, id, audit, transaction } from './db.js';
 import { bindNasGate, identityFor } from './nas/command.js';
 import { nasEnabled } from './nas/gate.js';
@@ -17,6 +17,7 @@ import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
 import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
+import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, ownerHold, failureCode } from './maintenance/state.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
 import { recordDiscoveredLinks } from './server-links.js';
@@ -120,7 +121,7 @@ export function enqueueBackup(siteId,actor='scheduler',extra={},{within=null}={}
  requireNoDeploymentHold();requireNotMoving(siteId,actor);
  const probe=storedProbeProblem(siteInfo(siteId).site.config);
  if(busy(siteId))throw new Error('App already has an active job or unresolved recovery');
- const job=id();db.exec('BEGIN IMMEDIATE');try{within?.();requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId))throw Object.assign(new Error('This app was removed from active apps.'),{status:409});if(busy(siteId))throw new Error('App already has active work');db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,?)").run(job,siteId,now(),JSON.stringify({...(probe?{warnings:[probe.message]}:{}),...(extra.moveId?{moveId:extra.moveId,keepStopped:!!extra.keepStopped}:{}),...(extra.editId?{editId:extra.editId}:{})}));audit(actor,'backup.enqueue',siteId,{job,...(probe?{probePolicy:probe.field}:{})});db.exec('COMMIT');return {id:job};}catch(e){db.exec('ROLLBACK');throw e;}
+ const job=id();db.exec('BEGIN IMMEDIATE');try{within?.();requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId))throw Object.assign(new Error('This app was removed from active apps.'),{status:409});if(busy(siteId))throw new Error('App already has active work');db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,?)").run(job,siteId,now(),JSON.stringify({...(probe?{warnings:[probe.message]}:{}),...(extra.moveId?{moveId:extra.moveId,keepStopped:!!extra.keepStopped,...extra.servers}:{}),...(extra.editId?{editId:extra.editId}:{})}));audit(actor,'backup.enqueue',siteId,{job,...(probe?{probePolicy:probe.field}:{})});db.exec('COMMIT');return {id:job};}catch(e){db.exec('ROLLBACK');throw e;}
 }
 export function enqueueScrub(backupId,actor='administrator'){
  requireNoDeploymentHold();
@@ -303,9 +304,33 @@ export async function enqueueRestore(backupId,plan,actor='administrator'){
  }catch(e){db.exec('ROLLBACK');throw e;}
  return {id:jobId,restoreId};
 }
-export async function setMaintenance(siteId,enabled){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not use Docker maintenance controls.'),{status:400});const result=await remote(server,{operation:'maintenance',config:site.config,enabled});audit('administrator','maintenance.set',siteId,{enabled});return result;}
-export async function deployMaintenance(siteId){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not need a maintenance proxy.'),{status:400});return transport.remote(server,{operation:'deploy-maintenance',config:site.config,html:(await maintenancePage(siteId)).toString('base64')});}
-export async function setupMaintenance(siteId,actor){await deployMaintenance(siteId);const {site,server}=siteInfo(siteId);const result=await remote(server,{operation:'setup-maintenance',siteId,config:site.config});audit(actor,'maintenance.setup',siteId,{files:result?.files?.length||0,alreadySetUp:!!result?.alreadySetUp});return result;}
+async function publishMaintenance(siteId){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not need a maintenance proxy.'),{status:400});const page=await currentPage(siteId);if(!page)throw Object.assign(new Error('The maintenance page could not be created. Use a smaller logo or a shorter message, then try again.'),{status:409});await transport.remote(server,{operation:'deploy-maintenance',config:site.config,html:page.html.toString('base64')});}
+export async function deployMaintenance(siteId,actor){
+ try{await publishMaintenance(siteId);}
+ catch(error){if(error.status)throw error;const code=failureCode(error);audit(actor,'maintenance.publish_failed',siteId,{code});throw new Error(code==='unreachable'?'The server did not answer.':'The page could not be saved on the server.');}
+ audit(actor,'maintenance.published',siteId);requestCheck(siteId,actor);
+ return {distributed:true};
+}
+export function setupFailure(message){
+ if(/^nginx is not running/.test(message))return 'no_host_nginx';
+ if(/domains were not found|^Add the app's domain/.test(message))return 'domain_not_found';
+ if(/requires root/.test(message))return 'needs_root';
+ return /^Visitors did not get|^The app did not come back|^nginx rejected/.test(message)?'test_failed':'other';
+}
+export async function setupMaintenance(siteId,actor){
+ if(maintenanceActive(siteId)||heldByPerson(siteId))throw Object.assign(new Error('Turn maintenance off first.'),{status:409});
+ const {site,server}=siteInfo(siteId);let result;ensureState(siteId);
+ try{await publishMaintenance(siteId);result=await transport.remote(server,{operation:'setup-maintenance',siteId,config:site.config});}
+ catch(error){
+  if(error.status)throw error;
+  const reached=failureCode(error)!=='unreachable',code=reached?setupFailure(error.message):'other';
+  db.prepare('UPDATE maintenance_state SET setup_error=? WHERE site_id=?').run(code,siteId);audit(actor,'maintenance.setup_failed',siteId,{code});requestCheck(siteId,actor);
+  throw new Error(!reached?'The server did not answer.':error.message.includes('/')?"The setup did not finish. Check the server's nginx settings.":error.message);
+ }
+ db.prepare('UPDATE maintenance_state SET setup_error=NULL WHERE site_id=?').run(siteId);
+ audit(actor,'maintenance.setup',siteId,{files:result?.files?.length||0,alreadySetUp:!!result?.alreadySetUp});requestCheck(siteId,actor);
+ return {configured:true,alreadySetUp:!!result?.alreadySetUp};
+}
 export async function encryptStream(input,output,secret=key()){
  const header=Buffer.concat([Buffer.from('DBM1'),randomBytes(12)]);
  const cipher=createCipheriv('aes-256-gcm',secret,header.subarray(4));cipher.setAAD(header);
@@ -517,7 +542,7 @@ export async function executeJob(job){
   let jobDetails={};try{jobDetails=JSON.parse(job.details||'{}');}catch{}
   const decision=decideCapture({site,plan,directory,jobDetails});
   const onlineDumps=site.config.kind!=='static'&&site.config.onlineDumps===true&&!jobDetails.moveId&&!decision;
-  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
+  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...(ownerHold(site.id)?{ownerHold:true}:{}),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
   const onStage=value=>{remoteStage=value;stage(job.id,value);};
   const onDiagnostic=value=>recordBackupDiagnostic(job.id,value);
   const onProgress=value=>recordTransferProgress(job.id,value);
@@ -587,6 +612,7 @@ export async function executeJob(job){
   await transport.remote(server,{operation:'cleanup',root:result.root}).catch(()=>{});
   await sweepStaging(server,site,job.id).catch(()=>{});
   await retain(site.id).catch(()=>audit('worker','retention.failed',site.id,{job:job.id}));
+  checkAfterJob(site.id,false);
  }catch(error){
   const journal=db.prepare('SELECT state FROM artifact_operations WHERE job_id=?').get(job.id);
   if(artifactTemporary&&!publishedBackup&&journal?.state!=='authenticated')await removeFile(artifactTemporary).catch(()=>{});
@@ -595,7 +621,7 @@ export async function executeJob(job){
   details.failure={at:now(),lastStage:remoteStage,errorType:error.name||'Error',remoteReported:!!error.remoteReported};
   if(error instanceof ChainIntegrityError){details.failure.code='chain_inconsistent';details.failure.chainCheck=error.reason;setForceFull(site.id,FORCE.inconsistent);audit('worker','backup.incremental_inconsistent',site.id,{job:job.id,reason:error.reason});}
   const cause=error.cause;if(cause&&typeof cause==='object')details.failure.cause={type:String(cause.name||'Error').slice(0,60),...(cause.code!=null?{code:String(cause.code).slice(0,40)}:{}),...(cause.level?{level:String(cause.level).slice(0,40)}:{}),message:String(cause.message||'').replace(/\/[^\s'"]+/g,'[path]').slice(0,240)};
-  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),JSON.stringify(details)))audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});
+  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),JSON.stringify(details))){audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});checkAfterJob(job.site_id,true);}
  }
 }
 export const MISSED_GRACE_MS=Object.freeze({min:15*60_000,max:60*60_000});

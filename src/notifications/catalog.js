@@ -12,13 +12,14 @@ export const NOTIFY_ONLY = Object.freeze({
 const S = 'success', E = 'error', W = 'warning', I = 'info';
 const RULES = {
   'backup.failed': [E, 'backups'], 'backup.succeeded': [S, 'backups'],
-  'move.finished': [event => event.detail === 'failed' ? E : event.detail === 'rolled_back' ? W : S, 'backups'], 'move.needs_you': [W, 'backups'],
+  'move.finished': [event => ['failed', 'not_running', 'not_running_copy_left'].includes(event.detail) ? E : ['rolled_back', 'copy_left', 'old_copy_left'].includes(event.detail) ? W : S, 'backups'], 'move.needs_you': [W, 'backups'],
   'server.unreachable': [E, 'system'], 'server.disk_low': [W, 'storage'], 'update.available': [I, 'system'],
   'restore_test.failed': [E, 'restore_tests'], 'restore_test.couldnt_run': [W, 'restore_tests'], 'restore_test.recovered': [S, 'restore_tests'], 'restore_test.needs_you': [W, 'restore_tests'],
   'backup.copy_failed': [W, 'storage'], 'backup.copy_recovered': [S, 'storage'], 'backup.copy_gave_up': [E, 'storage'],
   'certificate.expiring': [event => event.code === 'expired' ? E : W, 'system'], 'certificate.renewal_failed': [E, 'system'],
   'edit.rolled_back': [W, 'system'], 'edit.needs_you': [E, 'system'],
   'self_heal.restarted': [event => event.code === 'failed' ? W : I, 'system'], 'self_heal.gave_up': [W, 'system'],
+  'maintenance.needs_you': [E, 'system'], 'maintenance.recovered': [S, 'system'],
   'launch.needs_you': [W, 'system'], 'selfbackup.kit_check_failed': [E, 'system'], 'emergency.key_changed': [W, 'system'],
   'config.changed': [W, 'system'], 'runbook.outdated': [W, 'system'], 'storage.reconnect_needed': [E, 'storage'], 'storage.protection_lost': [W, 'storage'], 'report.failed': [E, 'system'],
   'backup.damaged': [E, 'backups'], 'storage.check_couldnt_run': [W, 'storage'], 'storage.limit_unmet': [W, 'storage'],
@@ -29,6 +30,7 @@ export const ROUTES = Object.freeze(['Overview', 'Map', 'Servers', 'Apps & Sched
 const PAGE = {
   'backup.copy_failed': 'Storage', 'backup.copy_recovered': 'Storage', 'backup.copy_gave_up': 'Storage', 'storage.reconnect_needed': 'Storage', 'storage.protection_lost': 'Storage', 'backup.damaged': 'Storage', 'storage.check_couldnt_run': 'Storage', 'storage.limit_unmet': 'Storage', 'storage.limit_pruned': 'Storage', 'server.disk_low': 'Servers', 'server.unreachable': 'Servers',
   'update.available': 'Update Center', 'report.failed': 'Clients', 'runbook.outdated': 'Recovery Guide', 'selfbackup.kit_check_failed': 'Self Backup', 'emergency.key_changed': 'Self Backup',
+  'maintenance.needs_you': 'Maintenance', 'maintenance.recovered': 'Maintenance',
   'move.finished': 'Map', 'move.needs_you': 'Map', 'launch.needs_you': 'Servers', 'restore_test.needs_you': 'Servers',
   'certificate.expiring': 'Apps & Schedules', 'certificate.renewal_failed': 'Apps & Schedules', 'edit.rolled_back': 'Apps & Schedules', 'edit.needs_you': 'Apps & Schedules', 'self_heal.restarted': 'Apps & Schedules', 'self_heal.gave_up': 'Apps & Schedules', 'config.changed': 'Apps & Schedules',
   'recovery_time.stale': 'Apps & Schedules', 'api_token.expiring': 'Access', 'restore_test.failed': 'Jobs', 'restore_test.couldnt_run': 'Jobs', 'restore_test.recovered': 'Jobs', 'restore_test.passed': 'Jobs',

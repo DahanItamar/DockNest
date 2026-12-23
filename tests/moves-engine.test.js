@@ -50,10 +50,14 @@ function backupRow(siteId, seconds = 20) {
 }
 
 const calls = [], deployed = new Map(), faults = {}, probe = { sourceMode: 'none' };
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, NEEDS_CONFIG = ['move-facts', 'move-retire-source', 'move-resume-source', 'move-unretire-source', 'move-remove-old'];
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => ({ plaintextChecksum: 'f'.repeat(64) });
 moves.moveTransport.remote = async (server, request, options = {}) => {
   calls.push({ server: server.name, operation: request.operation, mode: request.mode, request, options });
+  if (request.operation !== 'move-facts' && !UUID.test(request.moveId)) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
+  if (NEEDS_CONFIG.includes(request.operation) && !request.config) throw Object.assign(new Error("'config'"), { remoteReported: true });
+  if (faults.gone === server.id && ['move-retire-source', 'move-lock-status'].includes(request.operation)) throw Object.assign(new Error('connect'), { code: 'ECONNREFUSED' });
   if (faults[request.operation]) throw Object.assign(new Error(faults[request.operation]), { remoteReported: true });
   const state = deployed.get(request.moveId) ?? new Set();
   switch (request.operation) {
@@ -317,13 +321,29 @@ test('switch back within the 7 days: the new copy stops, the old copy starts, th
   assert.equal((await started.json()).state, 'switching_back');
   calls.length = 0; await drive(20);
   assert.equal(engineState(moveId), 'switched_back');
-  assert.deepEqual(calls.filter(call => call.operation.startsWith('move-')).map(call => [call.server, call.operation]), [['new-srv', 'move-stop-target'], ['old-srv', 'move-unretire-source']]);
+  assert.deepEqual(calls.filter(call => call.operation.startsWith('move-')).map(call => [call.server, call.operation]), [['old-srv', 'move-lock-status'], ['new-srv', 'move-stop-target'], ['old-srv', 'move-unretire-source']]);
   assert.ok(!calls.some(call => ['deploy-teardown', 'move-remove-old'].includes(call.operation)), 'switching back deletes nothing');
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, oldServer);
   const back = await (await admin('/moves/' + moveId)).json();
   assert.equal(back.state, 'switched_back'); assert.deepEqual(back.dns, { type: 'A', name: 'back.example.com', value: '203.0.113.7' });
   assert.match(back.statusLine, /Change the DNS record back: A back\.example\.com -> 203\.0\.113\.7/);
   assert.equal((await post(admin, `/moves/${moveId}/switch-back`)).status, 409);
+});
+
+test('maintenance a person holds stops the start of a move and a switch back, and a finished move forgets the state of the old server', async () => {
+  const hold = siteId => db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder,owner_hold,checked_at) VALUES(?,1,'manual',1,?) ON CONFLICT(site_id) DO UPDATE SET is_on=1,holder='manual',owner_hold=1,check_error=NULL").run(siteId, at());
+  const siteId = siteRow('paused'); backupRow(siteId); const body = await preview(siteId);
+  hold(siteId);
+  const refused = await start(body); assert.equal(refused.status, 409); assert.equal(engineState(body.id), 'draft');
+  assert.match(JSON.stringify(await (await post(admin, '/moves', { siteId, targetServerId: newServer })).json()), /Turn maintenance off before moving this app\./);
+  db.prepare('UPDATE maintenance_state SET is_on=0,holder=NULL,owner_hold=0,ready=1 WHERE site_id=?').run(siteId);
+  const { siteId: movedId, moveId } = await finishedMove('paused-later'), state = () => ({ ...db.prepare('SELECT checked_at,is_on,request FROM maintenance_state WHERE site_id=?').get(movedId) });
+  hold(movedId);
+  const back = await post(admin, `/moves/${moveId}/switch-back`); assert.equal(back.status, 409); assert.equal((await back.json()).error, 'Turn maintenance off first.');
+  db.prepare("UPDATE maintenance_state SET check_error='unreachable' WHERE site_id=?").run(movedId);
+  assert.equal((await post(admin, `/moves/${moveId}/switch-back`)).status, 202, 'a new server that is gone does not stop the way back'); await drive(20);
+  assert.equal(engineState(moveId), 'switched_back'); assert.deepEqual(state(), { checked_at: null, is_on: null, request: 'check' });
+  db.exec('DELETE FROM rate_limits');
 });
 
 test('the old copy is never removed by itself; removal needs the site name and keeps data unless asked', async () => {
@@ -469,6 +489,7 @@ test('DNS wait: a Cloudflare proxy is explained and confirmed by the owner, Canc
     await drive(2);
     const limited = await (await admin('/moves/' + move.id)).json();
     assert.equal(limited.state, 'needs_attention'); assert.match(limited.statusLine, /still does not point to new-srv after 48 hours/); assert.equal(limited.actions.switchBack, true);
+    assert.equal((await post(admin, `/moves/${move.id}/switch-back`, { force: true })).status, 400);
     assert.equal((await post(admin, `/moves/${move.id}/switch-back`)).status, 202, 'Cancel and go back');
     calls.length = 0; await drive(20);
     assert.equal(engineState(move.id), 'switched_back');
@@ -482,7 +503,7 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   const siteId = siteRow('deadsource'); backupRow(siteId);
   saveDesign({ scope: 'app', target: siteId }, { ...maintenanceDefaults, title: 'The page of this app' }, 'fixture');
   const draft = await preview(siteId); assert.equal((await start(draft)).status, 202);
-  faults['move-retire-source'] = 'connection refused';
+  faults.gone = oldServer;
   calls.length = 0; await drive(40);
   assert.equal(engineState(draft.id), 'recovery_required');
   const live = calls.find(call => call.operation === 'deploy-restore' && call.mode === 'live');
@@ -491,13 +512,22 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   let view = await (await admin('/moves/' + draft.id)).json();
   assert.ok(view.actions.resolve.includes('finish-without-old-server'));
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'wrong' })).status, 409);
+  for (const action of ['finish-without-old-server', 'finish-without-new-server']) {
+    assert.equal((await post(staleAdmin, `/moves/${draft.id}/resolve`, { action, confirmation: 'deadsource' })).status, 403);
+    assert.equal((await post(operator, `/moves/${draft.id}/resolve`, { action, confirmation: 'deadsource' })).status, 403);
+  }
+  assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-new-server', confirmation: 'deadsource' })).status, 409, 'the app already runs on the new server');
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'deadsource' })).status, 200);
   await drive(10);
   view = await (await admin('/moves/' + draft.id)).json();
   assert.equal(view.engineState, 'completed'); assert.equal(view.actions.disableOldCopy, true);
-  assert.match(view.statusLine, /Warning: old-srv could not be reached, so the old copy there was not stopped and may start again\. When old-srv is back, press Disable old copy\.$/);
+  assert.match(view.statusLine, /Warning: old-srv could not be reached, so the old copy there was not stopped and may start again\. When old-srv is back, press Disable old copy\. If old-srv is gone for good, choose Forget the old copy\.$/);
   assert.equal(JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config).maintenance.directory, `/var/lib/docknest/maintenance/${siteId}`);
-  delete faults['move-retire-source'];
+  assert.equal(view.actions.forgetOldCopy, true); assert.equal(view.actions.removeOldCopy, false);
+  for (const client of [staleAdmin, operator]) assert.equal((await post(client, `/moves/${draft.id}/forget-old-copy`, { confirmation: 'deadsource' })).status, 403);
+  assert.equal((await post(admin, `/moves/${draft.id}/forget-old-copy`, {})).status, 400);
+  delete faults.gone;
+  assert.equal((await post(admin, `/moves/${draft.id}/forget-old-copy`, { confirmation: 'deadsource' })).status, 409, 'the old server answers');
   assert.equal((await post(staleAdmin, `/moves/${draft.id}/disable-old-copy`)).status, 403);
   assert.equal((await post(admin, `/moves/${draft.id}/disable-old-copy`)).status, 202);
   calls.length = 0; await drive(5);

@@ -26,7 +26,7 @@ remote/
 │   ├── backup.py           backup plan, artifact streaming and checks, static sites, preflight, readiness, capture
 │   ├── incremental.py      snapshot state, chain records, commit and discard
 │   ├── net.py              pinned HTTP(S), probe URL policy, public probes, health checks
-│   ├── maintenance.py      maintenance page on/off, deployment, automatic nginx setup
+│   ├── maintenance.py      maintenance page on/off and who turned it on, state and publishing per server, automatic nginx setup
 │   ├── discovery.py        Docker project and nginx site discovery, configuration files, tmpfs, hardening and linked apps facts
 │   ├── runspec.py          run spec of plain containers: docker create flags, Compose file, describe-containers
 │   ├── restore_gaps.py     restore check: host schedules, Docker objects and files a new server would miss
@@ -117,7 +117,7 @@ classDiagram
   class engines["engine_*"] { detect() validate() prepare_stop() stop_evidence() ready() data_check() }
   class incremental { plan_incremental() incremental_commit() }
   class net { PinnedHTTPSConnection probe_policy_preflight() public_probe() health() }
-  class maintenance { maintenance() setup_maintenance() }
+  class maintenance { maintenance() maintenance_holder() switch_maintenance() sync_maintenance() setup_maintenance() }
   class discovery { nginx_sites() configuration_paths() }
   class routing { proxy_routes() match_upstream() }
   class runspec { run_spec() create_args() compose_document() describe_containers() }

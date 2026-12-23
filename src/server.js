@@ -48,12 +48,14 @@ import { seal } from './crypto.js';
 import { auth, session, requireAuth, csrf, rateLimit, requireAdmin, requireRecentAuth } from './auth.js';
 import { access } from './access.js';
 import { prepareServerKey, serverReportCommand } from './server-onboarding.js';
-import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, setMaintenance, deployMaintenance, setupMaintenance, verifyRecovery } from './engine.js';
+import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
 import { backupVerification, backupVerifications } from './recovery-evidence.js';
 import { installBootRecovery, bootRecoveryStatus, requireNotMoving, discardIncrementalState } from './engine.js';
 import { normalizeDomain } from '../shared/domains.js';
 import { ENGINE_IDS, SQL_ENGINE_IDS, engineCheckField, engineCapabilities } from '../shared/database-engines.js';
 import { coverageConflict } from './site-coverage.js';
+import { maintenanceControlRoutes } from './maintenance/control-routes.js';
+import { blocksChanges, forgetState, maintenanceActive, requestCheck } from './maintenance/state.js';
 import { exportFullZip,clearInterruptedExports,startZipExport,findZipExport,zipExportState,activeZipExportFor,cancelZipExport,streamZipExport } from './backup-export.js';
 import { reportErrorFields, serverTestFailure } from './storage-errors.js';
 import { siteStorageView, siteStorageSummary, updateSiteStorage } from './site-storage.js';
@@ -141,12 +143,14 @@ app.use('/api', restoreDecisionRoutes);
 app.use('/api', coverageRoutes);
 app.use('/api', keysSafeRoutes);
 app.use('/api', domainRoutes);
+app.use('/api', maintenanceControlRoutes);
 app.use('/api/settings/cloudflare-dns', cloudflareRoutes);
 app.use('/api/updates', updateRoutes({ release, service: updates }));
 const now = () => new Date().toISOString();
 const notFound = message => { const error = new Error(message); error.status = 404; throw error; };
 const getServer = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId) || notFound('Server not found.');
 const getSite = siteId => parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId)) || notFound('App not found.');
+const MAINTENANCE_SWITCHING = 'Maintenance of this app is being switched on or off. Try again in a minute.';
 const safeServer = row => { const { private_key, ...rest } = parse(row); return rest; };
 const view = (row, verifications) => {
   const parsed = parse(row), converted = { ...parsed };
@@ -393,9 +397,22 @@ app.patch('/api/sites/:id', async (req, res) => {
   if (refusal) return res.status(403).json(refusal);
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
-  const conflict = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
+  const conflict = transaction(() => {
+    requireNotMoving(site.id);
+    const current = getSite(site.id);
+    if (current.name !== site.name || current.server_id !== site.server_id || JSON.stringify(current.config) !== JSON.stringify(site.config)) return { error: 'This app was changed while your changes were being checked. Reload the page and try again.' };
+    if (db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) return { error: 'This app was removed from active apps.' };
+    if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id)) return { error: 'Resolve the active job before changing capture settings.' };
+    if (maintenanceActive(site.id)) return { error: MAINTENANCE_SWITCHING };
+    const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || siteInfo(site.id).site.config.maintenance.directory !== next.maintenance.directory || (saved?.kind ?? 'docker') !== next.kind;
+    if (placed && blocksChanges(site.id)) return { error: 'Turn maintenance off first.' };
+    const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
+    if (overlap) return overlap;
+    db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
+    if (moved) forgetState(site.id); else if (next.kind !== 'static') requestCheck(site.id, req.user.id);
+    return null;
+  });
   if (conflict) return res.status(409).json(conflict);
-  db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
   audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
 });
 app.post('/api/sites/:id/policy', (req, res) => {
@@ -420,6 +437,8 @@ app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
   requireNotMoving(site.id);
   transaction(()=>{
     if(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id))throw Object.assign(new Error('Finish the active job or resolve recovery before removing this app.'),{status:409});
+    if(maintenanceActive(site.id))throw Object.assign(new Error(MAINTENANCE_SWITCHING),{status:409});
+    if(blocksChanges(site.id))throw Object.assign(new Error('Turn maintenance off first.'),{status:409});
     db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) VALUES (?,?)').run(site.id,now());
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     audit(req.user.id,'site.removed',site.id,{backupsPreserved:true});
@@ -549,9 +568,6 @@ app.post('/api/backups/:id/restore', async (req, res) => {
   const plan = await planRestore(backup.id, { serverId: data.plan.serverId, mode: data.plan.mode, mappings: data.plan.mappings, sourceTargetId, runtime: runtimeSchema.optional().parse(data.plan.runtime) }).catch(sourceRefusal);
   res.status(202).json(await enqueueRestore(backup.id, plan, req.user.id));
 });
-app.post('/api/sites/:id/maintenance', async (req, res) => { const data = z.object({ enabled: z.boolean() }).parse(req.body); res.json(await setMaintenance(req.params.id, data.enabled)); });
-app.post('/api/sites/:id/maintenance/deploy', async (req, res) => res.json(await deployMaintenance(req.params.id)));
-app.post('/api/sites/:id/maintenance/setup', requireAdmin, async (req, res) => res.json(await setupMaintenance(getSite(req.params.id).id, req.user.id)));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 const dist = path.resolve('dist');
 if (existsSync(dist)) { app.use(express.static(dist, { index: false })); app.get('/{*path}', (req, res) => { if (req.path !== '/' && req.path !== '/index.html') res.status(404); res.sendFile(path.join(dist, 'index.html')); }); }

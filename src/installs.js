@@ -6,6 +6,7 @@ import { CLEANUP_HELD, cleanupHeld } from './cleanup-hold.js';
 import { LAUNCH_HELD, launchHeld } from './launches/hold.js';
 import { LANE_HELD } from './lane-holds.js';
 import { RESERVED } from './job-claim.js';
+import { EDIT_HELD } from './site-edits/hold.js';
 import { INSTALL_PACKAGES, PACKAGE_MAP, installLabel, installSupported, installCommand, osFacts, installInfo, installErrorText, dockerNeed } from './install-plan.js';
 
 export { INSTALL_PACKAGES, PACKAGE_MAP, installLabel, installSupported, installCommand, osFacts, installInfo };
@@ -23,6 +24,7 @@ export function serverBusy(serverId) {
   return !!(
     db.prepare(`SELECT 1 FROM jobs j WHERE j.status IN ${ACTIVE_JOB} AND ? IN (COALESCE((SELECT server_id FROM sites WHERE id=j.site_id),''),COALESCE(json_extract(j.details,'$.targetServerId'),''),COALESCE(json_extract(j.details,'$.sourceServerId'),''))`).get(serverId)
     || moveActive(serverId)
+    || db.prepare('SELECT 1 FROM site_edits WHERE server_id=? AND result IS NULL').get(serverId)
     || installActive(serverId)
     || heldBy(serverId)
     || cleanupHeld(serverId)
@@ -73,7 +75,7 @@ export const findInstall = jobId => installJobView(db.prepare('SELECT * FROM ser
 export function claimInstall({ look = false } = {}) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const job = db.prepare(`SELECT i.* FROM server_installs i WHERE i.status='queued' AND NOT EXISTS (SELECT 1 FROM server_installs r WHERE r.server_id=i.server_id AND r.status='running') AND NOT EXISTS (SELECT 1 FROM site_moves m WHERE (m.source_server_id=i.server_id OR m.target_server_id=i.server_id) AND m.state NOT IN ${ENDED_MOVE}) AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.status IN ('running','recovery_required','move_running','test_running','domain_running','edit_running','edit_waiting','heal_running') AND i.server_id IN (COALESCE((SELECT server_id FROM sites WHERE id=a.site_id),''),COALESCE(json_extract(a.details,'$.targetServerId'),''),COALESCE(json_extract(a.details,'$.sourceServerId'),''))) AND NOT EXISTS (SELECT 1 FROM restore_tests t WHERE t.server_id=i.server_id AND ${TEST_HELD}) AND NOT ${CLEANUP_HELD('i.server_id')} AND NOT ${LAUNCH_HELD('i.server_id')} AND NOT ${LANE_HELD('i.server_id')} AND NOT ${RESERVED('i.server_id','i.created_at')} ORDER BY i.created_at LIMIT 1`).get();
+    const job = db.prepare(`SELECT i.* FROM server_installs i WHERE i.status='queued' AND NOT EXISTS (SELECT 1 FROM server_installs r WHERE r.server_id=i.server_id AND r.status='running') AND NOT EXISTS (SELECT 1 FROM site_moves m WHERE (m.source_server_id=i.server_id OR m.target_server_id=i.server_id) AND m.state NOT IN ${ENDED_MOVE}) AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.status IN ('running','recovery_required','move_running','test_running','domain_running','edit_running','edit_waiting','heal_running','maintenance_running') AND i.server_id IN (COALESCE((SELECT server_id FROM sites WHERE id=a.site_id),''),COALESCE(json_extract(a.details,'$.targetServerId'),''),COALESCE(json_extract(a.details,'$.sourceServerId'),''))) AND NOT EXISTS (SELECT 1 FROM restore_tests t WHERE t.server_id=i.server_id AND ${TEST_HELD}) AND NOT ${CLEANUP_HELD('i.server_id')} AND NOT ${LAUNCH_HELD('i.server_id')} AND NOT ${LANE_HELD('i.server_id')} AND NOT ${EDIT_HELD('i.server_id')} AND NOT ${RESERVED('i.server_id','i.created_at')} ORDER BY i.created_at LIMIT 1`).get();
     if (job) db.prepare("UPDATE server_installs SET status='running',stage='connecting',started_at=? WHERE id=?").run(new Date().toISOString(), job.id);
     db.exec(look ? 'ROLLBACK' : 'COMMIT');
     return job;
