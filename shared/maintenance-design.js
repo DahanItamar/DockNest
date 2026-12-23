@@ -1,15 +1,19 @@
 import { cleanLine, cleanBlock } from './plain-text.js';
 
-export const MAINTENANCE_THEMES = Object.freeze(['split', 'centered', 'minimal', 'business', 'bold']);
+export const MAINTENANCE_GALLERY = Object.freeze([
+  ['business', 'Notice', 'A card and a contact box'], ['bold', 'Poster', 'Huge words on your color'], ['centered', 'Door sign', 'A sign hung on the door'], ['letter', 'Letter', 'A short note from you'],
+  ['status', 'Status board', 'What is paused'], ['terminal', 'Terminal', 'For developer tools'], ['split', 'Split', 'Words beside a drawing'], ['minimal', 'Quiet', 'Only your words'],
+].map(([id, name, note]) => Object.freeze({ id, name, note })));
+export const MAINTENANCE_THEMES = Object.freeze(MAINTENANCE_GALLERY.map(theme => theme.id));
 export const MAINTENANCE_LIMITS = Object.freeze({ title: 150, message: 1000, lines: 20, businessName: 80, email: 254, phone: 40, statusUrl: 300 });
 export const maintenanceDefaultText = Object.freeze({
   en: Object.freeze({ title: "We'll be back soon", message: "We're doing some maintenance. Please check back shortly." }),
   he: Object.freeze({ title: 'נחזור בקרוב', message: 'האתר נמצא כרגע בתחזוקה. אפשר לנסות שוב בעוד זמן קצר.' }),
 });
-export const maintenanceDefaults = Object.freeze({ ...maintenanceDefaultText.en, color: '#5E35B1', template: 'split', mode: 'light', typeScale: 'balanced', language: 'auto', businessName: '', logo: null, logoPlate: 'auto', email: '', phone: '', statusUrl: '' });
+export const maintenanceDefaults = Object.freeze({ ...maintenanceDefaultText.en, color: '#5E35B1', template: 'split', custom: null, mode: 'light', typeScale: 'balanced', language: 'auto', businessName: '', logo: null, logoPlate: 'auto', email: '', phone: '', statusUrl: '' });
 export const MAINTENANCE_CHOICES = Object.freeze({ template: MAINTENANCE_THEMES, mode: ['light', 'dark', 'auto'], typeScale: ['balanced', 'bold'], language: ['auto', 'en', 'he'], logoPlate: ['auto', 'light', 'dark'] });
 const LAYOUT_THEMES = Object.freeze({ studio: 'split', editorial: 'centered', compact: 'minimal' });
-const THEME_LAYOUTS = Object.freeze({ split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact' });
+const THEME_LAYOUTS = Object.freeze({ split: 'studio', centered: 'editorial' });
 
 const keepJoinedEmoji = clean => text => String(text ?? '').split(/(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})/u).map(clean).join('\u200D');
 export const maintenanceLine = keepJoinedEmoji(cleanLine);
@@ -38,6 +42,7 @@ export function maintenanceStatusUrl(value) {
   return url.href.length <= MAINTENANCE_LIMITS.statusUrl ? url.href : null;
 }
 
+export const CUSTOM_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const onlyText = value => (typeof value === 'string' ? value : '');
 export function maintenanceDesign(value) {
@@ -48,7 +53,7 @@ export function maintenanceDesign(value) {
   return {
     title: text('title', maintenanceLine, MAINTENANCE_LIMITS.title), message: text('message', maintenanceBlock, MAINTENANCE_LIMITS.message),
     color: /^#[0-9a-f]{6}$/i.test(onlyText(source.color)) ? source.color.toUpperCase() : d.color,
-    template: choice('template'), mode: choice('mode'), typeScale: choice('typeScale'), language: choice('language'),
+    template: choice('template'), custom: CUSTOM_ID.test(onlyText(given.custom)) ? given.custom : null, mode: choice('mode'), typeScale: choice('typeScale'), language: choice('language'),
     businessName: cut(maintenanceLine(onlyText(given.businessName)), MAINTENANCE_LIMITS.businessName),
     logo: /^[0-9a-f]{64}$/.test(onlyText(given.logo)) ? given.logo : null, logoPlate: choice('logoPlate'),
     email: maintenanceEmail(onlyText(given.email)) ?? '', phone: maintenancePhone(onlyText(given.phone)) ?? '', statusUrl: maintenanceStatusUrl(onlyText(given.statusUrl)) ?? '',
@@ -56,7 +61,7 @@ export function maintenanceDesign(value) {
 }
 export function normalizeMaintenance(value) {
   const { title, message, color, template, typeScale } = maintenanceDesign(value);
-  return { title, message, color, layout: THEME_LAYOUTS[template], theme: 'light', typeScale: template === 'bold' ? 'bold' : typeScale };
+  return { title, message, color, layout: THEME_LAYOUTS[template] ?? 'compact', theme: 'light', typeScale: template === 'bold' ? 'bold' : typeScale };
 }
 export function storedMaintenance(design) {
   const { title: _title, message: _message, color: _color, ...v2 } = design;

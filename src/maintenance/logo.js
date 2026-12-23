@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
 
 export const LOGO_LIMITS = Object.freeze({ bytes: 102_400, side: { min: 16, max: 1200 }, scans: 20 });
+export const PICTURE_SIDE = 1920;
 export const LOGO_MESSAGES = Object.freeze({
   type: 'Use a PNG, JPEG or WebP picture.',
   bytes: 'The logo is larger than 100 KB.',
@@ -11,12 +12,13 @@ export const LOGO_MESSAGES = Object.freeze({
   jpeg: 'This JPEG type is not supported. Save it as PNG.',
   damaged: 'The picture is damaged or cut short.',
 });
+export const PICTURE_MESSAGES = Object.freeze({ ...LOGO_MESSAGES, bytes: 'The picture is larger than 100 KB.', side: `The picture must be between 16 and ${PICTURE_SIDE} pixels on each side.` });
 export class LogoRefused extends Error {
-  constructor(reason) { super(LOGO_MESSAGES[reason]); this.reason = reason; this.status = reason === 'bytes' ? 413 : 400; }
+  constructor(reason, messages = LOGO_MESSAGES) { super(messages[reason]); this.reason = reason; this.status = reason === 'bytes' ? 413 : 400; }
 }
 const refuse = reason => { throw new LogoRefused(reason); };
 const need = (condition, reason = 'damaged') => { if (!condition) refuse(reason); };
-const checkSides = (width, height) => need([width, height].every(side => side >= LOGO_LIMITS.side.min && side <= LOGO_LIMITS.side.max), 'side');
+const checkSides = (width, height, max) => need([width, height].every(side => side >= LOGO_LIMITS.side.min && side <= max), 'side');
 
 function isSideways(tiff) {
   const order = tiff.toString('latin1', 0, 2);
@@ -38,7 +40,7 @@ function isWholePicture({ width, height, depth, color, interlaced }, data) {
   const expected = (interlaced ? ADAM7 : WHOLE).reduce((sum, [left, top, across, down]) => sum + Math.ceil((height - top) / down) * (1 + Math.ceil(Math.ceil((width - left) / across) * depth * PNG_CHANNELS[color] / 8)), 0);
   try { const { buffer, engine } = inflateSync(data, { maxOutputLength: expected, info: true }); return buffer.length === expected && engine.bytesWritten === data.length; } catch { return false; }
 }
-function cleanPng(input) {
+function cleanPng(input, max) {
   const kept = [PNG_START], picture = [];
   let at = 8, header = null, colors = 0, transparent = false, data = 'before';
   for (;;) {
@@ -52,7 +54,7 @@ function cleanPng(input) {
       if (type === 'IHDR') {
         need(!header && size === 13);
         header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], color: body[9], interlaced: body[12] === 1 };
-        checkSides(header.width, header.height);
+        checkSides(header.width, header.height, max);
         need(PNG_DEPTHS[header.color]?.includes(header.depth) && body[10] === 0 && body[11] === 0 && body[12] <= 1);
       } else if (type === 'PLTE') {
         need(!colors && !transparent && data === 'before' && ![0, 4].includes(header.color) && size > 0 && size % 3 === 0 && size <= 768);
@@ -99,7 +101,7 @@ function scanEnd(input, start) {
   }
   return refuse('damaged');
 }
-function cleanJpeg(input) {
+function cleanJpeg(input, max) {
   const parts = [];
   let at = 2, frame = null, scans = 0, jfif = false, adobe = null;
   for (;;) {
@@ -126,7 +128,7 @@ function cleanJpeg(input) {
       need(!frame && size >= 11 && size === 8 + 3 * body[5]);
       need(body[0] === 8 && [1, 3].includes(body[5]), 'jpeg');
       frame = { height: body.readUInt16BE(1), width: body.readUInt16BE(3), parts: body[5] };
-      checkSides(frame.width, frame.height);
+      checkSides(frame.width, frame.height, max);
       for (let part = 0; part < frame.parts; part++) { const sampling = body[7 + part * 3]; need([sampling >> 4, sampling & 15].every(value => value >= 1 && value <= 4) && body[8 + part * 3] <= 3); }
       parts.push(segment);
     } else if (marker === 0xda) {
@@ -149,7 +151,7 @@ function webpPicture(type, body) {
   need(body.length > 10 && (body[0] & 1) === 0 && body.readUIntBE(3, 3) === 0x9d012a && body.readUIntLE(0, 3) >>> 5 <= body.length - 10);
   return { width: body.readUInt16LE(6) & 0x3fff, height: body.readUInt16LE(8) & 0x3fff };
 }
-function cleanWebp(input) {
+function cleanWebp(input, max) {
   const end = input.readUInt32LE(4) + 8;
   need(end >= 20 && end <= input.length);
   let at = 12, canvas = null, alpha = null, picture = null;
@@ -163,14 +165,14 @@ function cleanWebp(input) {
       need(at === 12 && size === 10);
       if (body[0] & 2) refuse('animated');
       canvas = { width: body.readUIntLE(4, 3) + 1, height: body.readUIntLE(7, 3) + 1 };
-      checkSides(canvas.width, canvas.height);
+      checkSides(canvas.width, canvas.height, max);
     }
     if (type === 'ALPH') { need(canvas && !alpha && !picture && size > 1); alpha = body; }
     if (type === 'VP8 ' || type === 'VP8L') { need(!picture); picture = { type, body, ...webpPicture(type, body) }; }
     at += 8 + size + (size % 2);
   }
   need(picture);
-  checkSides(picture.width, picture.height);
+  checkSides(picture.width, picture.height, max);
   if (alpha) need((alpha[0] & 3) === 1 || ((alpha[0] & 3) === 0 && alpha.length === 1 + picture.width * picture.height));
   need(!canvas || (canvas.width === picture.width && canvas.height === picture.height));
   const chunks = [webpChunk(picture.type, picture.body)];
@@ -190,11 +192,15 @@ function cleanerFor(input) {
   if (input.length >= 12 && input.toString('latin1', 0, 4) === 'RIFF' && input.toString('latin1', 8, 12) === 'WEBP') return cleanWebp;
   return refuse('type');
 }
-export function cleanLogo(input) {
+function clean(input, max) {
   need(Buffer.isBuffer(input), 'type');
   const file = Buffer.from(input);
   need(file.length <= LOGO_LIMITS.bytes, 'bytes');
-  const logo = cleanerFor(file)(file);
+  const logo = cleanerFor(file)(file, max);
   need(logo.bytes.length <= LOGO_LIMITS.bytes, 'bytes');
   return { ...logo, sha256: createHash('sha256').update(logo.bytes).digest('hex') };
+}
+export const cleanLogo = input => clean(input, LOGO_LIMITS.side.max);
+export function cleanPicture(input) {
+  try { return clean(input, PICTURE_SIDE); } catch (error) { throw error instanceof LogoRefused ? new LogoRefused(error.reason, PICTURE_MESSAGES) : error; }
 }

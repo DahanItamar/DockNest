@@ -594,7 +594,7 @@ def deploy_maintenance_dir(d,state,n):
     mdir.mkdir(parents=True,exist_ok=True,mode=0o755)
     content=__import__('base64').b64decode(n.get('maintenanceHtml') or '')
     if content:
-        if len(content)>256*1024:raise ValueError('Maintenance asset exceeds size limit')
+        if len(content)>512*1024:raise ValueError('Maintenance asset exceeds size limit')
         (mdir/'maintenance.html').write_bytes(content);os.chmod(mdir/'maintenance.html',0o644)
     return mdir
 def deploy_restore(req):

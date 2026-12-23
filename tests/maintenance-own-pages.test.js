@@ -62,7 +62,7 @@ test('turning on with the newest page, saving the page and set up send the page 
 test('a page that cannot be made is named for its app only and never reported as a server that is down', async t => {
   t.mock.method(console, 'error', () => {});
   const { own, plain } = threeApps(), logo = 'a'.repeat(64);
-  db.exec('PRAGMA ignore_check_constraints=ON'); db.prepare("INSERT INTO maintenance_logos VALUES(?,'image/png',16,16,?,?)").run(logo, Buffer.alloc(200_000), at()); db.exec('PRAGMA ignore_check_constraints=OFF');
+  db.exec('PRAGMA ignore_check_constraints=ON'); db.prepare("INSERT INTO maintenance_logos VALUES(?,'image/png',16,16,?,?)").run(logo, Buffer.alloc(320_000), at()); db.exec('PRAGMA ignore_check_constraints=OFF');
   named('app', own.siteId, 'Only this app', { logo });
   assert.deepEqual([...(await currentPages([own.siteId, plain.siteId])).keys()], [plain.siteId]);
   await send('POST', '/maintenance/publish', {}); await settle();

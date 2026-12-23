@@ -18,12 +18,38 @@ function readableOn(color, towards, backgrounds) {
   }
   return towards;
 }
+const TERMINAL = Object.freeze({ page: '#0D1117', card: '#161B22', text: '#E6EDF3', muted: '#9DA7B3', line: '#30363D' });
+const inked = (page, text) => ({ page, card: page, text, muted: text, line: text, title: text, detail: text, button: text, buttonText: textOn(text) });
 export function maintenancePalette(accent, template, scheme) {
+  if (template === 'terminal') return { ...TERMINAL, title: TERMINAL.text, detail: readableOn(accent, '#FFFFFF', [TERMINAL.page, TERMINAL.card]), button: accent, buttonText: textOn(accent) };
   const dark = scheme === 'dark';
-  if (template === 'bold' && !dark) {
-    const text = textOn(accent);
-    return { page: accent, card: accent, text, muted: text, line: text, title: text, detail: text, button: text, buttonText: textOn(text) };
-  }
+  if (template === 'bold' && !dark) return inked(accent, textOn(accent));
   const base = dark ? DARK : LIGHT, detail = readableOn(accent, dark ? '#FFFFFF' : '#000000', [base.page, base.card]);
   return { ...base, title: template === 'bold' ? detail : base.text, detail, button: accent, buttonText: textOn(accent) };
 }
+
+export function readableGradient(from, to) {
+  const way = Array.from({ length: 65 }, (_, at) => mix(from, to, at / 64));
+  const [light, dark] = [['#FFFFFF', '#000000'], ['#000000', '#FFFFFF']].map(([text, over]) => {
+    let shade = 0;
+    while (shade < 100 && !way.every(color => contrastRatio(text, mix(color, over, shade / 100)) >= MIN_CONTRAST + 0.05)) shade++;
+    return { text, shade, from: mix(from, over, shade / 100), to: mix(to, over, shade / 100) };
+  });
+  return light.shade <= dark.shade ? light : dark;
+}
+const CLEAR = 0.8;
+export function lookPalette({ background, card }, accent, scheme) {
+  const plain = maintenancePalette(accent, 'split', scheme);
+  const page = {
+    plain: () => plain,
+    color: () => { const color = background.color === 'accent' ? accent : background.color; return inked(color, textOn(color)); },
+    gradient: () => { const { from, text } = readableGradient(background.from, background.to); return inked(from, text); },
+    picture: () => (background.shade === 'dark' ? inked(DARK.page, '#FFFFFF') : inked(LIGHT.page, '#000000')),
+  }[background.type]();
+  if (card === 'none') return { page, box: null };
+  const behind = card === 'solid' ? [plain.card] : ['#000000', '#FFFFFF'].map(back => mix(back, plain.card, CLEAR));
+  const surface = card === 'solid' ? plain.card : plain.card + Math.round(CLEAR * 255).toString(16).toUpperCase();
+  return { page, box: { ...plain, detail: readableOn(accent, scheme === 'dark' ? '#FFFFFF' : '#000000', behind), behind, surface } };
+}
+
+export const cssVariables = (palette, scheme, plate) => `color-scheme:${scheme};--page:${palette.page};--card:${palette.card};--text:${palette.text};--muted:${palette.muted};--line:${palette.line};--title:${palette.title};--detail:${palette.detail};--button:${palette.button};--button-text:${palette.buttonText};--plate:${plate ?? 'transparent'};--plate-space:${plate ? '8px' : '0'}`;
