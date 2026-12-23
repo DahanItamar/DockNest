@@ -215,7 +215,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(back)setTimeout(()=>{if([from,document.body].includes(document.activeElement))(opener.current?.isConnected?opener.current:view.current)?.focus?.()},0);
  })}
  useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
- const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null);
+ const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null),focusLater=useRef(0);
  const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null);
  tNow.current=t;
  const userPanned=()=>!!spot.current&&spot.current.t!==tNow.current,nodeEl=key=>[...(view.current?.querySelectorAll('[data-node]')||[])].find(n=>n.dataset.node===key);
@@ -250,10 +250,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const key=held.sel?.type==='node'?held.sel.key:'',at=key.indexOf(':');
    setSel(!key||stillThere(key.slice(0,at),key.slice(at+1))?held.sel:null);
   }
-  if(focus){const from=findOpener.current;setTimeout(()=>(from?.isConnected&&from!==document.body?from:document.querySelector('[data-find]')||view.current)?.focus?.({preventScroll:true}),0)}
+  if(focus){const from=findOpener.current;clearTimeout(focusLater.current);focusLater.current=setTimeout(()=>(from?.isConnected&&from!==document.body?from:document.querySelector('[data-find]')||view.current)?.focus?.({preventScroll:true}),0)}
  }
  function holdPanel(then){
   keepNote(()=>{
+   clearTimeout(focusLater.current);
    const held=panel&&!peek?.details?{panel,sel}:peek?finder?.held||peek.before.held:sel?{panel,sel}:finder?.held||null;
    if(panel){setPanel(null);setGhost(null);setSel(null)}
    setPeek(p=>detailsPeek(p,false));
@@ -314,14 +315,14 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   endFind({focus:false,reopen:false});setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
  },[peek,panel,flow,aflow,gflow,shFlow]);
  useEffect(()=>{
-  if(!peek||stillThere(peek.item.type,peek.item.id))return;
+  if(!peek||noteDirty.current||stillThere(peek.item.type,peek.item.id))return;
   const name=peek.item.name;endFind();setNote(name+' was removed.');
  },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
  useEffect(()=>{
   if(!['server','storage','domain','site','alert','down'].includes(panel?.kind))return;
   if(panelThere(panel)){lastSeen.current={panel,name:panel.name||(panel.kind==='domain'?panel.id:panel.kind==='alert'?alerts.nodes.find(n=>n.id===panel.id)?.name:(panel.kind==='site'?byId.sites:panel.kind==='server'?byId.servers:byId.storage)[panel.id]?.name)};return}
   const name=lastSeen.current?.panel===panel&&lastSeen.current.name;
-  if(!name)return;
+  if(!name||noteDirty.current)return;
   setPanel(p=>p===panel?null:p);setNote(name+' was removed.');
   setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
  },[panel,byId,targets,canAlert,alerts.nodes,dom.view,domRows]);

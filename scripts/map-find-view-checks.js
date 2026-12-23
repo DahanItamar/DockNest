@@ -207,6 +207,22 @@ export function viewChecks({open,stored,canvas,box,matches,layerChecked,find,don
     await context.close();
    }
   }],
+  ['a search that starts right after Done keeps the focus on a slow computer',async()=>{
+   const {context,page}=await open();
+   await find(page,'blog');await matches(page).getByRole('option').first().click();await settle(page);
+   await page.evaluate(()=>{
+    const start=window.setTimeout,stop=window.clearTimeout,held=new Map();
+    window.setTimeout=(run,ms,...rest)=>{if(ms)return start(run,ms,...rest);held.set(-held.size-1,run);return -held.size};
+    window.clearTimeout=id=>held.delete(id)||stop(id);
+    window.runHeld=()=>{for(const run of held.values())run();held.clear()};
+   });
+   await done(page).click();await find(page,'blog');
+   await page.evaluate(()=>window.runHeld());
+   assert.equal(await box(page).evaluate(e=>e===document.activeElement),true,'the find box keeps the focus');
+   await page.keyboard.press('Enter');
+   await page.locator(node(ids.blog)+'.found:focus').waitFor();
+   await context.close();
+  }],
   ['positions of a collapsed group survive the temporary view',async()=>{
    const {context,page}=await open();
    await collapse(page,'Media');
