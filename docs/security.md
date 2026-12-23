@@ -315,5 +315,11 @@ that copy from doing harm. Details are in [restore-tests.md](restore-tests.md) a
 - **Clean-up.** Everything a test creates is journalled on the manager and on the test server and removed afterwards.
   A reaper on the test server removes leftovers if the manager is down. A test that cannot clean up blocks only its
   test server and raises an alert.
+- **If this goes down.** The Map's view of losing a server or a storage destination (`GET /api/impact`) is computed from
+  saved data, writes nothing and contacts no server or storage; the only outside call is a DNS lookup of saved host
+  names. Administrators see both kinds. Operators see server loss only, with the names of the destinations that keep
+  the backups, but without the state of the recovery kit and without where DockNest runs; where a result depends on
+  that, it says to ask an administrator. No answer holds a host, an address or a path. It is limited to 20 checks a
+  minute.
 - **Storage report.** The report is computed from backup metadata, reads no backup data and calls no app server.
   Only administrators can read it, and it never includes storage paths.

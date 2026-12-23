@@ -455,3 +455,23 @@ test('changing where a server is forgets what a scan of the old address proved',
   assert.equal(routingOf(lost), null);
   assert.equal(dockServerId(), null);
 });
+
+test('300 apps with 50,000 backups are answered within the time budget', async () => {
+  const { lost, home, here, nas } = world();
+  const apps = Array.from({ length: 300 }, (_, index) => addSite('app-' + index, index % 2 ? home : lost, { config: { services: [] } })), pad = 'x'.repeat(2000);
+  const put = { job: db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','done',?)"), backup: db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,1,?,?,0,1,?)'), copy: db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,'verified',?,?,?)") };
+  const manifest = JSON.stringify({ containers: [{ Name: '/app', Config: { Env: [pad] } }] });
+  db.exec('BEGIN');
+  for (let index = 0; index < 50_000; index++) {
+    const siteId = apps[index % 300], backupId = `b-${index}`, at = ago(2 + Math.floor(index / 300) * 24);
+    put.job.run(`j-${index}`, siteId, at);
+    put.backup.run(backupId, siteId, `j-${index}`, at, `sftp:${here}:/b/${backupId}.enc`, 'a'.repeat(64), manifest, at);
+    put.copy.run(backupId, nas, `sftp:${nas}:/b/${backupId}.enc`, at, at, at);
+  }
+  db.exec('COMMIT');
+  for (const [name, read] of [['server', () => serverImpact(lost)], ['storage', () => storageImpact(here)]]) {
+    const started = performance.now(), view = await read(), took = performance.now() - started;
+    assert.equal(view.counts.recoverable, name === 'server' ? 150 : 300, name);
+    assert.ok(took < 2000, `${name} took ${Math.round(took)} ms`);
+  }
+});

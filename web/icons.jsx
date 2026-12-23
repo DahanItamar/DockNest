@@ -11,3 +11,4 @@ export {IconPencil as Pencil,IconArrowBackUp as Undo} from '@tabler/icons-react'
 export {IconSettings as Settings} from '@tabler/icons-react';
 export {IconKey as Key,IconCopy as Copy,IconBan as Ban,IconClockX as ClockX,IconCalendar as Calendar} from '@tabler/icons-react';
 export {IconFolders as Folders,IconArrowsMinimize as ArrowsMinimize,IconArrowsMaximize as ArrowsMaximize} from '@tabler/icons-react';
+export {IconHelpCircle as HelpCircle} from '@tabler/icons-react';

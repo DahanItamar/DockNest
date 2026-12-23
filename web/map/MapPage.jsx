@@ -44,6 +44,7 @@ import './map.css';
 import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList} from './attention.js';
 import {peekFor,peekedView,nodeKey} from './peek.js';
 import {buildIndex,slashOpens} from './find/find-model.js';
+import {DownPanel,DownEntry} from './down/DownPanel.jsx';
 import {FindBox,FindField,AttentionStep,AttentionButton,AttentionList} from './find/FindBox.jsx';
 
 const bytes=v=>v?formatBytes(v):'';
@@ -202,8 +203,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const keepNote=go=>{if(noteDirty.current){setLeaving({note:true,go});return}setDraft(null);go()};
  function openPanel(p,el){
   if(p.kind==='site'&&isCollapsedId(p.id)){toggleGroup(groupIdOf(p.id));return}
-  const show=()=>{opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});setPanel(p)};
-  if((panel?.kind===p.kind&&panel.id===p.id)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
+  const show=()=>{opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});else if(p.kind==='down')setSel({type:'node',key:p.scope+':'+p.id});setPanel(p)};
+  if((panel?.kind===p.kind&&panel.id===p.id&&panel.scope===p.scope)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
  }
  function closePanel(back=true){keepNote(()=>{setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0)})}
  useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
@@ -657,6 +658,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const sv=byId.servers[panel.id],c=sv.capabilities||{},mine=sites.filter(x=>x.serverId===sv.id).length,free=bytes(c.freeBytes);
    const nginx=c.nginx===undefined?undefined:(c.nginx?.installed??!!c.nginx),certbot=c.certbot===undefined?undefined:(c.certbot?.installed??!!c.certbot);
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={sv.name} icon={<IconServer size={20} stroke={1.5} aria-hidden="true"/>} sub={<>{serverStatus(sv)}{c.nas?.kind&&<NasLabel kind={c.nas.kind}/>}</>} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenServer?.(sv)}>Open server</button>}>
+    {canDomains&&<DownEntry onOpen={()=>openPanel({kind:'down',scope:'server',id:sv.id},opener.current)}/>}
     {canMove&&c.nas?.kind&&<NasReadiness api={api} server={sv} onSessionExpired={onSessionExpired}/>}
     <section className="map-sec"><h3 className="map-group-title">Details</h3><Defs rows={[['Address',<Val text={sv.host} label="address"/>],['SSH','Port '+sv.port+', user '+sv.username],sv.hostKey&&['Host key',<Val text={sv.hostKey} label="host key">{String(sv.hostKey).replace(/^SHA256:/,'').slice(0,16)+'…'}</Val>],(c.os||c.osName)&&['System',c.os||c.osName],c.architecture&&['Architecture',c.architecture],!c.nas&&['Docker',c.dockerVersion||c.docker||'Not checked yet'],tool('Compose','compose',c.composeVersion===null?false:c.composeVersion,sv),tool('nginx','nginx',nginx,sv),tool('Certbot','certbot',certbot,sv),(free||c.totalBytes)&&['Disk',free?free+' free'+(c.totalBytes?' of '+bytes(c.totalBytes):''):bytes(c.totalBytes)+' total'],['Apps',String(mine)]]}/></section>
     {canMove&&running.id===sv.id&&running.list.length>0&&<section><h3 className="map-group-title">Launches</h3><ul className="map-rows">{running.list.map(x=><LaunchRow key={x.id} item={x} onOpen={e=>{opener.current=e.currentTarget;setPanel(null);setFlow({kind:'launch-open',serverId:sv.id,launchId:x.id})}}/>)}</ul></section>}
@@ -664,6 +666,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     {canMove&&<section className="map-sec"><h3 className="map-group-title">Tools</h3><span className="link-row"><button type="button" className="link-action" onClick={e=>openPanel({kind:'add-server',id:sv.id},e.currentTarget)}>Add an app found here</button></span></section>}
     {alertsOn&&<SourceAlerts source={{kind:'server',id:sv.id,name:sv.name}} rules={alerts.rules} nodes={alerts.nodes} onEdit={editRule} onAdd={pickChannel}/>}
    </SidePanel>;
+  }
+  if(panel.kind==='down'){
+   const storageLost=panel.scope==='storage',node=storageLost?byId.storage[panel.id]:byId.servers[panel.id];
+   if(!node)return null;
+   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} sites={sites} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={id=>openPanel({kind:'site',id},opener.current)} onDomain={r=>openPanel({kind:'domain',id:r.domain},opener.current)} onServer={id=>openPanel({kind:'down',scope:'server',id},opener.current)} onClose={close}/>;
   }
   if(panel.kind==='docknest'&&alertsOn){
    const src={kind:'docknest',id:null,name:'DockNest'};
@@ -684,12 +691,13 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=here.map(lastBackup).filter(b=>b?.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={t.name} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenStorage?.(t)}>Open storage</button>}>
     <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',storageMark(t)&&!t.needsReconnect?storageMark(t):storageReason(t)||(t.status==='connected'?'Connected':'Not checked yet')],!t.needsReconnect&&t.lastTestFailedAt&&['Test failed',when(t.lastTestFailedAt)],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
+    <DownEntry onOpen={()=>openPanel({kind:'down',scope:'storage',id:t.id},opener.current)}/>
     <section><h3 className="map-group-title">Backed up here</h3>{here.length?<ul className="map-plain">{here.map(x=><li key={x.id}>{x.name}</li>)}</ul>:<p className="map-caption">No apps back up here yet.</p>}</section>
    </SidePanel>;
   }
   return null;
  }
- const panelKey=!panel?null:panel.kind==='alert'?'alert:'+panel.id:panel.kind==='docknest'?'docknest:root':['server','site','storage','domain'].includes(panel.kind)?panel.kind+':'+panel.id:null;
+ const panelKey=!panel?null:panel.kind==='alert'?'alert:'+panel.id:panel.kind==='docknest'?'docknest:root':panel.kind==='down'?panel.scope+':'+panel.id:['server','site','storage','domain'].includes(panel.kind)?panel.kind+':'+panel.id:null;
  const ends=[...layout.paths.map(p=>['w'+p.id,'server:'+p.serverId,'site:'+p.id]),...layout.backupPaths.map(p=>['b'+p.id,'site:'+p.id,'storage:'+p.storageId]),...layout.linkPaths.map(p=>['l'+p.id,'site:'+p.a,'site:'+p.b]),...layout.domainPaths.filter(p=>p.serverId||p.parentId).map(p=>['d'+p.id,'domain:'+p.id,p.parentId?'domain:'+p.parentId:'server:'+p.serverId]),...layout.rulePaths.map(p=>['r'+p.id,p.sourceKind&&p.sourceKind!=='docknest'?p.sourceKind+':'+p.sourceId:'docknest:root','alert:'+p.channelId])];
  const actKey=hot||(sel?.type==='node'?sel.key:null),actLine=!hot&&sel?.type==='line'?sel.id:null,lit=new Set(),litNodes=new Set();
  if(actLine){const e=ends.find(x=>x[0]===actLine);if(e){lit.add(e[0]);litNodes.add(e[1]);litNodes.add(e[2])}}
