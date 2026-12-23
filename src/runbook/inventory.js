@@ -9,7 +9,9 @@ import { appsWithLoginNotes, openLoginNotes } from './login-notes.js';
 import { serverLinksView } from '../server-links.js';
 import { keysView } from '../keys-safe/padlock.js';
 import { recoveryBySite } from '../restore-tests/views.js';
-import { loadChain, ChainError } from '../incremental.js';
+import { loadChain, verifyChainLinks, ChainError } from '../incremental.js';
+import { goodPath, verifiedCopies } from '../artifact-journal.js';
+import { excludedFrom, lockedSite } from '../engine.js';
 import { notesByApp } from '../app-notes.js';
 
 const json = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
@@ -33,12 +35,14 @@ function storageTarget(row, logins) {
   return mode === 's3' ? { ...base, accessKeyId: opened.accessKeyId, secretAccessKey: opened.secretAccessKey } : { ...base, ...(opened.password ? { password: opened.password } : { privateKey: opened.privateKey }) };
 }
 
-function chainOf(backupId) {
-  let members;
-  try { members = loadChain(backupId); } catch (error) { if (error instanceof ChainError) return { broken: true }; throw error; }
-  if (members.length < 2) return null;
-  const locations = members.map(member => locationOf(member.path));
-  return locations.every(Boolean) ? { locations } : { broken: true };
+function usableFiles(backupId) {
+  try {
+    return verifyChainLinks(loadChain(backupId)).map(member => {
+      const main = goodPath(member);
+      if (!main || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
+      return [main, ...verifiedCopies(member.id).map(copy => copy.path)].map(locationOf).find(location => location && db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(location.targetId)) ?? null;
+    });
+  } catch (error) { if (error instanceof ChainError) return null; throw error; }
 }
 
 function dumpedContainers(manifest) {
@@ -46,14 +50,23 @@ function dumpedContainers(manifest) {
   return (manifest.consistency?.services ?? []).filter(item => item?.method === 'online logical dump' && names.has(item.container)).map(item => names.get(item.container));
 }
 
-function newestBackup(siteId) {
-  const row = db.prepare('SELECT id,captured_at,path,manifest FROM backups WHERE site_id=? ORDER BY captured_at DESC,rowid DESC LIMIT 1').get(siteId);
-  if (!row) return null;
+function newestUsable(siteId) {
+  const ids = db.prepare('SELECT id FROM backups WHERE site_id=? ORDER BY captured_at DESC,rowid DESC').all(siteId).map(row => row.id);
+  for (const [skipped, backupId] of ids.entries()) {
+    const files = usableFiles(backupId);
+    if (files) return { backup: { ...describeBackup(backupId, files), newest: skipped === 0 }, unusable: false };
+  }
+  return { backup: null, unusable: ids.length > 0 };
+}
+
+function describeBackup(backupId, files) {
+  const row = db.prepare('SELECT id,captured_at,manifest FROM backups WHERE id=?').get(backupId);
   const manifest = json(row.manifest, {}), evidence = Object.values(backupVerification(row.id)).find(item => item.method === TEST_METHOD && item.status === 'passed');
-  const location = locationOf(row.path), chain = chainOf(row.id);
+  const location = files.at(-1), chained = files.length > 1, whole = files.every(Boolean), leftOut = excludedFrom(manifest);
   return {
     id: row.id, capturedAt: row.captured_at, location, fileName: location ? location.path.split('/').at(-1) : null,
-    chain: chain?.locations ?? null, chainBroken: Boolean(chain?.broken),
+    chain: chained && whole ? files : null, chainBroken: chained && !whole,
+    outside: { required: leftOut.filter(item => item.requiredForRestore).map(item => item.path), other: leftOut.filter(item => !item.requiredForRestore).map(item => item.path) },
     containers: (manifest.containers ?? []).map(container => ({ name: String(container.name ?? '').replace(/^\//, ''), image: container.image, mounts: (container.mounts ?? []).map(mount => ({ type: mount.type, destination: mount.destination })) })),
     dumps: dumpedContainers(manifest),
     verified: evidence ? { at: evidence.checkedAt, source: evidence.sourceRole === 'copy' ? 'copy' : 'main' } : null,
@@ -93,7 +106,7 @@ export function loadInventory({ logins = false, digestOnly = false } = {}) {
       schedule: policy ? { enabled: Boolean(policy.enabled), schedule: policy.schedule, timezone: policy.timezone } : null,
       lastTest: test ? { result: test.result, finishedAt: test.finished_at } : null,
       recoveryTime: times.has(site.id) ? (({ seconds, provenAt, stale, mayBeLow }) => ({ seconds, provenAt, stale, mayBeLow }))(times.get(site.id)) : null,
-      ...(digestOnly ? {} : { backup: newestBackup(site.id), ...appKeys(site.id) }),
+      ...(digestOnly ? {} : { ...newestUsable(site.id), locked: lockedSite(site.id), ...appKeys(site.id) }),
       ...(appNotes.has(site.id) ? { note: appNotes.get(site.id) } : {}),
       hasLoginNote: noted.has(site.id), ...(logins && notes.has(site.id) ? { loginNote: notes.get(site.id) } : {}),
     };

@@ -49,6 +49,25 @@ const backup = (siteId, containers, at) => {
   db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,1,?,?,0,1,?)').run(backupId, siteId, jobId, at, `sftp:${target}:/backups/BACKUP/web-1--${server}/${siteId}/backup_2026-11-19_03-00-00Z--${backupId}.tar.gz.enc`, 'c'.repeat(64), JSON.stringify({ formatVersion: 1, containers }), at);
   return { backupId, jobId };
 };
+const chained = (full, increment, chain) => {
+  const manifest = position => JSON.stringify({ ...JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(full.backupId).manifest), chain: { id: chain, position, ...(position ? { parentBackupId: full.backupId, parentSha256: 'c'.repeat(64) } : {}) } });
+  for (const [position, { backupId }] of [full, increment].entries()) {
+    db.prepare('INSERT INTO backup_chain_links VALUES(?,?,?,?,?)').run(backupId, position ? 'incremental' : 'full', chain, position ? full.backupId : null, position);
+    db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(manifest(position), backupId);
+  }
+};
+const copyOf = (backupId, targetId) => db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,'verified',?,?,?)").run(backupId, targetId, `sftp:${targetId}:/copies/BACKUP/copy--${backupId}.tar.gz.enc`, now(), now(), now());
+const secondTarget = () => {
+  const targetId = id();
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(targetId, 'Second storage', '198.51.100.20', 22, 'backup', 'ab'.repeat(32), 'password', seal('fixture-second'), '/copies', 1e12, 'connected', now(), now());
+  return targetId;
+};
+const pageOf = async (siteId, options = {}) => buildGuide(await loadInventory(), { version: '3.0.0', appIds: [siteId], ...options }).apps[0];
+const byHand = page => unfold(page.restore.independent.map(item => item.command).join('\n'));
+const retire = (siteId, targetId) => {
+  db.prepare('INSERT INTO site_archives VALUES(?,?)').run(siteId, now());
+  if (targetId) db.prepare('DELETE FROM storage_targets WHERE id=?').run(targetId);
+};
 const shopBackup = backup(shop, [{ name: '/shop-web', image: 'nginx:1.27', mounts: [{ type: 'bind', destination: '/usr/share/nginx/html' }] }, { name: '/shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }], '2026-11-19T03:00:00.000Z');
 backup(blog, [{ name: '/blog', image: 'ghost:5', mounts: [{ type: 'bind', destination: '/data' }] }], '2026-11-18T03:00:00.000Z');
 recordTestVerification(shopBackup.backupId, 'isolatedRestore', { status: 'passed' }, shopBackup.jobId);
@@ -188,13 +207,12 @@ test('keys safe: how many app keys the newest backup holds, and each missing key
   db.prepare('DELETE FROM app_keys').run();
 });
 
-test('an incremental backup: its whole chain is downloaded; a missing parent or a package not on storage leaves it to DockNest', async () => {
-  const chained = site('Chained', { kind: 'docker', containers: ['chained'], domains: [] });
+test('an incremental backup: its whole chain is downloaded; a package not on storage leaves it to DockNest; without its parent the full backup is used', async () => {
+  const siteId = site('Chained', { kind: 'docker', containers: ['chained'], domains: [] });
   const container = [{ name: '/chained', image: 'app:1', mounts: [] }];
-  const full = backup(chained, container, '2026-11-17T03:00:00.000Z'), increment = backup(chained, container, '2026-11-18T03:00:00.000Z');
-  db.prepare("INSERT INTO backup_chain_links VALUES(?,'full','chain-1',NULL,0)").run(full.backupId);
-  db.prepare("INSERT INTO backup_chain_links VALUES(?,'incremental','chain-1',?,1)").run(increment.backupId, full.backupId);
-  const restore = async () => buildGuide(await loadInventory(), { version: '3.0.0', appIds: [chained] }).apps[0].restore;
+  const full = backup(siteId, container, '2026-11-17T03:00:00.000Z'), increment = backup(siteId, container, '2026-11-18T03:00:00.000Z');
+  chained(full, increment, 'chain-1');
+  const restore = async () => (await pageOf(siteId)).restore;
   const whole = (await restore()).independent.map(item => item.command).join('\n');
   assert.equal(whole.match(/^docker run --rm --user 0:0 /gm).length, 2, 'the full backup and the increment');
   assert.match(whole, /decrypt-backup\.js --chain/);
@@ -202,11 +220,97 @@ test('an incremental backup: its whole chain is downloaded; a missing parent or 
   let page = await restore();
   assert.equal(page.independent, undefined, 'no commands when a package of the chain is not on a known storage destination');
   assert.match(page.note, /only DockNest can restore it/);
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run(`sftp:${target}:/backups/full--${full.backupId}.tar.gz.enc`, full.backupId);
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run(id(), increment.backupId);
   page = await restore();
-  assert.equal(page.independent, undefined, 'no commands when the parent backup is missing');
-  assert.match(page.note, /needs earlier backups of its chain/);
-  db.prepare('INSERT INTO site_archives VALUES(?,?)').run(chained, now());
+  assert.doesNotMatch(page.independent.map(item => item.command).join('\n'), /--chain/, 'the full backup alone when the parent of the newer one is missing');
+  assert.ok(page.steps.includes('Open Backups and choose the backup from 17 November 2026, 03:00 UTC. The newer ones cannot be used.'));
+  retire(siteId);
+});
+
+test('the guide uses the newest backup with a verified file, takes a copy when the main file cannot be used, and says when nothing is usable', async () => {
+  const siteId = site('Fallback', { kind: 'docker', containers: ['fallback'], domains: [] }), container = [{ name: '/fallback', image: 'app:1', mounts: [] }], second = secondTarget();
+  const older = backup(siteId, container, '2026-11-17T03:00:00.000Z'), newest = backup(siteId, container, '2026-11-18T03:00:00.000Z'), files = page => [older, newest].map(item => byHand(page).includes(item.backupId));
+  const verify = (item, value) => db.prepare('UPDATE backups SET verified=? WHERE id=?').run(value, item.backupId);
+  let page = await pageOf(siteId);
+  assert.deepEqual([files(page), page.lastBackup], [[false, true], '18 November 2026, 03:00 UTC']);
+  assert.ok(page.restore.steps.includes('Open Backups and choose the newest backup.'));
+  verify(newest, 0);
+  page = await pageOf(siteId);
+  assert.deepEqual([files(page), page.lastBackup], [[true, false], '17 November 2026, 03:00 UTC'], 'the newest one did not pass its check');
+  assert.ok(page.restore.steps.includes('Open Backups and choose the backup from 17 November 2026, 03:00 UTC. The newer ones cannot be used.'));
+  copyOf(newest.backupId, second);
+  page = await pageOf(siteId);
+  assert.deepEqual(files(page), [false, true]);
+  assert.match(byHand(page), /\/copies\/BACKUP\/copy--/, 'the copy, because the main file did not pass its check');
+  assert.ok(page.restore.steps.includes('Open Backups and choose the newest backup.'));
+  verify(newest, 1);
+  assert.doesNotMatch(byHand(await pageOf(siteId)), /\/copies\//, 'the main file when it is good');
+  db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(newest.backupId, 'gone', now());
+  assert.match(byHand(await pageOf(siteId)), /\/copies\/BACKUP\/copy--/, 'the copy when the main file was removed');
+  db.prepare('DELETE FROM backup_main_removed').run();
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run('/var/lib/docknest/backups/newest.tar.gz.enc', newest.backupId);
+  assert.match(byHand(await pageOf(siteId)), /\/copies\/BACKUP\/copy--/, 'the copy when the main file is not on storage this guide lists');
+  db.prepare("INSERT INTO retention_operations VALUES(?,'pending',?)").run(newest.backupId, now());
+  assert.deepEqual(files(await pageOf(siteId)), [true, false], 'never a backup that is being deleted');
+  db.prepare('DELETE FROM retention_operations').run();
+  db.prepare('DELETE FROM backup_copies').run();
+  for (const item of [older, newest]) verify(item, 0);
+  page = await pageOf(siteId);
+  assert.deepEqual([page.status, page.statusText, page.lastBackup, page.restore.independent, page.restore.note], ['unusable', 'None of its backups can be used now.', null, undefined, undefined]);
+  assert.deepEqual(page.restore.steps, ['None of its backups can be used now: each one is missing, damaged or not verified.', 'If the app still runs, make a new backup.', 'If it does not, run the storage check on the Storage page, then open this guide again.']);
+  const guide = buildGuide(await loadInventory(), { version: '3.0.0', appIds: [siteId] });
+  assert.equal(guide.fleet.apps[0].lastBackup, 'None that can be used');
+  retire(siteId, second);
+});
+
+test('a chain uses the good file of each of its packages', async () => {
+  const siteId = site('Chain copies', { kind: 'docker', containers: ['copies'], domains: [] }), container = [{ name: '/copies', image: 'app:1', mounts: [] }], second = secondTarget();
+  const full = backup(siteId, container, '2026-11-17T03:00:00.000Z'), increment = backup(siteId, container, '2026-11-18T03:00:00.000Z');
+  chained(full, increment, 'chain-copies');
+  copyOf(full.backupId, second);
+  db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(full.backupId);
+  const commands = byHand(await pageOf(siteId));
+  assert.match(commands, new RegExp(`/copies/BACKUP/copy--${full.backupId}`));
+  assert.match(commands, new RegExp(`/backups/BACKUP/\\S+--${increment.backupId}`));
+  db.prepare('DELETE FROM backup_copies').run();
+  assert.equal((await pageOf(siteId)).status, 'unusable', 'the later package is of no use without the full backup');
+  retire(siteId, second);
+});
+
+test('storage the backup leaves out is named before the app is started', async () => {
+  const siteId = site('Outside', { kind: 'docker', containers: ['outside'], domains: [] }), made = backup(siteId, [{ name: '/outside', image: 'app:1', mounts: [{ type: 'bind', destination: '/data' }] }], '2026-11-18T03:00:00.000Z');
+  const manifest = JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(made.backupId).manifest), save = value => db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, ...value }), made.backupId);
+  const required = { source: '/srv/outside', path: '/srv/outside/media', reason: 'Kept on the NAS', requiredForRestore: true }, cache = { source: '/srv/outside', path: '/srv/outside/cache', reason: 'Can be made again' };
+  save({ excludedPaths: [required, cache] });
+  let page = await pageOf(siteId), texts = page.restore.independent.map(item => item.text);
+  assert.deepEqual(texts.slice(-3), [
+    'Put these folders back yourself. The app needs them, and this backup does not hold them: /srv/outside/media. Do not start the app before they are there.',
+    'For your information: this backup also leaves out /srv/outside/cache. It is not marked as needed for a restore.',
+    'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.',
+  ]);
+  const before = page.restore.steps.findIndex(text => text.includes('/srv/outside/media'));
+  assert.ok(before > 0 && before < page.restore.steps.findIndex(text => text.startsWith('Choose Restore')), 'also before the restore with DockNest');
+  assert.ok(readText((await pdf({ apps: [siteId] })).bytes).includes('Do not start the app before they are there.'));
+  save({ backupPlan: { coverage: { excludedPaths: [cache] } } });
+  page = await pageOf(siteId); texts = page.restore.independent.map(item => item.text);
+  assert.ok(!texts.some(text => text.startsWith('Put these folders back')) && texts.some(text => text.includes('/srv/outside/cache')));
+  assert.ok(!page.restore.steps.some(text => text.includes('/srv/outside')));
+  retire(siteId);
+});
+
+test('a locked app: the steps with DockNest start with the review it needs', async () => {
+  const siteId = site('Locked', { kind: 'docker', containers: ['locked'], domains: [] }), lock = () => db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','capture',?)").run(id(), siteId, now());
+  lock();
+  assert.deepEqual((await pageOf(siteId)).restore.steps, ['Open DockNest and sign in.', 'Open Apps and choose Locked.', 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.', 'Make a backup first: there is none yet.']);
+  backup(siteId, [{ name: '/locked', image: 'app:1', mounts: [] }], '2026-11-18T03:00:00.000Z');
+  const steps = (await pageOf(siteId)).restore.steps;
+  assert.equal(steps[2], 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer. If it does not, use the steps without DockNest below.');
+  assert.ok(steps.findIndex(text => text.startsWith('Choose Restore')) > 2);
+  assert.match((await pageOf(siteId, { include: { commands: false } })).restore.steps[2], /If it does not, use the expert guide below\.$/);
+  db.prepare("UPDATE jobs SET status='failed' WHERE site_id=? AND status='recovery_required'").run(siteId);
+  assert.ok(!(await pageOf(siteId)).restore.steps.some(text => text.includes('Review recovery')));
+  retire(siteId);
 });
 
 test('only a change to the inventory routes compares the digest; other changes leave it alone', async () => {
@@ -294,8 +398,7 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   const full = backup(mixedSite, container('mixed'), '2026-11-19T03:00:00.000Z'), increment = backup(mixedSite, container('mixed'), '2026-11-20T03:00:00.000Z');
   db.prepare('UPDATE backups SET path=? WHERE id=?').run(`folder:${disk}:/docknest/BACKUP/web-1--${server}/${mixedSite}/backup_2026-11-19_03-00-00Z--${full.backupId}.tar.gz.enc`, full.backupId);
   db.prepare('UPDATE backups SET path=? WHERE id=?').run(`rclone:${drive}:/docknest/BACKUP/web-1--${server}/${mixedSite}/backup_2026-11-20_03-00-00Z--${increment.backupId}.tar.gz.enc`, increment.backupId);
-  db.prepare("INSERT INTO backup_chain_links VALUES(?,'full','chain-mixed',NULL,0)").run(full.backupId);
-  db.prepare("INSERT INTO backup_chain_links VALUES(?,'incremental','chain-mixed',?,1)").run(increment.backupId, full.backupId);
+  chained(full, increment, 'chain-mixed');
   db.prepare('INSERT INTO site_storage_copies VALUES(?,?,NULL,?)').run(onDisk.siteId, drive, now());
   db.prepare('INSERT INTO app_notes(site_id,body,review_by,updated_at,updated_by) VALUES(?,?,NULL,?,?)').run(onDisk.siteId, 'The photo disk is the grey one on the shelf.', now(), administrator);
 
