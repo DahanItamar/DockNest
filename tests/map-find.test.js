@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { buildIndex, search, slashOpens, normalize } from '../web/map/find/find-model.js';
-import { peekFor, peekedView, peekedLayer, nodeKey, openPeek, movedPeek, detailsPeek, ownChoice, changesView, needsExportView, exportPeek, peekSentences, peekLine, peekReturn } from '../web/map/peek.js';
+import { peekFor, peekedView, peekedLayer, nodeKey, openPeek, movedPeek, detailsPeek, ownChoice, changesView, peekSentences, peekLine, peekReturn } from '../web/map/peek.js';
 import { attentionList, appFacts, appProblems, storageReason, serverReason } from '../web/map/attention.js';
 import { ALL, NONE } from '../web/map/map-groups.js';
 
@@ -108,15 +108,12 @@ test('a choice made by hand ends that part of the temporary view and its sentenc
   assert.equal(ownChoice(null, 'layer'), null);
 });
 
-test('an export keeps the visible group filter and nothing else of the temporary view', () => {
-  const match = show({ type: 'group', id: 'g', name: 'Media' }), exporting = exportPeek(match, 'svg');
-  assert.equal(needsExportView(match), true);
-  assert.deepEqual(peekedView(saved, exporting), { collapsed: ['g'], filter: 'g' });
+test('the temporary view changes only the layer, filter and group it needs', () => {
+  assert.deepEqual(peekedView(saved, show({ type: 'group', id: 'g', name: 'Media' })), { collapsed: [], filter: 'g' });
   const storage = show({ type: 'storage', id: 't', name: 'Main' });
   assert.equal(peekedLayer('apps', storage), 'backups');
-  assert.equal(peekedLayer('apps', exportPeek(storage, 'png')), 'apps');
-  assert.deepEqual(peekedView(saved, exportPeek(storage, 'png')), saved);
-  assert.equal(needsExportView(null), false);
+  assert.equal(peekedLayer('apps', null), 'apps');
+  assert.deepEqual(peekedView(saved, storage), saved);
 });
 
 test('searching 300 apps and 300 domains stays far below a frame', () => {

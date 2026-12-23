@@ -42,7 +42,7 @@ import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,show
 import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
 import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList} from './attention.js';
-import {peekFor,openPeek,changesView,movedPeek,detailsPeek,ownChoice,needsExportView,exportPeek,peekedLayer,peekedView,peekSentences,peekLine,peekReturn,nodeKey} from './peek.js';
+import {peekFor,openPeek,changesView,movedPeek,detailsPeek,ownChoice,peekedLayer,peekedView,peekSentences,peekLine,peekReturn,nodeKey} from './peek.js';
 import {buildIndex,slashOpens} from './find/find-model.js';
 import {DownPanel,DownEntry} from './down/DownPanel.jsx';
 import {FindBox,FindField,AttentionStep,AttentionButton,AttentionList} from './find/FindBox.jsx';
@@ -203,10 +203,14 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const keepNote=go=>{if(noteDirty.current){setLeaving({note:true,go});return}setDraft(null);go()};
  function openPanel(p,el){
   if(p.kind==='site'&&isCollapsedId(p.id)){toggleGroup(groupIdOf(p.id));return}
-  const show=()=>{opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});else if(p.kind==='down')setSel({type:'node',key:p.scope+':'+p.id});setPanel(p)};
+  const found=peek&&!peek.details&&p.kind+':'+p.id===peek.key;
+  const show=()=>{if(found){setFinder(null);setPeek(p=>detailsPeek(p,true))}opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});else if(p.kind==='down')setSel({type:'node',key:p.scope+':'+p.id});setPanel(p)};
   if((panel?.kind===p.kind&&panel.id===p.id&&panel.scope===p.scope)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
  }
- function closePanel(back=true){keepNote(()=>{setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0)})}
+ function closePanel(back=true){keepNote(()=>{
+  if(back&&peek?.details){endFind({focus:false,closing:true});setTimeout(()=>{if(document.activeElement===document.body)(opener.current?.isConnected?opener.current:view.current)?.focus?.()},0);return}
+  setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0);
+ })}
  useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
  const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null);
  const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null);
@@ -222,21 +226,21 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(type==='group')return !groupData||groupList.some(g=>g.id===id&&g.siteIds.some(x=>byId.sites[x]));
   return type==='docknest';
  };
- const panelThere=p=>stillThere(p.scope||p.kind,p.id);
+ const panelThere=p=>p.kind==='domain'?!dom.view||!!domRows[p.id]:stillThere(p.scope||p.kind,p.id),lastSeen=useRef(null);
  const applyNow=useRef(null);
  function restoreView(){
   wantFocus.current=null;
   if(peek){
    const back=peekReturn(peek,{panned:userPanned()});
    setPeek(null);setSel(back.sel);
-   if(back.position){mode.current=back.position.mode;if(back.position.t)setT(back.position.t);else requestAnimationFrame(()=>applyNow.current?.())}
+   if(back.position){mode.current=back.position.mode;if(back.position.t)setT(back.position.t);requestAnimationFrame(()=>applyNow.current?.())}
   }
   spot.current=null;
  }
- function endFind({focus=true,reopen=true}={}){
+ function endFind({focus=true,reopen=true,closing=false}={}){
   const held=finder?.held||peek?.before.held;
   setFinder(null);restoreView();
-  const open=panel&&panelThere(panel);
+  const open=!closing&&panel&&panelThere(panel);
   if(panel&&!open){setPanel(null);setGhost(null)}
   if(reopen&&!narrow&&held&&!open){
    if(held.panel&&panelThere(held.panel))setPanel(held.panel);
@@ -247,17 +251,17 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  }
  function holdPanel(then){
   keepNote(()=>{
-   const held=peek?.details?finder?.held||peek.before.held:panel||sel?{panel,sel}:finder?.held||null;
+   const held=panel&&!peek?.details?{panel,sel}:peek?finder?.held||peek.before.held:sel?{panel,sel}:finder?.held||null;
    if(panel){setPanel(null);setGhost(null);setSel(null)}
    setPeek(p=>detailsPeek(p,false));
    then(held);
   });
  }
- function startSearch(){findOpener.current=document.activeElement;holdPanel(held=>setFinder({mode:'search',query:'',shown:null,held}))}
+ function startSearch(){findOpener.current=document.activeElement;holdPanel(held=>{if(peek){restoreView();setSel(null)}setFinder({mode:'search',query:'',shown:null,held})})}
  function showMatch(item,toNode,held,then){
-  const key=nodeKey(item),change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup}),panned=userPanned();
+  const key=nodeKey(item),change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup}),panned=userPanned(),was=mode.current;
   setPanel(null);setFlow(null);setAflow(null);setGhost(null);
-  setPeek(p=>openPeek(p,{item,change,panned,before:{t,mode:mode.current,sel,held}}));
+  setPeek(p=>openPeek(p,{item,change,panned,before:{t,mode:was,sel,held}}));
   setSel(key?{type:'node',key}:null);mode.current='user';wantFocus.current=toNode?key||'':null;
   then();
  }
@@ -268,15 +272,15 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   setFinder(f=>({...f,query,shown:query===f.query?f.shown:null}));
  };
  function openDetails(item){
-  const el=nodeEl(nodeKey(item))||view.current;
-  keepNote(()=>{setFinder(null);setPeek(p=>detailsPeek(p,true));openPanel(panelOf(item),el)});
+  openPanel(panelOf(item),nodeEl(nodeKey(item))||view.current);
  }
  function openRow(item,panelId=item.id){
   const next={...panelOf(item),id:panelId},change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
   if(narrow||!stillThere(item.type,item.id)||(!peek&&!changesView(change))){openPanel(next,opener.current);return}
   keepNote(()=>{
+   const panned=userPanned(),was=mode.current;
    setFinder(null);
-   setPeek(p=>detailsPeek(openPeek(p,{item,change,panned:userPanned(),before:{t,mode:mode.current,sel:null,held:{panel,sel}}}),true));
+   setPeek(p=>detailsPeek(openPeek(p,{item,change,panned,before:{t,mode:was,sel:null,held:{panel,sel}}}),true));
    mode.current='user';openPanel(next,opener.current);
   });
  }
@@ -298,7 +302,6 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   };
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
- useEffect(()=>{if(!peek?.exporting||anim.current)return;runExport(peek.exporting);setPeek(p=>exportPeek(p,null))},[peek,tick]);
  const toggleGroup=id=>{const shut=gv.collapsed.includes(id);setGview(v=>v.collapsed.includes(id)===shut?toggleCollapsed(v,id):v);setPeek(p=>ownChoice(p,'group',id));setSel(null)};
  const pickFilter=filter=>{setGview(v=>({...v,filter}));setPeek(p=>ownChoice(p,'filter'))};
  const [shFlow,setShFlow]=useState(null),shClient=useMemo(()=>createSelfHealClient(api||(()=>Promise.reject(new Error('Self-heal is not available.')))),[api]);
@@ -312,10 +315,13 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const name=peek.item.name;endFind();setNote(name+' was removed.');
  },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
  useEffect(()=>{
-  if(panel?.kind!=='down'||panelThere(panel))return;
-  setPanel(p=>p===panel?null:p);setNote(panel.name+' was removed.');
+  if(!['server','storage','domain','site','down'].includes(panel?.kind))return;
+  if(panelThere(panel)){lastSeen.current={panel,name:panel.name||(panel.kind==='domain'?panel.id:(panel.kind==='site'?byId.sites:panel.kind==='server'?byId.servers:byId.storage)[panel.id]?.name)};return}
+  const name=lastSeen.current?.panel===panel&&lastSeen.current.name;
+  if(!name)return;
+  setPanel(p=>p===panel?null:p);setNote(name+' was removed.');
   setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
- },[panel,byId,targets]);
+ },[panel,byId,targets,dom.view,domRows]);
  const changing=canMove&&!!edit,pending=edit&&edit.targetId?edit:null,unconnected=edit&&!edit.targetId?edit:null;
  const siteChecks=checks[drag?.id]||{};
  function precheck(siteId){
@@ -513,7 +519,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer,groupsFailed]);
  useLayoutEffect(()=>{
-  const el=view.current;if(!el||!peek||(peek.details&&spot.current?.n===peek.n)||peek.exporting||narrow)return;
+  const el=view.current;if(!el||!peek||(peek.details&&spot.current?.n===peek.n)||gesture.current?.type==='node'||narrow)return;
   if(spot.current&&spot.current.n===peek.n&&(spot.current.t!==tNow.current||peek.moved))return;
   const node=peek.key?target.keys[peek.key]:target.frames.find(f=>f.id===peek.groupId);if(!node)return;
   const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0,right=peek.details?document.querySelector('.map-panel')?.offsetLeft??el.clientWidth:el.clientWidth;
@@ -724,7 +730,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='down'){
    const storageLost=panel.scope==='storage',node=storageLost?byId.storage[panel.id]:byId.servers[panel.id];
    if(!node)return null;
-   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} sites={sites} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={id=>openRow({type:'app',id,name:byId.sites[id].name})} onDomain={r=>openDomainRow(r.domain)} onServer={id=>openPanel({kind:'down',scope:'server',id,name:byId.servers[id].name},opener.current)} onClose={close}/>;
+   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={(id,name)=>stillThere('app',id)?openRow({type:'app',id,name}):setNote(name+' was removed.')} onDomain={r=>openDomainRow(r.domain)} onServer={id=>openPanel({kind:'down',scope:'server',id,name:byId.servers[id].name},opener.current)} onClose={close}/>;
   }
   if(panel.kind==='docknest'&&alertsOn){
    const src={kind:'docknest',id:null,name:'DockNest'};
@@ -769,12 +775,12 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const groupsMessage=groupsFailed&&<Message variant="error" action={<button type="button" onClick={retryGroups}>Try again</button>}>{groupData?'Groups could not be loaded. You see the ones loaded before.':'Groups could not be loaded.'}</Message>;
  const filtered=gv.filter!==ALL;
  const exportLayout=()=>{
-  if(!filtered)return layout;
-  const apps=new Set([...layout.sites,...layout.unassigned].filter(n=>(col.collapsedNodes[n.id]?.memberIds||[n.id]).some(id=>visibleApps.has(id))).map(n=>n.id));
+  if(!filtered)return target;
+  const apps=new Set([...target.sites,...target.unassigned].filter(n=>(col.collapsedNodes[n.id]?.memberIds||[n.id]).some(id=>visibleApps.has(id))).map(n=>n.id));
   const mine=sites.filter(s=>visibleApps.has(s.id)),domainsUsed=list=>new Set(list.flatMap(s=>appDomainRows(s).map(r=>r.domain)));
   const own=domainsUsed(mine),others=domainsUsed(sites.filter(s=>!visibleApps.has(s.id)));
-  const domainIds=new Set(layout.domains.filter(n=>own.has(n.id)||(!others.has(n.id)&&groupOf(n.id).names.some(d=>own.has(d)))).map(n=>n.id));
-  return exportScope({layout,apps,storageIds:new Set(mine.map(s=>backupOf[s.id]).filter(Boolean)),domainIds,rules:alertLayout.rules,group:gv.filter});
+  const domainIds=new Set(target.domains.filter(n=>own.has(n.id)||(!others.has(n.id)&&groupOf(n.id).names.some(d=>own.has(d)))).map(n=>n.id));
+  return exportScope({layout:target,apps,storageIds:new Set(mine.map(s=>backupOf[s.id]).filter(Boolean)),domainIds,rules:alertLayout.rules,group:gv.filter});
  };
  const exportLabels=drawn=>Object.fromEntries([
   ...drawn.servers.map(n=>{const s=byId.servers[n.id],own=sites.filter(x=>x.serverId===s.id&&visibleApps.has(x.id)).length;return ['server:'+n.id,{name:s.name,caption:filtered?own?count(own,'app'):'':serverFacts(s,own)}]}),
@@ -784,11 +790,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   ...drawn.domains.map(n=>['domain:'+n.id,{name:n.id,caption:DOMAIN_WORD[nodeStatus(n.id)]}]),
   ...(drawn.docknest?[['docknest:root',{name:'DockNest',caption:'Whole installation'}]]:[]),
  ]);
- function exportMap(kind){
-  if(needsExportView(peek)){setPeek(p=>exportPeek(p,kind));return}
-  runExport(kind);
- }
- async function runExport(kind){
+ async function exportMap(kind){
   if(api&&!groupData&&gview.filter!==ALL){setNote('Nothing was exported. The saved group filter cannot be applied until groups are loaded.');return}
   try{
    const drawn=exportLayout();

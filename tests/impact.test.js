@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { CronExpressionParser } from 'cron-parser';
 
 const root = await mkdtemp(join(tmpdir(), 'docknest-impact-'));
 Object.assign(process.env, { DATA_DIR: root, BACKUP_DIR: join(root, 'backups'), MASTER_KEY_FILE: join(root, 'master.key'), SETUP_TOKEN_FILE: join(root, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'local', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
@@ -18,10 +19,12 @@ const { recordVerification } = await import('../src/recovery-evidence.js');
 const { hostResolver } = await import('../src/domains/check.js');
 const { folderReads } = await import('../src/storage/folder.js');
 const { impactLimits } = await import('../src/impact/places.js');
+impactLimits.keepMs = 0;
 const { serverImpact, storageImpact } = await import('../src/impact/report.js');
 const { restoreOrder } = await import('../src/impact/order.js');
+const { recordTest, startTest } = await import('../src/storage/test-result.js');
 const { recordDiscoveredLinks } = await import('../src/server-links.js');
-const { recordDockLocation, dockServerId } = await import('../src/dock-location.js');
+const { recordDockLocation, dockLocation, forgetDockLocation } = await import('../src/dock-location.js');
 const { discover, transport } = await import('../src/engine.js');
 const listener = await listenAllowed(app), base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); db.close(); await rm(root, { recursive: true, force: true }); });
@@ -33,7 +36,7 @@ hostResolver.lookup = async host => { if (names[host] === undefined) throw new E
 folderReads.statfs = async folder => { const [, type] = Object.entries(folderTypes).find(([key]) => folder.includes(key)) ?? [folder, DISK]; if (type === null) throw new Error('unreadable'); return { type }; };
 os.hostname = () => DOCK;
 
-const TABLES = ['restore_test_steps', 'restore_tests', 'app_keys', 'site_move_steps', 'site_moves', 'backup_copies', 'backup_main_removed', 'storage_limit_operations', 'retention_operations', 'backup_verification_history', 'backup_verifications', 'backup_chain_links', 'backups', 'jobs', 'policies', 'site_storage', 'site_storage_copies', 'site_archives', 'sites', 'server_app_links', 'kit_checks', 'manager_backup_copies', 'manager_backups', 'storage_target_settings', 'storage_targets', 'servers', 'settings', 'rate_limits'];
+const TABLES = ['restore_test_steps', 'restore_tests', 'app_keys', 'emergency_keys', 'site_move_steps', 'site_moves', 'backup_copies', 'backup_main_removed', 'storage_limit_operations', 'retention_operations', 'backup_verification_history', 'backup_verifications', 'backup_chain_links', 'backups', 'jobs', 'policies', 'site_storage', 'site_storage_copies', 'site_archives', 'sites', 'server_app_links', 'kit_checks', 'manager_backup_copies', 'manager_backups', 'storage_target_settings', 'storage_targets', 'servers', 'settings', 'rate_limits'];
 for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all()) db.exec(`DROP TRIGGER "${name}"`);
 beforeEach(() => { db.exec('PRAGMA foreign_keys=OFF'); for (const table of TABLES) db.exec(`DELETE FROM ${table}`); db.exec('PRAGMA foreign_keys=ON'); names = {}; folderTypes = {}; });
 
@@ -84,7 +87,7 @@ const targetsIn = row => row.backup.places.map(place => place.targetId);
 
 function world() {
   const lost = addServer('server-a', '10.1.0.1'), home = addServer('server-h', '10.1.0.9');
-  provenOn(home);
+  provenOn(home); addServer('server-n', '10.2.0.5');
   return { lost, home, here: addTarget('On A', { host: '10.1.0.1' }), nas: addTarget('NAS', { host: '10.2.0.5' }) };
 }
 
@@ -120,6 +123,7 @@ test('a file that is leaving, removed, unfinished or on a removed destination do
     copyDeferred: siteId => { const { id: backupId } = addBackup(siteId, gone, 5); addCopy(backupId, nas, { deleting: 'deferred' }); },
     copyFailed: siteId => { const { id: backupId } = addBackup(siteId, gone, 5); addCopy(backupId, nas, { status: 'failed' }); },
     removedDestination: siteId => addBackup(siteId, gone, 5),
+    oldMainStorage: siteId => { const { id: backupId } = addBackup(siteId, 'env', 5); db.prepare('UPDATE backups SET path=? WHERE id=?').run('sftp:env:/b/old.enc', backupId); },
   };
   const sites = Object.entries(cases).map(([name, prepare]) => { const siteId = addSite(name, lost); prepare(siteId); return [name, siteId]; });
   const survivor = addSite('kept copy', lost), { id: kept } = addBackup(survivor, nas, 5);
@@ -166,7 +170,7 @@ test('a backup that only needs a check is Unknown, never lost or damaged', async
 });
 
 test('each risk turns a recoverable app into At risk', async () => {
-  const { lost, home, nas } = world(), signIn = addDrive('Office drive', { backend: 'drive' }, { status: 'needs_reconnect' }), away = addTarget('Away', { host: '10.2.0.6' });
+  const { lost, home, nas } = world(), signIn = addDrive('Office drive', { backend: 'drive' }, { status: 'needs_reconnect' }), away = addTarget('Away', { host: '10.2.0.5', path: '/away' });
   db.prepare('INSERT INTO settings VALUES(?,?)').run('storage_test_failed:' + away, ago(1));
   const at = (name, target, options) => { const siteId = addSite(name, lost, options); addBackup(siteId, target, 5); return siteId; };
   const never = at('never', nas, { tested: null }), failed = at('failed', nas, { tested: 'failed' }), later = at('later', nas, { tested: 'failed' });
@@ -180,6 +184,8 @@ test('each risk turns a recoverable app into At risk', async () => {
   const daily = addSite('daily', lost, { schedule: { cron: '0 2 * * *' } }); addBackup(daily, nas, 50);
   const monthly = addSite('monthly', lost, { schedule: { cron: '0 2 1 * *' } }); addBackup(monthly, nas, 20 * 24);
   const invalid = addSite('invalid', lost, { schedule: { cron: 'nonsense' } }); addBackup(invalid, nas, 8 * 24);
+  const paused = addSite('paused', lost, { schedule: { cron: '0 2 * * *', enabled: 0 } }); addBackup(paused, nas, 50);
+  const lastRun = CronExpressionParser.parse('0 2 * * *', { tz: 'UTC', currentDate: new Date() }).prev().getTime(), justOne = addSite('one run missed', lost, { schedule: { cron: '0 2 * * *' } }); addBackup(justOne, nas, (Date.now() - lastRun) / HOUR + 1);
   const moving = at('moving', nas);
   db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,'running','{}','{}','x','a',?,?)").run(id(), moving, lost, home, ago(1), ago(1));
   const view = await serverImpact(lost), risks = siteId => rowOf(view, siteId).risks;
@@ -187,6 +193,7 @@ test('each risk turns a recoverable app into At risk', async () => {
   assert.equal(rowOf(view, never).result, 'atRisk');
   assert.deepEqual(risks(failed), [{ code: 'test_failed' }]);
   assert.deepEqual(risks(later), []);
+  assert.deepEqual([risks(paused), risks(justOne)], [[], []], 'a paused schedule uses a week, and one missed run is not old');
   assert.deepEqual(risks(couldNot), [{ code: 'never_tested' }]);
   assert.deepEqual(risks(signed), [{ code: 'sign_in', name: 'Office drive' }]);
   assert.deepEqual(risks(gone), [{ code: 'away', name: 'Away' }]);
@@ -198,37 +205,81 @@ test('each risk turns a recoverable app into At risk', async () => {
 });
 
 test('the place of each kind of storage is gone, safe or unknown', async () => {
-  const sharedKey = hostKey(), lost = addServer('server-a', 'a.example.invalid', { addresses: ['10.1.0.1'], key: sharedKey }), home = addServer('server-h', '10.1.0.9');
-  names = { 'a.example.invalid': ['8.8.8.8'], 'files.example.invalid': ['8.8.8.8'], 'far.example.invalid': ['1.1.1.1'], 'both.example.invalid': ['10.2.0.7', '1.1.1.1'], 'mix.example.invalid': ['1.1.1.1', '10.1.0.1'] };
+  const sharedKey = hostKey(), lost = addServer('server-a', 'a.example.invalid', { addresses: ['10.1.0.11'], key: sharedKey }), home = addServer('server-h', '10.1.0.9'), known = addServer('server-n', 'n.example.invalid', { addresses: ['10.2.0.4', '172.18.0.4', '10.88.0.1', '192.168.16.1', '2a01:4f8:1:2::5'] });
+  addServer('server-u', '10.2.0.30', { addresses: null }); assert.ok(known);
+  names = { 'n.example.invalid': ['9.9.9.9'], 'proxied.example.invalid': ['104.16.1.1'], 'routed.example.invalid': ['104.16.1.1'], 'v6.example.invalid': ['2a00:1450::5'], 'two.example.invalid': ['1.1.1.1', '2a00:1450::5'], minio: ['1.1.1.1'], 'host.docker.internal': ['172.17.0.1'],
+     'a.example.invalid': ['8.8.8.8'], 'files.example.invalid': ['8.8.8.8'], 'far.example.invalid': ['1.1.1.1'], 'both.example.invalid': ['10.2.0.7', '1.1.1.1'], 'mix.example.invalid': ['1.1.1.1', '10.1.0.11'] };
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ format: 1, addresses: ['10.1.0.11', '10.1.0.7'], routes: [{ proxy: 'nginx', domains: ['routed.example.invalid'] }] }), 'domain_routes:' + lost);
   provenOn(home);
   const targets = {
     sameHost: [addTarget('Same host', { host: 'A.example.invalid.' }), 'lost'],
     sameAddress: [addTarget('Same address', { host: 'files.example.invalid' }), 'lost'],
     oneOfTwo: [addDrive('One of two', { backend: 'webdav', endpoint: 'https://mix.example.invalid/dav' }), 'lost'],
-    sameKey: [addTarget('Same key', { host: '10.2.0.3', key: sharedKey.toUpperCase() }), 'unknown'],
+    sameKey: [addTarget('Same key', { host: '10.2.0.4', key: sharedKey.toUpperCase() }), 'unknown', 'copies'],
+    mapped: [addTarget('Mapped', { host: '::ffff:10.1.0.7' }), 'lost'],
     drive: [addDrive('Drive', { backend: 'onedrive' }), 'recoverable'],
     aws: [addS3('Bucket', aws), 'recoverable'],
     r2: [addS3('R2', 'https://account.r2.cloudflarestorage.com'), 'recoverable'],
-    machineAtAmazon: [addS3('MinIO', 'https://ec2-host.compute-1.amazonaws.com'), 'unknown'],
-    lookalike: [addS3('Lookalike', 'https://notwasabisys.com'), 'unknown'],
+    spaces: [addS3('Spaces', 'https://bucket.fra1.digitaloceanspaces.com'), 'recoverable'],
+    storageBox: [addTarget('Storage Box', { host: 'u1.your-storagebox.de' }), 'recoverable'],
+    machineAtAmazon: [addS3('MinIO', 'https://ec2-host.compute-1.amazonaws.com'), 'unknown', 'lookup'],
+    machineAtScaleway: [addS3('MinIO two', 'https://s3.pub.instances.scw.cloud'), 'unknown', 'lookup'],
+    lookalike: [addS3('Lookalike', 'https://notwasabisys.com'), 'unknown', 'lookup'],
     publicHost: [addDrive('Far', { backend: 'webdav', endpoint: 'https://far.example.invalid/dav' }), 'recoverable'],
     privateHost: [addDrive('Share', { backend: 'smb', host: '10.2.0.4', share: 's' }), 'recoverable'],
-    both: [addTarget('Both', { host: 'both.example.invalid' }), 'recoverable'],
-    loopback: [addS3('Loopback', 'http://127.0.0.1:9000'), 'unknown'],
-    lookupFailed: [addTarget('Nameless', { host: 'missing.example.invalid' }), 'unknown'],
-    dockerElsewhere: [addTarget('Bridge', { host: '172.18.0.4' }), 'recoverable'],
+    knownPublic: [addTarget('Known public', { host: '9.9.9.9' }), 'recoverable'],
+    knownSix: [addTarget('Known six', { host: '2a01:4f8:1:2:0:0:0:5' }), 'recoverable'],
+    unscanned: [addTarget('Not scanned', { host: '10.2.0.30' }), 'unknown', 'scan'],
+    otherPrivate: [addTarget('NAS on the network', { host: '10.2.0.60' }), 'unknown', 'network'],
+    both: [addTarget('Both', { host: 'both.example.invalid' }), 'unknown', 'network'],
+    otherFamily: [addTarget('Six', { host: 'v6.example.invalid' }), 'unknown', 'compare'],
+    oneFamilyKnown: [addTarget('Two families', { host: 'two.example.invalid' }), 'unknown', 'compare'],
+    proxied: [addS3('Proxied', 'https://proxied.example.invalid'), 'unknown', 'proxy'],
+    routed: [addS3('Routed', 'https://routed.example.invalid'), 'lost'],
+    singleLabel: [addS3('Container name', 'http://minio:9000'), 'unknown', 'compare'],
+    dockerHost: [addS3('Docker host', 'http://host.docker.internal:9000'), 'unknown', 'network'],
+    loopback: [addS3('Loopback', 'http://127.0.0.1:9000'), 'unknown', 'network'],
+    lookupFailed: [addTarget('Nameless', { host: 'missing.example.invalid' }), 'unknown', 'lookup'],
+    bridge: [addTarget('Bridge', { host: '172.18.0.4' }), 'unknown', 'network'],
+    podman: [addTarget('Podman', { host: '10.88.0.1' }), 'unknown', 'network'],
+    composeBridge: [addTarget('Compose bridge', { host: '192.168.16.1' }), 'unknown', 'network'],
     disk: [addFolder('Disk', '/srv/disk'), 'recoverable'],
-    network: [addFolder('Mounted', '/srv/nfs'), 'unknown'],
-    unreadable: [addFolder('Unreadable', '/srv/broken'), 'unknown'],
+    network: [addFolder('Mounted', '/srv/nfs'), 'unknown', 'mount'],
+    unreadable: [addFolder('Unreadable', '/srv/broken'), 'unknown', 'mount'],
     env: ['env', 'recoverable'],
   };
   folderTypes = { nfs: NFS, broken: null };
   const sites = Object.fromEntries(Object.entries(targets).map(([name, [targetId]]) => { const siteId = addSite(name, lost); addBackup(siteId, targetId, 5); return [name, siteId]; }));
-  const results = async () => { const view = await serverImpact(lost); return Object.fromEntries(Object.keys(targets).map(name => [name, rowOf(view, sites[name]).result])); };
-  assert.deepEqual(await results(), Object.fromEntries(Object.entries(targets).map(([name, [, expected]]) => [name, expected])));
+  const results = async () => { const view = await serverImpact(lost); return Object.fromEntries(Object.keys(targets).map(name => { const { result, why } = rowOf(view, sites[name]); return [name, [result, why]]; })); };
+  assert.deepEqual(await results(), Object.fromEntries(Object.entries(targets).map(([name, [, expected, why = null]]) => [name, [expected, why]])));
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ format: 1, addresses: [] }), 'domain_routes:' + lost);
   const unscanned = await results();
-  assert.deepEqual([unscanned.privateHost, unscanned.publicHost, unscanned.sameAddress, unscanned.aws, unscanned.disk], ['unknown', 'unknown', 'lost', 'recoverable', 'recoverable']);
+  assert.deepEqual([unscanned.privateHost, unscanned.publicHost, unscanned.sameAddress, unscanned.aws, unscanned.disk], [['unknown', 'scan'], ['unknown', 'scan'], ['lost', null], ['unknown', null], ['unknown', 'scan']]);
+  assert.equal(rowOf(await serverImpact(lost), sites.aws).reason, 'kit');
+});
+
+test('no single hint makes a place count as elsewhere', async () => {
+  names = { 'host.docker.internal': ['1.1.1.1'], 'split.example.invalid': ['10.2.0.5', '10.9.0.9'], 'mapped.example.invalid': ['::ffff:8.8.8.8'] };
+  const shared = hostKey(), lost = addServer('server-a', '10.1.0.1', { addresses: ['10.1.0.1', '8.8.8.8'], key: shared });
+  addServer('server-n', '10.2.0.5', { addresses: ['10.2.0.5', '127.0.0.1'] }); addServer('twin', '10.2.0.6', { key: shared }); addServer('in a container', '172.18.0.5', { addresses: ['10.2.0.8'] });
+  const cases = {
+    'a container name with a public address': ['host.docker.internal', 'unknown', 'compare'], 'a name that is only partly on another server': ['split.example.invalid', 'unknown', 'network'], 'a loopback address in a scan': ['127.0.0.1', 'unknown', 'network'],
+    'a second entry with the same key': ['10.2.0.6', 'unknown', 'copies'], 'a server entry on a container network': ['172.18.0.5', 'unknown', 'network'], 'an address of this server in another form': ['mapped.example.invalid', 'lost', null],
+  };
+  const sites = Object.entries(cases).map(([name, [host]]) => { const siteId = addSite(name, lost); addBackup(siteId, addTarget(name, { host }), 5); return siteId; }), view = await serverImpact(lost);
+  assert.deepEqual(sites.map(siteId => { const { name, result, why } = rowOf(view, siteId); return [name, result, why]; }), Object.entries(cases).map(([name, [, result, why]]) => [name, result, why]));
+});
+
+test('two entries with the same name are one machine even when the name cannot be found', async () => {
+  const [first, second] = ['one', 'two'].map(name => addServer(name, 'gone.example.invalid', { addresses: null })), siteId = addSite('app', second);
+  assert.ok((await serverImpact(first)).apps.some(row => row.siteId === siteId));
+});
+
+test('two local folders share a machine even when it is not known which, and a failed test of the main storage shows', async () => {
+  const siteId = addSite('app', addServer('server-a', '10.1.0.1')), disk = addFolder('Disk', '/srv/one'); addBackup(siteId, disk, 5, { copies: ['env'] });
+  assert.deepEqual(rowOf(await storageImpact(disk), siteId).risks, [{ code: 'same_machine' }]);
+  recordTest('env', startTest(), true);
+  assert.deepEqual(rowOf(await storageImpact(disk), siteId).risks.map(risk => risk.code), ['away', 'same_machine']);
 });
 
 test('a public storage address proves nothing when the server is only known by private addresses', async () => {
@@ -237,23 +288,24 @@ test('a public storage address proves nothing when the server is only known by p
   assert.deepEqual(brief(rowOf(await serverImpact(lost), siteId)), ['unknown', 'place']);
 });
 
-test('where DockNest runs decides about its own disk, and a stale or removed proof counts as unknown', async () => {
-  const lost = addServer('server-a', '10.1.0.1'), other = addServer('server-b', '10.1.0.2'), siteId = addSite('local', lost), cloud = addS3('Cloud', aws);
+test('where DockNest runs decides about its own disk, and a stale, removed or doubled proof counts as unknown', async () => {
+  const lost = addServer('server-a', '10.1.0.1'), other = addServer('server-b', '10.1.0.2'), siteId = addSite('local', lost);
   addBackup(siteId, 'env', 5);
-  const bridge = addSite('bridge', lost); addBackup(bridge, addTarget('Bridge', { host: '172.18.0.4' }), 5);
-  db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES('kit','completed',?,?,?)").run(ago(5), cloud, `s3:${cloud}:/kit`);
-  db.prepare("INSERT INTO kit_checks(id,backup_id,requested_by,created_at,checked_at,result) VALUES('check','kit','a',?,?,'passed')").run(ago(4), ago(4));
-  const look = async () => { const view = await serverImpact(lost); return [view.dockNest, brief(rowOf(view, siteId)).slice(0, 2).join(), brief(rowOf(view, bridge)).slice(0, 2).join()]; };
-  assert.deepEqual(await look(), ['unknown', 'unknown,place', 'unknown,place']);
-  provenOn(lost);
-  assert.deepEqual(await look(), ['here', 'lost,all_gone', 'unknown,place']);
-  provenOn(other);
-  assert.deepEqual(await look(), ['elsewhere', 'recoverable,kept', 'recoverable,kept']);
-  db.prepare("UPDATE settings SET value=json_set(value,'$.hostname','000000000000') WHERE key='docknest_location'").run();
-  assert.deepEqual(await look(), ['unknown', 'unknown,place', 'unknown,place']);
-  provenOn(id());
-  assert.equal(dockServerId(), null);
-  assert.deepEqual(await look(), ['unknown', 'unknown,place', 'unknown,place']);
+  const look = async () => { const view = await serverImpact(lost), row = rowOf(view, siteId); return [view.dockNest, view.dockNestWhy, row.result, row.why ?? row.reason]; };
+  const scanned = serverId => recordDockLocation(serverId, [{ id: 'f'.repeat(64) }]);
+  assert.deepEqual(await look(), ['unknown', 'scan', 'unknown', 'scan']);
+  assert.equal(scanned(lost), false); assert.deepEqual(await look(), ['unknown', 'scan', 'unknown', 'scan']);
+  assert.equal(scanned(other), false); assert.deepEqual(await look(), ['unknown', 'hand', 'unknown', 'dock']);
+  provenOn(lost); assert.deepEqual(await look(), ['here', null, 'lost', 'all_gone']);
+  assert.equal(scanned(lost), true, 'one scan that misses it takes nothing back');
+  provenOn(other); assert.deepEqual(await look(), ['unknown', 'copies', 'unknown', 'dock'], 'two machines with the same container');
+  forgetDockLocation(lost); assert.deepEqual(await look(), ['elsewhere', null, 'recoverable', 'kept']);
+  db.prepare('DELETE FROM settings WHERE key=?').run('domain_routes:' + lost); assert.deepEqual(await look(), ['unknown', 'scan', 'unknown', 'scan'], 'a server that was never scanned');
+  db.prepare('UPDATE servers SET host_key=? WHERE id=?').run(hostKey(), other); assert.equal(dockLocation().serverId, null);
+  provenOn(other); assert.equal(dockLocation().serverId, other);
+  db.prepare("UPDATE settings SET value=json_set(value,'$.hostname','000000000000') WHERE key='docknest_location'").run(); assert.deepEqual(dockLocation(), { serverId: null, why: 'scan' });
+  assert.equal(provenOn(id()), false); assert.equal(dockLocation().serverId, null);
+  assert.deepEqual(dockLocation('my-computer'), { serverId: null, why: 'hand' });
 });
 
 test('a second entry with the same SSH host key is not proof that DockNest runs elsewhere', async () => {
@@ -270,39 +322,84 @@ test('only a scan that finds this container saves where DockNest runs', async ()
   assert.equal(recordDockLocation(serverId, [{ id: DOCK + '0'.repeat(52) }], 'my-computer'), false);
   assert.equal(recordDockLocation(serverId, [{}, null]), false);
   assert.equal(recordDockLocation(serverId, undefined), false);
-  assert.equal(dockServerId(), null);
+  assert.equal(dockLocation().serverId, null);
   transport.remote = async () => ({ containers: [{ id: DOCK + '1'.repeat(52), name: 'docknest', runtime: { engine: 'docker', rootless: false } }] });
   try {
     await discover(server);
-    assert.equal(dockServerId(), null);
+    assert.equal(dockLocation().serverId, null);
     await discover(server, { record: true });
-    assert.equal(dockServerId(), serverId);
-    assert.equal(dockServerId('000000000000'), null);
+    assert.equal(dockLocation().serverId, serverId);
+    assert.equal(dockLocation('000000000000').serverId, null);
   } finally { transport.remote = remote; }
 });
 
-test('the recovery kit decides when DockNest is on the lost machine or not proven elsewhere', async () => {
-  const lost = addServer('server-a', '10.1.0.1'), here = addTarget('On A', { host: '10.1.0.1' }), nas = addTarget('NAS', { host: '10.2.0.5' }), unsure = addTarget('By name', { host: 'missing.example.invalid' }), siteId = addSite('app', lost);
-  addBackup(siteId, nas, 5); provenOn(lost);
-  const kit = (kitId, targetId) => db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES(?,'completed',?,?,?)").run(kitId, ago(5), targetId, targetId ? `sftp:${targetId}:/kit` : null);
+test('the recovery kit counts only where its checked file survives', async () => {
+  const lost = addServer('server-a', '10.1.0.1'), here = addTarget('On A', { host: '10.1.0.1' }), cloud = addS3('Cloud', aws), unsure = addTarget('By name', { host: 'missing.example.invalid' }), siteId = addSite('app', lost);
+  addBackup(siteId, cloud, 5); provenOn(lost);
+  const kit = (kitId, targetId, hours = 5) => db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES(?,'completed',?,?,?)").run(kitId, ago(hours), targetId, targetId ? `sftp:${targetId}:/kit` : null);
+  const check = (kitId, result, hours) => db.prepare('INSERT INTO kit_checks(id,backup_id,requested_by,created_at,checked_at,result) VALUES(?,?,?,?,?,?)').run(id(), kitId, 'a', ago(hours), ago(hours), result);
   const look = async () => { const view = await serverImpact(lost); return [view.kit.state, ...brief(rowOf(view, siteId))]; };
   assert.deepEqual(await look(), ['none', 'unknown', 'kit']);
   kit('local', null); assert.deepEqual(await look(), ['gone', 'unknown', 'kit']);
-  kit('here', here); assert.deepEqual(await look(), ['gone', 'unknown', 'kit']);
+  kit('here', here); check('here', 'passed', 4); assert.deepEqual(await look(), ['gone', 'unknown', 'kit']);
   kit('unsure', unsure); assert.deepEqual(await look(), ['unknown', 'unknown', 'kit']);
-  db.prepare('INSERT INTO manager_backup_copies VALUES(?,?,?,?)').run('here', nas, `sftp:${nas}:/kit`, ago(4));
-  assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked']);
-  const check = (result, hours) => db.prepare('INSERT INTO kit_checks(id,backup_id,requested_by,created_at,checked_at,result) VALUES(?,?,?,?,?,?)').run(id(), 'here', 'a', ago(hours), ago(hours), result);
-  check('passed', 3); assert.deepEqual(await look(), ['safe', 'recoverable', 'kept']);
-  check('failed', 2); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked']);
-  db.exec('DELETE FROM manager_backup_copies'); assert.equal((await look())[0], 'unknown');
-  db.prepare("INSERT INTO settings VALUES('emergency_kits',?)").run(JSON.stringify([{ keyId: 'k', targetId: nas, path: `sftp:${nas}:/e`, createdAt: ago(1) }]));
-  assert.equal((await look())[0], 'safe');
+  db.prepare('INSERT INTO manager_backup_copies VALUES(?,?,?,?)').run('here', cloud, `s3:${cloud}:/kit`, ago(4));
+  assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked'], 'the copy itself was never checked');
+  kit('far', cloud, 900); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked']);
+  check('far', 'passed', 3); assert.deepEqual(await look(), ['safe', 'recoverable', 'kept']);
+  check('here', 'failed', 2.5); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked'], 'the newest check of any kit must have passed');
+  check('far', 'failed', 2); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked']);
+  check('here', 'passed', 1); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked']);
+  forgetDockLocation(lost); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_unchecked'], 'not knowing where DockNest runs asks for the kit too');
+});
+
+test('a retired emergency kit, or a kit on storage in trouble, is not taken for a good one', async () => {
+  const lost = addServer('server-a', '10.1.0.1'), cloud = addS3('Cloud', aws), drive = addDrive('Office drive', { backend: 'drive' }, { status: 'needs_reconnect' }), siteId = addSite('app', lost);
+  addBackup(siteId, cloud, 5); provenOn(lost);
+  const look = async () => { const view = await serverImpact(lost); return [view.kit.state, ...brief(rowOf(view, siteId))]; };
+  const kits = list => db.prepare("INSERT INTO settings VALUES('emergency_kits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(list.map(([keyId, targetId]) => ({ keyId, targetId, path: `s3:${targetId}:/e`, createdAt: ago(9) }))));
+  kits([['retired', cloud]]); assert.deepEqual(await look(), ['none', 'unknown', 'kit']);
+  db.prepare("INSERT INTO emergency_keys(id,public_key,digest,identifier,k,n,labels,created_by,created_at) VALUES('active',?,?,1,2,3,'[]','a',?)").run('p'.repeat(43), 'd'.repeat(64), ago(20));
+  assert.deepEqual(await look(), ['none', 'unknown', 'kit']);
+  kits([['retired', cloud], ['active', drive]]); assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_sign_in', 'kit_unchecked']);
+  db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES('k','completed',?,?,?)").run(ago(5), drive, `rclone:${drive}:/kit`);
+  db.prepare("INSERT INTO kit_checks(id,backup_id,requested_by,created_at,checked_at,result) VALUES('c','k','a',?,?,'passed')").run(ago(4), ago(4));
+  assert.deepEqual(await look(), ['safe', 'atRisk', 'kept', 'kit_sign_in']);
+  db.prepare("UPDATE storage_targets SET status='connected' WHERE id=?").run(drive); db.prepare('INSERT INTO settings VALUES(?,?)').run('storage_test_failed:' + drive, ago(1));
+  assert.deepEqual(rowOf(await serverImpact(lost), siteId).risks, [{ code: 'kit_away', name: 'Office drive' }]);
+  db.prepare('DELETE FROM settings WHERE key=?').run('storage_test_failed:' + drive); assert.deepEqual(await look(), ['safe', 'recoverable', 'kept']);
+  db.prepare('UPDATE storage_target_settings SET settings=? WHERE target_id=?').run(JSON.stringify({ backend: 'drive', clientChangedAt: ago(1) }), drive); assert.deepEqual(await look(), ['unknown', 'unknown', 'kit']);
+  db.prepare('DELETE FROM storage_targets WHERE id=?').run(cloud);
+});
+
+test('a key is looked for in the backup that survives, not in the newest one', async () => {
+  const { lost, here, nas } = world(), print = 'a'.repeat(32), key = (siteId, inBackup, extra = {}) => db.prepare("INSERT INTO app_keys(site_id,rule_id,location,fingerprint,first_seen_at,changed_at,in_backup) VALUES(?,'rule','env:KEY',?,?,?,?)").run(siteId, print, ago(900), extra.changed ?? null, inBackup);
+  const proof = extra => ({ keys: [{ rule: 'rule', location: 'env:KEY', fingerprint: print, ...extra }] });
+  const cases = {
+    'only in the lost newest backup': [{ keys: [] }, {}, true], 'in the survivor too': [proof({ inBackup: true }), {}, false], 'left out of the survivor': [proof({ inBackup: false, reason: 'excluded' }), {}, true],
+    'changed after the survivor': [proof({ inBackup: true, fingerprint: 'b'.repeat(32) }), { changed: ago(20) }, false], 'other key before a change': [proof({ inBackup: true, fingerprint: 'b'.repeat(32) }), { changed: ago(60) }, true], 'no record of keys': [{}, {}, true],
+  };
+  const sites = Object.entries(cases).map(([name, [manifest, extra, missing]]) => { const siteId = addSite(name, lost); addBackup(siteId, nas, 40, { manifest }); key(siteId, addBackup(siteId, here, 5).id, extra); return [name, siteId, missing]; });
+  const chained = addSite('in the full backup of the chain', lost), chain = { id: 'c', position: 0, parentBackupId: null, parentSha256: null };
+  const base = addBackup(chained, nas, 41, { chain: { id: 'c' }, manifest: { backupKind: 'full', chain, ...proof({ inBackup: true }) } });
+  addBackup(chained, nas, 40, { chain: { id: 'c', parent: base }, manifest: { backupKind: 'incremental', chain: { id: 'c', position: 1, parentBackupId: base.id, parentSha256: base.checksum }, ...proof({ inBackup: false, reason: 'not-in-package' }) } });
+  key(chained, addBackup(chained, here, 5).id);
+  const view = await serverImpact(lost);
+  for (const [name, siteId, missing] of [...sites, ['chain', chained, false]]) assert.deepEqual(brief(rowOf(view, siteId)), missing ? ['atRisk', 'kept', 'key_missing'] : ['recoverable', 'kept'], name);
+});
+
+test('a backup made before the sign-in app of a drive changed is Unknown', async () => {
+  const { lost } = world(), changedAt = ago(20), drive = addDrive('Drive', { backend: 'drive', clientChangedAt: changedAt }), at = (name, hours, target = drive, copies = []) => { const siteId = addSite(name, lost); addBackup(siteId, target, hours, { copies }); return siteId; };
+  const before = at('before', 30), after = at('after', 5), copied = at('copied', 30, id(), [drive]), view = await serverImpact(lost);
+  assert.deepEqual([before, after, copied].map(siteId => [...brief(rowOf(view, siteId)), rowOf(view, siteId).why]), [['unknown', 'place', 'hidden'], ['recoverable', 'kept', null], ['unknown', 'place', 'hidden']]);
+  assert.deepEqual(rowOf(view, before).backup.places, [{ targetId: drive, name: 'Drive' }]);
+  const lose = await storageImpact(drive);
+  assert.deepEqual([before, after, copied].map(siteId => brief(rowOf(lose, siteId))), [['atRisk', 'none_left'], ['atRisk', 'none_left'], ['atRisk', 'none_left']]);
 });
 
 test('apps are counted on the machine they run on, through two entries, moves and archives', async () => {
-  const lost = addServer('server-a', 'a.example.invalid', { addresses: ['10.1.0.1'] }), again = addServer('server-a again', '10.1.0.1', { addresses: null }), other = addServer('server-b', '10.1.0.2'), nas = addTarget('NAS', { host: '10.2.0.5' });
-  provenOn(other);
+  const lost = addServer('server-a', 'a.example.invalid', { addresses: ['10.1.0.11'] }), again = addServer('server-a again', '10.1.0.11', { addresses: null }), other = addServer('server-b', '10.1.0.2'), nas = addTarget('NAS', { host: '10.2.0.5' });
+  provenOn(other); addServer('server-n', '10.2.0.5');
   const move = (siteId, state, { source = lost, target = other, switched = null } = {}) => db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at,switched_at) VALUES(?,?,?,?,?,'{}','{}','x','a',?,?,?)").run(id(), siteId, source, target, state, ago(1), ago(1), switched);
   const site = (name, serverId) => { const siteId = addSite(name, serverId); addBackup(siteId, nas, 5); return siteId; };
   const plain = site('plain', lost), twin = site('twin', again), draft = site('draft', lost), running = site('running', lost), switched = site('switched', lost), kept = site('kept copy', other), incoming = site('incoming', other), unclear = site('unclear', other), archived = site('archived', lost);
@@ -328,8 +425,8 @@ test('apps on other servers with backups on the lost machine are listed apart an
 });
 
 test('losing a storage destination never says lost and names what is left', async () => {
-  const { lost, home } = world(), target = addTarget('Shelf', { host: '10.3.0.1' }), nas = addTarget('Vault', { host: '10.3.0.2' }), twin = addTarget('Shelf two', { host: '10.3.0.1', path: '/other' }), inside = addTarget('Inside', { host: '10.3.0.1', path: '/Shelf/inner' });
-  const nameless = addTarget('Nameless', { host: 'missing.example.invalid' }), net = addFolder('Mounted', '/srv/nfs'); folderTypes = { nfs: NFS };
+  const { lost, home } = world(), shelf = addServer('server-s', '10.3.0.1'), target = addTarget('Shelf', { host: '10.3.0.1' }), nas = addTarget('Vault', { host: '10.3.0.2' }), twin = addTarget('Shelf two', { host: '10.3.0.1', path: '/other' }), inside = addTarget('Inside', { host: '10.3.0.1', path: '/Shelf/inner' });
+  const nameless = addTarget('Nameless', { host: 'missing.example.invalid' }), net = addFolder('Mounted', '/srv/nfs'); folderTypes = { nfs: NFS }; addServer('server-v', '10.3.0.2');
   const site = (name, copies, options) => { const siteId = addSite(name, lost, options); addBackup(siteId, target, 5, { copies }); return siteId; };
   const safe = site('safe', [nas]), risky = site('risky', [nas], { tested: null }), none = site('none', []), near = site('near', [twin]), nested = site('nested', [inside]), unknown = site('unknown', [nameless]), mounted = site('mounted', [net]);
   const planned = addSite('planned', lost), unrelated = addSite('unrelated', lost); addBackup(planned, nas, 5); addBackup(unrelated, nas, 5);
@@ -339,7 +436,7 @@ test('losing a storage destination never says lost and names what is left', asyn
   assert.deepEqual(Object.fromEntries(view.apps.map(row => [row.siteId, brief(row)])), expected);
   assert.deepEqual(view.apps.slice(0, 2).map(row => row.reason), ['none_left', 'none_left']);
   assert.equal(view.counts.lost, 0);
-  assert.deepEqual([view.kit, view.dockNest, view.order, view.main, view.onServerId], [null, null, null, null, null]);
+  assert.deepEqual([view.kit, view.dockNest, view.order, view.main, view.onServerId], [null, null, null, null, shelf]);
   db.prepare('INSERT INTO site_storage(site_id,main_target_id,updated_at) VALUES(?,?,?)').run(safe, target, ago(1));
   assert.equal((await storageImpact(target)).main, 'chosen');
   db.prepare("INSERT INTO settings VALUES('backup_storage_target',?)").run(target);
@@ -352,13 +449,65 @@ test('losing a storage destination never says lost and names what is left', asyn
 });
 
 test('two folders, or a folder and storage on DockNest’s own server, share a machine', async () => {
-  const { lost, home } = world(), disk = addFolder('Disk', '/srv/one'), second = addFolder('Second disk', '/srv/two'), onHome = addTarget('On home', { host: '10.1.0.9' }), far = addTarget('Far', { host: '10.4.0.1' });
+  const { lost, home } = world(), disk = addFolder('Disk', '/srv/one'), second = addFolder('Second disk', '/srv/two'), onHome = addTarget('On home', { host: '10.1.0.9' }), far = addTarget('Far', { host: '10.4.0.1' }); addServer('server-f', '10.4.0.1');
   const site = (name, copy) => { const siteId = addSite(name, lost); addBackup(siteId, disk, 5, { copies: [copy] }); return siteId; };
   const folders = site('folders', second), own = site('own', onHome), apart = site('apart', far), view = await storageImpact(disk);
   assert.deepEqual([folders, own, apart].map(siteId => rowOf(view, siteId).risks), [[{ code: 'same_machine' }], [{ code: 'same_machine' }], []]);
   assert.equal(view.onServerId, home);
   addBackup(apart, 'env', 4);
   assert.ok(rowOf(await storageImpact('env'), apart));
+});
+
+test('another copy counts as separate only with proof, whichever of the two is lost', async () => {
+  const pairs = async (setup, expected) => {
+    db.exec('PRAGMA foreign_keys=OFF'); for (const table of TABLES) db.exec(`DELETE FROM ${table}`); db.exec('PRAGMA foreign_keys=ON');
+    const [first, second] = setup(), siteId = addSite('app', db.prepare('SELECT id FROM servers LIMIT 1').get().id); addBackup(siteId, first, 5, { copies: [second] });
+    const seen = async lost => { const row = rowOf(await storageImpact(lost), siteId); return row.why ?? (row.risks.map(risk => risk.code).join() || row.result); };
+    assert.deepEqual([await seen(first), await seen(second)], expected, setup.toString());
+  };
+  names = { 'one.example.invalid': ['1.1.1.1'], 'two.example.invalid': ['8.8.8.8'], 'six.example.invalid': ['2a00:1450::5'], 'cf.example.invalid': ['104.16.1.1'], 'cf-two.example.invalid': ['104.16.1.1'], 'pair.example.invalid': ['9.9.9.9', '1.1.1.1'] }; folderTypes = { nfs: NFS };
+  const server = (proven = true) => { const serverId = addServer('server-a', '10.1.0.1'); if (proven) provenOn(serverId); return serverId; }, minio = host => addS3('MinIO', `https://${host}`), key = hostKey();
+  await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['same_machine', 'same_machine']);
+  await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('127.0.0.1:9000')]; }, ['network', 'compare']);
+  await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('172.18.0.3:9000')]; }, ['network', 'compare']);
+  await pairs(() => { server(false); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['scan', 'scan']);
+  await pairs(() => { server(false); recordDockLocation(db.prepare('SELECT id FROM servers').get().id, []); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['dock', 'dock']);
+  await pairs(() => { server(); addServer('server-b', '10.1.0.2'); return [addFolder('Disk', '/srv/d'), minio('10.1.0.2:9000')]; }, ['recoverable', 'recoverable']);
+  await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), addFolder('Mounted', '/srv/nfs')]; }, ['mount', 'compare']);
+  await pairs(() => { server(); return [addFolder('Mounted', '/srv/nfs'), addS3('Cloud', aws)]; }, ['recoverable', 'recoverable']);
+  await pairs(() => { server(); return [addTarget('Box one', { host: 'u1.your-storagebox.de' }), addTarget('Box two', { host: 'u1.your-storagebox.de', path: '/two' })]; }, ['same_machine', 'same_machine']);
+  await pairs(() => { server(); return [addS3('One', aws), addS3('Two', aws)]; }, ['recoverable', 'recoverable']);
+  await pairs(() => { server(); return [minio('one.example.invalid'), minio('two.example.invalid')]; }, ['recoverable', 'recoverable']);
+  await pairs(() => { server(); return [minio('one.example.invalid'), minio('pair.example.invalid')]; }, ['same_machine', 'same_machine']);
+  await pairs(() => { server(); return [minio('one.example.invalid'), minio('six.example.invalid')]; }, ['compare', 'compare']);
+  await pairs(() => { server(); return [minio('one.example.invalid'), minio('cf.example.invalid')]; }, ['proxy', 'compare']);
+  await pairs(() => { server(); return [minio('cf.example.invalid'), minio('cf-two.example.invalid')]; }, ['proxy', 'proxy']);
+  await pairs(() => { server(); return [minio('one.example.invalid'), minio('missing.example.invalid')]; }, ['lookup', 'compare']);
+  await pairs(() => { server(); return [addTarget('Key one', { host: 'one.example.invalid', key }), addTarget('Key two', { host: 'two.example.invalid', key })]; }, ['copies', 'copies']);
+  await pairs(() => { server(); return [addTarget('Name', { host: 'missing.example.invalid' }), addTarget('Name two', { host: 'missing.example.invalid', path: '/two' })]; }, ['same_machine', 'same_machine']);
+});
+
+test('servers are one machine by a real address, never by the bridge of a container engine', async () => {
+  const pods = [['10.1.0.5', '10.88.0.1'], ['10.1.0.2', '10.88.0.1'], ['10.1.0.3', '172.18.0.1', '192.168.16.1'], ['10.1.0.4', '172.18.0.1', '192.168.16.1']].map((addresses, index) => addServer('pod-' + index, addresses[0], { addresses })), sites = pods.map((serverId, index) => { const siteId = addSite('app-' + index, serverId); addBackup(siteId, 'env', 5); return siteId; });
+  provenOn(pods[1]);
+  for (const index of [0, 2, 3]) { const view = await serverImpact(pods[index]); assert.deepEqual([view.dockNest, view.apps.map(row => row.siteId), view.apps[0].result], ['elsewhere', [sites[index]], 'recoverable']); }
+  const twin = addServer('pod-0 again', 'again.example.invalid', { addresses: ['::ffff:10.1.0.5', '10.1.0.40'] }), joined = addServer('pod-0 once more', '10.1.0.40', { addresses: null }), more = addSite('app-more', joined);
+  const view = await serverImpact(twin);
+  assert.deepEqual(new Set(view.apps.map(row => [row.name, row.serverId].join())), new Set([['app-0', pods[0]].join(), ['app-more', joined].join()]), 'each row names its own server');
+  assert.ok(more);
+});
+
+test('a server whose name cannot be looked up is not compared by its public address', async () => {
+  const lost = addServer('server-a', 'a.example.invalid', { addresses: ['8.8.8.8'] }), siteId = addSite('app', lost); names = { 'far.example.invalid': ['1.1.1.1'] };
+  addBackup(siteId, addTarget('Far', { host: 'far.example.invalid' }), 5); provenOn(addServer('server-h', '10.1.0.9'));
+  const look = async () => { const row = rowOf(await serverImpact(lost), siteId); return row.why ?? row.result; };
+  assert.equal(await look(), 'server'); names['a.example.invalid'] = ['8.8.8.8']; assert.equal(await look(), 'recoverable');
+});
+
+test('a risk of two files is said once', async () => {
+  const { lost } = world(), shelf = addTarget('Shelf', { host: '10.2.0.5', path: '/one' }), twin = addTarget('Twin', { host: '10.2.0.5', path: '/two' }), third = addTarget('Third', { host: '10.2.0.5', path: '/three' }), siteId = addSite('app', lost), base = addBackup(siteId, shelf, 9, { copies: [twin], chain: { id: 'c' } });
+  addBackup(siteId, shelf, 5, { copies: [third], chain: { id: 'c', parent: base } });
+  assert.deepEqual(rowOf(await storageImpact(shelf), siteId).risks, [{ code: 'same_machine' }]);
 });
 
 test('the restore order starts with what others need, keeps cycles together and leaves lost apps out', () => {
@@ -382,6 +531,12 @@ test('a scan gives the order its direction and names what no app backs up', asyn
   assert.deepEqual(rowOf(view, web).risks, [{ code: 'unowned', name: 'cache' }]);
 });
 
+test('a network that has the name of a container gives no direction', async () => {
+  const { lost, nas } = world(), [first, last] = ['a-app', 'z-app'].map(name => { const siteId = addSite(name, lost); addBackup(siteId, nas, 5); return siteId; });
+  recordDiscoveredLinks(lost, { containers: ['a-app', 'z-app'].map(name => ({ name, image: 'web:1', links: { format: 1, project: null, service: null, networks: ['z-app'], volumes: [], binds: [], links: [], dependsOn: [] } })) });
+  assert.deepEqual((await serverImpact(lost)).order.steps, [[first], [last]]);
+});
+
 test('a slow address lookup or disk ends in Unknown instead of waiting', async () => {
   const { lost } = world(), siteId = addSite('slow', lost), folder = addSite('stuck', lost), lookup = hostResolver.lookup, statfs = folderReads.statfs;
   addBackup(siteId, addTarget('Slow', { host: 'slow.example.invalid' }), 5); addBackup(folder, addFolder('Stuck', '/srv/stuck'), 5);
@@ -396,17 +551,36 @@ test('a slow address lookup or disk ends in Unknown instead of waiting', async (
   } finally { for (const done of waiting) done(); hostResolver.lookup = lookup; folderReads.statfs = statfs; impactLimits.readMs = 3000; }
 });
 
+test('finished lookups are kept for a short time, so many slow names do not stay Unknown', async () => {
+  const lost = addServer('server-0', '10.1.0.1', { addresses: ['8.8.8.8'] }), siteId = addSite('app', lost), lookup = hostResolver.lookup, calls = new Map(), queue = []; let running = 0;
+  provenOn(addServer('server-h', '10.1.0.9'));
+  for (let index = 1; index < 24; index++) addServer('server-' + index, `s${index}.example.invalid`, { addresses: ['10.1.1.' + (index + 1)] });
+  addBackup(siteId, addTarget('Far', { host: 'far.example.invalid' }), 5);
+  const run = () => { while (running < 4 && queue.length) { const answer = queue.shift(); running++; setTimeout(() => { running--; answer(); run(); }, 20); } };
+  hostResolver.lookup = host => { calls.set(host, (calls.get(host) ?? 0) + 1); return new Promise((resolve, reject) => { queue.push(() => (host === 's1.example.invalid' ? reject(new Error('not found')) : resolve(['1.1.1.1']))); run(); }); };
+  Object.assign(impactLimits, { readMs: 60, keepMs: 60_000 });
+  try {
+    const results = []; for (let index = 0; index < 4; index++) results.push(rowOf(await serverImpact(lost), siteId).result);
+    assert.deepEqual([results[0], results[3]], ['unknown', 'recoverable']);
+    assert.equal(calls.get('far.example.invalid'), 1);
+    assert.ok(calls.get('s1.example.invalid') > 1, 'a failed lookup is not kept');
+    impactLimits.keepMs = -1; hostResolver.lookup = async () => ['8.8.8.8'];
+    const now = Date.now; Date.now = () => now() + 61_000;
+    try { assert.equal(rowOf(await serverImpact(lost), siteId).result, 'lost'); } finally { Date.now = now; }
+  } finally { hostResolver.lookup = lookup; Object.assign(impactLimits, { readMs: 3000, keepMs: 0 }); }
+});
+
 function session(role) {
   const user = id(), token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, user + '@example.invalid', 'fixture', 'fixture', '[]', ago(1), role, role);
   db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), user, 'csrf', Date.now() + HOUR, Date.now(), Date.now(), Date.now());
-  return async (route, headers = {}) => { const response = await fetch(base + route, { headers: { Cookie: 'dbm_session=' + token, ...headers } }), text = await response.text(); return { status: response.status, text, body: JSON.parse(text) }; };
+  return async (route, headers = {}, options = {}) => { const response = await fetch(base + route, { ...options, headers: { Cookie: 'dbm_session=' + token, ...headers } }), text = await response.text(); return { status: response.status, text, body: JSON.parse(text) }; };
 }
 const everything = () => JSON.stringify(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('rate_limits','sessions') ORDER BY name").all().map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]));
 
 test('the API answers administrators and operators, hides places and writes nothing', async () => {
   const lost = addServer('server-a', 'secret-host.example.invalid', { addresses: ['10.1.0.1'] }), nas = addTarget('NAS', { host: '10.2.0.5', path: '/secret-folder' }), siteId = addSite('app', lost), busy = addSite('busy', lost);
-  addBackup(siteId, nas, 5); provenOn(lost);
+  addBackup(siteId, nas, 5); provenOn(lost); addServer('server-n', '10.2.0.5');
   db.exec('BEGIN'); for (let index = 0; index < 1100; index++) addBackup(busy, nas, 1 + index / 1000); db.exec('COMMIT');
   db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES('kit','completed',?,?,?)").run(ago(5), nas, `sftp:${nas}:/secret-folder/kit`);
   const admin = session('admin'), operator = session('operator'), viewer = session('viewer'), url = `/impact?kind=server&id=${lost}`, before = everything();
@@ -449,11 +623,35 @@ test('the API limits how often it is asked and never repeats an internal error',
 
 test('changing where a server is forgets what a scan of the old address proved', async () => {
   const lost = addServer('server-a', '10.1.0.1'); provenOn(lost);
-  const { forgetRouting, routingOf } = await import('../src/domains/facts.js'), { forgetDockLocation } = await import('../src/dock-location.js');
-  forgetDockLocation(id()); assert.equal(dockServerId(), lost);
+  const { forgetRouting, routingOf } = await import('../src/domains/facts.js');
+  forgetDockLocation(id()); assert.equal(dockLocation().serverId, lost);
   forgetRouting(lost); forgetDockLocation(lost);
   assert.equal(routingOf(lost), null);
-  assert.equal(dockServerId(), null);
+  assert.equal(dockLocation().serverId, null);
+});
+
+test('saving a new address or host key of a server through the API clears both proofs, and nothing else does', async () => {
+  const admin = session('admin'), { routingOf } = await import('../src/domains/facts.js');
+  const save = async (serverId, change) => {
+    const row = db.prepare('SELECT * FROM servers WHERE id=?').get(serverId), body = { name: row.name, host: row.host, port: row.port, username: row.username, hostKey: row.host_key, ...change };
+    const { status } = await admin('/servers/' + serverId, { 'content-type': 'application/json', 'x-csrf-token': 'csrf', origin: 'http://127.0.0.1:3000' }, { method: 'PATCH', body: JSON.stringify(body) });
+    return [status, Boolean(routingOf(serverId)), dockLocation().serverId === serverId];
+  };
+  const fresh = () => { db.exec("DELETE FROM servers; DELETE FROM settings"); const serverId = addServer('server-a', '10.1.0.5'); provenOn(serverId); return serverId; };
+  assert.deepEqual(await save(fresh(), { name: 'renamed' }), [200, true, true]);
+  assert.deepEqual(await save(fresh(), { host: '10.1.0.6' }), [200, false, false]);
+  assert.deepEqual(await save(fresh(), { hostKey: hostKey(), hostKeyConfirmation: true }), [200, false, false]);
+});
+
+test('operators get neither the reason behind an unknown place nor kit storage names', async () => {
+  const lost = addServer('server-a', '10.1.0.1'), cloud = addS3('Cloud', aws), box = addDrive('Kit drive', { backend: 'drive' }, { status: 'needs_reconnect' }), nas = addTarget('Shelf', { host: '10.2.0.60' }), known = addSite('known', lost), hidden = addSite('hidden', lost);
+  provenOn(lost); addBackup(known, cloud, 5); addBackup(hidden, nas, 5);
+  db.prepare("INSERT INTO manager_backups(id,status,created_at,target_id,path) VALUES('k','completed',?,?,?)").run(ago(5), box, `rclone:${box}:/kit`);
+  const url = `/impact?kind=server&id=${lost}`, admin = await session('admin')(url), operator = await session('operator')(url);
+  assert.deepEqual(rowOf(admin.body, known).risks, [{ code: 'kit_sign_in', name: 'Kit drive' }, { code: 'kit_unchecked' }]);
+  assert.deepEqual(rowOf(operator.body, known).risks, [{ code: 'kit_admin' }]);
+  assert.deepEqual([rowOf(admin.body, hidden).why, rowOf(operator.body, hidden).why, operator.body.dockNestWhy], ['network', 'admin', null]);
+  assert.equal(operator.text.includes('Kit drive'), false);
 });
 
 test('300 apps with 50,000 backups are answered within the time budget', async () => {
@@ -470,7 +668,10 @@ test('300 apps with 50,000 backups are answered within the time budget', async (
   }
   db.exec('COMMIT');
   for (const [name, read] of [['server', () => serverImpact(lost)], ['storage', () => storageImpact(here)]]) {
-    const started = performance.now(), view = await read(), took = performance.now() - started;
+    let last = performance.now(), longest = 0;
+    const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1), started = performance.now(), view = await read(), took = performance.now() - started;
+    longest = Math.max(longest, performance.now() - last); clearInterval(beat);
+    assert.ok(longest < 1000, `${name} kept other requests waiting ${Math.round(longest)} ms`);
     assert.equal(view.counts.recoverable, name === 'server' ? 150 : 300, name);
     assert.ok(took < 2000, `${name} took ${Math.round(took)} ms`);
   }

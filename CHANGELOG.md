@@ -8,7 +8,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - Find on the map: press / or the search button to find an app, server, backup storage, domain or group by name. The Map opens the layer or group needed to show it, and Done puts the view back as it was.
 - Need attention on the map: a button shows how many things are marked as needing attention and steps through them one by one, with the reason for each. On a phone it shows them as a list.
-- If this goes down: the panel of a server or a backup storage on the Map now shows what happens to each app if you lose it: recoverable, at risk, lost or unknown, with the reason, where the backup is kept and a suggested restore order. It says when DockNest itself runs on that server. It changes nothing and says Unknown when there is no proof. Operators see it for servers only.
+- If this goes down: the panel of a server or a backup storage on the Map now shows what happens to each app if you lose it: recoverable, at risk, lost or unknown, with the reason, where the backup is kept and a suggested restore order. It says when DockNest itself runs on that server. It changes nothing. A backup counts as being elsewhere only with proof, for example a known cloud provider or another server that DockNest has scanned; otherwise it says Unknown and what to do about it. Operators see it for servers only.
 
 ### Fixed
 

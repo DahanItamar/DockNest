@@ -12,17 +12,34 @@ test('every reason has its own sentence', () => {
   assert.deepEqual(only('all_gone'), ['Every backup is on this machine.']);
   assert.deepEqual(only('none_usable'), ['No backup that DockNest can restore.']);
   assert.deepEqual(only('none_left'), ['The app is not affected, but no backup would be left.']);
-  assert.deepEqual(only('kit'), ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.']);
+  assert.deepEqual(only('kit'), ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.', 'Save a new kit to storage outside this machine on the Self Backup page, then check again.']);
   assert.deepEqual(only('kit_admin'), ['This depends on the recovery kit. Ask an administrator.']);
 });
 
 test('an unknown place says how to find out, once', () => {
-  const only = options => linesOf(row('unknown', 'place'), { now, ...options });
+  const only = options => linesOf(row('unknown', 'place', { why: 'scan' }), { now, ...options });
   assert.deepEqual(only(), ['DockNest cannot tell whether Main S3 is on this machine.', 'Scan your servers, then check again.']);
   assert.deepEqual(only({ storage: true }), ['DockNest cannot tell whether Main S3 is separate.', 'Scan your servers, then check again.']);
   assert.deepEqual(only({ admin: false }).slice(1), ['Ask an administrator to scan your servers, then check again.']);
   assert.equal(only({ scanShown: true }).length, 1);
-  assert.equal(linesOf(row('unknown', 'place', { backup: { capturedAt: ago(4), places: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] } }), { now })[0], 'DockNest cannot tell whether A, B and C are on this machine.');
+  assert.equal(linesOf(row('unknown', 'place', { why: 'scan', backup: { capturedAt: ago(4), places: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] } }), { now })[0], 'DockNest cannot tell whether A, B and C are on this machine.');
+});
+
+test('each reason for an unknown place has its own step, and never a scan that would not help', () => {
+  const step = why => linesOf(row('unknown', 'place', { why }), { now, scanShown: true });
+  const expected = {
+    lookup: 'The address of Main S3 could not be found. Test it on the Storage page, then check again.',
+    server: 'The address of the server could not be found. Test the server, then check again.',
+    dock: 'Main S3 is a folder on the machine of DockNest. Check by hand which machine that is.',
+    mount: 'The folder of Main S3 may be a network share. Check by hand which machine holds it.',
+    network: 'Main S3 has a private address. Add its machine as a server and scan it, or check by hand which machine holds it.',
+    proxy: 'Main S3 is behind Cloudflare, which hides its machine. Check by hand which machine holds it.',
+    compare: 'The addresses are not enough to tell. Check by hand which machine holds Main S3.',
+    copies: 'Two entries share one SSH key, so they may be one machine. Check by hand which machine holds Main S3.',
+    admin: 'Ask an administrator which machine holds Main S3.',
+  };
+  for (const [why, text] of Object.entries(expected)) assert.deepEqual(step(why), ['DockNest cannot tell whether Main S3 is on this machine.', text], why);
+  assert.deepEqual(step('hidden'), ['DockNest cannot tell whether this backup is still on Main S3.', 'The sign-in app of Main S3 changed after this backup. Check by hand that the file is there.']);
 });
 
 test('a backup that needs a check never reads as damaged', () => {
@@ -40,13 +57,15 @@ test('recoverable and at risk name the backup, its place and each risk', () => {
   assert.equal(risk('never_tested'), 'Restore never tested.');
   assert.equal(risk('test_failed'), 'The last restore test failed.');
   assert.equal(risk('old'), 'This backup is 4 hours old.');
-  assert.equal(risk('key_missing'), 'An encryption key of this app is not in its last backup.');
+  assert.equal(risk('key_missing'), 'An encryption key of this app is not in this backup.');
   assert.equal(risk('unowned', 'redis-cache'), 'Uses redis-cache, which no app backs up.');
   assert.equal(risk('sign_in', 'Drive'), 'Drive needs sign-in.');
   assert.equal(risk('away', 'NAS'), 'The last test of NAS failed.');
   assert.equal(risk('same_machine'), 'The other backup is on the same machine.');
   assert.equal(risk('moving'), 'This app is being moved.');
   assert.equal(risk('kit_unchecked'), 'The recovery kit is not checked.');
+  assert.equal(risk('kit_sign_in', 'Drive'), 'The recovery kit is on Drive, which needs sign-in.');
+  assert.equal(risk('kit_away', 'NAS'), 'The recovery kit is on NAS, and the last test of it failed.');
   assert.equal(risk('kit_admin'), 'This depends on the recovery kit. Ask an administrator.');
 });
 
@@ -56,7 +75,7 @@ test('counts, ages and notes read as plain sentences', () => {
   assert.equal(countLine(counts, true), '2 recoverable, 1 at risk, 3 unknown');
   assert.deepEqual([0, 1, 47, 49].map(hours => lasted(ago(hours), now)), ['1 hour', '1 hour', '47 hours', '2 days']);
   assert.deepEqual([removedLine(0), removedLine(1), removedLine(2)], ['', ' 1 removed app is not listed.', ' 2 removed apps are not listed.']);
-  assert.deepEqual([unsureLine(1), unsureLine(2)], ['1 app on other servers may also keep its backups on this machine.', '2 apps on other servers may also keep their backups on this machine.']);
+  assert.deepEqual([unsureLine(1), unsureLine(2)], ['1 app on other servers may also keep its backups on this machine. Check by hand where it keeps them.', '2 apps on other servers may also keep their backups on this machine. Check by hand where they keep them.']);
   assert.deepEqual([orderNotes('ok', true).length, orderNotes('partial', true)[1]], [1, 'This order may be incomplete.']);
   for (const links of ['never', 'damaged']) assert.match(orderNotes(links, false)[0], /not known\. Ask an administrator to scan this server\.$/);
 });
@@ -65,7 +84,7 @@ test('the notice appears only when there is something to say', () => {
   assert.equal(noticeOf({ dockNest: 'elsewhere', main: null }), null);
   assert.equal(noticeOf({ dockNest: null, main: null }), null);
   assert.match(noticeOf({ dockNest: 'here' }).lines[0], /cannot see whether you saved them elsewhere/);
-  assert.equal(noticeOf({ dockNest: 'unknown' }).lines[1], 'Scan your servers, then check again.');
+  assert.deepEqual(['scan', 'hand', 'copies'].map(dockNestWhy => noticeOf({ dockNest: 'unknown', dockNestWhy }).lines[1]), ['Scan your servers, then check again.', 'Check by hand which machine runs DockNest.', 'Two servers share one SSH key. Check by hand which one runs DockNest.']);
   assert.equal(noticeOf({ main: 'default' }).title, 'This is your main destination');
   assert.equal(noticeOf({ main: 'chosen' }).title, 'This is the main destination of some apps');
 });

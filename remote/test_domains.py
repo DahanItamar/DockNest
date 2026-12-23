@@ -229,6 +229,12 @@ class ProxyRoutesTests(unittest.TestCase):
             facts = helper.proxy_routes()
         self.assertTrue(facts['incomplete']); self.assertTrue(facts['port80']); self.assertEqual(facts['routes'], [])
 
+    def test_addresses_of_container_networks_are_not_addresses_of_the_machine(self):
+        names = ['eth0', 'docker0', 'podman0', 'podman1', 'br-0a1b', 'virbr0', 'lxcbr0', 'lxdbr0', 'wt0']
+        lines = '\n'.join(f'{i}: {name}    inet 10.{i}.0.7/16 scope global {name}' for i, name in enumerate(names))
+        with patch('helper.run', return_value=lines.encode()):
+            self.assertEqual(helper.host_addresses(), ['10.0.0.7', '10.8.0.7'])
+
     def test_an_adapter_that_fails_is_partial(self):
         caddy = container('caddy', 'caddy:2')
         with patch('helper.caddy_routes', side_effect=RuntimeError('boom')), patch('helper.shutil.which', return_value=None), \

@@ -6,7 +6,7 @@ import {launch,openMap,shots} from './groups-notes-fixture.js';
 import {downMock,sites,servers,domains,storage,views,ids,hebrew,fleet,fleetView} from './map-down-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
-const errors=[],offOrigin=[],browser=await launch();
+const errors=[],offOrigin=[],network='Basement NAS has a private address. Add its machine as a server and scan it, or check by hand which machine holds it.',browser=await launch();
 const picture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(shots,name+'.png')})};
 const reply=view=>route=>route.fulfill({json:view()});
 const open=async(answer,options={},mock)=>{
@@ -55,11 +55,11 @@ try{
    ['customer-orders-and-invoicing-archive-for-all-branches','Lost','Every backup is on this machine.'],
    ['Shop DB','At risk','Backed up 5 hours ago. Kept on Main S3.','Restore never tested.'],
    [hebrew,'At risk','Backed up 8 hours ago. Kept on Main S3.','The last restore test failed.','Uses redis-cache, which no app backs up.'],
-   ['Photos','Unknown','DockNest cannot tell whether Basement NAS is on this machine.','Scan your servers, then check again.'],
+   ['Photos','Unknown','DockNest cannot tell whether Basement NAS is on this machine.',network],
    ['Shop','Recoverable','Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.'],
    ['Wiki','Recoverable','Backed up 2 hours ago. Kept on Main S3. Restore tested 3 days ago, not recent.']]);
   assert.deepEqual(await texts(rowsOf(panel(page),'Apps on other servers with backups here')),[['Blog','On boreas','At risk','Backed up 10 hours ago. Kept on Main S3.','Restore never tested.']]);
-  await panel(page).getByText('1 app on other servers may also keep its backups on this machine.').waitFor();
+  await panel(page).getByText('1 app on other servers may also keep its backups on this machine. Check by hand where it keeps them.').waitFor();
   assert.deepEqual(await panel(page).locator('.map-down-steps>li').allInnerTexts().then(list=>list.map(text=>text.split('\n').filter(Boolean))),[['Shop DB'],['Shop'],['Restore together','Wiki','Photos'],[hebrew,'Needs Ledger, which would be lost.']]);
   assert.equal(await panel(page).getByText('2 removed apps are not listed.').count(),1);
   await axe(page,'server '+scheme);
@@ -82,7 +82,7 @@ try{
   await panel(page).getByText('New backups fail until you choose another main destination.').waitFor();
   const seen=await texts(rowsOf(panel(page),'Apps'));
   assert.deepEqual(seen.slice(0,2),[['Wiki','On boreas','At risk','The app is not affected, but no backup would be left.'],['customer-orders-and-invoicing-archive-for-all-branches','On atlas','At risk','The app is not affected, but no backup would be left.']]);
-  assert.deepEqual(seen.slice(3,5),[[hebrew,'On atlas','At risk','Another backup is on Basement NAS, from yesterday.','The other backup is on the same machine.'],['Photos','On atlas','Unknown','DockNest cannot tell whether Basement NAS is separate.','Scan your servers, then check again.']]);
+  assert.deepEqual(seen.slice(3,5),[[hebrew,'On atlas','At risk','Another backup is on Basement NAS, from yesterday.','The other backup is on the same machine.'],['Photos','On atlas','Unknown','DockNest cannot tell whether Basement NAS is separate.',network]]);
   assert.equal(await page.locator('.map-storage.lit').count(),1,'the storage stays selected');
   await axe(page,'storage '+scheme);
   await picture(page,'04a-storage-lost-'+scheme);
@@ -97,7 +97,7 @@ try{
  }
 
  for(const [view,name,lines] of [
-  ['here','02-docknest-here-no-kit',['DockNest itself','DockNest runs on this server, so you would lose it too.','Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.']],
+  ['here','02-docknest-here-no-kit',['DockNest itself','DockNest runs on this server, so you would lose it too.','Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.','Save a new kit to storage outside this machine on the Self Backup page, then check again.']],
   ['unknown','03a-docknest-unknown',['DockNest could not confirm which machine it runs on.','Scan your servers, then check again.','DockNest cannot tell whether Main S3 is on this machine.']]]){
   const {context,page}=await open(reply(views[view]));
   await down(page);
@@ -153,6 +153,15 @@ try{
   await title(page,'shop.example.invalid');
   await page.keyboard.press('Escape');
   await page.getByRole('radio',{name:'Backups'}).check({force:true});
+  view.answer=reply(views.joined);
+  await down(page);await panel(page).getByText('1 recoverable, 1 at risk, 1 lost, 1 unknown').waitFor();
+  assert.deepEqual(await texts(rowsOf(panel(page),'Apps')),[['Shop','Lost','Every backup is on this machine.'],['Blog','On boreas','Recoverable','Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.'],
+   ['Just added','On boreas','Unknown','DockNest cannot tell whether Basement NAS is on this machine.','Basement NAS is behind Cloudflare, which hides its machine. Check by hand which machine holds it.'],
+   ['Ledger','At risk','Backed up 4 hours ago. Kept on Main S3.','The recovery kit is on Kit drive, which needs sign-in.','The recovery kit is not checked.']],'every counted app has its row');
+  await panel(page).getByText('Two servers share one SSH key. Check by hand which one runs DockNest.').waitFor();
+  await rowsOf(panel(page),'Apps').filter({hasText:'Just added'}).getByRole('button').click();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent==='Just added was removed.'));
+  await title(page,'If atlas goes down');await panel(page).getByRole('button',{name:'Close'}).click();
   view.answer=reply(views.emptyStorage);await down(page,'storage:nas');
   await panel(page).getByText('No app keeps backups here.').waitFor();
   await context.close();
@@ -181,14 +190,15 @@ try{
   const box=page=>page.getByRole('combobox',{name:'Find on the map'});
   const find=async(page,text)=>{await page.keyboard.press('/');await box(page).fill(text);await page.keyboard.press('Enter');await page.waitForTimeout(200)};
   const leave=async page=>{await panel(page).getByRole('button',{name:'Close'}).click();await panel(page).waitFor({state:'detached'});await page.waitForTimeout(200)};
+  const back=async page=>{await panel(page).getByRole('button',{name:'Close'}).click();await title(page,'If atlas goes down');await page.waitForTimeout(200)};
   const pick=(page,name)=>rowsOf(panel(page),'Apps').filter({has:page.getByText(name,{exact:true})}).getByRole('button').click();
   const gone=async page=>{await page.getByRole('button',{name:/refresh/i}).first().click();await page.waitForFunction(()=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent==='atlas was removed.'))};
   const together=async(name,run)=>{
-   const fleetNow=[...servers],apps=sites(),{context,page}=await open(route=>reply(route.request().url().includes('kind=storage')?views.storage:route.request().url().endsWith('id=b')?views.serverB:views.server)(route),{servers:fleetNow,sites:apps});
+   const fleetNow=[...servers],apps=sites(),names=[...domains],{context,page}=await open(route=>reply(route.request().url().includes('kind=storage')?views.storage:route.request().url().endsWith('id=b')?views.serverB:views.server)(route),{servers:fleetNow,sites:apps,domains:names});
    await page.getByRole('button',{name:'Group menu for Media'}).click();await page.getByRole('menuitem',{name:'Collapse group'}).click();await page.locator('.map-gcollapsed').waitFor();await page.waitForTimeout(200);
    const stored=()=>page.evaluate(()=>JSON.stringify(Object.entries(localStorage).sort())),kept=await stored(),at=await canvas(page);
    const drop=()=>{fleetNow.splice(0,1);apps.splice(0,apps.length,...apps.filter(app=>app.serverId!=='a'))};
-   try{await run({page,drop,same:async()=>{assert.equal(await collapsed(page),1,'the group is closed again');assert.equal(await layerIs(page,'Apps'),true,'the layer is back');assert.equal(await canvas(page),at,'the position is back');assert.equal(await stored(),kept,'nothing is saved')}})}
+   try{await run({page,drop,apps,names,same:async()=>{assert.equal(await collapsed(page),1,'the group is closed again');assert.equal(await layerIs(page,'Apps'),true,'the layer is back');assert.equal(await canvas(page),at,'the position is back');assert.equal(await stored(),kept,'nothing is saved')}})}
    catch(error){error.message=name+': '+error.message;throw error}
    await context.close();
   };
@@ -198,13 +208,13 @@ try{
    assert.equal(await collapsed(page),0,'the group is open while you look');
    const app=await node(page,'site:'+ids.photos).boundingBox(),side=await panel(page).boundingBox(),area=await page.locator('.map-viewport').boundingBox();
    assert.ok(app.x>=area.x&&app.x+app.width<=side.x&&app.y>=area.y&&app.y+app.height<=area.y+area.height,'the app is in view beside the panel');
-   await leave(page);await same();
+   await back(page);await same();await leave(page);await same();
    assert.equal(await page.evaluate(()=>document.activeElement!==document.body),true,'the focus is not lost');
   });
   await together('a row opens a domain on another layer',async({page,same})=>{
    await down(page);await panel(page).getByRole('button',{name:/shop\.example\.invalid/}).click();await title(page,'shop.example.invalid');
    assert.equal(await layerIs(page,'Domains'),true);assert.equal(await node(page,'domain:shop.example.invalid').count(),1);
-   await page.keyboard.press('Escape');await panel(page).waitFor({state:'detached'});await page.waitForTimeout(200);await same();
+   await page.keyboard.press('Escape');await title(page,'If atlas goes down');await page.waitForTimeout(200);await same();await leave(page);await same();
   });
   await together('a row that is already in view changes nothing',async({page,same})=>{
    await down(page);await pick(page,'Ledger');await title(page,'Ledger');await same();await leave(page);await same();
@@ -213,7 +223,7 @@ try{
    const filter=page.locator('.map-gfilter select');
    await filter.selectOption('g-client');await down(page);await pick(page,'Ledger');await title(page,'Ledger');
    assert.equal(await filter.inputValue(),'all');assert.equal(await node(page,'site:'+ids.ledger).count(),1);
-   await leave(page);assert.equal(await filter.inputValue(),'g-client');
+   await back(page);assert.equal(await filter.inputValue(),'g-client');
   });
   await together('find from an opened row, then Done',async({page,same})=>{
    await down(page);await pick(page,'Photos');await title(page,'Photos');
@@ -263,6 +273,10 @@ try{
    await find(page,'atlas');await page.getByRole('button',{name:'Open details'}).click();await link(panel(page)).click();await title(page,'If atlas goes down');
    drop();await gone(page);assert.equal(await panel(page).count(),0);assert.equal(await done(page).count(),0);
   });
+  const removed=async(page,name)=>{await page.getByRole('button',{name:/refresh/i}).first().click();await page.waitForFunction(text=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent===text),name+' was removed.');assert.equal(await panel(page).count(),0);assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.map-root,header')),true,'the focus is not lost')};
+  await together('a server is removed while its own panel is open',async({page,drop})=>{await node(page,'server:a').click();await title(page,'atlas');drop();await removed(page,'atlas')});
+  await together('an app is removed while its own panel is open',async({page,apps})=>{await node(page,'site:'+ids.ledger).click();await title(page,'Ledger');apps.splice(apps.findIndex(app=>app.id===ids.ledger),1);await removed(page,'Ledger')});
+  await together('a domain is removed while its own panel is open',async({page,names,apps})=>{await page.getByRole('radio',{name:'Domains'}).check({force:true});await node(page,'domain:shop.example.invalid').click();await title(page,'shop.example.invalid');names.splice(2,1);apps.find(app=>app.id===ids.shop).config.domains=[];await removed(page,'shop.example.invalid')});
   await together('a server is removed after find closed its view',async({page,drop})=>{
    await down(page);await title(page,'If atlas goes down');await find(page,'blog');drop();
    await page.getByRole('button',{name:/refresh/i}).first().click();await node(page,'server:a').waitFor({state:'detached'});

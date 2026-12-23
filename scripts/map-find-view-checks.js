@@ -33,20 +33,29 @@ export function viewChecks({open,stored,canvas,box,matches,layerChecked,find,don
    assert.equal(await filter(page),'g-client','the view stays after the export');
    await context.close();
   }],
-  ['export with a temporary layer or opened group holds the visible filter and nothing more or less',async()=>{
-   const {context,page}=await open();
-   await collapse(page,'Media');
-   const plain=(await exported(page)).svg;
-   for(const [text,sentence] of [['photos',opened],['main s3','Showing the Backups layer.']]){
-    await show(page,text);
-    assert.equal((await exported(page)).svg,plain,text);
-    await settle(page);
-    await page.getByText(sentence).waitFor();
-    await done(page).click();await settle(page);
-   }
-   await attention(page).click();await settle(page);
-   assert.equal((await exported(page)).svg,plain,'walker');
+  ['export holds exactly the layer, groups and filter on the screen',async()=>{
+   const {context,page}=await open(),radio=name=>page.getByRole('radio',{name}).check({force:true}).then(()=>settle(page));
+   const opened=(await exported(page)).svg;
+   await radio('Backups');const backups=(await exported(page)).svg;await radio('Apps');
+   assert.notEqual(backups,opened);
+   await show(page,'main s3');assert.equal((await exported(page)).svg,backups,'a temporary layer');await done(page).click();await settle(page);
+   await collapse(page,'Media');assert.notEqual((await exported(page)).svg,opened);
+   await show(page,'photos');assert.equal((await exported(page)).svg,opened,'a group opened for the match');
    await context.close();
+  }],
+  ['an export is what you saw at the click, whatever you do next',async()=>{
+   for(const [act,then] of [['Done',page=>done(page).click()],['Escape',page=>page.keyboard.press('Escape')],['a filter',page=>page.locator('.map-gfilter select').selectOption('g-client')]]){
+    const {context,page}=await open();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await show(page,'main s3');await page.waitForTimeout(500);
+    await page.getByRole('button',{name:'More map actions'}).click();
+    const waiting=page.waitForEvent('download',{timeout:5000}).catch(()=>null);
+    await page.getByRole('menuitem',{name:'Export as SVG'}).click();await then(page);
+    const file=await waiting;assert.ok(file,act+': there is a file');
+    const svg=await readFile(await file.path(),'utf8');
+    for(const name of ['Main S3','Media','Client A'])assert.ok(svg.includes(name),act+': '+name);
+    await context.close();
+   }
   }],
   ['export with a saved client filter and a match in another client says all groups',async()=>{
    const {context,page}=await open();
@@ -221,6 +230,65 @@ export function viewChecks({open,stored,canvas,box,matches,layerChecked,find,don
    await refresh(page);
    await step.getByText('No longer needs attention.').waitFor();
    assert.equal(await step.getByText('Needs recovery').count(),0);
+   await context.close();
+  }],
+  ['Done gives back the panel and selection after one or more matches',async()=>{
+   const ways={match:async page=>show(page,'blog'),'two matches':async page=>{await show(page,'blog');await show(page,'photos')},walker:async page=>{await attention(page).click();await settle(page)},'two steps':async page=>{await attention(page).click();await page.getByRole('button',{name:'Next'}).click();await settle(page)},'walker, then a match':async page=>{await attention(page).click();await settle(page);await show(page,'blog')}};
+   for(const [name,way] of Object.entries(ways)){
+    const {context,page}=await open({width:1440}),lit=()=>page.evaluate(()=>[...document.querySelectorAll('[data-node].lit')].map(n=>n.dataset.node).sort());
+    await page.locator(node(ids.wiki)).focus();await page.keyboard.press('Enter');await page.locator('.map-panel').waitFor();await page.mouse.move(5,5);await settle(page);
+    const before=await lit();
+    await way(page);await done(page).click();await page.mouse.move(5,5);await settle(page);
+    assert.deepEqual([await page.locator('.map-panel h2').allInnerTexts(),await lit()],[['wiki'],before],name);
+    await context.close();
+   }
+  }],
+  ['a dragged node stays under the pointer during a match',async()=>{
+   const {context,page}=await open();
+   await show(page,'blog');
+   const at=await canvas(page),b=await page.locator(node(ids.blog)).boundingBox();
+   await page.mouse.move(b.x+25,b.y+25);await page.mouse.down();await page.mouse.move(b.x-15,b.y+105,{steps:8});
+   assert.equal(await canvas(page),at);
+   await page.mouse.up();await settle(page);
+   assert.equal(await canvas(page),at);
+   await context.close();
+  }],
+  ['a click on the found item opens its details without covering the box, and closing them ends the view',async()=>{
+   for(const width of [900,1024]){
+    const {context,page}=await open({width,height:900}),before=await canvas(page);
+    await page.locator(node(ids.wiki)).focus();await page.keyboard.press('Enter');await page.locator('.map-panel h2',{hasText:'wiki'}).waitFor();
+    await show(page,'blog');
+    const b=await page.locator(node(ids.blog)).boundingBox();await page.mouse.click(b.x+25,b.y+25);
+    await page.locator('.map-panel h2',{hasText:'blog'}).waitFor();
+    assert.equal(await page.locator('.map-find').count(),0);
+    await page.locator('.map-panel').getByRole('button',{name:'Close'}).click();
+    await page.locator('.map-panel h2',{hasText:'wiki'}).waitFor();await settle(page);
+    assert.equal(await canvas(page),before);
+    assert.equal(await page.evaluate(()=>document.activeElement!==document.body),true,'the focus is not lost');
+    await page.locator('.map-panel').getByRole('button',{name:'Close'}).click();await settle(page);
+    assert.equal(await page.locator('.map-panel').count(),0);
+    await context.close();
+   }
+  }],
+  ['Done after a resize fits the new size when the map was at home',async()=>{
+   const seen=[];
+   for(const match of [false,true]){
+    const {context,page}=await open({width:1440,height:900});
+    if(match)await show(page,'blog');
+    await page.setViewportSize({width:900,height:700});await settle(page);
+    if(match){await done(page).click();await settle(page)}
+    seen.push(await canvas(page));await context.close();
+   }
+   assert.equal(seen[1],seen[0]);
+  }],
+  ['slash during the walker gives the view back before the search starts',async()=>{
+   const {context,page}=await open(),before=await canvas(page);
+   await attention(page).click();
+   for(let i=0;i<3;i++)await page.getByRole('button',{name:'Next'}).click();
+   await settle(page);assert.equal(await layerChecked(page,'Backups'),true);
+   await page.locator('.map-viewport').focus();await page.keyboard.press('/');await settle(page);
+   assert.equal(await layerChecked(page,'Apps'),true);assert.equal(await canvas(page),before);
+   assert.equal(await box(page).inputValue(),'');
    await context.close();
   }],
  ];

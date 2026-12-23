@@ -317,7 +317,10 @@ that copy from doing harm. Details are in [restore-tests.md](restore-tests.md) a
   test server and raises an alert.
 - **If this goes down.** The Map's view of losing a server or a storage destination (`GET /api/impact`) is computed from
   saved data, writes nothing and contacts no server or storage; the only outside call is a DNS lookup of saved host
-  names. Administrators see both kinds. Operators see server loss only, with the names of the destinations that keep
+  names, whose answers are kept for a minute. A backup or a recovery kit counts as outside a machine only with proof: a
+  known provider, a real address of another scanned server, or public addresses that all differ; a proxied, private,
+  container or unresolved address is Unknown. A changed address or host key of a server clears what was proven about it.
+  Administrators see both kinds. Operators see server loss only, with the names of the destinations that keep
   the backups, but without the state of the recovery kit and without where DockNest runs; where a result depends on
   that, it says to ask an administrator. No answer holds a host, an address or a path. It is limited to 20 checks a
   minute.

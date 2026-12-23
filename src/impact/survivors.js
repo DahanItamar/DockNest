@@ -4,7 +4,6 @@ import { PACKAGE_CHECK_METHOD } from '../migrations.js';
 import { targetIdOfPath, effectiveMainTargetId, siteCopyTargets } from '../site-storage.js';
 import { isRemoteFile } from '../storage.js';
 import { linkOf, verifyChainLinks } from '../incremental.js';
-import { keysView } from '../keys-safe/padlock.js';
 import { loadSteps } from '../moves/engine.js';
 import { isMoving, wentLive } from '../moves/state.js';
 
@@ -13,8 +12,17 @@ const RANK = Object.freeze({ none: 0, gone: 1, unchecked: 2, unknown: 3, safe: 4
 const rows = (sql, ...params) => { const statement = db.prepare(sql); statement.setReturnArrays(true); return statement.all(...params); };
 const json = value => { try { return JSON.parse(value) ?? {}; } catch { return {}; } };
 
-function backupsBySite(destinations) {
-  const sites = new Map(rows('SELECT rowid,site_id FROM backups ORDER BY site_id,created_at')), paths = new Map(rows('SELECT rowid,path FROM backups ORDER BY path'));
+export const HIDDEN = '#hidden';
+export const plainId = targetId => targetId.replace(HIDDEN, '');
+export function pacer(sliceMs = 12) {
+  let started = performance.now();
+  return async () => { if (performance.now() - started > sliceMs) { await new Promise(resolve => setImmediate(resolve)); started = performance.now(); } };
+}
+
+async function backupsBySite(destinations, pause) {
+  const sites = new Map(rows('SELECT rowid,site_id FROM backups ORDER BY site_id,created_at')); await pause();
+  const created = new Map([...destinations.values()].some(destination => destination.changedAt) ? rows('SELECT rowid,created_at FROM backups ORDER BY site_id,created_at') : []); await pause();
+  const paths = new Map(rows('SELECT rowid,path FROM backups ORDER BY path')); await pause();
   const leaving = new Set(rows('SELECT backup_id FROM retention_operations').flat());
   const withoutMain = new Set(rows('SELECT backup_id FROM backup_main_removed UNION SELECT backup_id FROM storage_limit_operations').flat());
   const copies = new Map();
@@ -22,21 +30,28 @@ function backupsBySite(destinations) {
     if (!destinations.has(targetId)) continue;
     if (copies.has(backupId)) copies.get(backupId).push(targetId); else copies.set(backupId, [targetId]);
   }
+  await pause();
+  const seen = (targetId, rowid) => { const changedAt = destinations.get(targetId).changedAt; return changedAt && String(created.get(rowid)) < changedAt ? targetId + HIDDEN : targetId; };
   const mainOf = (backupId, file) => {
     const targetId = targetIdOfPath(file), destination = destinations.get(targetId);
     return !destination || withoutMain.has(backupId) || (targetId === 'env' && isRemoteFile(file) === destination.local) ? null : targetId;
   };
-  const byId = new Map(), bySite = new Map();
-  for (const [rowid, backupId, capturedAt] of rows('SELECT rowid,id,captured_at FROM backups ORDER BY captured_at DESC,id DESC')) {
-    const siteId = sites.get(rowid), left = leaving.has(backupId), backup = { id: backupId, siteId, capturedAt, main: left ? null : mainOf(backupId, paths.get(rowid)), copies: left ? [] : copies.get(backupId) ?? [] };
+  const byId = new Map(), bySite = new Map(), newest = rows('SELECT rowid,id,captured_at FROM backups ORDER BY captured_at DESC,id DESC');
+  await pause();
+  for (const [index, [rowid, backupId, capturedAt]] of newest.entries()) {
+    const siteId = sites.get(rowid);
+    if (siteId === undefined || !paths.has(rowid)) continue;
+    const left = leaving.has(backupId), main = left ? null : mainOf(backupId, paths.get(rowid));
+    const backup = { id: backupId, siteId, capturedAt, main: main && seen(main, rowid), copies: left ? [] : (copies.get(backupId) ?? []).map(targetId => seen(targetId, rowid)) };
     byId.set(backupId, backup);
     if (bySite.has(siteId)) bySite.get(siteId).push(backup); else bySite.set(siteId, [backup]);
+    if (index % 1000 === 0) await pause();
   }
   return { byId, bySite };
 }
 
-export function readBackups(destinations) {
-  const { byId, bySite } = backupsBySite(destinations), parents = new Map(rows('SELECT backup_id,parent_id FROM backup_chain_links WHERE parent_id IS NOT NULL'));
+export async function readBackups(destinations, pause) {
+  const { byId, bySite } = await backupsBySite(destinations, pause), parents = new Map(rows('SELECT backup_id,parent_id FROM backup_chain_links WHERE parent_id IS NOT NULL'));
   const verified = db.prepare('SELECT verified FROM backups WHERE id=?'), unclear = db.prepare("SELECT 1 FROM backup_verifications WHERE backup_id=? AND kind='integrity' AND status='failed' AND json_valid(evidence) AND json_extract(evidence,'$.method')=?");
   const record = db.prepare("SELECT id,checksum,json_object('chain',json_extract(manifest,'$.chain')) AS manifest,json_extract(manifest,'$.backupKind') AS kind FROM backups WHERE id=?");
   const mains = new Map(), records = new Map();
@@ -72,21 +87,26 @@ function filesOf(member, placeOf, mainState) {
   return state === 'failed' ? files : [{ targetId: member.main, place: state === 'unclear' && place !== 'gone' ? 'unchecked' : place }, ...files];
 }
 
-export function newestSurvivor(backups, siteId, placeOf) {
+export async function newestSurvivor(backups, siteId, placeOf, pause) {
   let found = { place: 'none', targets: [] };
   for (const backup of backups.bySite.get(siteId) ?? []) {
+    await pause();
     const members = backups.chainOf(backup);
     if (!members || RANK[worst(members.map(member => possible(member, placeOf)))] <= RANK[found.place]) continue;
     const files = members.map(member => filesOf(member, placeOf, backups.mainState)), places = files.map(list => best(list.map(file => file.place))), place = worst(places);
     if (RANK[place] <= RANK[found.place] || !backups.intact(members)) continue;
-    found = { place, backup, targets: files.filter((_, index) => places[index] === place).map(list => list.filter(file => file.place === place).map(file => file.targetId)) };
+    found = { place, backup, members, targets: files.filter((_, index) => places[index] === place).map(list => list.filter(file => file.place === place).map(file => file.targetId)) };
     if (place === 'safe') break;
   }
   return found;
 }
 
-export function keepsFileIn(backups, siteId, targetIds) {
-  return (backups.bySite.get(siteId) ?? []).some(backup => backup.copies.some(targetId => targetIds.has(targetId)) || (targetIds.has(backup.main) && backups.mainState(backup) !== 'failed'));
+export async function keepsFileIn(backups, siteId, targetIds, pause) {
+  for (const backup of backups.bySite.get(siteId) ?? []) {
+    await pause();
+    if (backup.copies.some(targetId => targetIds.has(targetId)) || (targetIds.has(backup.main) && backups.mainState(backup) !== 'failed')) return true;
+  }
+  return false;
 }
 
 export function agingRule(now = Date.now()) {
@@ -111,10 +131,22 @@ export function lastTest(siteId) {
   return { state: latest.result, at: latest.finished_at };
 }
 
-export function keyMissing(backups, siteId) {
-  const newest = (backups.bySite.get(siteId) ?? []).find(backup => backups.mainState(backup) === 'verified');
-  if (!db.prepare('SELECT 1 FROM app_keys WHERE site_id=? AND in_backup IS NOT ? LIMIT 1').get(siteId, newest?.id ?? null)) return false;
-  return keysView(siteId, newest ? db.prepare('SELECT id,captured_at,manifest FROM backups WHERE id=?').get(newest.id) : null).state === 'red';
+export function keyMissing(siteId, members) {
+  const keys = db.prepare('SELECT rule_id,location,fingerprint,in_backup,COALESCE(changed_at,first_seen_at) AS since FROM app_keys WHERE site_id=?').all(siteId);
+  if (!keys.length) return false;
+  const newestFirst = [...members].reverse(), read = db.prepare("SELECT json_extract(manifest,'$.keys') AS keys FROM backups WHERE id=?");
+  const proofs = newestFirst.map(member => { try { const found = JSON.parse(read.get(member.id)?.keys ?? '[]'); return Array.isArray(found) ? found : []; } catch { return []; } });
+  const holdsKey = key => {
+    if (members.some(member => member.id === key.in_backup)) return true;
+    for (const found of proofs) {
+      const proof = found.find(item => item?.rule === key.rule_id && item.location === key.location);
+      if (proof?.fingerprint !== key.fingerprint) return key.since > newestFirst[0].capturedAt;
+      if (proof.inBackup === true) return true;
+      if (proof.reason !== 'not-in-package') return false;
+    }
+    return false;
+  };
+  return !keys.every(holdsKey);
 }
 
 export const usesStorage = (siteId, targetIds) => targetIds.has(effectiveMainTargetId(siteId)) || siteCopyTargets(siteId).some(copy => targetIds.has(copy.target_id));

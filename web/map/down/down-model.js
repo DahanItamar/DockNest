@@ -2,6 +2,18 @@ import {age} from '../../age.js';
 import {count,plural} from '../../plural.js';
 
 const HOUR=3600000,SCAN='Scan your servers, then check again.',ASK_SCAN='Ask an administrator to scan your servers, then check again.';
+const STEPS={
+ lookup:name=>`The address of ${name} could not be found. Test it on the Storage page, then check again.`,
+ server:()=>'The address of the server could not be found. Test the server, then check again.',
+ dock:name=>`${name} is a folder on the machine of DockNest. Check by hand which machine that is.`,
+ mount:name=>`The folder of ${name} may be a network share. Check by hand which machine holds it.`,
+ network:name=>`${name} has a private address. Add its machine as a server and scan it, or check by hand which machine holds it.`,
+ proxy:name=>`${name} is behind Cloudflare, which hides its machine. Check by hand which machine holds it.`,
+ compare:name=>`The addresses are not enough to tell. Check by hand which machine holds ${name}.`,
+ copies:name=>`Two entries share one SSH key, so they may be one machine. Check by hand which machine holds ${name}.`,
+ admin:name=>`Ask an administrator which machine holds ${name}.`,
+};
+const DOCK_STEPS={scan:SCAN,hand:'Check by hand which machine runs DockNest.',copies:'Two servers share one SSH key. Check by hand which one runs DockNest.'};
 const list=names=>names.length<3?names.join(' and '):names.slice(0,-1).join(', ')+' and '+names[names.length-1];
 const storesOf=row=>(row.backup?.places||[]).map(place=>place.name);
 
@@ -14,13 +26,15 @@ const RISKS={
  never_tested:()=>'Restore never tested.',
  test_failed:()=>'The last restore test failed.',
  old:(risk,row,now)=>`This backup is ${lasted(row.backup.capturedAt,now)} old.`,
- key_missing:()=>'An encryption key of this app is not in its last backup.',
+ key_missing:()=>'An encryption key of this app is not in this backup.',
  unowned:risk=>`Uses ${risk.name}, which no app backs up.`,
  sign_in:risk=>`${risk.name} needs sign-in.`,
  away:risk=>`The last test of ${risk.name} failed.`,
  same_machine:()=>'The other backup is on the same machine.',
  moving:()=>'This app is being moved.',
  kit_unchecked:()=>'The recovery kit is not checked.',
+ kit_sign_in:risk=>`The recovery kit is on ${risk.name}, which needs sign-in.`,
+ kit_away:risk=>`The recovery kit is on ${risk.name}, and the last test of it failed.`,
  kit_admin:()=>'This depends on the recovery kit. Ask an administrator.',
 };
 const FIXED={
@@ -28,14 +42,15 @@ const FIXED={
  none_usable:'No backup that DockNest can restore.',
  never:'Never backed up.',
  none_left:'The app is not affected, but no backup would be left.',
- kit:'Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.',
  kit_admin:'This depends on the recovery kit. Ask an administrator.',
 };
 
 export function linesOf(row,{storage=false,admin=true,scanShown=false,now=Date.now()}={}){
+ if(row.reason==='kit')return ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.','Save a new kit to storage outside this machine on the Self Backup page, then check again.'];
  if(FIXED[row.reason])return [FIXED[row.reason]];
  const names=storesOf(row),stores=list(names),are=plural(names.length,'is','are');
- if(row.reason==='place')return [`DockNest cannot tell whether ${stores} ${are} ${storage?'separate':'on this machine'}.`,...(scanShown?[]:[admin?SCAN:ASK_SCAN])];
+ if(row.why==='hidden')return [`DockNest cannot tell whether this backup is still on ${stores}.`,`The sign-in app of ${names[0]} changed after this backup. Check by hand that the file is there.`];
+ if(row.reason==='place')return [`DockNest cannot tell whether ${stores} ${are} ${storage?'separate':'on this machine'}.`,...(row.why!=='scan'?[STEPS[row.why](names[0])]:scanShown?[]:[admin?SCAN:ASK_SCAN])];
  if(row.reason==='unchecked')return [`DockNest could not check the backup on ${stores}.`,admin?'Run the storage check on the Storage page, then check again.':'Ask an administrator to run the storage check.'];
  const kept=storage?`Another backup is on ${stores}, from ${age(row.backup.capturedAt,now)}.`:`Backed up ${age(row.backup.capturedAt,now)}. Kept on ${stores}.`;
  if(row.result==='recoverable')return [storage?kept:`${kept} Restore tested ${age(row.test.at,now)}${row.recovery?.stale?', not recent':''}.`];
@@ -46,7 +61,7 @@ export const countLine=(counts,storage)=>[[counts.recoverable,'recoverable'],[co
 
 export function noticeOf(data){
  if(data.dockNest==='here')return {title:'DockNest itself',lines:['DockNest runs on this server, so you would lose it too. Backups open only with the recovery kit and its passphrase. DockNest cannot see whether you saved them elsewhere.']};
- if(data.dockNest==='unknown')return {title:'DockNest itself',lines:['DockNest could not confirm which machine it runs on. If it is this one, you also need the recovery kit and its passphrase.',SCAN]};
+ if(data.dockNest==='unknown')return {title:'DockNest itself',lines:['DockNest could not confirm which machine it runs on. If it is this one, you also need the recovery kit and its passphrase.',DOCK_STEPS[data.dockNestWhy]]};
  if(data.main==='default')return {title:'This is your main destination',lines:['New backups fail until you choose another main destination.']};
  if(data.main==='chosen')return {title:'This is the main destination of some apps',lines:['New backups of those apps fail until you choose another main destination.']};
  return null;
@@ -57,7 +72,7 @@ export const orderNotes=(links,admin)=>links==='never'||links==='damaged'
  :['A suggestion from linked apps, databases first. Check it before you rely on it.',...(links==='partial'?['This order may be incomplete.']:[])];
 
 export const removedLine=n=>n>0?` ${count(n,'removed app')} ${plural(n,'is','are')} not listed.`:'';
-export const unsureLine=n=>`${count(n,'app')} on other servers may also keep ${plural(n,'its','their')} backups on this machine.`;
+export const unsureLine=n=>`${count(n,'app')} on other servers may also keep ${plural(n,'its','their')} backups on this machine. Check by hand where ${plural(n,'it keeps','they keep')} them.`;
 
 export function failureOf(error){
  if(error?.status===404)return {title:'This was removed.',again:false};

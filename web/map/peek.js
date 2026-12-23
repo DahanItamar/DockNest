@@ -17,7 +17,7 @@ export function peekFor(item,{layer,view,siteGroup}){
 export function openPeek(previous,{item,change,before,panned=false}){
  return {
   ...change,item:{type:item.type,id:item.id,name:item.name},key:nodeKey(item),groupId:item.type==='group'?item.id:null,
-  n:(previous?.n||0)+1,before:previous?.before||before,moved:!!previous&&(previous.moved||panned),details:false,exporting:null,
+  n:(previous?.n||0)+1,before:previous?.before||before,moved:!!previous&&(previous.moved||panned),details:false,
  };
 }
 
@@ -32,10 +32,8 @@ export function ownChoice(peek,kind,id){
  return {...peek,expand:peek.expand.filter(x=>x!==id)};
 }
 
-export const needsExportView=peek=>!!peek&&!!(peek.layer||peek.expand.length);
-export const exportPeek=(peek,kind)=>peek&&{...peek,exporting:kind};
-export const peekedLayer=(layer,peek)=>(!peek?.exporting&&peek?.layer)||layer;
-export const peekedView=(view,peek)=>peek?{collapsed:peek.exporting?view.collapsed:view.collapsed.filter(id=>!peek.expand.includes(id)),filter:peek.filter??view.filter}:view;
+export const peekedLayer=(layer,peek)=>peek?.layer||layer;
+export const peekedView=(view,peek)=>peek?{collapsed:view.collapsed.filter(id=>!peek.expand.includes(id)),filter:peek.filter??view.filter}:view;
 
 export function peekSentences(peek,groups){
  if(!peek)return [];

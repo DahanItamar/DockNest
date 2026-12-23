@@ -13,8 +13,12 @@ const query = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('storage'), id: z.union([z.uuid(), z.literal('env')]) }).strict(),
 ]);
 
-const forOperator = row => ({ ...row, reason: row.reason === 'kit' ? 'kit_admin' : row.reason, risks: row.risks.map(risk => (risk.code === 'kit_unchecked' ? { code: 'kit_admin' } : risk)) });
-const operatorView = view => ({ ...view, dockNest: null, kit: null, apps: view.apps.map(forOperator), others: view.others.map(forOperator) });
+const KIT_RISKS = new Set(['kit_unchecked', 'kit_sign_in', 'kit_away']);
+function forOperator(row) {
+  const risks = row.risks.filter(risk => !KIT_RISKS.has(risk.code));
+  return { ...row, reason: row.reason === 'kit' ? 'kit_admin' : row.reason, why: row.why && row.why !== 'scan' ? 'admin' : row.why, risks: risks.length < row.risks.length ? [...risks, { code: 'kit_admin' }] : risks };
+}
+const operatorView = view => ({ ...view, dockNest: null, dockNestWhy: null, kit: null, apps: view.apps.map(forOperator), others: view.others.map(forOperator) });
 
 impactRoutes.get('/impact', operators, checkLimit, async (req, res) => {
   const parsed = query.safeParse(req.query);

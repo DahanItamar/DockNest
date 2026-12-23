@@ -45,6 +45,12 @@ function classify6(address) {
   if (private6.check(address, 'ipv6')) return 'private';
   return global6.check(address, 'ipv6') ? 'public' : 'refused';
 }
+export function canonicalAddress(value) {
+  const address = String(value ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (isIP(address) !== 6 || address.includes('%')) return isIP(address) === 4 ? address : null;
+  const words = ipv6Words(address), mapped = zeros(words, 0, 5) && words[5] === 0xffff || zeros(words, 0, 4) && words[4] === 0xffff && words[5] === 0 || words[0] === 0x64 && words[1] === 0xff9b && zeros(words, 2, 6);
+  return mapped ? quadOf(words[6], words[7]) : words.map(word => word.toString(16)).join(':');
+}
 export function classify(address) {
   if (typeof address !== 'string' || address.includes('%')) return 'refused';
   const family = isIP(address);

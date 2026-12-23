@@ -20,27 +20,29 @@ export function downMock(){
 }
 
 const s3={targetId:'s3',name:'Main S3'},nas={targetId:'nas',name:'Basement NAS'},recovery={seconds:240,phases:[],provenAt:ago(72),stale:false,mayBeLow:false};
-export const row=(key,result,reason,{hours=4,places=[s3],risks=[],test='passed',stale=false}={})=>({siteId:ids[key]??key,result,reason,risks,backup:hours===null?null:{id:'bk',capturedAt:ago(hours),places},test:{state:test,at:test==='never'?null:ago(72)},recovery:test==='passed'?{...recovery,stale}:null});
-const answer=(kind,id,rows,extra={})=>({scope:{kind,id},computedAt:new Date().toISOString(),dockNest:'elsewhere',kit:null,onServerId:null,main:null,counts:Object.fromEntries(['recoverable','atRisk','lost','unknown'].map(result=>[result,rows.filter(item=>item.result===result).length])),apps:rows,others:[],unsureOthers:0,order:null,removedApps:0,...extra});
+const listed=new Map(sites().map(item=>[item.id,item]));
+export const row=(key,result,reason,{hours=4,places=[s3],risks=[],test='passed',stale=false,why=null,name,serverId='a'}={})=>({siteId:ids[key]??key,name:name??listed.get(ids[key]).name,serverId:listed.get(ids[key])?.serverId??serverId,why,result,reason,risks,backup:hours===null?null:{id:'bk',capturedAt:ago(hours),places},test:{state:test,at:test==='never'?null:ago(72)},recovery:test==='passed'?{...recovery,stale}:null});
+const answer=(kind,id,rows,extra={})=>({scope:{kind,id},computedAt:new Date().toISOString(),dockNest:'elsewhere',dockNestWhy:null,kit:null,onServerId:null,main:null,counts:Object.fromEntries(['recoverable','atRisk','lost','unknown'].map(result=>[result,rows.filter(item=>item.result===result).length])),apps:rows,others:[],unsureOthers:0,order:null,removedApps:0,...extra});
 const lost=[row('ledger','lost','never',{hours:null,test:'never'}),row('orders','lost','all_gone',{hours:null})];
 const order=(extra={})=>({steps:[[ids.shopDb],[ids.shop],[ids.wiki,ids.photos],[ids.hebrew]],blocked:[ids.orders,ids.ledger],links:'ok',needs:[{siteId:ids.hebrew,lostId:ids.ledger}],...extra});
 const middle=[
  row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'never_tested'}]}),
  row('hebrew','atRisk','kept',{hours:8,test:'failed',risks:[{code:'test_failed'},{code:'unowned',name:'redis-cache'}]}),
- row('photos','unknown','place',{places:[nas]}),row('shop','recoverable','kept'),row('wiki','recoverable','kept',{hours:2,stale:true})];
-const every=(reason,places)=>['shopDb','hebrew','photos','shop','wiki'].map(key=>row(key,'unknown',reason,{places}));
+ row('photos','unknown','place',{places:[nas],why:'network'}),row('shop','recoverable','kept'),row('wiki','recoverable','kept',{hours:2,stale:true})];
+const every=(reason,places)=>['shopDb','hebrew','photos','shop','wiki'].map(key=>row(key,'unknown',reason,{places,why:reason==='place'?'scan':null}));
 
 export const views={
  server:()=>answer('server','a',[...lost,...middle],{others:[row('blog','atRisk','kept',{hours:10,test:'never',risks:[{code:'never_tested'}]})],unsureOthers:1,order:order(),removedApps:2}),
  serverB:()=>answer('server','b',[row('blog','recoverable','kept')],{order:{steps:[[ids.blog]],blocked:[],links:'partial',needs:[]}}),
  here:()=>answer('server','a',[...lost,...every('kit',[s3])],{dockNest:'here',kit:{state:'none',createdAt:null,lastCheck:null},order:order()}),
- unknown:()=>answer('server','a',[...lost,...every('place',[s3])],{dockNest:'unknown',kit:{state:'none',createdAt:null,lastCheck:null},order:order({links:'never',needs:[],steps:[[ids.shopDb],[ids.photos],[ids.shop],[ids.wiki],[ids.hebrew]]})}),
- operator:()=>answer('server','a',[...lost,row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'never_tested'},{code:'kit_admin'}]}),row('photos','unknown','place',{places:[nas]}),row('hebrew','unknown','kit_admin'),row('shop','atRisk','kept',{risks:[{code:'kit_admin'}]}),row('wiki','atRisk','kept',{hours:2,risks:[{code:'kit_admin'}]})],{dockNest:null,order:order()}),
+ unknown:()=>answer('server','a',[...lost,...every('place',[s3])],{dockNest:'unknown',dockNestWhy:'scan',kit:{state:'none',createdAt:null,lastCheck:null},order:order({links:'never',needs:[],steps:[[ids.shopDb],[ids.photos],[ids.shop],[ids.wiki],[ids.hebrew]]})}),
+ operator:()=>answer('server','a',[...lost,row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'never_tested'},{code:'kit_admin'}]}),row('photos','unknown','place',{places:[nas],why:'scan'}),row('hebrew','unknown','kit_admin'),row('shop','atRisk','kept',{risks:[{code:'kit_admin'}]}),row('wiki','atRisk','kept',{hours:2,risks:[{code:'kit_admin'}]})],{dockNest:null,order:order()}),
  storage:()=>answer('storage','s3',[row('wikiB','atRisk','none_left',{hours:null}),row('orders','atRisk','none_left',{hours:null}),
   row('shopDb','atRisk','kept',{hours:26,places:[nas],test:'never',risks:[{code:'never_tested'}]}),row('hebrew','atRisk','kept',{hours:26,places:[nas],risks:[{code:'same_machine'}]}),
-  row('photos','unknown','place',{places:[nas]}),row('shop','recoverable','kept',{hours:6,places:[nas]}),row('wiki','recoverable','kept',{hours:6,places:[nas]})],{dockNest:null,main:'default',onServerId:'b'}),
+  row('photos','unknown','place',{places:[nas],why:'network'}),row('shop','recoverable','kept',{hours:6,places:[nas]}),row('wiki','recoverable','kept',{hours:6,places:[nas]})],{dockNest:null,main:'default',onServerId:'b'}),
+ joined:()=>answer('server','a',[row('shop','lost','all_gone',{hours:null}),row('blog','recoverable','kept'),{...row('wikiB','unknown','place',{places:[nas],why:'proxy'}),siteId:'99999999-9999-4999-8999-999999999999',name:'Just added'},row('ledger','atRisk','kept',{risks:[{code:'kit_sign_in',name:'Kit drive'},{code:'kit_unchecked'}]})],{dockNest:'unknown',dockNestWhy:'copies',order:order({steps:[['99999999-9999-4999-8999-999999999999'],[ids.blog]],blocked:[ids.shop],needs:[]})}),
  empty:()=>answer('server','b',[]),
  emptyStorage:()=>answer('storage','nas',[],{dockNest:null}),
 };
 export const fleet=count=>Array.from({length:count},(_,i)=>({id:`aaaaaaaa-0000-4000-8000-${String(i).padStart(12,'0')}`,name:'service-'+String(i).padStart(3,'0'),serverId:'a',config:{containers:[0],domains:[]}}));
-export const fleetView=list=>answer('server','a',list.map((item,i)=>row(item.id,['lost','atRisk','unknown','recoverable'][Math.floor(i/(list.length/4))],['never','kept','place','kept'][Math.floor(i/(list.length/4))])),{order:{steps:list.slice(list.length/4).map(item=>[item.id]),blocked:list.slice(0,list.length/4).map(item=>item.id),links:'ok',needs:[]}});
+export const fleetView=list=>answer('server','a',list.map((item,i)=>row(item.id,['lost','atRisk','unknown','recoverable'][Math.floor(i/(list.length/4))],['never','kept','place','kept'][Math.floor(i/(list.length/4))],{name:item.name,why:'network'})),{order:{steps:list.slice(list.length/4).map(item=>[item.id]),blocked:list.slice(0,list.length/4).map(item=>item.id),links:'ok',needs:[]}});

@@ -101,7 +101,7 @@ def host_addresses():
     try:
         for line in run(['ip','-o','addr','show','scope','global'],timeout=10).decode().splitlines():
             fields=line.split()
-            if len(fields)<4 or fields[1].startswith(('docker','br-','veth','cni','flannel','virbr')):continue
+            if len(fields)<4 or fields[1].startswith(('docker','podman','br-','veth','cni','flannel','virbr','lxcbr','lxdbr')):continue
             match=re.search(r'\binet6? ([0-9a-fA-F.:]+)/',line)
             if match and match[1] not in found:found.append(match[1])
     except Exception:pass
