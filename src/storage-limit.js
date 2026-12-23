@@ -26,7 +26,7 @@ function actionFor(backup, targetId, prefix) {
     const keptOn = copyElsewhere(backup.id, targetId);
     return keptOn ? { kind: 'main', keptOn, keeps: true } : { kind: 'full', keeps: false };
   }
-  if (db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backup.id, targetId)) return { kind: 'copy', keeps: !isMainRemoved(backup.id) || Boolean(copyElsewhere(backup.id, targetId)) };
+  if (db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").get(backup.id, targetId)) return { kind: 'copy', keeps: backup.verified === 1 && !isMainRemoved(backup.id) || Boolean(copyElsewhere(backup.id, targetId)) };
   return { kind: 'none', keeps: true };
 }
 function units(targetId, prefix) {

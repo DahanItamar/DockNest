@@ -344,6 +344,27 @@ async function dialogFlow(scheme){
  await context.close();
 }
 
+async function waitingAndEnded(){
+ freshMock();
+ const waiting='Waiting for a backup that is due on the test server.',ended='The test could not start within 24 hours. A backup on the test server is always due before a 60-minute test would finish. Lower the time limit in Advanced settings or choose another test server.';
+ mock.cards.s1.active={id:'t9',state:'queued',step:'check_space',waiting};
+ mock.cards.s3.last=last('t3','couldnt_run',2,{reason:ended});
+ const overview=await open();
+ await row(overview.page,'cinderbean.com').locator('.dash-site-latest',{hasText:/^Waiting$/}).waitFor();
+ await overview.context.close();
+ for(const [scheme,width] of [['light',1440],['dark',390]])for(const [name,text] of [['cinderbean.com',waiting],['northgrid.com',ended]]){
+  const {context,page}=await open({scheme,width,page:'Apps & Schedules'});
+  const card=page.locator('.site-card',{hasText:name});
+  await card.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();
+  const d=dialog(page);
+  await d.getByText(text).waitFor();
+  assert.equal(await d.getByRole('button',{name:'Run test'}).isDisabled(),text===waiting);
+  await shot(page,`dialog-${text===waiting?'waiting':'ended'}-${width}`);
+  await noOverflow(page,name+' '+width);
+  await context.close();
+ }
+}
+
 async function dialogErrors(){
  const {context,page,card}=await settingsDialog();
  await card.getByRole('button',{name:/^More actions for /}).first().click();await page.getByRole('menuitem',{name:'Restore tests'}).click();
@@ -590,7 +611,7 @@ try{
   await overview(scheme,1440);await failedAlert(scheme,1440);await jobs(scheme,1440);await ownershipJob(scheme,1440);await ownershipJob(scheme,390);await dialogFlow(scheme);await phone(scheme);
  }
  await overview('light',390);await failedAlert('dark',390);await jobs('light',390);
- await runningJob();await dialogErrors();await internetAndReverify();await operator();await motion();await pickerRules();
+ await runningJob();await waitingAndEnded();await dialogErrors();await internetAndReverify();await operator();await motion();await pickerRules();
  assert.deepEqual(errors,[],'no page errors');
  console.log('Restore tests browser suite passed.');
 }finally{await browser.close()}

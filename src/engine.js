@@ -15,7 +15,7 @@ import { backupFilename } from './backup-layout.js';
 import { siteMainStorage, targetSummary, targetIdOfPath } from './site-storage.js';
 import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
-import { packagePath } from './artifact-journal.js';
+import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
@@ -128,42 +128,60 @@ export function enqueueScrub(backupId,actor='administrator'){
  db.exec('BEGIN IMMEDIATE');
  try{requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');if(busy(backup.site_id))throw new Error('App already has active work');const job=id();db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'scrub','queued','queued',?,?)").run(job,backup.site_id,now(),JSON.stringify({backupId}));audit(actor,'backup.scrub.enqueue',backupId,{job});db.exec('COMMIT');return {id:job};}catch(error){db.exec('ROLLBACK');throw error;}
 }
+export const failInterruptedScrubs=()=>db.prepare("UPDATE jobs SET status='failed',stage='failed',error='DockNest stopped during this integrity check. Nothing was changed. Run it again, or select Check now on the Storage page.',finished_at=? WHERE type='scrub' AND status IN ('running','recovery_required')").run(now()).changes;
+export const DAMAGED_ERROR=/unable to authenticate|Unsupported backup format|Truncated backup/;
+const mainLost=state=>`The main file of this backup is ${state}. Its copy on another storage is good, and a restore uses that copy.`;
+const partlyRead=state=>`A file that this backup needs is ${state}, and DockNest could not read another one. Check the storage destinations on the Storage page, then run the check again.`;
+const FILE_UNREADABLE='DockNest could not read a file of this backup, although its storage can be reached. The backup keeps its earlier result. The disk may have a problem: check it, then run the check again.';
+const STORAGE_AWAY='DockNest could not reach the storage of this backup, so it was not checked. Nothing was changed. Check the connection on the Storage page, then run the check again.';
+async function failedRead(file,member,error){
+ if(notVisibleOnProvider(error)&&hiddenByClientChange(file,member.created_at))return 'hidden';
+ if(DAMAGED_ERROR.test(String(error?.message)))return 'damaged';
+ if(await packageGone(file,error))return 'missing';
+ return await onlyFileFails(file,error)?'unreadable':'away';
+}
+async function checkPackage(file,member){
+ try{return await verifyEncrypted(file,undefined,{size:member.size})===member.checksum?'passed':'damaged';}
+ catch(error){return failedRead(file,member,error);}
+}
+const UNREAD={hidden:{message:NOT_VISIBLE_MESSAGE,action:'backup.scrub.not_visible',detail:{notVisible:true}},away:{message:STORAGE_AWAY,action:'backup.scrub.storage_away',detail:{storageAway:true}},unreadable:{message:FILE_UNREADABLE,action:'backup.scrub.unreadable',detail:{unreadable:true}}};
 async function executeScrub(job){
  const {backupId}=JSON.parse(job.details);const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- let members=null,damaged=null,chainError=null,invisible=null;const brokenDependents=[];let dependentError=null;
+ let members=null,lost=null,chainError=null,dependentError=null,unread=null;const damaged=[],intact=[],brokenDependents=[];
  if(backup&&linkOf(backupId)){
   try{members=verifyChainLinks(loadChain(backupId));}catch(error){chainError=error;}
   for(const dependent of dependentsOf(backupId)){try{verifyChainLinks(loadChain(dependent));}catch(error){brokenDependents.push(dependent);dependentError??=error;}}
  }
- const failBrokenDependents=()=>applyIntegrityOutcome({dependents:brokenDependents,origin:'the scrub of '+backupId,jobId:job.id});
- try{
-  stage(job.id,'verifying');
-  if(chainError)throw chainError;
-  for(const member of members??[backup]){
-   const sum=await verifyEncrypted(packagePath(member)).catch(error=>{if(notVisibleOnProvider(error)&&hiddenByClientChange(packagePath(member),member.created_at))invisible=error;return null;});
-   if(invisible)break;
-   if(sum!==member.checksum){damaged=member.id===backupId?null:member;throw new Error('Stored checksum differs');}
+ stage(job.id,'verifying');
+ for(const member of !backup||chainError?[]:members??[backup]){
+  const removed=mainRemoved(member.id),files=[...(removed?[]:[{target_id:targetIdOfPath(member.path),path:member.path,role:'main'}]),...verifiedCopies(member.id).map(copy=>({...copy,role:'copy'}))];
+  let good=null;
+  for(const file of files){
+   const state=await checkPackage(file.path,member);
+   if(state==='passed'){good=file;break;}
+   if(state in UNREAD){unread=state;if(file.role==='main')break;}else damaged.push({member,file,state});
   }
-  if(invisible){transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),NOT_VISIBLE_MESSAGE,JSON.stringify({backupId,notVisible:true})))return;audit('worker','backup.scrub.not_visible',backupId,{job:job.id});});return;}
-  const passed=()=>applyIntegrityOutcome({passed:(members??[backup]).map(member=>({id:member.id,method:member.id===backupId?'full AES-256-GCM authentication and SHA256':'full AES-256-GCM authentication and SHA256, as part of the chain of '+backupId})),jobId:job.id});
-  if(brokenDependents.length){
-   const details=JSON.stringify({backupId,chainBroken:true,brokenDependents:brokenDependents.length});
-   transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),dependentError.message,details))return;passed();failBrokenDependents();audit('worker','backup.scrub.failed',backupId,{job:job.id,chainBroken:true,brokenDependents:brokenDependents.length});});
-   return;
-  }
-  transaction(()=>{if(!finishJob(job.id,"status='completed',stage='completed',finished_at=?",now()))return;passed();audit('worker','backup.scrub.completed',backupId,{job:job.id,...(members?{chainLength:members.length}:{})});});
+  if(!good){if(!unread)lost=member;break;}
+  unread=null;
+  if(good.role==='main'||removed)intact.push(member);
  }
- catch{
-  if(backup)for(const dependent of dependentsOf(backupId))if(!brokenDependents.includes(dependent))brokenDependents.push(dependent);
-  const chained=Boolean(chainError||damaged),message=chained?(chainError??new ChainError(damaged.id)).message:'Package integrity could not be verified; review storage and recovery evidence.';
-  const details=JSON.stringify({backupId,...(chained||brokenDependents.length?{chainBroken:true}:{}),...(brokenDependents.length?{brokenDependents:brokenDependents.length}:{})});
-  transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),message,details))return;applyIntegrityOutcome({failed:[...(backup?[{id:backupId,method:chained?'a package this backup depends on is missing or failed authentication':'full package authentication unavailable or failed'}]:[]),...(damaged?[{id:damaged.id,method:'full package authentication failed during the chain check of '+backupId}]:[])],jobId:job.id});failBrokenDependents();audit('worker','backup.scrub.failed',backupId,{job:job.id,...(damaged?{damaged:damaged.id}:{}),...(chained||brokenDependents.length?{chainBroken:true}:{})});});
- }
-}
-export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin='',jobId=null}){
- for(const {id:backupId,method} of passed){recordVerification(backupId,'integrity',{status:'passed',method},jobId);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(backupId);}
- for(const {id:backupId,method} of failed){recordVerification(backupId,'integrity',{status:'failed',method},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(backupId);}
- for(const dependent of dependents){recordVerification(dependent,'integrity',{status:'failed',method:'a chain link it depends on is missing or does not match, found during '+origin},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(dependent);}
+ const broken=!backup||chainError||lost,ownDamaged=damaged.find(({member,file})=>member.id===backupId&&file.role==='main');
+ if(broken&&backup)for(const dependent of [...dependentsOf(backupId),...(lost?dependentsOf(lost.id):[])])if(dependent!==backupId&&!brokenDependents.includes(dependent))brokenDependents.push(dependent);
+ const chained=Boolean(chainError||lost&&lost.id!==backupId),chainBroken=chained||brokenDependents.length>0;
+ const message=broken?chained?(chainError??new ChainError(lost.id)).message:'Package integrity could not be verified; review storage and recovery evidence.'
+  :unread?damaged.length?partlyRead(damaged.some(({state})=>state==='damaged')?'damaged':'missing'):UNREAD[unread].message:ownDamaged?mainLost(ownDamaged.state):dependentError?.message??null;
+ const failed=broken||ownDamaged,unreadOnly=!broken&&unread;
+ const details=JSON.stringify({backupId,...(unreadOnly?UNREAD[unread].detail:{}),...(!unreadOnly&&chainBroken?{chainBroken:true}:{}),...(!unreadOnly&&brokenDependents.length?{brokenDependents:brokenDependents.length}:{})});
+ transaction(()=>{
+  if(!(message?finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),message,details):finishJob(job.id,"status='completed',stage='completed',finished_at=?",now())))return;
+  for(const {member,file,state} of damaged)if(file.role==='copy'||member.id!==backupId&&notYetFailed(member.id))recordDamage(member,{targetId:file.target_id,role:file.role,state,method:(state==='missing'?'the package was missing from storage':'full package authentication failed')+' during the chain check of '+backupId,runId:chainBroken?null:'scrub-'+job.id,origin:'the scrub of '+backupId,jobId:job.id});
+  if(failed&&backup)applyIntegrityOutcome({failed:[{id:backupId,method:chained?'a package this backup depends on is missing or failed authentication':ownDamaged?.state==='missing'?'the package was missing from storage during the integrity check':'full package authentication unavailable or failed'}],jobId:job.id});
+  if(unreadOnly){audit('worker',UNREAD[unread].action,backupId,{job:job.id});return;}
+  if(!broken)applyIntegrityOutcome({passed:intact.map(member=>({id:member.id,method:member.id===backupId?'full AES-256-GCM authentication and SHA256':'full AES-256-GCM authentication and SHA256, as part of the chain of '+backupId})),jobId:job.id});
+  applyIntegrityOutcome({dependents:brokenDependents,origin:'the scrub of '+backupId,jobId:job.id});
+  if(message)audit('worker','backup.scrub.failed',backupId,{job:job.id,...(chained&&lost?{damaged:lost.id}:{}),...(chainBroken?{chainBroken:true}:{}),...(brokenDependents.length?{brokenDependents:brokenDependents.length}:{})});
+  else audit('worker','backup.scrub.completed',backupId,{job:job.id,...(members?{chainLength:members.length}:{})});
+ });
 }
 export function restoreSources(backup){
  const removed=db.prepare('SELECT original_path FROM backup_main_removed WHERE backup_id=?').get(backup.id);
@@ -174,12 +192,18 @@ export function restoreSources(backup){
  return sources;
 }
 const publicSource=({path:_path,...source})=>source;
+export class BackupUnreadError extends Error{
+ constructor(backupId,own){super(`DockNest could not read ${own?'this backup':`backup ${backupId}, which this backup builds on,`} from its storage. Check the storage destinations on the Storage page, then try again.`);this.status=409;this.code='backup_unread';}
+}
+const unusable=(member,own,error)=>!error.files?error:Object.assign(error.files.some(file=>file.state in UNREAD)?new BackupUnreadError(member.id,own):own?error:new ChainError(member.id),{backupId:member.id,own,files:error.files});
 async function authenticatedSource(backup,sourceTargetId=null){
- const candidates=restoreSources(backup).filter(source=>source.path&&(sourceTargetId?source.targetId===sourceTargetId&&source.status==='verified':source.role==='main'||source.status==='verified'));
+ const files=[],candidates=restoreSources(backup).filter(source=>source.path&&(sourceTargetId?source.targetId===sourceTargetId&&source.status==='verified':source.role==='main'||source.status==='verified'));
  for(const source of candidates){
-  try{const inspected=await inspectEncrypted(source.path);if(inspected.checksum===backup.checksum)return {...inspected,source};}catch{ }
+  let state='damaged';
+  try{const inspected=await inspectEncrypted(source.path,undefined,{size:backup.size});if(inspected.checksum===backup.checksum)return {...inspected,source};}catch(error){state=await failedRead(source.path,backup,error);}
+  files.push({targetId:source.targetId,role:source.role,state});
  }
- throw new Error(sourceTargetId?'The chosen copy could not be read or did not authenticate':'Encrypted backup checksum differs from stored checksum');
+ throw Object.assign(new Error(sourceTargetId?'The chosen copy could not be read or did not authenticate':files.length&&files.every(file=>file.state==='missing')?'The file of this backup is missing from its storage.':'Encrypted backup checksum differs from stored checksum'),{status:409,files});
 }
 export class CopyUnavailableError extends Error{
  constructor(backupId,own){super(own?'The chosen copy could not be read or did not authenticate':`Backup ${backupId}, which this backup builds on, has no readable verified copy on the chosen storage`);this.code='copy_unavailable';this.backupId=backupId;this.own=own;}
@@ -193,13 +217,12 @@ async function authenticatedChain(backup,sourceTargetId=null,{strict=false}={}){
   return {member,...found};
  };
  if(strict&&sourceTargetId){const chain=[];for(const member of members)chain.push(await strictly(member));return chain;}
- if(!inChain(members))return [{member:members[0],...await authenticatedSource(backup,sourceTargetId)}];
  const chain=[];
  for(const member of members){
   const own=member.id===backup.id;let found;
   try{found=own?await authenticatedSource(member,sourceTargetId):await authenticatedSource(member,sourceTargetId).catch(()=>authenticatedSource(member));}
-  catch(error){if(own)throw error;throw new ChainError(member.id);}
-  if(found.size!==member.size){if(own)throw new Error('Encrypted backup checksum differs from stored checksum');throw new ChainError(member.id);}
+  catch(error){throw unusable(member,own,error);}
+  if(inChain(members)&&found.size!==member.size)throw unusable(member,own,Object.assign(new Error('Encrypted backup checksum differs from stored checksum'),{files:[{targetId:found.source.targetId,role:found.source.role,state:'damaged'}]}));
   chain.push({member,...found});
  }
  return chain;
@@ -237,7 +260,7 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  let restoreBytes=backup.size,chainLength=1;
  try{
   const members=verifyChainLinks(loadChain(backupId));chainLength=members.length;restoreBytes=members.reduce((sum,member)=>sum+Number(member.size||0),0);
-  const unusable=members.slice(0,-1).find(member=>!restoreSources(member).some(source=>source.status==='verified'));
+  const unusable=members.slice(0,-1).find(member=>!goodPath(member));
   if(unusable)throw new ChainError(unusable.id);
  }catch(error){blockers.push(error.message);}
  if(mode!=='new-copy')blockers.push('Replacement restore requires a safety backup and rollback adapter; unavailable');
@@ -291,11 +314,13 @@ export async function encryptStream(input,output,secret=key()){
  await pipeline(input,cipher,output,{end:false});
  await new Promise((resolve,reject)=>{output.once('finish',resolve);output.once('error',reject);output.end(cipher.getAuthTag());});
 }
-export async function verifyEncrypted(file,secret=key(),{signal}={}){
- return (await inspectEncrypted(file,secret,{signal})).checksum;
+export async function verifyEncrypted(file,secret=key(),options){
+ return (await inspectEncrypted(file,secret,options)).checksum;
 }
-async function inspectEncrypted(file,secret=key(),{signal}={}){
- const size=(await statFile(file)).size;if(size<32)throw new Error('Truncated backup');
+async function inspectEncrypted(file,secret=key(),{signal,size:saved}={}){
+ const size=(await statFile(file)).size;
+ if(saved!==undefined&&size!==Number(saved)&&!await sizeReadTwice(file,size))throw new Error('The storage did not report the same file size twice');
+ if(size<32)throw new Error('Truncated backup');
  const readRange=async(start,end)=>{const parts=[];for await(const chunk of await openRead(file,{start,end}))parts.push(chunk);return Buffer.concat(parts);};
  const header=await readRange(0,15),tag=await readRange(size-16,size-1);
  if(header.subarray(0,4).toString()!=='DBM1')throw new Error('Unsupported backup format');
@@ -435,7 +460,7 @@ async function executeRestoreJob(job){
  }catch(error){
   if(restore?.plan?.runtime){try{await transport.remote(server,{operation:'runtime-restore-cleanup',job:job.id,runtime:restore.plan.runtime});}catch{console.error('Cleanup of a failed Podman or rootless restore did not finish.');}}
   if(!transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?",now(),String(error.message).slice(0,1000)))return false;
-   for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
+   if(error.code!=='backup_unread')for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
    db.prepare("UPDATE restores SET status='failed' WHERE id=?").run(restore.id);
    audit('worker','restore.failed',backup.id,{job:job.id});return true;}))supersedeRestore(restore.id);
  }

@@ -189,6 +189,22 @@ test('a failed test rolls the move back with the reason; a failed final copy res
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(second).server_id, oldServer);
 });
 
+test('a move whose fresh backup cannot be read or is damaged is undone with that reason, not a failed server connection', async () => {
+  const { BackupUnreadError, uploadBackupTo } = await import('../src/engine.js'), upload = moves.moveTransport.upload;
+  const attempts = { unread: [async () => { throw new BackupUnreadError('b', true); }, /DockNest could not read this backup from its storage\. Check the storage destinations/], wrong: [uploadBackupTo, /The file of this backup is missing from its storage\./] };
+  try {
+    for (const [name, [sender, reason]] of Object.entries(attempts)) {
+      const siteId = siteRow('stored-' + name); backupRow(siteId);
+      const draft = await preview(siteId); await start(draft);
+      calls.length = 0; moves.moveTransport.upload = sender;
+      await drive();
+      assert.equal(engineState(draft.id), 'rolled_back');
+      assert.match(db.prepare('SELECT error FROM site_moves WHERE id=?').get(draft.id).error, reason);
+      assert.ok(!calls.some(call => ['deploy-restore', 'move-retire-source'].includes(call.operation)), 'nothing was deployed and the old site was not touched');
+    }
+  } finally { moves.moveTransport.upload = upload; }
+});
+
 test('owner or permission findings are warnings; the move starts only with "I checked these", enforced by the server', async () => {
   const siteId = siteRow('owners'); backupRow(siteId);
   probe.sourceMode = 'userns';

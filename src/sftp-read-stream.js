@@ -17,7 +17,7 @@ export function sftpReadStream(sftp,file,{start=0,end}={}){
    });
   },
   read(){demand=true;pump();},
-  destroy(error,callback){ready.clear();if(!handle)return callback(error);const value=handle;handle=null;sftp.close(value,closeError=>callback(error||closeError));}
+  destroy(error,callback){ready.clear();const value=handle;handle=null;if(value)sftp.close(value,()=>{});callback(error);}
  });
  function pump(){
   if(stream.destroyed||limit===undefined)return;
