@@ -233,6 +233,13 @@ test('the restore order puts the app that owns a shared database first', () => {
   assert.deepEqual(restoreOrder(apps, [{ appIds: ['a', 'b'], kind: 'network', via: 'proxy' }]).map(item => item.name), ['Shop', 'Database', 'Docs'], 'a network-only link does not order');
 });
 
+for (const [name, kind, via] of [['a shared folder', 'volume', '/srv/shared'], ['depends_on', 'link', 'main-db']]) test(`${name} between two apps does not hide the database from the restore order`, () => {
+  const apps = [{ id: 'a', name: 'Shop', containers: ['shop-web'] }, { id: 'b', name: 'Database', containers: ['main-db'] }];
+  const link = { appIds: ['a', 'b'], kind, via, details: [{ kind, via }, { kind: 'database', via: 'main-db' }] };
+  assert.deepEqual(restoreOrder(apps, [link]).map(item => item.reason), ['Restore it first: Shop uses its database.', 'Restore it after Database: it uses that database.']);
+  assert.deepEqual(restoreOrder(apps, [{ ...link, details: [{ kind, via }] }]).map(item => item.name), ['Shop', 'Database'], 'no database: no order');
+});
+
 test('the emergency kit section says K of N and the labels only when the split is on', async () => {
   const split = splitEmergencyKit({ k: 2, n: 3, labels: ['Sister', 'Brother', 'Lawyer'] }, administrator);
   const guide = buildGuide(await loadInventory(), { version: '3.0.0' });

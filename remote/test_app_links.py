@@ -29,7 +29,8 @@ class LinkFactTests(unittest.TestCase):
         facts = container_link_facts(container())
         self.assertEqual(facts, {'format': 1, 'project': 'demo-shop', 'service': 'web',
                                  'networks': ['demo-shop_default', 'shared-data'],
-                                 'volumes': ['shop-uploads'], 'binds': ['/srv/media'], 'links': ['legacy-db'], 'dependsOn': ['cache', 'db']})
+                                 'volumes': ['shop-uploads'], 'binds': ['/srv/media'], 'readOnlyBinds': [], 'sharedMountIgnored': False,
+                                 'links': ['legacy-db'], 'dependsOn': ['cache', 'db']})
         text = json.dumps(facts)
         for secret in ['hunter2', 'DB_PASSWORD', 'cmd-secret', 'label-secret', '/srv/demo-shop', '/var/lib/docker/volumes']: self.assertNotIn(secret, text)
 
@@ -39,7 +40,25 @@ class LinkFactTests(unittest.TestCase):
 
     def test_plain_container_without_compose_labels_or_mounts(self):
         facts = container_link_facts({'Id': 'd' * 64, 'Name': '/solo', 'Config': {'Labels': None}, 'HostConfig': {'Links': None}, 'NetworkSettings': {'Networks': None}, 'Mounts': None})
-        self.assertEqual(facts, {'format': 1, 'project': None, 'service': None, 'networks': [], 'volumes': [], 'binds': [], 'links': [], 'dependsOn': []})
+        self.assertEqual(facts, {'format': 1, 'project': None, 'service': None, 'networks': [], 'volumes': [], 'binds': [], 'readOnlyBinds': [], 'sharedMountIgnored': False, 'links': [], 'dependsOn': []})
+
+    def test_read_only_folders_need_every_mount_of_them_read_only(self):
+        def bind(source, **fields): return {'Type': 'bind', 'Source': source, **fields}
+        facts = container_link_facts(container(Mounts=[bind('/srv/a', RW=False), bind('/srv/b', RW=True), bind('/srv/c'), bind('/srv/d', RW=False), bind('/srv/d', RW=True),
+                                                       bind('/srv/e', RW=None), {'Type': 'volume', 'Name': 'files', 'Source': '/srv/f', 'RW': False}]))
+        self.assertEqual(facts['binds'], ['/srv/a', '/srv/b', '/srv/c', '/srv/d', '/srv/e'])
+        self.assertEqual(facts['readOnlyBinds'], ['/srv/a'])
+
+    def test_shared_mount_label_counts_only_when_the_owner_set_it(self):
+        label = 'docknest.shared-mount'
+        def ignored(value, image=None, error=None):
+            answer = json.dumps([{'Config': {'Labels': image}}]).encode()
+            with patch('helper.docker', side_effect=error, return_value=answer):
+                return container_link_facts(container(Image='sha256:demo', Config={'Labels': {label: value}}))['sharedMountIgnored']
+        self.assertTrue(ignored('ignore'))
+        self.assertFalse(ignored('yes'))
+        self.assertFalse(ignored('ignore', image={label: 'ignore'}))
+        self.assertFalse(ignored('ignore', error=RuntimeError('image is gone')))
 
     def test_depends_on_label_forms(self):
         self.assertEqual(depends_on_services('db:service_started:false'), ['db'])

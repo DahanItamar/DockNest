@@ -29,9 +29,11 @@ export function cleanContainerLinks(container) {
     links: cleanList(raw.links, LIMITS.links, value => (isName(value) ? value : null)),
     dependsOn: cleanList(raw.dependsOn, LIMITS.dependsOn, value => (isName(value) ? value : null)),
   };
+  const readOnlyBinds = Array.isArray(raw.readOnlyBinds) ? lists.binds.values.filter(path => raw.readOnlyBinds.includes(path)) : [];
   const image = typeof container.image === 'string' && IMAGE.test(container.image) ? container.image : '';
   return {
-    facts: { name: container.name, image, project: project.value, service: service.value, ...Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, list.values])) },
+    facts: { name: container.name, image, project: project.value, service: service.value, ...Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, list.values])),
+      ...(readOnlyBinds.length ? { readOnlyBinds } : {}), ...(raw.sharedMountIgnored === true ? { sharedMountIgnored: true } : {}) },
     dropped: project.dropped || service.dropped || Object.values(lists).some(list => list.dropped),
   };
 }

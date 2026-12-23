@@ -8,6 +8,8 @@ from .paths import (
     SITE_PATH, lexical, within)
 from .routing import (
     match_upstream, upstream_address)
+from .backup import (
+    shared_mount_acknowledged)
 # </build:header>
 STACK_MANAGER_IMAGES=(('portainer',re.compile(r'(?:[a-zA-Z0-9.:-]+/)?portainer/portainer(?:-ce|-ee)?')),('dockge',re.compile(r'(?:[a-zA-Z0-9.:-]+/)?louislam/dockge')))
 def image_repository(image):
@@ -325,9 +327,12 @@ def container_link_facts(c):
     labels=(c.get('Config') or {}).get('Labels') or {};mounts=c.get('Mounts') or []
     networks=(c.get('NetworkSettings') or {}).get('Networks') or {}
     def mounted(kind,field):return sorted({m[field] for m in mounts if m.get('Type')==kind and isinstance(m.get(field),str) and m[field]})
+    writable={m.get('Source') for m in mounts if m.get('Type')=='bind' and m.get('RW') is not False}
+    binds=mounted('bind','Source')
     return {'format':LINKS_FORMAT,'project':labels.get('com.docker.compose.project') or None,'service':labels.get('com.docker.compose.service') or None,
         'networks':sorted(name for name in networks if name not in DEFAULT_NETWORKS),
-        'volumes':mounted('volume','Name'),'binds':mounted('bind','Source'),
+        'volumes':mounted('volume','Name'),'binds':binds,
+        'readOnlyBinds':[source for source in binds if source not in writable],'sharedMountIgnored':shared_mount_acknowledged(c),
         'links':sorted({link_target(v) for v in (c.get('HostConfig') or {}).get('Links') or [] if isinstance(v,str) and link_target(v)}),
         'dependsOn':depends_on_services(labels.get('com.docker.compose.depends_on'))}
 def link_report(containers):
