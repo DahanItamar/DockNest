@@ -404,7 +404,7 @@ app.patch('/api/sites/:id', async (req, res) => {
     return null;
   });
   if (conflict) return res.status(409).json(conflict);
-  audit(req.user.id, 'site.update', site.id, probeTargetsChanged.length ? { probeTargetsChanged } : {}); res.json(getSite(site.id));
+  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
 });
 app.post('/api/sites/:id/policy', (req, res) => {
   const site = getSite(req.params.id);

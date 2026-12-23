@@ -283,6 +283,29 @@ function copyDamagedFile(db) {
   }
   if (!existing.has('delete_waiting_for')) db.exec('ALTER TABLE backup_copies ADD COLUMN delete_waiting_for TEXT CHECK (delete_waiting_for IS NULL OR length(delete_waiting_for) <= 64)');
 }
+function serverAtInstall(changes, current) {
+  let server = current;
+  for (const { action, detail } of changes.toReversed()) {
+    let change; try { change = JSON.parse(detail) ?? {}; } catch { return null; }
+    if (action === 'site.update') { if (change.duringRecovery === true) continue; return null; }
+    if (change.to !== server) return null;
+    server = change.from;
+  }
+  return server;
+}
+function bootRecoveryServers(db) {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='boot_recovery_servers'").get()) return;
+  db.exec('CREATE TABLE boot_recovery_servers (site_id TEXT PRIMARY KEY REFERENCES sites(id),server_id TEXT NOT NULL REFERENCES servers(id),installed_at TEXT NOT NULL)');
+  const installs = db.prepare("SELECT MAX(a.rowid) AS position,a.detail,a.created_at,s.id AS site_id,s.server_id,i.bundle_sha256,i.installed_at FROM audit_events a JOIN sites s ON s.id=a.target LEFT JOIN boot_recovery_installs i ON i.site_id=s.id WHERE a.action='boot_recovery.installed' GROUP BY s.id").all();
+  const later = db.prepare("SELECT action,detail FROM audit_events WHERE target=? AND rowid>? AND action IN ('site.update','move.complete','move.switch_back') ORDER BY rowid");
+  const save = db.prepare('INSERT INTO boot_recovery_servers(site_id,server_id,installed_at) SELECT ?,id,? FROM servers WHERE id=?');
+  for (const install of installs) {
+    let recorded; try { recorded = JSON.parse(install.detail)?.bundleSha256 ?? null; } catch { continue; }
+    if (recorded !== install.bundle_sha256) continue;
+    const server = serverAtInstall(later.all(install.site_id, install.position), install.server_id);
+    if (server) save.run(install.site_id, install.installed_at ?? install.created_at, server);
+  }
+}
 function restoreTestSource(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(restore_test_settings)').all().map(column => column.name));
   if (!existing.has('source_target_id')) db.exec('ALTER TABLE restore_test_settings ADD COLUMN source_target_id TEXT CHECK (source_target_id IS NULL OR length(source_target_id) <= 64)');
@@ -416,6 +439,7 @@ export const migrations = [
   { version: 35, name: 'storage-check-changes', compatible: true, up: db => db.exec(storageCheckChangesSchema) },
   { version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership },
   { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
+  { version: 38, name: 'boot-recovery-servers', compatible: true, up: bootRecoveryServers },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

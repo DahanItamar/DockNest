@@ -67,11 +67,24 @@ export async function planBackup(siteId){const {site,server}=siteInfo(siteId);re
 const bootBundle=[helperSource(),await readFile(new URL('../remote/boot_recovery.py',import.meta.url))];
 export const bootRecoveryBundle=Object.freeze({sha256:createHash('sha256').update(bootBundle[0]).update('\0').update(bootBundle[1]).digest('hex'),helperVersion:Number(/^VERSION=(\d+)$/m.exec(bootBundle[0].toString())?.[1]||0)});
 export function bootRecoveryStatus(siteId){
- const row=db.prepare('SELECT bundle_sha256,helper_version,installed_at FROM boot_recovery_installs WHERE site_id=?').get(siteId);
- if(!row)return db.prepare("SELECT 1 FROM audit_events WHERE action='boot_recovery.installed' AND target=?").get(siteId)?{installed:true,installedAt:null,helperVersion:null,outdated:true}:{installed:false,installedAt:null,helperVersion:null,outdated:false};
- return {installed:true,installedAt:row.installed_at,helperVersion:row.helper_version,outdated:row.bundle_sha256!==bootRecoveryBundle.sha256};
+ const none={installed:false,installedAt:null,helperVersion:null,outdated:false,unproven:false};
+ const row=db.prepare('SELECT s.server_id,b.server_id AS installed_on,b.installed_at AS placed_at,i.bundle_sha256,i.helper_version,i.installed_at FROM sites s LEFT JOIN boot_recovery_servers b ON b.site_id=s.id LEFT JOIN boot_recovery_installs i ON i.site_id=s.id WHERE s.id=?').get(siteId);
+ if(!row)return none;
+ const proven=row.installed_on!==null&&(row.installed_at===null||row.installed_at===row.placed_at);
+ if(proven?row.installed_on!==row.server_id:row.installed_at===null&&!db.prepare("SELECT 1 FROM audit_events WHERE action='boot_recovery.installed' AND target=?").get(siteId))return none;
+ return {installed:proven||null,installedAt:row.installed_at,helperVersion:row.helper_version,outdated:!proven||row.bundle_sha256!==bootRecoveryBundle.sha256,unproven:!proven};
 }
-export async function installBootRecovery(siteId){const {site,server}=siteInfo(siteId);if(busy(siteId))throw new Error('Finish active work before installing boot recovery');const [helper,bootHelper]=bootBundle;const result=await remote(server,{operation:'install-boot-recovery',config:site.config,helper:helper.toString('base64'),bootHelper:bootHelper.toString('base64')});db.prepare('INSERT INTO boot_recovery_installs VALUES(?,?,?,?) ON CONFLICT(site_id) DO UPDATE SET bundle_sha256=excluded.bundle_sha256,helper_version=excluded.helper_version,installed_at=excluded.installed_at').run(siteId,bootRecoveryBundle.sha256,bootRecoveryBundle.helperVersion,now());audit('administrator','boot_recovery.installed',siteId,{bundleSha256:bootRecoveryBundle.sha256});return result;}
+export async function installBootRecovery(siteId){
+ const {site,server}=siteInfo(siteId);
+ if(busy(siteId))throw new Error('Finish active work before installing boot recovery');
+ const [helper,bootHelper]=bootBundle,result=await transport.remote(server,{operation:'install-boot-recovery',config:site.config,helper:helper.toString('base64'),bootHelper:bootHelper.toString('base64')}),installedAt=now();
+ transaction(()=>{
+  db.prepare('INSERT INTO boot_recovery_installs VALUES(?,?,?,?) ON CONFLICT(site_id) DO UPDATE SET bundle_sha256=excluded.bundle_sha256,helper_version=excluded.helper_version,installed_at=excluded.installed_at').run(siteId,bootRecoveryBundle.sha256,bootRecoveryBundle.helperVersion,installedAt);
+  db.prepare('INSERT INTO boot_recovery_servers(site_id,server_id,installed_at) VALUES(?,?,?) ON CONFLICT(site_id) DO UPDATE SET server_id=excluded.server_id,installed_at=excluded.installed_at').run(siteId,server.id,installedAt);
+  audit('administrator','boot_recovery.installed',siteId,{bundleSha256:bootRecoveryBundle.sha256});
+ });
+ return result;
+}
 export async function checkReadiness(siteId){
  const {site,server}=siteInfo(siteId);
  if(busy(siteId))throw Object.assign(new Error('Finish active work or resolve recovery before checking readiness.'),{status:409});

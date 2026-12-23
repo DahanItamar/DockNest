@@ -567,6 +567,43 @@ class BootRecoveryPathTests(unittest.TestCase):
             os.chmod(job,0o711)
             with self.assertRaises(ValueError):private_path(job,True)
 
+class BootRecoveryInstallTests(unittest.TestCase):
+    def setUp(self):
+        import base64,os
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        self.root=pathlib.Path(os.path.realpath(folder.name));self.library=self.root/'usr/local/lib/docknest'
+        (self.root/'etc/systemd/system').mkdir(parents=True);(self.root/'var/lib').mkdir(parents=True);self.library.mkdir(parents=True)
+        self.request={'config':{},'helper':base64.b64encode(b'new helper').decode(),'bootHelper':base64.b64encode(b'new boot').decode()}
+    def install(self,**patches):
+        import helper,os,types
+        kind=type(pathlib.Path());real=kind.stat
+        def owned_by_root(path,**options):
+            info=real(path,**options)
+            return os.stat_result((info.st_mode&~0o077,info.st_ino,info.st_dev,info.st_nlink,0,0,info.st_size,info.st_atime,info.st_mtime,info.st_ctime))
+        shim=types.SimpleNamespace(Path=lambda value:pathlib.Path(str(self.root)+value))
+        with patch.object(helper,'pathlib',shim),patch.object(kind,'stat',owned_by_root),patch.object(os,'geteuid',lambda:0,create=True),patch.object(helper,'private_staging_base',lambda base:base),patch.object(helper,'atomic_json',lambda path,value:path.write_text(json.dumps(value))),patch.object(helper,'run',return_value=b''),patch.object(helper,'emit') as emitted,patch.object(os,'fsync',patches.get('fsync',os.fsync)):
+            helper.install_boot_recovery(self.request)
+        self.assertTrue(emitted.call_args.kwargs['result']['installed'])
+    def installed(self):return {path.name:path.read_bytes() for path in self.library.iterdir()}
+    def test_an_install_succeeds_with_a_file_an_interrupted_install_left_behind(self):
+        (self.library/'helper.py').write_bytes(b'outdated');(self.library/'helper.py.new').write_bytes(b'half');(self.library/'boot_recovery.py.new-1').write_bytes(b'half')
+        self.install()
+        self.assertEqual(self.installed(),{'helper.py':b'new helper','boot_recovery.py':b'new boot'})
+    @unittest.skipUnless(__import__('os').name=='posix','POSIX symbolic links')
+    def test_a_link_left_in_place_of_the_new_file_is_never_followed(self):
+        outside=self.root/'outside';outside.write_bytes(b'untouched');(self.library/'helper.py.new').symlink_to(outside)
+        self.install()
+        self.assertEqual(outside.read_bytes(),b'untouched');self.assertFalse((self.library/'helper.py').is_symlink())
+        self.assertEqual(self.installed(),{'helper.py':b'new helper','boot_recovery.py':b'new boot'})
+    def test_an_install_that_runs_out_of_space_keeps_the_old_helper_and_leaves_nothing_behind(self):
+        import errno
+        (self.library/'helper.py').write_bytes(b'outdated')
+        def full(_):raise OSError(errno.ENOSPC,'No space left on device')
+        with self.assertRaises(OSError):self.install(fsync=full)
+        self.assertEqual(self.installed(),{'helper.py':b'outdated'})
+        self.install()
+        self.assertEqual(self.installed(),{'helper.py':b'new helper','boot_recovery.py':b'new boot'})
+
 class FullZipTests(unittest.TestCase):
     def test_static_zip_contains_browsable_files_and_original_archive(self):
         with tempfile.TemporaryDirectory() as d:

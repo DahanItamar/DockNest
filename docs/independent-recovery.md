@@ -8,7 +8,7 @@ Retention records deletion intent before removing bytes and removes metadata onl
 
 ## Source boot recovery
 
-Administrators can opt in with authenticated `POST /api/sites/:id/boot-recovery`. This installs the versioned helper and a systemd oneshot after Docker/network startup. It registers a dedicated root-owned 0700 staging directory, and keeps private, fsynced 0600 job journals with original service identities and restart order. It does not start immediately or reboot the server.
+Administrators can opt in with authenticated `POST /api/sites/:id/boot-recovery`. This installs the versioned helper and a systemd oneshot after Docker/network startup. It registers a dedicated root-owned 0700 staging directory, and keeps private, fsynced 0600 job journals with original service identities and restart order. It does not start immediately or reboot the server. It protects only the server it was installed on: after you move an app, install it again for the new server. An install that was interrupted can simply be run again.
 
 On a later boot, recovery examines interrupted jobs from previous boots, rejects changed identities and unexpectedly running services that were originally stopped, restarts originally running databases before writers, and clears maintenance only after source/public health succeeds. A durable completion marker prevents replay on subsequent boots, including after an operator intentionally stops the recovered service. Same-boot jobs remain owned by their watchdog. A failed boot check exits nonzero for systemd monitoring and keeps maintenance/review evidence. Use `systemctl status docknest-source-recovery.service` for sanitized counts. Custom non-systemd hosts need a reviewed boot integration.
 
