@@ -13,26 +13,44 @@ When an administrator scans a server (Add app, or scanning the server again), Do
 
 - the Compose project and service names, and the service names in Compose `depends_on`;
 - the names of the user-defined networks it is on (`bridge`, `host` and `none` are ignored);
-- the names of the named volumes it mounts, and the host folders it bind-mounts;
+- the names of the named volumes it mounts, and the host folders it bind-mounts and whether they are read-only;
+- whether you put the label `docknest.shared-mount=ignore` on it;
 - the containers it links to with legacy `links`.
 
 Environment values, commands, other labels and file contents are never read for this. Nothing new connects to the server
 and nothing runs on a timer: the facts come with the scan that already runs, and the links follow your apps at once
 when you add, edit or archive one.
 
+Read-only mounts and the label are known from the first scan after the update that added them, and a mount or label you
+change later is known from the next scan. Until then a mount counts as writable. DockNest does not scan by itself. It
+scans when an administrator opens **Add app** or **Edit configuration** and that server is selected, or uses **Refresh
+containers** there or **Check again** next to an app's hardening grade.
+
 Each pair of apps gets one link, labelled with the strongest reason:
 
 | Kind       | When                                                                                       | Warns |
 | ---------- | ------------------------------------------------------------------------------------------ | ----- |
-| `volume`   | Containers of both apps mount the same named volume or the same host folder.               | yes   |
+| `volume`   | Containers of both apps mount the same named volume, or the same or a nested host folder. | yes   |
 | `link`     | A container of one app links to, or depends on (`depends_on`), a container of the other.   | yes   |
 | `database` | The apps share a network, one side has a database on it and the other side something else. | yes   |
 | `network`  | The apps share a user-defined network.                                                     | no    |
 
 A network-only link is shown on the Map but never used for a warning.
 
-A host folder and the folders inside it count as one: an app that mounts `/srv` and one that mounts `/srv/media` share
-`/srv`. Host folders that unrelated containers commonly share never count: system files such as `/etc/localtime`,
+Two apps share a folder when one of them mounts the same host folder as the other, or a folder that contains it: an app
+that mounts `/srv` and one that mounts `/srv/media` share `/srv/media`. Two apps with separate folders are never linked
+only because a third container, such as a backup tool, mounts the folder above both.
+
+A container that mounts the folder above an app's folder read-only (`:ro`) does not link to that app, so a backup tool
+such as Restic can read `/srv` without any warning. A writable mount of the folder above still links to each app below
+it, and so does a container that mounts the very same folder, or a folder inside it, read-only.
+
+If a container needs a writable mount but never changes the data of your apps, put the label
+`docknest.shared-mount=ignore` on it and create it again. It then makes no folder or volume links; its links through
+networks, databases and Compose stay. As in the [backup check](backup-format.md), the label counts only on the container
+itself, not when it comes from the image.
+
+Host folders that unrelated containers commonly share never count: system files such as `/etc/localtime`,
 `/etc/passwd` and `/etc/os-release`, `/dev`, `/proc`, `/var/log`, Docker's own `/var/lib/docker` and the Docker socket.
 
 A network that more than four apps share, such as a reverse proxy network, links no pair of apps. It is listed once as a

@@ -16,6 +16,7 @@ const { db } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
 const { migrations, migrate, compatFloor } = await import('../src/migrations.js');
 const { cleanContainerLinks, cleanScan, recordDiscoveredLinks, serverLinksView, LIMITS } = await import('../src/server-links.js');
+const { restoreOrder } = await import('../src/runbook/guide.js');
 const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 test.after(() => listener.close());
@@ -79,6 +80,30 @@ test('facts are cleaned: unexpected values are dropped and mark the scan partial
   assert.deepEqual(cleanScan({ containers: [container('a'), container('a'), { name: 'b' }] }), { facts: [cleanContainerLinks(container('a')).facts], partial: true });
   assert.deepEqual(cleanScan({ containers: [] }), { facts: [], partial: false });
   assert.equal(cleanScan({}), null); assert.equal(cleanScan(null), null);
+});
+
+test('read-only folders and the shared-mount label are kept only when the scan says so, and unexpected values count as writable and unlabelled', () => {
+  const facts = fields => cleanContainerLinks(container('web', { binds: ['/srv/a', '/srv/b'], ...fields })).facts;
+  assert.deepEqual(facts({ readOnlyBinds: ['/srv/b', '/srv/other'], sharedMountIgnored: true }), { ...facts({}), readOnlyBinds: ['/srv/b'], sharedMountIgnored: true });
+  for (const odd of [{}, { readOnlyBinds: [], sharedMountIgnored: false }, { readOnlyBinds: '/srv/a', sharedMountIgnored: 'ignore' }, { readOnlyBinds: null, sharedMountIgnored: 1 }]) assert.deepEqual(facts(odd), facts({}));
+  assert.ok(!('readOnlyBinds' in facts({})) && !('sharedMountIgnored' in facts({})));
+});
+
+test('the reporter\'s server: old scans lose the links between neighbours at once, a new scan clears the rest and the Recovery Guide order is back (#473)', () => {
+  server('srv-f');
+  const names = Array.from({ length: 50 }, (_, index) => 'fleet-' + index);
+  for (const name of names) site(name, 'srv-f', { containers: [name], ...(name === 'fleet-1' ? { services: [{ container: name, engine: 'postgres' }] } : {}) });
+  const scan = parent => ({ containers: [...names.map(name => container(name, { binds: ['/home/appdata/' + name], networks: ['fleet-0', 'fleet-1'].includes(name) ? ['data'] : [] })), container('restic', { binds: ['/home/appdata'], ...parent })] });
+  const databaseLink = [[['fleet-0', 'fleet-1'], 'database', 'fleet-1']], order = links => restoreOrder(names.map(id => ({ id, name: id, containers: [id] })), links)[0].reason;
+  recordDiscoveredLinks('srv-f', scan(), at);
+  const old = serverLinksView('srv-f');
+  assert.deepEqual(old.links.map(link => [link.appIds, link.kind, link.via]), databaseLink);
+  assert.deepEqual(old.unowned.map(entry => entry.container), ['restic']); assert.equal(order(old.links), 'Restore it first: fleet-0 uses its database.');
+  for (const restic of [{ readOnlyBinds: ['/home/appdata'] }, { sharedMountIgnored: true }]) {
+    recordDiscoveredLinks('srv-f', scan(restic), at);
+    const view = serverLinksView('srv-f');
+    assert.deepEqual(view.links.map(link => [link.appIds, link.kind, link.via]), databaseLink); assert.deepEqual(view.unowned, []); assert.equal(view.partial, false);
+  }
 });
 
 test('a scan replaces the row, a non-scan keeps the previous one, and the view computes links from the current apps', () => {

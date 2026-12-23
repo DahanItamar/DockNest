@@ -6,6 +6,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Apps with separate folders are no longer shown as linked because another container, such as a Restic backup, mounts the folder above them. A read-only mount of that folder makes no links, and neither does a container you label `docknest.shared-mount=ignore`. The false links could also hide the "Restore it first" database order in the Recovery Guide. Scan each server once after the update, for example by opening Add app and selecting it, so DockNest sees which mounts are read-only. Reported by [@rhino53150](https://github.com/rhino53150) in [#473](https://github.com/DahanItamar/DockNest/issues/473).
 - Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.
 - When starting an app on its new server fails, DockNest first stops the new copy, then starts the old app, then removes the copy. An unrelated job or problem on the new server no longer keeps the app offline. If the copy was never started, the old app starts at once.
 - If DockNest cannot confirm that the new copy is stopped, it no longer starts the old app by itself. The move needs your attention, and Undo asks for the app name, because both copies could then run at the same time and send mail or run scheduled jobs. DockNest removes the copy as soon as the new server answers.
