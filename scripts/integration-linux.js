@@ -93,11 +93,14 @@ try {
     shardOf(LINUX_SHARDS,shard);evidence.shard=Number(shard);
   }
   if (only) {
-    if (!['self-heal','launch','mongo','dumps'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo" or "dumps", not "${only.slice(0, 40)}"`);
+    if (!['self-heal','launch','mongo','dumps','maintenance'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo", "dumps" or "maintenance", not "${only.slice(0, 40)}"`);
     evidence.only = only;
     if (only === 'dumps') {
       const {runOnlineDumpScenario}=await import('./integration-online-dumps.js');
       await runOnlineDumpScenario({run,until,hosts,servers,db,record});
+    } else if (only === 'maintenance') {
+      const {runMaintenanceScenario}=await import('./integration-maintenance.js');
+      await runMaintenanceScenario({run,until,hosts,servers,db,record,directory});
     } else if (only === 'mongo') {
       const {runMongoCompatibility}=await import('./integration-mongo.js');
       await runMongoCompatibility({run,until,hosts,servers,db,directory,evidence,record});
@@ -119,6 +122,7 @@ try {
   await run('exec',hosts[0],'python3','/qa-helper/test_restore_tests.py');
   await run('exec',hosts[0],'python3','/qa-helper/test_restore_gaps.py');
   await run('exec',hosts[0],'python3','/qa-helper/test_domains.py');
+  await run('exec',hosts[0],'python3','/qa-helper/test_maintenance.py');
   record('Linux helper unit tests preserve internal symlinks/hardlinks and reject archive traversal, device files and writes through symlinks');
   await run('cp', 'tests/integration/site', hosts[0] + ':/fixture-site');
   await run('exec', hosts[0], 'docker', 'build', '-t', 'docknest-fixture:local', '/fixture-site');
@@ -389,6 +393,10 @@ try {
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
       await runSftpLayoutsScenario({run,until,hosts,servers,db,record});
+    },
+    'maintenance':async()=>{
+      const {runMaintenanceScenario}=await import('./integration-maintenance.js');
+      await runMaintenanceScenario({run,until,hosts,servers,db,record,directory});
     },
     'capture-failures':async()=>{
       const wrapper=join(directory,'tar-wrapper');

@@ -102,7 +102,7 @@ test('an app cannot be removed, or moved to another server, domain or folder whi
   await send(admin, 'POST', `/sites/${siteId}/maintenance`, { enabled: true });
   assert.equal((await send(admin, 'PATCH', '/sites/' + siteId, body())).status, 409, 'not while it is being switched'); assert.equal((await send(admin, 'DELETE', '/sites/' + siteId)).status, 409);
   await settle();
-  for (const change of [body({ serverId: other }), body({}, { domains: ['new.example.invalid'] }), body({}, { maintenance: { ...saved.maintenance, directory: '/var/lib/docknest/maintenance/other' } })]) assert.deepEqual(await send(admin, 'PATCH', '/sites/' + siteId, change), { status: 409, body: { error: 'Turn maintenance off first.' } });
+  for (const change of [body({ serverId: other }), body({}, { domains: ['new.example.invalid'] }), body({}, { maintenance: { ...saved.maintenance, directory: '/var/lib/docknest/maintenance/other' } }), body({}, { kind: 'static', documentRoot: '/var/www/shop', containers: [], composeFiles: [] })]) assert.deepEqual(await send(admin, 'PATCH', '/sites/' + siteId, change), { status: 409, body: { error: 'Turn maintenance off first.' } });
   assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId), { status: 409, body: { error: 'Turn maintenance off first.' } });
   const allowed = await fetch(base + '/sites/' + siteId, { method: 'PATCH', headers: admin.headers, body: JSON.stringify(body({ name: 'Held again' })) }); assert.equal(allowed.status, 200, 'a wrong health address can still be corrected');
   assert.equal(state.stateOf(siteId).request, 'check');

@@ -46,7 +46,7 @@ import { seal } from './crypto.js';
 import { auth, session, requireAuth, csrf, rateLimit, requireAdmin, requireRecentAuth } from './auth.js';
 import { access } from './access.js';
 import { prepareServerKey, serverReportCommand } from './server-onboarding.js';
-import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery } from './engine.js';
+import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
 import { backupVerification, backupVerifications } from './recovery-evidence.js';
 import { installBootRecovery, bootRecoveryStatus, requireNotMoving, discardIncrementalState } from './engine.js';
 import { normalizeDomain } from '../shared/domains.js';
@@ -403,7 +403,7 @@ app.patch('/api/sites/:id', async (req, res) => {
     if (db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) return { error: 'This app was removed from active apps.' };
     if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id)) return { error: 'Resolve the active job before changing capture settings.' };
     if (maintenanceActive(site.id)) return { error: MAINTENANCE_SWITCHING };
-    const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || (saved?.maintenance?.directory ?? null) !== next.maintenance.directory;
+    const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || siteInfo(site.id).site.config.maintenance.directory !== next.maintenance.directory || (saved?.kind ?? 'docker') !== next.kind;
     if (placed && blocksChanges(site.id)) return { error: 'Turn maintenance off first.' };
     const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
     if (overlap) return overlap;
