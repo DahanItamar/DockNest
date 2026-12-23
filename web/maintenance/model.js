@@ -1,6 +1,9 @@
 import {formatDate} from '../date-format.js';
 
-export const LIMITS=Object.freeze([['','No time limit'],['30','30 minutes'],['60','1 hour'],['120','2 hours'],['240','4 hours'],['480','8 hours']]);
+export const LIMITS=Object.freeze([['','When I turn it off'],['30','After 30 minutes'],['60','After 1 hour'],['120','After 2 hours'],['240','After 4 hours'],['480','After 8 hours']]);
+export const GROUPS=Object.freeze([['on','Showing maintenance'],['attention','Needs a look'],['ready','Ready'],['setup','Not set up'],['none','No maintenance page']]);
+const ORDER=Object.freeze({failed:0,'needs-review':1,pending:2});
+const JOB_NOTES=Object.freeze({backup:'A backup is running. It turns off when the backup ends.','site-edit':'A Safe Edit is open. It turns off when the edit ends.'});
 export const STALE_MS=10*60_000;
 const SETUP_REASONS=Object.freeze({
  no_host_nginx:'Automatic setup needs nginx installed on the server itself. For another proxy, follow the setup guide.',
@@ -39,7 +42,7 @@ function unknownNotes(app,now){
  return app.lastKnown?[first,{text:'Last known: '+KNOWN[app.lastKnown]}]:[first];
 }
 function onState(app,now){
- const view={state:'running',note:app.endsAt?time('Ends at ',app.endsAt,now):{text:'No time limit'}};
+ const view={state:'running',note:app.endsAt?time('Turns off at ',app.endsAt,now,' if the app passes its check.'):{text:'Stays on until you turn it off.'}};
  const reached=app.endsAt&&Date.parse(app.endsAt)<=now;
  if(app.waiting==='attention'&&reached)return {state:'needs-review',note:{text:'Time limit reached. A job of this app needs attention.'}};
  if(app.waiting==='job'&&app.job?.action==='end')return {state:'pending',note:{text:'Time limit reached. Waiting for a job of this app to end.'},blocked:true};
@@ -47,30 +50,33 @@ function onState(app,now){
  if(app.endError)return {state:'needs-review',note:{text:'Not ended automatically. Check the app, then turn it off.'}};
  return view;
 }
-export function rowOf(app,{canAct=true,settingUp=false,asked=false,now=Date.now()}={}){
- const on=isOn(app),row={rank:5,label:{state:'success',text:'Ready'},notes:[],button:null,more:[]};
+function statusOf(app,{canAct,now,jobKind}){
+ const row={group:'ready',headline:'Visitors see your app',flag:app.oldDesign?'Not published yet':'Preview',label:{state:'success',text:'Ready'},notes:[],button:null,more:[]};
  const button=(action,disabled=false)=>({action,text:action,disabled});
- const busy=text=>{row.label={state:'queued',text};row.button=canAct?{action:null,text,disabled:true}:null};
- if(app.status==='not_needed')return {...row,rank:6,label:null,notes:[{text:'Static sites have no maintenance page.'}]};
+ if(app.status==='not_needed')return Object.assign(row,{group:'none',headline:'Static site',label:{state:'queued',text:'Static site'},notes:[{text:'Static sites have no maintenance page.'}]});
+ if(isOn(app))Object.assign(row,{group:'on',headline:app.oldDesign?'Visitors see an older maintenance page':'Visitors see the maintenance page',flag:app.oldDesign?'Not published yet':'Live'});
  if(app.status==='on'){
   const view=onState(app,now);
-  Object.assign(row,{rank:view.state==='running'?1:0,label:{state:view.state,...time('On since ',app.onSince,now)},notes:[view.note],button:button('Turn off',Boolean(view.blocked))});
-  row.more=[...(app.holder==='manual'?['Change time limit']:[]),'Publish design','Edit design','Check now'];
+  Object.assign(row,{label:{state:view.state,...time('On since ',app.onSince,now)},notes:[view.note],button:button('Turn off',Boolean(view.blocked)),more:[...(app.holder==='manual'?['Change time limit']:[]),'Publish to this app','Check now']});
+  if(app.oldDesign)row.notes.push({text:'Publish to show the new design.'});
  }else if(app.status==='on_job'){
-  Object.assign(row,{rank:1,label:{state:'running',text:'On during a job'},notes:[{text:'It turns off when the job ends.'}],more:['Edit design','Check now']});
+  Object.assign(row,{label:{state:'running',text:'On during a job'},notes:[{text:JOB_NOTES[jobKind]??'It turns off when the job ends.'}],more:['Check now']});
  }else if(app.status==='unknown'){
-  Object.assign(row,{rank:2,label:{state:'pending',text:'Unknown'},notes:unknownNotes(app,now),button:button('Check now')});
-  row.more=[...(app.lastKnown==='on'?['Turn off']:[]),...(app.lastKnown&&app.lastKnown!=='not_set_up'?['Publish design']:[]),'Edit design'];
+  Object.assign(row,{group:'attention',headline:'DockNest does not know what visitors see',flag:'Preview',label:{state:'pending',text:'Unknown'},notes:unknownNotes(app,now),button:button('Check now'),more:[...(app.lastKnown==='on'?['Turn off']:[]),...(app.lastKnown&&app.lastKnown!=='not_set_up'?['Publish to this app']:[])]});
  }else if(app.status==='old_design'){
-  Object.assign(row,{rank:3,label:{state:'needs-review',text:'Old design'},notes:[{text:'Visitors would see an older page.'}],button:button('Publish'),more:['Turn on','Edit design','Check now']});
+  Object.assign(row,{group:'attention',flag:'Not published yet',label:{state:'needs-review',text:'Old design'},notes:[{text:'Visitors would see an older page.'}],button:button('Publish'),more:['Turn on','Check now']});
  }else if(app.status==='not_set_up'){
   const notes=app.setupError?[{text:SETUP_REASONS[app.setupError]??SETUP_REASONS.other,guide:app.setupError==='no_host_nginx'}]:[];
   if(canAct&&!app.canSetUp)notes.push({text:'An administrator can set it up.'});
-  Object.assign(row,{rank:4,label:{state:'queued',text:'Not set up'},notes,button:app.canSetUp?button('Set up'):null,more:['Edit design','Check now']});
- }else{
-  Object.assign(row,{notes:app.checkedAt?[time('Checked ',app.checkedAt,now)]:[],button:button('Turn on'),more:['Publish design','Edit design','Check now']});
- }
- if(app.oldDesign&&app.status==='on')row.notes.push({text:'Old design'});
+  Object.assign(row,{group:app.setupError?'attention':'setup',headline:'This app has no maintenance page yet',label:{state:'queued',text:'Not set up'},notes,button:app.canSetUp?button('Set up'):null,more:['Check now']});
+ }else Object.assign(row,{notes:app.checkedAt?[time('Checked ',app.checkedAt,now)]:[],button:button('Turn on'),more:['Publish to this app','Check now']});
+ return row;
+}
+export function rowOf(app,{canAct=true,settingUp=false,asked=false,failure=null,jobKind=null,now=Date.now()}={}){
+ const on=isOn(app),row=statusOf(app,{canAct,now,jobKind});
+ const busy=text=>{row.label={state:'queued',text};row.button=canAct?{action:null,text,disabled:true}:null};
+ row.offFailed=app.status==='on'&&failure?.action==='off'&&!app.job;
+ if(row.offFailed){row.label={state:'failed',text:'Still on'};row.notes=[{text:'Could not turn off. '+failure.error}]}
  if(app.oldDesign&&app.publishError&&!app.request)row.notes.push({text:publishFailure(app.publishError)});
  if(settingUp)busy('Setting up');
  else if(app.job&&!(app.job.action==='end'&&app.waiting)){
@@ -79,8 +85,14 @@ export function rowOf(app,{canAct=true,settingUp=false,asked=false,now=Date.now(
  }else if(app.request==='publish'){
   if(on)row.notes.push({text:'Publishing'});else{busy('Publishing');row.notes=[]}
  }else if(app.request==='check'&&!on&&(asked||app.status==='unknown'))busy('Checking');
- if(!canAct){row.button=null;row.more=[]}
+ if(!canAct){row.button=null;row.more=[];row.offFailed=false}
  return row;
+}
+export const compareRows=(a,b)=>(ORDER[a.row.label.state]??3)-(ORDER[b.row.label.state]??3)||a.name.localeCompare(b.name);
+export function appsSummary(apps){
+ const on=apps.filter(isOn).length,unknown=apps.filter(app=>app.status==='unknown').length,ready=apps.filter(app=>app.status==='ready').length;
+ const title=on?`${plural(on,'app shows','apps show')} a maintenance page`:unknown?'No app is known to show a maintenance page':'No app shows a maintenance page';
+ return {title,note:[unknown?`${plural(unknown,'app is','apps are')} unknown`:'',ready?`${ready} ready to turn on`:''].filter(Boolean).join(' · '),older:apps.filter(app=>app.oldDesign).length};
 }
 const WAITING=Object.freeze({rank:1,state:'queued',text:'Waiting',kind:'waiting'});
 export const publishRun=(apps,siteIds)=>apps.filter(app=>!siteIds||siteIds.includes(app.siteId)).map(({siteId,name,publishedAt})=>({siteId,name,before:publishedAt}));

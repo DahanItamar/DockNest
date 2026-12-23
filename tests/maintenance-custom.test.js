@@ -119,15 +119,11 @@ test('a design that cannot be saved or removed as a whole changes nothing', asyn
   assert.equal(designFor(own.siteId).design.custom, id);
 });
 
-test('a scope can only use a design that exists, and the old settings form keeps the look until its layout is changed', async () => {
+test('a scope can only use a design that exists', async () => {
   const { own } = threeApps(), route = `/maintenance/designs/app/${own.siteId}`, { id } = await add('Summer', { base: 'status' });
   for (const custom of [randomUUID(), 'x', 5]) assert.deepEqual(await send('PUT', route, design({ custom })), { status: 400, body: { error: 'Choose a design again.', fields: { custom: 'Choose a design again.' } } });
   assert.deepEqual((await send('PUT', route, design({ custom: id }))).body.design, design({ custom: id, template: 'status' }));
   assert.equal((await send('PUT', route, design())).body.design.custom, null);
-  saveDesign({ scope: 'shared' }, design({ custom: id }), 'person');
-  const shown = (await send('GET', '/state')).body.maintenance;
-  await send('PATCH', '/maintenance', { ...shown, title: 'New words' }); assert.deepEqual([designFor(threeApps().plain.siteId).design.custom, designFor(own.siteId).design.custom], [id, null]);
-  await send('PATCH', '/maintenance', { ...shown, layout: 'editorial' }); assert.deepEqual([designFor(threeApps().plain.siteId).design.custom, designFor(threeApps().plain.siteId).design.template], [null, 'centered']);
 });
 
 test('after a rollback version 3.0.11 finds its fields, and a save there drops the look and keeps the words', async () => {

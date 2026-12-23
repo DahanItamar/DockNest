@@ -67,10 +67,3 @@ export function storedMaintenance(design) {
   const { title: _title, message: _message, color: _color, ...v2 } = design;
   return { ...normalizeMaintenance(design), v2 };
 }
-
-const legacyDefaults = normalizeMaintenance(maintenanceDefaults);
-export const maintenancePresets = [
-  { name: 'Studio pause', description: 'A website scene with a clear, welcoming message.', settings: legacyDefaults },
-  { name: 'Editorial', description: 'Centered typography and a quieter visual composition.', settings: { ...legacyDefaults, title: 'Good things take a moment.', message: 'This site is receiving some care. We will be back shortly. Thank you for your patience.', layout: 'editorial' } },
-  { name: 'Essential', description: 'A focused message with the fewest distractions.', settings: { ...legacyDefaults, title: "We'll be right back.", message: 'This site is briefly unavailable. Please check back shortly.', layout: 'compact' } },
-];

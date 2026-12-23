@@ -97,14 +97,6 @@ export function saveDesign({ scope, target = null }, wanted, actor) {
     return design;
   });
 }
-export function saveLegacyDesign(input, actor) {
-  const current = sharedDesign(), shown = storedMaintenance(current), sent = maintenanceDesign(input), sameLayout = input.layout === shown.layout;
-  return saveDesign({ scope: 'shared' }, {
-    ...current, title: sent.title, message: sent.message, color: sent.color,
-    template: sameLayout ? current.template : sent.template, custom: sameLayout ? current.custom : null,
-    typeScale: input.typeScale === shown.typeScale ? current.typeScale : sent.typeScale,
-  }, actor);
-}
 export function leaveCustom(customId, template) {
   const shared = sharedDesign(), used = shared.custom === customId;
   if (used) writeShared({ ...shared, custom: null, template });

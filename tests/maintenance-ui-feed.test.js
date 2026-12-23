@@ -13,7 +13,7 @@ function harness({ canAct = true, apps = [app()] } = {}) {
     return typeof value === 'function' ? value(...args) : value;
   };
   const client = {
-    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', { shared: {}, own: [], apps: [] }), clients: call('clients', []), job: call('job', id => world.jobs[id]),
+    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', { shared: {}, own: [], apps: [] }), clients: call('clients', []), custom: call('custom', { designs: [] }), job: call('job', id => world.jobs[id]),
     check: call('check', {}), publish: call('publish', {}), turn: call('turn', { id: 'job-1' }), limit: call('limit', {}), setUp: call('setUp', {}),
   };
   const feed = createMaintenanceFeed(client, { canAct, onSessionExpired: () => { world.expired++; }, schedule: run => { const timer = { run }; world.timers.push(timer); return () => { world.timers = world.timers.filter(item => item !== timer); }; } });
@@ -57,7 +57,7 @@ test('a failed switch is reported with the sentence of its job, even when it end
   await feed.start();
   world.jobs['job-1'] = { status: 'failed', error: 'The app did not pass its health check. The maintenance page stays up.' };
   await feed.turn('a', { enabled: false });
-  assert.deepEqual(feed.snapshot().failures, [{ siteId: 'a', name: 'Shop', error: world.jobs['job-1'].error }]);
+  assert.deepEqual(feed.snapshot().failures, [{ siteId: 'a', name: 'Shop', action: 'off', error: world.jobs['job-1'].error }]);
   feed.dismiss('a');
   assert.deepEqual(feed.snapshot().failures, []);
 });

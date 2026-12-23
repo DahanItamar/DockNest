@@ -2,7 +2,7 @@ import {checksDue,isOpen,publishRun} from './model.js';
 
 export const POLL_MS=2000;
 export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(run,ms)=>{const timer=setTimeout(run,ms);return()=>clearTimeout(timer)}}){
- let state={apps:null,designs:null,clients:[],error:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,runFrom=0,checked=false,stopped=false;
+ let state={apps:null,designs:null,clients:[],custom:[],error:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,runFrom=0,checked=false,stopped=false;
  const listeners=new Set(),jobs=new Map();
  const set=change=>{state={...state,...change};for(const listener of listeners)listener()};
  const expired=error=>{if(error.status!==401)return false;onSessionExpired();return true};
@@ -12,7 +12,7 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   if(!stopped&&(applied<wanted||state.apps?.some(isOpen)))cancel=schedule(refresh,POLL_MS);
  }
  async function follow(apps){
-  const open=new Map(apps.filter(app=>app.job&&app.job.action!=='end').map(app=>[app.job.id,{siteId:app.siteId,name:app.name}]));
+  const open=new Map(apps.filter(app=>app.job&&app.job.action!=='end').map(app=>[app.job.id,{siteId:app.siteId,name:app.name,action:app.job.action}]));
   const ended=[...jobs].filter(([jobId])=>!open.has(jobId));
   for(const [jobId] of ended)jobs.delete(jobId);
   for(const [jobId,app] of open){jobs.set(jobId,app);if(state.failures.some(item=>item.siteId===app.siteId))set({failures:without(app.siteId)})}
@@ -38,8 +38,8 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
  }
  async function refreshDesigns(){
   try{
-   const [designs,clients]=await Promise.all([client.designs(),client.clients()]);
-   if(!stopped)set({designs,clients});
+   const [designs,clients,{designs:custom}]=await Promise.all([client.designs(),client.clients(),client.custom()]);
+   if(!stopped)set({designs,clients,custom});
   }catch(error){if(!stopped&&!expired(error))set({error:error.message})}
  }
  const reload=()=>Promise.all([refresh(),refreshDesigns()]);
@@ -59,7 +59,7 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   turn:async(siteId,body)=>{
    const {id}=await act(()=>client.turn(siteId,body));
    const app=state.apps?.find(item=>item.siteId===siteId);
-   jobs.set(id,{siteId,name:app?.name??''});set({failures:without(siteId)});
+   jobs.set(id,{siteId,name:app?.name??'',action:body.enabled?'on':'off'});set({failures:without(siteId)});
    await refresh();
   },
   limit:async(siteId,minutes)=>{await act(()=>client.limit(siteId,minutes));await refresh()},

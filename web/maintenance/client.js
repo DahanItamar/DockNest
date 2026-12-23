@@ -6,6 +6,7 @@ export function createMaintenanceClient(api){
   designs:()=>api('/maintenance/designs'),
   clients:async()=>(await api('/clients')).clients,
   alerts:()=>api('/alerts'),
+  custom:()=>api('/maintenance/custom'),
   job:jobId=>api('/jobs/'+id(jobId)),
   check:siteIds=>api('/maintenance/check',ids(siteIds),'POST'),
   publish:siteIds=>api('/maintenance/publish',ids(siteIds),'POST'),

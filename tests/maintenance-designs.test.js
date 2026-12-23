@@ -203,15 +203,11 @@ test('the audit names the fields that changed and never their values', async () 
   const all = JSON.stringify(db.prepare('SELECT * FROM audit_events').all()); for (const value of Object.values(secret)) assert.ok(!all.includes(value), value); assert.ok(!all.includes('wrong@@'));
 });
 
-test('the old design page keeps working and cannot wipe a logo, a contact or a new theme', async () => {
-  const { logo } = addLogo(png(), admin.id), full = design('Harbor', { logo, email: 'info@example.com', phone: '*2700', template: 'business', mode: 'dark', language: 'he', logoPlate: 'light' });
-  saveDesign({ scope: 'shared' }, full, admin.id);
-  const shown = (await admin('GET', '/state')).body.maintenance;
-  assert.deepEqual(shown, { title: full.title, message: full.message, color: full.color, layout: 'compact', theme: 'light', typeScale: 'balanced' });
-  const saved = await operator('PATCH', '/maintenance', { ...shown, title: 'New words' }); assert.equal(saved.status, 200); assert.equal(saved.body.title, 'New words');
-  assert.deepEqual(designFor(wiki).design, { ...full, title: 'New words' }); assert.equal(audits('maintenance.design').at(-1).actor, operator.id);
-  await operator('PATCH', '/maintenance', { ...shown, layout: 'editorial' }); assert.deepEqual(designFor(wiki).design, { ...full, template: 'centered' });
-  for (const bad of [{ ...shown, layout: 'unsafe' }, { ...shown, color: 'red' }, { ...shown, title: '' }]) assert.equal((await admin('PATCH', '/maintenance', bad)).status, 400);
+test('the state still carries the design in the shape of earlier releases', async () => {
+  const { logo } = addLogo(png(), admin.id);
+  saveDesign({ scope: 'shared' }, design('Harbor', { logo, template: 'business' }), admin.id);
+  const { title, message, color } = designFor(wiki).design;
+  assert.deepEqual((await admin('GET', '/state')).body.maintenance, { title, message, color, layout: 'compact', theme: 'light', typeScale: 'balanced' });
 });
 
 test('a logo is cleaned, stored once and served as a picture that can run nothing', async () => {

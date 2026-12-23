@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LIMITS, alertCovered, checksDue, designReach, failedIds, firstCheck, inheritedDesign, publishCounts, publishResults, publishRun, publishSummary, rowOf } from '../web/maintenance/model.js';
+import { LIMITS, alertCovered, appsSummary, checksDue, compareRows, designReach, failedIds, firstCheck, inheritedDesign, publishCounts, publishResults, publishRun, publishSummary, rowOf } from '../web/maintenance/model.js';
 
 const now = Date.parse('2026-12-23T12:00:00.000Z'), ago = minutes => new Date(now - minutes * 60_000).toISOString(), ahead = minutes => new Date(now + minutes * 60_000).toISOString();
 const app = (status, extra = {}) => ({ siteId: 'a', name: 'Shop', status, oldDesign: false, lastKnown: null, onSince: ago(10), holder: null, checkedAt: ago(1), triedAt: ago(1), checkError: null, endsAt: null, nextTryAt: null, endError: null, request: null, publishedAt: null, publishError: null, setupError: null, canSetUp: true, job: null, waiting: null, ...extra });
@@ -8,20 +8,22 @@ const row = (value, options) => rowOf(value, { now, ...options });
 const notes = view => view.notes.map(note => note.text);
 const button = view => view.button && [view.button.text, view.button.disabled];
 
-test('each status has one main action and only the actions that apply', () => {
+test('each status has its headline, group, main action and extra actions', () => {
   const cases = [
-    [app('on', { holder: 'manual' }), ['Turn off', false], ['Change time limit', 'Publish design', 'Edit design', 'Check now']],
-    [app('on_job'), null, ['Edit design', 'Check now']],
-    [app('unknown', { lastKnown: 'on' }), ['Check now', false], ['Turn off', 'Publish design', 'Edit design']],
-    [app('unknown', { lastKnown: 'not_set_up' }), ['Check now', false], ['Edit design']],
-    [app('not_set_up'), ['Set up', false], ['Edit design', 'Check now']],
-    [app('old_design', { oldDesign: true }), ['Publish', false], ['Turn on', 'Edit design', 'Check now']],
-    [app('ready'), ['Turn on', false], ['Publish design', 'Edit design', 'Check now']],
-    [app('not_needed'), null, []],
+    [app('on', { holder: 'manual' }), 'on', 'Visitors see the maintenance page', ['Turn off', false], ['Change time limit', 'Publish to this app', 'Check now']],
+    [app('on', { oldDesign: true }), 'on', 'Visitors see an older maintenance page', ['Turn off', false], ['Publish to this app', 'Check now']],
+    [app('on_job'), 'on', 'Visitors see the maintenance page', null, ['Check now']],
+    [app('unknown', { lastKnown: 'on' }), 'attention', 'DockNest does not know what visitors see', ['Check now', false], ['Turn off', 'Publish to this app']],
+    [app('unknown', { lastKnown: 'not_set_up' }), 'attention', 'DockNest does not know what visitors see', ['Check now', false], []],
+    [app('old_design', { oldDesign: true }), 'attention', 'Visitors see your app', ['Publish', false], ['Turn on', 'Check now']],
+    [app('not_set_up'), 'setup', 'This app has no maintenance page yet', ['Set up', false], ['Check now']],
+    [app('not_set_up', { setupError: 'test_failed' }), 'attention', 'This app has no maintenance page yet', ['Set up', false], ['Check now']],
+    [app('ready'), 'ready', 'Visitors see your app', ['Turn on', false], ['Publish to this app', 'Check now']],
+    [app('not_needed'), 'none', 'Static site', null, []],
   ];
-  for (const [value, main, more] of cases) {
+  for (const [value, group, headline, main, more] of cases) {
     const view = row(value);
-    assert.deepEqual([button(view), view.more], [main, more], value.status);
+    assert.deepEqual([view.group, view.headline, button(view), view.more], [group, headline, main, more], value.status);
   }
 });
 
@@ -36,11 +38,12 @@ test('a viewer gets no actions and only an administrator gets Set up', () => {
   assert.equal(operator.notes[0].guide, true);
 });
 
-test('a page that is on explains its time limit and every failed end', () => {
-  const on = extra => row(app('on', { holder: 'manual', ...extra }));
+test('a page that is on says when it ends and why it did not', () => {
+  const on = (extra, options) => row(app('on', { holder: 'manual', ...extra }), options);
   assert.equal(on({}).label.text.startsWith('On since '), true);
-  assert.deepEqual(notes(on({})), ['No time limit']);
-  assert.match(notes(on({ endsAt: ahead(30) }))[0], /^Ends at /);
+  assert.deepEqual(notes(on({})), ['Stays on until you turn it off.']);
+  assert.match(notes(on({ endsAt: ahead(30) }))[0], /^Turns off at .+ if the app passes its check\.$/);
+  assert.deepEqual(notes(on({ oldDesign: true })), ['Stays on until you turn it off.', 'Publish to show the new design.']);
   const failed = on({ endsAt: ago(1), endError: 'unhealthy', nextTryAt: ahead(5) });
   assert.equal(failed.label.state, 'failed');
   assert.match(notes(failed)[0], /^The app did not pass its health check\. Next try at .+\.$/);
@@ -49,6 +52,15 @@ test('a page that is on explains its time limit and every failed end', () => {
   assert.deepEqual([button(waiting), notes(waiting)], [['Turn off', true], ['Time limit reached. Waiting for a job of this app to end.']]);
   const attention = on({ endsAt: ago(1), waiting: 'attention' });
   assert.deepEqual([button(attention), notes(attention)], [['Turn off', false], ['Time limit reached. A job of this app needs attention.']]);
+  const still = on({}, { failure: { action: 'off', error: 'The app did not pass its check.' } });
+  assert.deepEqual([still.label.text, still.offFailed, notes(still)], ['Still on', true, ['Could not turn off. The app did not pass its check.']]);
+  assert.equal(on({}, { failure: { action: 'on', error: 'x' } }).offFailed, false);
+});
+
+test('a job that holds the page is named', () => {
+  assert.deepEqual(notes(row(app('on_job'), { jobKind: 'backup' })), ['A backup is running. It turns off when the backup ends.']);
+  assert.deepEqual(notes(row(app('on_job'), { jobKind: 'site-edit' })), ['A Safe Edit is open. It turns off when the edit ends.']);
+  assert.deepEqual(notes(row(app('on_job'))), ['It turns off when the job ends.']);
 });
 
 test('work in progress disables the button and never claims the result', () => {
@@ -61,9 +73,6 @@ test('work in progress disables the button and never claims the result', () => {
   assert.deepEqual(button(row(app('unknown', { request: 'check', checkedAt: null, triedAt: null }))), ['Checking', true]);
   assert.deepEqual(button(row(app('ready', { request: 'check' }))), ['Turn on', false]);
   assert.deepEqual(button(row(app('ready', { request: 'check' }), { asked: true })), ['Checking', true]);
-});
-
-test('a background check or publish never blocks Turn off', () => {
   for (const request of ['check', 'publish']) assert.deepEqual(button(row(app('on', { request }), { asked: true })), ['Turn off', false], request);
 });
 
@@ -72,6 +81,15 @@ test('unknown keeps the last known state and time', () => {
   assert.match(notes(view)[0], /^Last checked .+\. The server did not answer\.$/);
   assert.equal(notes(view)[1], 'Last known: ready');
   assert.deepEqual(notes(row(app('unknown', { checkedAt: null, triedAt: null }))), ['Not checked yet.']);
+});
+
+test('failed apps come first, then names, and the summary never counts unknown as ready', () => {
+  const entry = (name, value) => ({ name, row: row(value) });
+  const list = [entry('Docs', app('on')), entry('Status', app('on', { endsAt: ago(1), endError: 'unhealthy', nextTryAt: ahead(5) })), entry('Calendar', app('on'))];
+  assert.deepEqual(list.sort(compareRows).map(item => item.name), ['Status', 'Calendar', 'Docs']);
+  assert.deepEqual(appsSummary([app('on'), app('unknown'), app('ready'), app('old_design', { oldDesign: true })]), { title: '1 app shows a maintenance page', note: '1 app is unknown · 1 ready to turn on', older: 1 });
+  assert.equal(appsSummary([app('unknown')]).title, 'No app is known to show a maintenance page');
+  assert.equal(appsSummary([app('ready')]).title, 'No app shows a maintenance page');
 });
 
 test('the page checks apps older than ten minutes and names the first check', () => {
@@ -115,5 +133,5 @@ test('the alert warning follows enabled and connected lines only', () => {
   assert.equal(alertCovered(rule({ sourceKind: 'server', sourceId: 'other' }), app('ready'), 's'), false);
   assert.equal(alertCovered(rule({ enabled: false }), app('ready'), 's'), false);
   assert.equal(alertCovered({ ...rule(), nodes: [{ id: 'n', connectionId: null }] }, app('ready'), 's'), false);
-  assert.deepEqual(LIMITS[0], ['', 'No time limit']);
+  assert.deepEqual(LIMITS[0], ['', 'When I turn it off']);
 });
