@@ -161,6 +161,7 @@ export function evaluateMove(facts, options = {}) {
     }
     const labels = { containers: 'container', volumes: 'volume', networks: 'network', composeProjects: 'Compose project' };
     for (const [kind, label] of Object.entries(labels)) for (const name of target.conflicts?.[kind] ?? []) add('names', 'block', 'Names', `${target.name} already has a ${label} called ${name}. DockNest never replaces it.`);
+    if (target.maintenanceFlag) add('maintenance', 'block', 'Maintenance page', `The maintenance page of ${site.name} is still turned on at ${target.name}. Delete the file ${target.maintenanceFlag} there, then check again.`);
     for (const network of site.networks ?? []) if (network.driver && network.driver !== 'bridge') add('names', 'block', 'Networks', `The ${network.name} network uses the ${network.driver} driver, which DockNest cannot move. Move this app by hand.`);
 
     const hardening = docker ? site.hardening : null;

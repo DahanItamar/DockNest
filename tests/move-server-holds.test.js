@@ -1070,7 +1070,7 @@ test('a copy whose stop cannot be confirmed never leads to a second running app:
   await moves.switchBack(back.moveId, 'admin'); await settle(6);
   assert.deepEqual([stateOf(back.moveId), startsOld(back.moveId)], ['recovery_required', 0]);
   assert.ok(moves.moveView(back.moveId).statusLine.includes(FOREIGN));
-  assert.deepEqual(kind('move-stop-target').at(-1).compose, { project: 'shop', workingDir: '/srv/shop' }, 'the helper is told which Compose project is the app');
+  assert.deepEqual(kind('move-stop-target').at(-1).compose, { project: 'shop', workingDir: '/srv/shop', files: ['/srv/shop/compose.yaml'] }, 'the helper is told which Compose project is the app');
   delete faults['move-stop-target'];
   await moves.resolveMove(back.moveId, 'retry', 'admin'); await settle(8);
   assert.equal(stateOf(back.moveId), 'switched_back');

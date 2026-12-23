@@ -28,8 +28,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Move alerts say when an old or new copy was left behind, or when the app does not run after a move was ended.
 - The move dialog keeps following a finished move while its old copy is being disabled or removed, and shows why that failed.
 - Switch back, Undo and ending a move also stop a copy that was created again with `docker compose up -d` on the new server. If DockNest cannot confirm that a container there belongs to the app, it does not touch it, does not start the old app by itself and tells you what to stop.
-- Undoing a move never removes the copied data while a container that was created again by hand may use it. DockNest names the container and removes nothing.
-- An app that was switched back can be moved to the same server again. The maintenance page left on there by the Switch back made every later move fail; a page left by an older DockNest version is named with the file to delete.
+- Undoing a move never removes the copied data while another container uses it, for example a copy that was created again by hand. DockNest names the container and removes nothing.
+- An app that was switched back can be moved to the same server again. The maintenance page left on there by the Switch back made every later move fail; a page left by an older DockNest version is found by the check before the move, which names the file to delete.
 - Switch back checks that the old server answers before it stops the new copy, and gives the old app its restart settings back even when the move had stopped halfway through turning them off.
 - While a move has the app stopped, no other app starts work on either server, so the start on the new server no longer waits for someone else's backup. The final copy stops the app only when both servers are free.
 - Time spent waiting in the queue no longer counts as time a move step takes. A move whose copy cannot start for more than 6 hours ends and withdraws that copy, and Cancel withdraws it too, so it can no longer stop the app later.

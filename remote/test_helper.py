@@ -9,7 +9,7 @@ from helper import service_order, service_contracts, shutdown_evidence, restart_
 from helper import artifact_inventory, verify_artifacts, data_checks
 from helper import recover, complete_recovery
 from helper import database_query
-from helper import create_staging_root, sync_directory, capture
+from helper import create_staging_root, sync_directory, capture, foreign_flag, mark_flag
 from helper import ProbePolicyError, probe_policy_preflight
 from boot_recovery import recover_jobs
 
@@ -893,6 +893,9 @@ class MaintenanceTests(unittest.TestCase):
             with patch('helper.public_probe',side_effect=probe),patch('helper.health',return_value=True),patch('helper.sync_maintenance_flag',side_effect=lambda directory:events.append(('sync',(directory/'enabled').exists()))):
                 maintenance(cfg,True);maintenance(cfg,False)
             self.assertEqual(events,[('probe',True),('sync',True),('probe',False),('sync',False)])
+            (base/'enabled').touch();mark_flag(base);self.assertIsNone(foreign_flag(base))
+            with patch('helper.public_probe',return_value=(503,b'dbm-maintenance-v1')),patch('helper.sync_maintenance_flag'):maintenance(cfg,True)
+            self.assertEqual(foreign_flag(base),str(base/'enabled'),'a page that is turned on again is no longer the one a move left')
     def test_site_without_maintenance_page_backs_up_with_a_warning(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d)

@@ -67,7 +67,7 @@ async function remote(server, request, signal) {
     catch (error) { if (error.remoteReported || error.aborted || signal?.aborted || attempt >= 3) throw Object.assign(error, { serverId: server.id }); await moveTransport.wait(2000 * attempt); }
   }
 }
-const onCopy = (move, operation, extra) => { const { compose } = move.preflight.plan; return { operation, moveId: move.id, ...(compose ? { compose: { project: compose.project, workingDir: compose.workingDir } } : {}), ...extra }; };
+const onCopy = (move, operation, extra) => { const { compose } = move.preflight.plan; return { operation, moveId: move.id, ...(compose ? { compose: { project: compose.project, workingDir: compose.workingDir, files: compose.files } } : {}), ...extra }; };
 async function serverStatus(move, serverId, signal) {
   try { return (await moveTransport.remote(server(serverId), { operation: 'move-lock-status', moveId: move.id }, { signal })).busy ? 'busy' : 'idle'; }
   catch (error) { return error.hostKeyRejected ? 'rejected' : notConnected(error) ? 'gone' : 'refused'; }
@@ -147,7 +147,7 @@ export async function previewFacts(siteId, targetServerId, options, ownMove = nu
   const sf = sourceFacts.site;
   let targetFacts = null, hostKeyOk = true;
   if (target.id !== source.id) {
-    try { targetFacts = await remote(target, { operation: 'move-facts', role: 'target', config: { stagingRoot: cfg.stagingRoot || '/var/lib/docknest' }, probe: { paths: sf.bindPaths, names: { ...sf.names, composeProject: sf.compose?.project ?? null }, apparmor: sf.hardening?.apparmor ?? [], seccomp: sf.hardening?.seccomp ?? [], sockets: (sf.runtimeSockets ?? []).map(item => item.source) } }); }
+    try { targetFacts = await remote(target, { operation: 'move-facts', role: 'target', config: { stagingRoot: cfg.stagingRoot || '/var/lib/docknest' }, probe: { ...(sf.kind !== 'static' && sf.domains.length ? { maintenance: targetMaintenanceDirectory(site) } : {}), paths: sf.bindPaths, names: { ...sf.names, composeProject: sf.compose?.project ?? null }, apparmor: sf.hardening?.apparmor ?? [], seccomp: sf.hardening?.seccomp ?? [], sockets: (sf.runtimeSockets ?? []).map(item => item.source) } }); }
     catch (error) { hostKeyOk = !error.hostKeyRejected; }
   }
   const backup = lastBackup(site.id);
@@ -169,7 +169,7 @@ export async function previewFacts(siteId, targetServerId, options, ownMove = nu
       ports: sf.ports, bindPaths: sf.bindPaths, handPlaced: sf.handPlaced, runtimeSockets: sf.runtimeSockets ?? [], names: sf.names, networks: sf.networks, nginxDirectives: sf.nginxDirectives, maintenanceReady: sf.maintenanceReady ?? undefined, env: sf.env, hardening: sf.hardening, domainPaths,
       ...(composeOverride ? {} : { unsupported: sf.unsupported, unreadableMounts: sf.unreadableMounts, cpuLimits: sf.cpuLimits }), timings: backup?.seconds ? { backupSeconds: backup.seconds } : undefined },
     source: { id: source.id, name: source.name, addresses: [...new Set([...(await resolved(source.host)), ...(sourceFacts.addresses ?? [])])], ownership: sourceFacts.ownership },
-    target: targetFacts ? { engines: targetEngines(target), id: target.id, name: target.name, reachable: true, hostKeyOk, ...targetFacts, existingPaths: targetFacts.probe?.existingPaths ?? [], socketProblems: targetFacts.probe?.socketProblems, conflicts: targetFacts.probe?.conflicts ?? {}, apparmorLoaded: targetFacts.probe?.apparmorLoaded, apparmorEnabled: targetFacts.probe?.apparmorEnabled, seccompPresent: targetFacts.probe?.seccompPresent, reservedPorts }
+    target: targetFacts ? { maintenanceFlag: targetFacts.probe?.maintenanceFlag, engines: targetEngines(target), id: target.id, name: target.name, reachable: true, hostKeyOk, ...targetFacts, existingPaths: targetFacts.probe?.existingPaths ?? [], socketProblems: targetFacts.probe?.socketProblems, conflicts: targetFacts.probe?.conflicts ?? {}, apparmorLoaded: targetFacts.probe?.apparmorLoaded, apparmorEnabled: targetFacts.probe?.apparmorEnabled, seccompPresent: targetFacts.probe?.seccompPresent, reservedPorts }
       : { id: target.id, name: target.name, reachable: target.id === source.id, hostKeyOk, freeBytes: 0 },
     state: { sameServer: target.id === source.id, busy: !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type<>'site-move' AND status IN ('queued','running','recovery_required')").get(site.id) || !!editingSite(site.id),
       archived: !!db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id), deploymentHold: deploymentHeld(db),

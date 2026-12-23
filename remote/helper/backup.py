@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .runtime import (
     check_runtime_source, current_runtime, engine_architecture, engine_save, engine_storage_root, host_id_map, runtime_is_default, systemd_unit)
 from .common import (
-    atomic_json, complete_recovery, create_staging_root, diagnostic, docker, emit, inspect, run)
+    atomic_json, complete_recovery, create_staging_root, diagnostic, docker, emit, inspect, mark_flag, run)
 from .guides import (
     DUMP_GUIDE, INCREMENTAL_GUIDE, RESTORE_GUIDE, RUN_DEFINITION_GUIDE, hand_steps_guide)
 from .paths import (
@@ -632,6 +632,7 @@ def capture(req,output=None):
             except Exception:pass
         os._exit(0)
     stopped_at=None;visitor_start=None;downtime_from=None;captured=None;images=[];archive=None;inventory=None
+    page=pathlib.Path(cfg['maintenance']['directory']) if cfg.get('maintenance',{}).get('required') else None;page_was_on=bool(page) and os.path.lexists(page/'enabled')
     try:
         emit(stage='stopping')
         if any(cid not in dumps for cid in running):visitor_start=time.time();maintenance(cfg,True)
@@ -704,6 +705,7 @@ def capture(req,output=None):
     finally:
         keep_stopped=bool(req.get('keepStopped')) and captured is not None
         if keep_stopped:
+            if page and not page_was_on:mark_flag(page)
             complete_recovery(root);emit(stage='source_ready')
         else:emit(stage='restarting')
         if not keep_stopped:

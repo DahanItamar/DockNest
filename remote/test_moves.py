@@ -269,7 +269,7 @@ class ComposeOverrideTests(unittest.TestCase):
         with self.assertRaises(ValueError):helper.compose_override({'services':{}},MOVE,'test',fixture_manifest(),[],set(),[],'')
 
 class FakeDocker:
-    def __init__(self,*containers):self.containers=list(containers);self.calls=[]
+    def __init__(self,*containers,volumes=()):self.containers=list(containers);self.volumes=volumes;self.calls=[]
     def state(self,name):return next((c['state'],c['policy']) for c in self.containers if c['name']==name)
     def __call__(self,args):
         self.calls.append(list(args));wanted=lambda c:args[-1]==c['id'] or c['id'] in args[1:]
@@ -278,7 +278,8 @@ class FakeDocker:
             template=args[args.index('--format')+1] if '--format' in args else '{{.ID}}'
             show=lambda c:re.sub(r'{{\.Label "([^"]+)"}}',lambda m:c['labels'].get(m[1],''),template).replace('{{.ID}}',c['id']).replace('{{.Names}}',c['name']).replace('{{.State}}',c['state'])
             return '\n'.join(show(c) for c in self.containers if all(c['labels'].get(k)==v for k,v in filters)).encode()
-        if args[0]=='inspect':return json.dumps([{'Id':c['id'],'Name':'/'+c['name'],'State':{'Running':c['state']=='running'},'HostConfig':{'RestartPolicy':{'Name':c['policy']}}} for c in self.containers if wanted(c)]).encode()
+        if args[:2]==('volume','ls'):return '\n'.join(self.volumes).encode()
+        if args[0]=='inspect':return json.dumps([{'Id':c['id'],'Mounts':c.get('mounts',[]),'Name':'/'+c['name'],'State':{'Running':c['state']=='running'},'HostConfig':{'RestartPolicy':{'Name':c['policy']}}} for c in self.containers if wanted(c)]).encode()
         for c in self.containers:
             if wanted(c) and args[0]=='stop' and not c.get('stubborn'):c['state']='exited'
             if wanted(c) and args[0]=='start':c['state']='running'
@@ -286,11 +287,14 @@ class FakeDocker:
         if args[0]=='rm':self.containers=[c for c in self.containers if not wanted(c)]
         return b''
 MOVED={'docknest.move':MOVE,'docknest.move.mode':'live'}
-PROJECT={'com.docker.compose.project':'shop','com.docker.compose.project.working_dir':'/srv/shop'}
+PROJECT={'com.docker.compose.project':'shop','com.docker.compose.project.working_dir':'/srv/shop','com.docker.compose.project.config_files':'/srv/shop/compose.yaml'}
+BLOG={'com.docker.compose.project':'blog','com.docker.compose.project.working_dir':'/srv/shop','com.docker.compose.project.config_files':'/srv/shop/blog.yml'}
+def bind(source):return {'Type':'bind','Source':source,'Destination':'/data','RW':True}
+def named(name):return {'Type':'volume','Name':name,'Source':'/var/lib/docker/volumes/%s/_data'%name,'Destination':'/data','RW':True}
 def container(cid,name,labels,state='running',policy='always',**extra):return {'id':cid,'name':name,'labels':labels,'state':state,'policy':policy,**extra}
 
 class SwitchBackAndRemovalTests(unittest.TestCase):
-    COMPOSE={'project':'shop','workingDir':'/srv/shop'}
+    COMPOSE={'project':'shop','workingDir':'/srv/shop','files':['/srv/shop/compose.yaml']}
     def recorded(self,temporary,running=('web',),containers=('web','setup'),compose=True):
         d=pathlib.Path(temporary)/MOVE;d.mkdir()
         (d/'resources.json').write_text(json.dumps({'created':{'containers':list(containers)},'deployed':{'live':{'containers':list(containers),'running':list(running)}}}))
@@ -354,11 +358,65 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
                 docker.containers=[container('x','blog',{**PROJECT,'com.docker.compose.project':'blog','com.docker.compose.project.working_dir':'/srv/blog'}),container('y','api',{**PROJECT,'com.docker.compose.project.working_dir':'/srv/other'}),container('n2','setup',MOVED)]
                 self.assertTrue(self.on(docker,helper.deploy_teardown,temporary)['removed'])
             self.assertEqual([c['id'] for c in docker.containers],['x','y'],'other apps stay')
+    def keeps(self,temporary,created=(),placed=(),volumes=()):
+        d=self.recorded(temporary);state=json.loads((d/'resources.json').read_text())
+        state['created'].update({'paths':[{'path':path,'restoreEmpty':False} for path in created],'volumes':list(volumes)});state['deployed']['live']['paths']=list(placed)
+        (d/'resources.json').write_text(json.dumps(state));return d
+    def test_another_app_in_the_same_compose_folder_never_blocks_a_move(self):
+        blog=lambda:container('b1','blog-web-1',BLOG,mounts=[bind('/srv/shop/blog-data')])
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+            self.keeps(temporary,['/srv/shop/data'],['/srv/shop/data']);docker=FakeDocker(blog(),container('n1','web',MOVED))
+            self.assertEqual([c['name'] for c in self.on(docker,helper.move_stop_target,temporary)['containers']],['web']);self.assertEqual((docker.state('blog-web-1'),docker.state('web')),(('running','always'),('exited','no')))
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)),patch('helper.unblock_mail'),patch('helper.remove_path') as removed:
+            self.keeps(temporary,['/srv/shop/data']);docker=FakeDocker(blog(),container('n1','web',MOVED))
+            self.assertTrue(self.on(docker,helper.deploy_teardown,temporary)['removed']);removed.assert_called_once();self.assertEqual([c['name'] for c in docker.containers],['blog-web-1'])
+    def test_the_compose_file_of_the_app_decides_in_its_folder(self):
+        cases=[('the same file under a new project',{**BLOG,'com.docker.compose.project.config_files':'/srv/shop/extra.yml,/srv/shop/./compose.yaml'},'was created again outside DockNest'),
+            ('no file label',{key:value for key,value in BLOG.items() if not key.endswith('config_files')},'removes nothing')]
+        for title,labels,text in cases:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary:
+                self.recorded(temporary);docker=FakeDocker(container('b1','blog-web-1',labels))
+                for op,wanted in [(helper.move_stop_target,'cannot confirm that container blog-web-1'),(helper.deploy_teardown,text)]:
+                    with self.assertRaisesRegex(ValueError,wanted):self.on(docker,op,temporary)
+                self.assertEqual(docker.state('blog-web-1'),('running','always'))
+    def test_a_container_that_uses_the_data_of_the_copy_is_named_whatever_it_is_called(self):
+        elsewhere={**BLOG,'com.docker.compose.project.working_dir':'/srv/blog'};text='Container copy2 on this server uses data of this copy'
+        for title,mount in [('folder',bind('/srv/shop/data')),('below it',bind('/srv/shop/data/db')),('named volume',named('shop_data'))]:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)),patch('helper.remove_path') as removed:
+                self.keeps(temporary,['/srv/shop'],['/srv/shop/data'],['shop_data']);docker=FakeDocker(container('x','copy2',elsewhere,mounts=[mount]),container('n1','web',MOVED),volumes=['shop_data'])
+                for op in [helper.move_stop_target,helper.deploy_teardown]:
+                    with self.assertRaisesRegex(ValueError,text) as caught:self.on(docker,op,temporary)
+                    self.assertNotIn('emove it',str(caught.exception).replace('does not remove it',''))
+                docker.containers[0]['state']='exited'
+                with self.assertRaisesRegex(ValueError,text):self.on(docker,helper.deploy_teardown,temporary)
+                removed.assert_not_called();self.on(docker,helper.move_stop_target,temporary);self.assertEqual(docker.state('web'),('exited','no'))
+        for title,mount in [('a shared volume that stays',named('media')),('a folder above it',bind('/srv')),('another folder',bind('/srv/shop-old'))]:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)),patch('helper.remove_path'),patch('helper.unblock_mail'):
+                self.keeps(temporary,['/srv/shop'],['/srv/shop/data'],['shop_data']);docker=FakeDocker(container('x','copy2',elsewhere,mounts=[mount]),container('n1','web',MOVED,mounts=[named('shop_data'),named('media')]),volumes=['shop_data'])
+                self.on(docker,helper.move_stop_target,temporary);self.assertTrue(self.on(docker,helper.deploy_teardown,temporary)['removed'])
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+            self.keeps(temporary,['/srv'],['/srv/shop/data']);docker=FakeDocker(container('x','copy2',elsewhere,mounts=[bind('/srv/blog')]),container('n1','web',MOVED))
+            with self.assertRaisesRegex(ValueError,text):self.on(docker,helper.deploy_teardown,temporary)
+            self.on(docker,helper.move_stop_target,temporary);self.assertEqual(docker.state('copy2'),('running','always'),'an app in a folder that the move created is no copy')
+    def test_a_container_that_ends_during_the_check_does_not_matter_and_an_unreadable_one_does(self):
+        for gone in [True,False]:
+            with self.subTest(gone),tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+                self.keeps(temporary,['/srv/shop'],['/srv/shop']);docker=FakeDocker(container('x','cron',{}),container('n1','web',MOVED));answer=docker.__call__
+                def inspecting(args):
+                    if args[0]=='inspect' and 'x' in args:
+                        if gone:docker.containers=[c for c in docker.containers if c['id']!='x']
+                        raise subprocess.CalledProcessError(1,'docker')
+                    return answer(args)
+                def attempt():return self.run_op(helper.move_stop_target,{'moveId':MOVE,'compose':self.COMPOSE},[([],inspecting)],temporary)
+                if gone:attempt();self.assertEqual(docker.state('web'),('exited','no'))
+                else:
+                    with self.assertRaisesRegex(ValueError,'could not read every container'):attempt()
+                    self.assertEqual(docker.state('web'),('running','always'))
     def refuses_removal(self,docker,temporary,text):
         base=pathlib.Path(temporary);d=self.recorded(temporary,compose=bool(self.COMPOSE));data=base/'data';data.mkdir();(data/'shop.db').write_text('newest')
         state=json.loads((d/'resources.json').read_text());state['created']['paths']=[{'path':str(data),'restoreEmpty':False}];(d/'resources.json').write_text(json.dumps(state))
         with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)),patch('helper.unblock_mail'),self.assertRaisesRegex(ValueError,text):self.on(docker,helper.deploy_teardown,temporary)
-        self.assertEqual((data/'shop.db').read_text(),'newest');self.assertFalse([c for c in docker.calls if c[0]!='ps'])
+        self.assertEqual((data/'shop.db').read_text(),'newest');self.assertFalse([c for c in docker.calls if c[0] not in ['ps','inspect']])
     def test_the_data_of_a_copy_recreated_without_compose_is_never_removed(self):
         for state in ['running','exited']:
             with self.subTest(state),tempfile.TemporaryDirectory() as temporary,patch.object(self,'COMPOSE',None):
@@ -388,14 +446,16 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
                 page=pathlib.Path(temporary)/'page';page.mkdir();d=self.recorded(temporary);(d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
                 docker=FakeDocker(container('n1','web',MOVED));self.on(docker,helper.move_stop_target,temporary);docker.containers[0]['state']='running';self.on(docker,helper.move_stop_target,temporary);self.assertTrue((page/'enabled').exists())
                 if change:change(page/'enabled')
+                with patch('helper.docker',return_value=b''):self.assertEqual(helper.target_probe({'maintenance':str(page)})['maintenanceFlag'],None if cleared else str(page/'enabled'))
                 if cleared:deploy(page)
                 else:
-                    with self.assertRaisesRegex(ValueError,'maintenance page of this app is on'):deploy(page)
+                    with self.assertRaisesRegex(ValueError,'maintenance page of this app is turned on'):deploy(page)
                 self.assertEqual((page/'enabled').exists(),not cleared)
         with tempfile.TemporaryDirectory() as temporary,patch('helper.move_path',side_effect=paths),patch('helper.within',return_value=True):
             page=pathlib.Path(temporary)/'page';page.mkdir();(page/'enabled').touch();d=self.recorded(temporary);(d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
             docker=FakeDocker(container('n1','web',MOVED));self.on(docker,helper.move_stop_target,temporary)
-            with self.assertRaisesRegex(ValueError,'is on'):deploy(page)
+            with self.assertRaisesRegex(ValueError,'is turned on'):deploy(page)
+            helper.deploy_maintenance_dir(None,{'created':{'paths':[]}},{'maintenanceDirectory':str(page),'documentRoot':'/srv/site'});self.assertTrue((page/'enabled').exists(),'nginx of a static site never reads the flag')
             self.on(docker,helper.move_start_target,temporary);self.assertEqual(list(page.iterdir()),[],'a copy that starts again leaves no flag')
             deploy(page)
     def run_op(self,op,req,docker_outputs,temporary):

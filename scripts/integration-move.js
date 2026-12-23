@@ -131,6 +131,7 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
     await until(async () => (await inspectCopy('{{.State.Health.Status}}')) === 'healthy', 'The recreated copy is not healthy');
     assert.equal(await inspectCopy('{{index .Config.Labels "docknest.move"}}'), '', 'docker compose up -d recreates the container without the label of the move');
   };
+  await run('exec', target, 'sh', '-c', `docker tag "$(docker inspect --format '{{.Image}}' move-app)" docknest-fixture:local && mkdir -p /srv/move-compose && printf 'services:\\n  web:\\n    image: docknest-fixture:local\\n    pull_policy: never\\n    volumes: ["./blog-data:/blog"]\\n' > /srv/move-compose/blog.yml && docker compose -p blog -f /srv/move-compose/blog.yml up -d`);
   const recreated = await moves.previewMove({ siteId: sites.compose, targetServerId: servers[1].id, options: {} }, 'qa');
   assert.equal(recreated.ok, true, recreated.sentence);
   dnsResolver.resolve = async () => [{ A: [recreated.advanced.dns.record.value], AAAA: [] }];
@@ -143,8 +144,9 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(moves.moveView(recreated.id).engineState, 'switched_back', moves.moveView(recreated.id).statusLine);
   assert.equal(await inspectCopy('{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}'), 'false no', 'the recreated copy is stopped before the old app starts');
   assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Running}}', 'movecompose-web-1'), 'true');
-  record('docker compose up -d on the new server recreates the copy without the move label: the move still finishes, and Switch back stops the recreated copy before it starts the old app');
-  await run('exec', target, 'sh', '-c', `docker compose -p movecompose -f /srv/move-compose/compose.yaml down --volumes && docker image rm docknest-fixture:local; rm -rf /srv/move-compose /etc/nginx/conf.d/docknest-${sites.compose}.conf && nginx -s reload`);
+  assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'blog-web-1'), 'true', 'another app in the same Compose folder keeps running');
+  record('docker compose up -d on the new server recreates the copy without the move label: the move still finishes, and Switch back stops the recreated copy before it starts the old app, while another app in the same folder neither stops nor blocks the move');
+  await run('exec', target, 'sh', '-c', `docker compose -p blog -f /srv/move-compose/blog.yml down && docker compose -p movecompose -f /srv/move-compose/compose.yaml down --volumes && docker image rm docknest-fixture:local; rm -rf /srv/move-compose /etc/nginx/conf.d/docknest-${sites.compose}.conf && nginx -s reload`);
   await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'movecompose-web-1')) === 'healthy', 'The old Compose app is not healthy');
 
   const composeMove = await moves.previewMove({ siteId: sites.compose, targetServerId: servers[1].id, options: {} }, 'qa');

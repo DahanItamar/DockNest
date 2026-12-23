@@ -1,8 +1,8 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, emit, extra_capabilities, hardened, hardening,
-    hardening_args, inspect, run, target_hardening_problem, verify_hardening)
+    APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, drop_flag_mark, emit, extra_capabilities, foreign_flag, hardened, hardening,
+    hardening_args, inspect, mark_flag, run, target_hardening_problem, verify_hardening)
 from .paths import (
     RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within)
@@ -17,7 +17,7 @@ from .net import (
 from .maintenance import (
     maintenance)
 from .discovery import (
-    engine_rootless, nginx_sites, rootless_users)
+    engine_rootless, inspect_each, nginx_sites, rootless_users)
 from .runtime import (
     current_runtime, engine_architecture, runtime_is_default)
 from .runspec import (
@@ -289,7 +289,7 @@ def target_probe(probe):
     wanted=[str(p) for p in (probe.get('apparmor') or [])[:30] if isinstance(p,str) and APPARMOR_PROFILE.fullmatch(p)]
     seccomp=[p for p in (probe.get('seccomp') or [])[:30] if isinstance(p,str) and COMPOSE_SECCOMP.fullmatch('seccomp='+p) and '..' not in pathlib.PurePosixPath(p).parts]
     sockets=[value for value in (probe.get('sockets') or [])[:20] if isinstance(value,str)]
-    return {'socketProblems':[{'source':value,'problem':problem} for value in sockets for problem in [target_socket_problem(value)] if problem],'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
+    return {'maintenanceFlag':foreign_flag(move_path(probe['maintenance'],own=True)) if probe.get('maintenance') else None,'socketProblems':[{'source':value,'problem':problem} for value in sockets for problem in [target_socket_problem(value)] if problem],'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
         'seccompPresent':[p for p in seccomp if os.path.isfile(p) and not os.path.islink(p)]}
 OWNERSHIP_SCAN_LIMIT=20000
 OWNERSHIP_FINDINGS=20
@@ -587,19 +587,16 @@ def wait_probe(port,host,path,seconds=60):
         except Exception:pass
         if time.time()>=deadline:return last
         time.sleep(2)
-def flag_identity(flag):
-    info=os.lstat(flag);return [info.st_ino,info.st_size,info.st_mtime_ns]
 def clear_left_flag(mdir):
-    flag=mdir/'enabled';mark=mdir/'enabled.move'
-    if os.path.lexists(flag):
-        if not mark.is_file() or json.loads(mark.read_text())!=flag_identity(flag):raise ValueError('The maintenance page of this app is on on the new server, and DockNest did not turn it on there. Delete the file %s on the new server, then move the app again.'%flag)
-        flag.unlink()
-    mark.unlink(missing_ok=True)
+    flag=foreign_flag(mdir)
+    if flag:raise ValueError('The maintenance page of this app is turned on at the new server. Delete the file %s there, then move the app again.'%flag)
+    (mdir/'enabled').unlink(missing_ok=True);drop_flag_mark(mdir)
 def deploy_maintenance_dir(d,state,n):
     mdir=move_path(n['maintenanceDirectory'],own=True)
     if not within(lexical(mdir),'/var/lib/docknest/maintenance') or lexical(mdir)=='/var/lib/docknest/maintenance':raise ValueError('The maintenance folder on the new server must be below /var/lib/docknest/maintenance')
     if not mdir.exists():journal_resource(d,state,'paths',{'path':str(mdir),'restoreEmpty':False})
-    mdir.mkdir(parents=True,exist_ok=True,mode=0o755);clear_left_flag(mdir)
+    mdir.mkdir(parents=True,exist_ok=True,mode=0o755)
+    if not n.get('documentRoot'):clear_left_flag(mdir)
     content=__import__('base64').b64decode(n.get('maintenanceHtml') or '')
     if content:
         if len(content)>256*1024:raise ValueError('Maintenance asset exceeds size limit')
@@ -866,10 +863,11 @@ def deploy_teardown(req):
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
     if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
-    own,others=copy_containers(req,mid,d,state,test=True);again=sorted(c['name'] for c in [*own,*(c for c in others if c['inFolder'])] if not c['labelled'])
+    own,others=copy_containers(req,mid,d,state,test=True,removing=True);again=sorted(c['name'] for c in [*own,*(c for c in others if c['sameFile'])] if not c['labelled'])
     if again:raise ValueError('Container %s was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'%', '.join(again))
-    unsure=sorted(c['name'] for c in others if c['known'])
-    if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it. Then try again.'%', '.join(unsure))
+    refuse_users(others,'removes nothing')
+    unsure=sorted(c['name'] for c in others if c['known'] or c['inFolder'])
+    if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it or move it out of the folder of this app. Then try again.'%', '.join(unsure))
     unblock_mail(mid)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     if ids:docker('rm','-f',*ids)
@@ -896,20 +894,36 @@ def deploy_teardown(req):
     counts={kind:len(values) for kind,values in state['created'].items()}
     shutil.rmtree(d,ignore_errors=True)
     emit(result={'removed':True,'counts':counts})
-COPY_FORMAT='\t'.join(['{{.ID}}','{{.Names}}','{{.State}}',*('{{.Label "%s"}}'%label for label in ['docknest.move','docknest.move.mode','com.docker.compose.project','com.docker.compose.project.working_dir'])])
-def copy_containers(req,mid,d,state,test=False):
+COPY_FORMAT='\t'.join(['{{.ID}}','{{.Names}}','{{.State}}',*('{{.Label "%s"}}'%label for label in ['docknest.move','docknest.move.mode','com.docker.compose.project','com.docker.compose.project.working_dir','com.docker.compose.project.config_files'])])
+def real_path(value):return lexical(os.path.realpath(value))
+def data_users(mid,state,ids,removing):
+    created=state['created'];deployed=state['deployed'].values()
+    paths=[r['path'] for r in created['paths']] if removing or not deployed else [p for copy in deployed for p in copy.get('paths') or []]
+    volumes=set(created['volumes']) and set(created['volumes'])&set(docker('volume','ls','-q','--filter','label=docknest.move='+mid).decode().split())
+    if not ids or not (paths or volumes):return set()
+    roots=[real_path(p) for p in paths];records,lost=inspect_each(ids)
+    if lost and (set(ids)-{c['Id'] for c in records})&set(docker('ps','-aq','--no-trunc').decode().split()):raise ValueError('DockNest could not read every container on this server, so it changed nothing. Try again.')
+    return {c['Id'] for c in records for m in c.get('Mounts') or [] if m.get('Type')=='volume' and m.get('Name') in volumes or m.get('Type')=='bind' and any(within(real_path(m['Source']),root) for root in roots)}
+def copy_containers(req,mid,d,state,test=False,removing=False):
     names={*state['created']['containers'],*((state['deployed'].get('live') or {}).get('containers') or [])};own=[];others=[]
     compose=req.get('compose') or {};project=compose.get('project') if names and any((d/('compose.%s.yaml'%mode)).is_file() for mode in ['live','test']) else None
-    for line in docker('ps','-a','--no-trunc','--format',COPY_FORMAT).decode().splitlines():
-        cid,listed,status,move,mode,joined,folder=line.split('\t',6);known=sorted(names.intersection(listed.split(',')))
-        same=bool(project) and joined==project;inside=bool(project and folder) and folder==compose.get('workingDir')
-        found={'id':cid,'name':(known or [listed])[0],'running':status not in ['created','exited','dead'],'labelled':move==mid,'known':bool(known),'inFolder':inside}
+    files={real_path(f) for f in compose.get('files') or []};lines=[line.split('\t',7) for line in docker('ps','-a','--no-trunc','--format',COPY_FORMAT).decode().splitlines()]
+    users=data_users(mid,state,[line[0] for line in lines if line[3]!=mid],removing)
+    for cid,listed,status,move,mode,joined,folder,listing in lines:
+        known=sorted(names.intersection(listed.split(',')))
+        used={real_path(os.path.join(folder,f.strip())) for f in listing.split(',') if f.strip()};foreign=bool(used and files) and not used&files
+        same=bool(project) and joined==project;inside=bool(project and folder) and folder==compose.get('workingDir') and not foreign
+        found={'id':cid,'name':(known or [listed])[0],'running':status not in ['created','exited','dead'],'labelled':move==mid,'known':bool(known),'inFolder':inside,'sameFile':inside and bool(used&files),'usesData':cid in users}
         if found['labelled']:own+=[found] if test or mode=='live' else []
         elif same and (inside or known and not folder):own.append(found)
-        elif same or known or inside:others.append(found)
+        elif same or known or inside or found['usesData']:others.append(found)
     return own,others
+def refuse_users(containers,what):
+    users=sorted(c['name'] for c in containers if c['usesData'])
+    if users:raise ValueError('Container %s on this server uses data of this copy, so DockNest %s. Stop it and move it off that data, then try again.'%(', '.join(users),what))
 def refuse_unknown(containers,step='Stop'):
     if not containers:return
+    if step=='Stop':refuse_users(containers,'cannot confirm that the copy is stopped')
     advice='If it belongs to this app, stop it there by hand; if not, stop or rename it. Then try again.' if step=='Stop' and all(c['known'] and not c['inFolder'] for c in containers) else step+' it there by hand, then try again.'
     raise ValueError('DockNest cannot confirm that container %s on this server belongs to this app, so it does not touch it. %s'%(', '.join(sorted(c['name'] for c in containers)),advice))
 def missing_from_copy(state):
@@ -1000,7 +1014,7 @@ def move_stop_target(req):
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
-        if not flag.exists():flag.touch(mode=0o644);atomic_json(flag.with_name('enabled.move'),flag_identity(flag))
+        if not flag.exists():flag.touch(mode=0o644);mark_flag(flag.parent)
     cs=inspect([c['id'] for c in own]) if own else []
     if record.is_file() and all(c['Id'] in saved and not c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
     result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}

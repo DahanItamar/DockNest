@@ -40,6 +40,18 @@ def sync_maintenance_flag(directory):
         with flag.open('rb') as source:os.fsync(source.fileno())
     sync_directory(directory)
 
+def flag_identity(flag):
+    info=os.lstat(flag);return [info.st_ino,info.st_size,info.st_mtime_ns]
+def mark_flag(directory):
+    try:atomic_json(directory/'enabled.move',flag_identity(directory/'enabled'))
+    except OSError:pass
+def drop_flag_mark(directory):(directory/'enabled.move').unlink(missing_ok=True)
+def foreign_flag(directory):
+    flag=directory/'enabled'
+    if not os.path.lexists(flag):return None
+    try:return None if json.loads((directory/'enabled.move').read_text())==flag_identity(flag) else str(flag)
+    except (OSError,ValueError):return str(flag)
+
 def atomic_json(path,value):
     path=pathlib.Path(path);temporary=path.with_name(path.name+'.tmp-'+str(uuid.uuid4()))
     fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
