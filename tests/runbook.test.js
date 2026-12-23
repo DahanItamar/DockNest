@@ -1,7 +1,7 @@
 import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -192,17 +192,17 @@ test('out of date: categories of what changed, the Overview line, and runbook.ou
   assert.ok(!JSON.stringify(db.prepare('SELECT * FROM runbook_state').all()).includes('198.51.100.9'), 'only hashes of the inventory are kept');
 });
 
-test('keys safe: how many app keys the newest backup holds, and each missing key as a known gap, never a fingerprint', async () => {
+test('keys safe: how many app keys the backup of this guide holds, and each missing key as a known gap, never a fingerprint', async () => {
   const fingerprint = 'a1b2c3d4'.repeat(4);
   db.prepare("INSERT INTO app_keys(site_id,rule_id,location,fingerprint,in_backup,first_seen_at) VALUES(?,'laravel-app-key','env:shop-web',?,?,'2026-01-01T00:00:00.000Z')").run(shop, fingerprint, shopBackup.backupId);
   db.prepare("INSERT INTO app_keys(site_id,rule_id,location,fingerprint,in_backup,first_seen_at) VALUES(?,'n8n-encryption-key','env:blog',?,NULL,'2026-01-01T00:00:00.000Z')").run(blog, fingerprint);
   const guide = buildGuide(await loadInventory(), { version: '3.0.0' }), page = name => guide.apps.find(item => item.name === name);
-  assert.equal(page('Shop').keys, 'App keys: 1 of 1 in the newest backup.');
+  assert.equal(page('Shop').keys, 'App keys: 1 of 1 in this backup.');
   assert.deepEqual(page('Shop').keyGaps, []);
-  assert.equal(page('בלוג').keys, 'App keys: 0 of 1 in the newest backup.');
-  assert.match(page('בלוג').keyGaps[0], /^the key .+ is not in the newest backup\. /);
+  assert.equal(page('בלוג').keys, 'App keys: 0 of 1 in this backup.');
+  assert.match(page('בלוג').keyGaps[0], /^the key .+ (is not in|changed or was first seen after) this backup\. /);
   const text = readText((await pdf({ apps: allApps })).bytes);
-  assert.ok(text.includes('App keys: 1 of 1 in the newest backup.') && text.includes('Known gap: the key'));
+  assert.ok(text.includes('App keys: 1 of 1 in this backup.') && text.includes('Known gap: the key'));
   assert.ok(!text.includes(fingerprint.slice(0, 8)) && !JSON.stringify(guide).includes(fingerprint.slice(0, 8)), 'never a fingerprint');
   db.prepare('DELETE FROM app_keys').run();
 });
@@ -264,6 +264,33 @@ test('the guide uses the newest backup with a verified file, takes a copy when t
   retire(siteId, second);
 });
 
+test('the app keys are counted in the backup and the chain the guide uses', async () => {
+  const siteId = site('Keyed', { kind: 'docker', containers: ['keyed'], domains: [] }), container = [{ name: '/keyed', image: 'app:1', mounts: [] }], second = secondTarget(), fingerprint = 'b2c3d4e5'.repeat(4);
+  const older = backup(siteId, container, '2026-11-17T03:00:00.000Z'), newest = backup(siteId, container, '2026-11-18T03:00:00.000Z');
+  const proof = (item, inBackup, reason) => db.prepare("UPDATE backups SET manifest=json_set(manifest,'$.keys',json(?)) WHERE id=?").run(JSON.stringify([{ rule: 'laravel-app-key', location: 'env:keyed', fingerprint, inBackup, ...(reason ? { reason } : {}) }]), item.backupId);
+  const verify = (item, value) => db.prepare('UPDATE backups SET verified=? WHERE id=?').run(value, item.backupId), keysOf = async () => { const page = await pageOf(siteId); return [page.keys, page.keyGaps]; };
+  db.prepare("INSERT INTO app_keys(site_id,rule_id,location,fingerprint,in_backup,first_seen_at) VALUES(?,'laravel-app-key','env:keyed',?,?,'2026-01-01T00:00:00.000Z')").run(siteId, fingerprint, newest.backupId);
+  proof(older, false, 'excluded'); proof(newest, true);
+  assert.deepEqual(await keysOf(), ['App keys: 1 of 1 in this backup.', []]);
+  verify(newest, 0);
+  const [count, gaps] = await keysOf();
+  assert.equal(count, 'App keys: 0 of 1 in this backup.', 'the older backup does not hold the key');
+  assert.match(gaps[0], /^the key .+ is not in this backup\. The file is in a path this app leaves out of its backups\.$/);
+  copyOf(newest.backupId, second);
+  assert.deepEqual(await keysOf(), ['App keys: 1 of 1 in this backup.', []], 'the newest backup through its copy');
+  db.prepare('DELETE FROM backup_copies').run(); verify(newest, 1);
+  chained(older, newest, 'chain-keys');
+  proof(older, true); proof(newest, false, 'not-in-package');
+  db.prepare('UPDATE app_keys SET in_backup=NULL').run();
+  assert.deepEqual(await keysOf(), ['App keys: 1 of 1 in this backup.', []], 'an earlier package of the chain holds it');
+  db.prepare("UPDATE app_keys SET fingerprint=?,changed_at='2026-11-19T03:00:00.000Z'").run('c3d4e5f6'.repeat(4));
+  assert.match((await keysOf())[1][0], /changed or was first seen after this backup\. Make a new backup\.$/);
+  for (const item of [older, newest]) verify(item, 0);
+  assert.deepEqual(await keysOf(), [null, []], 'nothing is counted without a usable backup');
+  db.prepare('DELETE FROM app_keys').run();
+  retire(siteId, second);
+});
+
 test('a chain uses the good file of each of its packages', async () => {
   const siteId = site('Chain copies', { kind: 'docker', containers: ['copies'], domains: [] }), container = [{ name: '/copies', image: 'app:1', mounts: [] }], second = secondTarget();
   const full = backup(siteId, container, '2026-11-17T03:00:00.000Z'), increment = backup(siteId, container, '2026-11-18T03:00:00.000Z');
@@ -289,13 +316,46 @@ test('storage the backup leaves out is named before the app is started', async (
     'For your information: this backup also leaves out /srv/outside/cache. It is not marked as needed for a restore.',
     'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.',
   ]);
-  const before = page.restore.steps.findIndex(text => text.includes('/srv/outside/media'));
-  assert.ok(before > 0 && before < page.restore.steps.findIndex(text => text.startsWith('Choose Restore')), 'also before the restore with DockNest');
+  assert.deepEqual(page.restore.steps.slice(2, 6), [
+    { text: 'As root on the server you restore to, mount the content of /srv/outside/media read-only at /var/lib/docker-backup-manager/external-restore/1. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there.', command: "mkdir -p /var/lib/docker-backup-manager/external-restore/1\nmount -o ro '<disk-or-share>' /var/lib/docker-backup-manager/external-restore/1" },
+    'Open Backups and choose the newest backup.',
+    { text: 'Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.', command: page.restore.steps[4].command, wrap: true },
+    'Type the app name and choose Confirm restore. If DockNest still refuses, use the steps without DockNest below.',
+  ]);
+  assert.deepEqual(JSON.parse(page.restore.steps[4].command), { externalReadOnly: [{ capturedPath: '/srv/outside/media', source: '/var/lib/docker-backup-manager/external-restore/1' }] });
+  assert.match(await readFile(new URL('../remote/helper/restore.py', import.meta.url), 'utf8'), /^EXTERNAL_RESTORE_ROOT=pathlib\.Path\('\/var\/lib\/docker-backup-manager\/external-restore'\)$/m);
+  assert.ok((await pageOf(siteId, { include: { commands: false } })).restore.steps.every(item => !item.command));
   assert.ok(readText((await pdf({ apps: [siteId] })).bytes).includes('Do not start the app before they are there.'));
   save({ backupPlan: { coverage: { excludedPaths: [cache] } } });
   page = await pageOf(siteId); texts = page.restore.independent.map(item => item.text);
   assert.ok(!texts.some(text => text.startsWith('Put these folders back')) && texts.some(text => text.includes('/srv/outside/cache')));
-  assert.ok(!page.restore.steps.some(text => text.includes('/srv/outside')));
+  assert.ok(!page.restore.steps.some(item => JSON.stringify(item).includes('/srv/outside')));
+  save({ excludedPaths: [{ ...required, path: '/srv/' + 'long-folder-name/'.repeat(12) + 'media' }] });
+  assert.equal((await pdf({ apps: [siteId] })).response.status, 200, 'a long path does not take the PDF away');
+  for (const excludedPaths of ['/srv/outside/media', { path: '/srv/outside/media' }, [null], ['/srv/outside/media'], [{ requiredForRestore: true }], [{ path: '/srv/outside/media', requiredForRestore: 'yes' }]]) {
+    save({ excludedPaths });
+    page = await pageOf(siteId); texts = page.restore.independent.map(item => item.text);
+    assert.equal(texts.at(-2), 'DockNest cannot read which folders this backup leaves out. Look for excludedPaths in package/manifest.json and put back what the app needs. Do not start the app before that.', JSON.stringify(excludedPaths));
+    assert.ok(page.restore.steps.includes('DockNest cannot read which storage this backup leaves out, so it may refuse the restore. If it does, use the steps without DockNest below.'));
+  }
+  assert.equal((await request('/runbook')).status, 200);
+  retire(siteId);
+});
+
+test('a backup DockNest refuses to restore by itself says why and leads to the steps without DockNest', async () => {
+  const siteId = site('Refused', { kind: 'docker', containers: ['refused'], domains: [] }), made = backup(siteId, [{ name: '/refused', image: 'app:1', mounts: [] }], '2026-11-18T03:00:00.000Z');
+  const manifest = JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(made.backupId).manifest), save = value => db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, ...value }), made.backupId);
+  const podman = { engine: 'podman', rootless: false }, pair = [...manifest.containers, ...manifest.containers];
+  for (const [value, why] of [[{ automaticRestore: 'fixed_ip' }, 'This app uses a fixed IP address, so DockNest cannot restore it automatically.'], [{ runtime: podman, containers: pair }, 'DockNest cannot restore this kind of Podman or rootless backup yet.']]) {
+    save(value);
+    assert.deepEqual((await pageOf(siteId)).restore.steps, [why, 'Use the steps without DockNest below.']);
+  }
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run('/var/lib/docknest/backups/refused.tar.gz.enc', made.backupId);
+  const page = await pageOf(siteId);
+  assert.match(page.restore.steps[1], /^Under Backups, download this backup from its menu, then follow the expert guide: https:\/\/github\.com\/.+\/independent-recovery\.md$/);
+  assert.match(page.restore.note, /so this guide has no commands for it\.$/);
+  save({ automaticRestore: 'accepted', runtime: podman });
+  assert.ok((await pageOf(siteId)).restore.steps.some(text => text.startsWith('Choose Restore')));
   retire(siteId);
 });
 

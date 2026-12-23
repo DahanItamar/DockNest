@@ -42,14 +42,25 @@ commands take a verified copy. When newer backups were skipped, the steps name t
 no backup can be used, the guide says so.
 
 **Storage a backup leaves out.** Folders that you left out of the backup are named before the step that starts the app:
-the ones marked as needed for a restore must be put back first, the others are listed for your information.
+the ones marked as needed for a restore must be put back first, the others are listed for your information. To restore
+with DockNest, mount each needed folder read-only under `/var/lib/docker-backup-manager/external-restore/` on the server
+you restore to and name it in **Port and directory mappings (JSON)** of the Restore dialog; the guide prints the exact
+text. When DockNest cannot read the list, the guide says so.
+
+**Settings files and Compose.** The commands read from the backup itself where each settings file belongs and which
+Compose files started the app, not from the settings of today. When the backup does not prove which Compose files to use, the command starts
+nothing and prints what it found.
+
+**Podman and rootless apps.** An app that runs in Podman gets podman commands. A rootless app is brought back as root, and
+the guide says how to change the owners of its files first. When DockNest cannot restore a backup automatically, the
+steps say why and lead to the steps without DockNest.
 
 **An app that needs recovery.** DockNest refuses to restore it until someone finishes **Review recovery**, which needs the
 server to answer. The steps start with that and point to the steps without DockNest for when the server does not answer.
 
 **Honest wording.** An app reads **Verified** only when that backup passed an automatic restore test, with the
 date and whether the test used the main backup or the off-site copy. Otherwise it reads **Backed up, not tested yet**,
-**Not backed up yet**, or **None of its backups can be used now**. With [Keys safe](keys-safe.md), each app page says how many of its keys the newest backup holds and lists each
+**Not backed up yet**, or **None of its backups can be used now**. With [Keys safe](keys-safe.md), each app page says how many of its keys this backup holds and lists each
 missing or changed key, and files changed since known-good, as a known gap. It never shows a key or its fingerprint.
 
 **The emergency kit** reads as it really is: "One kit, opened with your recovery passphrase", or, with the optional

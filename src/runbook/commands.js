@@ -47,9 +47,9 @@ const field = (...keys) => raw(`$(field ${keys.join(' ')})`);
 const assign = (name, word) => raw(`${name}=${word.raw}`);
 const TAR = ['tar', '--xattrs', '--acls', '--numeric-owner', '--skip-old-files', '-xpf'];
 const pythonFunction = (name, lines) => [`${name}() { python3 -c '`, ...lines, `' "$@"; }`].join('\n');
-const FIELD = pythonFunction('field', [
+const fieldIn = from => pythonFunction('field', [
   'import json, sys',
-  'value = json.load(open("package/manifest.json"))',
+  `value = json.load(open("${from}/manifest.json"))`,
   'for key in sys.argv[1:]:',
   '    value = value[int(key)] if isinstance(value, list) else value[key]',
   'print(value)',
@@ -61,6 +61,34 @@ const OWNER = pythonFunction('owner', [
   'os.chown(sys.argv[2], top.uid, top.gid)',
   'os.chmod(sys.argv[2], top.mode)',
 ]);
+
+const composeIn = (from, engine) => pythonFunction('compose', [
+  'import json, os, sys',
+  `value = json.load(open("${from}/manifest.json"))`,
+  'saved, used, found = value["configurationFiles"], [], []',
+  'for item in value["containers"]:',
+  '    labels = item["Config"].get("Labels") or {}',
+  '    folder = labels.get("com.docker.compose.project.working_dir") or "/"',
+  '    names = labels.get("com.docker.compose.project.config_files") or ""',
+  '    for name in names.split(","):',
+  '        file = os.path.join(folder, name.strip())',
+  '        if name.strip() and file not in used: used.append(file)',
+  'for file in used:',
+  '    tail = file.split("/")[-2:]',
+  '    same = [one for one in saved if one.split("/")[-2:] == tail]',
+  '    found += [file] if file in saved else same if len(same) == 1 else []',
+  'if not used or len(found) != len(used):',
+  '    print("This backup does not prove which Compose files start the app.",',
+  '          "Started with: " + (", ".join(used) or "not recorded"),',
+  '          "In this backup: " + (", ".join(saved) or "none"),',
+  '          "Put back what is missing, then run compose up with those files.",',
+  '          sep="\\n", file=sys.stderr)',
+  '    sys.exit(1)',
+  'os.chdir(os.path.dirname(found[0]))',
+  'files = [part for file in found for part in ("-f", file)]',
+  `os.execvp("${engine}", ["${engine}", "compose", *files, *sys.argv[1:]])`,
+]);
+export const engineOf = ({ runtime }) => (runtime?.engine === 'podman' ? { command: 'podman', name: 'Podman' } : { command: 'docker', name: 'Docker' });
 
 export function revealer({ addresses = false, logins = false } = {}) {
   return {
@@ -191,7 +219,7 @@ const composeArgs = files => files.flatMap(file => ['-f', file]);
 const restorable = mount => mount.type === 'bind' || mount.type === 'volume';
 
 export function restoreCommands({ app, backup, storages, reveal }) {
-  const folder = appFolder(app), steps = [], locations = backup.chain ?? [backup.location];
+  const folder = appFolder(app), steps = [], locations = backup.chain ?? [backup.location], from = backup.chain ? 'files/packages/unpacked' : 'package', engine = engineOf(backup);
   const placed = locations.map(location => ({ location, storage: storages.find(item => item.id === location.targetId) }));
   if (placed.some(item => !item.storage)) throw new Error('A backup is on storage this guide does not know');
   const fetchAll = placed.map(item => fetchCommand(item.storage, item.location, `${folder}/${path.posix.basename(item.location.path)}`, reveal));
@@ -200,78 +228,92 @@ export function restoreCommands({ app, backup, storages, reveal }) {
   if (backup.chain) {
     steps.push({ text: 'Check and decrypt the whole backup chain with the recovery kit.', command: command('node', `${KIT}/recovery/decrypt-backup.js`, '--chain', backup.fileName, `${KIT}/master.key`, 'chain') });
     steps.push({ text: 'Rebuild the files. It prints where each folder belongs and the images to load, in order. Put each folder there and load each image before you start the app.', command: command('python3', `${KIT}/recovery/helper.py`, 'restore-chain', 'chain', 'files') });
-    steps.push(...outsideSteps(backup), startStep(app, backup));
+    steps.push(settingsStep(app, from), ...outsideSteps(backup, from), startStep(app, backup, from));
     return steps;
   }
   steps.push({ text: 'Decrypt the backup with the recovery kit and unpack it.', command: [command('node', `${KIT}/recovery/decrypt-backup.js`, backup.fileName, `${KIT}/master.key`, 'payload.tar.gz'), command('mkdir', '-m', '0700', 'package'), command('tar', '-xzf', 'payload.tar.gz', '-C', 'package')].join('\n') });
-  const configs = [...(app.composeFiles ?? []), ...(app.configFiles ?? [])].map((file, index) => command('mkdir', '-p', path.posix.dirname(file), raw('&&'), TAR, `package/config-${index}.tar`, '-C', path.posix.dirname(file)));
   if (app.kind === 'static') {
-    const parent = path.posix.dirname(app.documentRoot);
-    steps.push({ text: 'Put the website files back in their folder. Files already there are kept.', command: command('mkdir', '-p', parent, raw('&&'), TAR, 'package/static-files.tar', '-C', parent) });
-    if (configs.length) steps.push({ text: 'Put the nginx settings back.', command: configs.join('\n') });
-    steps.push(...outsideSteps(backup), startStep(app, backup));
+    const parent = raw('"$(dirname "$root")"');
+    steps.push({ text: 'Put the website files back in their folder. Files already there are kept.', command: [fieldIn(from), command(assign('root', join(field('documentRoot')))), command('mkdir', '-p', parent, raw('&&'), TAR, 'package/static-files.tar', '-C', parent)].join('\n') });
+    steps.push(settingsStep(app, from), ...outsideSteps(backup, from), startStep(app, backup, from));
     return steps;
   }
-  steps.push({ text: 'Load the saved container images.', command: command('docker', 'load', '-i', 'package/images.tar') });
+  steps.push({ text: engine.command === 'podman' ? 'This app runs in Podman: install Podman on this server. Then load the saved container images.' : 'Load the saved container images.', command: command(engine.command, 'load', '-i', 'package/images.tar') });
   const mounts = backup.containers.flatMap((container, index) => container.mounts.map((mount, position) => ({ index, position, mount }))).filter(item => restorable(item.mount));
   if (mounts.length) {
     const archive = ({ index, position }) => `package/mount-${index}-${position}.tar`;
     const restoreMount = item => (item.mount.type === 'volume' ? [
       command(assign('volume', join(field('containers', item.index, 'Mounts', item.position, 'Name')))),
-      command('docker', 'volume', 'create', raw('"$volume"')),
-      command(assign('dst', raw(`"$(docker volume inspect -f '{{.Mountpoint}}' "$volume")"`))),
+      command(engine.command, 'volume', 'create', raw('"$volume"')),
+      command(assign('dst', raw(`"$(${engine.command} volume inspect -f '{{.Mountpoint}}' "$volume")"`))),
       command(TAR, archive(item), '--strip-components=1', '-C', raw('"$dst"'), raw('&&'), 'owner', archive(item), raw('"$dst"')),
     ] : [
       command(assign('src', join(field('containers', item.index, 'Mounts', item.position, 'Source')))),
       command('mkdir', '-p', raw('"$(dirname "$src")"'), raw('&&'), TAR, archive(item), '-C', raw('"$(dirname "$src")"')),
     ]).join('\n');
-    const helpers = mounts.some(item => item.mount.type === 'volume') ? [FIELD, OWNER] : [FIELD];
-    steps.push({ text: 'Put each data folder and Docker volume back. Files already there are kept.', command: [...helpers, ...mounts.map(restoreMount)].join('\n') });
+    const helpers = mounts.some(item => item.mount.type === 'volume') ? [fieldIn(from), OWNER] : [fieldIn(from)];
+    steps.push({ text: `Put each data folder and ${engine.name} volume back. Files already there are kept.`, command: [...helpers, ...mounts.map(restoreMount)].join('\n') });
   }
-  if (configs.length) steps.push({ text: app.composeFiles?.length ? 'Put the Compose files back.' : 'Put the settings files back.', command: configs.join('\n') });
+  if (backup.runtime?.rootless) steps.push({ text: `This app ran in rootless ${engine.name}, and these steps run it as root. Change the owner of every file in the data folders and volumes above before you start the app: ${owners('user', backup.idMap.uid, backup.idMap.subuid[0])}; ${owners('group', backup.idMap.gid, backup.idMap.subgid[0])}.` });
+  steps.push(settingsStep(app, from), ...outsideSteps(backup, from));
   if (backup.dumps?.length) steps.push({ text: `This backup saved ${backup.dumps.join(', ')} as an online dump, so its data folder is empty. Before you start the whole app, start only that database and load its dump with the steps this prints.`, command: command('sed', '-n', '/^# Database dumps/,$p', 'package/restore-guide.md') });
-  steps.push(...outsideSteps(backup), startStep(app, backup));
+  steps.push(startStep(app, backup, from));
   return steps;
 }
 
-const outsideSteps = ({ outside }) => [
+const owners = (kind, own, first) => `${kind} ${own} becomes 0, ${kind} ${first} becomes 1, ${kind} ${first + 1} becomes 2 and so on`;
+const settingsStep = (app, from) => ({
+  text: `${app.composeFiles?.length ? 'Put the Compose files back.' : `Put the ${app.kind === 'static' ? 'nginx settings' : 'settings files'} back, if this backup holds any.`} Each one goes where the backup recorded it. Files already there are kept.`,
+  command: [
+    fieldIn(from),
+    `for archive in ${from}/config-*.tar; do`,
+    '  [ -e "$archive" ] || continue',
+    '  index="${archive##*config-}"',
+    '  file="$(field configurationFiles "${index%.tar}")" || break',
+    '  mkdir -p "$(dirname "$file")" &&',
+    command(TAR, raw('"$archive"'), '-C', raw('"$(dirname "$file")"')),
+    'done',
+  ].join('\n'),
+});
+const outsideSteps = ({ outside }, from) => (!outside ? [{ text: `DockNest cannot read which folders this backup leaves out. Look for excludedPaths in ${from}/manifest.json and put back what the app needs. Do not start the app before that.` }] : [
   ...(outside.required.length ? [{ text: `Put these folders back yourself. The app needs them, and this backup does not hold them: ${outside.required.join(', ')}. Do not start the app before they are there.` }] : []),
   ...(outside.other.length ? [{ text: `For your information: this backup also leaves out ${outside.other.join(', ')}. It is not marked as needed for a restore.` }] : []),
-];
+]);
 
-function startStep(app, backup) {
+function startStep(app, backup, from) {
+  const engine = engineOf(backup);
   if (app.kind === 'static') return { text: 'Check the nginx settings and reload nginx.', command: [command('nginx', '-t'), command('systemctl', 'reload', 'nginx')].join('\n') };
   const tags = backup.containers.map(container => container.image), unique = image => tags.filter(tag => tag === image).length === 1;
   if (app.composeFiles?.length) {
     const image = (container, index) => (unique(container.image) ? field('snapshotImages', index) : field('containers', index, 'Image'));
-    const tagging = backup.chain ? [] : [FIELD, ...backup.containers.map((container, index) => command('docker', 'tag', join(image(container, index)), container.image))];
-    return { text: 'Start the app with its Compose file.', command: [...tagging, command('cd', path.posix.dirname(app.composeFiles[0]), raw('&&'), 'docker', 'compose', composeArgs(app.composeFiles), 'up', '-d')].join('\n') };
+    const tagging = backup.chain ? [] : [fieldIn(from), ...backup.containers.map((container, index) => command(engine.command, 'tag', join(image(container, index)), container.image))];
+    return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}`, command: [...tagging, composeIn(from, engine.command), command('compose', 'up', '-d')].join('\n') };
   }
-  const lines = backup.chain ? [] : [FIELD, ...backup.containers.map((container, index) => command('docker', 'create', '--name', container.name, '--restart', 'unless-stopped',
+  const lines = backup.chain ? [] : [fieldIn(from), ...backup.containers.map((container, index) => command(engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
     container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
     join(field('snapshotImages', index))))];
-  return { text: 'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.', command: [...lines, ...backup.containers.map(container => command('docker', 'start', container.name))].join('\n') };
+  return { text: 'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.', command: [...lines, ...backup.containers.map(container => command(engine.command, 'start', container.name))].join('\n') };
 }
 
 const ENGINE_CHECKS = {
-  postgres: container => command('docker', 'exec', container, 'pg_isready'),
-  mysql: container => command('docker', 'exec', container, 'mysqladmin', 'ping'),
-  mariadb: container => command('docker', 'exec', container, 'mariadb-admin', 'ping'),
-  redis: container => command('docker', 'exec', container, 'redis-cli', 'ping'),
-  mongo: container => command('docker', 'exec', container, 'mongosh', '--quiet', '--eval', 'db.runCommand({ ping: 1 }).ok'),
+  postgres: (engine, container) => command(engine, 'exec', container, 'pg_isready'),
+  mysql: (engine, container) => command(engine, 'exec', container, 'mysqladmin', 'ping'),
+  mariadb: (engine, container) => command(engine, 'exec', container, 'mariadb-admin', 'ping'),
+  redis: (engine, container) => command(engine, 'exec', container, 'redis-cli', 'ping'),
+  mongo: (engine, container) => command(engine, 'exec', container, 'mongosh', '--quiet', '--eval', 'db.runCommand({ ping: 1 }).ok'),
 };
 export const CHECKED_ENGINES = Object.freeze([...Object.keys(ENGINE_CHECKS), 'sqlite']);
 
 export function checkCommands({ app }) {
-  const lines = [];
+  const lines = [], engine = engineOf(app).command;
   if (app.kind === 'static') lines.push(command('nginx', '-t'));
-  else if (app.composeFiles?.length) lines.push(command('cd', path.posix.dirname(app.composeFiles[0]), raw('&&'), 'docker', 'compose', composeArgs(app.composeFiles), 'ps'));
-  else for (const container of app.containers ?? []) lines.push(command('docker', 'ps', '--filter', `name=^${container}$`));
+  else if (app.composeFiles?.length) lines.push(command('cd', path.posix.dirname(app.composeFiles[0]), raw('&&'), engine, 'compose', composeArgs(app.composeFiles), 'ps'));
+  else for (const container of app.containers ?? []) lines.push(command(engine, 'ps', '--filter', `name=^${container}$`));
   for (const service of app.services ?? []) {
-    if (ENGINE_CHECKS[service.engine]) lines.push(ENGINE_CHECKS[service.engine](service.container));
+    if (ENGINE_CHECKS[service.engine]) lines.push(ENGINE_CHECKS[service.engine](engine, service.container));
     for (const file of service.sqliteFiles ?? []) {
       const copy = `${appFolder(app)}/check-${path.posix.basename(file)}`;
-      lines.push(command('docker', 'cp', `${service.container}:${file}`, copy, raw('&&'), 'python3', '-c', "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('PRAGMA integrity_check').fetchone()[0])", copy));
+      lines.push(command(engine, 'cp', `${service.container}:${file}`, copy, raw('&&'), 'python3', '-c', "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('PRAGMA integrity_check').fetchone()[0])", copy));
     }
   }
   for (const domain of app.domains ?? []) lines.push(command('curl', '--fail', '--silent', '--show-error', '--output', '/dev/null', '--write-out', '%{http_code}\\n', `https://${domain}/`));

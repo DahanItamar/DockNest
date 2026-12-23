@@ -1,6 +1,7 @@
 import { formatRecoveryTime } from '../../shared/recovery-time.js';
 import { cleanBlock } from '../../shared/plain-text.js';
-import { installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
+import { REFUSAL_TEXT } from '../../shared/restore-refusals.js';
+import { PLACEHOLDERS, engineOf, installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
 
 export const INCLUDE_DEFAULTS = Object.freeze({ addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true });
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -25,7 +26,7 @@ export const recoveryText = time => {
   return `${length === 'under 2 min' ? 'Under 2 min' : 'About ' + length} (proven on ${formatDate(time.provenAt)}).${time.stale ? ' This test is old: run a new one.' : ''}${time.mayBeLow ? ' The app has grown since: it may take longer.' : ''}`;
 };
 const testText = test => (!test ? 'No restore test yet.' : test.result === 'passed' ? `Passed on ${formatDate(test.finishedAt)}.` : test.result === 'failed' ? `Failed on ${formatDate(test.finishedAt)}.` : `Could not run on ${formatDate(test.finishedAt)}.`);
-const keysText = keys => (keys.total ? `App keys: ${keys.inBackup} of ${keys.total} in the newest backup${keys.verified ? `, ${keys.verified} verified in a restore test` : ''}.` : null);
+const keysText = keys => (keys?.total ? `App keys: ${keys.inBackup} of ${keys.total} in this backup${keys.verified ? `, ${keys.verified} verified in a restore test` : ''}.` : null);
 const scheduleText = schedule => (schedule?.enabled ? `Backed up on a schedule: ${schedule.schedule} (${schedule.timezone}).` : 'Backed up only when someone starts a backup.');
 
 export function restoreOrder(apps, links) {
@@ -70,21 +71,40 @@ function storageLogin(storage) {
   return [['Address', `${storage.host}:${storage.port}`], ['User', storage.username], storage.password ? ['Password', storage.password] : ['Private key', storage.privateKey]];
 }
 
-function restoreSteps(app, byHand) {
+const EXTERNAL_ROOT = '/var/lib/docker-backup-manager/external-restore';
+function outsideSteps({ outside }, include, otherwise) {
+  if (!outside) return { connect: [`DockNest cannot read which storage this backup leaves out, so it may refuse the restore.${otherwise('If it does')}`], choose: CHOOSE_RESTORE };
+  if (!outside.required.length) return { connect: [], choose: CHOOSE_RESTORE };
+  const places = outside.required.map((capturedPath, index) => ({ capturedPath, source: `${EXTERNAL_ROOT}/${index + 1}` }));
+  const typed = JSON.stringify({ externalReadOnly: places }, null, 1);
+  return {
+    connect: places.map(({ capturedPath, source }) => step(`As root on the server you restore to, mount the content of ${capturedPath} read-only at ${source}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there.`, `mkdir -p ${source}\nmount -o ro '${PLACEHOLDERS.folderDevice}' ${source}`, include)),
+    choose: [
+      { ...step('Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.', typed, include), ...(include.commands ? { wrap: true } : {}) },
+      `Type the app name and choose Confirm restore.${otherwise('If DockNest still refuses')}`,
+    ],
+  };
+}
+const CHOOSE_RESTORE = ['Choose Restore, choose the server and confirm.'];
+const refusedSteps = (backup, byHand, version) => [REFUSAL_TEXT[backup.refused], byHand ? `Use ${byHand}.` : `Under Backups, download this backup from its menu, then follow the expert guide: ${docsLink(version, 'independent-recovery.md')}`];
+
+function restoreSteps(app, byHand, include) {
   const { backup } = app, otherwise = condition => (byHand ? ` ${condition}, use ${byHand}.` : '');
   const open = ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, ...(app.locked ? [`Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.${otherwise('If it does not')}`] : [])];
   if (!backup) return [...(app.locked ? open : []), ...(app.unusable ? ['None of its backups can be used now: each one is missing, damaged or not verified.', 'If the app still runs, make a new backup.', 'If it does not, run the storage check on the Storage page, then open this guide again.'] : ['Make a backup first: there is none yet.'])];
+  const { connect, choose } = outsideSteps(backup, include, otherwise);
   return [
     ...open,
-    ...(backup.outside.required.length ? [`Connect the storage this backup leaves out, read-only, to the server you restore to: ${backup.outside.required.join(', ')}. DockNest refuses the restore without it.${otherwise('If it still refuses')}`] : []),
+    ...connect,
     backup.newest ? 'Open Backups and choose the newest backup.' : `Open Backups and choose the backup from ${formatDate(backup.capturedAt, { time: true })}. The newer ones cannot be used.`,
-    'Choose Restore, choose the server and confirm.', 'Wait until its job under Jobs has finished.', 'Check that the app works, as described above.',
+    ...choose, 'Wait until its job under Jobs has finished.', 'Check that the app works, as described above.',
   ];
 }
 
 function appPage(app, inventory, { include, version, reveal }) {
   const server = inventory.servers.find(item => item.id === app.serverId), backup = app.backup;
   const independent = Boolean(backup?.location) && !backup.chainBroken && [backup.location, ...(backup.chain ?? [])].every(location => inventory.storage.some(item => item.id === location.targetId));
+  const byHand = independent && (include.commands ? 'the steps without DockNest below' : 'the expert guide below'), only = backup?.refused ? 'this guide has no commands for it' : 'only DockNest can restore it';
   const works = app.domains.length ? app.domains.map(domain => `Open https://${domain}. The website should load.`) : ['Open the app the way you normally do. DockNest has no web address for it.'];
   return {
     id: app.id, name: app.name, server: server.name, kind: app.kind,
@@ -93,14 +113,14 @@ function appPage(app, inventory, { include, version, reveal }) {
     lastBackup: backup ? formatDate(backup.capturedAt, { time: true }) : null,
     ...(include.tests ? { lastTest: testText(app.lastTest) } : {}),
     ...(include.schedules ? { schedule: scheduleText(app.schedule) } : {}),
-    keys: keysText(app.keys), keyGaps: app.keyGaps, hasLoginNote: app.hasLoginNote,
+    keys: keysText(backup?.keys), keyGaps: [...(backup?.keyGaps ?? []), ...app.keyGaps], hasLoginNote: app.hasLoginNote,
     ...(include.appNotes && app.note ? { note: { text: cleanBlock(app.note.text), reviewBy: app.note.reviewBy ? formatDate(app.note.reviewBy) : null, reviewDue: app.note.reviewDue } } : {}),
     ...(include.logins && app.loginNote ? { loginNote: app.loginNote } : {}),
-    works: { steps: works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
+    works: { steps: app.runtime?.rootless ? [...works, `Its containers run in rootless ${engineOf(app).name}. Run the check as the user that runs them, or as root after a restore with the steps without DockNest.`] : works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
     down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.'],
     restore: {
-      steps: restoreSteps(app, independent && (include.commands ? 'the steps without DockNest below' : 'the expert guide below')),
-      ...(backup && !independent ? { note: backup.chainBroken ? 'This backup needs earlier backups of its chain that are not on a storage destination listed in this guide, so only DockNest can restore it.' : 'This backup is not on a storage destination listed in this guide, so only DockNest can restore it.' } : {}),
+      steps: backup?.refused ? refusedSteps(backup, byHand, version) : restoreSteps(app, byHand, include),
+      ...(backup && !independent ? { note: backup.chainBroken ? `This backup needs earlier backups of its chain that are not on a storage destination listed in this guide, so ${only}.` : `This backup is not on a storage destination listed in this guide, so ${only}.` } : {}),
       ...(independent && include.commands ? { independent: restoreCommands({ app, backup, storages: inventory.storage, reveal }) } : {}),
       expertGuide: docsLink(version, 'independent-recovery.md'),
     },

@@ -1,5 +1,6 @@
 import {age} from '../../age.js';
 import {count,plural} from '../../plural.js';
+import {REFUSAL_TEXT} from '../../../shared/restore-refusals.js';
 
 const HOUR=3600000,SCAN='Scan your servers, then check again.',ASK_SCAN='Ask an administrator to scan your servers, then check again.';
 const STEPS={
@@ -30,16 +31,7 @@ const RISKS={
  editing_lost:()=>'A Safe Edit of this app is still open, and that needs the server that is down. Until then, DockNest cannot restore it.',
  editing:()=>'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.',
  external_storage:()=>'This backup leaves out storage that must be reattached first.',
- unsupported:()=>'DockNest cannot restore this kind of Podman or rootless backup yet.',
- host_access:()=>'This app needs direct access to its server, for example a privileged container, a device or the host network, so DockNest cannot restore it automatically.',
- shared_network:()=>'This app uses the network of another container, so DockNest cannot restore it automatically.',
- fixed_ip:()=>'This app uses a fixed IP address, so DockNest cannot restore it automatically.',
- networks:()=>'This app uses networks that DockNest cannot recreate, so DockNest cannot restore it automatically.',
- container_count:()=>'This app has more than 30 containers, so DockNest cannot restore it automatically.',
- security:()=>'This app uses security settings that DockNest cannot copy, so DockNest cannot restore it automatically.',
- profile:()=>'This app needs its own security profile on the new server. Until it is there, DockNest cannot restore it.',
- folders:()=>'This app has folders that overlap or have unusual names, so DockNest cannot restore it automatically.',
- other:()=>'DockNest cannot restore this backup automatically.',
+ ...Object.fromEntries(Object.entries(REFUSAL_TEXT).map(([code,text])=>[code,()=>text])),
  needs_lost:risk=>`Needs ${risk.name}, which would be lost.`,
  needs_refused:risk=>`Needs ${risk.name}, which DockNest cannot restore.`,
  needs_doubtful:risk=>`Needs ${risk.name}, which may not work after a restore.`,

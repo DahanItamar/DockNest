@@ -5,7 +5,8 @@ import { isRemoteFile } from '../storage.js';
 import { defaultTargetId, effectiveMainTargetId } from '../site-storage.js';
 import { recoveryBySite, recoverySummary } from '../restore-tests/views.js';
 import { readPlaces, dockPlace, placeOnMachine, placeBesideStorage } from './places.js';
-import { readApps, readBackups, newestSurvivor, allGone, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, DOUBTFUL, pacer, plainId, HIDDEN } from './survivors.js';
+import { keyMissing } from '../keys-safe/padlock.js';
+import { readApps, readBackups, newestSurvivor, allGone, keepsFileIn, usesStorage, agingRule, lastTest, refusals, REFUSED, DOUBTFUL, pacer, plainId, HIDDEN } from './survivors.js';
 import { linkFacts, restoreOrder, rootCauses } from './order.js';
 
 const RESULTS = ['lost', 'atRisk', 'unknown', 'recoverable'];
