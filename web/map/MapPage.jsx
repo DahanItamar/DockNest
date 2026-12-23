@@ -46,7 +46,7 @@ const MIN=0.2,MAX=2,FIT_MIN=0.8,FIT_FLOOR=0.65,FIT_PAD=16;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const short=(v,n=40)=>typeof v==='string'&&v.length>n?v.slice(0,Math.ceil((n-1)/2))+'…'+v.slice(-Math.floor((n-1)/2)):v;
 const HIT=16;
-const NO_ALERTS=Object.freeze({nodes:[],rules:[],connections:[],providers:[],role:null}),listOf=v=>Array.isArray(v)?v:[];
+const NO_STATES=Object.freeze({}),NO_ALERTS=Object.freeze({nodes:[],rules:[],connections:[],providers:[],role:null}),listOf=v=>Array.isArray(v)?v:[];
 
 function serverStatus(server){
  if(server.status==='connected')return <StatusLabel state="success">Connected</StatusLabel>;
@@ -109,7 +109,7 @@ function MapList({visible,siteGroup,groupList,gfilter,collapsedGroups,onToggleGr
  </div>;
 }
 
-export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],backupStates={},user,api,onSessionExpired,alertsAccess=false,leaveRef,refreshed,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
+export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],backupStates=NO_STATES,user,api,onSessionExpired,alertsAccess=false,leaveRef,refreshed,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadLayout(user?.id).offsets),[legacy,setLegacy]=useState(()=>loadLayout(user?.id).legacy),[classic,setClassic]=useState(()=>loadLayout(user?.id).classic),[kept,setKept]=useState(()=>loadLayout(user?.id).kept),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
