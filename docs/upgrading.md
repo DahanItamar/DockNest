@@ -106,13 +106,23 @@ This needs `curl` and `cosign` on the host. If `cosign` is not installed (and th
 
 ### The script lock
 
-Only one `upgrade.sh` run can change the installation at a time. A run takes the folder `data/.upgrade.lock` (created atomically, holding its PID) when it starts and removes it when it ends. A second run, including one started by the host updater, stops with exit 2 and names the PID. `--dry-run` takes no lock.
+Only one `upgrade.sh` run can change the installation at a time. A run creates `data/.upgrade.lock` when it starts and removes it when it ends. The lock is a symbolic link that points nowhere on purpose: its target is a short text with the run's PID, start time, server start ID, PID namespace, user ID and a random ID. A second run, including one started by the host updater, stops with exit 2 and names the PID. `--dry-run` takes no lock.
 
-A lock whose process is gone is taken over automatically, using a second folder, `data/.upgrade.lock.takeover`, as a short mutex so two runs can never both own it. If the machine lost power in the middle of that takeover and later runs keep refusing, confirm that no `upgrade.sh` is running, then remove both folders:
+The next run takes over a lock by itself when its owner is provably gone: the server restarted since, the process no longer exists, or its PID now belongs to a process that started at another time. This also works when a run was killed or the server lost power in the middle of a takeover, so nothing has to be removed by hand. Two runs started together never both take it.
+
+A run still refuses when it cannot prove that the owner is gone:
+
+- The lock was left by another user, and you do not run the script as root.
+- The lock was left in another container or PID namespace since the last server start.
+- The lock is a folder. `upgrade.sh` up to 3.0.11 used `data/.upgrade.lock/` with only a PID in it, and an empty `data/.upgrade.lock.takeover/` folder while taking over. A folder whose process is gone is taken over, but not while the empty takeover folder exists or the PID is in use, because neither says who made it.
+
+Then confirm that no `upgrade.sh` is running on the host (`pgrep -af upgrade` shows none) and remove what it left:
 
 ```sh
-rm -rf data/.upgrade.lock data/.upgrade.lock.takeover
+rm -rf data/.upgrade.lock data/.upgrade.lock.*
 ```
+
+If you go back to 3.0.11 or older and that version refuses with `data/.upgrade.lock (PID unknown)`, a newer run left the lock. Remove it in the same way.
 
 ### What is removed after an upgrade
 
@@ -338,7 +348,7 @@ DockNest checks for updates only after an administrator agrees (see [the Update 
 
 ## Boot recovery after upgrades
 
-Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.
+Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Boot recovery counts as installed only on the server it was installed on: after a move, `installed` is `false` until you install it on the new server, and switching the move back shows the old install again. After the upgrade that adds this, an app can also show `false` when DockNest cannot prove which server an earlier install was made on, for example because the app's settings were saved after it. Install it again on those apps. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.
 
 ## Customising without conflicts
 
