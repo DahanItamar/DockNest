@@ -109,7 +109,7 @@ test('an app cannot be removed, or moved to another server, domain or folder whi
   const allowed = await fetch(base + '/sites/' + siteId, { method: 'PATCH', headers: admin.headers, body: JSON.stringify(body({ name: 'Held again' })) }); assert.equal(allowed.status, 200, 'a wrong health address can still be corrected');
   assert.equal(state.stateOf(siteId).request, 'check');
   host.down = true; wait(1); await settle();
-  assert.equal(state.stateOf(siteId).check_error, 'unreachable'); 
+  assert.equal(state.stateOf(siteId).check_error, 'unreachable');
   assert.equal((await send(admin, 'PATCH', '/sites/' + siteId, { ...body({}, { domains: ['new.example.invalid'] }), maintenancePageMayStay: true })).status, 409, 'a domain can wait for its server');
   for (const wrong of [undefined, {}, { maintenancePageMayStay: 'yes' }]) assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, wrong), { status: 409, body: { code: 'maintenance_on', serverUnreachable: true, error: BEFORE_REMOVE } });
   assert.equal(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId), undefined);
