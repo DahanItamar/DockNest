@@ -318,13 +318,13 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const name=peek.item.name;endFind();setNote(name+' was removed.');
  },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
  useEffect(()=>{
-  if(!['server','storage','domain','site','down'].includes(panel?.kind))return;
-  if(panelThere(panel)){lastSeen.current={panel,name:panel.name||(panel.kind==='domain'?panel.id:(panel.kind==='site'?byId.sites:panel.kind==='server'?byId.servers:byId.storage)[panel.id]?.name)};return}
+  if(!['server','storage','domain','site','alert','down'].includes(panel?.kind))return;
+  if(panelThere(panel)){lastSeen.current={panel,name:panel.name||(panel.kind==='domain'?panel.id:panel.kind==='alert'?alerts.nodes.find(n=>n.id===panel.id)?.name:(panel.kind==='site'?byId.sites:panel.kind==='server'?byId.servers:byId.storage)[panel.id]?.name)};return}
   const name=lastSeen.current?.panel===panel&&lastSeen.current.name;
   if(!name)return;
   setPanel(p=>p===panel?null:p);setNote(name+' was removed.');
   setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
- },[panel,byId,targets,dom.view,domRows]);
+ },[panel,byId,targets,canAlert,alerts.nodes,dom.view,domRows]);
  const changing=canMove&&!!edit,pending=edit&&edit.targetId?edit:null,unconnected=edit&&!edit.targetId?edit:null;
  const siteChecks=checks[drag?.id]||{};
  function precheck(siteId){

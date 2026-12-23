@@ -6,7 +6,7 @@ import {launch,openMap,shots} from './groups-notes-fixture.js';
 import {downMock,sites,servers,domains,storage,views,ids,hebrew,fleet,fleetView} from './map-down-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
-const errors=[],offOrigin=[],network='Basement NAS has a private address. Add its machine as a server and scan it, or check by hand which machine holds it.',browser=await launch();
+const errors=[],offOrigin=[],network='Basement NAS is not on a server that DockNest knows. Add it as a server with this address and scan it, or check by hand which machine holds it.',browser=await launch();
 const picture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(shots,name+'.png')})};
 const reply=view=>route=>route.fulfill({json:view()});
 const open=async(answer,options={},mock)=>{
@@ -277,6 +277,13 @@ try{
   await together('a server is removed while its own panel is open',async({page,drop})=>{await node(page,'server:a').click();await title(page,'atlas');drop();await removed(page,'atlas')});
   await together('an app is removed while its own panel is open',async({page,apps})=>{await node(page,'site:'+ids.ledger).click();await title(page,'Ledger');apps.splice(apps.findIndex(app=>app.id===ids.ledger),1);await removed(page,'Ledger')});
   await together('a domain is removed while its own panel is open',async({page,names,apps})=>{await page.getByRole('radio',{name:'Domains'}).check({force:true});await node(page,'domain:shop.example.invalid').click();await title(page,'shop.example.invalid');names.splice(2,1);apps.find(app=>app.id===ids.shop).config.domains=[];await removed(page,'shop.example.invalid')});
+  {
+   const nodes=[{id:'n1',name:'Night alerts',provider:'webhook'}],{context,page}=await open(reply(views.server),{alerts:{nodes}});
+   await page.clock.install();await page.reload();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await page.getByRole('radio',{name:'Alerts'}).check({force:true});
+   await node(page,'alert:n1').click();await title(page,'Night alerts');nodes.length=0;await page.clock.runFor(31000);
+   await page.waitForFunction(()=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent==='Night alerts was removed.'));assert.equal(await panel(page).count(),0);
+   await context.close();
+  }
   await together('a server is removed after find closed its view',async({page,drop})=>{
    await down(page);await title(page,'If atlas goes down');await find(page,'blog');drop();
    await page.getByRole('button',{name:/refresh/i}).first().click();await node(page,'server:a').waitFor({state:'detached'});
