@@ -41,7 +41,7 @@ const OUTCOMES = Object.freeze({
     other: 'Maintenance could not be turned off. The maintenance page stays up.',
   },
 });
-const outcome = (action, code) => { const texts = OUTCOMES[action === 'on' ? 'on' : 'off']; return texts[code] ?? texts.other; };
+const outcome = ({ action, openAnyway }, code) => { const texts = OUTCOMES[action === 'on' ? 'on' : 'off']; return (texts[code] ?? texts.other) + (openAnyway ? ' You can try to turn maintenance off normally again.' : ''); };
 const RUNNING = "('running','move_running','edit_running','edit_waiting','heal_running','maintenance_running')";
 const detailsOf = job => { try { return JSON.parse(job.details || '{}') ?? {}; } catch { return {}; } };
 const hasJob = (siteId, statuses) => Boolean(db.prepare(`SELECT 1 FROM jobs WHERE site_id=? AND status IN ${statuses}`).get(siteId));
@@ -156,7 +156,7 @@ export async function executeMaintenance(job) {
     if (action === 'on' && code && (busy || (lost ? !details.limitMinutes && row.is_on === 1 && row.holder === 'manual' : stateOf(siteId).is_on === 1))) undoTurningOn(row);
     if (action === 'end') return finishEnd(job, row, result, code);
     if (code) {
-      finish(job, 'failed', 'failed', outcome(action, code), code);
+      finish(job, 'failed', 'failed', outcome(details, code), code);
       return;
     }
     if (published) db.prepare('UPDATE maintenance_state SET published_at=?,publish_error=NULL WHERE site_id=?').run(iso(maintenanceClock.now()), siteId);
@@ -189,13 +189,13 @@ function finishEnd(job, before, result, code) {
   }
   const reason = ['unhealthy', 'unreachable', 'public_check'].includes(code) ? code : 'other', tries = before.end_tries + 1, wait = END_TRIES_MINUTES[tries - 1];
   db.prepare('UPDATE maintenance_state SET end_tries=?,busy_tries=0,next_try_at=?,end_error=?,alerted_at=COALESCE(alerted_at,?) WHERE site_id=?').run(tries, wait ? iso(nowMs + wait * 60_000) : null, reason, iso(nowMs), siteId);
-  finish(job, 'failed', 'failed', outcome('end', code), reason);
+  finish(job, 'failed', 'failed', outcome({ action: 'end' }, code), reason);
   audit('worker', 'maintenance.end_failed', siteId, { code: reason, try: tries, ...(before.alerted_at ? {} : { first: true }) });
 }
 
 export function recoverInterruptedMaintenance() {
   for (const job of db.prepare("SELECT * FROM jobs WHERE status='maintenance_running'").all()) if (!maintenanceRunner.running.has(job.id)) transaction(() => {
-    if (finish(job, 'failed', 'failed', outcome(detailsOf(job).action, 'interrupted'), 'interrupted')) requestCheck(job.site_id);
+    if (finish(job, 'failed', 'failed', outcome(detailsOf(job), 'interrupted'), 'interrupted')) requestCheck(job.site_id);
   });
 }
 

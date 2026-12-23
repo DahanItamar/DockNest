@@ -50,12 +50,12 @@ export function startTurningOn(siteId, limitMinutes) {
 export function undoTurningOn(before) {
   db.prepare('UPDATE maintenance_state SET owner_hold=?,limit_minutes=?,limit_from=?,ends_at=?,end_tries=?,busy_tries=?,next_try_at=?,end_error=?,alerted_at=? WHERE site_id=?').run(before.owner_hold, before.limit_minutes, before.limit_from, before.ends_at, before.end_tries, before.busy_tries, before.next_try_at, before.end_error, before.alerted_at, before.site_id);
 }
-export function recordState(siteId, facts) {
+export function recordState(siteId, facts, askedToAdopt = false) {
   const nowMs = maintenanceClock.now(), at = iso(nowMs), row = ensureState(siteId), sha = /^[a-f0-9]{64}$/.test(facts.pageSha256 ?? '') ? facts.pageSha256 : null;
   const on = facts.on === true, holder = on ? (facts.holder === 'manual' ? 'manual' : 'job') : null;
   const same = on && row.is_on === 1 && row.holder === 'manual' && holder === 'manual' && row.on_since;
   const since = !on ? null : same ? row.on_since : iso(nowMs - Math.max(0, Number(facts.onForSeconds) || 0) * 1000);
-  db.prepare('UPDATE maintenance_state SET ready=?,is_on=?,on_since=?,holder=?,page_sha256=?,checked_at=?,tried_at=?,check_error=NULL,adopt_from=NULL WHERE site_id=?').run(Number(facts.ready === true), Number(on), since, holder, sha, at, at, siteId);
+  db.prepare('UPDATE maintenance_state SET ready=?,is_on=?,on_since=?,holder=?,page_sha256=?,checked_at=?,tried_at=?,check_error=NULL,adopt_from=CASE WHEN ? THEN adopt_from END WHERE site_id=?').run(Number(facts.ready === true), Number(on), since, holder, sha, at, at, Number(holder === 'job' && !askedToAdopt), siteId);
   if (!on) db.prepare(`UPDATE maintenance_state SET owner_hold=0,${NO_LIMIT} WHERE site_id=?`).run(siteId);
   else if (holder === 'manual') {
     db.prepare('UPDATE maintenance_state SET owner_hold=1 WHERE site_id=?').run(siteId);

@@ -16,8 +16,9 @@ class MaintenanceCase(unittest.TestCase):
         (self.directory/'ready').touch();(self.directory/'maintenance.html').write_bytes(PAGE)
         self.flag=self.directory/'enabled';self.healthy=True;self.public=None;self.health_body=b'app';self.warnings=[]
         for name,value in {'sync_directory':lambda *_:None,'sync_maintenance_flag':lambda *_:None,'public_probe':self.probe,'health':lambda *_,**__:self.healthy,'fetch':self.fetch,'skip_refused_probes':lambda cfg:cfg.setdefault('_skippedProbes',[]) and {} or {},
-                'heal_lock':lambda *_:True,'request_runtime':lambda *_:None,'refuse_foreign_runtime':lambda *_:None,'restart_services':lambda *_:None,'warn':self.warnings.append}.items():
+                'heal_lock':lambda *_:True,'inspect':self.missing,'request_runtime':lambda *_:None,'refuse_foreign_runtime':lambda *_:None,'restart_services':lambda *_:None,'warn':self.warnings.append}.items():
             item=patch('helper.'+name,side_effect=value);item.start();self.addCleanup(item.stop)
+    def missing(self,ids):raise RuntimeError('No such object')
     def probe(self,m,domains=()):
         if self.public is not None:return self.public
         return (503,PAGE) if self.flag.exists() else (200,b'app')
@@ -204,6 +205,48 @@ class TurningOnAndOff(MaintenanceCase):
     def test_a_busy_app_changes_nothing(self):
         with patch('helper.heal_lock',return_value=None),patch('helper.time.sleep'),patch('helper.time.monotonic',side_effect=range(0,1000,20)):self.assertEqual(self.person(True)['code'],'busy')
         self.assertFalse(self.flag.exists())
+    def docker(self,**states):
+        def inspect(ids):
+            if any(name not in states for name in ids):raise RuntimeError('No such object')
+            return [{'Id':'id-'+name,'Name':'/'+name,'State':{'Running':states[name]}} for name in ids]
+        return patch('helper.inspect',side_effect=inspect),patch('helper.health',side_effect=lambda names,*_,**__:all(states[name] for name in names))
+    def switch(self,enabled,names,states,**request):
+        cfg={**self.config(),'containers':names};inspect,health=self.docker(**states)
+        with inspect,health,patch('helper.time.sleep'),patch('helper.time.monotonic',side_effect=range(0,10000,10)):return self.op('maintenance',config=cfg,enabled=enabled,**request)['code']
+    def test_only_the_containers_that_ran_when_it_was_turned_on_must_run_again(self):
+        names=['web','db','migrate']
+        for request in ({},{'dueSeconds':0}):
+            with self.subTest(request):
+                self.assertIsNone(self.switch(True,names,{'web':True,'db':True,'migrate':False}))
+                self.assertEqual(self.switch(False,names,{'web':True,'db':False,'migrate':False},**request),'unhealthy','a stopped container that ran before')
+                self.assertEqual(self.switch(False,names,{'web':True,'migrate':False},**request),'unhealthy','a missing container that ran before')
+                self.assertTrue(self.flag.exists());self.assertIsNone(self.switch(False,names,{'web':True,'db':True,'migrate':False},**request));self.assertFalse(self.flag.exists())
+    def test_turning_on_again_keeps_the_first_list(self):
+        names=['web','db'];self.assertIsNone(self.switch(True,names,{'web':True,'db':True}));before=self.flag.read_bytes()
+        self.assertIsNone(self.switch(True,names,{'web':True,'db':False}));self.assertEqual(self.flag.read_bytes(),before)
+        self.assertEqual(self.switch(False,names,{'web':True,'db':False}),'unhealthy')
+        self.public=(502,b'bad gateway');self.assertEqual(self.switch(False,names,{'web':True,'db':True}),'public_check');self.assertEqual(self.flag.read_bytes(),before,'a failed off keeps the list')
+    def test_without_a_usable_list_every_container_must_run(self):
+        names=['web','migrate'];states={'web':True,'migrate':False}
+        for content in (b'manual',b'manual\n{',b'manual\n{}',b'manual\n{"other":"other"}',b'manual\n{"web":1}'):
+            with self.subTest(content):
+                self.flag.write_bytes(content);self.assertEqual(helper.maintenance_holder(self.directory),'manual');self.assertEqual(self.switch(False,names,states),'unhealthy')
+        self.flag.unlink();self.assertIsNone(self.switch(True,names,{'web':False,'migrate':False}));self.assertEqual(self.flag.read_bytes(),b'manual','an app that was down leaves no list')
+        self.flag.write_bytes(b'');self.assertIsNone(self.switch(True,names,states));self.assertEqual(self.flag.read_bytes(),b'manual','a job may have stopped containers')
+    def test_a_persons_flag_is_never_seen_without_its_owner(self):
+        seen=[]
+        def watched(name):
+            real=getattr(os,name)
+            def call(*args,**kwargs):
+                if self.flag.exists():seen.append(self.flag.stat().st_size)
+                return real(*args,**kwargs)
+            return patch('helper.os.'+name,side_effect=call)
+        with watched('open'),watched('close'),watched('utime'):self.assertIsNone(self.person(True)['code'])
+        self.assertTrue(seen);self.assertNotIn(0,seen,'a helper that is stopped here would leave a flag that counts as a job\'s')
+    def test_a_temporary_file_that_was_left_behind_does_nothing(self):
+        (self.directory/'enabled.tmp-left').write_bytes(b'manual');self.assertFalse(self.op('maintenance-sync',apps=[{'id':SITE,'config':self.config()}])['apps'][0]['on'])
+        self.assertIsNone(self.person(True)['code']);self.assertIsNone(self.person(False)['code']);self.assertFalse(self.flag.exists())
+        self.assertEqual([item.name for item in self.directory.glob('enabled*')],['enabled.tmp-left'])
     def test_off_can_skip_the_checks_only_when_it_is_asked_to(self):
         self.person(True);self.healthy=False;self.public=(502,b'bad gateway')
         self.assertEqual((self.person(False)['code'],self.flag.exists()),('unhealthy',True))

@@ -126,6 +126,21 @@ test('an app whose old server is gone can get another server once the person con
   assert.equal(audits('site.update', siteId).at(-1).detail.maintenancePageMayStay, true);
 });
 
+test('a server that answers again is asked at the confirmation, so an old answer never removes or moves an app', async () => {
+  const again = 'The server of this app answers again, so turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
+  for (const change of [{ down: false }, { down: false, locked: true }]) {
+    const { siteId, host } = addApp({ name: 'Back' }), other = f.addServer('Next'), saved = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config);
+    await send(admin, 'POST', `/sites/${siteId}/maintenance`, { enabled: true }); await settle();
+    const lose = async () => { Object.assign(host, { down: true, locked: false }); await send(admin, 'POST', '/maintenance/check', { siteIds: [siteId] }); await settle(); assert.equal(state.stateOf(siteId).check_error, 'unreachable'); Object.assign(host, change); };
+    const refused = { status: 409, body: { code: 'maintenance_on', serverUnreachable: false, error: again } };
+    await lose(); assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, { maintenancePageMayStay: true }), refused);
+    await lose(); assert.deepEqual(await send(admin, 'PATCH', '/sites/' + siteId, { serverId: other, name: 'Back', config: { ...saved, healthUrl: 'https://shop.example.invalid/health' }, maintenancePageMayStay: true }), refused);
+    assert.equal(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId), undefined);
+    await lose(); const count = calls.length; assert.equal((await send(admin, 'DELETE', '/sites/' + siteId)).status, 409); assert.equal(calls.length, count, 'only a confirmation asks the server');
+    if (!change.locked) { host.flag = null; assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, { maintenancePageMayStay: true }), { status: 200, body: { id: siteId, removed: true, backupsPreserved: true } }, 'a page that is off after all'); }
+  }
+});
+
 test('an app that cannot pass its checks can be opened anyway, only after its last Off failed on them, and with its own history entry', async () => {
   const { siteId, host } = addApp({ name: 'Broken', healthy: false }), route = `/sites/${siteId}/maintenance`, anyway = { enabled: false, openAnyway: true };
   assert.equal((await send(admin, 'POST', route, { enabled: true, openAnyway: true })).status, 400); assert.equal((await send(admin, 'POST', route, { enabled: false, openAnyway: false })).status, 400);

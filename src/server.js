@@ -54,6 +54,7 @@ import { normalizeDomain } from '../shared/domains.js';
 import { ENGINE_IDS, SQL_ENGINE_IDS, engineCheckField, engineCapabilities } from '../shared/database-engines.js';
 import { coverageConflict } from './site-coverage.js';
 import { maintenanceControlRoutes } from './maintenance/control-routes.js';
+import { checkNow } from './maintenance/checks.js';
 import { forgetState, heldByPerson, stateOf, maintenanceActive, requestCheck } from './maintenance/state.js';
 import { exportFullZip,clearInterruptedExports,startZipExport,findZipExport,zipExportState,activeZipExportFor,cancelZipExport,streamZipExport } from './backup-export.js';
 import { reportErrorFields, serverTestFailure } from './storage-errors.js';
@@ -152,7 +153,13 @@ const MAINTENANCE_SWITCHING = 'Maintenance of this app is being switched on or o
 const MAINTENANCE_BEFORE_CHANGE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
 const MAINTENANCE_BEFORE_MOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, confirm that the maintenance page may still be showing there.';
 const MAINTENANCE_BEFORE_REMOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, you can remove the app after you confirm that the maintenance page may still be showing there.';
+const MAINTENANCE_SERVER_ANSWERS = 'The server of this app answers again, so turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
 const maintenanceHeld = siteId => ({ code: 'maintenance_on', serverUnreachable: stateOf(siteId).check_error === 'unreachable' });
+async function serverAnswersAgain(siteId) {
+  if (!heldByPerson(siteId) || !maintenanceHeld(siteId).serverUnreachable) return false;
+  await checkNow(siteId);
+  return stateOf(siteId)?.check_error !== 'unreachable';
+}
 const safeServer = row => { const { private_key, ...rest } = parse(row); return rest; };
 const view = (row, verifications) => {
   const parsed = parse(row), converted = { ...parsed };
@@ -402,6 +409,7 @@ app.patch('/api/sites/:id', async (req, res) => {
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
   const pageMayStay = req.body.maintenancePageMayStay === true;
+  const answers = pageMayStay && data.serverId !== site.server_id && await serverAnswersAgain(site.id);
   let pageLeft = false;
   const conflict = transaction(() => {
     requireNotMoving(site.id);
@@ -412,7 +420,7 @@ app.patch('/api/sites/:id', async (req, res) => {
     if (maintenanceActive(site.id)) return { error: MAINTENANCE_SWITCHING };
     const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || siteInfo(site.id).site.config.maintenance.directory !== next.maintenance.directory || (saved?.kind ?? 'docker') !== next.kind;
     const held = placed && heldByPerson(site.id) ? maintenanceHeld(site.id) : null;
-    if (held && !(moved && held.serverUnreachable && pageMayStay)) return { ...held, error: moved ? MAINTENANCE_BEFORE_MOVE : MAINTENANCE_BEFORE_CHANGE };
+    if (held && !(moved && held.serverUnreachable && pageMayStay)) return { ...held, error: answers ? MAINTENANCE_SERVER_ANSWERS : moved ? MAINTENANCE_BEFORE_MOVE : MAINTENANCE_BEFORE_CHANGE };
     pageLeft = Boolean(held);
     const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
     if (overlap) return overlap;
@@ -440,8 +448,9 @@ app.put('/api/sites/:id/storage', requireAdmin, requireRecentAuth, (req, res) =>
   try { res.json(updateSiteStorage(site.id, req.body, req.user.id)); }
   catch (error) { if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code, ...error.names }); throw error; }
 });
-app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
+app.delete('/api/sites/:id', requireAdmin, async (req,res)=>{
   const site=getSite(req.params.id);
+  const answers=req.body?.maintenancePageMayStay===true&&await serverAnswersAgain(site.id);
   requireNotMoving(site.id);
   let held=null,pageLeft=false;
   transaction(()=>{
@@ -456,7 +465,7 @@ app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
     audit(req.user.id,'site.removed',site.id,{backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
   });
-  if(held&&!pageLeft)return res.status(409).json({...held,error:MAINTENANCE_BEFORE_REMOVE});
+  if(held&&!pageLeft)return res.status(409).json({...held,error:answers?MAINTENANCE_SERVER_ANSWERS:MAINTENANCE_BEFORE_REMOVE});
   if(incrementalSettings(site.id).enabled)discardIncrementalState(site.id).catch(()=>{});
   res.json({id:site.id,removed:true,backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
 });

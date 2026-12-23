@@ -28,7 +28,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   await sh('cd /srv/paused && docker compose -p paused -f /srv/paused/compose.yaml --project-directory /srv/paused up -d');
   const healthy = () => until(async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'paused-web-1')) === 'healthy', 'The maintenance fixture is not healthy');
   await healthy();
-  await write('/etc/nginx/conf.d/paused.conf', ['8392 paused', '8393 live', '8394 boxed'].map(item => item.split(' ')).map(([port, name]) => `server {\n  listen ${port};\n  server_name ${name}.example.invalid;\n  location / { proxy_pass http://127.0.0.1:8391; }\n}\n`).join(''));
+  await write('/etc/nginx/conf.d/paused.conf', ['8392 paused', '8393 live', '8394 boxed', '8395 task'].map(item => item.split(' ')).map(([port, name]) => `server {\n  listen ${port};\n  server_name ${name}.example.invalid;\n  location / { proxy_pass http://127.0.0.1:8391; }\n}\n`).join(''));
   const nginxRuns = (await sh('pidof nginx >/dev/null && echo yes || echo no')) === 'yes';
   if (!nginxRuns) await write('/etc/nginx/nginx.conf', 'events {}\nhttp {\ninclude /etc/nginx/conf.d/*.conf;\n}\n');
   await run('exec', host, 'nginx', '-t'); await run('exec', host, 'nginx', ...(nginxRuns ? ['-s', 'reload'] : []));
@@ -41,7 +41,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   const web = addSite('paused', 8392);
 
   const visit = ({ name, port }) => sh(`curl -s -o /tmp/paused-page -w '%{http_code}' -H 'Host: ${name}.example.invalid' http://127.0.0.1:${port}/; grep -q dbm-maintenance-v1 /tmp/paused-page && echo ' page' || echo ' app'`);
-  const closed = async (app, label) => { assert.match(await visit(app), /^503 page$/, label + ': visitors get the page'); assert.equal(await sh(`cat ${app.flag}`), 'manual', label + ": the flag is still the person's"); };
+  const closed = async (app, label) => { assert.match(await visit(app), /^503 page$/, label + ': visitors get the page'); assert.equal(await sh(`head -n 1 ${app.flag}`), 'manual', label + ": the flag is still the person's"); };
   const opened = async (app, label) => { assert.match(await visit(app), /^200 app$/, label + ': visitors get the app'); assert.equal(await sh(`test -e ${app.flag} && echo there || echo gone`), 'gone', label); };
   const jobsOf = app => db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='maintenance' ORDER BY created_at,rowid").all(app.siteId);
   const audits = (app, action) => db.prepare('SELECT detail FROM audit_events WHERE target=? AND action=? ORDER BY created_at,rowid').all(app.siteId, action).map(row => JSON.parse(row.detail));
@@ -139,12 +139,22 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   assert.equal(JSON.parse(jobsOf(web).at(-1).details).code, 'not_due'); await closed(web, 'a clock that jumped forward'); assert.ok(Date.parse(stateOf(web.siteId).ends_at) > Date.now() + 25 * 60_000);
   await reach(web); await settle(); await opened(web, 'after the time limit'); assert.equal(audits(web, 'maintenance.ended').length, 1);
   await turn(web, true, { limitMinutes: 30 }); await run('exec', host, 'docker', 'stop', 'paused-web-1'); await reach(web); await settle(); detectJobsAndMoves();
-  assert.equal(stateOf(web.siteId).end_error, 'unhealthy'); assert.equal(await sh(`cat ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/); assert.equal(alerts('maintenance.needs_you'), 1);
+  assert.equal(stateOf(web.siteId).end_error, 'unhealthy'); assert.equal(await sh(`head -n 1 ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/); assert.equal(alerts('maintenance.needs_you'), 1);
   const again = () => db.prepare('UPDATE maintenance_state SET next_try_at=? WHERE site_id=?').run(new Date(Date.now() - 1000).toISOString(), web.siteId);
   again(); await settle(); detectJobsAndMoves(); assert.equal(stateOf(web.siteId).end_tries, 2); assert.equal(alerts('maintenance.needs_you'), 1, 'one alert only');
   await run('exec', host, 'docker', 'start', 'paused-web-1'); await healthy(); again(); await settle(); detectJobsAndMoves();
   await opened(web, 'after the app is healthy again'); assert.equal(alerts('maintenance.recovered'), 1);
   record('Maintenance: the time limit opens a healthy app, never early after a clock jump; an unhealthy app keeps the page, alerts once, and opens by itself when it is healthy again');
+
+  await run('exec', host, 'docker', 'run', '--name', 'paused-task', 'docknest-fixture:local', 'true');
+  const task = addSite('task', 8395, { containers: ['paused-web-1', 'paused-task'] }), webId = () => run('exec', host, 'docker', 'inspect', '--format', '{{.Id}}', 'paused-web-1');
+  await setupMaintenance(task.siteId, 'qa'); await turn(task, true, { limitMinutes: 30 });
+  assert.deepEqual(JSON.parse(await sh(`tail -n +2 ${task.flag}`)), { 'paused-web-1': 'paused-web-1' }, 'only the running container is remembered');
+  await run('exec', host, 'docker', 'stop', 'paused-web-1'); control.enqueueMaintenance(task.siteId, { enabled: false }, 'qa'); await settle();
+  assert.equal(JSON.parse(jobsOf(task).at(-1).details).code, 'unhealthy'); await closed(task, 'off while the container that ran is stopped');
+  const oldId = await webId(); await sh('cd /srv/paused && docker compose -p paused -f /srv/paused/compose.yaml --project-directory /srv/paused up -d --force-recreate'); await healthy(); assert.notEqual(await webId(), oldId);
+  await reach(task); await settle(); await opened(task, 'the time limit of an app with a finished one-time container'); assert.equal(audits(task, 'maintenance.ended').length, 1);
+  record('Maintenance: the time limit opens an app whose one-time container had finished before and whose other container was created again; it stays closed while a container that ran before is stopped');
 
   await turn(web, true); await run('exec', host, 'docker', 'rename', 'paused-web-1', 'paused-web-gone');
   assert.throws(() => control.enqueueMaintenance(web.siteId, { enabled: false, openAnyway: true }, 'qa'), /only after that failed on its checks/);
@@ -180,7 +190,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   const worker = () => spawn(process.execPath, ['--no-addons', 'src/worker.js'], { env: process.env, stdio: 'ignore' }), killed = worker();
   await until(async () => jobsOf(web).at(-1).status === 'maintenance_running', 'The worker did not start the end', 180);
   const interrupted = jobsOf(web).at(-1).id; killed.kill('SIGKILL'); await new Promise(resolve => killed.once('exit', resolve));
-  assert.equal(await sh(`cat ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/);
+  assert.equal(await sh(`head -n 1 ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/);
   const next = worker();
   try {
     await until(async () => JSON.parse(db.prepare('SELECT details FROM jobs WHERE id=?').get(interrupted).details).code === 'interrupted', 'The next worker did not close the interrupted end', 180);

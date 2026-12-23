@@ -100,6 +100,22 @@ test('the check after an upgrade is tried until it is answered, and the flag of 
   assert.equal(real.host.flag, 'manual'); assert.deepEqual([stateOf(real.siteId).holder, stateOf(real.siteId).adopt_from], ['manual', null]); assert.ok(failed);
 });
 
+test('the hold of an upgrade stays until the server was told about it', async () => {
+  const { siteId, host } = addApp({ checked: false }); host.flag = 'job'; host.since = clock.ms - 3600_000; upgraded(siteId); const failed = addJob(siteId, 'recovery_required');
+  await settle(); assert.equal(syncs().at(-1).apps[0].ownerHold, undefined); assert.ok(stateOf(siteId).adopt_from); assert.deepEqual([stateOf(siteId).is_on, stateOf(siteId).holder, stateOf(siteId).request], [1, 'job', 'check']);
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(failed); await pass(2, 1);
+  assert.equal(syncs().at(-1).apps[0].ownerHold, true); assert.deepEqual([host.flag, stateOf(siteId).adopt_from, stateOf(siteId).request], ['manual', null, null]);
+  const off = addApp({ checked: false }); upgraded(off.siteId); addJob(off.siteId, 'recovery_required'); await settle(); assert.deepEqual([stateOf(off.siteId).adopt_from, stateOf(off.siteId).request], [null, null], 'a page that is off has nothing to take over');
+});
+
+test('open anyway that did not reach the app says that a normal turn-off can be tried again', async () => {
+  for (const change of [{ locked: true }, { down: true }]) {
+    const { siteId, host } = addApp({ healthy: false }); await press(siteId, { enabled: true }); await press(siteId, { enabled: false }); assert.doesNotMatch(jobs(siteId).at(-1).error, /normally/);
+    Object.assign(host, change); await press(siteId, { enabled: false, openAnyway: true });
+    assert.equal(jobs(siteId).at(-1).status, 'failed'); assert.match(jobs(siteId).at(-1).error, / You can try to turn maintenance off normally again\.$/);
+  }
+});
+
 test('a page published by a person is recorded as theirs when a check is asked for meanwhile', async () => {
   const { siteId } = addApp(); checks.requestPublish([siteId], 'person'); state.requestCheck(siteId); await settle();
   assert.deepEqual(audits('maintenance.published', siteId).map(row => row.actor), ['person']);

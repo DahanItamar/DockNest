@@ -174,13 +174,26 @@ test('a maintenance check mounts the page folder of every app, skips refused fol
   const app = directory => ({ id: directory, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory } } }), inspected = [], run = mountRunner([]);
   const request = { operation: 'maintenance-sync', apps: [app('/mnt/tank/pages/a'), app('/mnt/tank/pages/b'), app('/etc/pages'), null, { id: 'bare' }] };
   const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => { if (argv.includes('docker')) inspected.push(argv); return run(argv); }, identity: 'sudo', nasKind: 'truenas' });
-  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/mnt/tank/pages/b']); assert.deepEqual(inspected, []);
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/mnt/tank/pages/b', '/var/lib/docknest/incremental']); assert.deepEqual(inspected, []);
 });
 
 test('turning maintenance on or off needs only the page folder, so a container that is gone never blocks it', async () => {
   const run = mountRunner([]), request = { operation: 'maintenance', enabled: false, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory: '/mnt/tank/pages/a' }, containers: ['gone'] } };
   const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => argv.includes('docker') ? { code: 1, stdout: '' } : run(argv), identity: 'sudo', nasKind: 'truenas' });
-  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a']);
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/var/lib/docknest/incremental']);
+});
+
+test('every step that takes the lock of an app shares its folder, and a server where it cannot be made still works', async () => {
+  const lock = '/var/lib/docknest/incremental', made = [], mountsOf = async (request, fails = false) => {
+    let there = false;
+    return computeRuntimeMounts({ server: nasServer, request, identity: 'sudo', nasKind: 'truenas', run: async argv => {
+      if (argv.includes('mkdir')) { made.push(argv.at(-1)); there = !fails; return { code: fails ? 1 : 0, stdout: '' }; }
+      return argv.at(-1) === lock && !there ? { code: 1, stdout: '' } : { code: 0, stdout: argv.includes('realpath') ? argv.at(-1) + '\n' : '' };
+    } });
+  };
+  for (const request of [{ operation: 'maintenance' }, { operation: 'maintenance-sync', apps: [] }, { operation: 'self-heal-restart' }, { operation: 'edit-apply' }, { operation: 'incremental-commit' }, { operation: 'incremental-discard' }, { operation: 'capture-stream', incremental: { mode: 'full' } }]) assert.ok((await mountsOf(request)).includes(lock), request.operation);
+  assert.deepEqual([...new Set(made)], [lock]);
+  assert.ok(!(await mountsOf({ operation: 'capture-stream' })).includes(lock)); assert.deepEqual(await mountsOf({ operation: 'maintenance' }, true), ['/mnt/tank/.docknest']);
 });
 
 test('a looking call skips what the deny-list refuses; names that are not container names are dropped', async () => {

@@ -50,6 +50,22 @@ test('three servers at a time, and one that is down makes only its own apps unkn
   assert.equal(stateOf(apps[2].siteId).publish_error, null);
 });
 
+test('apps of one dead server that were asked at different times are checked together', async () => {
+  const serverId = addServer(), apps = Array.from({ length: 40 }, (_, index) => addApp({ serverId, name: 'App ' + index, down: true }));
+  for (const { siteId } of apps) { state.requestCheck(siteId); await settle(); wait(0.5); }
+  calls.length = 0; for (let minute = 0; minute < 24 * 60; minute++) { wait(1); await settle(); }
+  assert.ok(syncs().length <= 40, `${syncs().length} connections in a day`); assert.ok(syncs().every(call => call.apps.length === 40));
+  assert.ok(syncs().length >= 23, 'it is still asked every hour');
+});
+
+test('servers that do not answer never hold up the check of one that does', async () => {
+  const dead = Array.from({ length: 5 }, () => addApp({ down: true })); for (const { siteId } of dead) { state.requestCheck(siteId); } await settle(); wait(1);
+  let release; const held = new Promise(done => { release = done; }), waiting = new Set(dead.map(item => item.serverId)); hooks.before = async server => { if (waiting.has(server.id)) await held; };
+  calls.length = 0; checks.tickChecks(); const good = addApp(); checks.requestChecks([good.siteId], 'person'); checks.tickChecks();
+  await new Promise(done => setTimeout(done, 20)); const asked = syncs().length, left = stateOf(good.siteId).request; release(); await settle();
+  assert.equal(left, null, 'answered while the others still wait'); assert.ok(asked <= 3); assert.equal(new Set(syncs().map(call => call.serverId)).size, 6);
+});
+
 test('one app that fails does not stop the others on its server', async () => {
   const serverId = addServer(), good = addApp({ serverId }), full = addApp({ serverId, code: 'disk_full' }), bare = addApp({ serverId, ready: false });
   checks.requestPublish(null, 'person'); await settle();
@@ -86,10 +102,10 @@ test('publishing never touches a page that is on, and a press during the send is
 
 test('an answer for an app that moved to another server, was removed or was switched meanwhile is not used', async () => {
   const moved = addApp(), other = addServer('Other');
-  hooks.before = async () => { db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(other, moved.siteId); };
-  moved.host.flag = 'manual'; moved.host.since = f.clock.ms; checks.requestChecks([moved.siteId], 'person'); await checks.tickChecks();
-  assert.equal(stateOf(moved.siteId).is_on, 0); assert.equal(stateOf(moved.siteId).request, 'check');
-  const switched = addApp(); hooks.before = async (_server, request) => { if (request.operation !== 'maintenance-sync' || stateOf(switched.siteId).is_on) return; wait(1); switched.host.flag = 'manual'; switched.host.since = f.clock.ms; state.recordState(switched.siteId, { ready: true, on: true, holder: 'manual', onForSeconds: 0 }); switched.host.flag = null; };
+  hooks.before = async server => { if (server.id === other) moved.host.flag = null; else db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(other, moved.siteId); };
+  moved.host.flag = 'manual'; moved.host.since = f.clock.ms; checks.requestChecks([moved.siteId], 'person'); await settle();
+  assert.equal(stateOf(moved.siteId).is_on, 0); assert.deepEqual(syncs().map(call => call.serverId), [moved.serverId, other], 'the new server is asked instead');
+  const switched = addApp(); hooks.before = async (_server, request) => { if (request.operation !== 'maintenance-sync') return; if (stateOf(switched.siteId).is_on) { switched.host.flag = 'manual'; return; } wait(1); switched.host.flag = 'manual'; switched.host.since = f.clock.ms; state.recordState(switched.siteId, { ready: true, on: true, holder: 'manual', onForSeconds: 0 }); switched.host.flag = null; };
   checks.requestChecks([switched.siteId], 'person'); await checks.tickChecks();
   assert.equal(stateOf(switched.siteId).is_on, 1, 'the newer answer stays');
   const removed = addApp(); hooks.before = async () => {}; checks.requestPublish([removed.siteId], 'person');
