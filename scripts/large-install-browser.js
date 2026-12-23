@@ -36,7 +36,7 @@ ageBackup(sites[1],50);addJob(sites[1].siteId,'failed',daysAgo(40),'Synthetic fa
 const chainBackups=[60,1].map((days,position)=>{const at=daysAgo(days),backupId=randomUUID(),jobId=addJob(sites[2].siteId,'completed',at);db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId,sites[2].siteId,jobId,at,path.join(dir,backupId+'.enc'),4096,'a'.repeat(64),'{}',0,1,at);return {backupId,position};});
 for(const backupId of [chainBackups[1].backupId,sites[5].backupId])db.prepare('UPDATE backups SET captured_at=? WHERE id=?').run(new Date(Date.now()+1000).toISOString(),backupId);
 for(const {backupId,position} of chainBackups)db.prepare('INSERT INTO backup_chain_links(backup_id,backup_kind,chain_id,parent_id,chain_position) VALUES(?,?,?,?,?)').run(backupId,position?'incremental':'full','fixture-chain',position?chainBackups[0].backupId:null,position);
-addJob(sites[6].siteId,'recovery_required',daysAgo(90),'Synthetic lock.');db.prepare('DELETE FROM backups WHERE id=?').run(sites[6].backupId);db.prepare("DELETE FROM jobs WHERE site_id=? AND status='completed'").run(sites[6].siteId);
+addJob(sites[7].siteId,'recovery_required',daysAgo(90),'Synthetic lock.');addJob(sites[6].siteId,'recovery_required',daysAgo(90),'Synthetic lock.');db.prepare('DELETE FROM backups WHERE id=?').run(sites[6].backupId);db.prepare("DELETE FROM jobs WHERE site_id=? AND status='completed'").run(sites[6].siteId);
 db.exec('BEGIN');
 for(let index=0;index<1100;index++){
  const at=new Date(Date.now()-(index+1)*60000).toISOString(),backupId=randomUUID(),jobId=addJob(sites[5].siteId,'completed',at);
@@ -76,7 +76,7 @@ try{
  assert.match((await page.locator('.dash-site',{hasText:'app-001.example.com'}).locator('.dash-site-latest').textContent()).trim(),/^Passed/);
  assert.equal((await page.locator('.dash-site',{hasText:'app-000.example.com'}).locator('.dash-site-latest').textContent()).trim(),'Not tested');
  assert.equal(await page.locator('.dash-metric strong').first().innerText(),`${APPS-1} / ${APPS}`,'an app counts as covered when newer backups of a busy app fill the list');
- assert.match(await page.locator('.dash-sites .alert-panel').first().innerText(),/2 apps need attention[\s\S]*Synthetic failure\./,'a failed backup stays visible when newer jobs of a busy app fill the list');
+ assert.match(await page.locator('.dash-sites .alert-panel').first().innerText(),/3 apps need attention[\s\S]*Synthetic failure\./,'a failed backup stays visible when newer jobs of a busy app fill the list');
  assert.match(await page.locator('.dash-growth').innerText(),/Recovery points are counted from .+ Jobs are counted from .+ Older ones are not in this chart\./,'the chart says that it does not count everything');
  assert.match(await page.locator('.berry-metric-blue').innerText(),/Counted from /);
  await page.locator('.dash-site',{hasText:'app-000.example.com'}).locator('summary').click();
@@ -138,6 +138,11 @@ try{
  await page.getByRole('button',{name:'More actions for backup '+sites[0].backupId}).click();
  await page.getByRole('menuitem',{name:'Pin backup '+sites[0].backupId}).click();
  await later('an old backup shows its new pin',()=>page.locator('.recovery-row',{hasText:'pinned'}).count());
+ await filter.fill('app-007');
+ await later('a locked app is found by its name',()=>group('app-007.example.com').count());
+ await group('app-007.example.com').locator('summary').click();
+ await later('the library offers the review of a locked app',()=>group('app-007.example.com').getByRole('button',{name:'Review recovery'}).count());
+ assert.equal(await group('app-007.example.com').getByRole('button',{name:/^Restore backup/}).count(),0,'and no restore, which the server would refuse');
  await filter.fill('no such backup');
  await later('an empty search says so',()=>page.getByText('No matching recovery points').count());
  await filter.fill('');
