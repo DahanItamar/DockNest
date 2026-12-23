@@ -5,6 +5,8 @@ import { mkdtemp, mkdir, rename, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 
 const root = await mkdtemp(join(tmpdir(), 'docknest-test-result-')), mounts = await mkdtemp(join(tmpdir(), 'docknest-test-mounts-'));
 const disk = join(mounts, 'disk1'), away = join(mounts, 'away');
@@ -18,6 +20,7 @@ const { enqueueBackup } = await import('../src/engine.js');
 const { siteMainStorage } = await import('../src/site-storage.js');
 const { activeStorage, checkStorageReadiness } = await import('../src/storage.js');
 const { targetOptions } = await import('../src/storage/index.js');
+const { startTest, recordTest } = await import('../src/storage/test-result.js');
 const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`, at = new Date().toISOString();
 after(async () => { server.close(); db.close(); await rm(root, { recursive: true, force: true }); await rm(mounts, { recursive: true, force: true }); });
@@ -79,6 +82,31 @@ test('Use for backups records a failed test and clears it when it passes', async
   await rename(away, disk);
   assert.equal((await call('POST', `/storage-targets/${second}/use`, {})).status, 200);
   assert.equal((await listed(second)).lastTestFailedAt, null);
+});
+
+test('an older test that ends late does not replace the result of a newer one', async () => {
+  const held = createServer(), targetId = id(), columns = ['host', 'port', 'username', 'host_key', 'auth_type', 'credential', 'root'];
+  held.listen(0, '127.0.0.1'); await once(held, 'listening');
+  const good = row(second), hanging = { host: '127.0.0.1', port: held.address().port, username: 'backup', host_key: '0'.repeat(64), auth_type: 'password', credential: seal('fixture'), root: '/docknest' };
+  const point = to => db.prepare(`UPDATE storage_targets SET ${columns.map(name => name + '=?').join(',')} WHERE id=?`).run(...columns.map(name => to[name]), targetId);
+  db.prepare(`INSERT INTO storage_targets(id,name,${columns.join(',')},capacity_bytes,status,created_at) VALUES(?,?,${columns.map(() => '?').join(',')},0,'connected',?)`).run(targetId, 'Slow', ...columns.map(name => hanging[name]), at);
+  db.prepare('INSERT INTO storage_target_settings SELECT ?,kind,settings FROM storage_target_settings WHERE target_id=?').run(targetId, second);
+  const older = call('POST', `/storage-targets/${targetId}/test`, {}), [socket] = await once(held, 'connection');
+  point(good);
+  assert.equal((await call('POST', `/storage-targets/${targetId}/test`, {})).status, 200);
+  socket.destroy(); held.close();
+  assert.notEqual((await older).status, 200);
+  assert.equal((await listed(targetId)).lastTestFailedAt, null);
+  await call('DELETE', `/storage-targets/${targetId}`);
+});
+
+test('a newer failure stays when an older test passes late', () => {
+  const targetId = id(), older = startTest(), newer = startTest();
+  recordTest(targetId, newer, true);
+  recordTest(targetId, older, false);
+  assert.ok(stored(targetId));
+  recordTest(targetId, startTest(), false);
+  assert.equal(stored(targetId), undefined);
 });
 
 test('a cloud drive that needs a new sign-in keeps that status after a failed test', async () => {
