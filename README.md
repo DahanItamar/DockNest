@@ -177,7 +177,7 @@ Notes:
 
 - ZIP downloads are not encrypted and can contain passwords and keys. Keep them private.
 - To set or change the password on Windows, run `scripts\set-admin-password.ps1`.
-- Using a Docker management UI (Arcane, Dockge, Portainer, Komodo) that mounts your projects folder? Mount it read-only, or add the label `docknest.shared-mount=ignore` to that UI's container, so backups don't refuse the apps under it. See [backup format](docs/backup-format.md).
+- Using a Docker management UI (Arcane, Dockge, Portainer, Komodo) that mounts your projects folder? Mount it read-only, or add the label `docknest.shared-mount=ignore` to that UI's container, so backups don't refuse the apps under it and Linked apps doesn't tie it to them. See [backup format](docs/backup-format.md) and [linked apps](docs/linked-apps.md).
 
 ## Updating
 

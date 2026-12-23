@@ -30,8 +30,9 @@ const scheduleText = schedule => (schedule?.enabled ? `Backed up on a schedule: 
 export function restoreOrder(apps, links) {
   const byId = new Map(apps.map(app => [app.id, app])), owners = new Map(), users = new Map();
   for (const link of links) {
-    if (link.kind !== 'database' || !link.appIds?.every(appId => byId.has(appId))) continue;
-    const owner = link.appIds.find(appId => byId.get(appId).containers.includes(link.via));
+    const via = link.kind === 'database' ? link.via : link.details?.find(detail => detail.kind === 'database')?.via;
+    if (!via || !link.appIds?.every(appId => byId.has(appId))) continue;
+    const owner = link.appIds.find(appId => byId.get(appId).containers.includes(via));
     if (!owner) continue;
     for (const user of link.appIds.filter(appId => appId !== owner)) {
       owners.set(owner, [...(owners.get(owner) ?? []), user]);

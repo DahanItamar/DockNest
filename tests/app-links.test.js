@@ -115,11 +115,62 @@ test('a database link needs one side that is not a database', () => {
   assert.deepEqual(compute(facts, { pg: 'app-a', cache: 'app-b', worker: 'app-b' }).links.map(link => [link.kind, link.via]), [['database', 'pg']]);
 });
 
-test('nested bind folders count as one shared folder', () => {
+test('nested bind folders link, named by the folder both apps reach', () => {
   const facts = [fact('a', { binds: ['/srv'] }), fact('b', { binds: ['/srv/media'] }), fact('c', { binds: ['/srv/media/photos/'] }), fact('d', { binds: ['/srv-other'] })];
   const view = compute(facts, { a: 'app-a', b: 'app-b', c: 'app-c', d: 'app-d' });
-  assert.deepEqual(view.links.map(link => [link.appIds, link.via]), [[['app-a', 'app-b'], '/srv'], [['app-a', 'app-c'], '/srv'], [['app-b', 'app-c'], '/srv']]);
-  assert.deepEqual(compute(facts.slice(1), { b: 'app-b', c: 'app-c', d: 'app-d' }).links.map(link => link.via), ['/srv/media']);
+  assert.deepEqual(view.links.map(link => [link.appIds, link.via]), [[['app-a', 'app-b'], '/srv/media'], [['app-a', 'app-c'], '/srv/media/photos'], [['app-b', 'app-c'], '/srv/media/photos']]);
+  assert.deepEqual(compute(facts.slice(1), { b: 'app-b', c: 'app-c', d: 'app-d' }).links.map(link => link.via), ['/srv/media/photos']);
+});
+
+const fleet = (count, parent) => [...Array.from({ length: count }, (_, index) => fact('app-' + index, { binds: ['/home/appdata/app-' + index] })), ...(parent ? [fact('restic', { binds: ['/home/appdata'], ...parent })] : [])];
+const fleetOwners = (count, resticIsApp) => ({ ...Object.fromEntries(Array.from({ length: count }, (_, index) => ['app-' + index, 'site-' + index])), ...(resticIsApp ? { restic: 'site-restic' } : {}) });
+const readOnlyParent = { readOnlyBinds: ['/home/appdata'] };
+
+test('a read-only parent mount links nothing: 50 apps below it, the backup container added as an app or not (#473)', () => {
+  for (const resticIsApp of [false, true]) {
+    assert.deepEqual(compute(fleet(50, readOnlyParent), fleetOwners(50, resticIsApp)), { links: [], unowned: [], hubs: [], partial: false }, 'restic is an app: ' + resticIsApp);
+  }
+});
+
+test('a writable parent mount, or a scan without the read-only field, ties each app to that container and never to its neighbours', () => {
+  for (const parent of [{}, { readOnlyBinds: [] }, { binds: ['/home/appdata', '/home/appdata/'], ...readOnlyParent }]) {
+    const owned = compute(fleet(50, parent), fleetOwners(50, true));
+    assert.equal(owned.links.length, 50); assert.ok(owned.links.every(link => link.appIds.includes('site-restic') && link.warns));
+    assert.deepEqual(linksOfApp(owned, 'site-7').links.map(link => [link.otherAppId, link.via]), [['site-restic', '/home/appdata/app-7']]);
+    const free = compute(fleet(50, parent), fleetOwners(50, false));
+    assert.deepEqual(free.links, []); assert.deepEqual(free.unowned.map(entry => [entry.container, entry.appIds.length]), [['restic', 50]]);
+  }
+});
+
+test('a container with the shared-mount label makes no folder or volume links and keeps its other links', () => {
+  for (const resticIsApp of [false, true]) assert.deepEqual(compute(fleet(50, { sharedMountIgnored: true }), fleetOwners(50, resticIsApp)), { links: [], unowned: [], hubs: [], partial: false });
+  const facts = [fact('ui', { sharedMountIgnored: true, binds: ['/srv'], volumes: ['files'], networks: on('net'), links: ['web'] }), fact('web', { binds: ['/srv/web'], volumes: ['files'], networks: on('net') })];
+  assert.deepEqual(compute(facts, { ui: 'manager', web: 'shop' }).links.map(link => link.details.map(detail => detail.kind)), [['link', 'network']]);
+});
+
+test('a read-only mount is ignored only as a strict parent: the same folder and a folder inside still link', () => {
+  const pair = (first, second) => compute([fact('a', first), fact('b', second)], { a: 'app-a', b: 'app-b' }).links.map(link => link.via);
+  const readOnly = path => ({ binds: [path], readOnlyBinds: [path] });
+  assert.deepEqual(pair(readOnly('/srv/media'), { binds: ['/srv/media'] }), ['/srv/media']);
+  assert.deepEqual(pair(readOnly('/srv/media/films'), { binds: ['/srv/media'] }), ['/srv/media/films']);
+  assert.deepEqual(pair(readOnly('/srv'), { binds: ['/srv/media'] }), []);
+  assert.deepEqual(pair({ binds: ['/srv', '/srv/media'], readOnlyBinds: ['/srv'] }, { binds: ['/srv/media/films'] }), ['/srv/media/films'], 'a writable mount below the read-only parent counts');
+  assert.deepEqual(pair({ binds: ['/srv', '/srv/'], readOnlyBinds: ['/srv/'] }, { binds: ['/srv/media'] }), ['/srv/media'], 'the same folder mounted writable too counts as writable');
+});
+
+test('folder links that use up the work budget never cost a database or Compose link', () => {
+  const facts = Array.from({ length: 60 }, (_, index) => fact('app-' + index, { binds: ['/srv', '/srv/app-' + index], networks: index < 2 ? on('data') : [], links: index === 3 ? ['app-2'] : [], image: index ? 'demo/app:1' : 'postgres:16' }));
+  const view = compute(facts, fleetOwners(60)), kinds = (first, second) => view.links.find(link => link.appIds.join() === [first, second].join()).details.map(detail => detail.kind);
+  assert.equal(view.partial, true);
+  assert.ok(kinds('site-0', 'site-1').includes('database')); assert.ok(kinds('site-2', 'site-3').includes('link'));
+});
+
+test('more than 200 apps below one folder fit the work budget', () => {
+  const view = compute(fleet(400, {}), fleetOwners(400, true)), started = performance.now();
+  assert.equal(view.links.length, 400); assert.equal(view.partial, false);
+  const nested = Array.from({ length: 1000 }, (_, index) => fact('n-' + index, { binds: Array.from({ length: 64 }, (_, depth) => '/srv' + '/d'.repeat(depth) + '/' + (index % 250)) }));
+  compute(nested, Object.fromEntries(nested.map((item, index) => [item.name, 'app-' + (index % 200)])));
+  assert.ok(performance.now() - started < 1500);
 });
 
 test('system folders never link: Docker data, logs and account files', () => {

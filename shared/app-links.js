@@ -10,15 +10,6 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const pairs = list => list.flatMap((first, index) => list.slice(index + 1).map(second => [first, second]));
 const names = containers => containers.map(container => container.name);
 
-function bindRoot(path, all) {
-  const parts = path.split('/');
-  for (let length = 2; length < parts.length; length++) {
-    const prefix = parts.slice(0, length).join('/');
-    if (all.has(prefix)) return prefix;
-  }
-  return path;
-}
-
 function groupBy(containers, keysOf) {
   const groups = new Map();
   for (const container of containers) for (const key of new Set(keysOf(container))) {
@@ -81,14 +72,42 @@ function members(group, ownerOf, collect) {
   return { apps: [...apps].sort(([a], [b]) => byText(a, b)), free };
 }
 
+function tieFree(apps, free, via, collect) {
+  return apps.every(([appId, owned]) => free.every(container => collect.free(container.name, appId, 'volume', via, names([...owned, container]))));
+}
+
+function tieTogether({ apps, free }, via, collect) {
+  return pairs(apps).every(([[first, a], [second, b]]) => collect.pair(first, second, 'volume', via, names([...a, ...b]))) && tieFree(apps, free, via, collect);
+}
+
+function tieAcross(outer, inner, via, collect) {
+  return outer.apps.every(([first, a]) => inner.apps.every(([second, b]) => first === second || collect.pair(first, second, 'volume', via, names([...a, ...b]))))
+    && tieFree(outer.apps, inner.free, via, collect) && tieFree(inner.apps, outer.free, via, collect);
+}
+
 function volumes(containers, ownerOf, collect) {
-  const shared = container => container.binds.map(trimSlash).filter(sharedBind);
-  const binds = new Set(containers.flatMap(shared));
-  for (const [via, group] of groupBy(containers, container => [...container.volumes, ...shared(container).map(path => bindRoot(path, binds))])) {
+  for (const [via, group] of groupBy(containers, container => container.volumes)) {
     const parts = members(group, ownerOf, collect);
-    if (!parts) continue;
-    for (const [[first, a], [second, b]] of pairs(parts.apps)) if (!collect.pair(first, second, 'volume', via, names([...a, ...b]))) return;
-    for (const [appId, owned] of parts.apps) for (const free of parts.free) if (!collect.free(free.name, appId, 'volume', via, names([...owned, free]))) return;
+    if (parts && !tieTogether(parts, via, collect)) return;
+  }
+}
+
+function folders(containers, ownerOf, collect) {
+  const mounts = new Map();
+  for (const container of containers) {
+    const writable = new Set(container.binds.filter(path => !container.readOnlyBinds?.includes(path)).map(trimSlash));
+    for (const path of new Set(container.binds.map(trimSlash).filter(sharedBind))) {
+      if (!mounts.has(path)) mounts.set(path, { path, order: path.replaceAll('/', '\0'), all: [], writable: [] });
+      mounts.get(path).all.push(container);
+      if (writable.has(path)) mounts.get(path).writable.push(container);
+    }
+  }
+  const above = [];
+  for (const { path, all, writable } of [...mounts.values()].sort((a, b) => byText(a.order, b.order))) {
+    while (above.length && !path.startsWith(above.at(-1).path + '/')) above.pop();
+    const here = members(all, ownerOf, collect), outer = members(writable, ownerOf, collect);
+    if (here && !(tieTogether(here, path, collect) && above.every(folder => tieAcross(folder.outer, here, path, collect)))) return;
+    if (outer) above.push({ path, outer });
   }
 }
 
@@ -133,9 +152,12 @@ export function computeAppLinks(facts, containerOwner, isDatabase) {
   const ownerOf = new Map(containers.map(container => [container, containerOwner(container.name)?.siteId ?? null]));
   const databases = new Set(containers.filter(container => isDatabase(container)));
   const collect = collector();
-  volumes(containers, ownerOf, collect);
+  const sharing = containers.filter(container => !container.sharedMountIgnored);
+  volumes(sharing, ownerOf, collect);
   dependencies(containers, ownerOf, collect);
-  return collect.result(networks(containers, ownerOf, container => databases.has(container), collect));
+  const hubs = networks(containers, ownerOf, container => databases.has(container), collect);
+  folders(sharing, ownerOf, collect);
+  return collect.result(hubs);
 }
 
 export function linksOfApp(view, appId) {
