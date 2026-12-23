@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { targetSummary } from '../site-storage.js';
 import { activeRun, settingsView, estimate, CURRENT_PROBLEM } from './engine.js';
+import { checksNeeded } from './repair.js';
 import { storageCheckChangeTriggers } from '../migrations.js';
 
 const PROBLEM_LIMIT = 50, STATES = ['passed', 'damaged', 'missing', 'unreachable', 'skipped'];
@@ -55,8 +56,8 @@ export function storageCheckPulse() {
   const live = row.state === 'running';
   return { activeId: live ? row.id : null, runId: row.id, state: row.state, done: live ? db.prepare("SELECT COUNT(*) AS n FROM storage_check_items WHERE run_id=? AND state NOT IN ('pending','checking')").get(row.id).n : row.total, total: row.total };
 }
-export function storageCheckView() {
+export function storageCheckView({ admin = false } = {}) {
   const active = activeRun(), recent = db.prepare("SELECT * FROM storage_check_runs WHERE state<>'running' ORDER BY finished_at DESC,id DESC LIMIT 5").all();
   const { targets, last } = settledView(recent[0]), views = recent.map((row, index) => runView(row, index === 0 ? last : null));
-  return { settings: settingsView(), estimate: estimate(), active: active ? runView(active) : null, last: views[0] ?? null, runs: views, targets, problems: problems() };
+  return { settings: settingsView(), estimate: estimate(), active: active ? runView(active) : null, last: views[0] ?? null, runs: views, targets, problems: problems(), attention: admin ? checksNeeded() : null };
 }

@@ -41,7 +41,7 @@ export const shortSchedule=text=>String(text||'').replace(/^Every day at /,'Dail
 
 const RESULT_LABEL={passed:['Passed','success'],failed:['Failed','failed'],couldnt_run:['Couldn’t run','needs-review'],cancelled:['Cancelled','queued']};
 export function summaryOf(card){
- if(card?.active)return {kind:'active',label:'Testing now',state:'running'};
+ if(card?.active)return card.active.waiting?{kind:'active',label:'Waiting',state:'queued'}:{kind:'active',label:'Testing now',state:'running'};
  const last=card?.last;
  if(!last)return {kind:'none',label:'Not tested',state:'queued'};
  const [label,state]=RESULT_LABEL[last.result]||['Not tested','queued'];

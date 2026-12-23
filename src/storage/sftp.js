@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { sftpWriteStream } from '../sftp-streams.js';
 import { sftpReadStream } from '../sftp-read-stream.js';
+import { openSftp } from '../sftp-session.js';
 import { storageConnectionError, storageErrorClass, STORAGE_CLOSED_CODE } from '../storage-errors.js';
 import { filesystemCapacity } from '../storage-capacity.js';
 
@@ -25,8 +26,7 @@ async function session(options){
    client.connect({host:options.host,port:options.port,username:options.username,privateKey,password,hostHash:'sha256',hostVerifier:hash=>{const matches=hash.toLowerCase()===options.hostKey.toLowerCase();hostRejected=!matches;return matches;},readyTimeout:15000,keepaliveInterval:10000,keepaliveCountMax:10});
   });
   phase='sftp';
-  const sftp=await new Promise((resolve,reject)=>client.sftp((error,value)=>error?reject(error):resolve(value)));
-  return {client,sftp};
+  return {client,sftp:await openSftp(client)};
  }catch(error){client.end();throw connectionFailure(error,options,{hostRejected,phase});}
 }
 function connectionFailure(error,options,context){

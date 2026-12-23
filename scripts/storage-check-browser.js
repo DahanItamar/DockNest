@@ -210,6 +210,36 @@ try {
     await page.getByRole('alert').filter({ hasText: '1 backup is damaged' }).waitFor();
     await context.close();
   }
+  for (const item of backups.filter(entry => entry.siteId === 'wiki').slice(0, 3)) {
+    db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(item.backupId);
+    db.prepare("INSERT INTO backup_verifications(backup_id,kind,status,evidence,checked_at) VALUES(?,'integrity','failed',?,?)").run(item.backupId, JSON.stringify({ status: 'failed', method: 'startup published package existence and size check unavailable or failed' }), finished);
+  }
+  db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?)").run(JSON.stringify({ pending: 2, emptied: { [nas]: 2 }, oddSizes: { [backups.find(item => item.targetId === archive && item.siteId !== 'crm').backupId]: 2 }, checkedAt: new Date().toISOString() }));
+  for (const scheme of ['light', 'dark']) {
+    const { context, page } = await open(scheme);
+    const notice = card(page, 'offsite-bucket').getByRole('alert').filter({ hasText: '3 backups need a check' });
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /Their storage was away for a while, so they are not counted as verified\. Check now reads every backup and copy on all your storage and verifies them again\. Your cloud provider may charge for downloads\./);
+    assert.match(await card(page, 'nas-bucket').getByRole('alert').filter({ hasText: 'No backups found' }).innerText(), /No backups found[\s\S]*DockNest expects 2 backups here but finds none\./);
+    const odd = card(page, 'archive-bucket').getByRole('alert').filter({ hasText: '1 backup needs a check' });
+    assert.match(await odd.innerText(), /DockNest cannot tell whether it is good: its storage was away or reports a different file size each time\. Check now reads every backup and copy on all your storage and verifies it again\./);
+    await odd.scrollIntoViewIfNeeded(); await shot(page, 'storage-check-notice-size', 1280, scheme, false);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await notice.scrollIntoViewIfNeeded();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll with the notice at ' + width);
+      await shot(page, 'storage-check-notice', width, scheme, false);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.deepEqual(await labelViolations(page), []);
+    if (scheme === 'dark') {
+      await notice.getByRole('button', { name: 'Check now' }).click();
+      await page.getByRole('group', { name: 'Storage check progress' }).waitFor();
+      await notice.getByText('A storage check is running now.').waitFor();
+      assert.equal(await notice.getByRole('button').count(), 0);
+    }
+    await context.close();
+  }
   assert.deepEqual(errors, []);
-  console.log('Synthetic storage check and space limit UI passed: damaged banner and table, retry of a damaged copy, card results, schedule dialog, check now and stop, limit bar tones, unmet panel, limit validation, confirm step and removal, light and dark at 1280 and 390. Fake data only.');
+  console.log('Synthetic storage check and space limit UI passed: damaged banner and table, retry of a damaged copy, card results, notices for backups that need a check and for a destination without backups, schedule dialog, check now and stop, limit bar tones, unmet panel, limit validation, confirm step and removal, light and dark at 1280 and 390. Fake data only.');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); }
