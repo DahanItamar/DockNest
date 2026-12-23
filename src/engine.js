@@ -34,7 +34,7 @@ import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
 import { recordScan, cleanScan } from './keys-safe/store.js';
 import { takeRouting, withoutRouting } from './domains/check.js';
 import { recordDockLocation } from './dock-location.js';
-import { confirmOldServerGone, requireOldServerGone, lockUsed, LOCK_NOT_USED } from './old-server-gone.js';
+import { confirmOldServerGone, requireOldServerGone, recordServerAddresses, lockUsed, LOCK_NOT_USED } from './old-server-gone.js';
 import { parseCapabilities } from './nas/command.js';
 import { withRestoreDecisions } from './restore-decisions.js';
 import { NOT_VISIBLE_MESSAGE, notVisibleOnProvider } from './storage/rclone-errors.js';
@@ -67,7 +67,7 @@ export const discover=async(server,{record=false,scanKeys=false}={})=>{
 export const browseProjectFiles=(server,containers,directory)=>{refuseForeignNames(server,containers);return remote(server,{operation:'list-project-files',containers,directory});};
 export const describeContainers=(server,containers)=>{refuseForeignNames(server,containers);return transport.remote(server,{operation:'describe-containers',containers});};
 export const transport={remote,remoteCaptureStream,download,uploadStream};
-export async function planBackup(siteId){const {site,server}=siteInfo(siteId);return transport.remote(server,{operation:'plan',config:site.config});}
+export async function planBackup(siteId,{site,server}=siteInfo(siteId)){return transport.remote(server,{operation:'plan',config:site.config});}
 const bootBundle=[helperSource(),await readFile(new URL('../remote/boot_recovery.py',import.meta.url))];
 export const bootRecoveryBundle=Object.freeze({sha256:createHash('sha256').update(bootBundle[0]).update('\0').update(bootBundle[1]).digest('hex'),helperVersion:Number(/^VERSION=(\d+)$/m.exec(bootBundle[0].toString())?.[1]||0)});
 export function bootRecoveryStatus(siteId){
@@ -374,7 +374,7 @@ function recordTransferProgress(job,value){
  let details={};try{details=JSON.parse(row.details||'{}');}catch{}
  const previous=details.transfer||{};
  details.transfer={done,total:Number.isFinite(total)?total:null,startedAt:previous.startedAt||now(),updatedAt:now()};
- db.prepare('UPDATE jobs SET details=? WHERE id=?').run(JSON.stringify(details),job);
+ db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='running'").run(JSON.stringify(details),job);
 }
 function notCopiedList(items,key){
  const all=(Array.isArray(items)?items:[]).filter(item=>item&&typeof item[key]==='string');
@@ -410,7 +410,7 @@ function recordBackupDiagnostic(job,value){
  const item={at:now()};
  for(const key of ['command','phase','outcome','elapsedMs','timeoutSeconds','exitCode','exceptionType'])if(['string','number'].includes(typeof value?.[key]))item[key]=value[key];
  details.diagnostics=[...(details.diagnostics||[]),item].slice(-200);
- db.prepare('UPDATE jobs SET details=? WHERE id=?').run(JSON.stringify(details),job);
+ db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='running'").run(JSON.stringify(details),job);
 }
 export async function retain(siteId){
  const policy=db.prepare('SELECT retention FROM policies WHERE site_id=?').get(siteId);const count=policy?.retention||7;
@@ -538,8 +538,9 @@ export async function executeJob(job){
  let remoteStage='preflight',contacted=false,artifactTemporary=null,publishedBackup=false;
  const {site,server}=siteInfo(job.site_id);
  try{
+  server.onAddress=recordServerAddresses(job.id,server);server.onAddress(null);
   stage(job.id,'preflight');
-  const plan=await planBackup(site.id);
+  const plan=await planBackup(site.id,{site,server});
   const mainStorage=siteMainStorage(site.id);
   const capacity=await storageCapacity({options:mainStorage});
   if(capacity.available===null&&!capacity.unbounded)throw new Error('Backup storage available space could not be verified');
@@ -628,6 +629,7 @@ export async function executeJob(job){
   if(artifactTemporary&&!publishedBackup&&journal?.state!=='authenticated')await removeFile(artifactTemporary).catch(()=>{});
   const recovery=site.config.kind!=='static' && contacted && !['source_ready','packing'].includes(remoteStage) && !(remoteStage==='preflight'&&error.remoteReported);
   const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let details={};try{details=JSON.parse(row?.details||'{}');}catch{}
+  if(!recovery)delete details.serverAddresses;
   details.failure={at:now(),lastStage:remoteStage,errorType:error.name||'Error',remoteReported:!!error.remoteReported};
   if(error instanceof ChainIntegrityError){details.failure.code='chain_inconsistent';details.failure.chainCheck=error.reason;setForceFull(site.id,FORCE.inconsistent);audit('worker','backup.incremental_inconsistent',site.id,{job:job.id,reason:error.reason});}
   const cause=error.cause;if(cause&&typeof cause==='object')details.failure.cause={type:String(cause.name||'Error').slice(0,60),...(cause.code!=null?{code:String(cause.code).slice(0,40)}:{}),...(cause.level?{level:String(cause.level).slice(0,40)}:{}),message:String(cause.message||'').replace(/\/[^\s'"]+/g,'[path]').slice(0,240)};
@@ -657,12 +659,12 @@ export function recheckLockedSite(siteId,due){
  let details={};try{details=JSON.parse(job.details||'{}');}catch{}
  if(details.recoveryCheck?.due===due)return null;
  rechecking.add(job.id);
- const record=check=>{const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let current={};try{current=JSON.parse(row?.details||'{}');}catch{}current.recoveryCheck=check;db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(current),job.id);};
+ const record=check=>db.prepare("UPDATE jobs SET details=json_set(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.recoveryCheck',json(?)) WHERE id=? AND status='recovery_required'").run(JSON.stringify(check),job.id);
  return verifyRecovery(job).then(()=>{
   record({due,at:now(),passed:true});
   if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required' AND "+LOCK_NOT_USED).run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
   return true;
- },error=>{record({due,at:now(),passed:false,reason:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
+ },error=>{record({due,at:now(),passed:false,reason:error?.level==='client-socket'?`DockNest could not connect to the server (${error.code}).`:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
 }
 const pausedSchedules=new Map();
 const pausedBefore=(siteId,reason)=>Boolean(db.prepare("SELECT 1 FROM audit_events WHERE action='schedule.invalid' AND target=? AND json_extract(detail,'$.reason')=? AND created_at>=COALESCE((SELECT MAX(created_at) FROM audit_events WHERE action='policy.update' AND target=?),'')").get(siteId,reason,siteId));

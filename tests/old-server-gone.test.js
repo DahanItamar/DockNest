@@ -3,7 +3,7 @@ import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -25,6 +25,9 @@ const detect = await import('../src/alerts/detect.js');
 const { hostResolver } = await import('../src/domains/check.js');
 const { backupFilename } = await import('../src/backup-layout.js');
 const { edge, goneLimits } = await import('../src/old-server-gone.js');
+const { recordDockLocation } = await import('../src/dock-location.js');
+const { connect } = await import('../src/ssh.js');
+const DOCK = 'abcdef012345', hostname = os.hostname;
 const realEdge = { ...edge };
 Object.assign(goneLimits, { tryMs: 40, retryMs: 5, lookupMs: 200, answerMs: 2000 });
 
@@ -55,7 +58,8 @@ const stamp = () => new Date().toISOString();
 let network, connects, hostKeyChanged, sequence = 0;
 const silent = async ms => { await wait(ms); return 'silent'; };
 beforeEach(() => {
-  network = {}; connects = []; hostKeyChanged = false; targetAsked = 0; targetAnswers = () => true;
+  network = {}; connects = []; hostKeyChanged = false; targetAsked = 0; targetAnswers = () => true; os.hostname = hostname;
+  db.exec("DELETE FROM storage_targets; DELETE FROM settings WHERE key LIKE 'domain_routes:%' OR key='docknest_location'");
   edge.lookup = async host => { if (network[host] instanceof Error) throw network[host]; return Array.isArray(network[host]) ? network[host] : [host]; };
   edge.connect = async (address, port, ms) => { connects.push(`${address}:${port}`); return (network[`${address}:${port}`] ?? network[address] ?? silent)(ms); };
   edge.rebuilt = async () => hostKeyChanged;
@@ -352,14 +356,193 @@ test('a restore that DockNest was stopped in has to be reviewed before another o
 });
 
 test('Review recovery of a server that cannot be reached says what an administrator can do', async () => {
-  const fixture = await lockedApp(), original = engine.transport.remote, review = () => admin('POST', `/jobs/${fixture.lock}/recovery`, { confirmation: fixture.name, reviewedRemoteRecovery: true });
+  const fixture = await lockedApp(), original = engine.transport.remote, review = (by = admin) => by('POST', `/jobs/${fixture.lock}/recovery`, { confirmation: fixture.name, reviewedRemoteRecovery: true });
   try {
     engine.transport.remote = async () => { throw Object.assign(new Error('Timed out while waiting for handshake'), { level: 'client-timeout' }); };
     const lost = await review();
     assert.equal(lost.status, 422); assert.match(lost.body.error, /^DockNest could not connect to Old host \(Timed out while waiting for handshake\)\. The app stays locked\. If the server is gone for good, an administrator can open Backups and choose Restore to another server/);
+    engine.transport.remote = async () => { throw Object.assign(new Error('connect ETIMEDOUT 198.51.100.77:22'), { code: 'ETIMEDOUT', level: 'client-socket' }); };
+    assert.match((await review()).body.error, /198\.51\.100\.77/);
+    const seen = (await review(operator)).body.error;
+    assert.match(seen, /^DockNest could not connect to Old host\. The app stays locked\./); assert.doesNotMatch(seen, /198\.51/);
+    assert.equal(await engine.recheckLockedSite(fixture.siteId, '2026-12-25T02:00:00.000Z'), false);
+    assert.equal(job(fixture.lock).details.recoveryCheck.reason, 'DockNest could not connect to the server (ETIMEDOUT).');
     engine.transport.remote = async () => { throw Object.assign(new Error('Application health has not recovered'), { remoteReported: true }); };
     assert.equal((await review()).body.error, 'Application health has not recovered');
   } finally { engine.transport.remote = original; }
+});
+
+const editServer = async (serverId, change) => {
+  const row = db.prepare('SELECT * FROM servers WHERE id=?').get(serverId), result = await admin('PATCH', '/servers/' + serverId, { name: row.name, host: row.host, port: row.port, username: row.username, hostKey: row.host_key, ...change });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+};
+const scan = (serverId, ...addresses) => db.prepare('INSERT INTO settings VALUES(?,?)').run('domain_routes:' + serverId, JSON.stringify({ format: 1, addresses, routes: [], notUnderstood: [], proxies: [], containers: [], incomplete: false }));
+const remoteTarget = (address = '2d00::2') => { network['127.0.0.1'] = [address]; return target(); };
+const addStorage = (name, host, port) => db.prepare("INSERT INTO storage_targets(id,name,host,port,username,host_key,auth_type,credential,root,capacity_bytes,status,created_at) VALUES(?,?,?,?,'u',?,'password','synthetic','/backups',0,'connected',?)").run(randomUUID(), name, host, port, randomBytes(32).toString('hex'), stamp());
+async function exposed(fixture, secret) {
+  for (const by of [admin, operator]) for (const route of ['/state', '/jobs', '/jobs/' + fixture.lock, '/audit', '/backups', '/restores']) {
+    const text = JSON.stringify((await by('GET', route)).body);
+    assert.ok(!text.includes(secret) && !text.includes('serverAddresses') && !text.includes('server_addresses'), route);
+  }
+}
+
+test('an address that the old server had when it was locked still counts after an edit', async () => {
+  const fixture = await lockedApp({ old: server('Old host', { host: '198.51.100.40', port: 2222 }) });
+  network['198.51.100.40:2222'] = async () => 'answered';
+  await editServer(fixture.old, { host: '198.51.100.41' });
+  await editServer(fixture.old, { host: '198.51.100.42', port: 22 });
+  const body = await refused(fixture, {}, 409, /^Old host answered at an earlier address, so it is not gone\./);
+  assert.doesNotMatch(JSON.stringify(body), /198\.51/);
+  await exposed(fixture, '198.51.100.40'); await exposed(fixture, '198.51.100.41');
+  delete network['198.51.100.40:2222'];
+  assert.equal((await restore(fixture)).status, 202, 'all addresses are silent');
+  assert.ok(['198.51.100.40:2222', '198.51.100.41:2222', '198.51.100.42:22'].every(place => connects.includes(place)));
+  await editServer(fixture.old, { host: '198.51.100.43' });
+  network['198.51.100.42:22'] = async () => 'answered';
+  assert.match((await runRestore()).error, /^Old host answered at an earlier address/, 'an edit while the restore waits');
+});
+
+test('only the locked apps of an edited server keep its earlier address', async () => {
+  const fixture = await lockedApp(), other = await lockedApp({ spare: fixture.spare }), done = addJob(fixture.siteId, 'failed');
+  await editServer(fixture.old, { name: 'Renamed' });
+  assert.equal(job(fixture.lock).details.serverAddresses, undefined, 'a new name is no new address');
+  await editServer(fixture.old, { port: 2200 });
+  assert.equal(job(fixture.lock).details.serverAddresses.length, 1);
+  for (const jobId of [other.lock, done]) assert.equal(job(jobId).details.serverAddresses, undefined);
+});
+
+test('a backup records the address it connected to, and a DNS change does not hide it', async () => {
+  network['old.example.invalid'] = ['198.51.100.50'];
+  const old = server('Old host', { host: 'old.example.invalid', port: 2022 }), site = addSite(old), fixture = { ...site, old, spare: target(), backupId: await publish(site.siteId) };
+  const original = engine.transport.remote, run = async (stage, error) => {
+    fixture.lock = addJob(site.siteId, 'running');
+    let during;
+    engine.transport.remote = async (row, request, onStage) => {
+      row.onAddress?.('198.51.100.50');
+      if (request.operation === 'plan') return { fingerprint: 'f' };
+      during = job(fixture.lock).details.serverAddresses; onStage(stage); throw error;
+    };
+    try { await engine.executeJob(db.prepare('SELECT * FROM jobs WHERE id=?').get(fixture.lock)); } finally { engine.transport.remote = original; }
+    assert.deepEqual(during?.map(({ host, port, address }) => [host, port, address]), [['old.example.invalid', 2022, null], ['old.example.invalid', 2022, '198.51.100.50']]);
+    return job(fixture.lock);
+  };
+  const plain = await run('packing', new Error('Disk full'));
+  assert.equal(plain.status, 'failed'); assert.equal(plain.details.serverAddresses, undefined, 'only a lock keeps it');
+  const locked = await run('stopping', new Error('Connection lost'));
+  assert.equal(locked.status, 'recovery_required'); assert.equal(locked.details.serverAddresses.length, 2);
+  await exposed(fixture, '198.51.100.50');
+  network['old.example.invalid'] = ['198.51.100.51']; network['198.51.100.50:2022'] = async () => 'answered';
+  await refused(fixture, {}, 409, /^Old host answered at an earlier address/);
+  await editServer(old, { host: '198.51.100.51' });
+  network['old.example.invalid'] = Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' });
+  await refused(fixture, {}, 409, /^Old host answered at an earlier address/);
+  delete network['198.51.100.50:2022'];
+  assert.equal((await restore(fixture)).status, 202, 'a deleted name whose address is known does not block');
+  await runRestore();
+});
+
+test('an earlier name that DockNest cannot look up and has no address for refuses', async () => {
+  network['old.example.invalid'] = ['198.51.100.60'];
+  const fixture = await lockedApp({ old: server('Old host', { host: 'old.example.invalid' }) });
+  await editServer(fixture.old, { host: '198.51.100.61' });
+  network['old.example.invalid'] = [];
+  const body = await refused(fixture, {}, 409, /could not look up an earlier address of Old host/);
+  assert.doesNotMatch(body.error, /example\.invalid|198\.51/);
+});
+
+test('the SSH connection reports the address it really reached', async () => {
+  const reached = [], client = await connect({ host: 'localhost', port: targetPort, username: 'root', private_key: seal(keys.private), host_key: hostKey, onAddress: address => reached.push(address) });
+  client.end();
+  assert.deepEqual(reached, ['127.0.0.1']);
+});
+
+test('the server that DockNest runs on is not gone, also under a second entry', async () => {
+  os.hostname = () => DOCK;
+  const fixture = await lockedApp(), key = db.prepare('SELECT host_key FROM servers WHERE id=?').get(fixture.old).host_key;
+  recordDockLocation(fixture.old, [{ id: DOCK + '0'.repeat(52) }]);
+  await refused(fixture, {}, 409, /^DockNest itself runs on Old host, so that server is not gone\. Nothing was restored\./);
+  db.exec("DELETE FROM settings WHERE key='docknest_location'");
+  recordDockLocation(server('Old over VPN', { key }), [{ id: DOCK + '0'.repeat(52) }]);
+  await refused(fixture, {}, 409, /^DockNest itself runs on Old host/);
+  db.exec("DELETE FROM settings WHERE key='docknest_location'");
+  recordDockLocation(fixture.spare, [{ id: DOCK + '0'.repeat(52) }]);
+  assert.equal((await restore(fixture)).status, 202, 'DockNest on another server');
+  await runRestore();
+});
+
+test('two remote servers need nothing else: the new server proves the connection', async () => {
+  const fixture = await lockedApp({ old: server('Old host', { host: '2d00::1' }), spare: remoteTarget() });
+  server('Office', { host: '192.168.1.9' });
+  assert.deepEqual((await admin('POST', `/backups/${fixture.backupId}/restore-plan`, { serverId: fixture.spare })).body.connectionChecked, true);
+  assert.equal((await restore(fixture)).status, 202);
+  assert.ok(connects.every(place => place === '2d00::1:22'), 'nothing else is contacted');
+  assert.equal((await runRestore()).status, 'completed');
+});
+
+test('when the new server is on another network, a registered server or storage has to prove the connection', async () => {
+  const plan = async (fixture, by = admin) => (await by('POST', `/backups/${fixture.backupId}/restore-plan`, { serverId: fixture.spare })).body.connectionChecked;
+  const fixture = await lockedApp({ old: server('Old host', { host: '2d00::1' }), spare: remoteTarget('192.168.1.2') }), doubt = /outside the network of Spare answered, so the problem may be the connection of DockNest itself\. Nothing was restored/;
+  assert.equal(await plan(fixture), false); assert.equal(await plan(fixture, operator), undefined);
+  assert.equal((await restore(fixture)).status, 202, 'nothing is registered that could prove it');
+  await runRestore();
+  server('Neighbour', { host: '192.168.1.3' }); network['192.168.1.3'] = async () => 'open';
+  assert.equal(await plan(fixture), false, 'a server on the same network proves nothing');
+  const witness = server('Remote', { host: '2d00::3', port: 2200 });
+  assert.equal(await plan(fixture), true);
+  await refused(fixture, {}, 409, doubt);
+  network['2d00::3:2200'] = async () => 'answered';
+  await refused(fixture, {}, 409, doubt);
+  network['2d00::3:2200'] = async () => 'open';
+  assert.equal((await restore(fixture)).status, 202);
+  assert.equal((await runRestore()).status, 'completed');
+  let asked = 0; network['2d00::3:2200'] = async () => (++asked === 1 ? 'open' : 'silent');
+  await refused(fixture, {}, 409, doubt);
+  db.prepare('UPDATE servers SET host=? WHERE id=?').run('remote.example.invalid', witness); network['remote.example.invalid'] = [];
+  await refused(fixture, {}, 409, doubt);
+  addStorage('Offsite', '1.1.1.1', 2300); network['1.1.1.1:2300'] = async () => 'open';
+  assert.equal((await restore(fixture)).status, 202, 'a storage counts too');
+  await runRestore();
+  network['2d00::1'] = async () => 'answered'; network['1.1.1.1:2300'] = async () => 'silent';
+  await refused(fixture, {}, 409, /^Old host answered/);
+});
+
+test('an old server on a private network is never fully double-checked', async () => {
+  const fixture = await lockedApp({ old: server('Old host', { host: '10.8.0.3' }), spare: remoteTarget('192.168.1.2') });
+  server('Remote', { host: '2d00::3' }); network['2d00::3'] = async () => 'open';
+  assert.equal((await admin('POST', `/backups/${fixture.backupId}/restore-plan`, { serverId: fixture.spare })).body.connectionChecked, false);
+  assert.equal((await restore(fixture)).status, 202);
+  await runRestore();
+});
+
+test('two machines are told apart only with different host keys and a clear difference in their addresses', async () => {
+  const make = async ({ host = '2d00::1', port = 22, here = '2d00::2', key, oldScan = [], spareScan = [] }) => {
+    const fixture = await lockedApp({ old: server('Old host', { host, port, key }), spare: remoteTarget(here) });
+    if (oldScan.length) scan(fixture.old, ...oldScan);
+    if (spareScan.length) scan(fixture.spare, ...spareScan);
+    return fixture;
+  };
+  const allowed = {
+    'the same private address in two networks': { oldScan: ['2d00::1', '192.168.1.5'], spareScan: ['2d00::2', '192.168.1.5'] },
+    'two servers behind one public address': { host: '2d00::2', port: 2222, oldScan: ['192.168.1.5'], spareScan: ['192.168.1.6'] },
+  };
+  for (const [name, options] of Object.entries(allowed)) {
+    const fixture = await make(options), result = await restore(fixture);
+    assert.equal(result.status, 202, name + ': ' + JSON.stringify(result.body)); await runRestore();
+    db.prepare("UPDATE servers SET host='retired.example.invalid' WHERE id IN (?,?)").run(fixture.old, fixture.spare); db.exec("DELETE FROM settings WHERE key LIKE 'domain_routes:%'");
+  }
+  const same = {
+    'one public address, not scanned': { host: '2d00::2', port: 2222, oldScan: ['192.168.1.5'] },
+    'one public address and one scanned address': { host: '2d00::2', port: 2222, oldScan: ['192.168.1.5'], spareScan: ['192.168.1.5', '10.0.0.4'] },
+    'one public address and one port': { host: '2d00::2', port: targetPort, oldScan: ['192.168.1.5'], spareScan: ['192.168.1.6'] },
+    'the old address is an address of the new server': { oldScan: ['2d00::1'], spareScan: ['2d00::1', '2d00::2'] },
+    'one host key': { key: hostKey, oldScan: ['2d00::1'], spareScan: ['2d00::2'] },
+    'one private address with two ports': { host: '192.168.1.2', port: 2222, here: '192.168.1.2' },
+  };
+  for (const [name, options] of Object.entries(same)) {
+    const fixture = await make(options), result = await restore(fixture);
+    assert.equal(result.status, 409, name); assert.match(result.body.error, /look like the same machine/, name);
+    db.prepare("UPDATE servers SET host='retired.example.invalid',host_key=? WHERE id=?").run('1'.repeat(64), fixture.old); db.prepare("UPDATE servers SET host='retired.example.invalid' WHERE id=?").run(fixture.spare);
+  }
 });
 
 test('the restore alert names the server that got the copy', async () => {
@@ -370,9 +553,9 @@ test('the restore alert names the server that got the copy', async () => {
 });
 
 test('the real probe counts an open and a refused port as an answer', async () => {
-  const open = createServer(socket => socket.destroy()); await new Promise(resolve => open.listen(0, '127.0.0.1', resolve));
+  const open = createServer(socket => socket.destroy()); await new Promise(resolve => open.listen(0, '127.0.0.1', resolve)); open.unref();
   const { port } = open.address();
-  assert.equal(await realEdge.connect('127.0.0.1', port, 2000), 'answered');
+  assert.equal(await realEdge.connect('127.0.0.1', port, 2000), 'open');
   await new Promise(resolve => open.close(resolve));
   assert.equal(await realEdge.connect('127.0.0.1', port, 5000), 'answered');
   const row = { host: '127.0.0.1', port: targetPort, username: 'root', private_key: seal(keys.private) };

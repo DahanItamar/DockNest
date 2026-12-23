@@ -16,7 +16,7 @@ import { runbookRoutes } from './runbook/routes.js';
 import { mapGroupRoutes, groupFlags } from './map-groups.js';
 import { appNoteRoutes, noteFlags } from './app-notes.js';
 import { appBackupStates } from './app-backup-state.js';
-import { startOldServerCheck } from './old-server-gone.js';
+import { startOldServerCheck, keepServerAddress, connectionChecked } from './old-server-gone.js';
 import { nothingSent } from './lost-connection.js';
 import { LISTED_BACKUPS, listedJobs, backupFilters, backupAppTotals } from './history-lists.js';
 import { clientRoutes } from './reports/routes.js';
@@ -54,7 +54,7 @@ import { access } from './access.js';
 import { prepareServerKey, serverReportCommand } from './server-onboarding.js';
 import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
 import { backupVerification, backupVerifications } from './recovery-evidence.js';
-import { installBootRecovery, bootRecoveryStatus, requireNotMoving, requireNoRecovery, discardIncrementalState } from './engine.js';
+import { installBootRecovery, bootRecoveryStatus, requireNotMoving, requireNoRecovery, lockedSite, discardIncrementalState } from './engine.js';
 import { normalizeDomain } from '../shared/domains.js';
 import { ENGINE_IDS, SQL_ENGINE_IDS, engineCheckField, engineCapabilities } from '../shared/database-engines.js';
 import { coverageConflict } from './site-coverage.js';
@@ -294,9 +294,13 @@ app.patch('/api/servers/:id', requireAdmin, (req, res) => {
   const previous = getServer(req.params.id);
   const data = serverSchema.extend({ note:z.string().trim().max(200).optional(), privateKey: serverSchema.shape.privateKey.optional(), hostKeyConfirmation: z.literal(true).optional() }).parse(req.body);
   if (fingerprint(data.hostKey) !== previous.host_key && !data.hostKeyConfirmation) return res.status(409).json({ error: 'SSH host key changed. Verify the new fingerprint independently and explicitly confirm the change.' });
-  db.prepare("UPDATE servers SET name=?,note=?,host=?,port=?,username=?,private_key=?,host_key=?,status='unchecked',capabilities=NULL WHERE id=?").run(data.name, data.note??previous.note, data.host, data.port, data.username, data.privateKey ? seal(data.privateKey) : previous.private_key, fingerprint(data.hostKey), previous.id);
+  const hostChanged = data.host !== previous.host || fingerprint(data.hostKey) !== previous.host_key;
+  transaction(() => {
+    db.prepare("UPDATE servers SET name=?,note=?,host=?,port=?,username=?,private_key=?,host_key=?,status='unchecked',capabilities=NULL WHERE id=?").run(data.name, data.note??previous.note, data.host, data.port, data.username, data.privateKey ? seal(data.privateKey) : previous.private_key, fingerprint(data.hostKey), previous.id);
+    if (hostChanged || data.port !== previous.port) keepServerAddress(previous);
+  });
   forgetRuntime(previous.id);
-  if (data.host !== previous.host || fingerprint(data.hostKey) !== previous.host_key) { forgetRouting(previous.id); forgetDockLocation(previous.id); }
+  if (hostChanged) { forgetRouting(previous.id); forgetDockLocation(previous.id); }
   audit(req.user.id, 'server.update', previous.id); res.json(safeServer(getServer(previous.id)));
 });
 app.post('/api/servers/:id/install', requireAdmin, requireRecentAuth, rateLimit('server-install', 10, 10 * 60_000), async (req, res) => {
@@ -506,7 +510,8 @@ app.post('/api/jobs/:id/recovery', async (req, res) => {
   const data = z.object({ confirmation: z.string(), reviewedRemoteRecovery: z.literal(true) }).parse(req.body);
   if (data.confirmation !== site.name || job.status !== 'recovery_required') return res.status(409).json({ error: 'Confirm the app name and review its remote recovery before acknowledging.' });
   const result = await verifyRecovery(job).catch(error => {
-    if (job.type === 'backup' && nothingSent(error)) error.message = `DockNest could not connect to ${getServer(site.server_id).name} (${error.message}). The app stays locked. If the server is gone for good, an administrator can open Backups and choose Restore to another server in the menu of a backup.`;
+    if (job.type === 'backup' && nothingSent(error)) error.message = `DockNest could not connect to ${getServer(site.server_id).name}${req.user.role === 'admin' ? ` (${error.message})` : ''}. The app stays locked. If the server is gone for good, an administrator can open Backups and choose Restore to another server in the menu of a backup.`;
+    else if (nothingSent(error) && req.user.role !== 'admin') error.message = 'DockNest could not connect to the server. The app stays locked.';
     throw error;
   });
   if(job.type==='restore'){
@@ -596,7 +601,8 @@ const sourceRefusal = error => { if (error.code === 'source_unavailable') throw 
 app.post('/api/backups/:id/restore-plan', async (req, res) => {
   const data = z.object({ serverId: z.uuid(), mode: z.enum(['copy', 'new-copy', 'replace']).default('copy'), mappings: z.record(z.string(), z.unknown()).default({}), sourceTargetId: z.string().min(1).max(64).nullable().optional(), runtime: runtimeSchema.optional() }).parse(req.body);
   const plan = await planRestore(req.params.id, { ...data, sourceTargetId: data.sourceTargetId || null, mode: data.mode === 'copy' ? 'new-copy' : data.mode }).catch(sourceRefusal);
-  res.json({ plan, sources: plan.sources, source: plan.source });
+  const { site_id: siteId } = db.prepare('SELECT site_id FROM backups WHERE id=?').get(req.params.id), locked = req.user.role === 'admin' && lockedSite(siteId);
+  res.json({ plan, sources: plan.sources, source: plan.source, ...(locked ? { connectionChecked: await connectionChecked(siteId, data.serverId) } : {}) });
 });
 app.post('/api/backups/:id/restore', async (req, res) => {
   const data = z.object({ plan: z.object({ serverId: z.uuid(), mode: z.string(), mappings: z.record(z.string(), z.unknown()).default({}) }).passthrough(), confirmation: z.string(), sourceTargetId: z.string().min(1).max(64).nullable().optional(), oldServerGone: z.literal(true).optional() }).parse(req.body);

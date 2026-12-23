@@ -22,6 +22,7 @@ export function parse(row) {
   for (const field of ['config','manifest','results','details','capabilities','plan','detail']) {
     if (typeof result[field] === 'string') { try { result[field] = JSON.parse(result[field]); } catch {  } }
   }
+  if (result.details?.serverAddresses) { const { serverAddresses: _addresses, ...details } = result.details; result.details = details; }
   return result;
 }
 export function audit(actor, action, target = null, detail = {}) {

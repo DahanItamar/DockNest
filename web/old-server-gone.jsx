@@ -3,8 +3,9 @@ import {AlertPanel} from './system.jsx';
 
 export const goneServerOf=(site,state,user)=>user?.role==='admin'&&site&&state?.locked&&state.attentionJob?.type==='backup'&&!state.attentionJob.details?.moveId?site.serverId:null;
 
-export function OldServerGone({app,server,confirm}){
- return <><AlertPanel variant="warning" title="Restore without the old server"><bdi>{app}</bdi> is locked because a backup stopped on <bdi>{server}</bdi>. Restore it to another server only if <bdi>{server}</bdi> is gone. The restored copy starts without public access. If <bdi>{server}</bdi> was only disconnected and comes back, <bdi>{app}</bdi> could run in two places. The old copy stays locked until Review recovery.</AlertPanel>
+export function OldServerGone({app,server,confirm,unproven}){
+ return <><div className="old-server-notes"><AlertPanel variant="warning" title="Restore without the old server"><bdi>{app}</bdi> is locked because a backup stopped on <bdi>{server}</bdi>. Restore it to another server only if <bdi>{server}</bdi> is gone. The restored copy starts without public access. If <bdi>{server}</bdi> was only disconnected and comes back, <bdi>{app}</bdi> could run in two places. The old copy stays locked until Review recovery.</AlertPanel>
+  {confirm&&unproven&&<AlertPanel variant="warning" title="DockNest could not double-check its own connection">If the internet or VPN connection of DockNest is down, <bdi>{server}</bdi> can look gone while it still runs. Make sure in another way that <bdi>{server}</bdi> is gone, for example in the console of its provider.</AlertPanel>}</div>
   {confirm&&<label className="check"><input type="checkbox" name="oldServerGone" required/> <span>I confirm that <bdi>{server}</bdi> is gone</span></label>}</>;
 }
 

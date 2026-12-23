@@ -37,10 +37,17 @@ server is gone for good, an administrator can still restore the app with DockNes
 2. Choose the new server and prepare the plan.
 3. Tick that the old server is gone, type the app name and choose **Confirm restore**.
 
-DockNest then checks by itself. It tries every address of the old server at least twice, also under any other
-entry it has for the same machine, and it signs in to the new server to make sure that its own connection works. It
-restores only when the old server gives no answer at all. A refused connection, a changed SSH host key or a failed name
-lookup is not proof, so DockNest refuses and says why. It checks again just before the restore starts.
+DockNest then checks by itself. It tries every address of the old server at least twice: the current one, the one the
+stopped backup used, earlier ones from before an edit, and any other entry it has for the same machine. It also signs in
+to the new server. It restores only when the old server gives no answer at all. A refused connection, a changed SSH host
+key or a failed name lookup is not proof, so DockNest refuses and says why. It checks again just before the restore
+starts. The server that DockNest itself runs on never counts as gone.
+
+When both servers have a public address, the answer of the new server shows that the connection of DockNest works.
+Otherwise another server or storage destination that is registered in DockNest, on another network than the new server,
+has to accept a connection during the check. When none of them does, DockNest refuses. When none is registered, or when
+the old server is on a private network of its own, the dialog says that DockNest could not double-check its connection.
+Google Drive, OneDrive and Dropbox are not used for this.
 
 - **The copy** starts isolated, without public access. You make it public yourself, and add it as a new app.
 - **The old app stays locked,** also when the restore fails and after DockNest restarts. DockNest does not unlock it by
@@ -48,10 +55,17 @@ lookup is not proof, so DockNest refuses and says why. It checks again just befo
   its own, so make sure that only one copy is in use. Unlocking also starts scheduled backups of the old copy again.
 - **Trying again** is possible after a failed or a finished restore. Every restore needs the confirmation and the check
   again, and makes its own copy. A restore that was interrupted needs **Review recovery** first.
-- **What the check cannot see:** a running server whose firewall silently drops SSH looks the same as a dead one. So
-  does a server on another network when only the way to that network is down. Make sure yourself.
+- **What the check cannot see:** a running server whose firewall silently drops SSH, or rejects it with "host
+  prohibited", looks the same as a dead one. So does a server on a private network when only the way to that network is
+  down. A lock from an older version of DockNest does not know the address behind a DNS name that was changed later.
+  Make sure yourself.
+- **What counts as an answer:** a router or firewall that refuses the connection for a dead server counts as an answer,
+  so DockNest does not restore. Use the steps below.
+- **Two servers that look like one:** servers behind one public address need different ports and different SSH host keys,
+  and DockNest must know the addresses of both from an earlier scan. Otherwise they count as the same machine.
 - **Not covered:** a server rebuilt at the same address, an app locked by a move or by an interrupted restore, and
-  removing the locked app. For a rebuilt server, use the steps below.
+  removing the locked app. For a rebuilt server, use the steps below. If the new server also dies during the restore,
+  the interrupted restore cannot be reviewed; use the steps in the Recovery Guide.
 
 ## Restoring an incremental chain
 

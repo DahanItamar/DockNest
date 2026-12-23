@@ -90,8 +90,7 @@ export function detectStillLocked(at = Date.now()) {
     if (!tier) continue;
     let details = {}; try { details = JSON.parse(job.details || '{}'); } catch {  }
     if ((details.lockReminder ?? 0) >= tier) continue;
-    details.lockReminder = tier;
-    db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(details), job.id);
+    db.prepare("UPDATE jobs SET details=json_set(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.lockReminder',?) WHERE id=? AND status='recovery_required'").run(tier, job.id);
     count += emit({ type: 'backup.failed', code: 'still_locked', lockedHours: tier, key: `occ:locked:${job.id}:${tier}`, jobId: job.id, siteId: job.site_id, serverId: job.server_id, timeZone: zoneFor(job.site_id), siteName: job.site, serverName: job.server }, { at });
   }
   return count;

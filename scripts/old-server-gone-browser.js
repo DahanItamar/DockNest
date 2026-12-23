@@ -14,11 +14,11 @@ try{
  for(const width of [1440,390]){
   const phone=width===390,page=await browser.newPage({viewport:{width,height:phone?844:1100},reducedMotion:'reduce'}),errors=[],sent=[];
   const state={servers,sites:[site('shop',NAME),site('blog','Blog')],policies:[],audit:[],storage:{used:0,total:1e12},backups:[backup(BACKUP,'shop'),backup('backup-blog','blog')],jobs:[lock],backupStates:{shop:appState(lock),blog:appState(null)}};
-  let role='admin',answer,release;
+  let role='admin',answer,release,connectionChecked=true;
   const MOCKS={
    'auth/status':()=>({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+3600000}}),
    'auth/activity':()=>({json:{}}),'updates/progress':()=>({json:{}}),state:()=>({json:state}),'restore-tests/summary':()=>({json:{sites:[]}}),'storage-checks':()=>({json:idleStorageCheck}),
-   [`backups/${BACKUP}/restore-plan`]:()=>({json:{plan:{serverId:'spare',mode:'new-copy',mappings:{},executable:true,blockers:[],warnings:[]},sources:[],source:null}}),
+   [`backups/${BACKUP}/restore-plan`]:()=>({json:{plan:{serverId:'spare',mode:'new-copy',mappings:{},executable:true,blockers:[],warnings:[]},sources:[],source:null,...(connectionChecked===null?{}:{connectionChecked})}}),
    [`backups/${BACKUP}/restore`]:async()=>{await new Promise(resolve=>{release=resolve;});return answer;},
   };
   page.on('pageerror',error=>errors.push(error.message));
@@ -48,7 +48,10 @@ try{
   assert.equal(await dialog.locator('.alert-warning bdi').first().innerText(),NAME);
   assert.match(await dialog.innerText(),/starts without public access.*could run in two places\. The old copy stays locked until Review recovery\./s);
   assert.deepEqual(await dialog.getByLabel('Target server').locator('option').allInnerTexts(),['Spare host'],'the old server is not a target');
-  await dialog.getByRole('button',{name:'Prepare restore plan'}).click();
+  const doubt=dialog.getByText('DockNest could not double-check its own connection'),prepare=()=>dialog.getByRole('button',{name:'Prepare restore plan'}).click();
+  await prepare();await dialog.getByRole('checkbox',{name:'I confirm that Main host is gone'}).waitFor();
+  assert.equal(await doubt.count(),0,'a proven connection needs no extra words');
+  for(const value of [null,false]){connectionChecked=value;await dialog.getByRole('button',{name:'Cancel'}).click();await openDialog();assert.equal(await doubt.count(),0);await prepare();await doubt.waitFor();}
   const confirm=dialog.getByRole('checkbox',{name:'I confirm that Main host is gone'}),field=dialog.getByLabel('Type the app name to confirm: '+NAME),go=dialog.getByRole('button',{name:'Confirm restore'});
   await field.fill(NAME);await go.click();
   assert.equal(sent.filter(([name])=>name.endsWith('/restore')).length,0,'nothing is sent before the server is confirmed gone');

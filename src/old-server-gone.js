@@ -3,7 +3,10 @@ import { lookup } from 'node:dns/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { db } from './db.js';
 import { connect, remote } from './ssh.js';
-import { canonicalAddress } from './alerts/addresses.js';
+import { config } from './config.js';
+import { canonicalAddress, classify } from './alerts/addresses.js';
+import { dockLocation } from './dock-location.js';
+import { routingOf } from './domains/facts.js';
 import { readPlaces } from './impact/places.js';
 
 export const goneLimits = { tries: 2, tryMs: 7000, retryMs: 1000, lookupMs: 5000, answerMs: 20_000 };
@@ -13,13 +16,23 @@ export const edge = {
   lookup: async host => (await lookup(host, { all: true })).map(entry => entry.address),
   connect: (host, port, timeoutMs) => new Promise(resolve => {
     const socket = net.connect({ host, port }), done = state => { clearTimeout(timer); socket.destroy(); resolve(state); }, timer = setTimeout(done, timeoutMs, 'silent');
-    socket.on('connect', () => done('answered')).on('error', error => done(stateOf(error)));
+    socket.on('connect', () => done('open')).on('error', error => done(stateOf(error)));
   }),
   rebuilt: server => connect(server, { readyTimeout: 5000 }).then(client => { client.end(); return false; }, error => Boolean(error?.hostKeyRejected)),
 };
 
 const refuse = (message, extra = {}) => { throw Object.assign(new Error(message), { status: 409, code: 'server_not_gone', ...extra }); };
 const serverRow = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId) ?? refuse('Server not found', { status: 404 });
+const keep = "UPDATE jobs SET details=json_set(COALESCE(details,'{}'),";
+export function recordServerAddresses(jobId, { host, port, host_key: hostKey }) {
+  const known = [];
+  return address => {
+    if (known.some(entry => entry.address === address)) return;
+    known.push({ host, port, hostKey, address });
+    db.prepare(`${keep}'$.serverAddresses',json(?)) WHERE id=? AND status='running'`).run(JSON.stringify(known), jobId);
+  };
+}
+export const keepServerAddress = ({ id, host, port, host_key: hostKey }) => db.prepare(`${keep}'$.serverAddresses[#]',json(?)) WHERE status='recovery_required' AND site_id IN (SELECT id FROM sites WHERE server_id=?)`).run(JSON.stringify({ host, port, hostKey, address: null }), id);
 const usedBy = job => `EXISTS(SELECT 1 FROM jobs r,json_each(r.details,'$.oldServerGone.locks') l WHERE r.type='restore' AND r.site_id=${job}.site_id AND l.value=${job}.id)`;
 export const LOCK_NOT_USED = `NOT ${usedBy('jobs')}`;
 export const lockUsed = jobId => Boolean(db.prepare(`SELECT 1 FROM jobs WHERE id=? AND ${usedBy('jobs')}`).get(jobId));
@@ -42,11 +55,7 @@ async function requireAnswer(server) {
   try { await Promise.race([remote(server, { operation: 'test' }, undefined, undefined, { signal: stop }), late]); }
   catch { refuse(`${server.name} did not answer DockNest, so the problem may be the connection of DockNest itself. Nothing was restored. Open Servers and test the connection to ${server.name}, then try again.`); }
 }
-async function addressesOf(server) {
-  const found = await Promise.race([edge.lookup(server.host).catch(() => []), wait(goneLimits.lookupMs, [], { ref: false })]);
-  if (!found.length) refuse(`DockNest could not look up the address of ${server.name}, so it cannot tell whether the old server is gone. Nothing was restored. Check the DNS that DockNest uses, then try again.`);
-  return [...new Set(found)];
-}
+const lookUp = host => Promise.race([edge.lookup(host).catch(() => []), wait(goneLimits.lookupMs, [], { ref: false })]);
 async function attempt(address, port) {
   for (const end = performance.now() + goneLimits.tryMs; ;) {
     const state = await edge.connect(address, port, Math.max(1, end - performance.now())), left = end - performance.now();
@@ -63,26 +72,73 @@ async function probe(address, port) {
 }
 const plain = address => canonicalAddress(address) ?? address;
 const share = (one, other) => [...one].some(value => other.has(value));
-async function machinesOf(old, target) {
-  if (old.id === target.id) refuse(`${old.name} is the server this app was on. Choose another server.`);
-  const { machines } = await readPlaces(), find = server => machines.find(machine => machine.ids.includes(server.id)) ?? refuse('The list of servers changed while DockNest was checking. Try again.');
-  const there = find(old), here = find(target);
-  const same = () => refuse(`${target.name} and ${old.name} look like the same machine: they share an address or an SSH host key. Choose another server.`);
-  if (there === here || share(there.hostKeys, here.hostKeys)) same();
-  const entries = machines.filter(machine => share(machine.hostKeys, there.hostKeys)).flatMap(machine => machine.ids).map(serverRow);
-  const [taken, ...found] = await Promise.all([target, ...entries].map(addressesOf));
-  if (share(found.flat().map(plain), new Set(taken.map(plain)))) same();
-  return entries.flatMap((server, index) => found[index].map(address => ({ server, address })));
+const isPublic = address => classify(address) === 'public';
+function entryOf(server, { host, port, hostKey }, found, scanned, earlier = false) {
+  const dialed = new Set(found.map(plain));
+  return { server, host, port: port || 22, hostKey: hostKey.toLowerCase(), found: [...new Set(found)], dialed, scanned, public: new Set([...dialed, ...scanned].filter(isPublic)), earlier };
 }
+const scannedOf = serverId => new Set((routingOf(serverId)?.addresses ?? []).map(plain).filter(address => classify(address) !== 'refused'));
+const currentEntry = async server => entryOf(server, { ...server, hostKey: server.host_key }, await lookUp(server.host), scannedOf(server.id));
+async function earlierEntries(siteId, old) {
+  const kept = db.prepare("SELECT DISTINCT a.value FROM jobs j,json_each(j.details,'$.serverAddresses') a WHERE j.site_id=? AND j.type='backup' AND j.status='recovery_required'").all(siteId).map(row => JSON.parse(row.value));
+  const entries = await Promise.all(kept.map(async place => {
+    const found = place.address ? [place.address] : await lookUp(place.host);
+    if (!found.length && !kept.some(({ host, address }) => address && host === place.host)) refuse(`DockNest could not look up an earlier address of ${old.server.name}, so it cannot tell whether the old server is gone. Nothing was restored. Check the DNS that DockNest uses, then try again.`);
+    return entryOf(old.server, place, found, old.scanned, true);
+  }));
+  return entries.filter(entry => entry.found.length);
+}
+function sameMachine(one, other) {
+  if (![one, other].every(entry => /^[0-9a-f]{64}$/.test(entry.hostKey)) || one.hostKey === other.hostKey) return true;
+  if (one.host !== other.host && !share(one.dialed, other.dialed) && !share(one.public, other.public)) return false;
+  return one.port === other.port || !one.scanned.size || !other.scanned.size || share(one.scanned, other.scanned);
+}
+function machineOf(start, entries) {
+  const machine = new Set(start);
+  for (const one of machine) for (const other of entries) if (sameMachine(one, other)) machine.add(other);
+  return [...machine];
+}
+const storagePort = ({ id, webPort }) => webPort ?? (id === 'env' ? config.storage.port
+  : db.prepare("SELECT CASE t.auth_type WHEN 'rclone' THEN COALESCE(json_extract(s.settings,'$.port'),445) ELSE t.port END AS port FROM storage_targets t LEFT JOIN storage_target_settings s ON s.target_id=t.id WHERE t.id=?").get(id)?.port);
+async function survey(siteId, targetId) {
+  const { server_id: oldId } = db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId), { name } = serverRow(oldId);
+  if (oldId === targetId) refuse(`${name} is the server this app was on. Choose another server.`);
+  const target = serverRow(targetId), entries = await Promise.all(db.prepare('SELECT * FROM servers ORDER BY created_at,id').all().map(currentEntry));
+  const entry = serverId => entries.find(({ server }) => server.id === serverId) ?? refuse('The list of servers changed while DockNest was checking. Try again.');
+  const old = entry(oldId), here = entry(targetId), there = machineOf([old, ...await earlierEntries(siteId, old)], entries);
+  if (there.includes(here)) refuse(`${target.name} and ${name} look like the same machine: they share an address or an SSH host key. Choose another server.`);
+  for (const { server, found } of [here, ...there]) if (!found.length) refuse(`DockNest could not look up the address of ${server.name}, so it cannot tell whether the old server is gone. Nothing was restored. Check the DNS that DockNest uses, then try again.`);
+  const dock = entries.find(({ server }) => server.id === dockLocation().serverId);
+  if (there.includes(dock)) refuse(`DockNest itself runs on ${name}, so that server is not gone. Nothing was restored. Choose Review recovery for this app. If DockNest cannot sign in to the server, check SSH there first.`);
+  return { old: old.server, target, there, ...await connectionProof(entries, there, here, dock) };
+}
+async function connectionProof(entries, there, here, dock) {
+  const targetPublic = [...here.dialed].every(isPublic), oldPublic = there.every(({ dialed }) => [...dialed].every(isPublic));
+  if (targetPublic && oldPublic) return { witnesses: [], connectionChecked: true };
+  const near = new Set([...there, ...machineOf([here], entries), ...(dock ? machineOf([dock], entries) : [])]), nearIds = [...near].map(({ server }) => server.id);
+  const storages = [...(await readPlaces()).destinations.values()].filter(({ host, machine }) => host && !machine?.ids.some(serverId => nearIds.includes(serverId)));
+  const known = [...entries.filter(entry => !near.has(entry)), ...await Promise.all(storages.map(async storage => ({ port: storagePort(storage), found: await lookUp(storage.host) })))];
+  const outside = address => classify(plain(address)) === (targetPublic ? 'private' : 'public');
+  const witnesses = known.map(({ port, found }) => ({ port, unknown: !found.length, addresses: found.filter(outside) })).filter(({ unknown, addresses }) => unknown || addresses.length);
+  return { witnesses, connectionChecked: witnesses.length > 0 && (targetPublic || oldPublic) };
+}
+async function requireWitness({ witnesses, target }) {
+  if (!witnesses.length) return;
+  const answers = witnesses.flatMap(({ addresses, port }) => addresses.map(async address => { if (await attempt(address, port) !== 'open') throw new Error('No answer'); }));
+  await Promise.any(answers).catch(() => refuse(`No server or storage outside the network of ${target.name} answered, so the problem may be the connection of DockNest itself. Nothing was restored. Check the internet and VPN connection of DockNest, then try again.`));
+}
+export const connectionChecked = (siteId, targetId) => survey(siteId, targetId).then(result => result.connectionChecked, () => false);
 
 export async function requireOldServerGone(siteId, targetId) {
-  const old = serverRow(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId)?.server_id), target = serverRow(targetId);
-  const places = await machinesOf(old, target), states = await Promise.all(places.map(({ server, address }) => probe(address, server.port || 22)));
-  const answered = places[states.indexOf('answered')]?.server;
-  if (answered && await edge.rebuilt(answered)) refuse(`DockNest found a server at the address of ${old.name}, but its SSH host key is different. It may have been rebuilt. A server answers there, so it does not count as gone, and nothing was restored. The Recovery Guide says how to restore the app without DockNest.`);
-  if (answered) refuse(`${old.name} answered${answered.id === old.id ? '' : ` as ${answered.name}`}, so it is not gone. Nothing was restored. Choose Review recovery for this app. If DockNest cannot sign in to the server, check SSH there first.`);
+  const found = await survey(siteId, targetId), { old, target, there } = found;
+  const places = there.flatMap(entry => entry.found.map(address => ({ ...entry, address }))).filter((place, index, all) => all.findIndex(({ address, port }) => address === place.address && port === place.port) === index);
+  const [states, doubt] = await Promise.all([Promise.all(places.map(({ address, port }) => probe(address, port))), requireWitness(found).catch(error => error)]);
+  const answered = places[states.findIndex(state => ['open', 'answered'].includes(state))];
+  if (answered && await edge.rebuilt({ ...answered.server, host: answered.address, port: answered.port, host_key: answered.hostKey })) refuse(`DockNest found a server at ${answered.earlier ? 'an earlier' : 'the'} address of ${old.name}, but its SSH host key is different. It may have been rebuilt. A server answers there, so it does not count as gone, and nothing was restored. The Recovery Guide says how to restore the app without DockNest.`);
+  if (answered) refuse(`${old.name} answered${answered.earlier ? ' at an earlier address' : answered.server.id === old.id ? '' : ` as ${answered.server.name}`}, so it is not gone. Nothing was restored. Choose Review recovery for this app. If DockNest cannot sign in to the server, check SSH there first.`);
   if (!states.includes('silent') || states.includes('unclear')) refuse(`DockNest could not tell whether ${old.name} is gone, because the check failed on the side of DockNest. Nothing was restored. Check the network of DockNest, then try again.`);
-  await requireAnswer(target);
+  if (doubt) throw doubt;
+  await Promise.all([requireAnswer(target), requireWitness(found)]);
 }
 
 export async function startOldServerCheck(siteId, targetId) {

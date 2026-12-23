@@ -22,6 +22,7 @@
 .tabs{margin:0 0 var(--dn-space-6)}
 
 .alert-panel{align-items:flex-start;gap:var(--dn-space-3);padding:var(--dn-space-3) var(--dn-space-4);border-radius:var(--dn-radius-lg)}
+.old-server-notes{display:grid;gap:var(--dn-space-3)}
 .alert-panel-body{flex:1}
 .alert-panel-body>:is(button,a.button){align-self:flex-start;margin-top:var(--dn-space-2)}
 .alert-success{background:var(--dn-success-surface);border-color:var(--dn-success-border);color:var(--dn-success-text)}.alert-success .alert-panel-icon{color:var(--dn-success-text)}
