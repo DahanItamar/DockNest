@@ -97,6 +97,21 @@ for (const [name, operation, work] of [
   assert.ok(Date.now() - started > 1200);
 });
 
+test('a storage that does not finish the flush in the connection test is reported as not answering in time, not as missing fsync support', async () => {
+  box.stalled.add('EXTENDED');
+  await assert.rejects(sftp.test(options), /^Error: The SFTP server did not answer in time$/);
+  box.stalled.clear(); box.cutAt.add('EXTENDED');
+  await assert.rejects(sftp.test(options), /^Error: The SFTP connection was lost before the server answered$/);
+  box.cutAt.clear(); box.faults.fsync = true;
+  try { await assert.rejects(sftp.test(options), /requires working fsync@openssh\.com support/); } finally { box.faults.fsync = false; }
+});
+
+for (const operation of ['EXTENDED', 'RENAME', 'REMOVE', 'RMDIR']) test(`the connection test does not wait an hour for ${operation}`, async () => {
+  sftpTimes.slowMs = 60_000; box.stalled.add(operation);
+  const result = await outcome(sftp.test(options), 3000); box.cut();
+  assert.equal(result, operation === 'RMDIR' ? 'answered' : 'failed');
+});
+
 test('a long flush does not extend the limit of another request that is stuck on the same connection', async () => {
   sftpTimes.slowMs = 60_000; box.late.set('EXTENDED', 200); box.stalled.add('STAT');
   const client = await connect(server), channel = await openSftp(client), ask = (name, ...args) => new Promise((done, fail) => channel[name](...args, (error, value) => (error ? fail(error) : done(value))));

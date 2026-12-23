@@ -203,6 +203,16 @@ class Restart(unittest.TestCase):
         result,_=self.restart(container(A,'shop-web-1',COMPOSE),code=9)
         self.assertEqual((result['code'],result['message']),('exit_other','Docker could not restart the container.'))
         self.assertNotIn('secret',json.dumps(result))
+    def test_an_error_means_docker_restart_did_not_run(self):
+        ran=[]
+        with captured(),patch.object(helper.subprocess,'run',side_effect=subprocess.TimeoutExpired('docker',30)),patch.object(helper,'heal_lock',return_value=True),patch.object(helper.os.path,'lexists',return_value=False):
+            self.assertRaises(subprocess.TimeoutExpired,helper.self_heal_restart,{'siteKey':'site-1','name':'shop-web-1','project':'shop','service':'web','containerId':A},run=lambda *args,**options:ran.append(args))
+        self.assertEqual(ran,[])
+        def late(args,**options):raise subprocess.TimeoutExpired(args,120)
+        found=subprocess.CompletedProcess([],0,json.dumps([container(A,'shop-web-1',COMPOSE)]).encode(),b'')
+        with captured() as out,patch.object(helper.subprocess,'run',return_value=found),patch.object(helper,'heal_lock',return_value=True),patch.object(helper.os.path,'lexists',return_value=False):
+            helper.self_heal_restart({'siteKey':'site-1','name':'shop-web-1','project':'shop','service':'web','containerId':A},run=late)
+        self.assertEqual(lines(out)[-1]['result']['code'],'timeout')
     def test_invalid_requests_are_refused(self):
         for bad in [{'containerId':'abc'},{'name':'a b'},{'project':'shop','service':None},{'maintenanceDirectory':'../x'},{'maintenanceDirectory':'relative'},{'siteKey':'../x'}]:
             with self.subTest(bad=bad):self.assertRaises(ValueError,self.restart,container(A,'shop-web-1',COMPOSE),bad)

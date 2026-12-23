@@ -4,7 +4,7 @@ import {AlertPanel,EmptyState,StatusLabel} from '../system.jsx';
 import {DataTable} from '../data-table.jsx';
 import {LinkedImpact} from '../linked/LinkedWarning.jsx';
 import {RefreshCw} from '../icons.jsx';
-import {notWatching,WINDOWS,DEFAULT_RESTARTS,DEFAULT_WINDOW,MIN_RESTARTS,MAX_RESTARTS,validRestarts,RESULTS,rows,timeOf,saveError,windowLabel} from './model.js';
+import {notWatching,WINDOWS,DEFAULT_RESTARTS,DEFAULT_WINDOW,MIN_RESTARTS,MAX_RESTARTS,validRestarts,resultOf,rows,timeOf,saveError,windowLabel} from './model.js';
 import './self-heal.css';
 import {isRootful,UNSUPPORTED_NOW} from '../runtime-ui.js';
 
@@ -12,7 +12,7 @@ const SESSION='Your session ended. Sign in again.';
 function Restarts({events,narrow,more,onMore,moreBusy}){
  const list=rows(events);
  if(!list.length)return <div className="data-table-wrap"><EmptyState className="sh-empty" icon={RefreshCw} title="No restarts yet"/></div>;
- const result=e=>{const r=RESULTS[e.kind];return <StatusLabel state={r.state}>{r.label}</StatusLabel>};
+ const result=e=>{const r=resultOf(e);return <StatusLabel state={r.state}>{r.label}</StatusLabel>};
  const why=e=>(e.kind==='skipped'||e.kind==='restart_failed')&&e.reason?<small className="sh-reason">{e.reason}</small>:null;
  const key=e=>e.id||e.at+e.container;
  const table=narrow?<div className="data-table-wrap sh-rows"><dl className="def-list">{list.map(e=><div className="def-row sh-row" key={key(e)}><dt><span>{timeOf(e.at)} <code>{e.container}</code></span>{why(e)}</dt><dd>{result(e)}</dd></div>)}</dl></div>

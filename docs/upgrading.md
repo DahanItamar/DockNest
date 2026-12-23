@@ -348,7 +348,7 @@ DockNest checks for updates only after an administrator agrees (see [the Update 
 
 ## Maintenance you turned on yourself (after 3.0.11)
 
-- Migration 40 (compatible) only adds a table with the maintenance state of each app. The first check, or the first backup if that comes first, takes over a page that was turned on by hand in an earlier version, with the time it went on. Nothing on your servers is published or set up again.
+- Migration 40 (compatible) only adds a table with the maintenance state of each app. The first check, or the first backup if that comes first, takes over a page that was turned on by hand in an earlier version, with the time it went on. Until the server answers, DockNest keeps asking. A page that a backup turned on after the upgrade is never taken over. Nothing on your servers is published or set up again.
 - Boot recovery that is already installed on a server keeps the old behaviour: after a reboot during a backup it also turns off maintenance that you turned on. Install boot recovery again for the affected apps (next section).
 - Existing alert lines do not get the new events.
 

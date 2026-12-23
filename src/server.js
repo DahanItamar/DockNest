@@ -15,6 +15,8 @@ import { selfBackupRoutes } from './self-backup-routes.js';
 import { runbookRoutes } from './runbook/routes.js';
 import { mapGroupRoutes, groupFlags } from './map-groups.js';
 import { appNoteRoutes, noteFlags } from './app-notes.js';
+import { appBackupStates } from './app-backup-state.js';
+import { LISTED_BACKUPS, listedJobs, backupFilters, backupAppTotals } from './history-lists.js';
 import { clientRoutes } from './reports/routes.js';
 import { maintenanceRoutes, OWN_BODY_PATH } from './maintenance/routes.js';
 import { sharedDesign } from './maintenance/designs.js';
@@ -55,7 +57,8 @@ import { normalizeDomain } from '../shared/domains.js';
 import { ENGINE_IDS, SQL_ENGINE_IDS, engineCheckField, engineCapabilities } from '../shared/database-engines.js';
 import { coverageConflict } from './site-coverage.js';
 import { maintenanceControlRoutes } from './maintenance/control-routes.js';
-import { blocksChanges, forgetState, maintenanceActive, requestCheck } from './maintenance/state.js';
+import { checkNow } from './maintenance/checks.js';
+import { forgetState, heldByPerson, stateOf, maintenanceActive, requestCheck } from './maintenance/state.js';
 import { exportFullZip,clearInterruptedExports,startZipExport,findZipExport,zipExportState,activeZipExportFor,cancelZipExport,streamZipExport } from './backup-export.js';
 import { reportErrorFields, serverTestFailure } from './storage-errors.js';
 import { siteStorageView, siteStorageSummary, updateSiteStorage } from './site-storage.js';
@@ -151,6 +154,16 @@ const notFound = message => { const error = new Error(message); error.status = 4
 const getServer = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId) || notFound('Server not found.');
 const getSite = siteId => parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId)) || notFound('App not found.');
 const MAINTENANCE_SWITCHING = 'Maintenance of this app is being switched on or off. Try again in a minute.';
+const MAINTENANCE_BEFORE_CHANGE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
+const MAINTENANCE_BEFORE_MOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, confirm that the maintenance page may still be showing there.';
+const MAINTENANCE_BEFORE_REMOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, you can remove the app after you confirm that the maintenance page may still be showing there.';
+const MAINTENANCE_SERVER_ANSWERS = 'The server of this app answers again, so turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
+const maintenanceHeld = siteId => ({ code: 'maintenance_on', serverUnreachable: stateOf(siteId).check_error === 'unreachable' });
+async function serverAnswersAgain(siteId) {
+  if (!heldByPerson(siteId) || !maintenanceHeld(siteId).serverUnreachable) return false;
+  await checkNow(siteId);
+  return stateOf(siteId)?.check_error !== 'unreachable';
+}
 const safeServer = row => { const { private_key, ...rest } = parse(row); return rest; };
 const view = (row, verifications) => {
   const parsed = parse(row), converted = { ...parsed };
@@ -215,26 +228,27 @@ const actorNames = rows => {
   return { ...tokenNames(ids.filter(actor => /^token:[0-9a-f]{16}$/.test(actor)).map(actor => actor.slice(6))), ...Object.fromEntries(db.prepare(`SELECT id,name FROM users WHERE name IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map(user => [user.id, user.name])) };
 };
 app.get('/api/state', async (req, res) => {
-  const backups = db.prepare('SELECT * FROM backups ORDER BY captured_at DESC,id DESC LIMIT 1000').all().map(parse), verifications = backupVerifications(backups.map(backup => backup.id));
+  const newest = db.prepare('SELECT * FROM backups ORDER BY captured_at DESC,id DESC LIMIT ?').all(LISTED_BACKUPS + 1), backups = newest.slice(0, LISTED_BACKUPS).map(parse), verifications = backupVerifications(backups.map(backup => backup.id));
   const storage = await storageCapacityView({maxAgeMs:30000}), recoveries = recoveryBySite();
   const auditRows = db.prepare('SELECT * FROM audit_events ORDER BY created_at DESC,id DESC LIMIT 250').all().map(view);
-  const noted = noteFlags(), grouped = groupFlags();
+  const noted = noteFlags(), grouped = groupFlags(), appStates = appBackupStates(), listed = listedJobs(appStates.map(state => state.attentionJob).filter(Boolean));
   const heartbeat = db.prepare("SELECT value FROM settings WHERE key='worker_heartbeat'").get();
   const worker = heartbeat ? JSON.parse(heartbeat.value) : { running: false, lastSeen: null };
   worker.online = worker.running && Date.now() - Date.parse(worker.lastSeen) < 60000;
-  res.json({ servers: db.prepare('SELECT * FROM servers ORDER BY created_at').all().map(safeServer).map(view).map(server => ({ ...server, appLinks: serverLinksView(server.id) })), archivedSites: db.prepare('SELECT id,name,server_id FROM sites WHERE id IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view), sites: db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view).map(site => { const bootRecovery = bootRecoveryStatus(site.id); return { ...site, hasNote: noted.has(site.id), reviewDue: noted.get(site.id)?.reviewDue === true, group: grouped.get(site.id) ?? null, launch: launchOfSite(site.id), bootRecovery, bootRecoveryOutdated: bootRecovery.outdated, storage: siteStorageSummary(site.id), recovery: recoverySummary(recoveries.get(site.id)), hardening: hardeningView(site.id), keys: keysView(site.id), ...(site.config?.kind !== 'static' ? { incremental: (({ enabled, interval }) => ({ enabled, interval }))(incrementalSettings(site.id)) } : {}) }; }), policies: db.prepare('SELECT * FROM policies').all().map(view).map(policy => ({ ...policy, zoneUnknown: !scheduleZone(policy.timezone) })), jobs: db.prepare("SELECT * FROM jobs WHERE type NOT IN ('self-heal','domain-check') ORDER BY created_at DESC,id DESC LIMIT 500").all().map(view), backups: ((tested, copies, chains) => backups.map(({ path: _path, ...backup }) => ({ ...view(backup, verifications), restoreTest: tested.get(backup.id) ?? notTested, ...copies.get(backup.id), ...chains.get(backup.id) })))(backupTestStates(backups.map(backup => backup.id)), backupCopyViews(backups), chainViews(backups)), restores: db.prepare('SELECT * FROM restores ORDER BY created_at DESC,id DESC LIMIT 500').all().map(view), audit: auditRows, actors: actorNames(auditRows), worker, storage, maintenance: normalizeMaintenance(sharedDesign()), alertsAccess: canManageAlerts(req.user), databaseEngines: engineCapabilities(), ...(req.user.role === 'admin' ? { notifications: notificationSummary(req.user.id), update: { available: cachedOffer(db, release) }, runbook: runbookSummary(), storageCheck: storageCheckPulse() } : {}) });
+  res.json({ servers: db.prepare('SELECT * FROM servers ORDER BY created_at').all().map(safeServer).map(view).map(server => ({ ...server, appLinks: serverLinksView(server.id) })), archivedSites: db.prepare('SELECT id,name,server_id FROM sites WHERE id IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view), sites: db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view).map(site => { const bootRecovery = bootRecoveryStatus(site.id); return { ...site, hasNote: noted.has(site.id), reviewDue: noted.get(site.id)?.reviewDue === true, group: grouped.get(site.id) ?? null, launch: launchOfSite(site.id), bootRecovery, bootRecoveryOutdated: bootRecovery.outdated, storage: siteStorageSummary(site.id), recovery: recoverySummary(recoveries.get(site.id)), hardening: hardeningView(site.id), keys: keysView(site.id), ...(site.config?.kind !== 'static' ? { incremental: (({ enabled, interval }) => ({ enabled, interval }))(incrementalSettings(site.id)) } : {}) }; }), policies: db.prepare('SELECT * FROM policies').all().map(view).map(policy => ({ ...policy, zoneUnknown: !scheduleZone(policy.timezone) })), jobs: listed.jobs.map(row => view(row)), limited: { backups: newest.length > backups.length, jobs: listed.limited }, backups: ((tested, copies, chains) => backups.map(({ path: _path, ...backup }) => ({ ...view(backup, verifications), restoreTest: tested.get(backup.id) ?? notTested, ...copies.get(backup.id), ...chains.get(backup.id) })))(backupTestStates(backups.map(backup => backup.id)), backupCopyViews(backups), chainViews(backups)), restores: db.prepare('SELECT * FROM restores ORDER BY created_at DESC,id DESC LIMIT 500').all().map(view), audit: auditRows, actors: actorNames(auditRows), backupStates: Object.fromEntries(appStates.map(({ siteId, attentionJob, ...state }) => [siteId, { ...state, attentionJob: attentionJob && view(attentionJob) }])), worker, storage, maintenance: normalizeMaintenance(sharedDesign()), alertsAccess: canManageAlerts(req.user), databaseEngines: engineCapabilities(), ...(req.user.role === 'admin' ? { notifications: notificationSummary(req.user.id), update: { available: cachedOffer(db, release) }, runbook: runbookSummary(), storageCheck: storageCheckPulse() } : {}) });
 });
 const historyCursor = z.string().max(512).transform((value, context) => { try { const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')); return z.tuple([z.string().min(1).max(64), z.string().min(1).max(128)]).parse(decoded); } catch { context.addIssue({ code: 'custom', message: 'Invalid pagination cursor.' }); return z.NEVER; } });
 const historyQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), cursor: historyCursor.optional() });
 const histories = { backups: { table: 'backups', time: 'captured_at' }, jobs: { table: 'jobs', time: 'created_at', only: "type NOT IN ('self-heal','domain-check')" }, restores: { table: 'restores', time: 'created_at' }, audit: { table: 'audit_events', time: 'created_at' } };
 for (const [name, { table, time, only }] of Object.entries(histories)) app.get('/api/' + name, (req, res) => {
-  const { limit, cursor } = historyQuery.parse(req.query);
-  const filters = [only, cursor && `(${time},id)<(?,?)`].filter(Boolean);
-  const rows = db.prepare(`SELECT * FROM ${table} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${time} DESC,id DESC LIMIT ?`).all(...(cursor || []), limit + 1), page = rows.slice(0, limit), last = page.at(-1);
+  const { limit, cursor } = historyQuery.parse(req.query), chosen = name === 'backups' ? backupFilters(req.query) : { filters: [], values: [] };
+  const filters = [only, ...chosen.filters, cursor && `(${time},id)<(?,?)`].filter(Boolean);
+  const rows = db.prepare(`SELECT * FROM ${table} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${time} DESC,id DESC LIMIT ?`).all(...chosen.values, ...(cursor || []), limit + 1), page = rows.slice(0, limit), last = page.at(-1);
   const backups = name === 'backups', verifications = backups ? backupVerifications(page.map(row => row.id)) : null;
   const tested = backups ? backupTestStates(page.map(row => row.id)) : null, copies = backups ? backupCopyViews(page) : null, chains = backups ? chainViews(page) : null;
   res.json({ items: page.map(row => { if (backups) { const { path: _path, ...rest } = row; return { ...view(rest, verifications), restoreTest: tested.get(rest.id) ?? notTested, ...copies.get(rest.id), ...chains.get(rest.id) }; } return view(row, verifications); }), nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last[time], last.id])).toString('base64url') : null });
 });
+app.get('/api/backups/apps', (_req, res) => res.json({ apps: backupAppTotals() }));
 app.get('/api/servers/onboarding', requireAdmin, (_req,res) => res.json({reportCommand:serverReportCommand,nas:nasWizard(nasGates(db)),nasGates:nasGates(db)}));
 app.get('/api/settings/backup-defaults', (_req,res) => res.json(backupDefaults(db)));
 app.put('/api/settings/backup-defaults', requireAdmin, rateLimit('backup-defaults', 30, 60_000), (req,res) => { const saved=saveBackupDefaults(db,req.body); audit(req.user.id,'settings.backup_defaults',null,{startAs:saved.startAs,full:saved.full,incremental:saved.incremental}); res.json(saved); });
@@ -397,6 +411,9 @@ app.patch('/api/sites/:id', async (req, res) => {
   if (refusal) return res.status(403).json(refusal);
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
+  const pageMayStay = req.body.maintenancePageMayStay === true;
+  const answers = pageMayStay && data.serverId !== site.server_id && await serverAnswersAgain(site.id);
+  let pageLeft = false;
   const conflict = transaction(() => {
     requireNotMoving(site.id);
     const current = getSite(site.id);
@@ -405,7 +422,9 @@ app.patch('/api/sites/:id', async (req, res) => {
     if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id)) return { error: 'Resolve the active job before changing capture settings.' };
     if (maintenanceActive(site.id)) return { error: MAINTENANCE_SWITCHING };
     const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || siteInfo(site.id).site.config.maintenance.directory !== next.maintenance.directory || (saved?.kind ?? 'docker') !== next.kind;
-    if (placed && blocksChanges(site.id)) return { error: 'Turn maintenance off first.' };
+    const held = placed && heldByPerson(site.id) ? maintenanceHeld(site.id) : null;
+    if (held && !(moved && held.serverUnreachable && pageMayStay)) return { ...held, error: answers ? MAINTENANCE_SERVER_ANSWERS : moved ? MAINTENANCE_BEFORE_MOVE : MAINTENANCE_BEFORE_CHANGE };
+    pageLeft = Boolean(held);
     const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
     if (overlap) return overlap;
     db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
@@ -413,7 +432,7 @@ app.patch('/api/sites/:id', async (req, res) => {
     return null;
   });
   if (conflict) return res.status(409).json(conflict);
-  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
+  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}), ...(pageLeft ? { maintenancePageMayStay: true } : {}) }); res.json({ ...getSite(site.id), ...(pageLeft ? { maintenancePageMayStay: true } : {}) });
 });
 app.post('/api/sites/:id/policy', (req, res) => {
   const site = getSite(req.params.id);
@@ -432,19 +451,26 @@ app.put('/api/sites/:id/storage', requireAdmin, requireRecentAuth, (req, res) =>
   try { res.json(updateSiteStorage(site.id, req.body, req.user.id)); }
   catch (error) { if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code, ...error.names }); throw error; }
 });
-app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
+app.delete('/api/sites/:id', requireAdmin, async (req,res)=>{
   const site=getSite(req.params.id);
+  const answers=req.body?.maintenancePageMayStay===true&&await serverAnswersAgain(site.id);
   requireNotMoving(site.id);
+  let held=null,pageLeft=false;
   transaction(()=>{
     if(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id))throw Object.assign(new Error('Finish the active job or resolve recovery before removing this app.'),{status:409});
     if(maintenanceActive(site.id))throw Object.assign(new Error(MAINTENANCE_SWITCHING),{status:409});
-    if(blocksChanges(site.id))throw Object.assign(new Error('Turn maintenance off first.'),{status:409});
+    if(heldByPerson(site.id)){
+      held=maintenanceHeld(site.id);
+      if(!held.serverUnreachable||req.body?.maintenancePageMayStay!==true)return;
+      pageLeft=true;
+    }
     db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) VALUES (?,?)').run(site.id,now());
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
-    audit(req.user.id,'site.removed',site.id,{backupsPreserved:true});
+    audit(req.user.id,'site.removed',site.id,{backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
   });
+  if(held&&!pageLeft)return res.status(409).json({...held,error:answers?MAINTENANCE_SERVER_ANSWERS:MAINTENANCE_BEFORE_REMOVE});
   if(incrementalSettings(site.id).enabled)discardIncrementalState(site.id).catch(()=>{});
-  res.json({id:site.id,removed:true,backupsPreserved:true});
+  res.json({id:site.id,removed:true,backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
 });
 app.post('/api/sites/:id/backup', (req, res) => res.status(202).json(enqueueBackup(req.params.id, req.user.id)));
 app.post('/api/sites/:id/readiness', async (req,res)=>res.json(await checkReadiness(req.params.id)));

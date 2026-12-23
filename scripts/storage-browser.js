@@ -169,7 +169,7 @@ try{
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
  await page.getByRole('heading',{name:'Backup destinations'}).waitFor();
- const openStorage=async()=>{if(await page.getByRole('button',{name:'Open navigation'}).isVisible())await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Backup destinations'}).waitFor();};
+ const openStorage=async()=>{if(await page.evaluate(()=>innerWidth<900))await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Backup destinations'}).waitFor();};
  const bucket=db.prepare("SELECT id FROM storage_targets WHERE auth_type='s3-access-key'").get().id;
  const s3Card=page.locator('.storage-card',{hasText:'S3 object storage'});
  assert.match(await s3Card.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Not protected/);
@@ -318,6 +318,31 @@ try{
  assert.equal((await readFile(join(missingPath,'.docknest-destination'),'utf8')).trim(),missingFolder);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM backups WHERE id='backup-cleaned'").get().n,1,'Confirming the disk keeps every record');
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage.folder_confirmed'").get().n,1);
+ const reopenStorage=async()=>{await page.reload();if(await page.evaluate(()=>innerWidth<900))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('button',{name:'Storage',exact:true}).first().click();await vaultCard.waitFor();};
+ const failedTest=card=>card.locator('.alert-panel',{hasText:'Last test failed: '});
+ await reopenStorage();
+ assert.equal(await failedTest(vaultCard).count(),0);
+ await vaultCard.getByRole('button',{name:'Test connection'}).click();
+ await vaultCard.locator('.alert-error').waitFor();
+ assert.equal(await failedTest(vaultCard).count(),0,'the fresh error is not repeated');
+ assert.equal(db.prepare('SELECT status FROM storage_targets WHERE id=?').get(sftpId).status,'connected','a failed test never changes the saved status');
+ for(const theme of ['light','dark'])for(const width of [1280,390]){
+  await page.setViewportSize({width,height:width===390?844:900});await page.evaluate(value=>localStorage.setItem('docknest-theme',value),theme);
+  await reopenStorage();
+  await failedTest(vaultCard).waitFor();
+  assert.match(await failedTest(vaultCard).innerText(),/^Last test failed: \d{2}\/\d{2}\/\d{4} \| \d{1,2}:\d{2}.*\s+DockNest still tries backups to this destination\. Check that it can be reached, then select Test\.$/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no overflow at '+width);
+  if(process.env.SHOTS_DIR){await vaultCard.scrollIntoViewIfNeeded();await page.screenshot({path:join(process.env.SHOTS_DIR,`storage-test-failed-${width}-${theme}.png`)});}
+ }
+ await page.setViewportSize({width:1440,height:1000});
+ db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('storage_test_failed:'+missingFolder,new Date(Date.now()-3600000).toISOString());
+ await reopenStorage();
+ await failedTest(missingCard).waitFor();
+ await missingCard.getByRole('button',{name:'Test connection'}).click();
+ await missingCard.getByText('Storage connection verified.',{exact:true}).waitFor();
+ await failedTest(missingCard).waitFor({state:'detached'});
+ await reopenStorage();
+ assert.equal(await failedTest(missingCard).count(),0,'a passing test clears the message');
  assert.deepEqual(errors,[]);
  console.log('Synthetic Storage page passed: S3 validation, region derivation, Object Lock confirmation and warnings, focus and in-form errors, upstream 401 handling, live status, reset, layout, SFTP regressions, delete protection states in light and dark at 1440 and 390 px, a missing or silent local folder, removing the records of a lost folder, and confirming the right disk. Fake S3 endpoint only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await fixture.close();db.close();await rm(directory,{recursive:true,force:true});}

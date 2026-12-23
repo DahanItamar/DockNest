@@ -284,8 +284,9 @@ test('a backup tells the server when a person holds the page, and the state is c
   const backup = async () => { engine.enqueueBackup(siteId, 'person'); const job = engine.claimJob(); await engine.executeJob(job); return db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status; };
   try {
     assert.equal(await backup(), 'completed'); assert.equal('ownerHold' in captures[0], false);
-    await turnOn(siteId, 60); assert.equal(await backup(), 'completed'); assert.equal(captures[1].ownerHold, true); assert.equal('ownerHold' in captures[1].config, false, 'the reviewed configuration stays the same');
-    assert.equal(host.flag, 'manual'); assert.equal(stateOf(siteId).request, null); assert.equal(minutesLeft(siteId), 60);
+    await turnOn(siteId, 60); assert.equal(await backup(), 'completed'); assert.equal('ownerHold' in captures[1], false, 'the flag itself says who holds the page');
+    db.prepare('UPDATE maintenance_state SET adopt_from=? WHERE site_id=?').run(f.at(), siteId); wait(1); assert.equal(await backup(), 'completed'); assert.deepEqual([captures[2].ownerHold, captures[2].holdSeconds], [true, 60]); assert.equal('ownerHold' in captures[2].config, false, 'the reviewed configuration stays the same');
+    assert.equal(host.flag, 'manual'); assert.equal(stateOf(siteId).request, null); assert.equal(minutesLeft(siteId), 59);
     fails = true; assert.notEqual(await backup(), 'completed'); assert.equal(stateOf(siteId).request, 'check');
   } finally { engine.transport.remote = remote; }
 });
@@ -297,7 +298,7 @@ test('errors never carry a folder, an address or raw server text', async () => {
 });
 
 test('every place that lists active work of an app knows the maintenance statuses', async () => {
-  const files = ['src/job-claim.js', 'src/installs.js', 'src/launches/claim.js', 'src/launches/engine.js', 'src/self-heal/engine.js', 'src/server-cleanup.js', 'src/maintenance/state.js', 'web/jobs-lanes-model.js'];
+  const files = ['src/job-claim.js', 'src/installs.js', 'src/launches/claim.js', 'src/launches/engine.js', 'src/self-heal/engine.js', 'src/server-cleanup.js', 'src/maintenance/state.js', 'src/history-lists.js', 'web/jobs-lanes-model.js'];
   for (const file of files) assert.match(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /'maintenance_running'/, file);
   for (const file of ['src/updates/requests.js', 'scripts/deployment-preflight.js']) assert.match(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /'maint'/, file);
   const { globSync } = await import('node:fs'), known = new Set();

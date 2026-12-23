@@ -31,20 +31,23 @@ If any step fails, DockNest puts every file back and reloads nginx. The app is s
 Open **Maintenance** and choose **Enable** or **Disable & check health** next to the app. Both run as a job of that app; **Jobs** shows the result. They wait for work of the same app that is running, not for other apps.
 
 - **On** needs a page that is set up. DockNest checks that visitors get the page and that the app's health address does not show the page itself. If either check fails, it opens the app again and says why. An app that is unhealthy can still be put in maintenance.
-- **Off** checks the app's health and its public address first. If a check fails, the page stays up.
+- **Off** checks the app's health and its public address first. If a check fails, the page stays up. The containers that ran when you turned maintenance on must run again and be healthy; a one-time container that had finished, or one you had stopped, is not needed. If DockNest does not know which ran (the page was already on, or an earlier version turned it on), all containers of the app must run.
+- **Open anyway** skips those two checks. It is possible only after a normal Off of the app failed on them, for example when one of its containers is gone. If it does not reach the app, try a normal Off again first. It is never used by the time limit, by backups or by any other automatic step, and it has its own entry in the history.
 - A page you turned on stays on until you turn it off or its time limit ends. Backups, their watchdog, moves and Safe Edit leave it on. This also holds for boot recovery installed by this version or later.
-- While it is on, the app cannot be removed, moved, or given another server, domain or maintenance folder. If its server is known to be unreachable, removing the app is allowed.
+- While it is on, the app cannot be removed, moved, or given another server, domain or maintenance folder. If its server cannot be reached, you can remove the app or give it another server after you confirm that the maintenance page may still be showing on the old one. DockNest asks the server once more at that moment and refuses when it answers.
 
-**Time limit.** There is none unless you ask for one. At the limit DockNest checks the app's health for up to a minute, opens it and checks the public address. If that fails, the page stays up, one alert is sent ([Maintenance did not end](alerts.md)), and DockNest tries again after 1, 5, 15, 30 and 60 minutes. Then it waits for you.
+**Time limit.** There is none unless you ask for one. At the limit DockNest checks the app's health for up to a minute, opens it and checks the public address. If that fails, the page stays up, one alert is sent ([Maintenance did not end](alerts.md)), and DockNest tries again after 1, 5, 15, 30 and 60 minutes. Then it waits for you; if the server could not be reached, it goes on when the server answers again.
 
 | When the limit is reached | What happens |
 | --- | --- |
 | A backup of the app is running | The app is opened after that backup, before its next one |
+| Another DockNest task holds the app on the server | DockNest tries again every minute. Only after 15 minutes this counts as a failed try |
+| The server never confirmed that maintenance is on | One alert. When the server answers and the page is on, the normal end runs |
 | A job of the app needs attention | The page stays up until that job is solved |
 | DockNest is off or restarts | The page stays up; DockNest continues when it is back |
 | The clock of DockNest or of the server jumps | The time that really passed on the server counts, so the page does not end early |
 
-**What DockNest knows.** DockNest asks the server for the real state after its own work, after a change of the app's settings, and when someone asks for a check. It does not poll. When the server does not answer, the state is unknown and the last known state is kept beside it.
+**What DockNest knows.** DockNest asks the server for the real state after its own work, after a change of the app's settings, and when someone asks for a check. When the server does not answer, the state is unknown and the last known state is kept beside it. After a change whose result is unknown, after a failed backup and after an upgrade, DockNest asks again after half a minute, then after 1, 5, 15, 30 and 60 minutes, and then every hour until the server answers. Otherwise it does not poll.
 
 The dashboard does not offer the time limit, the check and publishing to all apps yet. Signed-in users can use these routes; each has a limit per person:
 
@@ -53,8 +56,10 @@ The dashboard does not offer the time limit, the check and publishing to all app
 | `GET /api/maintenance/apps` | | State, time limit and last results of each app |
 | `POST /api/maintenance/check` | `{ "siteIds": [...] }`, or empty for all | 202 |
 | `POST /api/maintenance/publish` | `{ "siteIds": [...] }`, or empty for all | 202; the result per app is in the list |
-| `POST /api/sites/:id/maintenance` | `{ "enabled": true, "limitMinutes": 60, "publishFirst": true }`; only `enabled` is required | 202, or 409 with the reason |
+| `POST /api/sites/:id/maintenance` | `{ "enabled": true, "limitMinutes": 60, "publishFirst": true }`; only `enabled` is required. `{ "enabled": false, "openAnyway": true }` opens the app without its checks | 202, or 409 with the reason |
 | `PATCH /api/sites/:id/maintenance/limit` | `{ "limitMinutes": 60 }` counted from now, or `null` for no limit | The new end |
+| `DELETE /api/sites/:id` (administrators) | `{ "maintenancePageMayStay": true }` only when maintenance is on and the server cannot be reached | The answer and the history repeat that the page may stay |
+| `PATCH /api/sites/:id` with another server | The same field beside the settings, for the same case | The app; the history says that the page may stay |
 
 ## Coverage
 

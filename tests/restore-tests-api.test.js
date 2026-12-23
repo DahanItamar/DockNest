@@ -156,6 +156,9 @@ test('Run test: operators may run; one unfinished test per site; busy sites and 
   const busyJob = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','queued','queued',?)").run(busyJob, siteId, at());
   assert.equal((await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}))).body.code, 'SITE_BUSY');
+  db.prepare("UPDATE jobs SET status='recovery_required' WHERE id=?").run(busyJob);
+  const locked = await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}));
+  assert.deepEqual([locked.status, locked.body.code, locked.body.error], [409, 'SITE_NEEDS_RECOVERY', 'This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.']);
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(busyJob);
   const started = await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}));
   assert.equal(started.status, 202);

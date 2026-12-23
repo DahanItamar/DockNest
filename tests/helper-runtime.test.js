@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { pinText, imageIdFromTar, layersFromTar, manifestDigestFromTar } from '../scripts/pin-helper-runtime.js';
 import { ensureRuntimeImage, verifiedTar, removeOldRuntimes, RuntimeImageRefused } from '../src/nas/runtime-image.js';
-import { computeRuntimeMounts, requestPaths } from '../src/nas/runtime-prepare.js';
+import { computeRuntimeMounts, prepareRuntime, requestPaths } from '../src/nas/runtime-prepare.js';
+import { nothingSent } from '../src/lost-connection.js';
 import { prepareHelper } from '../src/nas/run.js';
 import { helperArgv } from '../src/nas/command.js';
 import { MountRefused } from '../src/nas/mounts.js';
@@ -106,6 +107,33 @@ test('fail closed: wrong layers after load, failed load, unpinned build, damaged
   await assert.rejects(verifiedTar({ tarPath: tarFile, tarSha256: null }), /no pinned/);
 });
 
+test('a lost connection is reported as it is, never as a missing image, folder or container', async () => {
+  const lost = new Error('the connection is gone'), dead = async () => { throw lost; }, same = error => error === lost;
+  const server = fakeServer();
+  await assert.rejects(ensureRuntimeImage({ ...server, run: dead, ...pinnedArgs }), same);
+  assert.ok(!server.calls.some(call => call[0] === 'exec'), 'nothing is loaded over a lost connection');
+  await assert.rejects(removeOldRuntimes(dead, [], runId), same);
+  const paths = { stagingRoot: '/mnt/tank/.docknest', composeFiles: [], configFiles: [] };
+  for (const request of [{ operation: 'discover' }, { operation: 'capture', config: { ...paths, containers: ['app-web-1'] } }, { operation: 'capture', config: { ...paths, containers: [] } }])
+    await assert.rejects(computeRuntimeMounts({ server: nasServer, request, run: dead, identity: 'sudo', nasKind: 'truenas' }), same);
+  const later = async argv => { if (argv.includes('realpath')) throw lost; return { code: 0, stdout: '' }; };
+  await assert.rejects(computeRuntimeMounts({ server: nasServer, request: { operation: 'discover' }, run: later, identity: 'sudo', nasKind: 'truenas' }), same);
+});
+
+test('preparing the runtime: a failure means the command itself was not sent, and a stopped step ends as stopped', async () => {
+  const closed = [], client = { destroy: () => closed.push('destroy'), end: () => closed.push('end') }, timedOut = Object.assign(new Error('no start'), { remoteReported: false, exitCode: null });
+  const failed = await prepareRuntime(nasServer, { operation: 'test' }, {}, { connect: async () => client, makeRunner: () => { throw timedOut; } }).catch(error => error);
+  assert.equal(failed, timedOut); assert.equal(nothingSent(failed), true); assert.deepEqual(closed, ['end']);
+  closed.length = 0;
+  const stop = new AbortController();
+  const stopped = await prepareRuntime(nasServer, { operation: 'test' }, { signal: stop.signal }, { connect: async () => client, makeRunner: () => { stop.abort(); throw timedOut; } }).catch(error => error);
+  assert.equal(stopped.aborted, true); assert.deepEqual(closed, ['destroy', 'end']);
+  let prepared = 0;
+  const early = new AbortController(), during = { connect: async () => { early.abort(); return client; }, makeRunner: () => { prepared++; throw timedOut; } };
+  for (let round = 0; round < 2; round++) assert.equal((await prepareRuntime(nasServer, { operation: 'test' }, { signal: early.signal }, during).catch(error => error)).aborted, true, 'stopped during or before the sign-in');
+  assert.equal(prepared, 0, 'nothing runs on the server for a step that was already stopped');
+});
+
 test('old runtime removal only touches labelled image IDs other than the current one', async () => {
   const server = fakeServer({ labelled: [oldId, runId] });
   assert.equal(await removeOldRuntimes(server.run, [], runId), 1);
@@ -140,6 +168,32 @@ test('a backup call mounts the app folders and the staging base, and refuses a s
   await assert.rejects(computeRuntimeMounts({ server: nasServer, request, run: mountRunner(['/etc/app']), identity: 'sudo', nasKind: 'truenas' }), MountRefused);
   await assert.rejects(computeRuntimeMounts({ server: nasServer, request: { ...request, config: { ...request.config, configFiles: ['/etc/app/.env'] } }, run: mountRunner([]), identity: 'sudo', nasKind: 'truenas' }), MountRefused);
   await assert.rejects(computeRuntimeMounts({ server: nasServer, request, run: async () => ({ code: 1, stdout: '' }), identity: 'sudo', nasKind: 'truenas' }), MountRefused, 'Docker failing means no guess');
+});
+
+test('a maintenance check mounts the page folder of every app, skips refused folders and asks Docker for nothing', async () => {
+  const app = directory => ({ id: directory, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory } } }), inspected = [], run = mountRunner([]);
+  const request = { operation: 'maintenance-sync', apps: [app('/mnt/tank/pages/a'), app('/mnt/tank/pages/b'), app('/etc/pages'), null, { id: 'bare' }] };
+  const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => { if (argv.includes('docker')) inspected.push(argv); return run(argv); }, identity: 'sudo', nasKind: 'truenas' });
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/mnt/tank/pages/b', '/var/lib/docknest/incremental']); assert.deepEqual(inspected, []);
+});
+
+test('turning maintenance on or off needs only the page folder, so a container that is gone never blocks it', async () => {
+  const run = mountRunner([]), request = { operation: 'maintenance', enabled: false, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory: '/mnt/tank/pages/a' }, containers: ['gone'] } };
+  const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => argv.includes('docker') ? { code: 1, stdout: '' } : run(argv), identity: 'sudo', nasKind: 'truenas' });
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/var/lib/docknest/incremental']);
+});
+
+test('every step that takes the lock of an app shares its folder, and a server where it cannot be made still works', async () => {
+  const lock = '/var/lib/docknest/incremental', made = [], mountsOf = async (request, fails = false) => {
+    let there = false;
+    return computeRuntimeMounts({ server: nasServer, request, identity: 'sudo', nasKind: 'truenas', run: async argv => {
+      if (argv.includes('mkdir')) { made.push(argv.at(-1)); there = !fails; return { code: fails ? 1 : 0, stdout: '' }; }
+      return argv.at(-1) === lock && !there ? { code: 1, stdout: '' } : { code: 0, stdout: argv.includes('realpath') ? argv.at(-1) + '\n' : '' };
+    } });
+  };
+  for (const request of [{ operation: 'maintenance' }, { operation: 'maintenance-sync', apps: [] }, { operation: 'self-heal-restart' }, { operation: 'edit-apply' }, { operation: 'incremental-commit' }, { operation: 'incremental-discard' }, { operation: 'capture-stream', incremental: { mode: 'full' } }]) assert.ok((await mountsOf(request)).includes(lock), request.operation);
+  assert.deepEqual([...new Set(made)], [lock]);
+  assert.ok(!(await mountsOf({ operation: 'capture-stream' })).includes(lock)); assert.deepEqual(await mountsOf({ operation: 'maintenance' }, true), ['/mnt/tank/.docknest']);
 });
 
 test('a looking call skips what the deny-list refuses; names that are not container names are dropped', async () => {

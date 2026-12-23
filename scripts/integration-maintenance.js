@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const TAR_WRAPPER = '#!/bin/sh\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-paused-fail ]; then rm /tmp/docknest-paused-fail; exit 42; fi\nif [ "$1" = "--xattrs" ] && [ -f /tmp/docknest-paused-hang ]; then rm /tmp/docknest-paused-hang; sleep 180; fi\nexec /bin/tar "$@"\n';
 
 export async function runMaintenanceScenario({ run, until, hosts, servers, db, record, directory }) {
-  const { enqueueBackup, claimJob, executeJob, setupMaintenance, verifyRecovery } = await import('../src/engine.js');
+  const { enqueueBackup, claimJob, executeJob, setupMaintenance, verifyRecovery, transport } = await import('../src/engine.js');
   const control = await import('../src/maintenance/control.js'), checks = await import('../src/maintenance/checks.js'), { stateOf } = await import('../src/maintenance/state.js');
   const { currentPage } = await import('../src/maintenance/current-page.js');
   const { detectJobsAndMoves } = await import('../src/alerts/detect.js');
@@ -28,7 +28,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   await sh('cd /srv/paused && docker compose -p paused -f /srv/paused/compose.yaml --project-directory /srv/paused up -d');
   const healthy = () => until(async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'paused-web-1')) === 'healthy', 'The maintenance fixture is not healthy');
   await healthy();
-  await write('/etc/nginx/conf.d/paused.conf', ['8392 paused', '8393 live', '8394 boxed'].map(item => item.split(' ')).map(([port, name]) => `server {\n  listen ${port};\n  server_name ${name}.example.invalid;\n  location / { proxy_pass http://127.0.0.1:8391; }\n}\n`).join(''));
+  await write('/etc/nginx/conf.d/paused.conf', ['8392 paused', '8393 live', '8394 boxed', '8395 task'].map(item => item.split(' ')).map(([port, name]) => `server {\n  listen ${port};\n  server_name ${name}.example.invalid;\n  location / { proxy_pass http://127.0.0.1:8391; }\n}\n`).join(''));
   const nginxRuns = (await sh('pidof nginx >/dev/null && echo yes || echo no')) === 'yes';
   if (!nginxRuns) await write('/etc/nginx/nginx.conf', 'events {}\nhttp {\ninclude /etc/nginx/conf.d/*.conf;\n}\n');
   await run('exec', host, 'nginx', '-t'); await run('exec', host, 'nginx', ...(nginxRuns ? ['-s', 'reload'] : []));
@@ -41,7 +41,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   const web = addSite('paused', 8392);
 
   const visit = ({ name, port }) => sh(`curl -s -o /tmp/paused-page -w '%{http_code}' -H 'Host: ${name}.example.invalid' http://127.0.0.1:${port}/; grep -q dbm-maintenance-v1 /tmp/paused-page && echo ' page' || echo ' app'`);
-  const closed = async (app, label) => { assert.match(await visit(app), /^503 page$/, label + ': visitors get the page'); assert.equal(await sh(`cat ${app.flag}`), 'manual', label + ": the flag is still the person's"); };
+  const closed = async (app, label) => { assert.match(await visit(app), /^503 page$/, label + ': visitors get the page'); assert.equal(await sh(`head -n 1 ${app.flag}`), 'manual', label + ": the flag is still the person's"); };
   const opened = async (app, label) => { assert.match(await visit(app), /^200 app$/, label + ': visitors get the app'); assert.equal(await sh(`test -e ${app.flag} && echo there || echo gone`), 'gone', label); };
   const jobsOf = app => db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='maintenance' ORDER BY created_at,rowid").all(app.siteId);
   const audits = (app, action) => db.prepare('SELECT detail FROM audit_events WHERE target=? AND action=? ORDER BY created_at,rowid').all(app.siteId, action).map(row => JSON.parse(row.detail));
@@ -139,12 +139,42 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   assert.equal(JSON.parse(jobsOf(web).at(-1).details).code, 'not_due'); await closed(web, 'a clock that jumped forward'); assert.ok(Date.parse(stateOf(web.siteId).ends_at) > Date.now() + 25 * 60_000);
   await reach(web); await settle(); await opened(web, 'after the time limit'); assert.equal(audits(web, 'maintenance.ended').length, 1);
   await turn(web, true, { limitMinutes: 30 }); await run('exec', host, 'docker', 'stop', 'paused-web-1'); await reach(web); await settle(); detectJobsAndMoves();
-  assert.equal(stateOf(web.siteId).end_error, 'unhealthy'); assert.equal(await sh(`cat ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/); assert.equal(alerts('maintenance.needs_you'), 1);
+  assert.equal(stateOf(web.siteId).end_error, 'unhealthy'); assert.equal(await sh(`head -n 1 ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/); assert.equal(alerts('maintenance.needs_you'), 1);
   const again = () => db.prepare('UPDATE maintenance_state SET next_try_at=? WHERE site_id=?').run(new Date(Date.now() - 1000).toISOString(), web.siteId);
   again(); await settle(); detectJobsAndMoves(); assert.equal(stateOf(web.siteId).end_tries, 2); assert.equal(alerts('maintenance.needs_you'), 1, 'one alert only');
   await run('exec', host, 'docker', 'start', 'paused-web-1'); await healthy(); again(); await settle(); detectJobsAndMoves();
   await opened(web, 'after the app is healthy again'); assert.equal(alerts('maintenance.recovered'), 1);
   record('Maintenance: the time limit opens a healthy app, never early after a clock jump; an unhealthy app keeps the page, alerts once, and opens by itself when it is healthy again');
+
+  await run('exec', host, 'docker', 'run', '--name', 'paused-task', 'docknest-fixture:local', 'true');
+  const task = addSite('task', 8395, { containers: ['paused-web-1', 'paused-task'] }), webId = () => run('exec', host, 'docker', 'inspect', '--format', '{{.Id}}', 'paused-web-1');
+  await setupMaintenance(task.siteId, 'qa'); await turn(task, true, { limitMinutes: 30 });
+  assert.deepEqual(JSON.parse(await sh(`tail -n +2 ${task.flag}`)), { 'paused-web-1': 'paused-web-1' }, 'only the running container is remembered');
+  await run('exec', host, 'docker', 'stop', 'paused-web-1'); control.enqueueMaintenance(task.siteId, { enabled: false }, 'qa'); await settle();
+  assert.equal(JSON.parse(jobsOf(task).at(-1).details).code, 'unhealthy'); await closed(task, 'off while the container that ran is stopped');
+  const oldId = await webId(); await sh('cd /srv/paused && docker compose -p paused -f /srv/paused/compose.yaml --project-directory /srv/paused up -d --force-recreate'); await healthy(); assert.notEqual(await webId(), oldId);
+  await reach(task); await settle(); await opened(task, 'the time limit of an app with a finished one-time container'); assert.equal(audits(task, 'maintenance.ended').length, 1);
+  record('Maintenance: the time limit opens an app whose one-time container had finished before and whose other container was created again; it stays closed while a container that ran before is stopped');
+
+  await turn(web, true); await run('exec', host, 'docker', 'rename', 'paused-web-1', 'paused-web-gone');
+  assert.throws(() => control.enqueueMaintenance(web.siteId, { enabled: false, openAnyway: true }, 'qa'), /only after that failed on its checks/);
+  control.enqueueMaintenance(web.siteId, { enabled: false }, 'qa'); await settle(); assert.equal(JSON.parse(jobsOf(web).at(-1).details).code, 'unhealthy'); await closed(web, 'off with a container that is gone');
+  control.enqueueMaintenance(web.siteId, { enabled: false, openAnyway: true }, 'qa'); await settle(); assert.equal(jobsOf(web).at(-1).status, 'completed', jobsOf(web).at(-1).error);
+  assert.equal(await sh(`test -e ${web.flag} && echo there || echo gone`), 'gone'); assert.equal(audits(web, 'maintenance.opened_anyway').length, 1);
+  await run('exec', host, 'docker', 'rename', 'paused-web-gone', 'paused-web-1'); await healthy(); await opened(web, 'opened anyway');
+  record('Maintenance: with a listed container gone, off keeps the page; after that failure a person can open the app anyway');
+
+  const send = transport.remote; let answers = 0;
+  transport.remote = async (...call) => { const result = await send(...call); if (call[1].operation === 'maintenance' && !answers++) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); return result; };
+  try { control.enqueueMaintenance(web.siteId, { enabled: true, limitMinutes: 30 }, 'qa'); await settle(); } finally { transport.remote = send; }
+  assert.equal(jobsOf(web).at(-1).status, 'failed'); await closed(web, 'on whose answer was lost'); assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).holder], [1, 'manual']); assert.ok(stateOf(web.siteId).ends_at);
+  await write('/srv/paused/hold-lock.py', `import fcntl,time\nhandle=open('/var/lib/docknest/incremental/.lock-${web.siteId}','a')\nfcntl.flock(handle,fcntl.LOCK_EX)\nopen('/tmp/lock-held','w').close()\ntime.sleep(20)\n`);
+  await sh('rm -f /tmp/lock-held'); await run('exec', '-d', host, 'python3', '/srv/paused/hold-lock.py'); await until(async () => (await sh('test -e /tmp/lock-held && echo yes || echo no')) === 'yes', 'The lock was not taken');
+  await sh(`mv ${web.flag} ${web.flag}.away`); checks.requestChecks([web.siteId], 'qa'); await settle(); await sh(`mv ${web.flag}.away ${web.flag}`);
+  assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).limit_minutes, stateOf(web.siteId).request, stateOf(web.siteId).check_tries], [1, 30, 'check', 1], 'a check during work of the helper changes nothing');
+  await sleep(31_000); await settle(); assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).request], [1, null]);
+  await reach(web); await settle(); await opened(web, 'the limit of an on whose answer was lost');
+  record('Maintenance: an on whose answer was lost is found again with its time limit and ends; a check while the app is locked on the server changes nothing and is tried again');
 
   await turn(web, true, { limitMinutes: 30 });
   for (let job = claimJob(); job; job = claimJob()) await executeJob(job);
@@ -160,7 +190,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   const worker = () => spawn(process.execPath, ['--no-addons', 'src/worker.js'], { env: process.env, stdio: 'ignore' }), killed = worker();
   await until(async () => jobsOf(web).at(-1).status === 'maintenance_running', 'The worker did not start the end', 180);
   const interrupted = jobsOf(web).at(-1).id; killed.kill('SIGKILL'); await new Promise(resolve => killed.once('exit', resolve));
-  assert.equal(await sh(`cat ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/);
+  assert.equal(await sh(`head -n 1 ${web.flag}`), 'manual'); assert.match(await visit(web), /^503 page$/);
   const next = worker();
   try {
     await until(async () => JSON.parse(db.prepare('SELECT details FROM jobs WHERE id=?').get(interrupted).details).code === 'interrupted', 'The next worker did not close the interrupted end', 180);
@@ -170,7 +200,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   await opened(web, 'after the next worker'); await healthy();
   record('Maintenance: a worker killed while it ends maintenance leaves the page up; the next worker finds the real state and finishes');
 
-  const marked = async () => { await sh(`: > ${web.flag} && touch -d '2 hours ago' ${web.flag}`); db.prepare('DELETE FROM maintenance_state WHERE site_id=?').run(web.siteId); db.prepare("INSERT INTO maintenance_state(site_id,owner_hold,request,requested_at,requested_by) VALUES(?,1,'check',?,'upgrade')").run(web.siteId, new Date().toISOString()); return sh(`stat -c %Y ${web.flag}`); };
+  const marked = async () => { await sh(`: > ${web.flag} && touch -d '2 hours ago' ${web.flag}`); db.prepare('DELETE FROM maintenance_state WHERE site_id=?').run(web.siteId); db.prepare("INSERT INTO maintenance_state(site_id,owner_hold,adopt_from,request,requested_at,requested_by,until_answered) VALUES(?1,1,?2,'check',?2,'upgrade',1)").run(web.siteId, new Date().toISOString()); return sh(`stat -c %Y ${web.flag}`); };
   let before = await marked(); done = await backup(web); assert.equal(done.status, 'completed', done.error); await closed(web, 'the first backup after the upgrade'); assert.equal(await sh(`stat -c %Y ${web.flag}`), before);
   await settle(); assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).holder], [1, 'manual']); assert.ok(Date.now() - Date.parse(stateOf(web.siteId).on_since) > 100 * 60_000);
   before = await marked(); await settle(); await closed(web, 'the first check after the upgrade'); assert.equal(await sh(`stat -c %Y ${web.flag}`), before); await turn(web, false);

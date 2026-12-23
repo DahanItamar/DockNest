@@ -45,6 +45,7 @@ const catalogue = Object.freeze({
   'maintenance.needs_you:unhealthy': 'The time limit passed, but the app did not pass its health check. The maintenance page stays up. Open DockNest to check it.',
   'maintenance.needs_you:unreachable': 'The time limit passed, but the server did not answer. The maintenance page may still be up. Open DockNest to check it.',
   'maintenance.needs_you:public_check': 'The time limit passed, but the app did not answer at its public address. The maintenance page stays up. Open DockNest to check it.',
+  'maintenance.needs_you:unconfirmed': 'The time limit passed, but DockNest could not find out whether maintenance is on. The maintenance page may still be up. Open DockNest to check it.',
   'maintenance.recovered': 'DockNest tried again and the app is open to visitors.',
   'launch.needs_you': 'A failed launch could not remove everything it made. Open DockNest and press Try again.',
   'config.changed': 'The Compose or env files changed outside Safe Edit. Open DockNest to review them.',

@@ -75,7 +75,7 @@ saved token can never be pointed at a new server by editing the server alone.
 | `backup.damaged` | The storage check found a backup or copy of an app damaged or missing, see [storage-check.md](storage-check.md) | Once per check and app, again only when the result changes; damage that breaks incremental backups built on it is a separate alert |
 | `storage.check_couldnt_run` | The storage check could not reach a storage destination; nothing was changed | Once per check and destination |
 | `storage.limit_unmet` | A storage destination's space limit cannot be met safely, the storage could not be reached or refused a delete, or a backup there does not match its copy | Once per change of reason |
-| `maintenance.needs_you` | The time limit of an app's maintenance passed, but DockNest could not open the app: it is unhealthy, its server or its public address did not answer, or another reason. The page stays up and DockNest tries again | Once per maintenance period and time limit |
+| `maintenance.needs_you` | The time limit of an app's maintenance passed, but DockNest could not open the app: it is unhealthy, its server or its public address did not answer, DockNest could not find out whether maintenance is on, or another reason. The page stays up and DockNest tries again | Once per maintenance period and time limit |
 | `maintenance.recovered` | A later try opened that app | Once |
 | `certificate.expiring` | An app's TLS certificate expires within the warning days (14 by default), or has expired | Once per certificate, expiry date and stage (expires soon, then expired) |
 | `certificate.renewal_failed` | certbot's newest renewal run for an app's certificate failed | Once per failed certbot run; a later failed run alerts again |

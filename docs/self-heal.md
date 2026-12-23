@@ -64,8 +64,8 @@ in the UI ("Works while DockNest is running") and docs. C stays possible later a
 | Restart | A short job `self-heal` (statuses `heal_queued`/`heal_running`, never claimed by older releases), sorted first in `claimJob` (it is seconds). The helper re-reads the container's health right before acting and restarts only if it is still `unhealthy` (`docker restart --time 30 <name>`). Decided (lead). |
 | Recovered | The next `healthy` event for that container closes the episode (`recovered`). |
 | Limit reached | Further unhealthy events in the window are recorded as `limit_reached`, no restart, alert `self_heal.gave_up` once per window. |
-| Alerts | New events `self_heal.restarted` and `self_heal.gave_up` (app events). Sent: the first restart in a window and `gave_up` (owner decision 2); every restart stays in the history. |
-| Audit | `self_heal.enabled`, `self_heal.disabled`, `self_heal.changed` (actor), `self_heal.restarted`, `self_heal.gave_up` (actor `self-heal`). |
+| Alerts | New events `self_heal.restarted` and `self_heal.gave_up` (app events). Sent: the first restart with a known result in a window and `gave_up` (owner decision 2); every restart stays in the history. |
+| Audit | `self_heal.enabled`, `self_heal.disabled`, `self_heal.changed` (actor), `self_heal.restarted`, `self_heal.unconfirmed` (result unknown), `self_heal.gave_up` (actor `self-heal`). |
 | Schema | Migration `self-heal`, next free number at merge (currently 14), `compatible: true`, new tables only. |
 
 ## Threat model
@@ -111,11 +111,16 @@ Next free number at merge time (currently 14, after Safe Edit). New objects only
 ## Failure paths
 
 - Restart command fails: `restart_failed` with the exit code only; counts toward the limit; alert as `restarted`.
+- Connection lost after the restart was sent: `restart_failed` with the reason `unconfirmed`, shown as "Result unknown";
+  counts toward the gap and the limit; tried again only while the event stream is connected, and the helper re-reads the
+  health first. `skipped` with `unreachable` means that nothing was sent.
+- The helper reports an error: it only does so before `docker restart` ran, so this is `skipped` with `not_started`;
+  counts toward the gap and the limit.
 - Container still unhealthy after restart: Docker sends `unhealthy` again after its own retries; next restart if
   under the limit and past the gap.
 - Stream cannot start (`docker events` refused, old Docker): the setting shows "Not watching: {reason}", no restarts.
 - Worker restart: streams reopen on start and the connect snapshot covers missed transitions; an interrupted `heal_running` job is failed
-  (no retry; the next event decides).
+  (no retry; the next event decides) and shown as "Result unknown".
 
 ## Security review changes (binding)
 

@@ -80,6 +80,7 @@ test('storage that throws or is missing gives Apps',()=>{
 test('backup captions exist only on the Backups layer',()=>{
  const at=new Date(Date.now()-2*3600e3).toISOString();
  assert.equal(backupLine('apps',{failed:false,capturedAt:at}),null);
+ for(const layer of ['apps','backups'])assert.deepEqual(backupLine(layer,{locked:true,failed:false,capturedAt:at}),{text:'Needs recovery',warn:true});
  assert.deepEqual(backupLine('backups',{failed:false,capturedAt:at}),{text:'Backed up 2 hours ago',warn:false});
  assert.deepEqual(backupLine('backups',{failed:true,capturedAt:at}),{text:'Last backup failed',warn:true});
  assert.deepEqual(backupLine('backups',{failed:false,capturedAt:undefined}),{text:'Not backed up yet',warn:false});

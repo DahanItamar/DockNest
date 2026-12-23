@@ -62,7 +62,7 @@ async function open(viewport, colorScheme, { settings = SETTINGS, withSaving = t
       let response, json;
       try { response = await route.fetch(); json = await response.json(); } catch { return; }
       for (const site of json.sites) site.incremental = { enabled: settings[site.id].enabled, interval: settings[site.id].interval };
-      for (const backup of json.backups) Object.assign(backup, meta[backup.id] || {}, meta[backup.id] ? { sizeBytes: meta[backup.id].size } : {});
+      for (const backup of json.backups) Object.assign(backup, meta[backup.id] || {}, meta[backup.id] ? { sizeBytes: meta[backup.id].size, parentCapturedAt: json.backups.find(item => item.id === meta[backup.id].parentId)?.capturedAt ?? null } : {});
       return route.fulfill({ response, json });
     }
     calls.push({ path, method, body });

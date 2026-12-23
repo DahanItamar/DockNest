@@ -6,6 +6,7 @@ import {EVENTS_FOR,EVENT_LABEL} from '../web/map/alerts-client.js';
 import {providerList} from '../src/alerts/providers/index.js';
 import {linkedChecks} from './linked-browser.js';
 import {assertQuietFooters} from './footer-rule.js';
+import {withBackupStates} from './backup-states-fixture.js';
 
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173',origin=new URL(base).origin,shots=process.env.SHOTS_DIR;
 if(shots)await mkdir(shots,{recursive:true});
@@ -151,7 +152,7 @@ async function open({role='admin',width=1440,height=900,scheme='light',appState=
   if(endpoint==='/api/servers/a/install'&&req.method()==='POST'){if(mock.needReauth)return route.fulfill({status:403,json:{error:'Please confirm it is you.',code:'REAUTH_REQUIRED'}});if(mock.alreadyInstalled)return route.fulfill({status:409,json:{error:'Docker is installed but not running. Start it, then check again.',code:'ALREADY_INSTALLED'}});mock.installs.push(req.postDataJSON());mock.jobStatus='running';return route.fulfill({status:202,json:{job:{id:'j1'}}});}
   if(endpoint==='/api/jobs/j1')return route.fulfill({json:{job:{id:'j1',type:'install',status:mock.jobStatus,details:{steps:[{name:'Connected to media-box',status:'completed'},{name:'Package list updated',status:mock.jobStatus==='running'?'running':'completed'},{name:'Installing nginx',status:mock.jobStatus==='running'?'pending':'completed'}]}}}});
   if(endpoint==='/api/updates/progress')return route.fulfill({json:{active:false,state:'idle'}});
-  return route.fulfill({json:endpoint==='/api/auth/status'?auth:endpoint==='/api/state'?{...appState,alertsAccess:role==='admin'||alertsDb.access}:endpoint==='/api/version'?{version:'0.0.0'}:{}});
+  return route.fulfill({json:endpoint==='/api/auth/status'?auth:endpoint==='/api/state'?{...withBackupStates(appState),alertsAccess:role==='admin'||alertsDb.access}:endpoint==='/api/version'?{version:'0.0.0'}:{}});
  });
  await page.goto(base+'/');
  await page.locator('.berry-sidebar').waitFor();
@@ -455,7 +456,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await stayOff.isEnabled(),true);
  assert.equal(await stayOff.evaluate(node=>{const text=document.createRange();text.selectNodeContents(node);return node.getBoundingClientRect().width-text.getBoundingClientRect().width>=24}),true,'the button is wide enough for its text');
  await shot(page,scheme,'1440-8j-finish-app-down');
- await page.setViewportSize({width:390,height:844});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
+ await page.setViewportSize({width:390,height:844});await page.locator('.map-list').waitFor({state:'attached'});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
  await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
  mock.appDown=false;mock.appStopped=true;mock.removalWaits=true;mock.phase='rolling_back';
  await d.getByRole('button',{name:'Finish without the new server'}).click({timeout:6000});
@@ -877,6 +878,59 @@ async function layoutFlow(scheme){
   const b0=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s0=await p2.locator('.map-server').first().boundingBox();await p2.mouse.move(b0.x+30,b0.y+30);await p2.mouse.down();await p2.mouse.move(b0.x+130,b0.y+130,{steps:4});await p2.mouse.up();
   const b1=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s1=await p2.locator('.map-server').first().boundingBox();assert.ok(Math.abs((b1.x-b0.x)-(s1.x-s0.x))<1,'the whole map panned, the node did not move on its own');await c2.close();}
 }
+async function quietAppsFlow(scheme){
+ const daysAgo=days=>new Date(Date.now()-days*864e5).toISOString(),blank={lastBackup:null,lastGoodBackup:null,hasCheckedBackup:false,locked:false,failedBackupJob:null,attentionJob:null};
+ const last=(days,targetId)=>({id:'old-'+days,capturedAt:daysAgo(days),size:412*1024**2,targetId});
+ const appState={...state,policies:[],jobs:[],backups:[],backupStates:{'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}},'3':{...blank,lastBackup:last(4,'t1'),locked:true,failedBackupJob:{id:'job-locked',status:'recovery_required',createdAt:daysAgo(4)}}}};
+ const [vault,signedOut]=targets.targets;vault.lastTestFailedAt=daysAgo(3);Object.assign(signedOut,{needsReconnect:true,lastTestFailedAt:daysAgo(3)});
+ try{
+  for(const width of [1280,390]){
+   const {context,page}=await open({scheme,width,height:width===390?844:900,appState}),desktop=width===1280,panel=desktop?page.locator('.map-panel'):dialog(page);
+   await page.locator(desktop?'.map-site':'.map-list').first().waitFor();
+   const app=name=>desktop?page.locator('.map-site',{hasText:name}):page.locator('.map-list li',{hasText:name}),storage=name=>desktop?page.locator('.map-storage',{hasText:name}):page.locator('.map-list-store>div',{hasText:name});
+   for(const layer of ['Apps','Backups']){
+    await pick(page,layer);
+    assert.match(await app(long).innerText(),/Needs recovery/,layer+': an app that waits for a recovery check needs attention');
+    if(desktop){assert.equal(await app(long).locator('.map-badge.warn').count(),1);assert.match(await app(long).getAttribute('aria-label'),/Needs recovery/);}
+   }
+   assert.match(await storage('nas-backup').innerText(),/Last test failed/);
+   assert.match(await (desktop?storage('nas-backup'):storage('nas-backup').getByRole('button')).getAttribute('aria-label'),/The last test failed/);
+   assert.match(await storage('offsite-s3').innerText(),/Needs sign-in/);
+   assert.match(await (desktop?storage('offsite-s3'):storage('offsite-s3').getByRole('button')).getAttribute('aria-label'),/Needs sign-in/);
+   assert.equal(await page.getByText('Last test failed').count(),1,'only the storage whose last test failed says so');
+   assert.match(await app('blog.example.com').innerText(),/Backed up 3 days ago/,'the last backup comes from the per-app state, not from the newest backups');
+   assert.match(await app('api.example.com').innerText(),/Last backup failed/,'and so does the failed backup');
+   assert.match(await app('wiki.example.com').innerText(),/Not backed up yet/);
+   await shot(page,scheme,width+'-quiet-apps');
+   if(desktop){
+    assert.equal(await page.locator('.map-lines path.backup').count(),3,'the apps are drawn to the storage that holds their last backup');
+    await openMore(page);
+    const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
+    for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);
+    await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();
+    for(const name of ['Move to…','Edit']){const action=panel.getByRole('button',{name,exact:true});assert.equal(await action.isDisabled(),true,name+' is refused by the server for a locked app');assert.equal(await action.getAttribute('title'),'Review the recovery first.');}
+    await shot(page,scheme,'locked-panel');await page.keyboard.press('Escape');
+    assert.doesNotMatch(await app(long).getAttribute('aria-label'),/Delete to disconnect/);assert.match(await app('blog.example.com').getAttribute('aria-label'),/Delete to disconnect/);
+    await app(long).focus();await page.keyboard.press('Delete');await page.getByText(/ needs recovery\. Review the recovery first\.$/).waitFor();
+    const lockedId=await app(long).getAttribute('data-site');await page.locator(`[data-port-site="${lockedId}"]`).dispatchEvent('pointerdown',{button:0,pointerId:1,clientX:10,clientY:10,bubbles:true});
+    assert.equal(await page.getByRole('button',{name:'Save changes'}).count(),0,'a locked app cannot be taken off its server');
+    await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');
+   }else{
+    await app(long).getByRole('button',{name:/^More actions for /}).click();
+    const move=page.getByRole('menuitem',{name:'Move to…'});assert.equal(await move.isDisabled(),true);assert.equal(await move.getAttribute('title'),'Review the recovery first.');
+    await shot(page,scheme,'390-locked-menu');await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:/^Details for nas-backup/}).click();
+   }
+   const value=name=>panel.locator('.map-defs>div').filter({has:page.locator('dt',{hasText:new RegExp('^'+name+'$')})}).locator('dd');
+   assert.equal(await value('Status').innerText(),'Last test failed');
+   assert.match(await value('Test failed').innerText(),/^\d{2}\/\d{2}\/\d{4} \| \d/);
+   for(const name of ['Status','Test failed'])assert.equal(await value(name).evaluate(cell=>cell.scrollWidth<=cell.clientWidth),true,name+' fits its row');
+   await panel.getByText('Last upload').waitFor();
+   await fits(page,'storage panel '+width);await shot(page,scheme,width+'-storage-test-failed');
+   await context.close();
+  }
+ }finally{delete vault.lastTestFailedAt;delete signedOut.lastTestFailedAt;delete signedOut.needsReconnect;}
+}
 async function layersFlow(scheme){
  resetAlerts(true);
  {
@@ -1106,7 +1160,7 @@ async function alertsPhone(scheme){
 browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 try{
  for(const scheme of ['light','dark']){
-  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await crossLayerTest(scheme);await layersFlow(scheme);
+  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await crossLayerTest(scheme);await quietAppsFlow(scheme);await layersFlow(scheme);
   if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState,layer:'alerts'});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
   resetAlerts(false);
   {

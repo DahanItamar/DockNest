@@ -39,7 +39,8 @@ export const layerInputs=(layer,{storage,backupOf,links,alerts,domains})=>({
  domains:layer==='domains'?domains:[],
 });
 
-export function backupLine(layer,{failed,capturedAt}){
+export function backupLine(layer,{locked,failed,capturedAt}){
+ if(locked)return {text:'Needs recovery',warn:true};
  if(layer!=='backups')return null;
  if(failed)return {text:'Last backup failed',warn:true};
  const when=capturedAt?age(capturedAt):'';
