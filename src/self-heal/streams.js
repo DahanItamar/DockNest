@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { connect } from '../ssh.js';
+import { startCommand } from '../ssh-command.js';
 import { helperSource } from '../helper-bundle.js';
 import { recordHealth, gaveUp, healClock, healRunner, tickSelfHeal } from './engine.js';
 import { STREAM, CONTAINER, CONTAINER_ID, STATUSES, WATCH_PER_SERVER, backoffMs, timing } from './limits.js';
@@ -83,7 +84,7 @@ export class ServerStream {
     this.client = client;
     client.on('error', () => {});
     client.once('close', () => this.closed(client));
-    client.exec(COMMAND, { pty: false }, (error, channel) => {
+    startCommand(client, COMMAND, (error, channel) => {
       if (error || this.stopped) { try { client.end(); } catch {  } return; }
       this.channel = channel;
       let buffer = '';
