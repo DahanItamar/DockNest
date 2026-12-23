@@ -525,7 +525,7 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   assert.equal(engineState(draft.id), 'recovery_required');
   const live = calls.find(call => call.operation === 'deploy-restore' && call.mode === 'live');
   assert.equal(live.request.nginx.maintenanceDirectory, `/var/lib/docknest/maintenance/${siteId}`, 'never an existing web root');
-  assert.match(Buffer.from(live.request.nginx.maintenanceHtml, 'base64').toString(), /<h1 dir="ltr">The page of this app<\/h1>/, 'the new server gets the page of this app');
+  assert.match(Buffer.from(live.request.nginx.maintenanceHtml, 'base64').toString(), /<h1 dir="auto">The page of this app<\/h1>/, 'the new server gets the page of this app');
   let view = await (await admin('/moves/' + draft.id)).json();
   assert.ok(view.actions.resolve.includes('finish-without-old-server'));
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'wrong' })).status, 409);
