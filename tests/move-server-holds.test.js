@@ -403,6 +403,24 @@ test('a move that 3.0.11 was undoing after its copy went live stops and offers S
   assert.equal(kind('move-resume-source').length, 0); assert.equal(actions(moveId).switchBack, true);
 });
 
+test('a Switch back that 3.0.11 started after the undo had removed the copy goes on as an undo', async () => {
+  const { moveId, source } = await world('removed-3011', []);
+  assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
+  faults['move-finalize-target'] = 'docker did not answer';
+  await work(() => stateOf(moveId) === 'recovery_required'); delete faults['move-finalize-target'];
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  faults['move-resume-source'] = 'docker did not answer'; await settle(4); delete faults['move-resume-source'];
+  db.prepare("UPDATE site_move_steps SET state=CASE step WHEN 'deploy_final' THEN 'undone' ELSE 'undo_failed' END WHERE move_id=? AND step IN ('deploy_final','final_sync')").run(moveId);
+  db.prepare("UPDATE site_move_steps SET state='pending',attempt=0 WHERE move_id=? AND step='finalize'").run(moveId);
+  db.prepare('UPDATE site_moves SET switched_at=NULL WHERE id=?').run(moveId);
+  unreachable.add(source); await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409 });
+  assert.equal(moves.moveView(moveId).withoutOldServer, 'leave-stopped', 'there is no copy to start again');
+  unreachable.clear(); await moves.resolveMove(moveId, 'retry', 'admin');
+  assert.equal(stateOf(moveId), 'rolling_back');
+  await settle(6);
+  assert.equal(stateOf(moveId), 'rolled_back'); assert.equal(kind('move-resume-source').at(-1).serverId, source);
+});
+
 test('a copy that was never started: the old app starts at once, even when the new server is gone', async () => {
   const { job, moveId, target } = await finalRunning('never');
   completeBackup(job); moves.tickMoves();
