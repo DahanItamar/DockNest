@@ -11,11 +11,12 @@ const FAILED='DockNest could not check this domain. Check again in a minute.';
 const SLOW='The check is taking longer than usual, so DockNest stopped waiting for it. Check again in a few minutes to see the result.';
 
 export function useDomains(api,enabled,key=''){
- const client=useCallback(()=>createDomainsClient(api),[api]),[view,setView]=useState(null),[checking,setChecking]=useState({}),[errors,setErrors]=useState({}),live=useRef(true);
+ const client=useCallback(()=>createDomainsClient(api),[api]),[view,setView]=useState(null),[failed,setFailed]=useState(false),[checking,setChecking]=useState({}),[errors,setErrors]=useState({}),live=useRef(true);
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
  const load=useCallback(()=>{
   if(!enabled||!api){setView(null);return Promise.resolve()}
-  return client().list().then(r=>{if(live.current)setView(r&&Array.isArray(r.domains)?r:null)}).catch(()=>{if(live.current)setView(null)});
+  const show=next=>{if(live.current){setView(next);setFailed(!next)}};
+  return client().list().then(r=>show(r&&Array.isArray(r.domains)?r:null)).catch(()=>show(null));
  },[client,enabled,api]);
  useEffect(()=>{load()},[load,key]);
  const mark=(set,domain,value)=>set(m=>{const next={...m};if(value)next[domain]=value;else delete next[domain];return next});
@@ -37,5 +38,5 @@ export function useDomains(api,enabled,key=''){
   await load();
   if(live.current)mark(setChecking,domain,false);
  }
- return {view,checking,errors,check,reload:load};
+ return {view,status:!enabled||view?'ready':failed?'failed':'loading',checking,errors,check,reload:load};
 }

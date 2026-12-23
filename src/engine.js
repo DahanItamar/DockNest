@@ -33,6 +33,7 @@ import { takeCertificates } from './alerts/certificates.js';
 import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
 import { recordScan, cleanScan } from './keys-safe/store.js';
 import { takeRouting, withoutRouting } from './domains/check.js';
+import { recordDockLocation } from './dock-location.js';
 import { parseCapabilities } from './nas/command.js';
 import { withRestoreDecisions } from './restore-decisions.js';
 import { NOT_VISIBLE_MESSAGE, notVisibleOnProvider } from './storage/rclone-errors.js';
@@ -57,6 +58,7 @@ export const discover=async(server,{record=false,scanKeys=false}={})=>{
     const rootful=result&&Array.isArray(result.containers)?{...result,containers:result.containers.filter(container=>!container?.runtime||(container.runtime.engine==='docker'&&container.runtime.rootless===false))}:result;
     try{recordDiscoveredHardening(server.id,rootful);}catch{ }
     try{recordDiscoveredLinks(server.id,rootful);}catch{ }
+    try{recordDockLocation(server.id,result?.containers);}catch{ }
   }
   for(const app of apps)if(scans?.[app.id])recordKeyScan(app.id,scans[app.id]);
   return result;

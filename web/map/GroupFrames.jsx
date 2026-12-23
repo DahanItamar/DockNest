@@ -67,7 +67,7 @@ export function GroupField({groups,current,onPick,onNew,busy,error,waiting}){
 export function ListGroupHead({group,total,collapsed,onToggle}){
  if(!group)return <li className="map-list-sub"><span className="map-list-sub-plain"><span className="map-gname">Not in a group</span><span className="map-caption">{count(total,'app')}</span></span></li>;
  const Chevron=collapsed?ChevronRight:ChevronDown;
- return <li className="map-list-sub"><button type="button" aria-expanded={!collapsed} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto">{group.name}</span><span className="map-caption">{count(total,'app')}</span></button></li>;
+ return <li className="map-list-sub" data-group={group.id}><button type="button" aria-expanded={!collapsed} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto">{group.name}</span><span className="map-caption">{count(total,'app')}</span></button></li>;
 }
 
 export const GroupUndo=({undone,onUndo,onDismiss})=>undone&&<div className="map-undo" role="status"><span>{undone.name} is removed. Its apps are untouched.</span><span className="map-undo-actions"><button type="button" onClick={onUndo}>Undo</button><button type="button" className="icon-button small" aria-label="Dismiss" onClick={onDismiss}><X size={16} stroke={1.75} aria-hidden="true"/></button></span></div>;

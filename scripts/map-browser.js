@@ -1198,7 +1198,7 @@ try{
    const g=page.getByRole('group',{name:'media-box'});
    assert.equal(await g.locator('.map-site').count(),2);
    await g.getByText('Connected').waitFor();await g.getByText('2 apps · 61.2 GB free').waitFor();
-   await page.getByText('Needs attention').waitFor();
+   await page.getByText('Needs attention',{exact:true}).waitFor();
    assert.ok(await page.locator('.map-lines g.decor').getAttribute('aria-hidden')==='true');
    const all=[...await boxes(page,'.map-server'),...await boxes(page,'.map-site'),...await boxes(page,'.map-storage')];
    for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)assert.ok(!overlap(all[i],all[j]),'overlap '+i+' '+j);

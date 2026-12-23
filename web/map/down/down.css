@@ -1,0 +1,13 @@
+.map-root .map-down-text{margin:0}
+.map-root .map-down-text:focus-visible{outline:none}
+.map-root .map-panel-sub:has(.map-down-text){padding-bottom:var(--dn-space-1)}
+.map-root .map-down-count{margin:0;color:var(--heading);font-weight:600}
+.map-root .map-down-line{display:block}
+.map-root .map-down-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.map-root .map-down-list li{border-bottom:1px solid var(--border-subtle)}
+.map-root .map-down-list li:last-child{border-bottom:0}
+.map-root .map-down-list .row-open{padding:var(--dn-space-2) 0;border-radius:0}
+.map-root .map-down-list .map-name{white-space:normal;overflow-wrap:anywhere;text-align:start;font-weight:500;color:var(--dn-text-primary)}
+.map-root .map-down-list .map-caption{text-align:start;white-space:normal;overflow-wrap:anywhere;font-weight:400}
+.map-root .map-down-steps{margin:0;padding-inline-start:var(--dn-space-6);display:flex;flex-direction:column;gap:var(--dn-space-2)}
+.map-root .map-down-steps li>span,.map-root .map-down-steps .warn{display:block;overflow-wrap:anywhere}

@@ -60,6 +60,8 @@
     "test:map-groups": "node scripts/map-groups-browser.js",
     "test:map-fit": "node scripts/map-fit-browser.js",
     "test:map-toolbar": "node scripts/map-toolbar-browser.js",
+    "test:map-find": "node scripts/map-find-browser.js",
+    "test:map-down": "node scripts/map-down-browser.js",
     "test:app-notes": "node scripts/app-notes-browser.js",
     "test:domains": "node scripts/domains-browser.js",
     "test:connections": "node scripts/connections-browser.js",

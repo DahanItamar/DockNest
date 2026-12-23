@@ -101,7 +101,8 @@ export const notTested = Object.freeze({ status: 'not-tested', testId: null, tes
 
 const NEWEST_PASSED = `SELECT t.* FROM sites s JOIN restore_tests t ON t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=s.id AND p.result='passed' ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
 const NEWEST_BACKUP = `SELECT s.id AS site_id,b.size FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.captured_at DESC,n.id DESC LIMIT 1)`;
-export function recoveryBySite(siteId = null, now = Date.now()) {
+const newestOf = backupIds => db.prepare('SELECT site_id,size FROM backups WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(backupIds));
+export function recoveryBySite(siteId = null, now = Date.now(), newest = null) {
   const scope = siteId ? ' WHERE s.id=?' : '', args = siteId ? [siteId] : [];
   const tests = db.prepare(NEWEST_PASSED + scope).all(...args);
   if (!tests.length) return new Map();
@@ -110,7 +111,7 @@ export function recoveryBySite(siteId = null, now = Date.now()) {
     if (!steps.has(row.test_id)) steps.set(row.test_id, []);
     steps.get(row.test_id).push(row);
   }
-  const latest = new Map(db.prepare(NEWEST_BACKUP + scope).all(...args).map(row => [row.site_id, row]));
+  const latest = new Map((newest ? newestOf(newest) : db.prepare(NEWEST_BACKUP + scope).all(...args)).map(row => [row.site_id, row]));
   const sizes = new Map(db.prepare('SELECT id,size FROM backups WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tests.map(test => test.backup_id).filter(Boolean))).map(row => [row.id, row]));
   const cadences = new Map(db.prepare('SELECT site_id,cadence FROM restore_test_settings').all().map(row => [row.site_id, row.cadence]));
   const out = new Map();
