@@ -68,7 +68,7 @@ function endedDetail({ state, preflight }) {
 }
 function detectRestores(since) {
   let count = 0, last = since;
-  const rows = db.prepare(`SELECT j.id,j.status,j.finished_at,s.id AS site_id,s.name AS site,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id
+  const rows = db.prepare(`SELECT j.id,j.status,j.finished_at,s.id AS site_id,s.name AS site,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=COALESCE(json_extract(j.details,'$.targetServerId'),s.server_id)
     WHERE j.type='restore' AND j.status IN ('completed','failed') AND j.finished_at>? ORDER BY j.finished_at,j.id LIMIT 100`).all(since);
   for (const job of rows) {
     last = job.finished_at;
@@ -90,8 +90,7 @@ export function detectStillLocked(at = Date.now()) {
     if (!tier) continue;
     let details = {}; try { details = JSON.parse(job.details || '{}'); } catch {  }
     if ((details.lockReminder ?? 0) >= tier) continue;
-    details.lockReminder = tier;
-    db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(details), job.id);
+    db.prepare("UPDATE jobs SET details=json_set(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.lockReminder',?) WHERE id=? AND status='recovery_required'").run(tier, job.id);
     count += emit({ type: 'backup.failed', code: 'still_locked', lockedHours: tier, key: `occ:locked:${job.id}:${tier}`, jobId: job.id, siteId: job.site_id, serverId: job.server_id, timeZone: zoneFor(job.site_id), siteName: job.site, serverName: job.server }, { at });
   }
   return count;

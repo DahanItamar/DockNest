@@ -28,6 +28,49 @@ Wrong passphrases/tampered kits fail authentication before creating output. Impo
 
 Validate recovery on a clean host with the original manager unavailable. Reconnect retained storage using independently verified host keys, authenticate a package using the recovered master key, and run an isolated restore/data check before resuming schedules. Kit encryption does not prove that the application or its external dependencies recover.
 
+## A locked app whose server is gone
+
+A server that dies in the middle of a backup leaves its app locked, and **Review recovery** needs that server. When the
+server is gone for good, an administrator can still restore the app with DockNest:
+
+1. Open **Backups**, open the menu of the backup and choose **Restore to another server**.
+2. Choose the new server and prepare the plan.
+3. Tick that the old server is gone, type the app name and choose **Confirm restore**.
+
+DockNest then checks by itself. It tries every address of the old server at least twice: the current one, the one the
+stopped backup used, earlier ones from before an edit, and any other entry it has for the same machine. It also signs in
+to the new server. It restores only when the old server gives no answer at all. A refused connection, a changed SSH host
+key or a failed name lookup is not proof, so DockNest refuses and says why. It checks again just before the restore
+starts. The server that DockNest itself runs on never counts as gone, also after its address was edited or DockNest got
+a new container.
+
+When both servers have a public address, the answer of the new server shows that the connection of DockNest works.
+Otherwise, for example when the new server is in your home network or is the one DockNest runs on, another server or
+storage destination that is registered in DockNest, on another network, has to accept a connection during the check.
+Google Drive, OneDrive and Dropbox are not used for this. When none is registered or none answers, DockNest restores
+only after a second, separate confirmation that you checked the old server in another way. The audit log keeps it. When
+both servers have a private address, the dialog only warns that DockNest could not double-check its connection.
+
+- **The copy** starts isolated, without public access. You make it public yourself, and add it as a new app.
+- **The old app stays locked,** also when the restore fails and after DockNest restarts. DockNest does not unlock it by
+  itself any more. If the old server comes back, choose **Review recovery**. The old app may have started again there on
+  its own, so make sure that only one copy is in use. Unlocking also starts scheduled backups of the old copy again.
+- **Trying again** is possible after a failed or a finished restore. Every restore needs the confirmation and the check
+  again, and makes its own copy. A restore that was interrupted needs **Review recovery** first.
+- **What the check cannot see:** a running server whose firewall silently drops SSH, or rejects it with "host
+  prohibited", looks the same as a dead one. So does a server on a private network when only the way to that network is
+  down. Make sure yourself.
+- **Older locks:** apps that were locked before 3.0.12 do not know address changes made earlier.
+- **Storage with a public name:** a storage destination on the network of the new server that is registered under a
+  public name can count as proof of the connection.
+- **What counts as an answer:** a router or firewall that refuses the connection for a dead server counts as an answer,
+  so DockNest does not restore. Use the steps below.
+- **Two servers that look like one:** servers behind one public address need different ports and different SSH host keys,
+  and DockNest must know the addresses of both from an earlier scan. Otherwise they count as the same machine.
+- **Not covered:** a server rebuilt at the same address, an app locked by a move or by an interrupted restore, and
+  removing the locked app. For a rebuilt server, use the steps below. If the new server also dies during the restore,
+  the interrupted restore cannot be reviewed; use the steps in the Recovery Guide.
+
 ## Restoring an incremental chain
 
 An incremental backup depends on the packages before it. You need only the recovery kit and a copy of the app's

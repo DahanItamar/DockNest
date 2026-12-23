@@ -17,7 +17,7 @@ const hidden = revealer({}), shown = revealer({ addresses: true, logins: true })
 const sftp = { id: 't', mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 2222, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: "pa ss'w$rd`x\"", root: '/srv/backups' };
 const s3 = { id: 't', mode: 's3', name: 'Bucket', endpoint: 'https://s3.example.net', region: 'eu-west-1', bucket: 'family-backups', pathStyle: true, accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret/key+value', root: 'docknest' };
 const longPath = `/srv/backups/BACKUP/web-1--${'1'.repeat(36)}/shop--${'2'.repeat(36)}/backup_2026-11-19_03-00-00Z--${'3'.repeat(36)}.tar.gz.enc`;
-const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, ...extra });
+const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, outside: { required: [], other: [] }, ...extra });
 const compose = { folder: 'shop--abc', name: 'Shop', kind: 'compose', composeFiles: ['/srv/shop/compose.yaml', '/srv/shop/compose.prod.yaml'], configFiles: ['/srv/shop/.env'], containers: ['shop-web', 'shop-db'], domains: ['shop.example.com'], services: [{ container: 'shop-db', engine: 'postgres', sqliteFiles: [] }] };
 const composeBackup = backup([{ name: 'shop-web', image: 'nginx:1.27', mounts: [{ type: 'bind', destination: '/usr/share/nginx/html' }, { type: 'tmpfs', destination: '/tmp' }] }, { name: 'shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }]);
 const unfold = text => text.replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
@@ -121,6 +121,8 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   assert.match(text, /package\/config-2\.tar -C \/srv\/shop$/m);
   assert.match(text, /^docker tag "\$\(field snapshotImages 1\)" postgres:16$/m);
   assert.match(text, /^cd \/srv\/shop && docker compose -f \/srv\/shop\/compose\.yaml -f \/srv\/shop\/compose\.prod\.yaml up -d$/m);
+  const outside = extra => restoreCommands({ app: compose, backup: { ...composeBackup, ...extra, outside: { required: ['/srv/shop/media', '/srv/shop/mail'], other: [] } }, storages: [sftp], reveal: hidden }).map(item => item.text);
+  for (const texts of [outside({}), outside({ chain: [composeBackup.location, composeBackup.location] })]) assert.deepEqual(texts.slice(-2), ['Put these folders back yourself. The app needs them, and this backup does not hold them: /srv/shop/media, /srv/shop/mail. Do not start the app before they are there.', 'Start the app with its Compose file.']);
   const shared = restoreCommands({ app: compose, backup: backup([{ name: 'a', image: 'app:1', mounts: [] }, { name: 'b', image: 'app:1', mounts: [] }]), storages: [sftp], reveal: hidden });
   assert.match(all(shared), /^docker tag "\$\(field containers 1 Image\)" app:1$/m, 'two containers of one image keep the original image');
 });

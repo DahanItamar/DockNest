@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { targetIdOfPath } from './site-storage.js';
+import { restoredCopy } from './old-server-gone.js';
 
 const HIDDEN_TYPES = "('self-heal','domain-check','restore-test','maintenance')";
 const INTEGRITY = "CASE WHEN COALESCE(v.status,'not-tested')='not-tested' THEN CASE b.verified WHEN 1 THEN 'passed' ELSE 'not-tested' END ELSE v.status END";
@@ -59,7 +60,7 @@ function openFailures(backups) {
 export function appBackupStates() {
   const backups = newestBackups(), checked = goodBackups(backups), locks = openLocks(), failures = openFailures(backups), job = db.prepare('SELECT * FROM jobs WHERE id=?');
   return db.prepare('SELECT id FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives)').all().map(({ id: siteId }) => {
-    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {}, lastGoodBackup = checked.get(siteId)?.backup ?? null, attention = locks.get(siteId) ?? any?.id;
+    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {}, lastGoodBackup = checked.get(siteId)?.backup ?? null, attention = locks.get(siteId) ?? any?.id, copy = locks.has(siteId) ? restoredCopy(attention) : null;
     return {
       siteId,
       lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path), integrity: last.integrity, downtimeSeconds: last.downtimeSeconds } : null,
@@ -68,6 +69,7 @@ export function appBackupStates() {
       locked: locks.has(siteId),
       failedBackupJob: backup ? { id: backup.id, status: backup.status, createdAt: backup.at } : null,
       attentionJob: attention ? job.get(attention) : null,
+      ...(copy ? { restoredCopy: { ...copy } } : {}),
     };
   });
 }

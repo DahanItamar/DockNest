@@ -28,12 +28,12 @@ export function AppList({entries,current,onPick}){
  return <aside className="mt-list">
   <label className="mt-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="Find an app" placeholder={`Find among ${plural(entries.length,'app','apps')}`} value={query} onChange={event=>setQuery(event.target.value)}/></label>
   <div className="mt-filters" role="group" aria-label="Show">{FILTERS.map(([key,title,match])=><button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}<span>{entries.filter(entry=>match(entry.row)).length}</span></button>)}</div>
-  {groups.length?<div className="mt-options" role="listbox" aria-label="Apps" onKeyDown={move}>{groups.map(group=><div role="group" aria-label={group.title} key={group.key}>
+  {groups.length?<div className="mt-options" onKeyDown={move}>{groups.map(group=><div key={group.key}>
     <h3 aria-hidden="true">{group.title}<span>{group.total}</span></h3>
-    {group.list.map(entry=>{const [tone,Icon]=mark(entry.row);return <button type="button" role="option" aria-selected={entry.siteId===current} tabIndex={entry.siteId===tabbable?0:-1} key={entry.siteId} onClick={()=>onPick(entry.siteId)}>
+    <div role="listbox" aria-label={group.title}>{group.list.map(entry=>{const [tone,Icon]=mark(entry.row);return <button type="button" role="option" aria-selected={entry.siteId===current} tabIndex={entry.siteId===tabbable?0:-1} key={entry.siteId} onClick={()=>onPick(entry.siteId)}>
      <span className={'mt-dot mt-'+tone} aria-hidden="true"><Icon size={16}/></span>
      <span className="mt-option-text"><b dir="auto">{entry.name}</b><small>{group.key==='ready'||group.key==='none'?<bdi dir="ltr">{entry.domain}</bdi>:entry.row.label.text}</small></span>
-     <ChevronRight size={16} aria-hidden="true"/></button>})}
+     <ChevronRight size={16} aria-hidden="true"/></button>})}</div>
     {group.total>group.list.length&&<button type="button" className="link-action mt-showmore" onClick={()=>setMore(before=>({...before,[group.key]:(before[group.key]??0)+PAGE}))}>Show {PAGE} more</button>}
    </div>)}</div>
   :<div className="mt-nomatch" role="status"><b>No app matches</b><small>{needle?<>Nothing is called “<bdi>{query}</bdi>”.</>:'No app is in this group.'}</small><button type="button" className="link-action" onClick={()=>{setQuery('');setFilter('all')}}>Show all apps</button></div>}

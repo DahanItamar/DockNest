@@ -110,6 +110,8 @@ SELINUX_LABEL=re.compile(r'[A-Za-z0-9_.:,=-]{1,255}')
 SECCOMP_LIMIT=1024*1024
 APPARMOR_PROFILES='/sys/kernel/security/apparmor/profiles'
 RELAXING_OPTIONS={'systempaths=unconfined':'systempaths=unconfined','systempaths:unconfined':'systempaths=unconfined','writable-cgroups=true':'writable-cgroups=true','writable-cgroups:true':'writable-cgroups=true','writable-cgroups=false':None,'writable-cgroups:false':None}
+class RestoreRefused(ValueError):
+    def __init__(self,code,message):super().__init__(message);self.code=code
 def capability_name(value):
     name=value.strip().upper().removeprefix('CAP_') if isinstance(value,str) else ''
     return name if CAPABILITY_NAME.fullmatch(name) else None
@@ -123,21 +125,21 @@ def seccomp_profile(value,name):
     text=value
     if not value.lstrip().startswith('{'):
         path=pathlib.Path(value)
-        if not value.startswith('/') or '..' in path.parts:raise ValueError('Container %s uses the seccomp profile %s. Use an absolute path to the profile file.'%(name,value[:256]))
+        if not value.startswith('/') or '..' in path.parts:raise RestoreRefused('security','Container %s uses the seccomp profile %s. Use an absolute path to the profile file.'%(name,value[:256]))
         try:
             fd=os.open(path,os.O_RDONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_CLOEXEC',0))
             with os.fdopen(fd,'rb') as source:
                 if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):raise OSError('not a file')
                 text=source.read(SECCOMP_LIMIT+1).decode()
-        except (OSError,UnicodeDecodeError):raise ValueError('Container %s uses the seccomp profile %s, which is not on this server. Copy the file to the same path, then try again.'%(name,value[:256]))
+        except (OSError,UnicodeDecodeError):raise RestoreRefused('profile','Container %s uses the seccomp profile %s, which is not on this server. Copy the file to the same path, then try again.'%(name,value[:256]))
     try:profile=json.loads(text) if len(text)<=SECCOMP_LIMIT else None
     except ValueError:profile=None
-    if not isinstance(profile,dict):raise ValueError('Container %s has a seccomp profile DockNest cannot read.'%name)
+    if not isinstance(profile,dict):raise RestoreRefused('security','Container %s has a seccomp profile DockNest cannot read.'%name)
     return json.dumps(profile,sort_keys=True,separators=(',',':'))
 def mount_field(key,value):
     text=key+'='+value
     if ',' not in text and '"' not in text:return text
-    if '\r' in text or '\n' in text:raise ValueError('Mount paths with line breaks require offline restore')
+    if '\r' in text or '\n' in text:raise RestoreRefused('folders','Mount paths with line breaks require offline restore')
     return '"'+text.replace('"','""')+'"'
 def mount_option(kind,source,target,readonly=False):
     return ','.join(['type='+kind,mount_field('src',source),mount_field('dst',target)]+(['readonly'] if readonly else []))
@@ -147,11 +149,11 @@ def hardening(c):
     for kind,values,result in [('drops',hc.get('CapDrop'),drop),('adds',hc.get('CapAdd'),add)]:
         for value in values or []:
             cap=capability_name(value)
-            if cap is None:raise ValueError('Container %s %s a capability DockNest does not recognize (%s).'%(name,kind,str(value)[:64]))
+            if cap is None:raise RestoreRefused('security','Container %s %s a capability DockNest does not recognize (%s).'%(name,kind,str(value)[:64]))
             if cap not in result:result.append(cap)
     found={'noNewPrivileges':False,'seccomp':'default','apparmor':None,'labels':[],'relaxed':[]}
     for item in hc.get('SecurityOpt') or []:
-        if not isinstance(item,str):raise ValueError('Container %s has a security option DockNest cannot read.'%name)
+        if not isinstance(item,str):raise RestoreRefused('security','Container %s has a security option DockNest cannot read.'%name)
         key,separator,value=item.partition('=')
         if not separator and key!='no-new-privileges':key,separator,value=item.partition(':')
         if key=='no-new-privileges' and value in ['','true','false']:found['noNewPrivileges']=value!='false'
@@ -159,7 +161,7 @@ def hardening(c):
         elif key=='apparmor' and APPARMOR_PROFILE.fullmatch(value):found['apparmor']=value
         elif key=='label' and SELINUX_LABEL.fullmatch(value):found['labels'].append(value)
         elif item in RELAXING_OPTIONS:found['relaxed']+=[RELAXING_OPTIONS[item]] if RELAXING_OPTIONS[item] else []
-        else:raise ValueError('Container %s uses the security option %s, which DockNest cannot copy safely. Remove it, or restore this app by hand.'%(name,key[:64]))
+        else:raise RestoreRefused('security','Container %s uses the security option %s, which DockNest cannot copy safely. Remove it, or restore this app by hand.'%(name,key[:64]))
     base=set() if 'ALL' in drop else DOCKER_BASE_CAPABILITIES-set(drop)
     return {'readonly':bool(hc.get('ReadonlyRootfs')),'privileged':bool(hc.get('Privileged')),'drop':drop,'add':add,'capabilities':frozenset(base|set(add)),**found,'labels':sorted(found['labels']),'relaxed':sorted(set(found['relaxed']))}
 def hardened(c):

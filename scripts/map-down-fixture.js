@@ -24,10 +24,10 @@ const listed=new Map(sites().map(item=>[item.id,item]));
 export const row=(key,result,reason,{hours=4,places=[s3],risks=[],test='passed',stale=false,why=null,name,serverId='a'}={})=>({siteId:ids[key]??key,name:name??listed.get(ids[key]).name,serverId:listed.get(ids[key])?.serverId??serverId,why,result,reason,risks,backup:hours===null?null:{id:'bk',capturedAt:ago(hours),places},test:{state:test,at:test==='never'?null:ago(72)},recovery:test==='passed'?{...recovery,stale}:null});
 const answer=(kind,id,rows,extra={})=>({scope:{kind,id},computedAt:new Date().toISOString(),dockNest:'elsewhere',dockNestWhy:null,kit:null,onServerId:null,main:null,counts:Object.fromEntries(['recoverable','atRisk','lost','unknown'].map(result=>[result,rows.filter(item=>item.result===result).length])),apps:rows,others:[],unsureOthers:0,order:null,removedApps:0,...extra});
 const lost=[row('ledger','lost','never',{hours:null,test:'never'}),row('orders','lost','all_gone',{hours:null})];
-const order=(extra={})=>({steps:[[ids.shopDb],[ids.shop],[ids.wiki,ids.photos],[ids.hebrew]],blocked:[ids.orders,ids.ledger],links:'ok',needs:[{siteId:ids.hebrew,lostId:ids.ledger}],...extra});
+const order=(extra={})=>({steps:[[ids.shopDb],[ids.shop],[ids.wiki,ids.photos],[ids.hebrew]],blocked:[ids.orders,ids.ledger],links:'ok',needs:[{siteId:ids.hebrew,needsId:ids.ledger,state:'lost'},{siteId:ids.hebrew,needsId:ids.shopDb,state:'refused'},{siteId:ids.hebrew,needsId:ids.photos,state:'unknown'}],...extra});
 const middle=[
- row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'never_tested'}]}),
- row('hebrew','atRisk','kept',{hours:8,test:'failed',risks:[{code:'test_failed'},{code:'unowned',name:'redis-cache'}]}),
+ row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'fixed_ip'},{code:'never_tested'}]}),
+ row('hebrew','atRisk','kept',{hours:8,test:'failed',risks:[{code:'needs_lost',name:'Ledger'},{code:'needs_refused',name:'Shop DB'},{code:'needs_unknown',name:'Photos'},{code:'test_failed'},{code:'unowned',name:'redis-cache'}]}),
  row('photos','unknown','place',{places:[nas],why:'network'}),row('shop','recoverable','kept'),row('wiki','recoverable','kept',{hours:2,stale:true})];
 const every=(reason,places)=>['shopDb','hebrew','photos','shop','wiki'].map(key=>row(key,'unknown',reason,{places,why:reason==='place'?'scan':null}));
 
@@ -40,7 +40,7 @@ export const views={
  storage:()=>answer('storage','s3',[row('wikiB','atRisk','none_left',{hours:null}),row('orders','atRisk','none_left',{hours:null}),
   row('shopDb','atRisk','kept',{hours:26,places:[nas],test:'never',risks:[{code:'never_tested'}]}),row('hebrew','atRisk','kept',{hours:26,places:[nas],risks:[{code:'same_machine'}]}),
   row('photos','unknown','place',{places:[nas],why:'network'}),row('shop','recoverable','kept',{hours:6,places:[nas]}),row('wiki','recoverable','kept',{hours:6,places:[nas]})],{dockNest:null,main:'default',onServerId:'b'}),
- joined:()=>answer('server','a',[row('shop','lost','all_gone',{hours:null}),row('blog','recoverable','kept'),{...row('wikiB','unknown','place',{places:[nas],why:'proxy'}),siteId:'99999999-9999-4999-8999-999999999999',name:'Just added'},row('ledger','atRisk','kept',{risks:[{code:'kit_sign_in',name:'Kit drive'},{code:'kit_unchecked'}]})],{dockNest:'unknown',dockNestWhy:'copies',order:order({steps:[['99999999-9999-4999-8999-999999999999'],[ids.blog]],blocked:[ids.shop],needs:[]})}),
+ joined:()=>answer('server','a',[row('shop','lost','all_gone',{hours:null}),row('blog','recoverable','kept'),{...row('wikiB','unknown','place',{places:[nas],why:'proxy'}),siteId:'99999999-9999-4999-8999-999999999999',name:'Just added'},row('ledger','atRisk','kept',{risks:[{code:'locked_lost'},{code:'external_storage'},{code:'kit_sign_in',name:'Kit drive'},{code:'kit_unchecked'}]})],{dockNest:'unknown',dockNestWhy:'copies',order:order({steps:[['99999999-9999-4999-8999-999999999999'],[ids.blog]],blocked:[ids.shop],needs:[]})}),
  empty:()=>answer('server','b',[]),
  emptyStorage:()=>answer('storage','nas',[],{dockNest:null}),
 };

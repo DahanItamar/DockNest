@@ -100,6 +100,23 @@ class CaptureTests(CaptureHarness):
         self.assertFalse((self.root/'incremental').exists());self.assertFalse(self.state.exists())
         self.assertNotIn('Incremental backups',(self.root/'restore-guide.md').read_text())
 
+    def test_every_kind_of_backup_records_whether_docknest_can_restore_it(self):
+        source,=self.sources('data');containers=self.containers([[source]])
+        full=self.capture(containers,self.full_request(),job=1);self.commit(1)
+        self.assertEqual(full['automaticRestore'],'accepted')
+        containers[0]['NetworkSettings']={'Networks':{'shop':{'IPAMConfig':{'IPv4Address':'172.20.0.2'}}}}
+        self.assertEqual(self.capture(containers,self.increment_request(full['snapshots']),job=2)['automaticRestore'],'fixed_ip')
+        containers[0]['HostConfig']={'Privileged':True}
+        self.assertEqual(self.capture(containers,job=3)['automaticRestore'],'host_access')
+        with tarfile.open(self.root/'payload.tar.gz') as tar:self.assertEqual(json.loads(tar.extractfile('manifest.json').read())['automaticRestore'],'host_access')
+
+    def test_a_static_website_records_that_docknest_can_restore_it(self):
+        website=self.base/'src'/'www';website.mkdir();plan={'fingerprint':'plan','services':[]};usage=collections.namedtuple('Usage','total used free')(1,0,1<<50)
+        with patch.multiple('helper',static_preflight=Mock(return_value=website),backup_plan=Mock(return_value=plan),create_staging_root=Mock(side_effect=lambda path:pathlib.Path(path).mkdir(parents=True)),tree_digest=Mock(return_value={'bytes':1,'files':1,'sha256':'a'*64}),run=Mock(),safe_extract=Mock(side_effect=lambda _,path:path.mkdir()),revalidate_sources=Mock(),v1_plan=Mock(return_value=plan),artifact_inventory=Mock(return_value={}),stream_artifacts=Mock(return_value={}),source_archive_command=Mock(),certificate_facts=Mock(),proxy_routes=Mock()),patch('helper.shutil.disk_usage',return_value=usage),patch('helper.emit') as emitted:
+            for job,capture in ((1,helper.capture_static),(2,lambda req:helper.capture_static_stream(req,io.BytesIO()))):
+                capture({'config':{'stagingRoot':str(self.staging)},'job':JOB%job})
+                self.assertEqual(emitted.call_args.kwargs['result']['manifest']['automaticRestore'],'accepted')
+
     def test_full_backup_of_an_incremental_site_is_level_0_with_a_fresh_snapshot(self):
         source,=self.sources('data');manifest=self.capture(self.containers([[source]]),self.full_request())
         key=snapshot_key(source)

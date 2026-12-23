@@ -16,7 +16,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 - Find on the map: press / or the search button to find an app, server, backup storage, domain or group by name. The Map opens the layer or group needed to show it, and Done puts the view back as it was.
 - Need attention on the map: a button shows how many things are marked as needing attention and steps through them one by one, with the reason for each. On a phone it shows them as a list.
-- If this goes down: the panel of a server or a backup storage on the Map now shows what happens to each app if you lose it: recoverable, at risk, lost or unknown, with the reason, where the backup is kept and a suggested restore order. It says when DockNest itself runs on that server. It changes nothing. A backup counts as being elsewhere only with proof, for example a known cloud provider or another server that DockNest has scanned; otherwise it says Unknown and what to do about it. Operators see it for servers only.
+- If this goes down: the panel of a server or a backup storage on the Map now shows what happens to each app if you lose it: recoverable, at risk, lost or unknown, with the reason, where the backup is kept and a suggested restore order. It says when DockNest itself runs on that server. It changes nothing. A backup counts as being elsewhere only with proof, for example a known cloud provider or another server that DockNest has scanned; otherwise it says Unknown and what to do about it. Each backup now records whether DockNest can restore it automatically, so apps are Unknown until their first backup after the update. Operators see it for servers only.
 
 ### Changed
 
@@ -25,6 +25,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- An app that was locked because its server died in the middle of a backup can now be restored to another server. An administrator confirms that the old server is gone, and DockNest checks that it does not answer. The old copy stays locked until Review recovery.
+- The notification about a finished or failed restore names the server that got the copy, not the one the app runs on.
 - An app note or another change you have not saved stays when an update locks DockNest. After the update, DockNest tells you to go back and save it before you reload the page.
 - The filter on Backups finds a date the way the page shows it, such as 24/12/2026 or 12/2026. 2026-12-24 still works.
 - Changing the server while editing an app no longer empties its public website URL.
@@ -39,6 +41,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - When the server's answer to a maintenance change is lost, DockNest keeps asking until it knows whether the page is on. A time limit you gave still counts from when you turned maintenance on, and you get one alert if DockNest cannot find out in time.
 - Self-heal knows that an app is in maintenance from the real state on the server, not from the last button press.
 - The Recovery Guide says "Restore it first" for an app whose database another app uses, also when the two apps share a folder or one depends on the other in Compose. Before, it said that they do not depend on another app.
+- The Recovery Guide names the storage that a backup leaves out. When the app needs it, the guide says so before the step that starts the app. Before, it said nothing about it.
+- The Recovery Guide uses the newest backup that can be used. It skips a backup that is damaged, not verified or being deleted, takes a verified copy when the main file cannot be used, and says plainly when no backup can be used.
+- For an app that needs recovery, the Recovery Guide now starts with Review recovery, because DockNest refuses a restore until then. When the server is gone for good, it points to Restore to another server, or to the steps without DockNest when that is not possible.
+- With the Tab key, a card on the Map that is outside the view is now moved into view.
 - Apps with separate folders are no longer shown as linked because another container, such as a Restic backup, mounts the folder above them. A read-only mount of that folder makes no links, and neither does a container you label `docknest.shared-mount=ignore`. The false links could also hide the "Restore it first" database order in the Recovery Guide. Scan each server once after the update, for example by opening Add app and selecting it, so DockNest sees which mounts are read-only. Reported by [@rhino53150](https://github.com/rhino53150) in [#473](https://github.com/DahanItamar/DockNest/issues/473).
 - Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.
 - When starting an app on its new server fails, DockNest first stops the new copy, then starts the old app, then removes the copy. An unrelated job or problem on the new server no longer keeps the app offline. If the copy was never started, the old app starts at once.

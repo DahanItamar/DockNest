@@ -32,7 +32,7 @@ from .restore_gaps import (
 from .move import (
     hand_placed)
 from .restore import (
-    PRIVILEGE_BITS, recover, safe_extract)
+    PRIVILEGE_BITS, automatic_restore, recover, safe_extract)
 from .routing import (
     proxy_routes)
 from .runspec import (
@@ -366,7 +366,7 @@ def capture_static(req):
     shutil.rmtree(verification)
     for i,filename in enumerate(cfg.get('configFiles',[])):
         p=pathlib.Path(filename);run(['tar','--xattrs','--acls','--numeric-owner','-cpf',str(root/('config-%d.tar'%i)),'-C',str(p.parent),'--',p.name])
-    manifest={'formatVersion':1,'kind':'static','complete':True,'capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False}
+    manifest={'formatVersion':1,'kind':'static','complete':True,'capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'automaticRestore':'accepted'}
     revalidate_sources(plan);manifest['backupPlan']=v1_plan(plan);manifest['artifacts']=artifact_inventory(root)
     manifest['consistency']={'status':'passed','method':'stable source tree and extracted-file digest','scope':'static files'}
     (root/'manifest.json').write_text(json.dumps(manifest));os.chmod(root/'manifest.json',0o600)
@@ -390,7 +390,7 @@ def capture_static_stream(req,output):
         inventory=stream_artifacts(archive,specs)
         if tree_digest(source)!=before:raise ValueError('Website changed during direct capture')
         revalidate_sources(plan)
-        manifest={'formatVersion':1,'kind':'static','complete':True,'deliveryMode':'direct','capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'backupPlan':v1_plan(plan),'artifacts':inventory,'consistency':{'status':'passed','method':'stable source tree and streamed artifact digests','scope':'static files'}}
+        manifest={'formatVersion':1,'kind':'static','complete':True,'deliveryMode':'direct','capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'automaticRestore':'accepted','backupPlan':v1_plan(plan),'artifacts':inventory,'consistency':{'status':'passed','method':'stable source tree and streamed artifact digests','scope':'static files'}}
         stream_document(archive,'manifest.json',json.dumps(manifest))
         stream_document(archive,'restore-guide.md','Static website backup. Restore static-files.tar into a new private directory and verify staticFiles.sha256. Never overwrite the live website automatically.\n')
     (root/'disarmed').touch(mode=0o600);(root/'watchdog.done').touch(mode=0o600);output.flush()
@@ -763,6 +763,7 @@ def capture(req,output=None):
         manifest['snapshots']=snapshots
         manifest['renamesSeen']=any(increment['renames'].values())
         if increment['reason']:manifest['fallback']={'reason':increment['reason']}
+    manifest['automaticRestore']=automatic_restore(manifest['containers'])
     document=json.dumps(manifest)
     (root/'manifest.json').write_text(document);os.chmod(root/'manifest.json',0o600)
     (root/'restore-guide.md').write_text(RESTORE_GUIDE)

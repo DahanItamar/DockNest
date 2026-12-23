@@ -259,6 +259,28 @@ async function moveHeld(){
  assert.equal(await dialog.getByLabel('Public website URL').inputValue(),'https://shop.example.com','A new app gets the suggested address');
  await page.context().close();
 }
+async function longGroups(){
+ for(const [width,height]of [[1280,900],[390,844]]){
+  const data=fixture(),extra=Array.from({length:60},(_,at)=>app('extra'+at,'Extra '+at,'ready'));
+  data.apps.push(...extra);data.sites.push(...extra.map(item=>({id:item.siteId,name:item.name,serverId:'host',config:{domains:[item.siteId+'.example.com']}})));
+  const {page}=await open(width,height,data),options=page.getByRole('option'),more=page.getByRole('button',{name:'Show 50 more'});
+  await more.waitFor();
+  assert.equal(await page.locator('[role=listbox] button:not([role=option])').count(),0,'A list of apps holds only apps: '+width);
+  assert.equal(await page.getByRole('listbox',{name:'Ready'}).getByRole('option').count(),50);
+  const before=await options.count(),last=page.getByRole('listbox',{name:'Ready'}).getByRole('option').last();
+  await accessible(page,'a long list of apps '+width);
+  if(width>=700){
+   await last.click();await page.keyboard.press('Tab');
+   assert.equal(await more.evaluate(button=>button===document.activeElement),true,'Show more comes right after its apps');
+   await page.keyboard.press('Shift+Tab');await page.keyboard.press('ArrowDown');
+   assert.equal(await page.evaluate(()=>document.activeElement.textContent.startsWith('Wiki')),true,'The arrow keys go on to the next group');
+  }
+  await more.click();
+  assert.equal(await options.count(),before+14);
+  assert.equal(await more.count(),0);
+  await page.context().close();
+ }
+}
 async function operator(){
  const {page}=await open(1280,900,fixture(),{role:'operator'});
  await pick(page,'Wiki');
@@ -475,6 +497,7 @@ try{
  await previews(1280,900);
  await previews(390,844);
  await turnOnAndPublish();
+ await longGroups();
  await operator();
  await ways();
  await removeUnreachable();

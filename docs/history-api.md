@@ -10,6 +10,7 @@
 * `locked`: `true` while any job of the app needs recovery. New backups of the app are refused until it is resolved, whatever newer jobs exist.
 * `failedBackupJob`: `id`, `status` (`failed` or `recovery_required`) and `createdAt` of the last finished backup job when it did not succeed, otherwise `null`.
 * `attentionJob`: the open `recovery_required` job of a locked app, whatever newer jobs exist. Otherwise the newest job of the app when its status is `failed`, in the same shape as `jobs`, otherwise `null`. Restore tests, self-heal and domain checks do not count.
+* `restoredCopy`: only when the app is locked and an administrator restored it because its server was gone: `serverId` and `at` of the newest finished restore.
 
 The history endpoints:
 

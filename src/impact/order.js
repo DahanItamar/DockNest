@@ -34,6 +34,18 @@ export function linkFacts(serverIds, apps) {
   return { needs, unowned, databases, links: states.sort((a, b) => STATES.indexOf(b) - STATES.indexOf(a))[0] ?? 'ok' };
 }
 
+export function rootCauses(id, needs, causes) {
+  const seen = new Set([id]), queue = [id], found = [];
+  for (const current of queue) for (const next of needs.get(current) ?? []) {
+    if (seen.has(next)) continue;
+    seen.add(next);
+    const state = causes.get(next)?.state;
+    if (state) found.push(next);
+    if (!['lost', 'refused'].includes(state)) queue.push(next);
+  }
+  return found;
+}
+
 function together(ids, needs) {
   const seen = new Map(), stack = [], groups = [];
   const visit = id => {
@@ -70,6 +82,5 @@ export function restoreOrder(apps, { needs, databases, links }) {
   }
   return {
     steps: ordered, blocked: [...lost.values()].sort((a, b) => byText(a.name, b.name)).map(app => app.id), links,
-    needs: [...kept.keys()].flatMap(id => needed(id).filter(other => lost.has(other)).map(other => ({ siteId: id, lostId: other }))),
   };
 }
