@@ -1,0 +1,3 @@
+const HOLDING = `site_moves hm JOIN site_move_steps hf ON hf.move_id=hm.id AND hf.step='final_sync' JOIN jobs hj ON hj.id=json_extract(hf.resources,'$.jobId') AND hj.started_at IS NOT NULL WHERE hm.state IN ('running','rolling_back') AND EXISTS(SELECT 1 FROM site_move_steps hl WHERE hl.move_id=hm.id AND hl.step IN ('deploy_final','switch_dns') AND hl.state NOT IN ('done','skipped')) AND NOT EXISTS(SELECT 1 FROM jobs hr WHERE hr.site_id=hm.site_id AND hr.status='recovery_required')`;
+export const MOVE_HELD = serverExprs => `EXISTS(SELECT 1 FROM ${HOLDING} AND (hm.target_server_id IN (${serverExprs}) OR hf.state<>'undone' AND hm.source_server_id IN (${serverExprs})))`;
+export const MOVE_HOLDS = moveExpr => `EXISTS(SELECT 1 FROM ${HOLDING} AND hm.id=${moveExpr})`;

@@ -105,7 +105,8 @@ export function journalSafe(value, path = 'journal') {
 }
 
 const indexOf = (steps, name) => steps.findIndex(step => step.step === name);
-const switchStarted = steps => { const step = steps[indexOf(steps, SWITCH_STEP)]; return Boolean(step) && step.state !== 'pending'; };
+const stateOf = (steps, name) => steps[indexOf(steps, name)]?.state;
+export const switchStarted = steps => (stateOf(steps, SWITCH_STEP) === 'skipped' ? stateOf(steps, 'deploy_final') === 'done' : ![undefined, 'pending'].includes(stateOf(steps, SWITCH_STEP)));
 
 export function cancelDecision(move, steps) {
   if (move.state === 'draft') return { allowed: true, next: 'cancelled', label: 'Cancel' };
@@ -125,7 +126,7 @@ function needsUndo(move, step) {
 }
 
 export function rollbackPlan(move, steps) {
-  return steps.filter(step => needsUndo(move, step)).reverse().map(step => ({ step: step.step, undo: definitionFor(move, step.step).undo, resources: step.resources }));
+  return steps.filter(step => needsUndo(move, step)).reverse().map(step => ({ step: step.step, undo: definitionFor(move, step.step).undo, resources: step.resources })).sort((a, b) => (b.undo === 'resume-source') - (a.undo === 'resume-source'));
 }
 
 export function recoverStep(move, step, observed) {

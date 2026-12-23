@@ -8,16 +8,18 @@ import { transport, siteInfo, enqueueBackup, uploadBackupTo, maintenanceHtml, jo
 import { incrementalSettings, chainSize } from '../incremental.js';
 import { installActive } from '../installs.js';
 import { launchActive, launchHeld } from '../launches/hold.js';
+import { cleanupHeld } from '../cleanup-hold.js';
 import { evaluateMove, preflightHash, describeDuration } from './preflight.js';
 import { cleanEngines } from '../runtime.js';
 import { coverageConflict } from '../site-coverage.js';
-import { initialSteps, planSteps, stepDefinition, nextAction, beginStep, completeStep, failStep, skipStep, undoneStep, undoFailedStep, applyTransition, answerGate, cancelDecision, recoverStep, isTerminal, MoveStateError } from './state.js';
+import { initialSteps, planSteps, stepDefinition, nextAction, beginStep, completeStep, failStep, skipStep, undoneStep, undoFailedStep, applyTransition, answerGate, cancelDecision, recoverStep, isTerminal, switchStarted, rollbackPlan, MoveStateError } from './state.js';
 import { confirmKnownGood } from '../keys-safe/scan.js';
 import { checkDns, currentRecords, cloudflare, ipv4, cloudflareProxied } from './dns.js';
 import { moveDomains, checkDomains } from '../domains/check.js';
 
 export const RETENTION_DAYS = 7;
 export const DRAFT_TTL_MS = 60 * 60 * 1000;
+export const QUEUE_LIMITS = Object.freeze({ online: 6 * 3600, stopped: 1800 });
 const now = () => new Date().toISOString();
 const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 const tableReady = () => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
@@ -306,7 +308,7 @@ function statusLine(move, steps, names) {
     case 'draft': return move.preflight.result.sentence;
     case 'queued': return `Starting the move of ${site} to ${target}.`;
     case 'waiting': return move.waiting_for === 'dns' ? `Change the DNS record: ${record.type} ${record.name} -> ${record.value}. DockNest checks every minute and finishes by itself.` : `The copy on ${target} works. Press Switch now when you are ready for ${move.preflight.result.details.downtime?.text ?? 'a short'} downtime.`;
-    case 'rolling_back': return move.cancel_requested ? `Cancelling. DockNest is undoing the move; ${site} stays on ${source}.` : `Something went wrong, so DockNest is undoing the move. ${site} stays on ${source}.`;
+    case 'rolling_back': return undoWait(move, steps, names) ?? (move.cancel_requested ? `Cancelling. DockNest is undoing the move; ${site} stays on ${source}.` : `Something went wrong, so DockNest is undoing the move. ${site} stays on ${source}.`);
     case 'recovery_required': return move.error ?? 'This move needs your decision.';
     case 'switching_back': return `Switching back: ${site} starts again on ${source}; the copy on ${target} is stopped and kept.`;
     case 'switched_back': return move.options.dnsMode === 'cloudflare' ? `Switched back. ${site} runs on ${source} again and its DNS record points there. The stopped copy stays on ${target}.` : `Switched back. ${site} runs on ${source} again. Change the DNS record back: ${record?.type} ${record?.name} -> ${record?.value}. The stopped copy stays on ${target}.`;
@@ -322,6 +324,13 @@ function statusLine(move, steps, names) {
       return text[running.step] ?? `Moving ${site} to ${target}.`;
     }
   }
+}
+function undoWait(move, steps, { site, source, target }) {
+  const job = moveJob(move.id);
+  if (job?.status !== 'move_queued') return null;
+  if (JSON.parse(job.details).undo !== 'resume-source') return steps.find(step => step.step === 'final_sync').state === 'undone' ? `${site} runs on ${source} again. DockNest removes the copy on ${target} as soon as that server is free.` : null;
+  if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required'").get(move.site_id)) return `${site} may be stopped on ${source}: its final copy stopped partway, so DockNest cannot tell whether starting it is safe. Open Jobs and use Review recovery on that backup; DockNest then starts ${site} again.`;
+  return `${site} is stopped on ${source}. DockNest starts it again as soon as ${cleanupHeld(move.source_server_id) ? 'the cleanup of that server ends' : 'no other job runs on that server'}.`;
 }
 function dnsRecord(move) {
   const plan = move.preflight.plan, back = ['switching_back', 'switched_back'].includes(move.state);
@@ -369,7 +378,7 @@ function advance(moveId, at) {
     const move = loadMove(moveId), steps = loadSteps(move);
     if (move.state === 'switching_back') { if (steps.some(step => SWITCH_BACK_STEPS.includes(step.step) && ['pending', 'running'].includes(step.state))) ensureJob(move); return; }
     if (['completed', 'retention_expired'].includes(move.state) && steps.some(step => [REMOVE_STEP, RETIRE_STEP].includes(step.step) && ['pending', 'running'].includes(step.state))) { ensureJob(move); return; }
-    if (enforcePolledLimit(move, steps)) continue;
+    if (settleQueued(move, steps) || enforcePolledLimit(move, steps)) continue;
     const action = nextAction(move, steps, { now: at });
     if (action.type === 'none' || action.type === 'owner') return;
     if (action.type === 'transition') {
@@ -397,16 +406,38 @@ function advance(moveId, at) {
       return;
     }
     if (action.type === 'run' && INLINE_RUN.has(action.step) && !(action.step === 'switch_dns' && move.options.dnsMode === 'cloudflare')) { if (runInline(move, steps, action.step)) continue; return; }
-    if (action.type === 'recover' && POLLED.has(action.step)) { pollBackupStep(move, steps, action.step); return; }
+    if (action.type === 'recover' && POLLED.has(action.step)) { if (pollBackupStep(move, steps, action.step)) continue; return; }
     if (action.type === 'undo' && action.undo === 'remove-certificate-block') { saveStep(undoneStep(steps.find(step => step.step === action.step), { note: 'Removed with the nginx file.' }, now())); continue; }
-    ensureJob(move);
+    ensureJob(move, action.undo);
     return;
   }
 }
-function ensureJob(move) {
-  if (db.prepare("SELECT 1 FROM jobs WHERE type='site-move' AND json_extract(details,'$.moveId')=? AND status IN ('move_queued','move_running')").get(move.id)) return;
-  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'site-move','move_queued','queued',?,?)")
-    .run(id(), move.site_id, now(), JSON.stringify({ moveId: move.id, sourceServerId: move.source_server_id, targetServerId: move.target_server_id }));
+const moveJob = moveId => db.prepare("SELECT id,status,created_at,details FROM jobs WHERE type='site-move' AND json_extract(details,'$.moveId')=? AND status IN ('move_queued','move_running')").get(moveId);
+const bothServers = move => ({ sourceServerId: move.source_server_id, targetServerId: move.target_server_id });
+function ensureJob(move, undo) {
+  const servers = undo === 'resume-source' ? { undo, targetServerId: move.source_server_id } : undo === 'move-undo' ? { undo, targetServerId: move.target_server_id } : bothServers(move);
+  const job = moveJob(move.id), details = JSON.stringify({ moveId: move.id, ...servers });
+  if (job) { if (job.details !== details) db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='move_queued'").run(details, job.id); return; }
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'site-move','move_queued','queued',?,?)").run(id(), move.site_id, now(), details);
+}
+function settleQueued(move, steps) {
+  if (move.state !== 'running' || switchStarted(steps)) return false;
+  const step = steps.find(item => item.state === 'running'), copying = !!step && POLLED.has(step.step);
+  const job = copying ? db.prepare('SELECT id,status,created_at FROM jobs WHERE id=?').get(step.resources.jobId ?? '') : moveJob(move.id);
+  if (!['queued', 'move_queued'].includes(job?.status)) return false;
+  const stopped = steps.find(item => item.step === 'final_sync').state === 'done', limit = stopped ? QUEUE_LIMITS.stopped : QUEUE_LIMITS.online;
+  const cancelled = copying && move.cancel_requested;
+  if (!cancelled && Date.now() - Date.parse(job.created_at) < limit * 1000 * moveLimits.scale) return false;
+  const waited = stopped ? `${limit / 60} minutes` : `${limit / 3600} hours`, names = [move.source_server_id, move.target_server_id].map(serverId => server(serverId).name).join(' and ');
+  const error = cancelled ? 'The move was cancelled before this started.' : `${copying ? LABELS[step.step] : 'The next step'} waited more than ${waited} for ${names} to be free, so DockNest stopped the move.`;
+  return transaction(() => {
+    if (db.prepare("UPDATE jobs SET status='failed',stage='cancelled',finished_at=?,error=? WHERE id=? AND status IN ('queued','move_queued')").run(now(), error, job.id).changes !== 1) return false;
+    const unstarted = copying ? { ...step, attempt: step.attempt - 1 } : step;
+    if (cancelled) saveStep({ ...unstarted, state: 'pending', started_at: null, resources: {} });
+    else if (step) { saveStep(failStep(unstarted, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); }
+    else transition(move, rollbackPlan(move, steps).length ? 'rolling_back' : 'failed', { error });
+    return true;
+  });
 }
 
 function runInline(move, steps, name) {
@@ -421,7 +452,7 @@ function runInline(move, steps, name) {
   }
   if (deploymentHeld(db)) return false;
   let job;
-  try { job = enqueueBackup(move.site_id, 'move:' + move.id, { moveId: move.id, keepStopped: name === 'final_sync' && plan.kind !== 'static' }); }
+  try { job = enqueueBackup(move.site_id, 'move:' + move.id, { moveId: move.id, keepStopped: name === 'final_sync' && plan.kind !== 'static', ...(name === 'final_sync' ? { servers: bothServers(move) } : {}) }); }
   catch { return false; }
   saveStep({ ...beginStep(step, now()), resources: { jobId: job.id, ...(name === 'final_sync' ? { running: plan.running } : {}) } });
   return false;
@@ -429,8 +460,8 @@ function runInline(move, steps, name) {
 function pollBackupStep(move, steps, name) {
   const step = steps.find(item => item.step === name), jobId = step.resources.jobId;
   const job = jobId && db.prepare('SELECT status,error FROM jobs WHERE id=?').get(jobId);
-  if (!job) { saveStep(failStep(step, { result: { error: 'The backup for this move was not found.' } }, now())); return; }
-  if (['queued', 'running'].includes(job.status)) return;
+  if (!job) { saveStep(failStep(step, { result: { error: 'The backup for this move was not found.' } }, now())); return true; }
+  if (['queued', 'running'].includes(job.status)) return false;
   const backup = db.prepare('SELECT id FROM backups WHERE job_id=? AND verified=1').get(jobId);
   if (job.status === 'completed' && backup) {
     transaction(() => {
@@ -438,15 +469,17 @@ function pollBackupStep(move, steps, name) {
       saveMove({ ...move, [name === 'backup' ? 'backup_id' : 'final_backup_id']: backup.id, updated_at: now() });
       audit('worker', 'move.step.' + name, move.site_id, { move: move.id, backupId: backup.id });
     });
-    return;
+    return true;
   }
   const error = job.status === 'recovery_required' ? 'The final copy stopped partway. Resolve the backup job on the Jobs page; then DockNest restarts the old app.' : 'The backup did not finish, so nothing was changed.';
   transaction(() => { saveStep(failStep(step, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); });
+  return true;
 }
 function enforcePolledLimit(move, steps) {
   const step = steps.find(item => item.state === 'running' && POLLED.has(item.step));
   const limit = step && stepDefinition(move.options, step.step)?.limitSeconds;
-  if (!limit || Date.now() - Date.parse(step.started_at) < limit * 1000 * moveLimits.scale) return false;
+  const job = limit && db.prepare("SELECT started_at FROM jobs WHERE id=? AND status='running'").get(step.resources.jobId ?? '');
+  if (!job?.started_at || Date.now() - Date.parse(job.started_at) < limit * 1000 * moveLimits.scale) return false;
   const error = `${LABELS[step.step]} took longer than ${Math.round(limit / 60)} minutes, so DockNest stopped the move and undoes it.`;
   transaction(() => { saveStep(failStep(step, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); });
   return true;
@@ -463,16 +496,16 @@ function scheduleDnsCheck(move) {
 
 jobRunners['site-move'] = executeMoveJob;
 export async function executeMoveJob(job) {
-  const { moveId } = JSON.parse(job.details || '{}');
+  const { moveId, undo } = JSON.parse(job.details || '{}');
   let error = null;
   try {
     const move = loadMove(moveId), steps = loadSteps(move);
     const context = contextFor(move, job);
     const extra = move.state === 'switching_back' ? steps.find(step => SWITCH_BACK_STEPS.includes(step.step) && ['pending', 'running'].includes(step.state))
       : ['completed', 'retention_expired'].includes(move.state) ? steps.find(step => [REMOVE_STEP, RETIRE_STEP].includes(step.step) && ['pending', 'running'].includes(step.state)) : null;
-    if (extra) await withLimit(context, extra.step, 900, () => runOwnerStep(context, extra));
-    else {
-      const action = nextAction(move, steps);
+    const action = nextAction(move, steps), fits = !undo || action.undo === undo;
+    if (extra && fits) await withLimit(context, extra.step, 900, () => runOwnerStep(context, extra));
+    else if (fits) {
       const limit = stepDefinition(move.options, action.step)?.limitSeconds ?? 600;
       if (action.type === 'run') await withLimit(context, action.step, limit, () => runStep(context, steps.find(step => step.step === action.step)));
       else if (action.type === 'undo') await withLimit(context, action.step, 1800, () => runUndo(context, steps.find(step => step.step === action.step), action.undo));
@@ -581,6 +614,11 @@ async function recover(context, step) {
     return;
   }
   if (decision.action === 'recovery_required') transition(loadMove(move.id), 'recovery_required', { error: decision.reason });
+  const patience = Math.max(definition.limitSeconds ?? 0, QUEUE_LIMITS.stopped);
+  if (decision.action === 'retry_later' && loadSteps(move).find(item => item.step === 'final_sync').state === 'done' && Date.now() - Date.parse(step.started_at) >= patience * 1000 * moveLimits.scale) {
+    const error = `${LABELS[step.step]} was interrupted and DockNest could not check it for ${patience / 60} minutes.`;
+    transaction(() => { saveStep(failStep(step, { result: { error } }, now())); saveMove({ ...loadMove(move.id), error, updated_at: now() }); });
+  }
 }
 
 const mappedPort = (plan, port) => plan.portMap.find(entry => entry.from === port)?.to ?? port;

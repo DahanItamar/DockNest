@@ -60,6 +60,19 @@ it. It never deletes your data by itself.
 - Before rolling DockNest back to a release without moves (2.5.0 or older), finish or cancel every move. Older
   releases ignore move jobs (they use their own job statuses), but they cannot continue or undo a move.
 
+## Which server a move holds, and when
+
+- Until the final copy, a move holds a server only while one of its steps runs there. Other apps keep backing up.
+- The final copy is a job on both servers: it starts, and stops the app, only when both are free. From then until the
+  copy is live on the new server (after the DNS switch with Cloudflare) or the move is undone, no other app starts work
+  on either server. The hold is read from the move itself, so it survives a restart of DockNest and ends with the move,
+  or when the move needs your decision. Restarts by self-heal of other apps still run.
+- Undoing starts the old app first and needs only the old server. An unrelated problem there (a restore to review, a
+  restore test, an unfinished launch) does not stop it. A running job, a server cleanup, or a final copy of the same app that needs
+  **Review recovery** does, and the move says so. Removing the copy needs only the new server and waits for its turn.
+- A step's time limit counts from the moment its job starts. A step that waits more than 6 hours for its turn (30
+  minutes once the app is stopped) is withdrawn and the move ends or is undone.
+
 ## When a move is refused
 
 DockNest refuses a move rather than risk breaking an app. It tells you the reason in one sentence, for example:

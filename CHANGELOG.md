@@ -4,6 +4,14 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an app on its new server fails, DockNest starts the old app again first and needs only the old server for that, so an unrelated job or problem on the new server no longer keeps the app offline. If starting it is not known to be safe, the move says what it waits for. This now also works by itself for apps without a domain.
+- While a move has the app stopped, no other app starts work on either server, so the start on the new server no longer waits for someone else's backup. The final copy stops the app only when both servers are free.
+- Time spent waiting in the queue no longer counts as time a move step takes. A move whose copy waits more than 6 hours for its turn ends and withdraws that copy, and Cancel withdraws it too, so it can no longer stop the app later.
+- While a Safe Edit applies and checks a change, no other app starts work on that server, so a change that does not come up is rolled back without waiting for another backup.
+- Saving app settings is refused with a clear message when the app got a job, started to move or was changed while DockNest was still checking the new paths.
+
 ## [3.0.11] - 2026-12-22
 
 ### Added

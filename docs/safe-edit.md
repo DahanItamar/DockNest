@@ -105,7 +105,8 @@ Next free number at merge time (currently 13; 2.14 may take it first, then renum
 
 A ticked step machine like moves (`src/site-edits/engine.js`, `tickSiteEdits()` in the worker tick). The backup step
 queues a normal backup with actor `edit:<id>` and waits without holding the worker. `check_health` polls across ticks
-like restore tests.
+like restore tests. From the start of `apply` until the edit ends or needs attention, the edit holds its server
+(`src/site-edits/hold.js`): jobs of other apps on that server wait, so a rollback starts at once. Self-heal restarts of other apps still run.
 
 New helper module `remote/helper/edit.py` (added to `HELPER_MODULES`), operations take `editId` (UUID), hold a per-app
 lock and stop when stdin closes:

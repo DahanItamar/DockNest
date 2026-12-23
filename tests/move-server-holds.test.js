@@ -1,0 +1,362 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+
+const directory = await mkdtemp(join(tmpdir(), 'docknest-move-holds-'));
+Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'backups'), BACKUP_STORAGE: 'local', MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), SECURE_COOKIES: 'false', NODE_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1:3000' });
+await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
+await mkdir(process.env.BACKUP_DIR, { recursive: true });
+const { db } = await import('../src/db.js');
+const { claimJob, executeJob, enqueueBackup } = await import('../src/engine.js');
+const moves = await import('../src/moves/engine.js');
+const { dnsResolver } = await import('../src/moves/dns.js');
+const { runWorkerLoop } = await import('../src/worker-loop.js');
+const { holdingJob, clearLaneHolds } = await import('../src/lane-holds.js');
+const { acquireLease } = await import('../src/worker-lease.js');
+
+const holder = randomUUID();
+acquireLease(db, holder, { ttl: 3600000 });
+const at = (offset = 0) => new Date(Date.now() + offset).toISOString();
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+let host = 10;
+function serverRow(name) {
+  const serverId = randomUUID();
+  db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, name, '198.51.100.' + host++, 22, 'root', 'fixture', '0'.repeat(64), at());
+  return serverId;
+}
+function siteRow(serverId, name, domains = [name + '.example.com']) {
+  const siteId = randomUUID();
+  db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, serverId, name, JSON.stringify({ containers: [name + '-web'], domains, healthUrl: 'http://127.0.0.1:8080/health' }), at());
+  return siteId;
+}
+function jobRow(siteId, status, type = 'backup', { offset = 0, details = {} } = {}) {
+  const jobId = randomUUID();
+  db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,details) VALUES(?,?,?,?,?,?,?,?)').run(jobId, siteId, type, status, status, at(offset), status.endsWith('queued') ? null : at(offset), JSON.stringify(details));
+  return jobId;
+}
+const setJob = (jobId, status) => db.prepare('UPDATE jobs SET status=?,finished_at=? WHERE id=?').run(status, at(), jobId);
+const jobStatus = jobId => db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status;
+
+const calls = [], deployed = new Map(), faults = {}, unreachable = new Set();
+moves.moveTransport.wait = async () => {};
+moves.moveTransport.upload = async () => ({ plaintextChecksum: 'f'.repeat(64) });
+moves.moveTransport.remote = async (server, request) => {
+  calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId });
+  if (unreachable.has(server.id)) throw Object.assign(new Error('connect'), { code: 'ECONNREFUSED' });
+  const fault = faults[request.mode === 'live' ? 'live' : request.operation];
+  if (fault) throw Object.assign(new Error(fault), { remoteReported: true });
+  const state = deployed.get(request.moveId) ?? new Set();
+  switch (request.operation) {
+    case 'move-facts': return request.role === 'source'
+      ? { addresses: [server.host], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [], bindPaths: ['/srv/app'], handPlaced: [], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], running: ['cid-web'], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [] } }
+      : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: false, account: false }, addresses: [server.host], probe: { existingPaths: [], conflicts: {} }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/app' }], features: { setid: true, xattr: true } } } };
+    case 'deploy-status': return { present: state.size > 0, deployed: [...state], finalized: false };
+    case 'deploy-restore': state.add(request.mode); deployed.set(request.moveId, state); return { mode: request.mode, kind: 'docker', containers: ['web'], running: ['web'], ports: [], paths: ['/srv/app'], mailBlocked: false };
+    case 'deploy-teardown': deployed.delete(request.moveId); return { removed: true };
+    case 'move-test': return { containersHealthy: true, http: { status: 200, ok: true } };
+    case 'move-certificate': return { status: 'needs-owner', reason: 'no-certbot' };
+    case 'move-finalize-target': return { finalized: true };
+    case 'move-retire-source': return { containers: [] };
+    case 'move-resume-source': return { resumed: true, running: 1 };
+    case 'move-lock-status': return { busy: false };
+    default: throw new Error('unexpected operation ' + request.operation);
+  }
+};
+let dnsAnswer = '192.0.2.1';
+dnsResolver.resolve = async () => [{ A: [dnsAnswer], AAAA: [] }];
+
+const stateOf = moveId => db.prepare('SELECT state FROM site_moves WHERE id=?').get(moveId).state;
+const step = (moveId, name) => { const row = db.prepare('SELECT * FROM site_move_steps WHERE move_id=? AND step=?').get(moveId, name); return { ...row, resources: JSON.parse(row.resources), result: JSON.parse(row.result) }; };
+const finalJobOf = moveId => step(moveId, 'final_sync').resources.jobId;
+const resumed = moveId => { const from = calls.findLastIndex(call => call.mode === 'live' && call.moveId === moveId); return calls.slice(from + 1).filter(call => call.operation === 'move-resume-source'); };
+function completeBackup(job) {
+  db.prepare("UPDATE jobs SET status='completed',stage='completed',finished_at=? WHERE id=?").run(at(), job.id);
+  db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), job.site_id, job.id, at(), join(directory, job.id + '.enc'), 2048, 'b'.repeat(64), '{}', 0, 1, at());
+}
+async function startMove(siteId, target) {
+  const draft = await moves.previewMove({ siteId, targetServerId: target }, 'admin');
+  assert.equal(draft.ok, true, JSON.stringify(draft.blockers));
+  await moves.startMove(draft.id, { preflightHash: draft.preflightHash }, 'admin');
+  return draft.id;
+}
+async function world(label, domains) {
+  const source = serverRow(label + '-old'), target = serverRow(label + '-new');
+  const siteId = siteRow(source, label, domains), onSource = siteRow(source, label + '-neighbour'), onTarget = siteRow(target, label + '-tenant');
+  return { source, target, siteId, onSource, onTarget, moveId: await startMove(siteId, target) };
+}
+async function work(until, rounds = 60) {
+  for (let round = 0; round < rounds; round++) {
+    moves.tickMoves();
+    if (until()) return true;
+    const job = claimJob();
+    if (job?.type === 'site-move') await executeJob(job); else if (job) completeBackup(job);
+  }
+  return false;
+}
+async function finalQueued(label, domains) {
+  const scene = await world(label, domains);
+  assert.ok(await work(() => step(scene.moveId, 'final_sync').state === 'running'), 'the final copy is queued');
+  return scene;
+}
+async function finalRunning(label, domains) {
+  const scene = await finalQueued(label, domains), job = claimJob();
+  assert.equal(job?.id, finalJobOf(scene.moveId));
+  return { ...scene, job };
+}
+async function goLiveFailed(label, domains) {
+  const scene = await finalRunning(label, domains);
+  completeBackup(scene.job);
+  assert.ok(await work(() => db.prepare("SELECT 1 FROM jobs WHERE type='site-move' AND status='move_queued' AND site_id=?").get(scene.siteId)));
+  faults.live = 'no space left';
+  await executeJob(claimJob());
+  delete faults.live;
+  assert.equal(step(scene.moveId, 'deploy_final').state, 'failed');
+  return scene;
+}
+test.beforeEach(() => {
+  for (const key of Object.keys(faults)) delete faults[key];
+  unreachable.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
+  db.exec("UPDATE jobs SET status='failed' WHERE status NOT IN ('completed','failed'); UPDATE site_moves SET state='cancelled' WHERE state NOT IN ('rolled_back','cancelled','failed','switched_back','cleaned'); DELETE FROM settings WHERE key LIKE 'cleanup_hold:%' OR key LIKE 'lane_hold:%'");
+});
+
+test('while the moved app is stopped no other app starts work on either server; the hold ends when the new copy is live', async () => {
+  const { job, moveId, siteId, onSource, onTarget } = await finalRunning('gap');
+  const waiting = [enqueueBackup(onSource).id, enqueueBackup(onTarget).id];
+  assert.equal(claimJob(), undefined, 'nothing starts during the final copy');
+  completeBackup(job);
+  assert.equal(claimJob(), undefined, 'nothing slips in between the final copy and the start on the new server');
+  moves.tickMoves();
+  const live = claimJob();
+  assert.equal(live?.type, 'site-move'); assert.equal(live.site_id, siteId);
+  await executeJob(live);
+  moves.tickMoves();
+  assert.equal(step(moveId, 'switch_dns').state, 'done');
+  assert.deepEqual([claimJob()?.id, claimJob()?.id].sort(), waiting.sort(), 'both servers are free again while DockNest waits for DNS');
+});
+
+test('the final copy stops the app only when both servers are free', async () => {
+  const { moveId, onTarget } = await finalQueued('drain');
+  const running = jobRow(onTarget, 'running', 'backup', { offset: -1000 });
+  assert.equal(claimJob(), undefined, 'the new server is still busy, so the app stays online');
+  const newer = jobRow(onTarget, 'queued', 'backup', { offset: 1000 });
+  setJob(running, 'completed');
+  assert.equal(claimJob()?.id, finalJobOf(moveId), 'the final copy keeps its place ahead of newer work');
+  assert.equal(jobStatus(newer), 'queued');
+});
+
+test('starting the app again comes before older backups that wait on other servers', async () => {
+  const { job, siteId } = await finalRunning('lane');
+  const elsewhere = jobRow(siteRow(serverRow('lane-third'), 'lane-third'), 'queued', 'backup', { offset: -HOUR });
+  completeBackup(job); moves.tickMoves();
+  const next = claimJob();
+  assert.equal(next?.site_id, siteId); assert.equal(next.type, 'site-move'); assert.equal(jobStatus(elsewhere), 'queued');
+});
+
+test('the hold survives a worker restart and ends on every final state', async () => {
+  const restart = () => { db.prepare("UPDATE jobs SET status='failed',stage='failed',finished_at=? WHERE status='move_running'").run(at()); clearLaneHolds(); db.prepare("UPDATE jobs SET status='recovery_required',finished_at=? WHERE status='running'").run(at()); };
+  const first = await finalRunning('restart');
+  completeBackup(first.job); moves.tickMoves();
+  const tenant = enqueueBackup(first.onTarget).id;
+  assert.equal(claimJob()?.type, 'site-move');
+  restart();
+  assert.equal(claimJob(), undefined, 'after a restart in the middle of the start both servers are still held');
+  moves.tickMoves();
+  const again = claimJob();
+  assert.equal(again?.type, 'site-move', 'and the move goes on by itself');
+  setJob(again.id, 'failed');
+  for (const state of ['completed', 'retention_expired', 'rolled_back', 'cancelled', 'failed', 'switched_back', 'cleaned', 'recovery_required']) {
+    db.prepare('UPDATE site_moves SET state=? WHERE id=?').run(state, first.moveId);
+    assert.equal(claimJob()?.id, tenant, `${state} holds nothing`);
+    db.prepare("UPDATE jobs SET status='queued' WHERE id=?").run(tenant);
+  }
+  db.prepare("UPDATE site_moves SET state='cancelled' WHERE id=?").run(first.moveId); setJob(tenant, 'completed');
+
+  const second = await finalRunning('crash');
+  const other = enqueueBackup(second.onTarget).id;
+  restart(); moves.tickMoves();
+  assert.equal(stateOf(second.moveId), 'rolling_back');
+  assert.equal(claimJob()?.id, other, 'a move that needs its owner first does not hold other apps back');
+});
+
+for (const lanes of [1, 4]) test(`two moves in opposite directions both finish with ${lanes} at a time, one job per server`, async () => {
+  const a = serverRow('cross-a' + lanes), b = serverRow('cross-b' + lanes);
+  const tenants = [siteRow(a, 'cross-ta' + lanes), siteRow(b, 'cross-tb' + lanes)];
+  const ids = [await startMove(siteRow(a, 'cross-one' + lanes, []), b), await startMove(siteRow(b, 'cross-two' + lanes, []), a)];
+  const backups = tenants.map(siteId => enqueueBackup(siteId).id);
+  const busy = new Set(); let overlap = false, idles = 0;
+  const run = holdingJob(async job => {
+    const details = JSON.parse(job.details || '{}'), used = [details.targetServerId ?? db.prepare('SELECT server_id FROM sites WHERE id=?').get(job.site_id).server_id, details.sourceServerId].filter(Boolean);
+    if (used.some(serverId => busy.has(serverId))) overlap = true;
+    used.forEach(serverId => busy.add(serverId));
+    await new Promise(resolve => setTimeout(resolve, 2));
+    if (job.type === 'site-move') await executeJob(job); else completeBackup(job);
+    used.forEach(serverId => busy.delete(serverId));
+  }, holder);
+  const finished = () => ids.every(moveId => stateOf(moveId) === 'completed') && backups.every(jobId => jobStatus(jobId) === 'completed');
+  await runWorkerLoop({ active: () => !finished() && idles < 400, maxJobs: () => lanes, maintenanceOverdue: () => false, maintain: async () => {}, tick: () => moves.tickMoves(), claimSelfBackup: () => null, executeSelfBackup: async () => {}, claimJob: () => claimJob(), executeJob: run, idle: () => { idles++; return new Promise(resolve => setTimeout(resolve, 1)); } });
+  assert.deepEqual(ids.map(stateOf), ['completed', 'completed']);
+  assert.equal(overlap, false);
+});
+
+test('two moves that both have their app stopped never block each other for good', async () => {
+  const first = await finalRunning('pair');
+  completeBackup(first.job); moves.tickMoves();
+  db.prepare("UPDATE site_moves SET state='recovery_required' WHERE id=?").run(first.moveId);
+  db.exec("UPDATE jobs SET status='failed' WHERE status='move_queued'");
+  const back = siteRow(first.target, 'pair-back'), second = await startMove(back, first.source);
+  assert.ok(await work(() => step(second, 'final_sync').state === 'running'));
+  completeBackup(claimJob());
+  db.prepare("UPDATE site_moves SET state='running' WHERE id=?").run(first.moveId);
+  assert.ok(await work(() => [first.moveId, second].every(moveId => step(moveId, 'deploy_final').state === 'done')), 'both copies start');
+});
+
+test('go-live fails: the old app starts again at once although the new server is held or busy; removing the copy waits', async () => {
+  for (const [label, status, type] of [['undo-held', 'recovery_required', 'restore'], ['undo-busy', 'running', 'backup']]) {
+    const { moveId, source, target, onTarget } = await goLiveFailed(label);
+    const unrelated = jobRow(onTarget, status, type);
+    await work(() => false, 6);
+    assert.deepEqual(resumed(moveId).map(call => call.serverId), [source], `${label}: the old app is started again`);
+    assert.equal(stateOf(moveId), 'rolling_back');
+    assert.equal(calls.slice(calls.findLastIndex(call => call.mode === 'live')).some(call => call.operation === 'deploy-teardown'), false, `${label}: nothing touches the new server yet`);
+    assert.match(moves.moveView(moveId).statusLine, /runs on \S+-old again\. DockNest removes the copy on \S+-new as soon as that server is free\.$/);
+    setJob(unrelated, 'failed');
+    await work(() => false, 6);
+    assert.equal(stateOf(moveId), 'rolled_back');
+    assert.equal(calls.at(-1).operation, 'deploy-teardown'); assert.equal(calls.at(-1).serverId, target);
+  }
+});
+
+test('a hold of another app on the old server does not keep the stopped app down, and does not delay removing the copy', async () => {
+  const { moveId, onSource } = await goLiveFailed('source-held');
+  jobRow(onSource, 'recovery_required', 'restore');
+  await work(() => false, 8);
+  assert.equal(resumed(moveId).length, 1); assert.equal(stateOf(moveId), 'rolled_back');
+});
+
+test('the stopped app waits with a clear reason while starting it is not known to be safe', async () => {
+  const busy = await goLiveFailed('wait-busy'), running = jobRow(busy.onSource, 'running');
+  await work(() => false, 4);
+  assert.equal(resumed(busy.moveId).length, 0, 'one job at a time per server still holds');
+  assert.match(moves.moveView(busy.moveId).statusLine, /^wait-busy is stopped on wait-busy-old\. DockNest starts it again as soon as no other job runs on that server\.$/);
+  setJob(running, 'completed');
+  await work(() => false, 6);
+  assert.equal(stateOf(busy.moveId), 'rolled_back');
+
+  const cleaning = await goLiveFailed('wait-clean');
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('cleanup_hold:' + cleaning.source, JSON.stringify({ expiresAt: Date.now() + HOUR }));
+  await work(() => false, 4);
+  assert.equal(resumed(cleaning.moveId).length, 0);
+  assert.match(moves.moveView(cleaning.moveId).statusLine, /as soon as the cleanup of that server ends\.$/);
+  db.prepare('DELETE FROM settings WHERE key=?').run('cleanup_hold:' + cleaning.source);
+  await work(() => false, 6);
+  assert.equal(stateOf(cleaning.moveId), 'rolled_back');
+
+  const own = await finalRunning('wait-own');
+  setJob(own.job.id, 'recovery_required');
+  await work(() => false, 4);
+  assert.equal(calls.filter(call => call.operation === 'move-resume-source' && call.serverId === own.source).length, 0);
+  assert.match(moves.moveView(own.moveId).statusLine, /^wait-own may be stopped on wait-own-old: its final copy stopped partway.*Review recovery/);
+  setJob(own.job.id, 'failed');
+  await work(() => false, 6);
+  assert.equal(stateOf(own.moveId), 'rolled_back');
+  assert.equal(calls.filter(call => call.operation === 'move-resume-source' && call.serverId === own.source).length, 1);
+});
+
+test('Cancel while the start on the new server is queued behind a hold starts the old app again', async () => {
+  const { job, moveId, onTarget } = await finalRunning('cancel-live');
+  completeBackup(job); moves.tickMoves();
+  jobRow(onTarget, 'recovery_required', 'restore');
+  assert.equal(claimJob(), undefined);
+  moves.cancelMove(moveId, 'admin');
+  await work(() => false, 4);
+  assert.equal(calls.filter(call => call.operation === 'move-resume-source').length, 1);
+});
+
+test('a start on the new server that stays blocked gives up and starts the old app again', async () => {
+  const { job, moveId, onTarget } = await finalRunning('blocked-live');
+  completeBackup(job); moves.tickMoves();
+  jobRow(onTarget, 'recovery_required', 'restore');
+  await work(() => false, 3);
+  assert.equal(stateOf(moveId), 'running');
+  db.prepare("UPDATE jobs SET created_at=? WHERE status='move_queued'").run(at(-31 * MINUTE));
+  await work(() => false, 4);
+  assert.equal(stateOf(moveId), 'rolling_back');
+  assert.equal(calls.filter(call => call.operation === 'move-resume-source').length, 1);
+});
+
+test('waiting in the queue is not step time: the limit counts from the start of the job', async () => {
+  const { moveId, onSource } = await finalQueued('queue');
+  const blocker = jobRow(onSource, 'running');
+  db.prepare("UPDATE site_move_steps SET started_at=? WHERE move_id=? AND step='final_sync'").run(at(-31 * MINUTE), moveId);
+  db.prepare('UPDATE jobs SET created_at=? WHERE id=?').run(at(-31 * MINUTE), finalJobOf(moveId));
+  moves.tickMoves();
+  assert.equal(stateOf(moveId), 'running', 'half an hour in the queue does not end the move');
+  setJob(blocker, 'completed');
+  assert.equal(claimJob()?.id, finalJobOf(moveId));
+  moves.tickMoves();
+  assert.equal(stateOf(moveId), 'running');
+  db.prepare('UPDATE jobs SET started_at=? WHERE id=?').run(at(-31 * MINUTE), finalJobOf(moveId));
+  moves.tickMoves();
+  assert.equal(stateOf(moveId), 'rolling_back');
+  assert.match(step(moveId, 'final_sync').result.error, /^Final copy took longer than 30 minutes/);
+});
+
+test('a final copy that waits too long is cancelled with its move and never stops the app', async () => {
+  const { moveId, siteId, onSource } = await finalQueued('overdue');
+  const blocker = jobRow(onSource, 'running'), finalId = finalJobOf(moveId);
+  db.prepare('UPDATE jobs SET created_at=? WHERE id=?').run(at(-7 * HOUR), finalId);
+  moves.tickMoves();
+  assert.equal(jobStatus(finalId), 'failed'); assert.equal(db.prepare('SELECT stage FROM jobs WHERE id=?').get(finalId).stage, 'cancelled');
+  assert.match(step(moveId, 'final_sync').result.error, /^Final copy waited more than 6 hours/);
+  setJob(blocker, 'completed');
+  await work(() => false, 6);
+  assert.equal(stateOf(moveId), 'rolled_back');
+  assert.equal(calls.some(call => call.operation === 'move-resume-source'), false, 'the app was never stopped');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE site_id=? AND status='queued'").get(siteId).n, 0);
+});
+
+test('a final copy claimed just before it is given up is left alone', async () => {
+  const { moveId } = await finalQueued('race');
+  const finalId = finalJobOf(moveId);
+  db.prepare('UPDATE jobs SET created_at=? WHERE id=?').run(at(-7 * HOUR), finalId);
+  assert.equal(claimJob()?.id, finalId);
+  moves.tickMoves();
+  assert.equal(jobStatus(finalId), 'running'); assert.equal(step(moveId, 'final_sync').state, 'running'); assert.equal(stateOf(moveId), 'running');
+});
+
+test('Cancel while the final copy is queued withdraws it, so the app is not stopped for a cancelled move', async () => {
+  const { moveId, onSource } = await finalQueued('cancel');
+  const blocker = jobRow(onSource, 'running'), finalId = finalJobOf(moveId);
+  moves.cancelMove(moveId, 'admin'); moves.tickMoves();
+  assert.equal(jobStatus(finalId), 'failed');
+  setJob(blocker, 'completed');
+  await work(() => false, 6);
+  assert.equal(stateOf(moveId), 'cancelled');
+  assert.equal(calls.some(call => call.operation === 'move-resume-source'), false);
+});
+
+test('a start that was interrupted while the new server is gone ends after its limit instead of holding both servers for ever', async () => {
+  const { job, moveId, target, onSource } = await finalRunning('gone');
+  completeBackup(job); moves.tickMoves();
+  const live = claimJob();
+  db.prepare("UPDATE site_move_steps SET state='running',attempt=1,started_at=? WHERE move_id=? AND step='deploy_final'").run(at(-10 * MINUTE), moveId);
+  setJob(live.id, 'failed'); unreachable.add(target);
+  await work(() => false, 3);
+  assert.equal(stateOf(moveId), 'running', 'a short outage is waited out');
+  db.prepare("UPDATE site_move_steps SET started_at=? WHERE move_id=? AND step='deploy_final'").run(at(-61 * MINUTE), moveId);
+  await work(() => false, 6);
+  assert.equal(calls.filter(call => call.operation === 'move-resume-source').length, 1, 'the old app runs again');
+  assert.equal(stateOf(moveId), 'recovery_required', 'the owner decides about the copy that could not be removed');
+  assert.equal(claimJob(), undefined);
+  const neighbour = enqueueBackup(onSource).id;
+  assert.equal(claimJob()?.id, neighbour);
+});
+
+test('an app without a domain is undone the same way when its start on the new server fails', async () => {
+  const { moveId } = await goLiveFailed('nodomain', []);
+  await work(() => false, 8);
+  assert.equal(stateOf(moveId), 'rolled_back'); assert.equal(resumed(moveId).length, 1);
+});

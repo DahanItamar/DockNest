@@ -595,7 +595,7 @@ test('site locks: a queued backup refuses Apply; an unfinished edit refuses back
   db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(siteId);
 });
 
-test('claim predicates: edit_queued is claimed, edit_running holds the server, edit_waiting holds nothing', () => {
+test('claim predicates: edit_queued is claimed, edit_running holds the server, the edit_waiting status alone holds nothing', () => {
   const a = site('claim-a'), b = site('claim-b');
   db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(a.serverId, b.siteId);
   const job = (siteId, type, status, details = {}) => { const jobId = randomUUID(); db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,?,?,?,?,?)').run(jobId, siteId, type, status, 'x', new Date(now++).toISOString(), JSON.stringify(details)); return jobId; };
@@ -607,7 +607,7 @@ test('claim predicates: edit_queued is claimed, edit_running holds the server, e
   const backup = job(b.siteId, 'backup', 'queued');
   assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get(), undefined, 'the server is busy while an edit step runs');
   db.prepare("UPDATE jobs SET status='edit_waiting' WHERE id=?").run(editJob);
-  assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get().id, backup, 'a waiting poll holds nothing');
+  assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get().id, backup, 'the status holds nothing by itself; the running change does');
   db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(backup);
   db.prepare("UPDATE jobs SET status='edit_queued' WHERE id=?").run(editJob);
   assert.equal(db.prepare(CLAIMABLE_JOB_SQL).get(), undefined, 'an edit step waits for a running backup on its server');
@@ -616,6 +616,46 @@ test('claim predicates: edit_queued is claimed, edit_running holds the server, e
   const row = db.prepare('SELECT status,stage FROM jobs WHERE id=?').get(editJob);
   assert.deepEqual({ ...row }, { status: 'edit_running', stage: 'x' });
   db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(editJob);
+});
+
+test('while a change is being checked no other app starts work on its server, so a broken change is rolled back at once', async () => {
+  const { siteId, serverId } = site('window'), neighbour = site('window-neighbour'), far = site('window-far');
+  db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(serverId, neighbour.siteId);
+  const editId = await apply(siteId);
+  let broken = false;
+  answers['edit-poll'] = () => (calls.some(call => call.operation === 'edit-rollback') ? { state: 'healthy' } : { state: broken ? 'unhealthy' : 'waiting' });
+  for (let round = 0; round < 12 && !edit(editId).progress.polls; round++) await drive(1);
+  assert.equal(edit(editId).progress.phase, 'check_health');
+  assert.equal(db.prepare("SELECT status FROM jobs WHERE type='site-edit' AND site_id=? ORDER BY rowid DESC LIMIT 1").get(siteId).status, 'edit_waiting');
+  const elsewhere = enqueueBackup(far.siteId).id, waiting = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, elsewhere, 'another server is not held');
+  assert.equal(claimJob(), undefined, 'the other app on this server waits for the change');
+  broken = true; now += 11_000;
+  for (let round = 0; round < 12 && edit(editId).result === null; round++) {
+    se.tickSiteEdits();
+    const job = claimJob();
+    if (!job) { now += 11_000; continue; }
+    assert.equal(job.type, 'site-edit', 'nothing gets between the failed check and the rollback');
+    await executeJob(job);
+  }
+  assert.equal(edit(editId).result, 'rolled_back');
+  assert.equal(claimJob()?.id, waiting, 'the server is free once the change has ended');
+});
+
+test('a change that needs attention, or was not applied yet, holds no other app back', async () => {
+  const { siteId, serverId } = site('attention'), neighbour = site('attention-neighbour');
+  db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(serverId, neighbour.siteId);
+  const editId = await apply(siteId);
+  answers['edit-poll'] = () => ({ state: 'unhealthy' }); answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_FAILED' });
+  se.tickSiteEdits();
+  completeBackup(claimJob());
+  const early = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, early, 'before the change is applied other apps still run');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(early);
+  await drive(20);
+  assert.equal(edit(editId).state, 'needs_attention');
+  const late = enqueueBackup(neighbour.siteId).id;
+  assert.equal(claimJob()?.id, late);
 });
 
 test('deployment preflight: the hold waits for edit_* and heal_* jobs', () => {
