@@ -70,6 +70,76 @@ try{
   }
   await context.close();
  }
+ {
+  const huge=Array.from({length:128},(_,i)=>({id:id(i+100),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  for(const [width,height,list] of [[1280,900,huge],[390,844,huge],[1280,900,sites.slice(0,4)]]){
+   const mock=createMock();mock.groups=[];
+   const {context,page}=await openMap(browser,mock,{width,height,sites:list,errors,offOrigin});
+   const narrow=width<900,first=narrow?page.locator('.map-list-head').first():page.locator('.map-server').first();
+   await first.waitFor();
+   const seen=async when=>{
+    const view=narrow?{x:0,y:0,width,height}:await page.locator('.map-viewport').boundingBox(),box=await first.boundingBox();
+    assert.ok(box.x>=view.x&&box.y>=view.y&&box.x+box.width<=view.x+view.width&&box.y+box.height<=view.y+view.height,`${list.length} apps ${width} ${when}: the first server is in view (${Math.round(box.x-view.x)}, ${Math.round(box.y-view.y)})`);
+   };
+   await seen('at first');
+   if(!narrow){
+    assert.ok(await scaleOf(page)>=0.64,'readable zoom');
+    await page.getByRole('button',{name:'Fit to screen'}).click();await seen('after Fit to screen');
+    assert.ok(await scaleOf(page)>=0.64,'readable zoom after fit');
+    if(list.length===4){
+     const b=await nodes(page),view=await page.locator('.map-viewport').boundingBox();
+     assert.ok(b.every(x=>inside(x,view)),'a small map still fits completely');
+    }
+   }
+   if(shots)await page.screenshot({path:path.join(shots,`map-first-server-${list.length}-${width}.png`)});
+   await context.close();
+  }
+ }
+ {
+  const fleet60=Array.from({length:60},(_,i)=>({id:id(i+400),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  const mock=createMock();mock.groups=[];
+  const {context,page}=await openMap(browser,mock,{width:1280,height:900,sites:fleet60,errors,offOrigin});
+  const server=page.locator('.map-server').first();await server.waitFor();
+  const at=async()=>{const b=await server.boundingBox();return [Math.round(b.x),Math.round(b.y)]};
+  const seen=async when=>{const view=await page.locator('.map-viewport').boundingBox(),b=await server.boundingBox();assert.ok(inside({x:b.x,y:b.y,w:b.width,h:b.height},view),`60 apps ${when}: the first server is in view (${Math.round(b.x-view.x)}, ${Math.round(b.y-view.y)})`)};
+  await seen('before the drag');
+  const before=await at(),view=await page.locator('.map-viewport').boundingBox();
+  let card=null;
+  for(const candidate of await page.locator('.map-site').all()){const b=await candidate.boundingBox();if(inside({x:b.x,y:b.y,w:b.width,h:b.height},view)){card=candidate;break}}
+  const b=await card.boundingBox();
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(-900,-2600,{steps:12});
+  assert.deepEqual(await at(),before,'the view does not move during a drag');
+  await page.mouse.up();await page.waitForTimeout(300);
+  const place=await card.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
+  assert.ok(place[0]<0&&place[1]<0,'the card is left of and above the origin: '+place);
+  assert.deepEqual(await at(),before,'the view is not moved after a drag');
+  await page.getByRole('button',{name:'Fit to screen'}).click();await seen('after Fit to screen');
+  await page.reload();await page.locator('.berry-sidebar').waitFor();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
+  await server.waitFor();await page.waitForTimeout(300);
+  await seen('on the first view with a saved card');
+  if(shots)await page.screenshot({path:path.join(shots,'map-first-server-moved-card.png')});
+  await context.close();
+ }
+ for(const count of [4,12])for(const width of [1280,900]){
+  const some=Array.from({length:count},(_,i)=>({id:id(i+600),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  const mock=createMock();mock.groups=[];
+  const {context,page}=await openMap(browser,mock,{width,height:900,sites:some,errors,offOrigin});
+  const canvas=page.locator('.map-canvas');await page.locator('.map-site').first().waitFor();
+  const settled=async()=>{await page.waitForTimeout(6800);return (await canvas.getAttribute('style')).match(/-?[\d.]+/g).map(Number)};
+  const reopened=async()=>{await page.reload();await page.locator('.berry-sidebar').waitFor();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await page.locator('.map-site').first().waitFor();return settled()};
+  const same=(a,b,what)=>assert.ok(a.every((v,i)=>Math.abs(v-b[i])<(i<2?3:0.01)),`${count} apps ${width}: ${what} re-centres after a drag: ${a} instead of ${b}`);
+  const drag=async(dx,dy)=>{const b=await page.locator('.map-site').first().boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+dx,b.y+b.height/2+dy,{steps:8});await page.mouse.up()};
+  await drag(90,-200);
+  await page.getByRole('radio',{name:'Backups',exact:true}).check();
+  const layered=await settled();
+  same(layered,await reopened(),'a layer change');
+  await drag(90,130);
+  await page.setViewportSize({width:width===900?960:width-60,height:840});
+  const resized=await settled();
+  same(resized,await reopened(),'a window resize');
+  await context.close();
+ }
 }finally{await browser.close()}
 assert.deepEqual(errors,[],'no page errors');
 assert.deepEqual(offOrigin,[],'no off-origin requests');

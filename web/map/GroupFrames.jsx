@@ -60,8 +60,8 @@ export function GroupDialog({mode,groups,group,apps,onCancel,onSave}){
  </Sheet>;
 }
 
-export function GroupField({groups,current,onPick,onNew,busy,error}){
- return <><label className="map-field map-gfield">Group<select value={current||''} disabled={busy} onChange={e=>e.target.value==='__new'?onNew():onPick(e.target.value||null)}><option value="">Not in a group</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}<option value={'__new'} disabled={groups.length>=MAX_GROUPS}>New group…</option></select><span className="map-caption">A group only tidies the map.</span></label>{error&&<p className="map-caption warn" role="alert">{error}</p>}</>;
+export function GroupField({groups,current,onPick,onNew,busy,error,waiting}){
+ return <><label className="map-field map-gfield">Group<select value={current||''} disabled={busy||waiting} onChange={e=>e.target.value==='__new'?onNew():onPick(e.target.value||null)}><option value="">{waiting?'Not known':'Not in a group'}</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}<option value={'__new'} disabled={groups.length>=MAX_GROUPS}>New group…</option></select><span className="map-caption">{waiting?'Groups are not loaded, so the group cannot be shown or changed.':'A group only tidies the map.'}</span></label>{error&&<p className="map-caption warn" role="alert">{error}</p>}</>;
 }
 
 export function ListGroupHead({group,total,collapsed,onToggle}){
