@@ -53,10 +53,12 @@ test('self-heal helper pins the docker events format, never matches copies, boun
  if(result.error?.code==='ENOENT')throw new Error('Python3 is required for self-heal helper verification');
  assert.equal(result.status,0,result.stderr||result.error?.message);
 });
-test('Safe Edit helper gates privilege, keeps env values out of argv, journals before writing and rolls back idempotently',()=>{
- const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_edit.py'],{encoding:'utf8'});
+test('Safe Edit helper gates privilege, keeps env values out of argv, journals before writing and rolls back idempotently',t=>{
+ const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_edit.py','-v'],{encoding:'utf8'});
  if(result.error?.code==='ENOENT')throw new Error('Python3 is required for Safe Edit helper verification');
  assert.equal(result.status,0,result.stderr||result.error?.message);
+ const race=result.stderr.split(/\r?\n/).find(line=>line.startsWith('test_edits_that_start_together_all_get_the_same_key '));
+ t.diagnostic(race);if(process.platform!=='win32')assert.match(race,/ok$/);
 });
 test('server cleanup protects sites, backups, restore tests, moves, old copies and DockNest, and removes only previewed items by ID',()=>{
  const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_cleanup.py'],{encoding:'utf8'});

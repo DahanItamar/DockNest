@@ -529,15 +529,31 @@ test('updater flags: capabilities, a pinned commit built from git archive, upgra
   await writeFile(join(f.root, 'status.json'), '{"phase":"health"}');
   result = f.run('--version', 'v2.2.0-rc.1');
   holder.kill();
-  assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
+  assert.equal(result.status, 2); assert.match(result.stderr, /Another upgrade\.sh run holds data\/\.upgrade\.lock \(PID \d+\)\. Wait for it to finish\./);
   assert.equal(await readFile(join(f.root, 'status.json'), 'utf8'), '{"phase":"health"}', "the other run's status is left alone");
   await writeFile(join(f.work, 'data/.upgrade.lock/pid'), '999999\n');
   await mkdir(join(f.work, 'data/.upgrade.lock.takeover'));
   result = f.run('--version', 'v2.2.0-rc.1');
-  assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /An earlier upgrade stopped halfway and left data\/\.upgrade\.lock \(PID 999999 is no longer running\)\./); assert.doesNotMatch(result.stderr, /Another upgrade/);
+  assert.ok(existsSync(join(f.work, 'data/.upgrade.lock')) && existsSync(join(f.work, 'data/.upgrade.lock.takeover')), 'a refusal removes nothing');
+  const check = new RegExp(/pgrep -af '([^']+)'/.exec(result.stderr)[1]);
+  assert.match('sh /tmp/docknest-upgrade.Ab12Cd --internal-copy', check); assert.match('sh scripts/upgrade.sh --version v2.1.0', check);
+  assert.doesNotMatch('/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal', check);
+  assert.doesNotMatch(`sudo pgrep -af '${check.source}'`, check, 'the check never lists itself');
+  assert.match(result.stderr, /If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data\/\.upgrade\.lock data\/\.upgrade\.lock\.takeover/);
+  await rm(join(f.work, 'data/.upgrade.lock/pid'));
+  result = f.run('--version', 'v2.2.0-rc.1');
+  assert.equal(result.status, 2); assert.match(result.stderr, /An earlier upgrade stopped halfway and left data\/\.upgrade\.lock\. /);
+  await writeFile(join(f.work, 'data/.upgrade.lock/pid'), '999999\n');
   await rm(join(f.work, 'data/.upgrade.lock.takeover'), { recursive: true });
   result = f.run('--version', 'v2.2.0-rc.1');
   assert.equal(result.status, 0, result.stderr + result.stdout); assert.ok(!existsSync(join(f.work, 'data/.upgrade.lock')), 'released at exit');
+  const mkdirStub = join(f.bin, 'mkdir');
+  await writeFile(mkdirStub, '#!/bin/sh\ncase "$*" in *.upgrade.lock) exit 1 ;; esac\nPATH=${PATH#*:}\nexec mkdir "$@"\n', { mode: 0o755 });
+  result = f.run('--version', 'v2.2.0-rc.1');
+  assert.equal(result.status, 2); assert.match(result.stderr, /DockNest could not create data\/\.upgrade\.lock\. Check that this user can write to the data folder and that the disk is not full\./);
+  assert.doesNotMatch(result.stderr, /earlier upgrade|Another upgrade|rm -rf/);
 });
 
 test('reason codes: busy, build failure and an unhealthy start report fixed codes and the schema before and after', { skip: !shell }, async t => {

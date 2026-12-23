@@ -136,7 +136,14 @@ take_lock() {
     rmdir "$mutex"
   fi
   STATUS_FILE='' # the status file belongs to the run that holds the lock
-  fail 2 "Another upgrade.sh run holds data/.upgrade.lock (PID ${pid:-unknown}). Wait for it to finish; if none is running, remove data/.upgrade.lock and data/.upgrade.lock.takeover."
+  if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
+    fail 2 "DockNest could not create data/.upgrade.lock. Check that this user can write to the data folder and that the disk is not full."
+  fi
+  recover="To check for a running upgrade: pgrep -af '[d]ocknest-upgrade|[u]pgrade\\.sh'. If it lists one, wait for it to finish. If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data/.upgrade.lock data/.upgrade.lock.takeover"
+  if [ -n "$pid" ] && pid_alive "$pid"; then
+    fail 2 "Another upgrade.sh run holds data/.upgrade.lock (PID $pid). Wait for it to finish. If it never does, an earlier upgrade stopped halfway and another program now has its process ID. $recover"
+  fi
+  fail 2 "An earlier upgrade stopped halfway and left data/.upgrade.lock${pid:+ (PID $pid is no longer running)}. $recover"
 }
 # The exit code of this run, appended to its upgrade backup's result marker: retention never removes the backup of a
 # run that ended 5 or 6, or of one that has no recorded exit code (interrupted).
