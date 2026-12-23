@@ -48,14 +48,17 @@ def running_containers(cfg):
     for name in cfg['containers']:
         try:
             container=inspect([name])[0]
-            if container['State']['Running']:found[name]=container['Name'].lstrip('/')
+            found[name]=container['Name'].lstrip('/') if container['State']['Running'] else None
         except Exception:pass
-    return b'\n'+json.dumps(found).encode() if found else b''
+    return b'\n'+json.dumps(found).encode() if any(found.values()) else b''
+def finished_once(name):
+    try:container=inspect([name])[0];state=container['State'];return state['Status']=='exited' and state['ExitCode']==0 and container['HostConfig']['RestartPolicy']['Name'] not in ('always','unless-stopped')
+    except Exception:return False
 def required_containers(cfg):
     try:
         saved=json.loads(read_maintenance_flag(cfg['maintenance']['directory'])[1][len(MAINTENANCE_OWNER):])
-        names=[saved[name] for name in cfg['containers'] if name in saved]
-        if names and all(isinstance(name,str) for name in names):return names
+        names=[saved.get(name,name) for name in cfg['containers'] if (saved[name] is not None if name in saved else not finished_once(name))]
+        if any(saved.values()) and names and all(isinstance(name,str) for name in names):return names
     except Exception:pass
     return cfg['containers']
 def write_maintenance_owner(directory,owner=MAINTENANCE_OWNER,since=None):

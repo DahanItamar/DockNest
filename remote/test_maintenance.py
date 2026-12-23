@@ -208,8 +208,8 @@ class TurningOnAndOff(MaintenanceCase):
     def docker(self,**states):
         def inspect(ids):
             if any(name not in states for name in ids):raise RuntimeError('No such object')
-            return [{'Id':'id-'+name,'Name':'/'+name,'State':{'Running':states[name]}} for name in ids]
-        return patch('helper.inspect',side_effect=inspect),patch('helper.health',side_effect=lambda names,*_,**__:all(states[name] for name in names))
+            return [{'Id':'id-'+name,'Name':'/'+name,'State':{'Running':states[name] is True,'Status':'running' if states[name] is True else 'exited','ExitCode':0 if states[name] in (True,'always','once') else 137},'HostConfig':{'RestartPolicy':{'Name':'always' if states[name]=='always' else 'no'}}} for name in ids]
+        return patch('helper.inspect',side_effect=inspect),patch('helper.health',side_effect=lambda names,*_,**__:all(states[name] is True for name in names))
     def switch(self,enabled,names,states,**request):
         cfg={**self.config(),'containers':names};inspect,health=self.docker(**states)
         with inspect,health,patch('helper.time.sleep'),patch('helper.time.monotonic',side_effect=range(0,10000,10)):return self.op('maintenance',config=cfg,enabled=enabled,**request)['code']
@@ -221,6 +221,12 @@ class TurningOnAndOff(MaintenanceCase):
                 self.assertEqual(self.switch(False,names,{'web':True,'db':False,'migrate':False},**request),'unhealthy','a stopped container that ran before')
                 self.assertEqual(self.switch(False,names,{'web':True,'migrate':False},**request),'unhealthy','a missing container that ran before')
                 self.assertTrue(self.flag.exists());self.assertIsNone(self.switch(False,names,{'web':True,'db':True,'migrate':False},**request));self.assertFalse(self.flag.exists())
+    def test_a_container_with_a_new_name_must_run_unless_it_is_a_finished_one_time_container(self):
+        for old,new,states,code in ((['web','db'],['shop','db'],{'shop':False},'unhealthy'),(['web','db'],['shop','db'],{'shop':'always'},'unhealthy'),(['web','db'],['shop','db'],{},'unhealthy'),(['web','db'],['shop','db'],{'shop':True},None),
+                (['web','db'],['web','db','setup'],{'web':True,'setup':'once'},None),(['web','db'],['web','db','setup'],{'web':True,'setup':False},'unhealthy'),(['web','db','old'],['web','db','old'],{'web':True,'old':False},None)):
+            with self.subTest(names=new,states=states):
+                self.assertIsNone(self.switch(True,old,{'web':True,'db':True,'old':False}))
+                self.assertEqual(self.switch(False,new,{'db':True,**states}),code);self.assertEqual(self.flag.exists(),code is not None);self.flag.unlink(missing_ok=True)
     def test_turning_on_again_keeps_the_first_list(self):
         names=['web','db'];self.assertIsNone(self.switch(True,names,{'web':True,'db':True}));before=self.flag.read_bytes()
         self.assertIsNone(self.switch(True,names,{'web':True,'db':False}));self.assertEqual(self.flag.read_bytes(),before)

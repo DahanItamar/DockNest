@@ -1,7 +1,7 @@
 import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { maintenanceFixture } from './maintenance-fixture.js';
 
@@ -63,6 +63,14 @@ test('an app shows the page, a replaced file makes it old, and damage in the dat
   for (const page of ['{', '{"body":["x"]}', JSON.stringify({ ...cleanPage(raw).page, body: ['x', ['script', {}, ['x']]] }), JSON.stringify({ ...cleanPage(raw).page, css: 'p{background:url(x)}' }), stored(design.id) + ' ']) {
     db.prepare('UPDATE maintenance_custom SET look=?').run(page); assert.ok((await text()).includes('<body class="letter">'), page); assert.equal((await admin('GET', '/custom/' + design.id)).body.design.page, null);
   }
+});
+
+test('an app goes into maintenance with an imported page, and the page goes off by itself at its time limit', async () => {
+  const shop = addApp(), design = await add('Winter'); saveDesign({ scope: 'app', target: shop.siteId }, { ...maintenanceDefaults, title: 'Back at noon', custom: design.id }, 'person');
+  assert.equal((await operator('POST', `/../sites/${shop.siteId}/maintenance`, { enabled: true, limitMinutes: 30, publishFirst: true })).status, 202); await settle();
+  const sent = f.calls.findLast(call => call.operation === 'maintenance'), page = Buffer.from(sent.page, 'base64'), hash = createHash('sha256').update(page).digest('hex'), shown = async () => (await admin('GET', '/apps')).body.apps.find(item => item.siteId === shop.siteId);
+  assert.ok(page.includes(`<h1>Back at noon</h1><p>Winter</p>`)); assert.deepEqual([sent.pageSha256, shop.host.page, shop.host.flag], [hash, hash, 'manual']); const on = await shown(); assert.deepEqual([on.status, on.oldDesign, on.limitMinutes], ['on', false, 30]);
+  wait(29); await settle(); assert.equal(shop.host.flag, 'manual'); wait(2); await settle(); const off = await shown(); assert.deepEqual([shop.host.flag, off.status, off.oldDesign, off.endsAt, shop.host.page], [null, 'ready', false, null, hash]); assert.equal(audits('maintenance.ended').length, 1);
 });
 
 test('pictures go through the cleaner: hidden data is cut out, a picture that is too large or damaged goes', async () => {

@@ -183,7 +183,8 @@ test('turning maintenance on or off needs only the page folder, so a container t
   assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/var/lib/docknest/incremental']);
 });
 
-test('every step that takes the lock of an app shares its folder, and a server where it cannot be made still works', async () => {
+test('every step that takes the lock of an app shares its folder, and a server where it cannot be made still works', async t => {
+  const warned = t.mock.method(console, 'warn', () => {});
   const lock = '/var/lib/docknest/incremental', made = [], mountsOf = async (request, fails = false) => {
     let there = false;
     return computeRuntimeMounts({ server: nasServer, request, identity: 'sudo', nasKind: 'truenas', run: async argv => {
@@ -192,8 +193,10 @@ test('every step that takes the lock of an app shares its folder, and a server w
     } });
   };
   for (const request of [{ operation: 'maintenance' }, { operation: 'maintenance-sync', apps: [] }, { operation: 'self-heal-restart' }, { operation: 'edit-apply' }, { operation: 'incremental-commit' }, { operation: 'incremental-discard' }, { operation: 'capture-stream', incremental: { mode: 'full' } }]) assert.ok((await mountsOf(request)).includes(lock), request.operation);
-  assert.deepEqual([...new Set(made)], [lock]);
+  assert.deepEqual([...new Set(made)], [lock]); assert.equal(warned.mock.callCount(), 0);
   assert.ok(!(await mountsOf({ operation: 'capture-stream' })).includes(lock)); assert.deepEqual(await mountsOf({ operation: 'maintenance' }, true), ['/mnt/tank/.docknest']);
+  assert.deepEqual(warned.mock.calls.map(call => call.arguments), [[`Server ${nasServer.id}: the folder for app locks cannot be made or shared, so steps on this server run without a shared lock.`]]);
+  await mountsOf({ operation: 'maintenance' }, true); assert.equal(warned.mock.callCount(), 1, 'said once per server'); await mountsOf({ operation: 'maintenance' }); await mountsOf({ operation: 'maintenance' }, true); assert.equal(warned.mock.callCount(), 2, 'said again after it had worked');
 });
 
 test('a looking call skips what the deny-list refuses; names that are not container names are dropped', async () => {

@@ -149,7 +149,7 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   await run('exec', host, 'docker', 'run', '--name', 'paused-task', 'docknest-fixture:local', 'true');
   const task = addSite('task', 8395, { containers: ['paused-web-1', 'paused-task'] }), webId = () => run('exec', host, 'docker', 'inspect', '--format', '{{.Id}}', 'paused-web-1');
   await setupMaintenance(task.siteId, 'qa'); await turn(task, true, { limitMinutes: 30 });
-  assert.deepEqual(JSON.parse(await sh(`tail -n +2 ${task.flag}`)), { 'paused-web-1': 'paused-web-1' }, 'only the running container is remembered');
+  assert.deepEqual(JSON.parse(await sh(`tail -n +2 ${task.flag}`)), { 'paused-web-1': 'paused-web-1', 'paused-task': null }, 'the finished container is remembered as not running');
   await run('exec', host, 'docker', 'stop', 'paused-web-1'); control.enqueueMaintenance(task.siteId, { enabled: false }, 'qa'); await settle();
   assert.equal(JSON.parse(jobsOf(task).at(-1).details).code, 'unhealthy'); await closed(task, 'off while the container that ran is stopped');
   const oldId = await webId(); await sh('cd /srv/paused && docker compose -p paused -f /srv/paused/compose.yaml --project-directory /srv/paused up -d --force-recreate'); await healthy(); assert.notEqual(await webId(), oldId);

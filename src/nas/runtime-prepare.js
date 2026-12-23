@@ -10,7 +10,7 @@ const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const LOCK_FOLDER = '/var/lib/docknest/incremental';
 const takesAppLock = request => /^(maintenance|maintenance-sync|self-heal-restart|incremental-commit|incremental-discard|edit-.+)$/.test(request?.operation ?? '') || Boolean(request?.incremental);
 const CACHE_MS = 5 * 60 * 1000;
-const ready = new Map();
+const ready = new Map(), unshared = new Set();
 
 const parent = path => (typeof path === 'string' && path.startsWith('/') ? posix.dirname(path) : null);
 export function requestPaths(server, request, facts) {
@@ -60,7 +60,13 @@ export async function computeRuntimeMounts({ server, request, run, identity, nas
   for (const path of wanted) {
     try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking || !(error instanceof MountRefused)) throw error; }
   }
-  if (takesAppLock(request)) try { allowed.push(await resolvedMount(run, lead, LOCK_FOLDER, { nasKind, create: true })); } catch (error) { if (!(error instanceof MountRefused)) throw error; }
+  if (takesAppLock(request)) {
+    try { allowed.push(await resolvedMount(run, lead, LOCK_FOLDER, { nasKind, create: true })); unshared.delete(server.id); } catch (error) {
+      if (!(error instanceof MountRefused)) throw error;
+      if (!unshared.has(server.id)) console.warn(`Server ${server.id}: the folder for app locks cannot be made or shared, so steps on this server run without a shared lock.`);
+      unshared.add(server.id);
+    }
+  }
   return computeMounts(allowed, { nasKind });
 }
 
