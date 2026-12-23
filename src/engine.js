@@ -298,12 +298,12 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  return {backupId,serverId,mode,mappings,capabilities,...(targetRuntime?{runtime:targetRuntime}:{}),...(chainLength>1?{chainLength}:{}),externalReferences,sources:sources.map(publicSource),source:{targetId:chosen.targetId,role:chosen.role},sourceTargetId:sourceTargetId||null,blockers,executable:blockers.length===0,isolated:true,networkMode:grouped?'isolated-internal':'none',warnings:staticSite?['Static files restore into a new private directory. The live website and nginx configuration stay unchanged.','File contents and ownership are verified. Review the restored website before planning a separate production cutover.']:[...externalWarnings,'No published ports or external network: grouped services communicate only on fresh isolated networks. Use docker exec for validation, then explicitly plan production routing.','Static IP assignments, shared container network namespaces, overlapping mount paths, escaping links/device files and privileged host configuration require offline review.','Application-specific data validation is required after container health succeeds. Original stopped containers stay stopped.'],plannedAt:now()};
 }
 export const freshPlanOptions=plan=>({serverId:plan?.serverId,mode:plan?.mode,mappings:plan?.mappings,sourceTargetId:plan?.sourceTargetId||null,...(plan?.runtime!==undefined?{runtime:plan.runtime}:{})});
-export async function enqueueRestore(backupId,plan,actor='administrator',{oldServerGone=false}={}){
+export async function enqueueRestore(backupId,plan,actor='administrator',{oldServerGone=false,connectionUnproven=false}={}){
  requireNoDeploymentHold();{const row=db.prepare('SELECT site_id FROM backups WHERE id=?').get(backupId);if(row)requireNotMoving(row.site_id,actor);}
  const fresh=await planRestore(backupId,freshPlanOptions(plan));
  if(!fresh.executable)throw new Error(fresh.blockers.join('; '));
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- const gone=oldServerGone?await confirmOldServerGone(backup.site_id,fresh.serverId,actor):null;
+ const gone=oldServerGone?await confirmOldServerGone(backup.site_id,fresh.serverId,actor,connectionUnproven):null;
  const restoreId=id(),jobId=id();
  db.exec('BEGIN IMMEDIATE');
  try{
@@ -312,7 +312,7 @@ export async function enqueueRestore(backupId,plan,actor='administrator',{oldSer
   if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
   db.prepare("INSERT INTO restores(id,backup_id,server_id,mode,plan,status,created_at) VALUES(?,?,?,?,?,'queued',?)").run(restoreId,backupId,fresh.serverId,fresh.mode,JSON.stringify(fresh),now());
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId,backup.site_id,now(),JSON.stringify({restoreId,backupId,targetServerId:fresh.serverId,...(gone?{oldServerGone:gone.details}:{}),...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})}));
-  if(gone)audit(actor,'restore.old_server_gone',backup.site_id,{job:jobId,serverId:gone.details.serverId,targetServerId:fresh.serverId});
+  if(gone)audit(actor,'restore.old_server_gone',backup.site_id,{job:jobId,serverId:gone.details.serverId,targetServerId:fresh.serverId,...(connectionUnproven?{connectionUnproven}:{})});
   audit(actor,'restore.enqueue',backupId,{job:jobId,restoreId,...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})});db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
  return {id:jobId,restoreId};
@@ -457,7 +457,7 @@ async function executeRestoreJob(job){
  const server=db.prepare('SELECT * FROM servers WHERE id=?').get(restore.server_id);
  try{
   db.prepare("UPDATE restores SET status='running' WHERE id=?").run(restore.id);
-  if(details.oldServerGone&&lockedSite(job.site_id))await requireOldServerGone(job.site_id,server.id);
+  if(details.oldServerGone&&lockedSite(job.site_id))await requireOldServerGone(job.site_id,server.id,details.oldServerGone.connectionUnproven);
   stage(job.id,'verifying');
   const chain=await authenticatedChain(backup,details.sourceTargetId||null),chained=inChain(chain.map(item=>item.member));
   const {plaintextChecksum,source}=chain.at(-1);
