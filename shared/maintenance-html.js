@@ -1,16 +1,18 @@
 import { cleanDeclarations, readCss, writeCss } from './maintenance-css.js';
+import { MAINTENANCE_LIMITS } from './maintenance-design.js';
 
 const words = text => new Set(text.trim().split(/\s+/));
-export const HTML_LIMITS = Object.freeze({ fileBytes: 600 * 1024, pageBytes: 245_760, parts: 2000, levels: 30, pictures: 10 });
+export const HTML_LIMITS = Object.freeze({ fileBytes: 600 * 1024, marks: 20_000, pageBytes: 245_760, finishedBytes: 409_600, parts: 2000, levels: 30, pictures: 10 });
 export const HTML_MESSAGES = Object.freeze({
   large: 'This file is too large. An HTML file has at most 600 KB.',
   page: 'This file is too large. A page has at most 240 KB after cleaning.',
+  finished: 'This page is too large to publish with a logo and long texts. Shorten its styles or its text.',
   complex: 'This page is too complex. A page has at most 2,000 elements, 30 levels deep.',
   empty: 'Nothing is left of this page after cleaning.',
   other: 'This is not an HTML page.',
 });
 export class HtmlRefused extends Error {
-  constructor(reason) { super(HTML_MESSAGES[reason]); this.reason = reason; this.status = reason === 'large' || reason === 'page' ? 413 : 400; }
+  constructor(reason) { super(HTML_MESSAGES[reason]); this.reason = reason; this.status = ['large', 'page', 'finished'].includes(reason) ? 413 : 400; }
 }
 const refuse = reason => { throw new HtmlRefused(reason); };
 const REMOVED = Object.freeze({
@@ -60,8 +62,8 @@ function cleaner(cleanPicture) {
   const removed = kind => { if (kind !== 'silent') counts[kind] = (counts[kind] ?? 0) + 1; };
   function settingsOf(tag, given) {
     const kept = {};
-    for (const [key, value] of Object.entries(given)) {
-      const name = key.toLowerCase(), text = typeof value === 'string' ? value : refuse('other');
+    for (const [key, text] of Object.entries(given)) {
+      const name = key.toLowerCase();
       if (name.startsWith('on')) removed('handlers');
       else if (name === 'href' && tag === 'a') { const link = cleanLink(text); if (link) kept.href = link; else removed('links'); }
       else if (name === 'style') { const style = cleanDeclarations(text, removed); if (style) kept.style = style; }
@@ -74,8 +76,8 @@ function cleaner(cleanPicture) {
   function pictureOf(source) {
     const text = typeof source === 'string' ? source.trim() : '';
     if (!/^data:/i.test(text)) { removed('outsidePictures'); return null; }
-    const [, type, data] = PICTURE.exec(text.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')) ?? [], clean = type && used.pictures < HTML_LIMITS.pictures ? cleanPicture(type, data) : null;
-    if (clean) used.pictures++; else removed('pictures');
+    const [, type, data] = PICTURE.exec(text.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')) ?? [], clean = type && used.pictures++ < HTML_LIMITS.pictures ? cleanPicture(type, data) : null;
+    if (!clean) removed('pictures');
     return clean;
   }
   function headPart(tag, settings) {
@@ -95,7 +97,7 @@ function cleaner(cleanPicture) {
       if (!Array.isArray(node) || typeof node[0] !== 'string') refuse('other');
       const [name, given = {}, children = []] = node, tag = name.toLowerCase();
       if (tag === '#comment') { removed('comments'); continue; }
-      if (!isObject(given)) refuse('other');
+      if (!isObject(given) || Object.values(given).some(value => typeof value !== 'string')) refuse('other');
       if (tag === 'style') { const text = Array.isArray(children) ? children.filter(child => typeof child === 'string').join('') : ''; styles.push(given.media ? `@media ${given.media}{${text}}` : text); continue; }
       if (['base', 'meta', 'link'].includes(tag)) { headPart(tag, given); continue; }
       if (DROPPED.has(tag)) { removed(DROPPED.get(tag)); continue; }
@@ -155,8 +157,13 @@ const FRAME_CSS = `html,body{margin:0}body{min-height:100vh;display:grid;grid-te
 .docknest-link{color:#364152;text-decoration:none}.docknest-link:hover,.docknest-link:focus-visible{text-decoration:underline}
 :where(.docknest-page){margin:8px}:where(.docknest-logo){max-width:220px;max-height:56px}
 @media(prefers-reduced-motion:reduce){.docknest-frame *{animation:none!important;transition:none!important}}`;
+const scoped = new WeakMap();
+function scopedCss(page) {
+  if (!scoped.has(page)) scoped.set(page, writeCss(readCss(page.css), '.docknest-page'));
+  return scoped.get(page);
+}
 export function ownHtmlPage(page, { lang, dir, title, marker, policy, script, notice, fills }) {
-  const left = { ...MOST }, scope = '.docknest-page';
+  const left = { ...MOST };
   const fill = (text, inLink) => text.split(PLACEHOLDER).map((part, at) => (at % 2 ? (left[part]-- > 0 ? fills[part](inLink) : '') : escapeText(part))).join('');
   const settings = { ...(page.lang && { lang: page.lang }), class: `docknest-page ${page.class}`.trim(), ...(page.id && { id: page.id }), ...(page.style && { style: page.style }) };
   return `<!doctype html><html lang="${escapeValue(page.lang || lang)}" dir="${page.dir || dir}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${marker}<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeText(title)}</title>
@@ -164,9 +171,17 @@ export function ownHtmlPage(page, { lang, dir, title, marker, policy, script, no
 ${FRAME_CSS}
 </style>
 <style>
-${writeCss(readCss(page.css), scope)}
+${scopedCss(page)}
 </style>${script}</head><body>
 <p class="docknest-notice" lang="en" dir="ltr">${notice}</p>
 <div class="docknest-frame"><div${writeSettings(settings)}>${writeNodes(page.body, fill)}</div></div>
 </body></html>`;
 }
+export function requirePublishable(page) {
+  if (new TextEncoder().encode(ownHtmlPage(page, FULLEST)).length > HTML_LIMITS.finishedBytes) refuse('finished');
+}
+const room = size => 'x'.repeat(size), ROOM = Object.freeze({
+  title: 10 * MAINTENANCE_LIMITS.title, message: 10 * MAINTENANCE_LIMITS.message, business: 10 * MAINTENANCE_LIMITS.businessName, logo: 137_000,
+  contact: 10 * (MAINTENANCE_LIMITS.email + MAINTENANCE_LIMITS.phone + MAINTENANCE_LIMITS.statusUrl) + 1000, retry: 200,
+});
+const FULLEST = Object.freeze({ lang: 'en', dir: 'ltr', title: room(ROOM.title), marker: '', policy: '', script: room(2000), notice: '', fills: Object.fromEntries(Object.entries(ROOM).map(([name, size]) => [name, () => room(size)])) });

@@ -79,7 +79,7 @@ test('the page: policy first, our script and notice before the file, placeholder
 });
 
 test('wrong, empty and too large input is refused with one plain sentence', () => {
-  for (const wrong of [null, 'x', [], { body: 'x' }, { body: [5] }, { body: [[]] }, { body: [[5]] }, { body: [['p', 'x']] }, { body: [['p', { class: 5 }]] }, { body: [['p', {}, 'x']] }, { body: ['x'], css: 5 }, { body: ['x'], other: '' }]) assert.equal(reason(wrong), 'other', JSON.stringify(wrong));
+  for (const wrong of [null, 'x', [], { body: 'x' }, { body: [5] }, { body: [[]] }, { body: [[5]] }, { body: [['p', 'x']] }, { body: [['p', { class: 5 }]] }, { body: [['p', {}, 'x']] }, { body: [['style', { media: { x: 1 } }, ['p{color:red}']]] }, { body: [['meta', { 'http-equiv': { toString: 5 } }]] }, { body: [['link', { rel: { toString: 5 } }]] }, { body: [['script', { src: 5 }]] }, { body: ['x'], css: 5 }, { body: ['x'], other: '' }]) assert.equal(reason(wrong), 'other', JSON.stringify(wrong));
   for (const empty of [[], [' '], [['p', {}, [['script']]]], [['br']]]) assert.equal(reason({ body: empty }), 'empty');
   const deep = levels => Array.from({ length: levels }).reduce(inner => [['div', {}, inner]], ['x']);
   assert.equal(reason({ body: deep(30) }), null); for (const levels of [31, 300, 100_000]) assert.equal(reason({ body: deep(levels) }), 'complex', String(levels)); assert.equal(reason({ body: Array.from({ length: 300 }).reduce(inner => [['font', {}, inner]], ['x']) }), 'complex');

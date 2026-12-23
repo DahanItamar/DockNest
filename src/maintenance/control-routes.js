@@ -4,7 +4,7 @@ import { db } from '../db.js';
 import { requireAdmin, userRateLimit } from '../auth.js';
 import { deployMaintenance, setupMaintenance } from '../engine.js';
 import { maintenanceStatus } from '../../shared/maintenance-status.js';
-import { currentPages } from './current-page.js';
+import { currentHashes } from './current-page.js';
 import { activeApps, requestChecks, requestPublish } from './checks.js';
 import { enqueueMaintenance, changeLimit } from './control.js';
 
@@ -33,11 +33,11 @@ function waitingFor(job) {
   if (others.some(status => status !== 'recovery_required')) return 'job';
   return others.length && job.action !== 'off' ? 'attention' : null;
 }
-function appView(site, row, current, admin) {
+function appView(site, row, currentSha256, admin) {
   const config = JSON.parse(site.config), isStatic = config.kind === 'static';
   const job = db.prepare("SELECT id,site_id,status,json_extract(details,'$.action') AS action FROM jobs WHERE site_id=? AND status IN ('maintenance_queued','maintenance_running')").get(site.id) ?? null;
   const attention = Boolean(row?.ends_at && !job && db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required'").get(site.id));
-  const { status, oldDesign, lastKnown } = maintenanceStatus({ isStatic, ready: row?.ready, on: row?.is_on, holder: row?.holder, checkedAt: row?.checked_at, checkError: row?.check_error, pageSha256: row?.page_sha256, currentSha256: current?.sha256 });
+  const { status, oldDesign, lastKnown } = maintenanceStatus({ isStatic, ready: row?.ready, on: row?.is_on, holder: row?.holder, checkedAt: row?.checked_at, checkError: row?.check_error, pageSha256: row?.page_sha256, currentSha256 });
   return {
     siteId: site.id, name: site.name, status, oldDesign, lastKnown, onSince: row?.on_since ?? null, holder: row?.holder ?? null, checkedAt: row?.checked_at ?? null, triedAt: row?.tried_at ?? null, checkError: row?.check_error ?? null,
     limitMinutes: row?.limit_minutes ?? null, endsAt: row?.ends_at ?? null, endTries: row?.end_tries ?? 0, nextTryAt: row?.next_try_at ?? null, endError: row?.end_error === 'not_due' ? null : row?.end_error ?? null,
@@ -47,8 +47,8 @@ function appView(site, row, current, admin) {
 }
 maintenanceControlRoutes.get('/maintenance/apps', async (req, res) => {
   const apps = activeApps(), rows = new Map(db.prepare('SELECT * FROM maintenance_state').all().map(row => [row.site_id, row]));
-  const pages = await currentPages(apps.map(site => site.id)).catch(() => new Map());
-  res.json({ apps: apps.map(site => appView(site, rows.get(site.id), pages.get(site.id), req.user.role === 'admin')) });
+  const hashes = await currentHashes(apps.map(site => site.id)).catch(() => new Map());
+  res.json({ apps: apps.map(site => appView(site, rows.get(site.id), hashes.get(site.id), req.user.role === 'admin')) });
 });
 maintenanceControlRoutes.post('/maintenance/check', checks, (req, res) => res.status(202).json(requestChecks(siteIdsOf(req), req.user.id)));
 maintenanceControlRoutes.post('/maintenance/publish', publishes, (req, res) => res.status(202).json(requestPublish(siteIdsOf(req), req.user.id)));

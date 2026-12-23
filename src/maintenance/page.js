@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import { HTML_LIMITS } from '../../shared/maintenance-html.js';
 import { renderMaintenancePage } from '../../shared/maintenance-page.js';
 import { customPage } from './custom.js';
 import { designFor, storedLogo } from './designs.js';
 
-export const PAGE_BYTES = 409_600;
+export const PAGE_BYTES = HTML_LIMITS.finishedBytes;
 const dataUrl = (type, bytes) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`;
 const pictureUrl = sha256 => { const stored = sha256 ? storedLogo(sha256) : null; return stored && dataUrl(stored.type, stored.bytes); };
 export function pageParts(siteId) {

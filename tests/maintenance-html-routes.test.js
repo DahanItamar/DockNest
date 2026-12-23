@@ -10,9 +10,10 @@ const { app, db, addApp, settle, wait } = f;
 const { maintenancePage, PAGE_BYTES } = await import('../src/maintenance/page.js');
 const { addLogo, saveDesign, designFor } = await import('../src/maintenance/designs.js');
 const { cleanPage } = await import('../src/maintenance/html.js');
-const { maintenanceDefaults } = await import('../shared/maintenance-design.js');
+const { maintenanceDefaults, MAINTENANCE_LIMITS } = await import('../shared/maintenance-design.js');
 const { startingLook } = await import('../shared/maintenance-look.js');
-const { HTML_LIMITS } = await import('../shared/maintenance-html.js');
+const { HTML_MESSAGES } = await import('../shared/maintenance-html.js');
+const { LOGO_LIMITS } = await import('../src/maintenance/logo.js');
 const listener = await listenAllowed(app); test.after(() => listener.close());
 const address = `http://127.0.0.1:${listener.address().port}/api/maintenance`, people = { admin: f.user('admin'), operator: f.user('operator') };
 const as = headers => async (method, route, body) => { const response = await fetch(address + route, { method, headers, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) }); return { status: response.status, body: await response.json() }; };
@@ -69,6 +70,7 @@ test('pictures go through the cleaner: hidden data is cut out, a picture that is
   const { page, removed } = cleanPage({ body: ['x', ...pictures, ['img', { src: data(dirty).replace('png', 'webp') }]] });
   assert.deepEqual(page.body.slice(1), [['img', { src: data(png(16)), alt: 'x' }], ['img', { src: data(png(16)) }]]); assert.deepEqual(removed, { pictures: 3 });
   assert.deepEqual(cleanPage({ body: Array.from({ length: 12 }, () => ['img', { src: data(png(16)) }]) }).removed, { pictures: 2 });
+  const tried = cleanPage({ body: ['x', ...Array.from({ length: 10 }, () => ['img', { src: data(dirty.subarray(0, 60)) }]), ['img', { src: data(png(16)) }]] }); assert.deepEqual([tried.page.body, tried.removed], [['x'], { pictures: 11 }], 'a picture that was refused counts too');
 });
 
 test('limits: size before reading, size after cleaning, time, and how often', async () => {
@@ -80,10 +82,27 @@ test('limits: size before reading, size after cleaning, time, and how often', as
   db.exec('DELETE FROM rate_limits'); for (let count = 0; count < 30; count++) assert.equal((await admin('POST', '/html/check', { body: ['x'] })).status, 200); assert.equal((await admin('POST', '/html/check', { body: ['x'] })).status, 429);
 });
 
-test('the largest page with every placeholder still fits what the server program takes', async () => {
-  const shop = addApp(), logo = addLogo(Buffer.concat([png(16).subarray(0, -12), chunk('IDAT', Buffer.alloc(0)), chunk('IEND', Buffer.alloc(0))]), 'person').logo;
-  db.prepare('UPDATE maintenance_logos SET bytes=? WHERE sha256=?').run(Buffer.alloc(102_400), logo);
-  const all = '{{title}}{{message}}{{business}}{{logo}}{{contact}}{{retry}}'.repeat(20), room = HTML_LIMITS.pageBytes - Buffer.byteLength(JSON.stringify(cleanPage({ body: [all] }).page)), design = await add('Largest', { body: [all + 'x'.repeat(room)] });
-  saveDesign({ scope: 'app', target: shop.siteId }, { ...maintenanceDefaults, custom: design.id, logo, title: '"'.repeat(150), message: '"'.repeat(1000), businessName: '"'.repeat(80), email: 'a'.repeat(60) + '@example.com', phone: '+1 555 0100', statusUrl: 'https://status.example.com/' + 'a'.repeat(200) }, 'person');
-  const { length } = await maintenancePage(shop.siteId); assert.ok(length > 380_000 && length < PAGE_BYTES, String(length));
+test('what the import accepts can always be published: the finished page is measured with the largest logo and texts', async () => {
+  const shop = addApp(), logo = addLogo(png(16), 'person').logo; db.prepare('UPDATE maintenance_logos SET bytes=? WHERE sha256=?').run(Buffer.alloc(LOGO_LIMITS.bytes), logo);
+  const { title, message, lines, businessName } = MAINTENANCE_LIMITS, dense = size => ('א' + '"/a'.repeat(size)).slice(0, size), statusUrl = 'https://status.example.com/?' + '&'.repeat(272);
+  const design = { ...maintenanceDefaults, logo, title: dense(title), message: '\n'.repeat(lines - 1) + dense(message - lines), businessName: '"'.repeat(businessName), email: 'a'.repeat(60) + '@' + 'b'.repeat(60) + '.example.com', phone: '+1 555 0100', statusUrl };
+  const all = '{{title}}{{message}}{{business}}{{logo}}{{contact}}{{retry}}'.repeat(5), kinds = {
+    selectors: size => ({ css: Array.from({ length: size }, () => 'a{top:1px}').join(''), body: [all] }), lists: size => ({ css: Array.from({ length: size }, () => 'a,b,i,u{top:1px}').join(''), body: [all] }), stars: size => ({ css: '*{top:1px}'.repeat(size), body: ['x'] }),
+    text: size => ({ body: [all, '<'.repeat(size)] }), links: size => ({ body: [all, ...Array.from({ length: 100 }, () => ['a', { href: 'https://a.example.com/?' + '&'.repeat(size / 100) }, ['x']])] }),
+  };
+  for (const [kind, make] of Object.entries(kinds)) {
+    let fits = 0, over = 200_000, refused = null;
+    while (over - fits > 1) { const size = Math.floor((fits + over) / 2); try { cleanPage(make(size)); fits = size; } catch (error) { refused = error; over = size; } }
+    db.exec('DELETE FROM rate_limits'); const saved = await add(kind, make(fits)); saveDesign({ scope: 'app', target: shop.siteId }, { ...design, custom: saved.id }, 'person'); assert.equal(designFor(shop.siteId).design.statusUrl, statusUrl);
+    const page = (await maintenancePage(shop.siteId)).toString(); assert.ok(page.includes('class="docknest-frame"') && Buffer.byteLength(page) <= PAGE_BYTES, kind); assert.equal(refused.status, 413);
+    if (kind === 'selectors') assert.deepEqual(await admin('POST', '/html/check', make(over)), { status: 413, body: { error: HTML_MESSAGES.finished } });
+  }
+});
+
+test('the list of apps works out each page once and keeps only its hash', async t => {
+  const design = await add('Winter'), apps = Array.from({ length: 4 }, () => addApp()); apps.forEach(({ siteId }, at) => saveDesign({ scope: 'app', target: siteId }, { ...maintenanceDefaults, title: 'Shop ' + at % 3, custom: design.id }, 'person'));
+  const { currentHashes, currentPage } = await import('../src/maintenance/current-page.js'), ids = apps.map(({ siteId }) => siteId), first = await currentHashes(ids), read = t.mock.method(Buffer, 'from');
+  assert.deepEqual([...first.values()], await Promise.all(ids.map(async siteId => (await currentPage(siteId)).sha256))); assert.equal(new Set(first.values()).size, 3);
+  read.mock.resetCalls(); assert.deepEqual(await currentHashes(ids), first); assert.equal(read.mock.callCount(), 0, 'nothing is made again');
+  saveDesign({ scope: 'app', target: ids[0] }, { ...maintenanceDefaults, title: 'New', custom: design.id }, 'person'); const next = await currentHashes(ids); assert.notEqual(next.get(ids[0]), first.get(ids[0])); assert.equal(next.get(ids[1]), first.get(ids[1])); assert.equal(next.get(ids[0]), (await currentPage(ids[0])).sha256);
 });

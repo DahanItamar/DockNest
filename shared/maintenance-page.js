@@ -112,8 +112,14 @@ function statusText(address) {
 const RELOAD = "<script>const here=location.href;let busy=0;function openAgain(){busy=performance.now()+120000;if(here.includes('#'))history.replaceState(null,'','?'+Date.now());location.replace(here);setTimeout(()=>history.replaceState(null,'',here),100)}setInterval(async()=>{try{const response=await fetch(here,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502&&performance.now()>=busy)openAgain()}catch{}},15000+Math.random()*5000)</script>";
 const POLICY = "default-src 'none'; script-src 'sha256-1/J7PbRXbhz/ZEpui9qKwHmC9QRwQUiY2d4f+jVUYIs='; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'";
 const MARKER = '<meta name="dbm-maintenance" content="dbm-maintenance-v1">';
+const cleaned = new WeakMap();
 function readHtml(html) {
-  try { return html && cleanHtmlPage(html).page; } catch { return null; }
+  if (cleaned.has(html)) return cleaned.get(html);
+  try {
+    const { page } = cleanHtmlPage(html);
+    cleaned.set(html, page);
+    return page;
+  } catch { return null; }
 }
 
 const inOwnOrder = text => text.split(OWN_ORDER).map((part, at) => (at % 2 ? `<bdi dir="ltr">${escape(part)}</bdi>` : escape(part))).join('');

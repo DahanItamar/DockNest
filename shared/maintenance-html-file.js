@@ -16,7 +16,9 @@ function treeOf(node, level) {
 }
 export function readHtmlFile(bytes) {
   if (bytes.length > HTML_LIMITS.fileBytes) throw new HtmlRefused('large');
-  const { documentElement: html, head, body } = new DOMParser().parseFromString(textOf(bytes), 'text/html');
+  const text = textOf(bytes);
+  if (text.split('<', HTML_LIMITS.marks + 2).length > HTML_LIMITS.marks + 1) throw new HtmlRefused('complex');
+  const { documentElement: html, head, body } = new DOMParser().parseFromString(text, 'text/html');
   if (body?.localName !== 'body') throw new HtmlRefused('other');
   const page = settingsOf(body), root = settingsOf(html), handlers = Object.fromEntries(Object.entries(page).filter(([name]) => name.startsWith('on')));
   return {
