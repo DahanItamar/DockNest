@@ -1,13 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Wrench,Minus,Palette,ArrowLeft,Monitor,Smartphone,Loader,Clock,RefreshCw,InfoCircle} from '../icons.jsx';
+import {Wrench,Minus,Palette,ArrowLeft,Loader,Clock,RefreshCw,InfoCircle} from '../icons.jsx';
 import {AlertPanel,OverflowMenu,StatusLabel} from '../system.jsx';
-import {Browser,DevicePage} from './preview.jsx';
+import {Visitor} from './preview.jsx';
+import {DEVICES,Segment} from './Segment.jsx';
 import {LIMITS,alertCovered} from './model.js';
 
 const MENU=Object.freeze({'Turn on':Wrench,'Turn off':Wrench,'Change time limit':Clock,'Publish to this app':RefreshCw,'Check now':InfoCircle});
-function Devices({device,onDevice}){
- return <div className="mt-segment" role="radiogroup" aria-label="Screen size">{[['desktop','Desktop',Monitor],['phone','Phone',Smartphone]].map(([key,text,Icon])=><label key={key} className={device===key?'selected':''}><input type="radio" name="mt-device" checked={device===key} onChange={()=>onDevice(key)}/><Icon size={16} aria-hidden="true"/><span>{text}</span></label>)}</div>;
-}
 export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onDesign,onDismiss,failure,openAnyway}){
  const {app,row,name,domain,siteId}=entry;
  const [device,setDevice]=useState('desktop'),[confirm,setConfirm]=useState(null),[limit,setLimit]=useState(''),[publishFirst,setPublishFirst]=useState(true),[alerts,setAlerts]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[asking,setAsking]=useState(false);
@@ -42,14 +40,14 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
   <header>
    {onBack&&<button type="button" className="mt-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>Apps</button>}
    <div><p className="mt-eyebrow"><bdi>{name}</bdi>{domain&&<> · <bdi dir="ltr">{domain}</bdi></>}</p><h2 aria-live="polite">{confirm==='on'?'This is what visitors will see':row.headline}</h2></div>
-   {!bare&&!onBack&&<Devices device={device} onDevice={setDevice}/>}
+   {!bare&&!onBack&&<Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/>}
   </header>
   <div className={'mt-glass'+(confirm?' next':'')}>
    {error&&<AlertPanel onDismiss={()=>setError('')}>{error}</AlertPanel>}
    {failure?.action==='on'&&!app.job&&<AlertPanel title={name+' was not turned on'} onDismiss={onDismiss}>{failure.error}</AlertPanel>}
    {bare?<div className="mt-open-body"><span className="mt-dot big" aria-hidden="true">{statik?<Minus size={32}/>:<Wrench size={32}/>}</span><b>{statik?'Static sites have no maintenance page':app.setupError?'The setup did not finish':'DockNest sets this app up once'}</b>
      <p>{statik?'Visitors get the files directly.':app.setupError?row.notes[0]?.text:admin?'It changes the server’s nginx settings, tests them, and undoes the change if the test fails.':'An administrator can set it up.'}</p></div>
-    :<Browser domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'}><DevicePage view={view} device={onBack?'phone':device} title={'What visitors see on '+name}/></Browser>}
+    :<Visitor bounded={!onBack} view={view} device={onBack?'phone':device} domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'} title={'What visitors see on '+name}/>}
    {app.status==='unknown'&&<p className="mt-glass-note">This is the current design. It may not be on the server.</p>}
   </div>
   <footer className="mt-bar">
@@ -61,7 +59,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
     {confirm==='on'&&app.oldDesign&&<label className="checkbox mt-check"><input type="checkbox" checked={publishFirst} onChange={event=>setPublishFirst(event.target.checked)}/>Publish the new design first</label>}
     {limit&&<small className="mt-wide-line">DockNest checks the app first. If it is not healthy, the page stays up and you get an alert.{alerts&&!alertCovered(alerts,app,serverId)?' No alert line sends this yet. Add one in Notifications.':''}</small>}
    </>:<>
-    <div className="mt-bar-text" role="status"><StatusLabel state={row.label.state}>{row.label.text}</StatusLabel>
+    <div className="mt-bar-text" role="status"><StatusLabel state={row.label.state} icon={row.group==='on'&&row.label.state==='running'?Wrench:undefined}>{row.label.text}</StatusLabel>
      {row.notes.map(note=><small key={note.text} title={note.title}>{note.text}{note.guide&&<> <a href="https://github.com/DahanItamar/DockNest/blob/main/docs/site-setup.md#docker-websites" target="_blank" rel="noopener noreferrer">Setup guide</a></>}</small>)}
      {!bare&&row.group!=='on'&&view&&<small>Design: <bdi>{view.name}</bdi></small>}
     </div>

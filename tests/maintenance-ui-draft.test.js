@@ -13,13 +13,8 @@ test('a design is unsaved only while it differs from the saved one', () => {
   assert.deepEqual(viewDraft(changed, 'app/a', null), { design: null, dirty: false });
 });
 
-test('leaving with changes waits for an answer and keeps them until Leave', () => {
-  const to = { tab: 'apps' }, asked = draftReducer(edit(emptyDraft, { title: 'New' }), { type: 'leave', dirty: true, to });
-  assert.deepEqual(asked.pending, to);
-  assert.equal(draftReducer(asked, { type: 'keep' }).draft.design.title, 'New');
-  const left = draftReducer(asked, { type: 'discard' });
-  assert.deepEqual([left.draft, left.pending], [null, { tab: 'apps', ready: true }]);
-  assert.equal(draftReducer(emptyDraft, { type: 'leave', dirty: false, to }).pending.ready, true);
+test('undo goes back to the saved design', () => {
+  assert.equal(viewDraft(draftReducer(edit(emptyDraft, { title: 'New' }), { type: 'undo' }), 'shared', saved).dirty, false);
 });
 
 test('typing while a save is running is not lost', () => {

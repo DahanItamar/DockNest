@@ -3,9 +3,9 @@ import {RefreshCw} from '../icons.jsx';
 import {AlertPanel,StatusLabel} from '../system.jsx';
 import {failedIds,publishCounts,publishResults,publishSummary} from './model.js';
 
-export function PublishDialog({Modal,feed,state,onClose}){
+export function PublishDialog({Modal,feed,state,started,onClose}){
  const {apps,run,confirmed}=state,results=run?publishResults(run,apps,confirmed):null;
- const [asking,setAsking]=useState(()=>!results||!publishSummary(results).waiting),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [asking,setAsking]=useState(()=>!results||!started&&!publishSummary(results).waiting),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const publish=async siteIds=>{
   setBusy(true);setError('');
   try{await feed.publish(siteIds);setAsking(false)}catch(failure){setError(failure.message)}

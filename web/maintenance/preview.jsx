@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {renderMaintenancePage} from '../../shared/maintenance-page.js';
+import {fitPage,SCREENS} from './fit.js';
 
 const PICTURES='/api/maintenance/logos/',FONT='/fonts/Roboto-Latin.woff2';
 const assets=new Map();
@@ -17,29 +18,43 @@ function useAsset(path){
  return path?value:null;
 }
 function useBox(){
- const ref=useRef(null),[box,setBox]=useState({width:0,visible:false});
+ const ref=useRef(null),[box,setBox]=useState({width:0,height:0,visible:false});
  useEffect(()=>{
-  const size=new ResizeObserver(entries=>setBox(before=>({...before,width:entries[0].contentRect.width})));
+  const size=new ResizeObserver(entries=>{const {width,height}=entries.at(-1).contentRect;setBox(before=>({...before,width,height}))});
   const seen=new IntersectionObserver(entries=>setBox(before=>({...before,visible:entries.at(-1).isIntersecting})),{rootMargin:'200px'});
   size.observe(ref.current);seen.observe(ref.current);
   return()=>{size.disconnect();seen.disconnect()};
  },[]);
  return [ref,box];
 }
-function Frame({view,title,width,height,scale}){
- const {design,look,picture}=view;
- const font=useAsset(FONT),logo=useAsset(design.logo?PICTURES+design.logo:null),background=useAsset(picture?PICTURES+picture:null);
- if(font===undefined||logo===undefined||background===undefined)return null;
- const html=renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture:null,pictureData:background??undefined}).replace(' disabled>','>');
- return <iframe tabIndex={-1} title={title} sandbox="" srcDoc={html} style={{width,height,transform:`scale(${scale})`}}/>;
+function useHtml(view){
+ const {design,look,picture,pictureData=null}=view;
+ const font=useAsset(FONT),logo=useAsset(design.logo?PICTURES+design.logo:null),stored=useAsset(picture?PICTURES+picture:null),background=pictureData??stored;
+ if(font===undefined||logo===undefined||stored===undefined)return null;
+ return renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined}).replace(' disabled>','>');
 }
-export function PageView({view,title,width=1100,height=720}){
- const [ref,box]=useBox(),scale=box.width/width;
- return <span ref={ref} className="mt-page" style={{height:height*scale}}>{view&&box.visible&&scale>0&&<Frame view={view} title={title} width={width} height={height} scale={scale}/>}</span>;
+function Frame({view,title,screen,box,bounded,children}){
+ const html=useHtml(view),[measured,setMeasured]=useState(0),frame=useRef(null);
+ const fit=fitPage({screen,page:measured,width:box.width,height:bounded?box.height:0});
+ const measure=()=>{
+  const page=frame.current?.contentDocument;
+  if(!page?.body)return;
+  frame.current.style.height=screen.height+'px';
+  const tall=page.documentElement.scrollHeight;
+  frame.current.style.height=fit.full+'px';
+  setMeasured(tall);
+ };
+ useEffect(()=>{measure()},[screen]);
+ const frameElement=html&&<iframe ref={frame} tabIndex={-1} title={title} sandbox="allow-same-origin" srcDoc={html} onLoad={measure} style={{width:screen.width,height:fit.full,transform:`scale(${fit.scale})`}}/>;
+ return children(<span className={'mt-page'+(fit.scrolls?' scrolls':'')} style={{width:screen.width*fit.scale,height:fit.shown*fit.scale}} {...(fit.scrolls?{tabIndex:0,role:'group','aria-label':title+', scrolls'}:{})}><span style={{height:fit.full*fit.scale}}>{frameElement}</span></span>,screen.width*fit.scale);
 }
-export function Browser({domain,flag,live,children}){
- return <div className={'mt-browser'+(live?' live':'')}><div className="mt-address"><i aria-hidden="true"/><i aria-hidden="true"/><i aria-hidden="true"/><span dir="ltr">{domain}</span>{flag&&<em>{flag}</em>}</div>{children}</div>;
+function Stage({bounded,view,title,screen,className,children}){
+ const [ref,box]=useBox();
+ return <div ref={ref} className={'mt-stage'+(bounded?' bounded':'')+(className?' '+className:'')}>{view&&box.visible&&box.width>0&&<Frame view={view} title={title} screen={screen} box={box} bounded={bounded}>{children}</Frame>}</div>;
 }
-export function DevicePage({view,device,title}){
- return device==='phone'?<div className="mt-phone"><PageView view={view} title={title} width={390} height={720}/></div>:<PageView view={view} title={title} width={1100} height={680}/>;
+export function Thumbnail({view,title}){
+ return <Stage bounded view={view} title={title} screen={SCREENS.card} className="card">{page=>page}</Stage>;
+}
+export function Visitor({view,device,title,domain,flag,live,bounded}){
+ return <Stage bounded={bounded} view={view} title={title} screen={SCREENS[device]}>{(page,width)=><div className={'mt-browser'+(live?' live':'')+(device==='phone'?' phone':'')} style={{width:width+(live?4:2)}}><div className="mt-address"><i aria-hidden="true"/><i aria-hidden="true"/><i aria-hidden="true"/><span dir="ltr">{domain}</span>{flag&&<em>{flag}</em>}</div>{page}</div>}</Stage>;
 }
