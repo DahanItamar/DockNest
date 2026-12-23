@@ -631,3 +631,24 @@ test('when a base is missing, the backups that build on it are not shown as veri
   assert.equal(await plannable(child), true);
   forget(app);
 });
+
+test('the Storage page answer stays quick with a hundred cleared backups and a long history, and follows new checks', () => {
+  const bucket = s3Target(), app = site(bucket), ids = Array.from({ length: 100 }, () => randomUUID()), evidence = JSON.stringify({ status: 'failed', method: METHOD }), at = stamp();
+  db.exec('BEGIN');
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('history',?,'backup','completed','completed',?)").run(app.siteId, at);
+  const history = db.prepare("INSERT INTO backup_verification_history(backup_id,kind,status,evidence,checked_at) VALUES(?,'integrity',?,?,?)");
+  for (const [index, backupId] of ids.entries()) {
+    db.prepare("INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,'history',?,?,1,'c','{}',0,0,?)").run(backupId, app.siteId, at, `s3:${bucket}:/docknest/${backupId}`, at);
+    history.run(backupId, index % 2 ? 'failed' : 'passed', JSON.stringify({ status: index % 2 ? 'failed' : 'passed', method: 'full package authentication unavailable or failed' }), at);
+    db.prepare("INSERT INTO backup_verifications(backup_id,kind,status,evidence,checked_at) VALUES(?,'integrity','failed',?,?)").run(backupId, evidence, at);
+  }
+  for (let round = 0; round < 2000; round++) for (const backupId of ids) history.run(backupId, 'failed', evidence, at);
+  db.exec('COMMIT');
+  const started = performance.now(), shown = attention(), took = performance.now() - started;
+  assert.ok(took < 50, `${took} ms`);
+  assert.equal(shown.targets[bucket].unverified, 50);
+  recordVerification(ids[0], 'integrity', { status: 'failed', method: 'full package authentication unavailable or failed' });
+  recordVerification(ids[0], 'integrity', { status: 'failed', method: METHOD });
+  assert.equal(attention().targets[bucket].unverified, 49, 'a real failure since then is seen at once');
+  forget(app);
+});

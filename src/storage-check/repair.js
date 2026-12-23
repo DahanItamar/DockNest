@@ -1,5 +1,6 @@
 import { db, audit, transaction } from '../db.js';
-import { PACKAGE_CHECK_METHOD, applyIntegrityOutcome, mainRemoved, recordDamage, verifiedCopies } from '../artifact-journal.js';
+import { PACKAGE_CHECK_METHOD, REAL_INTEGRITY_CHECK } from '../migrations.js';
+import { applyIntegrityOutcome, mainRemoved, recordDamage, verifiedCopies } from '../artifact-journal.js';
 import { claimableInstallExists } from '../installs.js';
 import { claimableJobExists } from '../job-claim.js';
 import { CLAIMABLE_LAUNCH_SQL } from '../launches/claim.js';
@@ -13,7 +14,7 @@ const saved = key => JSON.parse(db.prepare('SELECT value FROM settings WHERE key
 const CLEARED = `SELECT b.id,b.site_id,b.path,b.size,b.checksum,b.created_at,l.parent_id FROM backups b JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity' AND v.status='failed' AND json_extract(v.evidence,'$.method')=?
   LEFT JOIN backup_chain_links l ON l.backup_id=b.id WHERE b.verified=0 ORDER BY b.captured_at DESC,b.id DESC`;
 const cleared = () => db.prepare(CLEARED).all(PACKAGE_CHECK_METHOD);
-const clearedOnlyByPackageCheck = backupId => (db.prepare("SELECT status FROM backup_verification_history WHERE backup_id=? AND kind='integrity' AND json_extract(evidence,'$.method') IS NOT ? ORDER BY id DESC LIMIT 1").get(backupId, PACKAGE_CHECK_METHOD)?.status ?? 'passed') === 'passed';
+const clearedOnlyByPackageCheck = backupId => (db.prepare(`SELECT status FROM backup_verification_history INDEXED BY backup_verification_real_checks WHERE backup_id=? AND ${REAL_INTEGRITY_CHECK} ORDER BY id DESC LIMIT 1`).get(backupId)?.status ?? 'passed') === 'passed';
 const filesOf = backup => mainRemoved(backup.id) ? verifiedCopies(backup.id).filter(copy => !copy.delete_state).map(({ target_id, path }) => ({ target_id, path, role: 'copy' })) : [{ target_id: targetIdOfPath(backup.path), path: backup.path, role: 'main' }];
 const free = file => !/^(s3|rclone):/.test(file.path);
 

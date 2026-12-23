@@ -263,6 +263,12 @@ CREATE TABLE IF NOT EXISTS storage_check_changes (id INTEGER PRIMARY KEY CHECK (
 INSERT OR IGNORE INTO storage_check_changes(id,n) VALUES(1,0);
 ${changeTriggers.map(([name, event, when]) => `CREATE TRIGGER IF NOT EXISTS storage_check_changes_${name} ${event}${when ? ` WHEN ${when}` : ''} BEGIN UPDATE storage_check_changes SET n=n+1 WHERE id=1; END;`).join('\n')}
 `;
+export const PACKAGE_CHECK_METHOD = 'startup published package existence and size check unavailable or failed';
+export const REAL_INTEGRITY_CHECK = `kind='integrity' AND instr(evidence,'"method":"${PACKAGE_CHECK_METHOD}"')=0`;
+const verificationHistoryIndexes = `
+CREATE INDEX IF NOT EXISTS backup_verification_history_backup ON backup_verification_history(backup_id,kind,id);
+CREATE INDEX IF NOT EXISTS backup_verification_real_checks ON backup_verification_history(backup_id,id) WHERE ${REAL_INTEGRITY_CHECK};
+`;
 export const COPY_DAMAGED_ERROR = 'The storage check found this copy damaged: it no longer matches the backup. Retry replaces it.';
 function copyFileOwnership(db) {
   const existing = new Set(db.prepare('PRAGMA table_info(backup_copies)').all().map(column => column.name));
@@ -440,6 +446,7 @@ export const migrations = [
   { version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership },
   { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
   { version: 38, name: 'boot-recovery-servers', compatible: true, up: bootRecoveryServers },
+  { version: 39, name: 'verification-history-indexes', compatible: true, up: db => db.exec(verificationHistoryIndexes) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

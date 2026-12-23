@@ -8,7 +8,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - A backup disk or storage that is away for a short time no longer turns good backups into Unverified. Only a file that is really missing or has a different size does. Backups an earlier release marked this way are read and verified again in quiet moments on local folders and SFTP. For S3 and cloud drives, where downloads may cost money, the Storage page shows how many need a check and offers Check now.
 - A scheduled backup no longer waits until a long copy or storage check has finished. The copy or check pauses for it, up to three times. A short database lock during long work no longer stops the schedule.
-- The Storage page shows when a storage answers but none of its backups are on it any more, and one alert is raised.
+- The Storage page shows when a storage answers but none of its backups are on it any more, and one alert is raised. It also opens quickly with a very long check history.
 - An integrity check of a backup that was interrupted by a restart of DockNest now ends as failed. It no longer needs a recovery review and no longer stops other backups on that server. An integrity check that cannot reach the storage, or cannot read one file, says so and no longer marks the backup as Unverified.
 - Incremental backups stay Verified, and can be restored, when a backup they build on is damaged but has a good copy on another storage. Before, an integrity check marked them Unverified for good. The space limit no longer removes that copy.
 - A backup file with a different size than expected now raises the Backup damaged alert, also on S3 and cloud drives.

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile,parseRemote,managedRootReachable } from './storage.js';
 import { notVisibleOnProvider } from './storage/rclone-errors.js';
 import { hiddenByClientChange } from './storage/rclone-state.js';
-import { COPY_DAMAGED_ERROR } from './migrations.js';
+import { COPY_DAMAGED_ERROR,PACKAGE_CHECK_METHOD } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary,locationOf,diskAliases } from './site-storage.js';
@@ -464,7 +464,6 @@ export function settleAfterCopyRemoval(copy){
   dropBackupRow(copy.backup_id);audit('worker','backup.removed',copy.backup_id,{lastCopyOn:copy.target_id});return 'removed';
  });
 }
-export const PACKAGE_CHECK_METHOD='startup published package existence and size check unavailable or failed';
 const WITNESSES=10;
 const publishedFile=operation=>mainRemoved(operation.backup_id)?packagePath({id:operation.backup_id,path:operation.published}):operation.published;
 const storagePlace=file=>(isRemoteFile(file)?file.slice(0,file.indexOf(':')):'local')+':'+targetIdOfPath(file);
