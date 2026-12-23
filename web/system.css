@@ -19,6 +19,7 @@ main#content{padding-inline:var(--edge);max-width:var(--content-max);margin-inli
 
 
 .alert-panel{display:flex;align-items:flex-start;gap:12px;padding:16px;border:1px solid var(--border-subtle);border-radius:var(--radius);font-size:var(--fs-body);line-height:var(--lh-body)}
+#content>.alert-panel{margin-bottom:var(--dn-space-4)}
 .alert-panel-icon{flex:none;margin-top:0}
 .alert-panel-body{display:flex;flex-direction:column;gap:4px;min-width:0}
 .alert-panel-body b{font-weight:600}

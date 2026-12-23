@@ -27,6 +27,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - An app that was locked because its server died in the middle of a backup can now be restored to another server. An administrator confirms that the old server is gone, and DockNest checks that it does not answer. The old copy stays locked until Review recovery.
 - The notification about a finished or failed restore names the server that got the copy, not the one the app runs on.
+- An app note or another change you have not saved stays when an update locks DockNest. After the update, DockNest tells you to go back and save it before you reload the page.
+- The filter on Backups finds a date the way the page shows it, such as 24/12/2026 or 12/2026. 2026-12-24 still works.
 - Changing the server while editing an app no longer empties its public website URL.
 - An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back. Neither the page nor its Try again button sends a form the visitor had filled in a second time.
 - The smaller text on the maintenance page had too little contrast.
@@ -34,7 +36,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - A backup no longer turns off maintenance that you turned on yourself. The same is true for the watchdog that brings an app back after an interrupted backup, for boot recovery, for a move that continues after a restart, and for Safe Edit. Boot recovery that is already installed on a server keeps the old behaviour until you install it again there.
 - Turning on maintenance for an app whose page is not set up is now refused with that reason. Before, DockNest said it was on while visitors still saw the app.
 - When the health address of an app shows the maintenance page itself, DockNest notices it while turning maintenance on and opens the app again. Before, maintenance could then never be turned off.
-- Turning maintenance on or off no longer keeps the browser waiting: it runs as a job of the app, and the Jobs page shows the result. It waits for a running backup of the same app and not for other apps. The history names the person who did it.
+- Turning maintenance on or off no longer keeps the browser waiting: it runs as a job of the app, and the Jobs page shows the result. While a backup or another job of the same app runs, DockNest says so and asks you to try again when it ends. Jobs of other apps do not matter. The history names the person who did it.
 - An app cannot be removed, moved, or given another server, domain or maintenance folder while its maintenance page is on. Before, the page could stay up for good. When its server cannot be reached, you can remove the app or give it another server after you confirm that the page may still be showing on the old one. DockNest asks the server once more before it does that.
 - When the server's answer to a maintenance change is lost, DockNest keeps asking until it knows whether the page is on. A time limit you gave still counts from when you turned maintenance on, and you get one alert if DockNest cannot find out in time.
 - Self-heal knows that an app is in maintenance from the real state on the server, not from the last button press.
