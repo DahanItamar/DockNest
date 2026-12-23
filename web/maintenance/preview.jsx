@@ -49,18 +49,19 @@ function useHtml(view){
  if(font===undefined||logo===undefined||stored===undefined||own===undefined)return null;
  return still(renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined,html:own}).replace(' disabled>','>'));
 }
-function Frame({view,title,screen,box,bounded,children}){
+function Frame({view,title,screen,box,bounded,onWidth,children}){
  const html=useHtml(view),scale=fitPage({screen,width:box.width,height:bounded?box.height:0});
+ useEffect(()=>{onWidth?.(screen.width*scale+2)},[onWidth,screen,scale]);
  const frame=html&&<iframe tabIndex={screen===SCREENS.card?-1:0} title={title} sandbox="" srcDoc={html} style={{width:screen.width,height:screen.height,transform:`scale(${scale})`}}/>;
  return children(<span className="mt-page" style={{width:screen.width*scale,height:screen.height*scale}}>{frame}</span>,screen.width*scale);
 }
-function Stage({bounded,view,title,screen,className,children}){
+function Stage({bounded,view,title,screen,className,onWidth,children}){
  const [ref,box]=useBox();
- return <div ref={ref} className={'mt-stage'+(bounded?' bounded':'')+(className?' '+className:'')}>{view&&box.visible&&box.width>0&&<Frame view={view} title={title} screen={screen} box={box} bounded={bounded}>{children}</Frame>}</div>;
+ return <div ref={ref} className={'mt-stage'+(bounded?' bounded':'')+(className?' '+className:'')}>{view&&box.visible&&box.width>0&&<Frame view={view} title={title} screen={screen} box={box} bounded={bounded} onWidth={onWidth}>{children}</Frame>}</div>;
 }
 export function Thumbnail({view,title}){
  return <Stage bounded view={view} title={title} screen={SCREENS.card} className="card">{page=>page}</Stage>;
 }
-export function Visitor({view,device,title,domain,flag,live,bounded}){
- return <Stage bounded={bounded} view={view} title={title} screen={SCREENS[device]}>{(page,width)=><div className={'mt-browser'+(live?' live':'')+(device==='phone'?' phone':'')} style={{width:width+(live?4:2)}}><div className="mt-address"><i aria-hidden="true"/><i aria-hidden="true"/><i aria-hidden="true"/><span dir="ltr">{domain}</span>{flag&&<em>{flag}</em>}</div>{page}</div>}</Stage>;
+export function Visitor({view,device,title,domain,flag,live,bounded,onWidth}){
+ return <Stage bounded={bounded} onWidth={onWidth} view={view} title={title} screen={SCREENS[device]}>{(page,width)=><div className={'mt-browser'+(live?' live':'')+(device==='phone'?' phone':'')} style={{width:width+(live?4:2)}}><div className="mt-address"><i aria-hidden="true"/><i aria-hidden="true"/><i aria-hidden="true"/><span dir="ltr">{domain}</span>{flag&&<em>{flag}</em>}</div>{page}</div>}</Stage>;
 }

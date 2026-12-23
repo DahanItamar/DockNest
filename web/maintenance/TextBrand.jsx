@@ -1,13 +1,13 @@
 import React,{useEffect,useReducer,useState} from 'react';
 import {Save,RefreshCw,Check,Folder} from '../icons.jsx';
 import {AlertPanel} from '../system.jsx';
-import {MAINTENANCE_LIMITS,maintenanceDefaultText} from '../../shared/maintenance-design.js';
+import {MAINTENANCE_LIMITS,maintenanceDefaults} from '../../shared/maintenance-design.js';
 import {designReach,inheritedDesign,plural} from './model.js';
-import {designKey,draftReducer,emptyDraft,languageChange,savedDesign,viewDraft} from './draft.js';
+import {designKey,draftReducer,emptyDraft,savedDesign,viewDraft} from './draft.js';
 import {LOGO_BYTES} from './limits.js';
 import {htmlOf,usable} from './library.js';
-import {Visitor} from './preview.jsx';
-import {DEVICES,Segment} from './Segment.jsx';
+import {Canvas} from './Canvas.jsx';
+import {Segment} from './Segment.jsx';
 
 const ACCENTS=[['Violet','#5E35B1'],['Blue','#1D4ED8'],['Teal','#0F766E'],['Red','#B91C1C'],['Amber','#B45309'],['Slate','#334155']];
 export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,onPublish}){
@@ -37,7 +37,7 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
  const problem=name=>state.errors[name]&&<span className="field-error" role="alert">{state.errors[name]}</span>;
  const field=(label,name,props)=><label className="field"><span>{label}</span><input dir="auto" disabled={locked} value={design[name]} aria-invalid={state.errors[name]?true:undefined} onChange={event=>change({[name]:event.target.value})} {...props}/>{problem(name)}</label>;
  const look=design.custom?custom.find(item=>item.id===design.custom&&usable(item)):null;
- return <><section className="mt-head"><div><h2>Text and brand</h2><p>What the page says. Set it once for all apps, or for one client or app.</p></div>
+ return <><section className="mt-head"><div><h2>Text and brand</h2><p>What the page says. Set it once for all apps, or for one {clients.length?'client or app':'app'}.</p></div>
    <Segment label="Text and brand for" value={who} options={[['all','All apps'],...(clients.length?[['client','One client']]:[]),...(targets.length?[['app','One app']]:[])]} onChange={next=>select(()=>setWho(next))}/></section>
   {who!=='all'&&<section className="panel mt-scope"><label className="field"><span>{who==='client'?'Client':'App'}</span><select value={target} onChange={event=>{const next=event.target.value;select(()=>who==='client'?setClientId(next):setSiteId(next))}}>{who==='client'?clients.map(item=><option key={item.id} value={item.id}>{item.name}</option>):targets.map(app=><option key={app.siteId} value={app.siteId}>{app.name}</option>)}</select></label>
    <p>{edited?'Has its own text and brand. Changes for all apps do not reach it.':'Uses the text and brand of all apps.'}</p>
@@ -46,8 +46,7 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
   <div className="mt-editor"><form className="panel mt-fields" onSubmit={event=>{event.preventDefault();save()}}>
     <h3>Words</h3>{field('Title','title',{maxLength:MAINTENANCE_LIMITS.title,required:true})}
     <label className="field"><span>Message</span><textarea rows={4} dir="auto" required disabled={locked} maxLength={MAINTENANCE_LIMITS.message} value={design.message} onChange={event=>change({message:event.target.value})}/>{problem('message')}</label>
-    <label className="field"><span>Language</span><select disabled={locked} value={design.language} onChange={event=>change(languageChange(design,event.target.value))}><option value="auto">Automatic</option><option value="en">English</option><option value="he">Hebrew</option></select></label>
-    <button type="button" className="link-action mt-start" disabled={locked} onClick={()=>change(maintenanceDefaultText[design.language==='he'?'he':'en'])}>Use the default text</button>
+    <button type="button" className="link-action mt-start" disabled={locked} onClick={()=>change({title:maintenanceDefaults.title,message:maintenanceDefaults.message})}>Use the default text</button>
     <h3>Brand</h3>{field('Business name','businessName',{maxLength:MAINTENANCE_LIMITS.businessName})}
     <div className="mt-field"><span>Logo</span><div className="mt-logo">{design.logo&&<img src={'/api/maintenance/logos/'+design.logo} alt="Current logo"/>}<label className={'mt-drop small'+(locked?' off':'')}><Folder size={16} aria-hidden="true"/><span>{design.logo?'Replace':'Add a logo'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked||busy} onChange={logo}/></label>{design.logo&&<button type="button" className="link-action" disabled={locked} onClick={()=>change({logo:null})}>Remove</button>}</div><small>PNG, JPEG or WebP, up to 100 KB.</small>{problem('logo')}</div>
     <div className="mt-field"><span>Accent color</span><div className="mt-swatches" role="group" aria-label="Accent color">{ACCENTS.map(([name,color])=><button type="button" key={color} disabled={locked} aria-label={name} aria-pressed={design.color===color} style={{background:color,color:'#FFFFFF'}} onClick={()=>change({color})}>{design.color===color&&<Check size={16} aria-hidden="true"/>}</button>)}<input type="color" aria-label="Other color" disabled={locked} value={design.color} onChange={event=>change({color:event.target.value.toUpperCase()})}/></div></div>
@@ -56,6 +55,6 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
     <button type="submit" className="primary mt-big" disabled={busy||locked||(Boolean(stored)&&!dirty)}><Save size={16} aria-hidden="true"/>Save</button>
     {savedKey===key&&!dirty&&<div className="mt-after" role="status"><p>{older.length?`Saved. ${plural(older.length,'app still shows','apps still show')} the old page.`:'Saved.'}</p>{older.length>0&&<button type="button" className="mt-big" onClick={()=>attempt(()=>onPublish(older))}><RefreshCw size={16} aria-hidden="true"/>Publish to {plural(older.length,'app','apps')}</button>}</div>}
    </form>
-   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/></div><Visitor bounded view={{design,look:look?.look??null,picture:look?.picture??null,...htmlOf(look)}} device={device} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/></section>
+   <Canvas narrow={narrow} device={device} onDevice={setDevice} view={{design,look:look?.look??null,picture:look?.picture??null,...htmlOf(look)}} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/>
   </div></>;
 }

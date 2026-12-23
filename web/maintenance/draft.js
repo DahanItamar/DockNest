@@ -1,4 +1,3 @@
-import {maintenanceDefaultText} from '../../shared/maintenance-design.js';
 
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const designKey=(scope,id)=>scope==='shared'?'shared':id?scope+'/'+id:'';
@@ -12,10 +11,6 @@ export const emptyDraft=Object.freeze({draft:null,errors:Object.freeze({})});
 export function viewDraft(state,key,saved){
  const edited=state.draft?.key===key?state.draft.design:null;
  return {design:edited??saved,dirty:Boolean(edited&&!same(edited,saved))};
-}
-export function languageChange(design,language){
- const [from,to]=language==='he'?[maintenanceDefaultText.en,maintenanceDefaultText.he]:[maintenanceDefaultText.he,maintenanceDefaultText.en];
- return {language,...(language!=='auto'&&design.title===from.title&&design.message===from.message?to:{})};
 }
 export function draftReducer(state,action){
  if(action.type==='edit'){

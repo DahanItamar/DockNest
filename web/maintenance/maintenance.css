@@ -196,3 +196,6 @@
 .mt-removed{margin:var(--dn-space-2) 0 0;padding-inline-start:var(--dn-space-6)}
 @media(min-width:700px){.rebrand-page dialog .mt-dialog:has(>.mt-stage){display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-content:start;align-items:start}.mt-dialog:has(>.mt-stage)>*{grid-column:2}.mt-dialog:has(>.mt-stage)>.mt-stage{grid-column:1;grid-row:1/span 8;aspect-ratio:55/43}.rebrand-page dialog .mt-dialog:has(>.mt-stage)>.modal-foot{grid-column:1/-1}.rebrand-page dialog .mt-dialog:has(>.mt-stage)>label.mt-drop{min-height:var(--control-height)}}
 .mt-canvas>.mt-stage.bounded{flex:none;height:clamp(18rem,calc(100dvh - 28rem),44rem)}
+.mt-canvas>.mt-devices{justify-content:space-between;align-items:center;flex-wrap:nowrap;width:100%;max-width:100%;margin-inline:auto}
+.rebrand-page .mt-segment.icons label{justify-content:center;width:var(--control-height);padding:0}
+@media(max-width:768px){.rebrand-page .mt-segment.icons label{width:var(--dn-control-h-touch);min-height:var(--dn-control-h-touch)}.rebrand-page .mt .mt-devices .theme-toggle{width:var(--dn-control-h-touch);min-width:var(--dn-control-h-touch);min-height:var(--dn-control-h-touch)}}

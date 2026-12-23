@@ -1,4 +1,4 @@
-import {MAINTENANCE_GALLERY,maintenanceDefaultText} from '../../shared/maintenance-design.js';
+import {MAINTENANCE_GALLERY} from '../../shared/maintenance-design.js';
 import {freeName,startingLook,writeDesignFile} from '../../shared/maintenance-look.js';
 
 export const themeName=id=>MAINTENANCE_GALLERY.find(theme=>theme.id===id)?.name??'';
@@ -6,7 +6,6 @@ export const viewOfTheme=(shared,id)=>({design:{...shared,template:id,custom:nul
 export const viewOfCustom=(shared,item)=>({design:{...shared,template:item.base,custom:null},look:item.look,picture:item.picture,...htmlOf(item)});
 export const htmlOf=item=>item?.kind==='html'?{htmlId:item.id,revision:item.revision}:{};
 export const usable=item=>Boolean(item.look)||item.kind==='html';
-export const inHebrew=design=>({...design,...maintenanceDefaultText.he,language:'he'});
 const taken=list=>list.map(item=>item.name);
 export const editOfCustom=item=>({id:item.id,revision:item.revision,base:item.base,name:item.name,look:item.look??startingLook(item.base),broken:!item.look,picture:item.look?item.picture:null,apps:item.usedBy.apps});
 export const editOfTheme=(id,list)=>({id:null,base:id,name:freeName(themeName(id)+' (my copy)',taken(list)),look:startingLook(id),picture:null,apps:[]});

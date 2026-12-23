@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Wrench,Minus,Palette,ArrowLeft,Loader,Clock,RefreshCw,InfoCircle} from '../icons.jsx';
 import {AlertPanel,OverflowMenu,StatusLabel} from '../system.jsx';
 import {Visitor} from './preview.jsx';
-import {DEVICES,Segment} from './Segment.jsx';
+import {DeviceSwitch} from './Segment.jsx';
 import {LIMITS,alertCovered} from './model.js';
 
 const MENU=Object.freeze({'Turn on':Wrench,'Turn off':Wrench,'Change time limit':Clock,'Publish to this app':RefreshCw,'Check now':InfoCircle});
@@ -43,7 +43,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
   <header>
    {onBack&&<button type="button" className="mt-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>Apps</button>}
    <div><p className="mt-eyebrow"><bdi>{name}</bdi>{domain&&<> · <bdi dir="ltr">{domain}</bdi></>}</p><h2 aria-live="polite">{confirm==='on'?'This is what visitors will see':row.headline}</h2></div>
-   {!bare&&!onBack&&<Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/>}
+   {!bare&&!onBack&&<DeviceSwitch value={device} onChange={setDevice}/>}
   </header>
   <div className={'mt-glass'+(confirm?' next':'')}>
    {error&&<AlertPanel onDismiss={()=>setError('')}>{error}</AlertPanel>}

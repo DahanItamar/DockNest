@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { designKey, draftReducer, emptyDraft, languageChange, savedDesign, viewDraft } from '../web/maintenance/draft.js';
-import { maintenanceDefaultText } from '../shared/maintenance-design.js';
+import { designKey, draftReducer, emptyDraft, savedDesign, viewDraft } from '../web/maintenance/draft.js';
 
 const saved = { title: 'Back soon', message: 'Soon.' };
 const edit = (state, changes, key = 'shared') => draftReducer(state, { type: 'edit', key, saved, changes });
@@ -39,9 +38,3 @@ test('the saved design is found by its place and a new own design starts unsaved
   assert.equal(viewDraft(created, 'app/a', null).dirty, true);
 });
 
-test('changing the language swaps only untouched default texts', () => {
-  const { en, he } = maintenanceDefaultText;
-  assert.deepEqual(languageChange(en, 'he'), { language: 'he', ...he });
-  assert.deepEqual(languageChange(he, 'en'), { language: 'en', ...en });
-  assert.deepEqual(languageChange(saved, 'he'), { language: 'he' });
-});

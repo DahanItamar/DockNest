@@ -84,10 +84,9 @@ async function filters(){
 }
 async function previews(width,height){
  const long={title:'We are moving the whole shop, the kitchen and the booking system to a new home this weekend and will be back on Monday',message:'Orders placed before noon are safe and ship today. '.repeat(20).slice(0,1000),businessName:'Harbor Lane Bakery and Family Coffee House of the Old Northern Fishing Port'};
- const hebrew={language:'he',title:'נחזור בקרוב',message:'האתר נמצא כרגע בתחזוקה. אפשר לנסות שוב בעוד זמן קצר. '.repeat(6),businessName:'מאפיית הנמל'};
  const blocks=MAINTENANCE_BLOCKS.map(id=>({id,shown:true}));
  const cases=[];
- for(const theme of MAINTENANCE_THEMES)for(const [name,text]of Object.entries({plain:{},long,hebrew}))cases.push({label:theme+' '+name,design:{template:theme,custom:null,...text},look:null});
+ for(const theme of MAINTENANCE_THEMES)for(const [name,text]of Object.entries({plain:{},long}))cases.push({label:theme+' '+name,design:{template:theme,custom:null,...text},look:null});
  for(const layout of ['center','side','columns','bottom'])cases.push({label:'own '+layout,design:{...long},look:{...startingLook('centered'),layout,size:'large',blocks}});
  for(const item of cases){
   const data=fixture();
@@ -255,6 +254,38 @@ async function htmlDesign(){
   await page.context().close();
  }
 }
+async function previewBar(){
+ for(const [width,height]of [[1280,900],[390,844]]){
+  const {page}=await open(width,height);
+  await tab(page,'Designs');
+  await page.getByRole('button',{name:'Edit Evening counter'}).click();
+  const bar=page.locator('.mt-canvas .mt-devices'),frame=page.locator('iframe[title="Design preview"]');
+  await frame.waitFor();
+  assert.equal((await bar.innerText()).trim(),'','Only icons: '+width);
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.mt-canvas .mt-devices').getBoundingClientRect().width-document.querySelector('.mt-canvas .mt-browser').getBoundingClientRect().width)<=1);
+  const parts=await bar.evaluate(box=>{const own=box.getBoundingClientRect(),seen=box.parentElement.querySelector('.mt-browser').getBoundingClientRect(),targets=[...box.querySelectorAll('label,button')].map(item=>item.getBoundingClientRect());return {left:targets[0].left-seen.left,right:seen.right-targets.at(-1).right,middles:new Set(targets.map(item=>Math.round(item.top+item.height/2))).size,small:Math.min(...targets.map(item=>Math.min(item.width,item.height))),tall:own.height}});
+  assert.ok(Math.abs(parts.left)<=6&&Math.abs(parts.right)<=2&&parts.middles===1,'One row on the edges of the window: '+width+' '+JSON.stringify(parts));
+  if(width<700){assert.ok(parts.small>=44,'Touch targets: '+JSON.stringify(parts));assert.ok((await frame.boundingBox()).width>=280,'The phone preview is large enough to read')}
+  await page.getByRole('radio',{name:width<700?'Desktop':'Phone'}).check({force:true});
+  const theme=await page.locator('html').getAttribute('data-theme'),before=await frame.getAttribute('srcdoc');
+  await page.getByRole('button',{name:'Show in dark'}).click();
+  await page.getByRole('button',{name:'Show in light'}).waitFor();
+  await page.waitForFunction(old=>document.querySelector('iframe[title="Design preview"]').srcdoc!==old,before);
+  assert.equal(await page.locator('html').getAttribute('data-theme'),theme,'DockNest keeps its own theme');
+  assert.equal(await page.getByRole('button',{name:'Save design'}).isDisabled(),false);
+  assert.equal(await page.getByRole('button',{name:'Undo changes'}).isDisabled(),true,'The design is not changed');
+  await fitsWidth(page,'preview bar '+width);
+  await page.context().close();
+ }
+ const {page}=await open(1280,900);
+ await tab(page,'Text and brand');
+ assert.equal(await page.getByLabel('Language',{exact:true}).count(),0);
+ for(const name of ['Desktop','Phone'])await page.getByRole('radio',{name}).waitFor({state:'attached'});
+ assert.equal((await page.getByRole('radiogroup',{name:'Screen size'}).innerText()).trim(),'');
+ await tab(page,'Apps');
+ assert.equal((await page.getByRole('radiogroup',{name:'Screen size'}).innerText()).trim(),'');
+ await page.context().close();
+}
 async function textAndBrand(){
  const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='PUT'&&path==='/maintenance/designs/shared'?{json:{design:body}}:null});
  await tab(page,'Text and brand');
@@ -293,6 +324,7 @@ try{
  await htmlImport();
  await htmlDesign();
  await textAndBrand();
+ await previewBar();
  await layouts();
  assert.deepEqual(errors,[]);
  console.log('Maintenance page passed: main button size in every state, whole-page previews for every theme, turn on, publish, operator, designs, conflict, import, HTML import, text and brand, five widths in light and dark.');
