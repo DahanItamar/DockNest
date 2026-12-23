@@ -4,6 +4,20 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- A Map export with a group filter on holds only that group's apps and what they use. Before, the file showed every app, group and server.
+- DockNest asks before a changed app note is dropped, and before you leave the Map with a move that is not saved.
+- Operators no longer see "Backup storage: Not backed up yet" for an app that has backups. The Map now says that only administrators can see where backups are kept.
+- On a large Map the first server is in view when the Map opens and after Fit to screen.
+- A Map group removed in another tab or by another user now disappears on Refresh, and Rename or Remove say it was already removed.
+- When Map groups cannot be loaded, the Map says so and offers Try again.
+- An API token whose apps were removed now says so.
+- Lines in an exported Map reach the app cards.
+- Long right-to-left names in an exported Map are shortened on the correct side.
+- API tokens shows one error with Try again when the list cannot be loaded.
+- The captions of the Storage summary cards are shown in full.
+
 ## [3.0.11] - 2026-12-22
 
 ### Added
