@@ -155,7 +155,7 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
   }
   const tokens = data?.tokens || [], working = tokens.filter(token => ['active', 'expiring'].includes(token.status)).length;
   const failed = !data && Boolean(error);
-  const retry = async () => { setError(''); await load(); document.getElementById('at-title')?.focus(); };
+  const retry = async () => { document.getElementById('at-title')?.focus(); setError(''); await load(); };
   const create = <button type="button" className="primary" ref={opener} disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'create' }); }}><Plus size={16} aria-hidden="true" /> Create token</button>;
   return <section className="panel at-panel" aria-labelledby="at-title">
     <div className="panel-head"><h2 id="at-title" tabIndex={-1}><Key size={24} stroke={1.5} aria-hidden="true" />API tokens</h2>{!failed && <div className="at-head-actions">{data && <span className="access-count">{countLabel(tokens.length, 'token')}</span>}{create}</div>}</div>

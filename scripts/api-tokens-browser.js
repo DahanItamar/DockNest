@@ -233,7 +233,7 @@ try {
     };
     for (const [width, height, scheme] of [[1280, 900, 'light'], [390, 844, 'dark']]) {
       let fail = true;
-      const { context, page } = await open(width, height, scheme, p => p.route('**/api/api-tokens', route => fail ? route.fulfill({ status: 500, json: { error: 'The server could not complete the request.' } }) : route.continue()));
+      const { context, page } = await open(width, height, scheme, p => p.route('**/api/api-tokens', async route => { if (fail) return route.fulfill({ status: 500, json: { error: 'The server could not complete the request.' } }); await new Promise(resolve => setTimeout(resolve, 400)); return route.continue(); }));
       const panel = page.locator('.at-panel');
       await panel.getByText('Could not load API tokens').waitFor();
       assert.equal(await panel.getByText('Loading API tokens').count(), 0);
@@ -244,6 +244,8 @@ try {
       await panel.getByRole('button', { name: 'Try again' }).focus();
       fail = false;
       await page.keyboard.press('Enter');
+      await panel.getByText('Loading API tokens').waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'at-title', 'focus stays in the panel while it loads');
       await panel.getByRole('button', { name: 'Create token' }).waitFor();
       assert.equal(await panel.getByText('Could not load API tokens').count(), 0);
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'at-title');
