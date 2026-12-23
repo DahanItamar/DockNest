@@ -36,6 +36,7 @@ async function wholePage(page,title,label,fits){
  const outer=await frame.evaluate(element=>{const own=element.getBoundingClientRect(),box=element.closest('.mt-page').getBoundingClientRect(),glass=element.closest('.mt-browser').getBoundingClientRect();return {cut:own.bottom-box.bottom,side:own.right-box.right,spill:box.bottom-glass.bottom}});
  assert.ok(outer.cut<=1&&outer.side<=1&&outer.spill<=1,'The whole screen is in its frame: '+label+' '+JSON.stringify(outer));
  const inner=await (await (await frame.elementHandle()).contentFrame()).evaluate(()=>{const root=document.scrollingElement;root.scrollTop=root.scrollHeight;const end={content:root.scrollHeight,view:innerHeight,wide:root.scrollWidth-innerWidth,last:document.querySelector('.powered').getBoundingClientRect().bottom};root.scrollTop=0;return end});
+ assert.equal(await (await (await frame.elementHandle()).contentFrame()).evaluate(()=>[...document.querySelectorAll('a')].every(link=>link.tabIndex===-1&&getComputedStyle(link).pointerEvents==='none')),true,'Nothing in the preview can be clicked or reached with Tab: '+label);
  assert.ok(inner.last<=inner.view+1&&inner.wide<=0,'The last line can be reached: '+label+' '+JSON.stringify(inner));
  if(fits)assert.ok(inner.content<=inner.view+1,'An ordinary page shows without scrolling: '+label+' '+JSON.stringify(inner));
 }
@@ -189,6 +190,7 @@ async function designs(){
  assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter');
  await accessible(page,'editor');
  await emptySandbox(page,'editor');
+ assert.equal(await page.locator('.mt-canvas .mt-browser').evaluate(box=>box.getBoundingClientRect().height<=innerHeight-200),true,'The editor preview fits the window');
  await page.getByRole('button',{name:'Save design'}).click();
  await page.getByText('This design was changed by someone else').waitFor();
  assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter','A conflict keeps the changes');

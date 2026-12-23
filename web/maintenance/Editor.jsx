@@ -62,7 +62,7 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
    <section className="panel mt-controls"><div className="mt-rail" role="tablist" aria-orientation={narrow?'horizontal':'vertical'} aria-label="Design settings" onKeyDown={move}>{GROUPS.map(([id,title,Icon])=><button type="button" role="tab" key={id} aria-selected={group===id} tabIndex={group===id?0:-1} onClick={()=>setGroup(id)}><Icon size={20} aria-hidden="true"/>{title}</button>)}</div>
     <div className="mt-fields" role="tabpanel" aria-label={current[1]}><h3>{current[1]}</h3><EditorControls group={group} edit={edit} accent={shared.color} client={client} onLook={look} onPicture={picture=>change({picture})}/></div></section>
    <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/><Segment label="Light or dark" value={scheme} options={[['light','Light',Sun],['dark','Dark',Moon]]} onChange={setScheme}/><Segment label="Preview language" value={language} options={[['en','English'],['he','Hebrew']]} onChange={setLanguage}/></div>
-    <Visitor view={shown} device={device} domain={domainOf(stored.apps)} flag="Preview" title="Design preview"/></section>
+    <Visitor bounded view={shown} device={device} domain={domainOf(stored.apps)} flag="Preview" title="Design preview"/></section>
   </div>
  </>;
 }

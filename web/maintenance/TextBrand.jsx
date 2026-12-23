@@ -56,6 +56,6 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
     <button type="submit" className="primary mt-big" disabled={busy||locked||(Boolean(stored)&&!dirty)}><Save size={16} aria-hidden="true"/>Save</button>
     {savedKey===key&&!dirty&&<div className="mt-after" role="status"><p>{older.length?`Saved. ${plural(older.length,'app still shows','apps still show')} the old page.`:'Saved.'}</p>{older.length>0&&<button type="button" className="mt-big" onClick={()=>attempt(()=>onPublish(older))}><RefreshCw size={16} aria-hidden="true"/>Publish to {plural(older.length,'app','apps')}</button>}</div>}
    </form>
-   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/></div><Visitor view={{design,look:look?.look??null,picture:look?.picture??null,...htmlOf(look)}} device={device} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/></section>
+   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/></div><Visitor bounded view={{design,look:look?.look??null,picture:look?.picture??null,...htmlOf(look)}} device={device} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/></section>
   </div></>;
 }

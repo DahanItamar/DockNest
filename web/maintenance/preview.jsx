@@ -41,12 +41,13 @@ function useBox(){
  },[]);
  return [ref,box];
 }
+const still=html=>html.replaceAll('<a ','<a tabindex="-1" ').replace('</head>','<style>a,button{pointer-events:none!important}</style></head>');
 function useHtml(view){
  const {design,look,picture,pictureData=null,htmlId=null,revision=null,page=null}=view;
  const saved=usePage(page?null:htmlId,revision),own=page??saved;
  const font=useAsset(FONT),logo=useAsset(design.logo?PICTURES+design.logo:null),stored=useAsset(picture?PICTURES+picture:null),background=pictureData??stored;
  if(font===undefined||logo===undefined||stored===undefined||own===undefined)return null;
- return renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined,html:own}).replace(' disabled>','>');
+ return still(renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined,html:own}).replace(' disabled>','>'));
 }
 function Frame({view,title,screen,box,bounded,children}){
  const html=useHtml(view),scale=fitPage({screen,width:box.width,height:bounded?box.height:0});
