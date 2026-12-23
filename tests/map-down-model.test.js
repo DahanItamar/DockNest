@@ -31,7 +31,7 @@ test('each reason for an unknown place has its own step, and never a scan that w
     lookup: 'The address of Main S3 could not be found. Test it on the Storage page, then check again.',
     dock: 'Main S3 is a folder on the machine of DockNest. Check by hand which machine that is.',
     mount: 'The folder of Main S3 may be a network share. Check by hand which machine holds it.',
-    network: 'Main S3 is not on a server that DockNest knows. Add it as a server with this address and scan it, or check by hand which machine holds it.',
+    network: 'Main S3 is not on a server that DockNest knows. Add it as a server with the same address as the storage and scan it, or check by hand which machine holds it.',
     proxy: 'Main S3 is behind Cloudflare, which hides its machine. Check by hand which machine holds it.',
     relay: 'Main S3 is reached through another server that may only pass it on. Check by hand which machine holds it.',
     origin: 'The machine of the storage you opened is not known. Check by hand whether it also holds Main S3.',

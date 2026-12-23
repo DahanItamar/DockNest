@@ -38,6 +38,7 @@ async function addressesOf(host) {
 }
 const hostName = value => { const name = String(value ?? '').trim().toLowerCase().replace(/\.$/, ''); return canonicalAddress(name) ?? name; };
 const urlHost = value => { try { return hostName(new URL(value).hostname); } catch { return ''; } };
+const urlPort = value => { try { const url = new URL(value); return Number(url.port) || (url.protocol === 'http:' ? 80 : 443); } catch { return 443; } };
 const onDisk = async folder => { const found = await limited('disk:' + folder, () => folderReads.statfs(folder)); return Boolean(found) && DISK_TYPES.has(Number(found.type) >>> 0); };
 
 const usable = address => classify(address) !== 'refused';
@@ -50,8 +51,8 @@ function destinationRows() {
   const rows = db.prepare('SELECT id,name,host,host_key,auth_type,status FROM storage_targets').all().map(row => {
     const mode = targetMode(row), saved = settings.get(row.id) ?? {}, trouble = row.status === RECONNECT_STATUS ? 'sign_in' : lastTestFailedAt(row.id) ? 'away' : null, base = { id: row.id, name: row.name, mode, trouble };
     if (mode === 'folder') return { ...base, folder: saved.path ?? null };
-    if (mode === 's3') return { ...base, host: urlHost(saved.endpoint) };
-    if (mode === 'rclone') return { ...base, host: saved.backend === 'webdav' ? urlHost(saved.endpoint) : hostName(saved.host), cloud: CLOUD_DRIVES.has(saved.backend), changedAt: saved.clientChangedAt ? String(saved.clientChangedAt) : null };
+    if (mode === 's3') return { ...base, host: urlHost(saved.endpoint), webPort: urlPort(saved.endpoint) };
+    if (mode === 'rclone') return { ...base, host: saved.backend === 'webdav' ? urlHost(saved.endpoint) : hostName(saved.host), ...(saved.backend === 'webdav' ? { webPort: urlPort(saved.endpoint) } : {}), cloud: CLOUD_DRIVES.has(saved.backend), changedAt: saved.clientChangedAt ? String(saved.clientChangedAt) : null };
     return { ...base, host: hostName(row.host), hostKey: row.host_key.toLowerCase() };
   });
   const env = targetSummary('env');
@@ -63,7 +64,7 @@ async function readServer(row) {
   const host = hostName(row.host), facts = routingOf(row.id), reach = new Set((await addressesOf(host)).filter(usable));
   const scanned = (facts?.addresses ?? []).map(canonicalAddress).filter(address => address && usable(address)), addresses = new Set([...reach, ...scanned.filter(address => !bridge(address))]);
   return {
-    ids: [row.id], hosts: new Set([host]), hostKeys: new Set([row.host_key.toLowerCase()]), routes: facts?.routes ?? [], addresses, reach, scanned: scanned.length > 0,
+    ids: [row.id], hosts: new Set([host]), hostKeys: new Set([row.host_key.toLowerCase()]), scans: facts ? [facts] : [], addresses, reach, scanned: scanned.length > 0,
     joins: new Set([...addresses].filter(address => !containerNetwork(address))), proof: new Set(scanned.filter(address => !containerNetwork(address) && (classify(address) === 'public' || reach.has(address)))),
   };
 }
@@ -74,7 +75,7 @@ function groupMachines(servers) {
   for (const server of servers) {
     for (const machine of machines.filter(entry => share(entry.hosts, server.hosts) || share(entry.joins, server.joins))) {
       server.ids.push(...machine.ids);
-      server.routes = [...server.routes, ...machine.routes];
+      server.scans = [...server.scans, ...machine.scans];
       for (const name of ['hosts', 'hostKeys', 'addresses', 'reach', 'joins', 'proof']) for (const value of machine[name]) server[name].add(value);
       server.scanned ||= machine.scanned;
       machines.splice(machines.indexOf(machine), 1);
@@ -84,7 +85,7 @@ function groupMachines(servers) {
   return machines;
 }
 
-const routesOf = (machine, host) => machine.routes.filter(route => route.domains?.includes(host));
+const routesOf = (machine, host) => machine.scans.flatMap(scan => scan.routes ?? []).filter(route => route.domains?.includes(host));
 const holds = (machine, destination) => machine.hosts.has(destination.host) || routesOf(machine, destination.host).length > 0 || destination.addresses.some(address => machine.addresses.has(address));
 
 export async function readPlaces() {
@@ -111,7 +112,17 @@ export function dockPlace({ dockMachine, dockWhy }, lost) {
 
 const ownNetwork = destination => isIP(destination.host) === 0 && (!destination.host.includes('.') || destination.host.endsWith('.internal')) || destination.addresses.some(address => !usable(address) || containerNetwork(address));
 const at = ({ addresses }, known) => addresses.length > 0 && addresses.every(address => known.has(address));
-const relayed = (machine, { host }) => routesOf(machine, host).some(route => !route.containers?.length);
+const upstreamHost = value => value.replace(/^[^/]*\/\//, '').replace(/:\d+$/, '');
+const inContainers = ({ understood, containers = [], upstreams = [] }, proxies) => understood === true && containers.length > 0 && !containers.some(name => proxies.has(name))
+  && (upstreams.length === 1 || upstreams.length > 1 && upstreams.every(value => containers.some(name => name.toLowerCase() === upstreamHost(value))));
+function relayed(machine, { host, webPort }) {
+  const routes = routesOf(machine, host);
+  if (!webPort) return routes.some(route => !route.containers?.length);
+  if (machine.scans.some(scan => scan.incomplete !== false || scan.notUnderstood?.length)) return true;
+  const proxies = new Set(machine.scans.flatMap(scan => scan.proxies ?? []).map(proxy => proxy.container));
+  if (webPort !== 80 && webPort !== 443 && machine.scans.some(scan => scan.containers?.some(container => !proxies.has(container.name) && container.published.includes(webPort)))) return false;
+  return !routes.length || !routes.every(route => inContainers(route, proxies));
+}
 function provenMachine(destination, { machines, dockMachine }) {
   if (destination.local) return destination.disk ? dockMachine : null;
   return machines.find(machine => at(destination, machine.proof) && !relayed(machine, destination)) ?? null;

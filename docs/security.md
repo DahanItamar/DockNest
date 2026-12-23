@@ -320,7 +320,8 @@ that copy from doing harm. Details are in [restore-tests.md](restore-tests.md) a
   names, whose answers are kept for a minute. A backup or a recovery kit counts as outside a machine only with proof: a
   known provider, or an address that the last scan of another server lists and that is public or the one DockNest uses
   to reach that server. A private address alone, an address that only a router holds, public addresses that differ and
-  a server that only passes the name on prove nothing: the result is Unknown. Two limits: a virtual machine on the lost
+  a server that may only pass the name on prove nothing: the result is Unknown. S3 and WebDAV storage on another server
+  also needs a complete scan that shows it in a container there: every route of its name, or its published port. Two limits: a virtual machine on the lost
   server that was added as its own server counts as elsewhere, and DockNest cannot see port forwarding. A changed address or host key of a server clears what was proven about it.
   Administrators see both kinds. Operators see server loss only, with the names of the destinations that keep
   the backups, but without the state of the recovery kit and without where DockNest runs; where a result depends on

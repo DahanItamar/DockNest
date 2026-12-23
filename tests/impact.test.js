@@ -43,10 +43,10 @@ beforeEach(() => { db.exec('PRAGMA foreign_keys=OFF'); for (const table of TABLE
 
 let keys = 0;
 const hostKey = () => String(++keys).padStart(64, '0');
-function addServer(name, host, { addresses = [host], routes = [], key = hostKey() } = {}) {
+function addServer(name, host, { addresses = [host], scan = {}, key = hostKey() } = {}) {
   const serverId = id();
   db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at,status) VALUES(?,?,?,22,'root','synthetic',?,?,'connected')").run(serverId, name, host, key, ago(900));
-  if (addresses) db.prepare('INSERT INTO settings VALUES(?,?)').run('domain_routes:' + serverId, JSON.stringify({ format: 1, addresses, routes }));
+  if (addresses) db.prepare('INSERT INTO settings VALUES(?,?)').run('domain_routes:' + serverId, JSON.stringify({ format: 1, addresses, routes: [], notUnderstood: [], proxies: [], containers: [], incomplete: false, ...scan }));
   return serverId;
 }
 function addTarget(name, { host = 'x', type = 'password', settings = null, key = hostKey(), status = 'connected', path = '/' + name.replaceAll(' ', '') } = {}) {
@@ -467,13 +467,13 @@ test('another copy counts as separate only with proof, whichever of the two is l
     assert.deepEqual([await seen(first), await seen(second)], expected, setup.toString());
   };
   names = { 'one.example.invalid': ['1.1.1.1'], 'two.example.invalid': ['8.8.8.8'], 'six.example.invalid': ['2a00:1450::5'], 'cf.example.invalid': ['2606:4700::1'], 'cf-two.example.invalid': ['2606:4700::1'], 'pair.example.invalid': ['8.8.8.8', '1.1.1.1'] }; folderTypes = { nfs: NFS };
-  const server = (proven = true) => { const serverId = addServer('server-a', '10.1.0.1'); if (proven) provenOn(serverId); return serverId; }, minio = host => addS3('MinIO', `https://${host}`), key = hostKey();
+  const scan = { containers: [{ name: 'minio', published: [9000] }] }, server = (proven = true) => { const serverId = addServer('server-a', '10.1.0.1', { scan }); if (proven) provenOn(serverId); return serverId; }, minio = host => addS3('MinIO', `https://${host}`), key = hostKey();
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['same_machine', 'same_machine']);
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('127.0.0.1:9000')]; }, ['compare', 'origin']);
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('172.18.0.3:9000')]; }, ['compare', 'origin']);
   await pairs(() => { server(false); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['scan', 'scan']);
   await pairs(() => { server(false); recordDockLocation(db.prepare('SELECT id FROM servers').get().id, []); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['origin', 'dock']);
-  await pairs(() => { server(); addServer('server-b', '10.1.0.2'); return [addFolder('Disk', '/srv/d'), minio('10.1.0.2:9000')]; }, ['recoverable', 'recoverable']);
+  await pairs(() => { server(); addServer('server-b', '10.1.0.2', { scan }); return [addFolder('Disk', '/srv/d'), minio('10.1.0.2:9000')]; }, ['recoverable', 'recoverable']);
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), addFolder('Mounted', '/srv/nfs')]; }, ['mount', 'origin']);
   await pairs(() => { server(); return [addFolder('Mounted', '/srv/nfs'), addS3('Cloud', aws)]; }, ['recoverable', 'recoverable']);
   await pairs(() => { server(); return [addTarget('Box one', { host: 'u1.your-storagebox.de' }), addTarget('Box two', { host: 'u1.your-storagebox.de', path: '/two' })]; }, ['same_machine', 'same_machine']);
@@ -508,22 +508,35 @@ test('a storage name behind Cloudflare is said to be hidden', async () => {
 
 test('an address proves another server only when that server lists it and is reached by it, or it is public', async () => {
   names = { 'b.example.invalid': ['1.1.1.1'], 'storage.example.invalid': ['1.1.1.1'] };
-  const outcome = async (host, { own = ['10.1.0.1'], other, routes } = {}) => {
+  const outcome = async (host, { own = ['10.1.0.1'], other, scan, web } = {}) => {
     db.exec('PRAGMA foreign_keys=OFF'); for (const table of TABLES) db.exec(`DELETE FROM ${table}`); db.exec('PRAGMA foreign_keys=ON');
     const lost = addServer('server-a', '10.1.0.1', { addresses: own }), siteId = addSite('app', lost);
-    if (other) addServer('server-b', other[0], { addresses: other[1], routes });
-    provenOn(addServer('server-h', '10.1.0.9')); addBackup(siteId, addTarget('Store', { host }), 5);
+    if (other) addServer('server-b', other[0], { addresses: other[1], scan });
+    provenOn(addServer('server-h', '10.1.0.9')); addBackup(siteId, web ? addS3('Store', web) : addTarget('Store', { host }), 5);
     const { result, why } = rowOf(await serverImpact(lost), siteId); return why ?? result;
   };
-  const route = containers => [{ proxy: 'nginx', domains: ['storage.example.invalid'], containers }], front = ['1.1.1.1', ['1.1.1.1']];
+  const route = (containers, upstreams = ['http://127.0.0.1:9000']) => ({ proxy: 'nginx', domains: ['storage.example.invalid'], containers, upstreams, understood: true, static: false }), front = ['1.1.1.1', ['1.1.1.1']];
+  const web = (scan, port = '') => [null, { web: 'https://storage.example.invalid' + port, other: front, scan }], own = route(['minio']), published = (name, port) => ({ name, running: true, health: null, published: [port] });
   const cases = {
     'two networks with the same private address': [['10.2.0.4', { other: ['b.example.invalid', ['10.2.0.4']] }], 'network'],
     'a router that forwards the port': [['storage.example.invalid', { other: ['b.example.invalid', ['10.2.0.4']] }], 'compare'],
     'two translated public addresses': [['1.1.1.1', { own: ['8.8.8.8'] }], 'network'],
     'a changed home prefix': [['2a01:4f8:9:9::5', { own: ['2a01:4f8:1:2::5'] }], 'network'],
-    'a tunnel server in front': [['storage.example.invalid', { other: front, routes: route([]) }], 'relay'],
+    'a tunnel server in front': [['storage.example.invalid', { other: front, scan: { routes: [route([])] } }], 'relay'],
     'a load balancer at Amazon': [['s3-mine.eu-west-1.elb.amazonaws.com'], 'lookup'],
-    'a container on the other server': [['storage.example.invalid', { other: front, routes: route(['minio']) }], 'recoverable'],
+    'a container on the other server': [['storage.example.invalid', { other: front, scan: { routes: [own] } }], 'recoverable'],
+    'MinIO behind the proxy of its own server': [web({ routes: [own] }), 'recoverable'],
+    'MinIO with its port published': [web({ containers: [published('minio', 9000)] }, ':9000'), 'recoverable'],
+    'two containers that share one name': [web({ routes: [route(['minio-1', 'minio-2'], ['http://minio-1:9000', 'http://minio-2:9000'])] }), 'recoverable'],
+    'web storage in an incomplete scan': [web({ routes: [own], incomplete: true }), 'relay'],
+    'web storage with a router that was not understood': [web({ routes: [own], notUnderstood: [{ proxy: 'traefik', container: 'minio', router: 'files' }] }), 'relay'],
+    'a route that was not understood': [web({ routes: [{ ...own, understood: false }] }), 'relay'],
+    'web storage that is also routed to the lost server': [web({ routes: [route(['minio'], ['http://minio:9000', 'http://10.1.0.1:9000'])] }), 'relay'],
+    'a second route to the lost server': [web({ routes: [own, route([], ['http://10.1.0.1:9000'])] }), 'relay'],
+    'a proxy without a route for the name': [web({ proxies: [{ proxy: 'nginx', container: null, running: true }] }), 'relay'],
+    'a proxy container that publishes the port': [web({ proxies: [{ proxy: 'caddy', container: 'caddy', running: true }], containers: [published('caddy', 9000)] }, ':9000'), 'relay'],
+    'an unknown container on the web port': [web({ containers: [published('front', 443)] }), 'relay'],
+    'another port than the published one': [web({ containers: [published('minio', 9001)] }, ':9000'), 'relay'],
     'a public address in the scan': [['storage.example.invalid', { other: front }], 'recoverable'],
     'a NAS added by its own address': [['10.2.0.4', { other: ['10.2.0.4', ['10.2.0.4']] }], 'recoverable'],
   };

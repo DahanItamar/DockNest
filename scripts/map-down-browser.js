@@ -6,7 +6,7 @@ import {launch,openMap,shots} from './groups-notes-fixture.js';
 import {downMock,sites,servers,domains,storage,views,ids,hebrew,fleet,fleetView} from './map-down-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
-const errors=[],offOrigin=[],network='Basement NAS is not on a server that DockNest knows. Add it as a server with this address and scan it, or check by hand which machine holds it.',browser=await launch();
+const errors=[],offOrigin=[],network='Basement NAS is not on a server that DockNest knows. Add it as a server with the same address as the storage and scan it, or check by hand which machine holds it.',browser=await launch();
 const picture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(shots,name+'.png')})};
 const reply=view=>route=>route.fulfill({json:view()});
 const open=async(answer,options={},mock)=>{
