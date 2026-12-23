@@ -2,7 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAdmin, userRateLimit } from '../auth.js';
-import { deployMaintenance, setupMaintenance } from '../engine.js';
+import { setupMaintenance } from '../engine.js';
 import { maintenanceStatus } from '../../shared/maintenance-status.js';
 import { currentHashes } from './current-page.js';
 import { activeApps, requestChecks, requestPublish } from './checks.js';
@@ -61,5 +61,4 @@ maintenanceControlRoutes.patch('/sites/:id/maintenance/limit', limits, (req, res
   const row = changeLimit(appId(req), limitBody.parse(req.body).limitMinutes, req.user.id);
   res.json({ limitMinutes: row.limit_minutes, endsAt: row.ends_at });
 });
-maintenanceControlRoutes.post('/sites/:id/maintenance/deploy', publishes, async (req, res) => res.json(await deployMaintenance(appId(req), req.user.id)));
 maintenanceControlRoutes.post('/sites/:id/maintenance/setup', requireAdmin, setups, async (req, res) => res.json(await setupMaintenance(appId(req), req.user.id)));

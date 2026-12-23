@@ -72,6 +72,6 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
     </div>
    </>}
   </footer>
-  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again.</AlertPanel><div className="modal-foot"><button type="button" autoFocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await feed.turn(siteId,{enabled:false,openAnyway:true});setAsking(false)})}>Open anyway</button></div></div></Modal>}
+  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again. If the server is busy or does not answer, you can try a normal turn off again.</AlertPanel><div className="modal-foot"><button type="button" autoFocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await feed.turn(siteId,{enabled:false,openAnyway:true});setAsking(false)})}>Open anyway</button></div></div></Modal>}
  </section>;
 }

@@ -78,7 +78,7 @@ test('all private API routes reject anonymous and forged sessions before reading
     ['POST','/servers'], ['PATCH','/servers/example'], ['POST','/servers/example/test'], ['GET','/servers/onboarding'], ['POST','/servers/prepare-key'], ['POST','/servers/connect'],
     ['POST','/sites'], ['PATCH','/sites/example'], ['POST','/sites/example/policy'], ['POST','/sites/example/backup'],
     ['POST','/jobs/example/recovery'], ['POST','/backups/example/pin'], ['POST','/backups/example/restore-plan'], ['POST','/backups/example/restore'],
-    ['PATCH','/maintenance'], ['POST','/sites/example/maintenance'], ['POST','/sites/example/maintenance/deploy'],
+    ['PATCH','/maintenance'], ['POST','/sites/example/maintenance'], ['POST','/sites/example/maintenance/setup'],
     ['GET','/access'], ['POST','/access/invitations'], ['POST','/access/users/example/invitation'], ['POST','/access/users/example/revoke'],
     ['POST','/access/invitations/example/revoke'], ['POST','/access/password'],
     ['POST','/auth/activity'], ['POST','/auth/reauth'], ['POST','/auth/logout'], ['GET','/unknown-private-route'],

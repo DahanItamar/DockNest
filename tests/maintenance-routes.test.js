@@ -54,7 +54,7 @@ test('bad input is refused with 400 and unknown apps with 404', async () => {
     assert.deepEqual(await send(admin, 'POST', '/maintenance/' + kind, { siteIds: [siteId, unknown] }), { status: 404, body: { error: 'App not found.' } });
     db.exec('DELETE FROM rate_limits');
   }
-  for (const [method, path, body] of [['POST', '', { enabled: true }], ['PATCH', '/limit', { limitMinutes: 30 }], ['POST', '/deploy', {}], ['POST', '/setup', {}]]) assert.equal((await send(admin, method, `/sites/${unknown}/maintenance${path}`, body)).status, 404, path);
+  for (const [method, path, body] of [['POST', '', { enabled: true }], ['PATCH', '/limit', { limitMinutes: 30 }], ['POST', '/setup', {}]]) assert.equal((await send(admin, method, `/sites/${unknown}/maintenance${path}`, body)).status, 404, path);
   assert.equal(jobs(siteId).length, 0);
 });
 
@@ -71,13 +71,13 @@ test('each route has its own limit per person, and publishing one app counts wit
   const { siteId } = addApp(), route = `/sites/${siteId}/maintenance`;
   const spend = async (count, method, path, body) => { for (let index = 0; index < count; index++) assert.notEqual((await send(operator, method, path, body)).status, 429); assert.equal((await send(operator, method, path, body)).status, 429, path); assert.notEqual((await send(admin, method, path, body)).status, 429); };
   await spend(12, 'POST', '/maintenance/check', {}); await spend(30, 'POST', route, { enabled: false }); await spend(30, 'PATCH', route + '/limit', { limitMinutes: 30 });
-  for (let index = 0; index < 5; index++) { await send(operator, 'POST', '/maintenance/publish', { siteIds: [siteId] }); await send(operator, 'POST', route + '/deploy', {}); }
-  assert.equal((await send(operator, 'POST', '/maintenance/publish', {})).status, 429); assert.equal((await send(operator, 'POST', route + '/deploy', {})).status, 429);
+  for (let index = 0; index < 10; index++) assert.notEqual((await send(operator, 'POST', '/maintenance/publish', { siteIds: [siteId] })).status, 429);
+  assert.equal((await send(operator, 'POST', '/maintenance/publish', {})).status, 429);
 });
 
 test('an API token and a missing session reach none of the routes', async () => {
   const { siteId } = addApp();
-  for (const [method, path] of [['GET', '/maintenance/apps'], ['POST', '/maintenance/check'], ['POST', '/maintenance/publish'], ['POST', `/sites/${siteId}/maintenance`], ['PATCH', `/sites/${siteId}/maintenance/limit`], ['POST', `/sites/${siteId}/maintenance/deploy`], ['POST', `/sites/${siteId}/maintenance/setup`]]) for (const headers of [{}, { Authorization: 'Bearer dnk_' + 'a'.repeat(40) }]) {
+  for (const [method, path] of [['GET', '/maintenance/apps'], ['POST', '/maintenance/check'], ['POST', '/maintenance/publish'], ['POST', `/sites/${siteId}/maintenance`], ['PATCH', `/sites/${siteId}/maintenance/limit`], ['POST', `/sites/${siteId}/maintenance/setup`]]) for (const headers of [{}, { Authorization: 'Bearer dnk_' + 'a'.repeat(40) }]) {
     const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...headers } }); assert.ok([401, 403].includes(response.status), `${method} ${path} ${response.status}`);
   }
 });

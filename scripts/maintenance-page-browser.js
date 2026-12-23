@@ -153,6 +153,61 @@ async function removeUnreachable(){
  assert.deepEqual(calls.filter(call=>call.method==='DELETE').map(call=>call.body),[null,{maintenancePageMayStay:true}]);
  await page.context().close();
 }
+const ANSWERS='The server of this app answers again, so turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
+const held=body=>body?.maintenancePageMayStay?{status:409,json:{error:ANSWERS,code:'maintenance_on',serverUnreachable:false}}:{status:409,json:{error:'Turn maintenance off first.',code:'maintenance_on',serverUnreachable:true}};
+async function removeAnswersAgain(){
+ const {page}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='DELETE'&&path==='/sites/shop'?held(body):null});
+ await page.getByRole('navigation').getByRole('button',{name:'Apps & Schedules',exact:true}).click();
+ await page.getByRole('button',{name:'More actions for Shop',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Remove app'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('button',{name:'Remove app'}).click();
+ await dialog.getByLabel('I understand the page may still be there').check();
+ await dialog.getByRole('button',{name:'Remove app'}).click();
+ await dialog.getByText(ANSWERS).waitFor();
+ assert.equal(await dialog.getByText('The server cannot be reached').count(),0);
+ assert.equal(await dialog.getByRole('checkbox').count(),0);
+ await page.context().close();
+}
+async function moveHeld(){
+ const data=fixture();
+ Object.assign(data.sites.find(item=>item.id==='shop').config,{containers:['shop'],healthUrl:'http://127.0.0.1:8080',composeFiles:['/srv/shop/compose.yml']});
+ let answers=false;
+ const {page,calls}=await open(1280,900,data,{handle:({method,path,body,data})=>{
+  if(path==='/state')return {json:{servers:[{id:'host',name:'Production'},{id:'spare',name:'Spare'}],sites:data.sites,jobs:[],backups:[],audit:[],policies:[],storage:{used:0,total:1e12},maintenance:{}}};
+  if(path.endsWith('/discover'))return {json:{containers:[{name:'shop',webHints:{healthUrls:['http://127.0.0.1:8080'],domains:['shop.example.com']}}],staticSites:[]}};
+  if(method==='PATCH'&&path==='/sites/shop')return body?.maintenancePageMayStay&&!answers?{json:{id:'shop'}}:held(body);
+  return null;
+ }});
+ const dialog=page.getByRole('dialog'),save=dialog.getByRole('button',{name:'Save configuration'});
+ const toReview=async()=>{for(let at=0;at<3&&!await save.count();at++)await dialog.getByRole('button',{name:'Continue'}).click()};
+ const move=async()=>{
+  await page.getByRole('navigation').getByRole('button',{name:'Apps & Schedules',exact:true}).click();
+  await page.getByRole('button',{name:'Edit configuration for Shop',exact:true}).click();
+  await dialog.getByRole('button',{name:'Back'}).click();
+  await dialog.getByLabel('Source server').selectOption('spare');
+  await dialog.getByRole('button',{name:/shop/}).first().click();
+  await dialog.getByRole('button',{name:'Continue'}).click();
+  await dialog.getByLabel('Public website URL').fill('https://shop.example.com');
+  await toReview();
+  for(const box of await dialog.getByRole('checkbox').all())await box.check();
+  await save.click();
+  await dialog.getByText('The server cannot be reached').waitFor();
+  assert.equal(await save.isDisabled(),true);
+  await dialog.getByLabel('I understand the page may still be there').check();
+ };
+ await move();
+ await accessible(page,'move an app off a server that cannot be reached');
+ await save.click();
+ await dialog.waitFor({state:'detached'});
+ assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>Boolean(call.body.maintenancePageMayStay)),[false,true]);
+ answers=true;
+ await move();
+ await save.click();
+ await dialog.getByText(ANSWERS).waitFor();
+ assert.equal(await dialog.getByText('The server cannot be reached').count(),0);
+ await page.context().close();
+}
 async function operator(){
  const {page}=await open(1280,900,fixture(),{role:'operator'});
  await pick(page,'Wiki');
@@ -298,6 +353,16 @@ async function textAndBrand(){
  assert.equal(calls.find(call=>call.method==='PUT').body.title,'Back at noon');
  await page.context().close();
 }
+async function gallery(){
+ const {page}=await open(1440,900);
+ await tab(page,'Designs');
+ const cards=page.locator('.mt-gallery').last().locator(':scope>li');
+ await cards.first().waitFor();
+ const tops=await cards.evaluateAll(list=>list.map(card=>Math.round(card.getBoundingClientRect().top)));
+ assert.equal(tops.length,9);
+ assert.deepEqual([...new Set(tops)].map(top=>tops.filter(value=>value===top).length),[3,3,3],'Three full rows of designs on a desktop');
+ await page.context().close();
+}
 async function layouts(){
  for(const [width,height]of [[1440,900],[1024,768],[768,1024],[390,844],[320,640]])for(const theme of ['light','dark']){
   const {page}=await open(width,height);
@@ -320,6 +385,9 @@ try{
  await operator();
  await ways();
  await removeUnreachable();
+ await removeAnswersAgain();
+ await moveHeld();
+ await gallery();
  await designs();
  await htmlImport();
  await htmlDesign();

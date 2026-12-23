@@ -112,6 +112,7 @@
 .mt .mt-group{display:flex;gap:var(--dn-space-2);margin:0 0 var(--dn-space-3)}
 .mt-group span{color:var(--text-muted);font-weight:400}
 .mt .mt-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:var(--edge);margin-bottom:var(--edge)}
+@media(min-width:1200px){.mt .mt-gallery{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .mt-gallery li{display:flex;flex-direction:column;min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius)}
 .mt-gallery li:hover{border-color:var(--accent)}
 .rebrand-page .mt .mt-shot{display:block;width:100%;height:auto;min-height:0;padding:0;border:0;border-bottom:1px solid var(--border-subtle);border-radius:0;background:transparent}

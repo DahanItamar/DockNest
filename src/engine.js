@@ -307,12 +307,6 @@ export async function enqueueRestore(backupId,plan,actor='administrator'){
  return {id:jobId,restoreId};
 }
 async function publishMaintenance(siteId){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not need a maintenance proxy.'),{status:400});const page=await currentPage(siteId);if(!page)throw Object.assign(new Error('The maintenance page could not be created. Use a smaller logo or a shorter message, then try again.'),{status:409});await transport.remote(server,{operation:'deploy-maintenance',config:site.config,html:page.html.toString('base64')});}
-export async function deployMaintenance(siteId,actor){
- try{await publishMaintenance(siteId);}
- catch(error){if(error.status)throw error;const code=failureCode(error);audit(actor,'maintenance.publish_failed',siteId,{code});throw new Error(code==='unreachable'?'The server did not answer.':'The page could not be saved on the server.');}
- audit(actor,'maintenance.published',siteId);requestCheck(siteId,actor);
- return {distributed:true};
-}
 export function setupFailure(message){
  if(/^nginx is not running/.test(message))return 'no_host_nginx';
  if(/domains were not found|^Add the app's domain/.test(message))return 'domain_not_found';

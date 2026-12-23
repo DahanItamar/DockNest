@@ -53,9 +53,9 @@ test('turning on with the newest page, saving the page and set up send the page 
   engine.transport.remote = async (server, request) => { if (request.operation !== 'setup-maintenance') return remote(server, request); calls.push(request); return { configured: true, files: [] }; };
   try {
     calls.length = 0;
-    assert.equal((await send('POST', `/sites/${own.siteId}/maintenance/deploy`)).status, 200); assert.equal((await send('POST', `/sites/${ofClient.siteId}/maintenance/setup`, {})).status, 200);
-    assert.deepEqual(calls.map(call => call.operation), ['deploy-maintenance', 'deploy-maintenance', 'setup-maintenance']);
-    assert.deepEqual(Buffer.from(calls[0].html, 'base64'), page); assert.deepEqual(Buffer.from(calls[1].html, 'base64'), await maintenancePage(ofClient.siteId)); assert.notEqual(calls[0].html, calls[1].html);
+    assert.equal((await send('POST', `/sites/${ofClient.siteId}/maintenance/setup`, {})).status, 200);
+    assert.deepEqual(calls.map(call => call.operation), ['deploy-maintenance', 'setup-maintenance']);
+    assert.deepEqual(Buffer.from(calls[0].html, 'base64'), await maintenancePage(ofClient.siteId)); assert.notDeepEqual(Buffer.from(calls[0].html, 'base64'), page);
   } finally { engine.transport.remote = remote; }
 });
 
@@ -71,7 +71,7 @@ test('a page that cannot be made is named for its app only and never reported as
   calls.length = 0; await send('POST', `/sites/${own.siteId}/maintenance`, { enabled: true, limitMinutes: 60, publishFirst: true }); await settle();
   const job = jobs(own.siteId).at(-1); assert.deepEqual([job.status, job.details.code, job.error], ['failed', 'publish_failed', 'The page could not be saved on the server, so maintenance was not turned on.']);
   assert.deepEqual([calls.length, own.host.flag, state.stateOf(own.siteId).limit_minutes, state.stateOf(own.siteId).check_error], [0, null, null, null]);
-  for (const action of ['deploy', 'setup']) assert.deepEqual(await send('POST', `/sites/${own.siteId}/maintenance/${action}`, {}), { status: 409, body: { error: 'The maintenance page could not be created. Use a smaller logo or a shorter message, then try again.' } });
+  assert.deepEqual(await send('POST', `/sites/${own.siteId}/maintenance/setup`, {}), { status: 409, body: { error: 'The maintenance page could not be created. Use a smaller logo or a shorter message, then try again.' } });
   assert.equal(calls.length, 0, 'nothing is sent');
   assert.equal(checks.maintenanceChecks.running, null);
 });

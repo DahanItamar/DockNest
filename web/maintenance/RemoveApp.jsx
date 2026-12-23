@@ -9,7 +9,8 @@ export function RemoveApp({site,api,onCancel,onRemoved,onSessionExpired}){
   try{await api('/sites/'+encodeURIComponent(site.id),unreachable?{maintenancePageMayStay:true}:null,'DELETE');await onRemoved();return}
   catch(problem){
    if(problem.status===401){onSessionExpired();return}
-   if(problem.code==='maintenance_on'&&problem.data?.serverUnreachable)setUnreachable(true);else setError(problem.message);
+   if(problem.code==='maintenance_on'&&problem.data?.serverUnreachable)setUnreachable(true);
+   else{setUnreachable(false);setUnderstood(false);setError(problem.message);}
   }
   setBusy(false);
  };
