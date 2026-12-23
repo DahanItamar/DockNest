@@ -1,3 +1,4 @@
+import {edgePath} from './layout.js';
 export const MAX_SIDE=8192;
 const LABEL_MAX=28;
 const NAME_Y=18,CAPTION_Y=36,PAD=24;
@@ -10,24 +11,31 @@ const BOUNDS_PAD=40,ARROW_GAP=14;
 
 export function exportScope({layout,apps,storageIds,domainIds,rules,group}){
  const sites=layout.sites.filter(n=>apps.has(n.id)),unassigned=layout.unassigned.filter(n=>apps.has(n.id));
- const serverIds=new Set([...sites.map(n=>n.serverId),...layout.domainPaths.filter(p=>domainIds.has(p.id)).map(p=>p.serverId)]);
- const uses=r=>r.sourceKind==='docknest'||(r.sourceKind==='server'?serverIds.has(r.sourceId):apps.has(r.sourceId));
- const used=rules.filter(uses),alertIds=new Set(used.map(r=>r.channelId));
+ const tree=new Map(layout.domainPaths.map(p=>[p.id,p])),serverOf=p=>{const seen=new Set();while(p&&!p.serverId&&!seen.has(p.id)){seen.add(p.id);p=tree.get(p.parentId)}return p?.serverId},homeOf=p=>serverOf(p)||layout.domains.find(n=>n.id===p.id)?.serverId;
+ const chosen=layout.domainPaths.filter(p=>domainIds.has(p.id));
+ const serverIds=new Set([...sites.map(n=>n.serverId),...chosen.map(homeOf)]);
+ const used=rules.filter(r=>r.sourceKind==='site'&&apps.has(r.sourceId)),alertIds=new Set(used.map(r=>r.channelId));
  const servers=layout.servers.filter(n=>serverIds.has(n.id)),storage=layout.storage.filter(n=>storageIds.has(n.id)),alerts=layout.alerts.filter(n=>alertIds.has(n.id)),domains=layout.domains.filter(n=>domainIds.has(n.id));
  const paths=layout.paths.filter(p=>apps.has(p.id)&&serverIds.has(p.serverId));
  const backupPaths=layout.backupPaths.filter(p=>apps.has(p.id)&&storageIds.has(p.storageId));
  const linkPaths=layout.linkPaths.filter(p=>apps.has(p.a)&&apps.has(p.b));
- const domainPaths=layout.domainPaths.filter(p=>domainIds.has(p.id)&&(p.stub||(p.parentId?domainIds.has(p.parentId):serverIds.has(p.serverId))));
- const rulePaths=layout.rulePaths.filter(p=>alertIds.has(p.channelId)&&(p.bundle||uses(p)));
- const docknest=layout.docknest&&(used.some(r=>r.sourceKind==='docknest')||rulePaths.some(p=>p.bundle))?layout.docknest:null;
+ const domainPaths=chosen.map(p=>{
+  if(p.stub||(p.parentId?domainIds.has(p.parentId):serverIds.has(p.serverId)))return p;
+  const node=domains.find(n=>n.id===p.id),server=servers.find(n=>n.id===homeOf(p));
+  return node&&server?{...p,parentId:null,serverId:server.id,...edgePath([node.out.x,node.out.y],[server.x,server.y+server.h/2])}:null;
+ }).filter(Boolean);
+ const rulePaths=layout.bundled?used.map(r=>{
+  const from=[...sites,...unassigned].find(n=>n.id===r.sourceId),to=alerts.find(n=>n.id===r.channelId);
+  return from&&to?{id:r.id,channelId:to.id,sourceKind:r.sourceKind,sourceId:r.sourceId,...edgePath([from.alertOut.x,from.alertOut.y],[to.in.x-ARROW_GAP,to.in.y])}:null;
+ }).filter(Boolean):layout.rulePaths.filter(p=>p.sourceKind==='site'&&apps.has(p.sourceId));
  const frames=(layout.frames||[]).filter(f=>f.id===group);
  const nowhere=layout.nowhere.filter(h=>h.ids.some(id=>domainIds.has(id)));
- const boxes=[...[...servers,...sites,...unassigned,...storage,...alerts,...domains,...(docknest?[docknest]:[])].flatMap(n=>[n,n.block].filter(Boolean)),...frames,...nowhere.map(h=>({x:h.x,y:h.y,w:h.w,h:28}))];
+ const boxes=[...[...servers,...sites,...unassigned,...storage,...alerts,...domains].flatMap(n=>[n,n.block].filter(Boolean)),...frames,...nowhere.map(h=>({x:h.x,y:h.y,w:h.w,h:28}))];
  const points=[...paths,...backupPaths,...linkPaths,...domainPaths,...rulePaths].flatMap(p=>p.points||[]);
  const xs=[...boxes.flatMap(b=>[b.x,b.x+b.w]),...points.map(q=>q[0])],ys=[...boxes.flatMap(b=>[b.y,b.y+b.h]),...points.map(q=>q[1])];
  const x0=xs.length?Math.min(...xs)-BOUNDS_PAD:0,y0=ys.length?Math.min(...ys)-BOUNDS_PAD:0;
  const width=xs.length?Math.max(...xs)+BOUNDS_PAD-x0:0,height=ys.length?Math.max(...ys)+BOUNDS_PAD-y0:0;
- return {...layout,servers,sites,unassigned,storage,alerts,domains,docknest,paths,backupPaths,linkPaths,domainPaths,rulePaths,frames,nowhere,x0,y0,width,height};
+ return {...layout,servers,sites,unassigned,storage,alerts,domains,docknest:null,paths,backupPaths,linkPaths,domainPaths,rulePaths,frames,nowhere,x0,y0,width,height};
 }
 
 export function mapScene(layout,labels={}){
@@ -144,7 +152,7 @@ export function readColors(element){
 }
 
 export function iconUrl(node,color){
- const source=node?.querySelector?.('svg');
+ const source=[...node?.querySelectorAll?.('svg')||[]].find(svg=>!svg.closest('button'));
  if(!source)return null;
  const copy=source.cloneNode(true);
  copy.setAttribute('width','48');copy.setAttribute('height','48');

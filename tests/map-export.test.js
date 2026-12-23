@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {layoutMap} from '../web/map/layout.js';
 import {layerInputs} from '../web/map/layers.js';
-import {mapScene,renderSvg,esc,pngSize,fileName,LINE_STYLE,MAX_SIDE} from '../web/map/export.js';
+import {mapScene,exportScope,renderSvg,esc,pngSize,fileName,LINE_STYLE,MAX_SIDE} from '../web/map/export.js';
 
 const servers=[{id:'s1',name:'server-a'},{id:'s2',name:'server-b'}];
 const sites=[{id:'wiki',serverId:'s1',name:'wiki'},{id:'shop',serverId:'s1',name:'shop'},{id:'loose',serverId:'gone',name:'loose'}];
@@ -113,4 +113,38 @@ test('shortened right-to-left and mixed names keep the ellipsis on the reading e
  }
  assert.equal(name('חנות'),'\u2068חנות\u2069');
  assert.equal(name('plain-name'),'plain-name');
+});
+
+const twoClients=rules=>layoutMap(servers,sites,layerInputs('alerts',{alerts:{channels:[{id:'mine',name:'mine'},{id:'onserver',name:'other-server'},{id:'ondocknest',name:'other-docknest'},{id:'onlinked',name:'other-linked'}],rules:[
+ {id:'r1',channelId:'mine',sourceKind:'site',sourceId:'wiki'},{id:'r2',channelId:'onserver',sourceKind:'server',sourceId:'s1'},{id:'r3',channelId:'ondocknest',sourceKind:'docknest',sourceId:null},{id:'r4',channelId:'onlinked',sourceKind:'site',sourceId:'shop'},...rules]},links:everything.links}));
+const onlyWiki=layout=>exportScope({layout,apps:new Set(['wiki']),storageIds:new Set(),domainIds:new Set(),rules:[{id:'r1',channelId:'mine',sourceKind:'site',sourceId:'wiki'},{id:'r2',channelId:'onserver',sourceKind:'server',sourceId:'s1'},{id:'r3',channelId:'ondocknest',sourceKind:'docknest',sourceId:null},{id:'r4',channelId:'onlinked',sourceKind:'site',sourceId:'shop'}],group:'g'});
+
+test('a filtered export keeps only the alert channels of its own apps',()=>{
+ const extra=Array.from({length:4},(_,i)=>({id:'x'+i,channelId:'onserver',sourceKind:'site',sourceId:'shop'}));
+ for(const [name,layout] of [['one line per rule',twoClients([])],['bundled',twoClients(extra)]]){
+  const scope=onlyWiki(layout);
+  assert.deepEqual(scope.alerts.map(n=>n.id),['mine'],name+': channels of other apps');
+  assert.equal(scope.docknest,null,name+': DockNest node');
+  assert.equal(scope.rulePaths.length,1,name+': the line of the exported app');
+  assert.equal(mapScene(scope,{}).lines.filter(l=>l.kind==='rule').length,1);
+ }
+});
+
+test('a domain whose parent belongs to another app is drawn to its server',()=>{
+ const domains=[{id:'other.example.test',serverId:'s1',ownerSiteId:'shop'},{id:'sub.other.example.test',serverId:'s1',parentId:'other.example.test',ownerSiteId:'wiki'}];
+ const layout=layoutMap(servers,sites,layerInputs('domains',{domains}));
+ const scope=exportScope({layout,apps:new Set(['wiki']),storageIds:new Set(),domainIds:new Set(['sub.other.example.test']),rules:[],group:'g'});
+ assert.deepEqual(scope.domains.map(n=>n.id),['sub.other.example.test']);
+ assert.deepEqual(scope.servers.map(n=>n.id),['s1']);
+ assert.equal(scope.domainPaths.length,1,'the domain has its line');
+ const [x]=scope.domainPaths[0].points.at(-1);
+ assert.equal(x,scope.servers[0].x,'the line ends on the server');
+});
+
+test('a domain under a parent that reaches no server is still drawn to its own server',()=>{
+ const domains=[{id:'other.example.test',serverId:null,ownerSiteId:'shop'},{id:'sub.other.example.test',serverId:'s1',parentId:'other.example.test',ownerSiteId:'wiki'}];
+ const layout=layoutMap(servers,sites,layerInputs('domains',{domains}));
+ const scope=exportScope({layout,apps:new Set(['wiki']),storageIds:new Set(),domainIds:new Set(['sub.other.example.test']),rules:[],group:'g'});
+ assert.equal(scope.domainPaths.length,1);
+ assert.equal(scope.domainPaths[0].points.at(-1)[0],scope.servers[0].x);
 });
