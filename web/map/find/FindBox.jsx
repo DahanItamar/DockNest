@@ -8,7 +8,7 @@ import './find.css';
 
 const ICON={app:IconBox,server:IconServer,storage:IconDatabaseExport,domain:IconWorld,group:Folders};
 const Card=({item,children})=><div className="map-find-shown" role="status"><b className="map-name" dir="auto">{item.name}</b><span className="map-caption" dir="auto">{item.line}</span>{children}</div>;
-const escapes=onEscape=>e=>{if(e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();onEscape()}};
+const escapes=onEscape=>e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();onEscape()}};
 
 export function FindField({index,query,onQuery,onPick,onEscape,shown,clearable,note,inputRef,aside}){
  const [active,setActive]=useState(0),list=useRef(null);
@@ -20,7 +20,7 @@ export function FindField({index,query,onQuery,onPick,onEscape,shown,clearable,n
   if(e.key==='ArrowDown'){e.preventDefault();setActive(Math.min(at+1,rows.length-1))}
   else if(e.key==='ArrowUp'){e.preventDefault();setActive(Math.max(at-1,0))}
   else if(e.key==='Enter'&&rows[at]){e.preventDefault();onPick(rows[at],true)}
-  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(query)change('');else onEscape?.()}
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(query&&!shown)change('');else if(onEscape)onEscape();else change('')}
  };
  const field=<Search value={query} onChange={change} label="Find on the map" onClear={clearable&&query?()=>change(''):undefined} input={{ref:inputRef,type:'text',role:'combobox','aria-expanded':rows.length>0,'aria-controls':rows.length?'map-find-list':undefined,'aria-activedescendant':rows.length?'map-find-'+at:undefined,'aria-autocomplete':'list',autoComplete:'off',spellCheck:false,onKeyDown:key,placeholder:'Find on the map',dir:'auto'}}/>;
  return <>
@@ -37,11 +37,11 @@ export function FindField({index,query,onQuery,onPick,onEscape,shown,clearable,n
 
 const Actions=({item,onDetails,onDone,doneRef})=><div className="map-find-actions">{item.type!=='group'&&<button type="button" onClick={onDetails}>Open details</button>}<button type="button" ref={doneRef} className="primary" onClick={onDone}>Done</button></div>;
 
-export function FindBox({index,query,shown,note,onQuery,onPick,onDetails,onClose,boxRef,inputRef}){
+export function FindBox({index,query,shown,changes,note,onQuery,onPick,onDetails,onClose,boxRef,inputRef}){
  useEffect(()=>{inputRef.current?.focus()},[inputRef]);
  return <div ref={boxRef} className="map-find" role="search" onKeyDown={escapes(onClose)}>
   <FindField index={index} query={query} shown={shown} note={note} inputRef={inputRef} onQuery={onQuery} onPick={onPick} onEscape={onClose} aside={<IconButton label="Close" icon={X} onClick={onClose}/>}/>
-  {shown&&<><Card item={shown}>{shown.changes.map(c=><span key={c} dir="auto">{c}</span>)}</Card><Actions item={shown} onDetails={onDetails} onDone={onClose}/></>}
+  {shown&&<><Card item={shown}>{changes.map(c=><span key={c} dir="auto">{c}</span>)}</Card><Actions item={shown} onDetails={onDetails} onDone={onClose}/></>}
  </div>;
 }
 
