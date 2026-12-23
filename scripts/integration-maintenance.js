@@ -158,8 +158,8 @@ export async function runMaintenanceScenario({ run, until, hosts, servers, db, r
   transport.remote = async (...call) => { const result = await send(...call); if (call[1].operation === 'maintenance' && !answers++) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); return result; };
   try { control.enqueueMaintenance(web.siteId, { enabled: true, limitMinutes: 30 }, 'qa'); await settle(); } finally { transport.remote = send; }
   assert.equal(jobsOf(web).at(-1).status, 'failed'); await closed(web, 'on whose answer was lost'); assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).holder], [1, 'manual']); assert.ok(stateOf(web.siteId).ends_at);
-  await write('/tmp/hold-lock.py', `import fcntl,time\nhandle=open('/var/lib/docknest/incremental/.lock-${web.siteId}','a')\nfcntl.flock(handle,fcntl.LOCK_EX)\nopen('/tmp/lock-held','w').close()\ntime.sleep(20)\n`);
-  await sh('rm -f /tmp/lock-held'); await run('exec', '-d', host, 'python3', '/tmp/hold-lock.py'); await until(async () => (await sh('test -e /tmp/lock-held && echo yes || echo no')) === 'yes', 'The lock was not taken');
+  await write('/srv/paused/hold-lock.py', `import fcntl,time\nhandle=open('/var/lib/docknest/incremental/.lock-${web.siteId}','a')\nfcntl.flock(handle,fcntl.LOCK_EX)\nopen('/tmp/lock-held','w').close()\ntime.sleep(20)\n`);
+  await sh('rm -f /tmp/lock-held'); await run('exec', '-d', host, 'python3', '/srv/paused/hold-lock.py'); await until(async () => (await sh('test -e /tmp/lock-held && echo yes || echo no')) === 'yes', 'The lock was not taken');
   await sh(`mv ${web.flag} ${web.flag}.away`); checks.requestChecks([web.siteId], 'qa'); await settle(); await sh(`mv ${web.flag}.away ${web.flag}`);
   assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).limit_minutes, stateOf(web.siteId).request, stateOf(web.siteId).check_tries], [1, 30, 'check', 1], 'a check during work of the helper changes nothing');
   await sleep(31_000); await settle(); assert.deepEqual([stateOf(web.siteId).is_on, stateOf(web.siteId).request], [1, null]);
