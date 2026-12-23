@@ -27,7 +27,7 @@ try{
  await page.route('**/api/api-tokens',r=>r.fulfill({json:{tokens:[],limits:{maxActive:25,nameMax:60}}}));
  await page.route('**/api/access',r=>r.fulfill({json:{users,security:{idleMinutes:30,absoluteHours:8,invitationMinutes:15}}}));
  await mountMaintenance(page,()=>sites);
- await page.addInitScript(()=>localStorage.setItem('docknest-theme','light'));
+ await page.addInitScript(()=>{if(self===top)localStorage.setItem('docknest-theme','light')});
  await page.goto(process.env.TEST_BASE_URL||'http://127.0.0.1:5173');
  const navigate=async name=>{if(await page.evaluate(()=>innerWidth<900&&!document.querySelector('.mobile-open')))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:name==='Overview'?'Dashboard':name,exact:true}).click();await page.evaluate(()=>document.fonts.ready);};
  await navigate('Audit');

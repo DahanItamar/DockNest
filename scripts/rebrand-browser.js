@@ -22,7 +22,7 @@ try{
  await page.route('**/api/api-tokens',r=>r.fulfill({json:{tokens:[],limits:{maxActive:25,nameMax:60}}}));
  await page.route('**/api/access',r=>r.fulfill({json:{users:[{id:'admin',name:'Administrator',email:'admin@example.invalid',role:'admin',status:'active',activeSessions:1},{id:'operator',name:'Sam Operator',email:'sam@example.invalid',role:'operator',status:'active',activeSessions:0}],security:{idleMinutes:30,invitationMinutes:15,absoluteHours:8}}}));
  await mountMaintenance(page,()=>state.sites);
- await page.addInitScript(()=>localStorage.setItem('docknest-theme','light'));
+ await page.addInitScript(()=>{if(self===top)localStorage.setItem('docknest-theme','light')});
  await page.goto(process.env.TEST_BASE_URL||'http://127.0.0.1:5173');
  const routes=[['Overview','dashboard'],['Servers','servers'],['Apps & Schedules','sites'],['Backups','backups'],['Jobs','jobs'],['Maintenance','maintenance'],['Audit','audit'],['Storage','storage'],['Access','access']];
  async function navigate(name){if(await page.evaluate(()=>innerWidth<900&&!document.querySelector('.mobile-open')))await page.getByRole('button',{name:'Open navigation',exact:true}).click();await page.getByRole('navigation').getByRole('button',{name:name==='Overview'?'Dashboard':name,exact:true}).click();await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>[...document.querySelectorAll('img[src^="/brand/"]')].every(image=>image.complete&&image.naturalWidth>0));}
