@@ -228,7 +228,7 @@ export function restoreCommands({ app, backup, storages, reveal }) {
   if (backup.chain) {
     steps.push({ text: 'Check and decrypt the whole backup chain with the recovery kit.', command: command('node', `${KIT}/recovery/decrypt-backup.js`, '--chain', backup.fileName, `${KIT}/master.key`, 'chain') });
     steps.push({ text: 'Rebuild the files. It prints where each folder belongs and the images to load, in order. Put each folder there and load each image before you start the app.', command: command('python3', `${KIT}/recovery/helper.py`, 'restore-chain', 'chain', 'files') });
-    steps.push(settingsStep(app, from), ...outsideSteps(backup, from), startStep(app, backup, from));
+    steps.push(...ownerSteps(backup), settingsStep(app, from), ...outsideSteps(backup, from), startStep(app, backup, from));
     return steps;
   }
   steps.push({ text: 'Decrypt the backup with the recovery kit and unpack it.', command: [command('node', `${KIT}/recovery/decrypt-backup.js`, backup.fileName, `${KIT}/master.key`, 'payload.tar.gz'), command('mkdir', '-m', '0700', 'package'), command('tar', '-xzf', 'payload.tar.gz', '-C', 'package')].join('\n') });
@@ -254,14 +254,14 @@ export function restoreCommands({ app, backup, storages, reveal }) {
     const helpers = mounts.some(item => item.mount.type === 'volume') ? [fieldIn(from), OWNER] : [fieldIn(from)];
     steps.push({ text: `Put each data folder and ${engine.name} volume back. Files already there are kept.`, command: [...helpers, ...mounts.map(restoreMount)].join('\n') });
   }
-  if (backup.runtime?.rootless) steps.push({ text: `This app ran in rootless ${engine.name}, and these steps run it as root. Change the owner of every file in the data folders and volumes above before you start the app: ${owners('user', backup.idMap.uid, backup.idMap.subuid[0])}; ${owners('group', backup.idMap.gid, backup.idMap.subgid[0])}.` });
-  steps.push(settingsStep(app, from), ...outsideSteps(backup, from));
+  steps.push(...ownerSteps(backup), settingsStep(app, from), ...outsideSteps(backup, from));
   if (backup.dumps?.length) steps.push({ text: `This backup saved ${backup.dumps.join(', ')} as an online dump, so its data folder is empty. Before you start the whole app, start only that database and load its dump with the steps this prints.`, command: command('sed', '-n', '/^# Database dumps/,$p', 'package/restore-guide.md') });
   steps.push(startStep(app, backup, from));
   return steps;
 }
 
 const owners = (kind, own, first) => `${kind} ${own} becomes 0, ${kind} ${first} becomes 1, ${kind} ${first + 1} becomes 2 and so on`;
+const ownerSteps = backup => (backup.runtime?.rootless ? [{ text: `This app ran in rootless ${engineOf(backup).name}, and these steps run it as root. Change the owner of every file in the data folders and volumes above before you start the app: ${owners('user', backup.idMap.uid, backup.idMap.subuid[0])}; ${owners('group', backup.idMap.gid, backup.idMap.subgid[0])}.` }] : []);
 const settingsStep = (app, from) => ({
   text: `${app.composeFiles?.length ? 'Put the Compose files back.' : `Put the ${app.kind === 'static' ? 'nginx settings' : 'settings files'} back, if this backup holds any.`} Each one goes where the backup recorded it. Files already there are kept.`,
   command: [
@@ -289,10 +289,22 @@ function startStep(app, backup, from) {
     const tagging = backup.chain ? [] : [fieldIn(from), ...backup.containers.map((container, index) => command(engine.command, 'tag', join(image(container, index)), container.image))];
     return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}`, command: [...tagging, composeIn(from, engine.command), command('compose', 'up', '-d')].join('\n') };
   }
-  const lines = backup.chain ? [] : [fieldIn(from), ...backup.containers.map((container, index) => command(engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
-    container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
-    join(field('snapshotImages', index))))];
-  return { text: 'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.', command: [...lines, ...backup.containers.map(container => command(engine.command, 'start', container.name))].join('\n') };
+  const creates = backup.containers.map((container, index) => [engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
+    ...container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
+    join(field('snapshotImages', index))]), starts = backup.containers.map(container => [engine.command, 'start', container.name]);
+  if (backup.chain) return chainStart(backup, from, engine, creates, starts);
+  return { text: 'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.', command: [fieldIn(from), ...[...creates, ...starts].map(words => command(words))].join('\n') };
+}
+
+const creatable = ({ name, image, mounts }) => Boolean(name && image) && mounts.every(mount => mount.type === 'tmpfs' || (restorable(mount) && mount.destination));
+function chainStart({ containers }, from, engine, creates, starts) {
+  if (!containers.length || !containers.every(creatable)) return { text: `This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in ${from}/manifest.json, and follow ${from}/restore-guide.md.` };
+  const volumes = containers.flatMap((container, index) => container.mounts.flatMap((mount, position) => (mount.type === 'volume' ? [[engine.command, 'volume', 'inspect', join(field('containers', index, 'Mounts', position, 'Name')), raw('>'), '/dev/null']] : [])));
+  const place = containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '';
+  return {
+    text: `Create the container from its saved snapshot and start it.${place} Its environment values are in the snapshot, and under Config, Env in ${from}/manifest.json. Keep that file private. Ports and networks are set as the expert guide in the package says.`,
+    command: [fieldIn(from), command(...[...volumes, ...creates, ...starts].flatMap((words, index) => (index ? [raw('&&'), ...words] : words)), raw('||'), 'echo', 'The app was not started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container.')].join('\n'),
+  };
 }
 
 const ENGINE_CHECKS = {

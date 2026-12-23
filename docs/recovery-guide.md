@@ -33,7 +33,8 @@ port and domain are shown only when addresses are included. Each package of an i
 there are kept; a Docker named volume is created on the new server with `docker volume create` and filled through the
 folder `docker volume inspect` names, wherever that server keeps its volumes, and keeps the owner and mode it had), then start the app (`docker compose up -d` for a Compose project, the saved snapshot for a single
 container, an nginx reload for a static website). An incremental backup uses `decrypt-backup.js --chain` and
-`helper.py restore-chain`. The check commands show the containers, ask each database DockNest knows (PostgreSQL, MySQL,
+`helper.py restore-chain`; for an app without Compose, its container is created from the newest package's manifest, only
+when every named volume is there, and nothing starts when something is missing. The check commands show the containers, ask each database DockNest knows (PostgreSQL, MySQL,
 MariaDB, Redis, MongoDB) whether it answers, run `PRAGMA integrity_check` on each SQLite file and open each domain over HTTPS.
 
 **Which backup.** The guide uses the newest backup that DockNest could restore: its file, and every earlier file of an
