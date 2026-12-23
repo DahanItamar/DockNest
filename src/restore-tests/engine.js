@@ -1,17 +1,19 @@
 import { helperSource } from '../helper-bundle.js';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { transport, uploadBackupTo, jobRunners, restoreSources } from '../engine.js';
+import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite } from '../engine.js';
 import { runtimeSchema, isRootfulDocker } from '../runtime.js';
 import { chainSize, loadChain, verifyChainLinks } from '../incremental.js';
 import { targetSummary } from '../site-storage.js';
-import { recordTestVerification, recordVerification } from '../recovery-evidence.js';
+import { recordTestVerification } from '../recovery-evidence.js';
+import { failStranded, notYetFailed, recordDamage } from '../artifact-journal.js';
 import { secretValue } from '../moves/state.js';
 import { validateLimits, cpuProblem } from './limits.js';
 import { heldBy } from './hold.js';
 import { noteInventoryChange } from '../runbook/state.js';
 import { cleanupHeld } from '../cleanup-hold.js';
 import { launchHeld } from '../launches/hold.js';
+import { jobServers } from '../lane-holds.js';
 import { provenKeys, restoredKeysRequest, compareRestoredKeys, KEY_CHANGED_CHECK } from '../keys-safe/restored.js';
 import { markVerified } from '../keys-safe/store.js';
 import { saveOwnership } from './ownership.js';
@@ -20,7 +22,7 @@ export const STEPS = Object.freeze(['check_space', 'copy_backup', 'restore_copy'
 export const LABELS = Object.freeze({ check_space: 'Check space', copy_backup: 'Copy backup', restore_copy: 'Restore copy', start_containers: 'Start containers', check_health: 'Check health', clean_up: 'Clean up' });
 export const RESULTS = Object.freeze(['passed', 'failed', 'couldnt_run', 'cancelled']);
 const NEXT = { check_space: 'copy_backup', copy_backup: 'restore_copy', restore_copy: 'start_containers', start_containers: 'check_health' };
-export const testTiming = { scale: 1, stableSeconds: 60, pollSeconds: 10, cancelPollMs: 1000, cleanupSeconds: 600, retryMinutes: [5, 15, 60] };
+export const testTiming = { scale: 1, stableSeconds: 60, pollSeconds: 10, cancelPollMs: 1000, cleanupSeconds: 600, retryMinutes: [5, 15, 60], blockedHours: 24, lineHours: 168 };
 export const testTransport = {
   remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options),
   upload: uploadBackupTo,
@@ -98,6 +100,15 @@ export function copyChainProblem(backupId, targetId) {
 const copyUnavailableReason = (error, targetId) => error.own
   ? `The copy on ${storageName(targetId)} could not be read or did not pass authentication, so the test did not run. ${NO_FALLBACK}`
   : `Backup ${error.backupId}, which this backup builds on, could not be read from ${storageName(targetId)} or did not pass authentication, so the test did not run. ${NO_FALLBACK}`;
+const unreadReason = error => `DockNest could not read ${error.own ? 'this backup' : `backup ${error.backupId}, which this backup builds on,`} from its storage, so the test did not run. Check the storage destinations on the Storage page, then run the test again.`;
+const recordTestDamage = (test, backupId, damaged, failed) => transaction(() => {
+  const backup = db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
+  if (!backup) return;
+  const context = { runId: failed ? null : 'restore-test-' + test.id, origin: 'an automatic restore test', jobId: test.job_id };
+  for (const { targetId, role } of damaged) if (role === 'copy' || notYetFailed(backupId)) recordDamage(backup, { targetId, role, method: 'full package authentication failed during an automatic restore test', ...context });
+  failStranded(backupId, context);
+  if (damaged.length) audit('worker', 'backup.integrity_failed', backupId, { test: test.id });
+});
 const sourceRecord = source => source ? { role: source.role === 'copy' ? 'copy' : 'main', targetId: source.targetId ? String(source.targetId).slice(0, 64) : null, name: String(source.name ?? '').slice(0, 80) } : null;
 export const needsExternalStorage = manifest => (manifest?.excludedPaths || manifest?.backupPlan?.coverage?.excludedPaths || []).some(item => item?.requiredForRestore);
 export function createRestoreTest({ siteId, serverId, backupId = null, trigger = 'manual', limits = {}, internet = false, liveServer = false, probe = null, sourceTargetId = null, actor }) {
@@ -152,6 +163,7 @@ function conclude(test, result, { step = test.step, reason = null, checks = [] }
   const restoreSeconds = loadSteps(test.id).find(row => row.step === 'start_containers')?.state === 'done' || (result === 'passed' && test.progress.kind === 'static') ? Math.round(stepSeconds(test.id, ['copy_backup', 'restore_copy', 'start_containers'])) : null;
   const text = result === 'passed' ? null : plainReason(reason, result === 'cancelled' ? 'The test was cancelled.' : 'The test could not finish.');
   const concluded = transaction(() => {
+    if (!test.started_at) setWaiting(test.id, null);
     const changed = db.prepare("UPDATE restore_tests SET result=?,failed_step=?,reason=?,checks=?,restore_seconds=?,total_seconds=?,finished_at=?,step='clean_up',cleanup=COALESCE(cleanup,'done') WHERE id=? AND result IS NULL")
       .run(result, failedStep, text, JSON.stringify(all), restoreSeconds, test.started_at ? Math.round((at - Date.parse(test.started_at)) / 1000) : 0, iso(at), test.id).changes;
     if (!changed) return false;
@@ -170,6 +182,7 @@ function conclude(test, result, { step = test.step, reason = null, checks = [] }
 }
 
 const activeJob = testId => db.prepare("SELECT id,status FROM jobs WHERE type='restore-test' AND json_extract(details,'$.testId')=? AND status IN ('test_queued','test_running','test_waiting')").get(testId);
+const requeue = job => db.prepare("UPDATE jobs SET status='test_queued' WHERE id=? AND status='test_waiting'").run(job.id);
 function ensureJob(test, step) {
   const jobId = id();
   transaction(() => {
@@ -179,8 +192,55 @@ function ensureJob(test, step) {
     db.prepare('UPDATE restore_tests SET job_id=? WHERE id=?').run(jobId, test.id);
   });
 }
+const inReview = siteId => !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required' AND type NOT IN ('site-move','restore-test')").get(siteId);
 function backupDueOn(serverId, untilMs) {
-  return !!db.prepare('SELECT 1 FROM policies p JOIN sites s ON s.id=p.site_id WHERE p.enabled=1 AND s.server_id=? AND p.next_run IS NOT NULL AND p.next_run<=? AND p.site_id NOT IN (SELECT site_id FROM site_archives)').get(serverId, iso(untilMs));
+  return db.prepare('SELECT p.site_id FROM policies p JOIN sites s ON s.id=p.site_id WHERE p.enabled=1 AND s.server_id=? AND p.next_run IS NOT NULL AND p.next_run<=? AND p.site_id NOT IN (SELECT site_id FROM site_archives)').all(serverId, iso(untilMs)).some(policy => !inReview(policy.site_id));
+}
+const movingOn = serverId => db.prepare('SELECT id,site_id FROM site_moves WHERE source_server_id=? OR target_server_id=?').all(serverId, serverId).some(move => movingSite(move.site_id)?.id === move.id);
+const editingOn = serverId => !!db.prepare('SELECT 1 FROM site_edits WHERE server_id=? AND result IS NULL').get(serverId);
+const reviewHolds = test => db.prepare("SELECT * FROM jobs WHERE status='recovery_required' AND (type<>'backup' OR site_id=?)").all(test.site_id).some(job => jobServers(job).includes(test.server_id));
+const nextInLine = test => db.prepare('SELECT id FROM restore_tests WHERE server_id=? AND result IS NULL AND started_at IS NULL ORDER BY created_at,id LIMIT 1').get(test.server_id)?.id === test.id;
+const setWaiting = (testId, text) => { db.prepare("UPDATE restore_test_steps SET detail=? WHERE test_id=? AND step='check_space' AND detail IS NOT ?").run(text, testId, text); };
+const WAITS = {
+  line: { inLine: true, text: 'Waiting for another restore test on the test server.', ended: 'Other restore tests on the test server went first the whole time. Choose another test server for some apps.' },
+  jobs: { inLine: true, text: 'Waiting for other jobs to finish.', ended: 'Other jobs went first the whole time. Run the test again when fewer jobs run.' },
+  leftovers: { text: 'Waiting for the clean-up of an earlier restore test on the test server.', ended: 'An earlier restore test did not clean up the test server. Resolve it on the Jobs page.' },
+  cleanup: { text: 'Waiting for a server clean-up on the test server.', ended: 'A server clean-up kept the test server busy. Run the test again.' },
+  launch: { text: 'Waiting for an app launch on the test server.', ended: 'An app launch on the test server is not finished. Finish or remove it first.' },
+  move: { text: 'Waiting for an app move on the test server.', ended: 'An app is being moved from or to the test server. Finish or cancel the move first.' },
+  edit: { text: 'Waiting for a Safe Edit on the test server.', ended: 'A Safe Edit on the test server is not finished. Finish or undo it first.' },
+  review: { text: 'Waiting for a recovery review of another job on the test server.', ended: 'Another job on the test server needs a recovery review. Finish it on the Jobs page.' },
+  backup: { text: 'Waiting for a backup that is due on the test server.', ended: test => `A backup on the test server is always due before a ${test.limits.timeLimitMinutes}-minute test would finish. Lower the time limit in Advanced settings or choose another test server.` },
+};
+function waitOf(test) {
+  const holder = heldBy(test.server_id);
+  if (holder && holder !== test.id) return loadTest(holder).cleanup === 'failed' ? 'leftovers' : 'line';
+  if (cleanupHeld(test.server_id)) return 'cleanup';
+  if (launchHeld(test.server_id)) return 'launch';
+  if (movingOn(test.server_id)) return 'move';
+  if (editingOn(test.server_id)) return 'edit';
+  if (reviewHolds(test)) return 'review';
+  return backupDueOn(test.server_id, clock() + test.limits.timeLimitMinutes * 60000) ? 'backup' : null;
+}
+const withdraw = job => !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status IN ('test_queued','test_waiting')").run(iso(clock()), job.id).changes === 1;
+const WATCH_MS = 60_000, MAX_GAP_MS = 3600_000;
+let watch = id();
+function watchedWait(test, kind) {
+  const at = clock(), last = test.progress.wait, same = last?.kind === kind, seen = last?.watch === watch && last.at <= at;
+  const gap = seen ? Math.min(at - last.at, MAX_GAP_MS) : 0, wait = { kind, ms: same ? last.ms + gap : 0, total: (last?.total ?? 0) + gap, at, watch };
+  if (!same || !seen || gap >= WATCH_MS) saveProgress(test, { wait });
+  return wait;
+}
+function startOrWait(test, job) {
+  const blocked = waitOf(test), kind = blocked ?? (job?.status === 'test_queued' ? 'jobs' : null), wait = WAITS[kind];
+  setWaiting(test.id, wait?.text ?? null);
+  if (!blocked && job?.status !== 'test_queued') { if (job) requeue(job); else ensureJob(test, 'check_space'); return; }
+  if (blocked && job?.status === 'test_queued') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_queued'").run(job.id);
+  const counts = wait.inLine || nextInLine(test), { ms, total } = watchedWait(test, counts ? kind : 'behind');
+  const sameReason = counts && ms >= (wait.inLine ? testTiming.lineHours : testTiming.blockedHours) * 3600_000;
+  if (!sameReason && total < testTiming.lineHours * 3600_000 || !withdraw(job)) return;
+  const ended = !sameReason ? `The last reason: ${wait.text}` : typeof wait.ended === 'function' ? wait.ended(test) : wait.ended;
+  conclude(test, 'couldnt_run', { step: null, reason: `The test could not start within ${sameReason && !wait.inLine ? '24 hours' : '7 days'}. ${ended}` });
 }
 export function tickRestoreTests() {
   for (const { id: testId } of db.prepare("SELECT id FROM restore_tests WHERE result IS NULL OR cleanup='pending' ORDER BY created_at,id").all()) {
@@ -196,25 +256,18 @@ function advance(test) {
   const job = activeJob(test.id);
   if (test.result === null) {
     if (!test.started_at && test.cancel_requested) {
-      const withdrawn = !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status='test_queued'").run(iso(clock()), job.id).changes === 1;
-      if (withdrawn) conclude(test, 'cancelled', { step: null, reason: 'The test was cancelled before it started.' });
+      if (withdraw(job)) conclude(test, 'cancelled', { step: null, reason: 'The test was cancelled before it started.' });
+      return;
+    }
+    if (!test.started_at) {
+      if (job?.status !== 'test_running' && !deploymentHeld(db)) startOrWait(test, job);
       return;
     }
     if (job && job.status !== 'test_waiting') return;
-    if (!test.started_at) {
-      if (deploymentHeld(db)) return;
-      const holder = heldBy(test.server_id);
-      if (holder && holder !== test.id) return;
-      if (cleanupHeld(test.server_id)) return;
-      if (launchHeld(test.server_id)) return;
-      if (backupDueOn(test.server_id, clock() + test.limits.timeLimitMinutes * 60000)) return;
-      ensureJob(test, 'check_space');
-      return;
-    }
     if (test.cancel_requested) { conclude(test, 'cancelled', { reason: 'The test was cancelled.' }); return; }
     if (clock() >= Date.parse(test.deadline_at)) { conclude(test, 'couldnt_run', { reason: `Test couldn't finish: time limit (${test.limits.timeLimitMinutes} minutes). Raise it in Advanced.` }); return; }
     if (test.step === 'check_health' && (test.progress.nextPollAt ?? 0) > clock()) return;
-    if (job) { db.prepare("UPDATE jobs SET status='test_queued' WHERE id=? AND status='test_waiting'").run(job.id); return; }
+    if (job) { requeue(job); return; }
     ensureJob(test, test.step);
     return;
   }
@@ -231,8 +284,8 @@ export async function executeRestoreTestJob(job) {
     if (step === 'clean_up') await runCleanup(test);
     else if (test.result === null && (test.step === step || (step === 'check_space' && !test.started_at))) await runStep(test, step);
   } catch (caught) { error = plainReason(caught?.message, 'The restore test step failed.'); console.error(`Restore test ${testId} step ${step} failed: ${caught?.code ?? caught?.name}`); }
-  const after = !error && step === 'check_health' ? loadTest(testId) : null;
-  if (after?.result === null && after.step === 'check_health') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_running'").run(job.id);
+  const after = error ? null : loadTest(testId);
+  if (after?.result === null && (step === 'check_health' ? after.step === step : !after.started_at)) db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_running'").run(job.id);
   else db.prepare("UPDATE jobs SET status=?,stage=?,finished_at=?,error=? WHERE id=? AND status='test_running'").run(error ? 'failed' : 'completed', error ? 'failed' : 'completed', iso(clock()), error, job.id);
 }
 async function guarded(test, work) {
@@ -269,10 +322,12 @@ function stopped(test, error) {
 const unreachable = error => error?.remoteReported ? plainReason(error.message) : 'The test server could not be reached.';
 async function runStep(test, step) {
   if (step === 'check_space' && !test.started_at) {
-    const at = clock();
+    const at = clock(), blocked = waitOf(test);
+    if (blocked) { setWaiting(test.id, WAITS[blocked].text); return; }
     try {
       transaction(() => {
         db.prepare("UPDATE restore_tests SET started_at=?,deadline_at=?,step='check_space' WHERE id=? AND started_at IS NULL").run(iso(at), iso(at + test.limits.timeLimitMinutes * 60000), test.id);
+        setWaiting(test.id, null);
       });
     } catch (error) {
       if (/UNIQUE constraint failed: restore_tests\.server_id/.test(error.message)) return;
@@ -329,17 +384,11 @@ const STEP_RUNNERS = {
         conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: copyUnavailableReason(error, sourceTargetId) });
         return;
       }
-      if (error?.code === 'chain_broken') {
-        conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: error.message, checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
-        return;
-      }
-      if (/checksum differs|unable to authenticate|Unsupported backup format|Truncated backup/i.test(String(error?.message))) {
-        transaction(() => {
-          recordVerification(test.backup_id, 'integrity', { status: 'failed', method: 'full package authentication failed during an automatic restore test', testId: test.id }, test.job_id);
-          db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(test.backup_id);
-          audit('worker', 'backup.integrity_failed', test.backup_id, { test: test.id });
-        });
-        conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: 'The backup did not pass authentication (AES-256-GCM and its stored SHA256).', checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
+      if (error?.files || error?.code === 'chain_broken') {
+        const files = error.files ?? [], damaged = files.filter(file => file.state === 'damaged'), failed = damaged.length === files.length;
+        if (failed || damaged.length) recordTestDamage(test, error.backupId, damaged, failed);
+        if (!failed) conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: unreadReason(error) });
+        else conclude(loadTest(test.id), 'failed', { step: 'copy_backup', reason: error.code === 'chain_broken' ? error.message : 'The backup did not pass authentication (AES-256-GCM and its stored SHA256).', checks: [{ name: 'Backup authentic', kind: 'authentic', target: null, status: 'failed', detail: null }] });
         return;
       }
       conclude(loadTest(test.id), 'couldnt_run', { step: 'copy_backup', reason: error?.remoteReported ? plainReason(error.message) : 'The backup could not be copied to the test server.' });
@@ -433,6 +482,7 @@ export async function acknowledgeRestoreTestCleanup(testId, actor) {
 }
 
 export function recoverInterruptedRestoreTests() {
+  watch = id();
   for (const job of db.prepare("SELECT * FROM jobs WHERE type='restore-test' AND status='test_running'").all()) {
     db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Worker interrupted; the restore test cleans up from its journal.',finished_at=? WHERE id=? AND status='test_running'").run(iso(clock()), job.id);
     const { testId, step } = JSON.parse(job.details || '{}');

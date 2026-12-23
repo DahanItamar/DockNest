@@ -44,6 +44,13 @@ export function siteStorageSummary(site){
  return {main:storage.mainTargetId?'Own destination':'Default destination',copies:extra?count(extra,'extra copy','extra copies'):'No extra copies',missing:!!storage.copyMissing};
 }
 
+export function lastPackageLines({onlyPackageBackups=0,unrestorableBackups=0}){
+ const deleted=onlyPackageBackups-unrestorableBackups,lines=[];
+ if(deleted>0)lines.push(count(deleted,'backup')+(deleted===1?' exists':' exist')+' only here and will be lost');
+ if(unrestorableBackups>0)lines.push(count(unrestorableBackups,'backup')+' can no longer be restored without the copies here');
+ return lines;
+}
+
 export function usageLines(usage,size){
  const lines=[];
  if(usage.copies>0)lines.push(count(usage.copies,'copy','copies')+' of '+count(usage.copyBackups,'backup')+' ('+size(usage.bytes)+')');
@@ -51,7 +58,7 @@ export function usageLines(usage,size){
  else if(usage.copiesDeleting>0)lines.push(count(usage.copiesDeleting,'copy','copies')+' being deleted now');
  const names=list=>(list||[]).map(site=>site.name).join(', ');
  if(usage.copyForSites?.length)lines.push('Extra copy destination for '+count(usage.copyForSites.length,'app')+': '+names(usage.copyForSites));
- if(usage.onlyPackageBackups>0)lines.push(count(usage.onlyPackageBackups,'backup')+(usage.onlyPackageBackups===1?' exists':' exist')+' only here and will be lost');
+ lines.push(...lastPackageLines(usage));
  if(usage.isDefault)lines.push('This is the default destination.');
  if(usage.mainBackups>0)lines.push(usage.mainBackups===1?'1 backup keeps its main copy here':count(usage.mainBackups,'backup')+' keep their main copy here');
  if(usage.recoveryKits>0)lines.push(count(usage.recoveryKits,'recovery kit')+' stored here');

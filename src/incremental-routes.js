@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { db, id, audit, parse, transaction } from './db.js';
 import { requireAdmin, requireRecentAuth } from './auth.js';
 import { statFile, openRead } from './storage.js';
-import { packagePath } from './artifact-journal.js';
+import { goodPath } from './artifact-journal.js';
 import { discardIncrementalState, busySite, enqueueBackup } from './engine.js';
 import { incrementalSettings, updateIncrementalSettings, applyIncrementalSettings, loadChain, verifyChainLinks, inChain, ChainError, FULL_REASONS } from './incremental.js';
 
@@ -82,10 +82,10 @@ incrementalRoutes.get('/backups/:id/chain-download', async (req, res, next) => {
       const chain = verifyChainLinks(loadChain(req.params.id));
       if (!inChain(chain)) throw Object.assign(new Error('This backup is not part of an incremental chain. Use Download.'), { status: 409, publicCode: 'not_incremental' });
       for (const member of chain) {
-        if (member.verified !== 1 || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
+        if (!goodPath(member) || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
         const lease = id(); db.prepare('INSERT INTO downloads VALUES (?,?,?)').run(lease, member.id, Date.now() + 120000); leases.push(lease);
       }
-      return chain.map(member => ({ ...member, path: packagePath(member) }));
+      return chain.map(member => ({ ...member, path: goodPath(member) }));
     });
   } catch (error) { return next(error.code === 'chain_broken' ? Object.assign(error, { status: 409 }) : error); }
   const refresh = setInterval(() => { for (const lease of leases) db.prepare('UPDATE downloads SET expires_at=? WHERE id=?').run(Date.now() + 120000, lease); }, 30000);

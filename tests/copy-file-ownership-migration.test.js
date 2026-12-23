@@ -52,7 +52,7 @@ test('a v35 database marks only copy files DockNest wrote as its own, adds the i
   assert.deepEqual(owned(db), { conflict: [0, null, null], damaged: [1, null, null], missing: [0, null, null], retried: [1, null, null], verified: [1, null, null], waiting: [0, null, null] });
   assert.deepEqual(db.prepare('SELECT backup_id,target_id,path,status,last_error,delete_state,next_attempt_at FROM backup_copies ORDER BY target_id').all().map(row => ({ ...row })), rows);
   const added = schema(db).map(row => row.name).filter(name => !before.some(row => row.name === name)).sort();
-  assert.deepEqual(added, ['backups_path', 'boot_recovery_servers', 'maintenance_designs', 'maintenance_designs_logo', 'maintenance_logos', 'restore_tests_site_result']);
+  assert.deepEqual(added, ['backup_verification_history_backup', 'backup_verification_real_checks', 'backups_path', 'boot_recovery_servers', 'maintenance_designs', 'maintenance_designs_logo', 'maintenance_logos', 'restore_tests_site_result']);
   for (const row of before.filter(row => row.name !== 'backup_copies')) assert.deepEqual(schema(db).find(item => item.name === row.name), row, `${row.name} keeps its definition`);
   db.prepare("UPDATE backup_copies SET file_owned=0 WHERE target_id='verified'").run();
   ours.up(db);

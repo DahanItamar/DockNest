@@ -1,8 +1,10 @@
 import { Client } from 'ssh2';
 import { Transform } from 'node:stream';
+import { createReadStream } from 'node:fs';
 import { open } from './crypto.js';
 import { sftpWriteStream } from './sftp-streams.js';
 import { sftpReadStream } from './sftp-read-stream.js';
+import { openSftp } from './sftp-session.js';
 import { pipeline } from 'node:stream/promises';
 import { helperSource } from './helper-bundle.js';
 import { prepareHelper, auditSudo } from './nas/run.js';
@@ -10,7 +12,7 @@ import { identityFor } from './nas/command.js';
 export function connect(server,{keepaliveInterval=10000,keepaliveCountMax=10}={}) {
   return new Promise((resolve,reject)=>{
     const client=new Client();let hostKeyRejected=false;
-    client.on('error',error=>reject(hostKeyRejected&&error&&typeof error==='object'?Object.assign(error,{hostKeyRejected}):error)).once('ready',()=>resolve(client));
+    client.on('error',error=>reject(hostKeyRejected&&error&&typeof error==='object'?Object.assign(error,{hostKeyRejected}):error)).once('ready',()=>resolve(client)).once('close',()=>reject(Object.assign(new Error('The server closed the connection before sign-in finished'),{code:'ECONNRESET'})));
     if (!/^[a-f0-9]{64}$/i.test(server.host_key||'')) return reject(new Error('A verified SHA256 SSH host-key fingerprint is required'));
     client.connect({host:server.host,port:server.port||22,username:server.username,
       privateKey:open(server.private_key),hostHash:'sha256',hostVerifier:hash=>{const ok=hash.toLowerCase()===server.host_key.toLowerCase();hostKeyRejected=!ok;return ok;},readyTimeout:15000,keepaliveInterval,keepaliveCountMax});
@@ -52,17 +54,13 @@ const viaHelper=server=>identityFor(server).identity==='sudo';
 export async function download(server,remotePath,output,onProgress=null) {
  if(viaHelper(server))return (await import('./nas/stage-io.js')).helperDownload(server,remotePath,output,onProgress);
  const client=await connect(server);
- try {return await new Promise((resolve,reject)=>client.sftp((err,sftp)=>{
-  if(err)return reject(err);
-  const input=sftpReadStream(sftp,remotePath);
-  if(onProgress){
-   let done=0,total=null;sftp.stat(remotePath,(error,stats)=>{if(!error)total=stats.size;onProgress({done,total});});
-   const counter=new Transform({transform(chunk,_e,cb){done+=chunk.length;onProgress({done,total});cb(null,chunk);},flush(cb){onProgress({done,total,final:true});cb();}});
-   import('node:stream/promises').then(({pipeline})=>pipeline(input,counter,output)).then(resolve,reject);
-   return;
-  }
-  import('node:stream/promises').then(({pipeline})=>pipeline(input,output)).then(resolve,reject);
- }));} finally{client.end();}
+ try {
+  const sftp=await openSftp(client),input=sftpReadStream(sftp,remotePath);
+  if(!onProgress)return await pipeline(input,output);
+  let done=0,total=null;sftp.stat(remotePath,(error,stats)=>{if(!error)total=stats.size;onProgress({done,total});});
+  const counter=new Transform({transform(chunk,_e,cb){done+=chunk.length;onProgress({done,total});cb(null,chunk);},flush(cb){onProgress({done,total,final:true});cb();}});
+  await pipeline(input,counter,output);
+ } finally{client.end();}
 }
 
 export async function remoteCaptureStream(server,request,output,onStage=()=>{},onDiagnostic=()=>{},onProgress=()=>{},options={}) {
@@ -104,19 +102,10 @@ export async function remoteCaptureStream(server,request,output,onStage=()=>{},o
 export async function upload(server,localPath,remotePath) {
  if(viaHelper(server))return (await import('./nas/stage-io.js')).helperUploadFile(server,localPath,remotePath);
  const client=await connect(server);
- try{return await new Promise((resolve,reject)=>client.sftp((err,sftp)=>{
-  if(err)return reject(err);
-  import('node:stream/promises').then(async({pipeline})=>{
-   const {createReadStream}=await import('node:fs');
-   await pipeline(createReadStream(localPath),sftpWriteStream(sftp,remotePath));
-  }).then(resolve,reject);
- }));}finally{client.end();}
+ try{const sftp=await openSftp(client);await pipeline(createReadStream(localPath),sftpWriteStream(sftp,remotePath));}finally{client.end();}
 }
 export async function uploadStream(server,input,remotePath) {
  if(viaHelper(server))return (await import('./nas/stage-io.js')).helperUpload(server,input,remotePath);
  const client=await connect(server);
- try{return await new Promise((resolve,reject)=>client.sftp((error,sftp)=>{
-  if(error)return reject(error);
-  import('node:stream/promises').then(({pipeline})=>pipeline(input,sftpWriteStream(sftp,remotePath))).then(resolve,reject);
- }));}finally{client.end();}
+ try{const sftp=await openSftp(client);await pipeline(input,sftpWriteStream(sftp,remotePath));}finally{client.end();}
 }

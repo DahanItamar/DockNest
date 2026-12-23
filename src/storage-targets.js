@@ -224,7 +224,7 @@ storageTargets.post('/:id/folder/confirm',requireRecentAuth,rateLimit('storage-f
 storageTargets.post('/:id/copies/delete',requireRecentAuth,(req,res)=>{
  const target=knownTarget(req),data=z.object({includePinned:z.boolean().default(false),includeLastPackages:z.boolean().default(false)}).parse(req.body??{});
  try{res.status(202).json(requestDestinationCopyDeletion(target.id,data,req.user.id));}
- catch(error){if(error.code==='pinned_copies')return res.status(409).json({error:error.message,code:error.code,pinned:error.pinned});if(error.code==='last_packages')return res.status(409).json({error:error.message,code:error.code,lastPackages:error.lastPackages});throw error;}
+ catch(error){if(error.code==='pinned_copies')return res.status(409).json({error:error.message,code:error.code,pinned:error.pinned});if(error.code==='last_packages')return res.status(409).json({error:error.message,code:error.code,lastPackages:error.lastPackages,unrestorableBackups:error.unrestorableBackups});throw error;}
 });
 const probes=new Map();
 const probeWaitMs=()=>process.env.NODE_ENV==='test'&&/^\d{1,6}$/.test(process.env.DOCKNEST_TEST_PROBE_WAIT_MS??'')?Number(process.env.DOCKNEST_TEST_PROBE_WAIT_MS):25_000;

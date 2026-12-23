@@ -27,6 +27,9 @@ function copyChoices(siteId, saved) {
   return ids.map(targetId => { const target = targetSummary(targetId); return { targetId, name: target?.name ?? 'Removed destination', mode: target?.mode ?? null }; });
 }
 
+const waitingText = test => test.result === null && !test.started_at ? db.prepare("SELECT detail FROM restore_test_steps WHERE test_id=? AND step='check_space'").get(test.id)?.detail ?? null : null;
+const activeView = test => test ? { id: test.id, state: testState(test), step: test.step ?? 'check_space', waiting: waitingText(test) } : null;
+
 export function cardFor(siteId, { cursor, backupId } = {}) {
   const last = db.prepare('SELECT * FROM restore_tests WHERE site_id=? AND result IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1').get(siteId);
   const active = db.prepare("SELECT * FROM restore_tests WHERE site_id=? AND (result IS NULL OR cleanup='pending') ORDER BY created_at DESC,id DESC LIMIT 1").get(siteId);
@@ -40,7 +43,7 @@ export function cardFor(siteId, { cursor, backupId } = {}) {
     settings,
     copyTargets: copyChoices(siteId, settings.sourceTargetId),
     last: last ? { id: last.id, result: last.result, finishedAt: last.finished_at, restoreSeconds: last.restore_seconds, recovery: recoveryBySite(siteId).get(siteId) ?? null, internet: !!parse(last.limits, {}).internet, failedStep: last.failed_step, reason: last.reason, serverName: serverName(last.server_id), source: sourceOf(parse(last.limits, {}), parse(last.progress, {})) } : null,
-    active: active ? { id: active.id, state: testState(active), step: active.step ?? 'check_space' } : null,
+    active: activeView(active),
     items: page.map(row => ({ recoverySeconds: recovery.get(row.id) ?? null, id: row.id, backupId: row.backup_id, backupCapturedAt: row.backup_captured_at, trigger: row.trigger, result: row.result, finishedAt: row.finished_at, restoreSeconds: row.restore_seconds })),
     next: rows.length > PAGE ? Buffer.from(JSON.stringify([end.created_at, end.id])).toString('base64url') : null,
   };
@@ -61,7 +64,7 @@ export function summaryFor() {
     const row = last.get(id), running = active.get(id);
     out[id] = {
       last: row ? { id: row.id, result: row.result, finishedAt: row.finished_at, restoreSeconds: row.restore_seconds, recovery: recovery.get(id) ?? null, failedStep: row.failed_step, reason: row.reason, serverName: names.get(row.server_id) ?? null } : null,
-      active: running ? { id: running.id, state: testState(running), step: running.step ?? 'check_space' } : null,
+      active: activeView(running),
     };
   }
   return { sites: out };

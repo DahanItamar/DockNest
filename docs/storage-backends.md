@@ -29,6 +29,8 @@ Recovery after a crash re-authenticates whichever file exists before adopting it
 ## SFTP
 
 - Writes use exclusive create (`wx`, mode 0600) and are synced with `fsync@openssh.com`. Connecting fails if the server does not support it.
+- When the server drops the connection, or gives no answer for five minutes, the operation ends with an error and is not
+  waited for any longer. A slow server that keeps answering is not cut off.
 - Publication is an atomic SFTP rename. SFTP cannot sync directories, so whether a rename survives power loss depends on the storage server.
 - The backup folder and each folder above it are created when missing. A server that answers "permission denied" for a folder that already exists (a NAS share root, such as UGOS Pro) is accepted once DockNest has checked that folder is a real directory; the connection test then checks it can write there. A folder above the backup folder that the account may pass through but not inspect is accepted only when the server's realpath of the backup folder equals the path you entered, so no symlink can hide in it. The backup folder itself must always be inspectable. The Linux integration suite (`scripts/integration-sftp-layouts.js`) checks this on real OpenSSH with a chrooted non-root account whose share root belongs to root: the test, a backup and a restore pass in its own subfolder, and a folder it cannot create or write to fails with those messages.
 - The SSH key is the private key file pasted whole, without a passphrase: OpenSSH (`BEGIN OPENSSH PRIVATE KEY`), PEM or PuTTY format, Ed25519, ECDSA or RSA. A key that has a passphrase, a `.pub` file, or a key whose line breaks were lost is refused before DockNest connects, with a message naming the problem.
@@ -288,13 +290,16 @@ Design: [backup-copies.md](backup-copies.md). How 2.11.0 implements it:
   `backup.copy_gave_up`; they name the destination, never credentials.
 - **Retention.** Each destination keeps its own number of backups; a pin keeps a backup on every destination. If a
   destination uses Object Lock, only its copy waits for the lock to end.
-- **Restore from a copy.** Restore uses the main copy. If it is missing or fails authentication, DockNest uses the first
+- **Restore from a copy.** Restore uses the main copy. If it cannot be read or fails authentication, DockNest uses the first
   verified copy that authenticates (newest first) and says which destination it used in the job and the audit log. You
   can also choose a copy directly. A copy that fails authentication is never restored from.
+  When no file could be authenticated, nothing is restored, and the error says whether a storage could not be read or the
+  backup is damaged.
 - **Removing a destination.** A destination that still holds copies, main packages or recovery kits, is the default, or
   is used by an app cannot be removed. The Storage page shows how many copies and offers "Delete these copies". If some
   backups exist only on that destination, deleting asks for an extra confirmation (request flag `includeLastPackages`) because it deletes
-  those backups.
+  those backups. The same confirmation names backups that stay listed but can no longer be restored: those whose main
+  package is damaged or not verified and whose last good copy is there, and the backups that build on them.
 
 ## Verification status
 

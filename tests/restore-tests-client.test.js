@@ -9,6 +9,7 @@ import {
   runError,
   pollDelay
 } from '../web/restore-tests/restore-tests-client.js';
+import { summaryOf } from '../web/restore-tests/model.js';
 
 test('saveSettings changes REVERIFY_REQUIRED to REAUTH_REQUIRED', async () => {
   const original = Object.assign(new Error('Verify again'), {
@@ -126,4 +127,9 @@ test('pollDelay polls every 5 seconds only while a test is active', () => {
   assert.equal(pollDelay({ a: { last: null, active: null } }), 30000);
   assert.equal(pollDelay({}), 30000);
   assert.equal(pollDelay(null), 30000);
+});
+
+test('a test that waits is shown as waiting, not as running', () => {
+  assert.deepEqual(summaryOf({ active: { id: 't', state: 'queued', waiting: 'Waiting for other jobs to finish.' } }), { kind: 'active', label: 'Waiting', state: 'queued' });
+  assert.equal(summaryOf({ active: { id: 't', state: 'running', waiting: null } }).label, 'Testing now');
 });
