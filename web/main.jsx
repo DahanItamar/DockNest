@@ -16,6 +16,7 @@ import {reportTag} from './nas/nas.js';
 import './style.css';
 import {Brand,BrandIcon,ThemeProvider,ThemeToggle} from './brand.jsx';
 import {Dashboard} from './dashboard.jsx';
+import {withBackupStates} from './backup-states.js';
 import {Servers} from './servers.jsx';
 import {ServerWizard} from './server-wizard.jsx';
 import {ServerDetails} from './server-details.jsx';
@@ -198,7 +199,7 @@ function exitEnrollment(){history.replaceState(null,'',location.pathname+locatio
 useEffect(()=>{const change=()=>{setEnrollToken(location.hash.match(/^#\/enroll\/([A-Za-z0-9_-]{43})$/)?.[1]||null);setSetupPageOpen(location.hash==='#/setup');setLoc(n=>n+1);};addEventListener('hashchange',change);addEventListener('popstate',change);return()=>{removeEventListener('hashchange',change);removeEventListener('popstate',change)};},[]);
 const loadAuth=()=>api('/auth/status').then(r=>{csrf=r.csrfToken||'';setAuth({...r,clockOffset:r.serverTime?new Date(r.serverTime).getTime()-Date.now():0});}).catch(e=>setError(e.message));
 useEffect(()=>{loadAuth();},[]);
-async function refresh(){try{const r=await api('/state');setState(r);setError('');}catch(e){if(e.status===401){clearSession('Your session ended or access was revoked. Sign in again.');}else setError(e.message);}}
+async function refresh(){try{const r=await api('/state');setState(withBackupStates(r));setError('');}catch(e){if(e.status===401){clearSession('Your session ended or access was revoked. Sign in again.');}else setError(e.message);}}
 useEffect(()=>{if(!auth?.authenticated||locked)return;refresh();const id=setInterval(refresh,5000);return()=>clearInterval(id);},[auth?.authenticated,locked]);
 const seenNotes=useRef(null);
 useEffect(()=>{const summary=state?.notifications;if(!summary)return;const {fresh,seen}=freshSince(seenNotes.current,summary.recent||[]);seenNotes.current=seen;for(const item of fresh)toasts.push(toastOf(item))},[state?.notifications]);

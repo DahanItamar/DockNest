@@ -22,4 +22,5 @@
 .map-root .map-lines .link.dim{opacity:.35}
 .map-root .map-lines .link.lit{stroke:var(--accent);stroke-width:2.5}
 .map-root .map-list li p.lk-line{display:flex;flex:0 0 100%;gap:6px;align-items:center;margin:0;padding-left:30px;color:var(--text-secondary)}
+.map-root .map-list li p.lk-line.warn{color:var(--warning)}
 .map-root .map-canvas.impact :is(.map-server,.map-site,.map-storage,.map-alert,.map-docknest,.map-dnode):not(.lit){opacity:var(--dn-map-dim-opacity)}
