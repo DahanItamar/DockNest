@@ -193,7 +193,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const show=()=>{opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});setPanel(p)};
   if((panel?.kind===p.kind&&panel.id===p.id)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
  }
- function closePanel(back=true){keepNote(()=>{setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0)})}
+ function closePanel(back=true){keepNote(()=>{const from=document.activeElement;setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>{if([from,document.body].includes(document.activeElement))opener.current?.focus?.()},0)})}
  useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
  const toggleGroup=id=>{setGview(v=>toggleCollapsed(v,id));setSel(null)};
  const [shFlow,setShFlow]=useState(null),shClient=useMemo(()=>createSelfHealClient(api||(()=>Promise.reject(new Error('Self-heal is not available.')))),[api]);

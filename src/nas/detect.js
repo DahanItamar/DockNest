@@ -39,7 +39,7 @@ export function parseDockerVersion(text) {
   return match ? { major: Number(match[1]), minor: Number(match[2]), text: match[0].trim() } : null;
 }
 
-const read = async (run, path) => { const out = await run(['cat', '--', path]).catch(() => null); return out?.code === 0 ? String(out.stdout).slice(0, 8192) : null; };
+const read = async (run, path) => { const out = await run(['cat', '--', path]); return out?.code === 0 ? String(out.stdout).slice(0, 8192) : null; };
 
 export async function looksLikeSynology(run) {
   return (await read(run, '/etc/synoinfo.conf')) !== null && (await read(run, '/etc.defaults/VERSION')) !== null;
@@ -53,19 +53,19 @@ export async function detectNas(run, { synology = false, unraid: unraidOn = fals
   if (await looksLikeSynology(run)) return synology ? { kind: 'synology', version: parseSynologyVersion(await read(run, '/etc.defaults/VERSION')) } : null;
   const truenas = parseTrueNasVersion(await read(run, '/etc/version'));
   if (truenas) {
-    const midclt = await run(['test', '-x', '/usr/bin/midclt']).catch(() => null);
+    const midclt = await run(['test', '-x', '/usr/bin/midclt']);
     if (midclt?.code === 0) return { kind: 'truenas', version: truenas === 'unknown' ? null : truenas };
   }
   return null;
 }
 
 export async function pythonFacts(run) {
-  const out = await run(['python3', '-c', 'import sys;print(sys.version_info[0],sys.version_info[1])']).catch(() => null);
+  const out = await run(['python3', '-c', 'import sys;print(sys.version_info[0],sys.version_info[1])']);
   return out?.code === 0 ? parsePython(out.stdout) : null;
 }
 export async function dockerFacts(run) {
   for (const binary of ['docker', '/usr/local/bin/docker']) {
-    const out = await run([binary, 'version', '--format', '{{.Server.Version}}']).catch(() => null);
+    const out = await run([binary, 'version', '--format', '{{.Server.Version}}']);
     if (out?.code === 0) { const parsed = parseDockerVersion(out.stdout); if (parsed) return { ...parsed, binary }; }
   }
   return null;
@@ -82,16 +82,16 @@ export function chooseStagingBase(kind, { cache = false, volume = null, pools = 
 }
 export async function stagingFacts(run, kind) {
   if (kind === 'unraid') {
-    const cache = (await run(['test', '-d', '/mnt/cache']).catch(() => null))?.code === 0;
+    const cache = (await run(['test', '-d', '/mnt/cache']))?.code === 0;
     return chooseStagingBase(kind, { cache });
   }
   if (kind === 'synology') {
-    const listing = await run(['ls', '-1', '--', '/']).catch(() => null);
+    const listing = await run(['ls', '-1', '--', '/']);
     const volume = String(listing?.stdout ?? '').split('\n').map(line => line.trim()).filter(line => /^volume\d{1,2}$/.test(line)).sort()[0];
     return chooseStagingBase(kind, { volume });
   }
   if (kind === 'truenas') {
-    const listing = await run(['ls', '-1', '--', '/mnt']).catch(() => null);
+    const listing = await run(['ls', '-1', '--', '/mnt']);
     return chooseStagingBase(kind, { pools: String(listing?.stdout ?? '').split('\n').map(line => line.trim()) });
   }
   return null;

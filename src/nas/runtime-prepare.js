@@ -67,6 +67,7 @@ export async function prepareRuntime(server, request, options = {}, { connect, m
   const client = await connect(server), stop = () => client.destroy();
   options.signal?.addEventListener('abort', stop, { once: true });
   try {
+    options.signal?.throwIfAborted();
     const run = makeRunner(client);
     const key = server.id ?? null;
     let known = key ? ready.get(key) : null;

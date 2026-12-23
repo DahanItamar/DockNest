@@ -5,7 +5,7 @@ import { emit } from '../alerts/delivery.js';
 import { hasForeignRuntime } from '../runtime.js';
 import { heldByPerson } from '../maintenance/state.js';
 import { nothingSent } from '../lost-connection.js';
-import { CONTAINER, CONTAINER_ID, STATUSES, KEEP_DAYS, TRANSIENT, RETRYABLE, REASONS, reasonText, timing } from './limits.js';
+import { CONTAINER, CONTAINER_ID, STATUSES, KEEP_DAYS, TRANSIENT, RETRYABLE, UNKNOWN, REASONS, reasonText, timing } from './limits.js';
 
 export const healClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: timer => clearTimeout(timer) };
 export const healTransport = { remote: (server, request) => transport.remote(server, request) };
@@ -29,6 +29,8 @@ function record(event) {
   return row;
 }
 const restartsSince = (siteId, container, sinceMs) => db.prepare(`SELECT COUNT(*) AS n,MAX(at) AS last,MIN(at) AS first FROM self_heal_events WHERE site_id=? AND container=? AND at>? AND (kind IN ('restarted','restart_failed') OR (kind='skipped' AND reason IN (${[...RETRYABLE].map(() => '?').join(',')})))`).get(siteId, container, iso(sinceMs), ...RETRYABLE);
+const knownRestart = (siteId, container, sinceMs) => Boolean(db.prepare(`SELECT 1 FROM self_heal_events WHERE site_id=? AND container=? AND at>? AND (kind='restarted' OR (kind='restart_failed' AND reason NOT IN (${UNKNOWN.map(() => '?').join(',')})))`).get(siteId, container, iso(sinceMs), ...UNKNOWN));
+const auditUnknown = (siteId, container, job, reason) => audit(ACTOR, 'self_heal.unconfirmed', siteId, { container, job, reason });
 const settleEnds = (siteId, nowMs) => { const last = db.prepare("SELECT MAX(finished_at) AS at FROM jobs WHERE site_id=? AND type NOT IN ('self-heal','restore-test','domain-check','maintenance') AND finished_at IS NOT NULL").get(siteId)?.at; return last ? Date.parse(last) + timing.settleMs - nowMs : 0; };
 const activeHealJob = (siteId, container) => db.prepare("SELECT id FROM jobs WHERE site_id=? AND type='self-heal' AND status IN ('heal_queued','heal_running') AND json_extract(details,'$.container')=?").get(siteId, container);
 const siteNames = siteId => db.prepare('SELECT s.name AS site,s.server_id,v.name AS server FROM sites s JOIN servers v ON v.id=s.server_id WHERE s.id=?').get(siteId);
@@ -179,14 +181,18 @@ export async function executeHealJob(job) {
     if (!CONTAINER.test(container ?? '') || !CONTAINER_ID.test(containerId ?? '')) throw Object.assign(new Error('invalid'), { invalid: true });
     result = await healTransport.remote(server, { operation: 'self-heal-restart', siteKey: site.id, name: container, project: details.project ?? null, service: details.service ?? null, containerId, maintenanceDirectory: site.config.maintenance?.directory ?? null });
   } catch (error) {
-    const reason = error.invalid ? 'unavailable' : nothingSent(error) ? 'unreachable' : 'unconfirmed', unconfirmed = reason === 'unconfirmed';
-    transaction(() => { if (finishHeal(job.id, 'failed', 'failed', { ...details, outcome: unconfirmed ? 'failed' : 'skipped', reason }, REASONS[reason])) record({ ...base, kind: unconfirmed ? 'restart_failed' : 'skipped', reason }); });
+    const reason = error.invalid ? 'unavailable' : nothingSent(error) ? 'unreachable' : error.remoteReported ? 'not_started' : 'unconfirmed', unconfirmed = reason === 'unconfirmed';
+    transaction(() => {
+      if (!finishHeal(job.id, 'failed', 'failed', { ...details, outcome: unconfirmed ? 'failed' : 'skipped', reason }, REASONS[reason])) return;
+      record({ ...base, kind: unconfirmed ? 'restart_failed' : 'skipped', reason });
+      if (unconfirmed) auditUnknown(site.id, container, job.id, reason);
+    });
     return;
   }
   const nowMs = healClock.now(), outcome = result?.outcome, code = RESULT_CODES.has(result?.code) ? result.code : 'exit_other';
   transaction(() => {
     if (outcome === 'restarted' || outcome === 'failed') {
-      const settings = settingsOf(site.id), first = restartsSince(site.id, container, nowMs - (settings?.window_minutes ?? 60) * 60_000).n === 0;
+      const settings = settingsOf(site.id), first = !knownRestart(site.id, container, nowMs - (settings?.window_minutes ?? 60) * 60_000);
       const failed = outcome === 'failed';
       if (!finishHeal(job.id, failed ? 'failed' : 'completed', failed ? 'failed' : 'completed', { ...details, outcome, ...(failed ? { reason: code } : {}) }, failed ? reasonText(code) : null)) return;
       const row = record({ ...base, kind: failed ? 'restart_failed' : 'restarted', reason: failed ? code : null });
@@ -209,6 +215,7 @@ export function recoverInterruptedHeals() {
       if (db.prepare("UPDATE jobs SET status='failed',stage='failed',finished_at=?,error=? WHERE id=? AND status='heal_running'").run(iso(healClock.now()), REASONS.interrupted, job.id).changes !== 1) return;
       const serverId = db.prepare('SELECT server_id FROM sites WHERE id=?').get(job.site_id)?.server_id ?? '';
       if (CONTAINER.test(details.container ?? '')) record({ siteId: job.site_id, serverId, container: details.container, containerId: CONTAINER_ID.test(details.containerId ?? '') ? details.containerId : null, kind: 'restart_failed', reason: 'interrupted', jobId: job.id });
+      auditUnknown(job.site_id, details.container ?? null, job.id, 'interrupted');
     });
   }
 }

@@ -128,6 +128,10 @@ test('preparing the runtime: a failure means the command itself was not sent, an
   const stop = new AbortController();
   const stopped = await prepareRuntime(nasServer, { operation: 'test' }, { signal: stop.signal }, { connect: async () => client, makeRunner: () => { stop.abort(); throw timedOut; } }).catch(error => error);
   assert.equal(stopped.aborted, true); assert.deepEqual(closed, ['destroy', 'end']);
+  let prepared = 0;
+  const early = new AbortController(), during = { connect: async () => { early.abort(); return client; }, makeRunner: () => { prepared++; throw timedOut; } };
+  for (let round = 0; round < 2; round++) assert.equal((await prepareRuntime(nasServer, { operation: 'test' }, { signal: early.signal }, during).catch(error => error)).aborted, true, 'stopped during or before the sign-in');
+  assert.equal(prepared, 0, 'nothing runs on the server for a step that was already stopped');
 });
 
 test('old runtime removal only touches labelled image IDs other than the current one', async () => {

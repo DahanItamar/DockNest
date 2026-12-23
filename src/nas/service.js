@@ -17,7 +17,10 @@ export function sshRunner(client, { timeoutMs = 15000, maxBytes = 1024 * 1024 } 
       stream.on('data', chunk => { stdout += chunk.toString(); if (stdout.length > maxBytes) { stdout = ''; try { stream.close(); } catch {  } finish({ code: 125, stdout: '' }); } });
       stream.stderr.on('data', () => {});
       stream.once('error', reject);
-      stream.once('close', code => finish({ code: Number.isInteger(code) ? code : 1, stdout }));
+      stream.once('close', (code, signal) => {
+        if (Number.isInteger(code) || signal) return finish({ code: Number.isInteger(code) ? code : 1, stdout });
+        clearTimeout(timer); reject(new Error('The connection to the server was lost before the command finished.'));
+      });
       stream.end();
     });
   });
