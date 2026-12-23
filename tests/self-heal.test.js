@@ -190,7 +190,7 @@ test('restart outcomes: failure counts and alerts as restarted, refusals are ski
   now += 61_000; restartAnswer = () => ({ outcome: 'restarted' }); unhealthy(f); heal.tickSelfHeal(); await work();
   now += 61_000; restartAnswer = () => ({ outcome: 'refused', code: 'not_unhealthy' }); unhealthy(f); heal.tickSelfHeal(); await work();
   now += 61_000; restartAnswer = () => ({ outcome: 'refused', code: 'recreated' }); const recreatedAt = clock(); unhealthy(f); heal.tickSelfHeal(); await work();
-  now += 61_000; restartAnswer = () => { throw new Error('connect ECONNREFUSED 192.0.2.10:22'); }; unhealthy(f); heal.tickSelfHeal(); await work();
+  now += 61_000; restartAnswer = () => { throw Object.assign(new Error('connect ECONNREFUSED 192.0.2.10:22'), { code: 'ECONNREFUSED', level: 'client-socket' }); }; unhealthy(f); heal.tickSelfHeal(); await work();
   now += 61_000; restartAnswer = () => ({ outcome: 'refused', code: 'something-new' }); unhealthy(f); heal.tickSelfHeal(); await work();
   now += 61_000; restartAnswer = () => ({ outcome: 'refused', code: 'cleanup' }); unhealthy(f); heal.tickSelfHeal(); await work();
   assert.match(history(f.siteId).at(-1), /skipped:cleanup$/, 'a running server cleanup is its own reason, not unreachable');
@@ -306,11 +306,31 @@ test('one re-check is scheduled when a wait ends: the settle time, a failed rest
   } finally { heal.healRunner.active = () => false; heal.cancelRechecks(); }
 });
 
+test('a restart whose result was lost counts like one that ran: the gap and the limit hold, and it waits while the stream is down', async () => {
+  const f = fixture('unconfirmed'); enable(f.siteId, { max: 2, window: 10 });
+  const asked = () => restarts.filter(r => r.siteKey === f.siteId).length;
+  restartAnswer = () => { throw Object.assign(new Error('Remote helper failed'), { remoteReported: false, exitCode: null }); };
+  unhealthy(f); heal.tickSelfHeal(); await work();
+  assert.equal(history(f.siteId).at(-1), 'shop-web-1:restart_failed:unconfirmed');
+  now += 30_000; unhealthy(f); heal.tickSelfHeal(); await work();
+  assert.equal(asked(), 1, 'nothing is sent again inside the gap');
+  connectedServers.all = false;
+  try { now += 61_000; heal.tickSelfHeal(); await work(); assert.equal(asked(), 1, 'nothing is sent while the stream is down'); }
+  finally { connectedServers.all = true; }
+  heal.tickSelfHeal(); await work();
+  assert.equal(asked(), 2);
+  now += 61_000; heal.tickSelfHeal(); await work();
+  assert.equal(asked(), 2, 'two unknown results use up a limit of two');
+  assert.equal(history(f.siteId).at(-1), 'shop-web-1:limit_reached:limit');
+  healthy(f);
+  assert.equal(history(f.siteId).at(-1), 'shop-web-1:recovered');
+});
+
 test('an unreachable server is retried only while its stream is connected, so a down server raises no limit or gave_up', async () => {
   const f = fixture('down'); enable(f.siteId, { max: 2, window: 10 });
   connectedServers.all = false;
   try {
-    restartAnswer = () => { throw new Error('connect ETIMEDOUT'); };
+    restartAnswer = () => { throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', level: 'client-socket' }); };
     unhealthy(f); heal.tickSelfHeal(); await work();
     assert.match(history(f.siteId).at(-1), /skipped:unreachable$/);
     for (let round = 0; round < 5; round++) { now += 61_000; heal.tickSelfHeal(); await work(); }

@@ -3,6 +3,7 @@ import { deploymentHeld } from '../deployment-hold.js';
 import { transport, jobRunners, claimHooks, claimJob, siteInfo, movingSite } from '../engine.js';
 import { emit } from '../alerts/delivery.js';
 import { hasForeignRuntime } from '../runtime.js';
+import { nothingSent } from '../lost-connection.js';
 import { CONTAINER, CONTAINER_ID, STATUSES, KEEP_DAYS, TRANSIENT, RETRYABLE, REASONS, reasonText, timing } from './limits.js';
 
 export const healClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: timer => clearTimeout(timer) };
@@ -119,7 +120,7 @@ function tickSite(siteId, nowMs = healClock.now()) {
   for (const row of open) {
     const entry = settings.watched.find(item => item.name === row.container);
     if (!entry || activeHealJob(siteId, row.container)) continue;
-    if (row.kind === 'skipped' && row.reason === 'unreachable' && !healRunner.serverConnected(serverId)) continue;
+    if (['unreachable', 'unconfirmed'].includes(row.reason) && !healRunner.serverConnected(serverId)) continue;
     transaction(() => {
       const latest = latestOf(siteId, row.container);
       if (!wantsRestart(latest) || latest.id !== row.id) return;
@@ -181,8 +182,8 @@ export async function executeHealJob(job) {
     if (!CONTAINER.test(container ?? '') || !CONTAINER_ID.test(containerId ?? '')) throw Object.assign(new Error('invalid'), { invalid: true });
     result = await healTransport.remote(server, { operation: 'self-heal-restart', siteKey: site.id, name: container, project: details.project ?? null, service: details.service ?? null, containerId, maintenanceDirectory: site.config.maintenance?.directory ?? null });
   } catch (error) {
-    const reason = error.invalid ? 'unavailable' : 'unreachable';
-    transaction(() => { if (finishHeal(job.id, 'failed', 'failed', { ...details, outcome: 'skipped', reason }, REASONS[reason])) record({ ...base, kind: 'skipped', reason }); });
+    const reason = error.invalid ? 'unavailable' : nothingSent(error) ? 'unreachable' : 'unconfirmed', unconfirmed = reason === 'unconfirmed';
+    transaction(() => { if (finishHeal(job.id, 'failed', 'failed', { ...details, outcome: unconfirmed ? 'failed' : 'skipped', reason }, REASONS[reason])) record({ ...base, kind: unconfirmed ? 'restart_failed' : 'skipped', reason }); });
     return;
   }
   const nowMs = healClock.now(), outcome = result?.outcome, code = RESULT_CODES.has(result?.code) ? result.code : 'exit_other';

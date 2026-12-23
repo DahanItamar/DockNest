@@ -33,6 +33,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The captions of the Storage summary cards are shown in full.
 - Boot recovery: an install that was interrupted or ran out of disk space no longer blocks every later install on that server, and a failed install keeps the previous copy.
 - Safe Edit: a key file cut short by a crash or a full disk on the server no longer makes every later edit on that server fail.
+- Self-heal: when the connection is lost after a restart was sent, the history says the result is unknown and the restart may have run. Before, it said the restart was skipped because the server could not be reached. Such a try still counts toward the restart limit. Long reasons in the history are shown in full, also on a phone.
+- Server cleanup: when the connection is lost after a cleanup was sent, DockNest says that some items may already have been removed and asks you to scan again. The Audit log says the same. Before, it said the server could not be reached and recorded that nothing was removed. A cleanup that DockNest refuses because it cannot tell what to keep now gives that reason, and the Audit log no longer calls a refused cleanup "Server cleaned up".
 - Boot recovery is no longer shown as installed on the new server after a move. It counts only on the server it was installed on, and switching the move back shows it again. When DockNest cannot prove which server an earlier install was made on, it reports the install as unproven and outdated until you install it again.
 - `scripts/upgrade.sh`: when an earlier upgrade stopped halfway and left its lock behind, the message now says so, shows how to check that no upgrade is running, and names the folders to remove.
 

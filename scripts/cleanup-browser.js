@@ -148,5 +148,27 @@ try {
     assert.equal(await card.locator('.sc-group').count(), 0);
     await context.close();
   }
-  console.log('Server cleanup passed: scan, grouped preview, kept reasons, group left out, confirm dialog, result with skipped item, busy, unreachable, empty, expired preview, light and dark, 390 px phone.');
+  const unsure = 'Some items may already have been removed. Scan again to see what is left.';
+  for (const [label, viewport, colorScheme, clean] of [
+    ['light', wide, 'light', () => ({ status: 502, json: { error: 'DockNest did not get the result of the cleanup on Production. ' + unsure, code: 'CLEANUP_UNCONFIRMED' } })],
+    ['dark', wide, 'dark', () => ({ status: 504, body: '<html>Gateway timeout</html>', contentType: 'text/html' })],
+    ['phone', { width: 390, height: 844 }, 'light', () => ({ status: 502, json: { error: 'DockNest did not get the result of the cleanup on Production. ' + unsure, code: 'CLEANUP_UNCONFIRMED' } })],
+  ]) {
+    const { context, page, card } = await openStorage(viewport, colorScheme, { clean });
+    await card.getByRole('button', { name: 'Scan', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sc-group').length === 4);
+    await card.getByRole('button', { name: 'Clean up', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Clean up Production?' }).getByRole('button', { name: 'Clean up' }).click();
+    const panel = card.locator('.alert-panel.alert-warning'); await panel.waitFor();
+    assert.match(await panel.innerText(), /Cleanup result unknown[\s\S]*Some items may already have been removed\. Scan again to see what is left\./, label);
+    assert.doesNotMatch(await card.innerText(), /did not run|could not reach/, label);
+    assert.equal(await card.locator('.sc-group').count(), 0, label + ': the old preview is gone');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), label + ': no horizontal scroll');
+    if (process.env.SHOTS_DIR) await card.screenshot({ path: join(process.env.SHOTS_DIR, `cleanup-result-unknown-${label}.png`) });
+    await panel.getByRole('button', { name: 'Scan again' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sc-group').length === 4);
+    assert.equal(await card.locator('.alert-panel').count(), 0, label + ': a new scan clears the message');
+    await context.close();
+  }
+  console.log('Server cleanup passed: scan, grouped preview, kept reasons, group left out, confirm dialog, result with skipped item, busy, unreachable, result unknown, empty, expired preview, light and dark, 390 px phone.');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); }

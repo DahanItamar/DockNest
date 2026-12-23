@@ -60,7 +60,8 @@ When it is unclear who owns something, it stays.
   running clean answers "busy" and is tried again (a rollback is never left stuck); a self-heal restart is recorded as
   "A server cleanup was running" and tried again after its 60 seconds.
 - The clean stops when DockNest stops waiting for it: DockNest keeps the SSH session's input open for the whole clean,
-  and a dropped connection or a stopped DockNest ends the clean on the server.
+  and a dropped connection or a stopped DockNest ends the clean on the server. Some items may already have been removed
+  by then: DockNest shows **Cleanup result unknown**, the Audit log says the same, and a new scan shows what is left.
 - Build cache is the one group cleaned as a whole: DockNest runs `docker builder prune --all --filter until=24h`, so
   BuildKit removes the cache no build is using and that was not used in the last day, including the cache of images
   that still exist. The scan counts the same records (from `docker system df -v`), so what it shows is what a clean
