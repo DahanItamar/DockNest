@@ -196,7 +196,7 @@ export function LaunchFlow({server,api,narrow,onClose}){
 export function LaunchOffer({launch,onRemove}){
  return <section className="hd-section">
   <span className="t-caption">Launched {agoText(launch.launchedAt)}. Removable until {untilText(launch.removeUntil)}.</span>
-  <div><button type="button" onClick={onRemove}>Remove launch</button></div>
+  {onRemove&&<div><button type="button" onClick={onRemove}>Remove launch</button></div>}
  </section>;
 }
 export const offerOpen=launch=>!!launch?.id&&Date.parse(launch.removeUntil)>Date.now();

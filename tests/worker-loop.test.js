@@ -191,16 +191,16 @@ test('an error in a copy still ends the loop, and a drain signal stops the ticks
  await runWorkerLoop(slow);assert.deepEqual([finished,late],[true,0]);
 });
 test('one failed tick during a copy is tried again; an error that repeats ends the loop after the copy',async()=>{
- const run=async failing=>{
+ const run=async(failing,enough)=>{
   let stopping=false,copying=false,ticks=0,finished=false;const {steps}=loopSteps(()=>!stopping,async()=>{});steps.tickMs=5;
   steps.tick=()=>{if(copying&&failing(++ticks))throw new Error('database is locked');};
-  steps.claimCopy=()=>({id:'slow'});steps.executeCopy=async()=>{copying=true;await new Promise(done=>setTimeout(done,150));copying=false;finished=true;stopping=true;};
+  steps.claimCopy=()=>({id:'slow'});steps.executeCopy=async()=>{copying=true;await until(()=>ticks>=enough);await new Promise(done=>setTimeout(done,20));copying=false;finished=true;stopping=true;};
   const error=await runWorkerLoop(steps).then(()=>null,caught=>caught.message);
   return {error,ticks,finished};
  };
- const once=await run(tick=>tick===1);assert.deepEqual([once.error,once.finished],[null,true]);assert.ok(once.ticks>3,'the ticks go on');
- const apart=await run(tick=>tick%2===1);assert.equal(apart.error,null,'failures with good ticks in between do not add up');
- const always=await run(()=>true);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
+ const once=await run(tick=>tick===1,4);assert.deepEqual([once.error,once.finished],[null,true]);
+ const apart=await run(tick=>tick%2===1,6);assert.equal(apart.error,null,'failures with good ticks in between do not add up');
+ const always=await run(()=>true,3);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
 });
 test('with a free lane one failed tick is tried again; three in a row end the loop after the running job',async()=>{
  const run=async failing=>{

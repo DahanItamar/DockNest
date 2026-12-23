@@ -113,6 +113,10 @@ its pre-upgrade snapshot, revokes every API token. Make new tokens after a resto
 | `423` | | DockNest is locked for an update. Try again later. |
 | `429` | `RATE_LIMITED`, `TOKEN_RATE_LIMITED`, `TOO_MANY_TESTS` | Too many requests; wait for the `Retry-After` seconds. |
 
+`APP_BUSY` with `"needsRecovery": true` means that the app is locked until a person selects **Review recovery** in
+DockNest. Do not try again by script; the answer stays the same until then. Without that field, the app is only busy and
+a later request can work.
+
 Each token may send 30 requests a minute, refused ones included, and start 12 runs an hour. Restore tests also keep their usual daily limit
 per app. One address may send 20 wrong tokens in 15 minutes before it is blocked for a while; a valid token from the
 same address keeps working.

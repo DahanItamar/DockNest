@@ -148,7 +148,7 @@ const syncDirectory = async directory => {
 export async function readiness(options) { const attrs = await shared('stat', await baseFolder(options)); if (!attrs.isDirectory()) throw folderMissing(); }
 export async function makeDirectory(options, value) { await mkdir(await place(options, value, true), { recursive: true, mode: 0o700 }); }
 export async function statFolder(options, value) { const attrs = await shared('stat', await place(options, value)); if (!attrs.isDirectory()) throw new Error('Storage folder missing'); }
-export async function statFile(options, value) { const attrs = await shared('stat', await place(options, value)); if (!attrs.isFile()) throw new Error('Backup path is not a file'); return attrs; }
+export async function statFile(options, value, reading) { const file = await place(options, value), attrs = await shared(reading?.bigint ? 'exact stat' : 'stat', file, () => folderReads.stat(file, reading)); if (!attrs.isFile()) throw new Error('Backup path is not a file'); return attrs; }
 export async function openRead(options, value, { start, end } = {}) {
   if ((start !== undefined && (!Number.isSafeInteger(start) || start < 0)) || (end !== undefined && (!Number.isSafeInteger(end) || end < (start || 0)))) throw new Error('Invalid folder read range');
   return createReadStream(await place(options, value), { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) });
