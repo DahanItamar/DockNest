@@ -60,13 +60,16 @@ test('recoverable and at risk name the backup, its place and each risk', () => {
   assert.deepEqual(linesOf(row('recoverable', 'kept'), { now }), ['Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.']);
   assert.deepEqual(linesOf(row('recoverable', 'kept', { recovery: { stale: true } }), { now }), ['Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago, not recent.']);
   assert.deepEqual(linesOf(row('recoverable', 'kept'), { storage: true, now }), ['Another backup is on Main S3, from 4 hours ago.']);
-  assert.equal(risk('locked_lost'), 'This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.');
+  assert.equal(risk('locked_lost'), 'This app needs recovery first, and that needs the server that is down. If the server is gone for good, open Backups and choose Restore to another server in the menu of a backup.');
+  assert.equal(linesOf(row('atRisk', 'kept', { risks: [{ code: 'locked_lost' }] }), { now, admin: false })[1], 'This app needs recovery first, and that needs the server that is down. If the server is gone for good, ask an administrator to restore it to another server.');
+  assert.equal(linesOf(row('unknown', 'unrecorded', { risks: [{ code: 'locked_lost' }] }), { now, admin: false })[1], 'This app needs recovery first, and that needs the server that is down. If the server is gone for good, ask an administrator to restore it to another server.');
+  assert.equal(risk('stuck_lost'), 'This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.');
   assert.equal(risk('locked'), 'This app needs recovery first. DockNest cannot restore it until you review the recovery.');
   assert.equal(risk('editing'), 'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.');
   assert.equal(risk('editing_lost'), 'A Safe Edit of this app is still open, and that needs the server that is down. Until then, DockNest cannot restore it.');
   assert.equal(risk('waiting'), 'A job of this app cannot start because a problem on a server needs your review. Until that is done, DockNest cannot restore it.');
   assert.equal(risk('fixed_ip'), 'This app uses a fixed IP address, so DockNest cannot restore it automatically.');
-  assert.equal(risk('needs_refused', 'Ledger'), 'Needs Ledger, which DockNest cannot restore.');
+  assert.equal(risk('needs_refused', 'Ledger'), 'Needs Ledger, which DockNest cannot restore right now.');
   assert.equal(risk('needs_doubtful', 'Ledger'), 'Needs Ledger, which may not work after a restore.');
   assert.equal(risk('needs_unknown', 'Ledger'), 'Needs Ledger, and DockNest does not know whether Ledger can be restored.');
   assert.deepEqual(linesOf(row('unknown', 'kept', { risks: [{ code: 'needs_unknown', name: 'Ledger' }] }), { now }), ['Backed up 4 hours ago. Kept on Main S3.', 'Needs Ledger, and DockNest does not know whether Ledger can be restored.']);

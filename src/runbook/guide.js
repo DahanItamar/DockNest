@@ -72,7 +72,7 @@ function storageLogin(storage) {
 
 function restoreSteps(app, byHand) {
   const { backup } = app, otherwise = condition => (byHand ? ` ${condition}, use ${byHand}.` : '');
-  const open = ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, ...(app.locked ? [`Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.${otherwise('If it does not')}`] : [])];
+  const open = ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, ...(app.locked ? [`Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.${backup && app.restorableElsewhere ? ' If the server is gone for good, skip the review: an administrator opens the menu of the backup named below and chooses Restore to another server.' : ''}${otherwise(backup && app.restorableElsewhere ? 'If DockNest refuses that too' : 'If it does not')}`] : [])];
   if (!backup) return [...(app.locked ? open : []), ...(app.unusable ? ['None of its backups can be used now: each one is missing, damaged or not verified.', 'If the app still runs, make a new backup.', 'If it does not, run the storage check on the Storage page, then open this guide again.'] : ['Make a backup first: there is none yet.'])];
   return [
     ...open,
@@ -97,7 +97,7 @@ function appPage(app, inventory, { include, version, reveal }) {
     ...(include.appNotes && app.note ? { note: { text: cleanBlock(app.note.text), reviewBy: app.note.reviewBy ? formatDate(app.note.reviewBy) : null, reviewDue: app.note.reviewDue } } : {}),
     ...(include.logins && app.loginNote ? { loginNote: app.loginNote } : {}),
     works: { steps: works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
-    down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.', 'If DockNest says that the app needs recovery and its server is gone for good, an administrator opens the menu of the newest backup under Backups and chooses Restore to another server.'],
+    down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.', 'If DockNest says that the app needs recovery and its server is gone for good, an administrator opens the menu of a backup under Backups and chooses Restore to another server.'],
     restore: {
       steps: restoreSteps(app, independent && (include.commands ? 'the steps without DockNest below' : 'the expert guide below')),
       ...(backup && !independent ? { note: backup.chainBroken ? 'This backup needs earlier backups of its chain that are not on a storage destination listed in this guide, so only DockNest can restore it.' : 'This backup is not on a storage destination listed in this guide, so only DockNest can restore it.' } : {}),

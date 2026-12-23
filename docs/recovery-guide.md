@@ -45,7 +45,10 @@ no backup can be used, the guide says so.
 the ones marked as needed for a restore must be put back first, the others are listed for your information.
 
 **An app that needs recovery.** DockNest refuses to restore it until someone finishes **Review recovery**, which needs the
-server to answer. The steps start with that and point to the steps without DockNest for when the server does not answer.
+server to answer. The steps start with that. When a backup locked the app and the server is gone for good, an
+administrator can choose **Restore to another server** instead; see
+[independent recovery](independent-recovery.md#a-locked-app-whose-server-is-gone). For other cases the steps point to the
+steps without DockNest.
 
 **Honest wording.** An app reads **Verified** only when that backup passed an automatic restore test, with the
 date and whether the test used the main backup or the off-site copy. Otherwise it reads **Backed up, not tested yet**,

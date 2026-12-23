@@ -667,6 +667,8 @@ test('the API never calls an app recoverable while it needs recovery', async () 
   const locked = app('locked'), restored = app('restored'), moved = app('test lock'), admin = session('admin'), operator = session('operator'), url = `/impact?kind=server&id=${lost}`;
   lockApp(locked); lockApp(restored, { type: 'restore', details: { targetServerId: home } }); lockApp(moved, { type: 'restore-test' });
   for (const ask of [admin, operator]) assert.deepEqual([await riskAt(ask, url, locked), await riskAt(ask, url, restored), await riskAt(ask, url, moved)], [['atRisk', 'kept', 'locked_lost', 1], ['atRisk', 'kept', 'locked', 1], ['recoverable', 'kept', 1]]);
+  const moving = app('move lock'), both = app('two locks'); lockApp(moving, { details: { moveId: 'm' } }); lockApp(both); lockApp(both, { type: 'restore', details: { targetServerId: lost } });
+  for (const siteId of [moving, both]) assert.equal((await riskAt(admin, url, siteId))[2], 'stuck_lost', 'only the lock of a backup can be restored elsewhere');
   assert.deepEqual(await riskAt(admin, `/impact?kind=storage&id=${nas}`, locked), ['atRisk', 'kept', 'locked', 1]);
 });
 

@@ -15,10 +15,10 @@ try{
  for(const width of [1440,390]){
   const phone=width===390,page=await browser.newPage({viewport:{width,height:phone?844:1100},reducedMotion:'reduce'}),errors=[],sent=[];
   const state={servers,sites:[site('shop',NAME),site('blog','Blog')],policies:[],audit:[],storage:{used:0,total:1e12},backups:[backup(BACKUP,'shop'),backup('backup-blog','blog')],jobs:[lock],backupStates:{shop:appState(lock),blog:appState(null)}};
-  let role='admin',answer,release,connection='ok';
+  let role='admin',answer,release,connection='ok',progress={};
   const MOCKS={
    'auth/status':()=>({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+3600000}}),
-   'auth/activity':()=>({json:{}}),'updates/progress':()=>({json:{}}),state:()=>({json:state}),'restore-tests/summary':()=>({json:{sites:[]}}),'storage-checks':()=>({json:idleStorageCheck}),
+   'auth/activity':()=>({json:{}}),'updates/progress':()=>({json:progress}),state:()=>({json:state}),'restore-tests/summary':()=>({json:{sites:[]}}),'storage-checks':()=>({json:idleStorageCheck}),
    [`backups/${BACKUP}/restore-plan`]:()=>({json:{plan:{serverId:'spare',mode:'new-copy',mappings:{},executable:true,blockers:[],warnings:[]},sources:[],source:null,...(connection===null?{}:{connection})}}),
    [`backups/${BACKUP}/restore`]:async()=>{await new Promise(resolve=>{release=resolve;});return answer;},
   };
@@ -77,10 +77,17 @@ try{
   assert.equal(await confirm.isChecked(),true,'the first confirmation stays');assert.equal(await second.isChecked(),false);assert.equal(await doubt.count(),1);
   if(shots)for(const theme of ['light','dark']){await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);await second.scrollIntoViewIfNeeded();await page.screenshot({path:`${shots}/dialog-second-${theme}-${width}.png`,animations:'disabled'});}
   const before=sent.length;await go.click();assert.equal(sent.length,before,'nothing is sent without the second confirmation');await second.check();
+  answer={status:409,json:{error:REFUSED}};await go.click();await dialog.getByRole('button',{name:'Checking…'}).waitFor();
+  progress={active:true,state:'installing',events:[]};await page.evaluate(()=>dispatchEvent(new Event('docknest:locked')));
+  await page.getByRole('heading',{name:/^Updating DockNest/}).waitFor();assert.equal(await dialog.count(),0,'an update lock covers the dialog');
+  release();progress={active:false,state:'idle',events:[]};await confirm.waitFor({timeout:12000});
+  assert.equal(await page.getByRole('dialog').count(),1);await go.waitFor();assert.equal(await go.isEnabled(),true,'the check does not hang after the lock');
+  assert.equal(await confirm.isChecked(),false,'after an update lock every confirmation is given again');assert.equal(await second.count(),1);
+  const held=sent.length;await field.fill(NAME);await go.click();assert.equal(sent.length,held);await confirm.check();await second.check();
   answer={status:202,json:{id:'job-restore',restoreId:'restore'}};await go.click();
   await dialog.getByRole('button',{name:'Checking…'}).waitFor();release();await dialog.waitFor({state:'detached'});
   const requests=sent.filter(([name])=>name.endsWith('/restore')).map(([,body])=>body);
-  assert.equal(requests.length,3);assert.deepEqual(requests.map(body=>body.connectionUnproven),[undefined,undefined,true]);
+  assert.equal(requests.length,4);assert.deepEqual(requests.map(body=>body.connectionUnproven),[undefined,undefined,true,true]);
   for(const body of requests)assert.deepEqual([body.oldServerGone,body.confirmation,body.plan.serverId],[true,NAME,'spare']);
 
   state.backupStates.shop=appState(lock,{restoredCopy:{serverId:'spare',at:iso(5)}});await library();

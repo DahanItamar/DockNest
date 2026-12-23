@@ -114,8 +114,9 @@ export async function verifyRecovery(job){
 function siteInfo(siteId){const site=parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId));if(!site)throw new Error('App not found');const server=db.prepare('SELECT * FROM servers WHERE id=?').get(site.server_id);if(!server)throw new Error('Server not found');site.config.maintenance={required:site.config.maintenanceRequired!==false,directory:'/var/lib/docker-backup-manager/maintenance/'+site.id,publicUrl:site.config.domains?.[0]?'https://'+site.config.domains[0]:'',healthUrl:site.config.healthUrl||'',...site.config.maintenance};return {site,server};}
 function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required')").get(siteId);}
 export const busySite=siteId=>Boolean(busy(siteId));
-export const recoveryJobs=siteId=>db.prepare("SELECT type,CASE WHEN type='restore' AND json_valid(details) THEN json_extract(details,'$.targetServerId') END AS targetServerId FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").all(siteId);
+export const recoveryJobs=siteId=>db.prepare("SELECT type,CASE WHEN type='restore' AND json_valid(details) THEN json_extract(details,'$.targetServerId') END AS targetServerId,CASE WHEN json_valid(details) THEN json_extract(details,'$.moveId') END AS moveId FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").all(siteId);
 export const lockedSite=siteId=>recoveryJobs(siteId).length>0;
+export const restorableLocks=locks=>locks.length>0&&locks.every(lock=>lock.type==='backup'&&!lock.moveId);
 export const needsRecovery=(name='This app')=>`${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`;
 export function requireNoRecovery(siteId){if(lockedSite(siteId))throw Object.assign(new Error(needsRecovery()),{status:409,code:'SITE_NEEDS_RECOVERY',publicCode:'SITE_NEEDS_RECOVERY'});}
 const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();

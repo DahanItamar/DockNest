@@ -11,7 +11,7 @@ import { keysView } from '../keys-safe/padlock.js';
 import { recoveryBySite } from '../restore-tests/views.js';
 import { loadChain, verifyChainLinks, ChainError } from '../incremental.js';
 import { goodPath, verifiedCopies } from '../artifact-journal.js';
-import { excludedFrom, lockedSite } from '../engine.js';
+import { excludedFrom, recoveryJobs, restorableLocks } from '../engine.js';
 import { notesByApp } from '../app-notes.js';
 
 const json = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
@@ -95,6 +95,7 @@ export function loadInventory({ logins = false, digestOnly = false } = {}) {
   const times = recoveryBySite(), appNotes = notesByApp();
   const apps = db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at,id').all().map(parse).filter(site => serverById.has(site.server_id)).map(site => {
     const config = site.config ?? {}, policy = db.prepare('SELECT enabled,schedule,timezone FROM policies WHERE site_id=?').get(site.id);
+    const locks = recoveryJobs(site.id);
     const test = db.prepare('SELECT result,finished_at FROM restore_tests WHERE site_id=? AND result IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1').get(site.id);
     return {
       id: site.id, name: site.name, serverId: site.server_id, kind: config.kind === 'static' ? 'static' : config.composeFiles?.length ? 'compose' : 'container',
@@ -106,7 +107,7 @@ export function loadInventory({ logins = false, digestOnly = false } = {}) {
       schedule: policy ? { enabled: Boolean(policy.enabled), schedule: policy.schedule, timezone: policy.timezone } : null,
       lastTest: test ? { result: test.result, finishedAt: test.finished_at } : null,
       recoveryTime: times.has(site.id) ? (({ seconds, provenAt, stale, mayBeLow }) => ({ seconds, provenAt, stale, mayBeLow }))(times.get(site.id)) : null,
-      ...(digestOnly ? {} : { ...newestUsable(site.id), locked: lockedSite(site.id), ...appKeys(site.id) }),
+      ...(digestOnly ? {} : { ...newestUsable(site.id), locked: locks.length > 0, restorableElsewhere: restorableLocks(locks), ...appKeys(site.id) }),
       ...(appNotes.has(site.id) ? { note: appNotes.get(site.id) } : {}),
       hasLoginNote: noted.has(site.id), ...(logins && notes.has(site.id) ? { loginNote: notes.get(site.id) } : {}),
     };

@@ -305,9 +305,11 @@ test('a locked app: the steps with DockNest start with the review it needs', asy
   assert.deepEqual((await pageOf(siteId)).restore.steps, ['Open DockNest and sign in.', 'Open Apps and choose Locked.', 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.', 'Make a backup first: there is none yet.']);
   backup(siteId, [{ name: '/locked', image: 'app:1', mounts: [] }], '2026-11-18T03:00:00.000Z');
   const steps = (await pageOf(siteId)).restore.steps;
-  assert.equal(steps[2], 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer. If it does not, use the steps without DockNest below.');
+  assert.equal(steps[2], 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer. If the server is gone for good, skip the review: an administrator opens the menu of the backup named below and chooses Restore to another server. If DockNest refuses that too, use the steps without DockNest below.');
   assert.ok(steps.findIndex(text => text.startsWith('Choose Restore')) > 2);
-  assert.match((await pageOf(siteId, { include: { commands: false } })).restore.steps[2], /If it does not, use the expert guide below\.$/);
+  assert.match((await pageOf(siteId, { include: { commands: false } })).restore.steps[2], /If DockNest refuses that too, use the expert guide below\.$/);
+  db.prepare("UPDATE jobs SET type='restore' WHERE site_id=? AND status='recovery_required'").run(siteId);
+  assert.match((await pageOf(siteId)).restore.steps[2], /The review needs the server to answer\. If it does not, use the steps without DockNest below\.$/, 'an interrupted restore cannot be restored elsewhere');
   db.prepare("UPDATE jobs SET status='failed' WHERE site_id=? AND status='recovery_required'").run(siteId);
   assert.ok(!(await pageOf(siteId)).restore.steps.some(text => text.includes('Review recovery')));
   retire(siteId);

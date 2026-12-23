@@ -4,7 +4,7 @@ import { PACKAGE_CHECK_METHOD } from '../migrations.js';
 import { targetIdOfPath, effectiveMainTargetId, siteCopyTargets } from '../site-storage.js';
 import { isRemoteFile } from '../storage.js';
 import { linkOf, verifyChainLinks } from '../incremental.js';
-import { editingSite, needsExternalStorage, recoveryJobs } from '../engine.js';
+import { editingSite, needsExternalStorage, recoveryJobs, restorableLocks } from '../engine.js';
 import { siteJobLocked } from '../job-claim.js';
 import { RESTORE_REFUSALS, restoreOutcome } from '../restore-outcome.js';
 import { neverRestores } from '../runtime.js';
@@ -155,13 +155,13 @@ export function keyMissing(siteId, members) {
   return !keys.every(holdsKey);
 }
 
-export const REFUSED = new Set(['locked_lost', 'locked', 'waiting', 'editing_lost', 'editing', 'external_storage', 'unsupported', 'moving', ...RESTORE_REFUSALS]);
+export const REFUSED = new Set(['locked_lost', 'stuck_lost', 'locked', 'waiting', 'editing_lost', 'editing', 'external_storage', 'unsupported', 'moving', ...RESTORE_REFUSALS]);
 export const DOUBTFUL = new Set(['test_failed', 'key_missing']);
 const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime','$.automaticRestore') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
 export function refusals(app, { backup, members }, lostServers) {
   const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime, recorded] = JSON.parse(found), locks = recoveryJobs(app.id), edit = editingSite(app.id), outcome = restoreOutcome(recorded);
   const refused = [
-    locks.length > 0 && (locks.some(lock => lostServers.includes(lock.targetServerId ?? app.serverId)) ? 'locked_lost' : 'locked'),
+    locks.length > 0 && (locks.some(lock => lostServers.includes(lock.targetServerId ?? app.serverId)) ? (restorableLocks(locks) ? 'locked_lost' : 'stuck_lost') : 'locked'),
     siteJobLocked(app.id) && 'waiting',
     edit && (lostServers.includes(edit.server_id) ? 'editing_lost' : 'editing'),
     needsExternalStorage({ excludedPaths, backupPlan: { coverage: { excludedPaths: planned } } }) && 'external_storage',
