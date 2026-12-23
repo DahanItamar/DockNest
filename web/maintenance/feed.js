@@ -1,8 +1,8 @@
-import {checksDue,isOpen,publishRun} from './model.js';
+import {checksDue,inheritedDesign,isOpen,publishRun} from './model.js';
 
 export const POLL_MS=2000;
 export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(run,ms)=>{const timer=setTimeout(run,ms);return()=>clearTimeout(timer)}}){
- let state={apps:null,designs:null,clients:[],custom:[],error:'',designsError:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,runFrom=0,checked=false,stopped=false;
+ let state={apps:null,designs:null,clients:[],custom:[],error:'',designsError:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,loads=0,runFrom=0,checked=false,stopped=false;
  const listeners=new Set(),jobs=new Map();
  const set=change=>{state={...state,...change};for(const listener of listeners)listener()};
  const expired=error=>{if(error.status!==401)return false;onSessionExpired();return true};
@@ -37,12 +37,45 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   plan();
  }
  async function reloadDesigns(){
+  const mine=++loads;
   set({designsError:''});
   try{
    const [designs,clients,{designs:custom}]=await Promise.all([client.designs(),client.clients(),client.custom()]);
-   if(!stopped)set({designs,clients,custom});
-  }catch(error){if(!stopped&&!expired(error))set({designsError:error.message})}
+   if(!stopped&&mine===loads)set({designs,clients,custom});
+  }catch(error){if(!stopped&&!expired(error)&&mine===loads)set({designsError:error.message})}
  }
+ function keep(change){
+  loads++;
+  const {designs,custom}={...state,...change(state)};
+  const apps=designs.apps.map(app=>{
+   if(designs.own.some(item=>item.scope==='app'&&item.id===app.id))return {...app,source:'app',clientId:null,clientsDiffer:false};
+   const {source,client:owner,clientsDiffer}=inheritedDesign(app.id,{...designs,clients:state.clients});
+   return {...app,source,clientId:owner?.id??null,clientsDiffer};
+  });
+  set({designs:{...designs,apps},custom});
+ }
+ const others=(designs,key)=>designs.own.filter(item=>item.scope+'/'+item.id!==key);
+ const keepCustom=design=>keep(({custom})=>({custom:custom.some(item=>item.id===design.id)?custom.map(item=>item.id===design.id?design:item):[...custom,design]}));
+ const saving={
+  ...client,
+  save:async(key,wanted)=>{
+   const answer=await client.save(key,wanted),[scope,id]=key.split('/');
+   keep(({designs})=>({designs:key==='shared'?{...designs,shared:answer.design}:{...designs,own:[...others(designs,key),{scope,id,design:answer.design}]}}));
+   return answer;
+  },
+  remove:async key=>{await client.remove(key);keep(({designs})=>({designs:{...designs,own:others(designs,key)}}))},
+  addCustom:async wanted=>{const design=await client.addCustom(wanted);keepCustom(design);return design},
+  changeCustom:async(designId,wanted)=>{const design=await client.changeCustom(designId,wanted);keepCustom(design);return design},
+  addHtml:async wanted=>{const answer=await client.addHtml(wanted);keepCustom(answer.design);return answer},
+  changeHtml:async(designId,wanted)=>{const answer=await client.changeHtml(designId,wanted);keepCustom(answer.design);return answer},
+  removeCustom:async designId=>{
+   await client.removeCustom(designId);
+   keep(({designs,custom})=>{
+    const base=custom.find(item=>item.id===designId)?.base,left=design=>design.custom===designId?{...design,custom:null,template:base??design.template}:design;
+    return {custom:custom.filter(item=>item.id!==designId),designs:{...designs,shared:left(designs.shared),own:designs.own.map(item=>({...item,design:left(item.design)}))}};
+   });
+  },
+ };
  const reload=()=>Promise.all([refresh(),reloadDesigns()]);
  async function act(request){
   let result;
@@ -51,6 +84,7 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   return result;
  }
  return {
+  client:saving,
   snapshot:()=>state,
   subscribe:listener=>{listeners.add(listener);return()=>listeners.delete(listener)},
   start:()=>{stopped=false;return reload()},

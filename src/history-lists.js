@@ -23,10 +23,11 @@ export function backupFilters(query) {
   if (siteId) { filters.push('site_id=?'); values.push(siteId); }
   if (chainId) { filters.push('id IN (SELECT backup_id FROM backup_chain_links WHERE chain_id=?)'); values.push(chainId); }
   if (search.length) {
-    const sites = db.prepare('SELECT id,name FROM sites').all(), shown = shownDates(timeZone);
+    const sites = db.prepare('SELECT id,name FROM sites').all(), shown = shownDates(timeZone), isDate = word => word.includes('/');
+    const dates = search.some(isDate) ? db.prepare('SELECT id,captured_at FROM backups').all().map(backup => ({ id: backup.id, date: shown(backup.captured_at) })) : [];
     for (const word of search) {
       const named = sites.filter(site => site.name.toLowerCase().includes(word)).map(site => site.id);
-      const dated = word.includes('/') ? db.prepare('SELECT id,captured_at FROM backups').all().filter(backup => shown(backup.captured_at).includes(word)).map(backup => backup.id) : [];
+      const dated = isDate(word) ? dates.filter(backup => backup.date.includes(word)).map(backup => backup.id) : [];
       filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)) OR id IN (SELECT value FROM json_each(?)))');
       values.push(word, word, word, JSON.stringify(named), JSON.stringify(dated));
     }

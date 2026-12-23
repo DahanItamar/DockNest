@@ -26,8 +26,8 @@ function Loading(){
 const activeJob=(jobs,siteId)=>jobs.find(job=>(job.siteId??job.site_id)===siteId&&job.type!=='maintenance'&&!['completed','failed','cancelled','skipped','queued'].includes(job.status));
 
 export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onSessionExpired}){
- const client=useMemo(()=>createMaintenanceClient(api),[]),canAct=user?.role==='admin'||user?.role==='operator',admin=user?.role==='admin';
- const [feed]=useState(()=>createMaintenanceFeed(client,{canAct,onSessionExpired}));
+ const canAct=user?.role==='admin'||user?.role==='operator',admin=user?.role==='admin';
+ const [feed]=useState(()=>createMaintenanceFeed(createMaintenanceClient(api),{canAct,onSessionExpired})),client=feed.client;
  const state=useSyncExternalStore(feed.subscribe,feed.snapshot);
  useEffect(()=>{feed.start();return()=>feed.stop()},[feed]);
  const [tab,setTab]=useState('apps'),[selected,setSelected]=useState(null),[publishing,setPublishing]=useState(false),narrow=useNarrow();

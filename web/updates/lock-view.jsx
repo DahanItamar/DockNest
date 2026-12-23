@@ -26,7 +26,8 @@ function Details({statuses,to,from}){
  return <details className="more"><summary><IconChevronDown size={16} aria-hidden="true"/>Show details</summary>{STAGES.map(stage=>{const phases=stage.phases.filter(p=>PHASES.includes(p));return <div key={stage.id}><h3 className="stage-h">{stage.name}</h3><ul className="phases">{phases.map(ph=>{const st=statuses[ph]||'pending';return <li key={ph} className={st}><span className="pi" aria-hidden="true">{st==='complete'?<IconCheck size={16}/>:st==='failed'?<IconX size={16}/>:st==='current'?<IconRefresh size={16} className="dn-spin"/>:<IconMinus size={16}/>}</span><span className="label">{PHASE_LABEL[ph](to,from)}</span><span className="state">{PHASE_STATE[st]}</span></li>})}</ul></div>})}</details>;
 }
 
-export function LockView({api,reason,unsaved,onExit,onRetry}){
+export function reloadUpdated(version){try{if(version)sessionStorage.setItem(UPDATED_KEY,version)}catch{}location.reload()}
+export function LockView({api,reason,unsaved,onExit,onContinue,onRetry}){
  const client=useMemo(()=>createUpdatesClient(api),[api]);
  const [p,setP]=useState(null),[final,setFinal]=useState(null),[offline,setOffline]=useState(false),[answered,setAnswered]=useState(null),[admin,setAdmin]=useState(false);
  const [reqId,setReqId]=useState(null),[ack,setAck]=useState({busy:false,error:''}),[now,setNow]=useState(Date.now()),[from,setFrom]=useState(null),[schema,setSchema]=useState({from:null,to:null}),[retry,setRetry]=useState(null);
@@ -71,7 +72,6 @@ export function LockView({api,reason,unsaved,onExit,onRetry}){
  useEffect(()=>{const previous=document.title;document.title=heading+' - DockNest';return()=>{document.title=previous}},[heading]);
  useEffect(()=>{h1.current?.focus()},[view]);
  async function acknowledge(){setAck({busy:true,error:''});try{await client.acknowledge(reqId);setAck({busy:false,error:''})}catch(e){setAck({busy:false,error:e.message||'The record could not be closed.'})}}
- function reload(){try{if(to)sessionStorage.setItem(UPDATED_KEY,to)}catch{}location.reload()}
  const schemaText=Number.isInteger(schema.from)&&Number.isInteger(schema.to)&&schema.from!==schema.to?` (schema v${schema.from} to v${schema.to})`:'';
  const retryReason=retry&&!retry.can?`Updates to ${toText} are blocked until a server operator confirms on the DockNest host.`:null;
  return <div className="progress-view" data-view={view}>
@@ -102,8 +102,8 @@ export function LockView({api,reason,unsaved,onExit,onRetry}){
    {ack.error&&<AlertPanel variant="error">{ack.error}</AlertPanel>}
    {track&&<Details statuses={statuses} to={toText} from={fromText}/>}
    <div className="progress-actions">
-    {view==='succeeded'&&unsaved&&<button type="button" className="primary" onClick={onExit}>Back to DockNest</button>}
-    {view==='succeeded'&&<button type="button" className={unsaved?'':'primary'} onClick={reload}>Reload DockNest</button>}
+    {view==='succeeded'&&unsaved&&<button type="button" className="primary" onClick={()=>onContinue(to)}>Back to DockNest</button>}
+    {view==='succeeded'&&<button type="button" className={unsaved?'':'primary'} onClick={()=>reloadUpdated(to)}>Reload DockNest</button>}
     {(view==='rolled_back'||view==='not_changed'||view==='lost')&&<button type="button" className={view==='rolled_back'&&admin?'':'primary'} onClick={onExit}>Back to DockNest</button>}
     {view==='rolled_back'&&admin&&<button type="button" className="primary" aria-disabled={!retry?.can||undefined} aria-describedby={retryReason?'lock-retry-reason':undefined} onClick={()=>{if(retry?.can)onRetry({requestId:reqId})}}>Retry update</button>}
     {admin&&REPORT_VIEWS.includes(view)&&<UpdateReportButton client={client} role={admin?'admin':null} view={view} version={from} progress={p} lastPhase={lastPhase.current}/>}

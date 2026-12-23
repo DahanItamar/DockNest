@@ -53,7 +53,7 @@ export function AppPanel({entry,view,designsFailed,admin,serverId,feed,client,Mo
    {failure?.action==='on'&&!app.job&&<AlertPanel title={name+' was not turned on'} onDismiss={onDismiss}>{failure.error}</AlertPanel>}
    {bare?<div className="mt-open-body"><span className="mt-dot big" aria-hidden="true">{statik?<Minus size={32}/>:<Wrench size={32}/>}</span><b>{statik?'Static sites have no maintenance page':app.setupError?'The setup did not finish':'DockNest sets this app up once'}</b>
      <p>{statik?'Visitors get the files directly.':app.setupError?row.notes[0]?.text:admin?'It changes the server’s nginx settings, tests them, and undoes the change if the test fails.':'An administrator can set it up.'}</p></div>
-    :!view?designsFailed||<EmptyState tone="loading" title="Loading designs"/>:<Visitor bounded={!onBack} view={view} device={device} domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'} title={'What visitors see on '+name}/>}
+    :<>{designsFailed}{!view?!designsFailed&&<EmptyState tone="loading" title="Loading designs"/>:<Visitor bounded={!onBack} view={view} device={device} domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'} title={'What visitors see on '+name}/>}</>}
    {app.status==='unknown'&&<p className="mt-glass-note">This is the current design. It may not be on the server.</p>}
   </div>
   <footer className="mt-bar">

@@ -9,8 +9,8 @@ export function shownDates(timeZone) {
   return value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? '' : format.format(date); };
 }
 export function findBackups({ backups, apps }, query, timeZone) {
-  const words = searchWords(query), names = new Map(apps.map(app => [app.id, app.name.toLowerCase()])), shown = shownDates(timeZone);
+  const words = searchWords(query), names = new Map(apps.map(app => [app.id, app.name.toLowerCase()])), shown = words.some(word => word.includes('/')) ? shownDates(timeZone) : () => '';
   if (!words.length) return backups;
   if (tooManySearchWords(words)) return [];
-  return backups.filter(backup => { const text = JSON.stringify(backup).toLowerCase(), name = names.get(backup.siteId) ?? ''; return words.every(word => text.includes(word) || name.includes(word) || shown(backup.capturedAt).includes(word)); });
+  return backups.filter(backup => { const text = JSON.stringify(backup).toLowerCase(), name = names.get(backup.siteId) ?? '', date = shown(backup.capturedAt); return words.every(word => text.includes(word) || name.includes(word) || (word.includes('/') && date.includes(word))); });
 }

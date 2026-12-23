@@ -410,6 +410,37 @@ async function textAndBrand(){
  assert.equal(calls.find(call=>call.method==='PUT').body.title,'Back at noon');
  await page.context().close();
 }
+async function saveThenFail(){
+ let fails=false;
+ const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body,data})=>{
+  if(method==='GET'&&path==='/maintenance/designs'&&fails)return {status:500,json:{error:'The server could not complete the request.'}};
+  if(method==='PUT'&&path==='/maintenance/designs/shared'){fails=true;return {json:{design:body}}}
+  if(method==='PUT'&&path.startsWith('/maintenance/custom/')){fails=true;return {json:{design:{...data.custom[0],...body,revision:body.revision+1}}}}
+  return null;
+ }});
+ const failed=page.getByRole('alert').filter({hasText:'The designs could not be loaded'}),title=page.getByLabel('Title',{exact:true}),save=page.getByRole('button',{name:'Save',exact:true});
+ await tab(page,'Text and brand');
+ await title.fill('Back at noon');await save.click();
+ await page.getByText(/^Saved\./).waitFor();await failed.waitFor();
+ assert.equal(await title.inputValue(),'Back at noon','The form holds what was saved');
+ await page.getByLabel('Message').fill('See you then.');await save.click();
+ await page.waitForFunction(()=>document.querySelector('.mt-fields button[type=submit]').disabled);
+ assert.deepEqual(calls.filter(call=>call.method==='PUT').map(call=>call.body.title),['Back at noon','Back at noon'],'The next save keeps the saved title');
+ await tab(page,'Apps');await pick(page,'Booking');await failed.waitFor();
+ assert.equal(await failed.count(),1,'The preview says that the designs were not loaded again');
+ await page.waitForFunction(()=>document.querySelector('iframe[title="What visitors see on Booking"]')?.srcdoc.includes('>Back at noon</h1>'));
+ await accessible(page,'preview with an error');
+ await tab(page,'Designs');
+ await page.getByRole('button',{name:'Edit Evening counter',exact:true}).click();
+ await page.getByLabel('Design name').fill('Morning counter');await page.getByRole('button',{name:'Save design'}).click();
+ await page.getByText(/^Saved/).first().waitFor();
+ await page.locator('.mt-editbar').getByRole('button',{name:'Designs',exact:true}).click();
+ await page.getByRole('button',{name:'Edit Morning counter',exact:true}).click();
+ await page.getByLabel('Design name').fill('Night counter');await page.getByRole('button',{name:'Save design'}).click();
+ await page.getByText(/^Saved/).first().waitFor();
+ assert.deepEqual(calls.filter(call=>call.path.startsWith('/maintenance/custom/')).map(call=>call.body.revision),[1,2],'A saved design is opened as it was saved');
+ await page.context().close();
+}
 async function gallery(){
  const {page}=await open(1440,900);
  await tab(page,'Designs');
@@ -454,6 +485,7 @@ try{
  await htmlImport();
  await htmlDesign();
  await textAndBrand();
+ await saveThenFail();
  await previewBar();
  await layouts();
  assert.deepEqual(errors,[]);
