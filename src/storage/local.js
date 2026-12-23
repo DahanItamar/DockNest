@@ -24,7 +24,7 @@ export async function readiness(){const attrs=await stat(config.backupDir);if(!a
 export const backupDirectory=folders=>path.join(config.backupDir,...folders);
 export const join=(directory,name)=>path.join(directory,name);
 export const makeDirectory=directory=>mkdir(directory,{recursive:true,mode:0o700});
-export async function statFile(file){const value=await localPath(file),attrs=await stat(value);if(!attrs.isFile())throw new Error('Backup path is not a file');return attrs;}
+export async function statFile(file,reading){const value=await localPath(file),attrs=await stat(value,reading);if(!attrs.isFile())throw new Error('Backup path is not a file');return attrs;}
 export async function openRead(file,options={}){return createReadStream(await localPath(file),options);}
 export async function openWrite(file){return createWriteStream(file,{flags:'wx',mode:0o600});}
 export async function syncFile(file){

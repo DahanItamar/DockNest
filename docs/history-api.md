@@ -29,7 +29,7 @@ Query parameters:
 
 * `siteId`: only backups of this app.
 * `chainId`: only backups of this incremental chain.
-* `search`: up to 120 characters. Matches the backup id, the app id, the app name and the capture time in UTC, for example `2026-03-01`.
+* `search`: up to 120 characters. Up to 8 different words, and every word has to match; more words are refused with an error. A word matches the backup id, the app id, the app name and the capture time in UTC, for example `2026-03-01`.
 
 `GET /api/backups/apps` returns `{ "apps": [...] }` with `siteId`, `count`, `bytes` and `latestCapturedAt` for every app that has backups, removed apps included.
 

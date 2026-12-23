@@ -410,6 +410,11 @@ test('Remove launch within 24 hours tears down, archives the site with its backu
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM backups WHERE site_id=?').get(siteId).n, 1, 'backups kept');
   const late = (await admin('POST', `/servers/${server}/launch`, pasted('late.example.com'))).body.launch.id;
   await drive(); finishBackups(db.prepare('SELECT site_id FROM site_launches WHERE id=?').get(late).site_id); await drive();
+  const lock = randomUUID();
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) SELECT ?,site_id,'backup','recovery_required','recovery_required',? FROM site_launches WHERE id=?").run(lock, at(), late);
+  const locked = await admin('POST', `/launches/${late}/remove`, {});
+  assert.deepEqual([locked.status, locked.body.code, locked.body.error], [409, 'SITE_NEEDS_RECOVERY', 'This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.']);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(lock);
   db.prepare('UPDATE site_launches SET remove_until=? WHERE id=?').run(new Date(Date.now() - 1000).toISOString(), late);
   assert.equal((await admin('POST', `/launches/${late}/remove`, {})).body.code, 'REMOVE_EXPIRED');
 });

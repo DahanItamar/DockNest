@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { db } from './db.js';
+import { searchWords, tooManySearchWords, TOO_MANY_SEARCH_WORDS } from '../shared/search-words.js';
 
 export const LISTED_BACKUPS = 1000;
 const LISTED_JOBS = 500;
@@ -16,15 +17,18 @@ export function listedJobs(attentionJobs) {
 }
 
 const reference = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional();
-const backupFilterQuery = z.object({ siteId: reference, chainId: reference, search: z.string().trim().max(120).toLowerCase().optional() });
+const backupFilterQuery = z.object({ siteId: reference, chainId: reference, search: z.string().trim().max(120).transform(searchWords).refine(words => !tooManySearchWords(words), TOO_MANY_SEARCH_WORDS).default([]) });
 export function backupFilters(query) {
   const { siteId, chainId, search } = backupFilterQuery.parse(query), filters = [], values = [];
   if (siteId) { filters.push('site_id=?'); values.push(siteId); }
   if (chainId) { filters.push('id IN (SELECT backup_id FROM backup_chain_links WHERE chain_id=?)'); values.push(chainId); }
-  if (search) {
-    const named = db.prepare('SELECT id,name FROM sites').all().filter(site => site.name.toLowerCase().includes(search)).map(site => site.id);
-    filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)))');
-    values.push(search, search, search, JSON.stringify(named));
+  if (search.length) {
+    const sites = db.prepare('SELECT id,name FROM sites').all();
+    for (const word of search) {
+      const named = sites.filter(site => site.name.toLowerCase().includes(word)).map(site => site.id);
+      filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)))');
+      values.push(word, word, word, JSON.stringify(named));
+    }
   }
   return { filters, values };
 }

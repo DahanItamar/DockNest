@@ -16,7 +16,7 @@ const storage = await import('../src/storage.js');
 const { COPY_ERRORS, retryCopy, copyPathProblem, copyFileHooks, recoverInterruptedCopies, packagePath } = await import('../src/artifact-journal.js');
 const { maintainCopies, executeCopy, copyHooks, retainCopies } = await import('../src/backup-copies.js');
 const { enforceLimits } = await import('../src/storage-limit.js');
-const { folderState } = await import('../src/storage/folder.js');
+const { folderState, folderReads } = await import('../src/storage/folder.js');
 const { sameLocation, copyPathFor, updateSiteStorage } = await import('../src/site-storage.js');
 const { listenAllowed } = await import('./listen-allowed.js');
 const server = await listenAllowed(app);
@@ -230,7 +230,7 @@ const forgotten = backupId => db.prepare("SELECT detail FROM audit_events WHERE 
 test('the same device and inode count as the same file even when size or change time read differently', async () => {
   const { main, linked, pathOn } = await linkedPair('Stale cache');
   const adopted = await backupOn(main), recorded = await backupOn(main);
-  const stale = async file => { const attrs = await storage.statFile(file); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino, size: attrs.size + 1, mtimeMs: attrs.mtimeMs + 60_000 } : attrs; };
+  const stale = async (file, reading) => { const attrs = await storage.statFile(file, reading); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino, size: attrs.size + 1n, mtimeMs: attrs.mtimeMs + 60_000n } : attrs; };
   await withHooks({ stat: stale }, async () => {
     copyOf(adopted, linked, pathOn(adopted), { status: 'copying', owned: false });
     assert.equal((await executeCopy(jobOn(adopted, linked), verify)).reason, 'same_destination');
@@ -242,11 +242,19 @@ test('the same device and inode count as the same file even when size or change 
   for (const backupId of [adopted, recorded]) assert.equal(await readFile(main.file(backupId + '.enc'), 'utf8'), 'backup');
 });
 
+test('two files whose numbers differ only past the exact range of a JavaScript number are not taken for one file', async () => {
+  const main = await folderTarget('Large numbers main'), spare = await folderTarget('Large numbers copy');
+  const backupId = await backupOn(main), real = folderReads.stat, number = file => 2n ** 60n + (file.startsWith(main.disk) ? 1n : 2n);
+  copyOf(backupId, spare.targetId, `${spare.prefix}/docknest/BACKUP/site/${backupId}.enc`, { status: 'copying', owned: false }); await writeFile(spare.file(backupId + '.enc'), 'backup');
+  folderReads.stat = async (file, reading) => { const attrs = await real(file, reading); return Object.assign(attrs, reading?.bigint ? { dev: 7n, ino: number(file) } : { dev: 7, ino: Number(number(file)) }); };
+  try { assert.equal((await executeCopy(jobOn(backupId, spare.targetId), verify)).status, 'verified'); } finally { folderReads.stat = real; }
+});
+
 test('a copy that is the main file under another name is renamed, found to take the main backup with it, put back and forgotten', async () => {
   const { main, linked, pathOn } = await linkedPair('Alias');
   const backupId = await backupOn(main);
   copyOf(backupId, linked, pathOn(backupId));
-  const blind = async file => { const attrs = await storage.statFile(file); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino + 1 } : attrs; };
+  const blind = async (file, reading) => { const attrs = await storage.statFile(file, reading); return file.startsWith('folder:' + linked + ':') ? { ...attrs, dev: attrs.dev, ino: attrs.ino + 1n } : attrs; };
   await withHooks({ stat: blind }, async () => {
     assert.equal((await deleteCopies(linked)).status, 202);
     assert.deepEqual(await maintainCopies(), { deleted: 0, forgotten: 1, deferred: 0, pending: 0 });

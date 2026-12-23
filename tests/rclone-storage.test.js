@@ -244,6 +244,16 @@ test('the facade routes rclone references: targetMode, publishVerified, retentio
   assert.deepEqual(await leftoverFolders(), []);
 });
 
+test('a taken sign-in port is named as the reason, not a missing rclone', async () => {
+  await control({});
+  const port = Number(process.env.DOCKNEST_TEST_AUTH_PORT), other = net.createServer();
+  await new Promise(ready => other.listen(port, '127.0.0.1', ready));
+  try {
+    const refused = await post('/storage-targets/rclone/authorize', { backend: 'drive' }), body = await refused.json();
+    assert.equal(refused.status, 409); assert.match(body.error, new RegExp(`needs port ${port}, but another program is already using it`)); assert.equal(body.code, 'oauth_port_taken');
+  } finally { await new Promise(closed => other.close(closed)); }
+});
+
 test('sign-in A: the pasted address is checked, rebuilt from code and state and forwarded to the local listener', async () => {
   await control({});
   await rm(join(fakeDir, 'auth-requests.jsonl'), { force: true });

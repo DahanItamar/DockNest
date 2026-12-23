@@ -305,8 +305,12 @@ test('a scoped token starts a backup and reads only its own run with minimal fie
   quiet();
   const lock = randomUUID();
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(lock, shop.siteId, iso());
-  const refused = await bearer('POST', `/api/automation/apps/${shop.siteId}/restore-test`, token, { body: {} });
-  assert.deepEqual([refused.status, refused.body.code], [409, 'APP_BUSY'], 'the documented code stays the same for a locked app');
+  for (const kind of ['restore-test', 'backup']) {
+    const refused = await bearer('POST', `/api/automation/apps/${shop.siteId}/${kind}`, token, { body: {} });
+    assert.deepEqual([refused.status, refused.body], [409, { error: 'This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.', code: 'APP_BUSY', needsRecovery: true }], kind + ': the documented code stays, and a script learns not to try again');
+  }
+  db.prepare("UPDATE jobs SET status='queued' WHERE id=?").run(lock);
+  assert.deepEqual((await bearer('POST', `/api/automation/apps/${shop.siteId}/restore-test`, token, { body: {} })).body, { error: 'This app is busy with other work. Try again when it finishes.', code: 'APP_BUSY' });
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(lock);
   const test_ = await bearer('POST', `/api/automation/apps/${shop.siteId}/restore-test`, token, { body: {} });
   assert.equal(test_.status, 202, test_.text);

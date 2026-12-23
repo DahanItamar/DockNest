@@ -156,6 +156,15 @@ test('removing a site pauses schedules, keeps backups and rejects active work or
  assert.equal((await request(route+'/policy',{method:'POST',body:JSON.stringify({enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})})).status,409);
  assert.equal((await request(route,{method:'PATCH',body:JSON.stringify({serverId:host,name:'Edited removed site',config:{containers:['fixture']}})})).status,409);
 });
+test('a locked app refuses a backup and new settings with the way to unlock it',async()=>{
+ const config={containers:['locked-fixture']},saved=await (await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'Locked fixture',config})})).json(),lock=id();
+ db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(lock,saved.id,new Date().toISOString());
+ for(const [route,options] of [['/backup',{method:'POST',body:'{}'}],['',{method:'PATCH',body:JSON.stringify({serverId:host,name:'Locked fixture',config})}]]){
+  const response=await request('/sites/'+saved.id+route,options),body=await response.json();
+  assert.deepEqual([response.status,body.code,body.error],[409,'SITE_NEEDS_RECOVERY','This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.']);
+ }
+ db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(lock);
+});
 test('origin probe preference survives configuration normalization and readiness rejects active work',async()=>{
  const response=await request('/sites',{method:'POST',body:JSON.stringify({serverId:host,name:'Origin fixture',config:{containers:['origin-fixture'],domains:['www.example.org'],maintenanceProbeOrigin:true}})});
  assert.equal(response.status,201);const saved=await response.json();assert.equal(saved.config.maintenance.probeOrigin,true);

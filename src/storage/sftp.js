@@ -90,13 +90,15 @@ export async function test(options){
   await makeRemoteDirectory(sftp,options.root);
   const folder=options.root+'/'+PROBE_FOLDER;await makeRemoteDirectory(sftp,folder);
   const token=randomUUID(),written=folder+'/'+token,published=written+'.verified',other=written+'.other';
+  const started=new Set([written]);
   let classified=false;
   try{
    await writeProbe(sftp,written);
-   try{await call(sftp,'rename',written,published);}
+   started.add(published);
+   try{await call(sftp,'rename',written,published);started.delete(written);}
    catch(error){if(EXPLICITLY_REFUSED.has(error?.code))throw Object.assign(new Error('This storage refuses to rename files. DockNest publishes each backup by renaming a checked file into place, so rename must be allowed (it never replaces an existing file). See docs/storage-backends.md.'),{status:400});throw error;}
    if(!await probeMatches(sftp,published))throw new Error('Storage read verification failed');
-   await writeProbe(sftp,other);
+   started.add(other);await writeProbe(sftp,other);
    const overwrite={reopen:await allowed(async()=>{const handle=await call(sftp,'open',published,'r+');await call(sftp,'close',handle);}),
     permissions:await allowed(()=>call(sftp,'setstat',published,{mode:0o600})),
     rename:await allowed(()=>call(sftp,'rename',other,published),RENAME_OVER_REFUSED)};
@@ -108,15 +110,15 @@ export async function test(options){
     try{await call(sftp,'rmdir',folder);}catch{ }
     classified=true;return {...checks,writeMode:'normal'};
    }
-   classified=true;
    const probeLeftovers=[];for(const file of [published,other])if(await exists(sftp,file))probeLeftovers.push(file);
+   classified=true;
    const changeable=Object.entries(overwrite).filter(([,value])=>value).map(([name])=>CHANGE_NAMES[name]);
    if(changeable.length)throw Object.assign(new Error('This storage refuses deletes but still lets DockNest change files it has written ('+changeable.join(', ')+'), so it is not safely append-only. Deny setstat, fsetstat, lsetstat and posix-rename on the server too (docs/storage-backends.md), then test again.'),{status:400,probeLeftovers,writeMode:'broken'});
    return {...checks,writeMode:'append-only',deleteRefused:true,overwriteRefused:true,probeLeftovers};
   }catch(error){
    if(!classified&&error&&typeof error==='object'){
     const kept=[];
-    for(const file of [written,published,other]){try{await call(sftp,'unlink',file);}catch(failure){if(failure?.code!==2&&await exists(sftp,file).catch(()=>false))kept.push(file);}}
+    for(const file of started){try{await call(sftp,'unlink',file);}catch(failure){if(failure?.code!==2&&await exists(sftp,file).catch(()=>true))kept.push(file);}}
     if(kept.length)error.probeLeftovers=kept;
    }
    throw error;
@@ -146,7 +148,7 @@ export function syncFile(options,value){
   try{
    if(typeof sftp.ext_openssh_fsync!=='function')throw new Error('SFTP file fsync is unavailable');
    await call(sftp,'ext_openssh_fsync',handle);
-  }catch{throw new Error('Durable SFTP publication requires working fsync@openssh.com support');}
+  }catch(error){if(error.code==='ECONNRESET')throw error;throw new Error('Durable SFTP publication requires working fsync@openssh.com support');}
   finally{await call(sftp,'close',handle);}
  });
 }

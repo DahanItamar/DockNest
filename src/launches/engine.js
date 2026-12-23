@@ -5,7 +5,7 @@ import { isIP } from 'node:net';
 import { db, id, audit, transaction } from '../db.js';
 import { seal, open } from '../crypto.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { transport, enqueueBackup, setupMaintenance, movingSite } from '../engine.js';
+import { transport, enqueueBackup, setupMaintenance, movingSite, lockedSite, needsRecovery } from '../engine.js';
 import { classify } from '../alerts/addresses.js';
 import { moveActive, installActive, installInfo, INSTALL_PACKAGES } from '../installs.js';
 import { cleanupHeld } from '../cleanup-hold.js';
@@ -275,6 +275,7 @@ export function removeLaunch(launchId, actor) {
     const site = launch.site_id ? db.prepare('SELECT id,server_id FROM sites WHERE id=?').get(launch.site_id) : null;
     if (!site || db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) throw httpError(409, 'REMOVE_NOT_ALLOWED', 'The site of this launch was already removed.');
     if (site.server_id !== launch.server_id || db.prepare("SELECT 1 FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned')").get(site.id) || movingSite(site.id)) throw httpError(409, 'SITE_MOVED', 'The site has been moved or is being moved, so Remove launch no longer applies. Remove the site from its settings instead.');
+    if (lockedSite(site.id)) throw httpError(409, 'SITE_NEEDS_RECOVERY', needsRecovery());
     if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','edit_queued','edit_running','edit_waiting','heal_queued','heal_running','maintenance_queued','maintenance_running')").get(site.id)) throw httpError(409, 'SITE_BUSY', 'The site has a job running. Remove the launch when it has finished.');
     if (db.prepare('SELECT 1 FROM site_edits WHERE site_id=? AND result IS NULL').get(site.id)) throw httpError(409, 'SITE_BUSY', 'A Safe Edit of the site has not finished. Remove the launch when it has.');
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);

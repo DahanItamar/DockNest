@@ -112,6 +112,7 @@ function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND
 export const busySite=siteId=>Boolean(busy(siteId));
 export const lockedSite=siteId=>Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").get(siteId));
 export const needsRecovery=(name='This app')=>`${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`;
+export function requireNoRecovery(siteId){if(lockedSite(siteId))throw Object.assign(new Error(needsRecovery()),{status:409,code:'SITE_NEEDS_RECOVERY',publicCode:'SITE_NEEDS_RECOVERY'});}
 const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
 export function movingSite(siteId){if(!movesTable())return null;return db.prepare("SELECT id,state FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned','completed','retention_expired')").get(siteId)||null;}
 export function requireNotMoving(siteId,actor=''){const move=movingSite(siteId);if(move&&actor!=='move:'+move.id)throw Object.assign(new Error('This app is being moved. Wait for the move to finish or cancel it first.'),{status:409,code:'SITE_MOVING'});requireNotEditing(siteId,actor);}
@@ -122,6 +123,7 @@ const requireNoDeploymentHold=()=>requireNoHold(db);
 export function enqueueBackup(siteId,actor='scheduler',extra={},{within=null}={}){
  requireNoDeploymentHold();requireNotMoving(siteId,actor);
  const probe=storedProbeProblem(siteInfo(siteId).site.config);
+ requireNoRecovery(siteId);
  if(busy(siteId))throw new Error('App already has an active job or unresolved recovery');
  const job=id();db.exec('BEGIN IMMEDIATE');try{within?.();requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId))throw Object.assign(new Error('This app was removed from active apps.'),{status:409});if(busy(siteId))throw new Error('App already has active work');db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'backup','queued','queued',?,?)").run(job,siteId,now(),JSON.stringify({...(probe?{warnings:[probe.message]}:{}),...(extra.moveId?{moveId:extra.moveId,keepStopped:!!extra.keepStopped,...extra.servers}:{}),...(extra.editId?{editId:extra.editId}:{})}));audit(actor,'backup.enqueue',siteId,{job,...(probe?{probePolicy:probe.field}:{})});db.exec('COMMIT');return {id:job};}catch(e){db.exec('ROLLBACK');throw e;}
 }

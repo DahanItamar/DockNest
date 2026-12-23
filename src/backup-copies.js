@@ -2,7 +2,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { db,audit,transaction } from './db.js';
-import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity } from './storage.js';
+import { targetOptions,adapters,openRead,openWrite,makeDirectory,syncFile,renameFile,removeFile,storageCapacity,isLeftover } from './storage.js';
 import { fileExists,completeCopy,failCopy,yieldCopy,authenticateCopyFile,removeCopyFiles,deleteCopyFiles,settleAfterCopyRemoval,markCopyDeleted,deletionBlocked,readLeaseHeld,recoverInterruptedCopies,copyPathProblem,releaseCopyFile,copyIsMainFile } from './artifact-journal.js';
 import { claimableJobExists } from './job-claim.js';
 import { enforceLimits } from './storage-limit.js';
@@ -43,7 +43,7 @@ export async function executeCopy(copy,verify){
   if(copy.file_owned===1)releaseCopyFile(copy);
   await checkCopyCapacity(options,copy.size);
   if(await fileExists(temporary))await removeCopyFiles(copy,{partialOnly:true});
-  if(await fileExists(temporary))temporary=copy.path+'.'+randomUUID().slice(0,8)+'.partial';
+  if(isLeftover(temporary)||await fileExists(temporary))temporary=copy.path+'.'+randomUUID().slice(0,8)+'.partial';
   await makeDirectory(copy.path.slice(0,copy.path.lastIndexOf('/')));
   let input;
   try{input=await openRead(copy.source);}catch{throw new CopyFailure('source');}
