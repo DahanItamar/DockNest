@@ -95,7 +95,8 @@ wrappers. On an append-only destination, new files are created 0400, so the acco
   copy). It is never retried and never reported as freed. The Storage page shows "N backups (size) kept by the storage
   past retention". The **By destination** report adds a **Kept by storage** column.
 - **Other kept files.** Older recovery kits, emergency kits and Recovery Guide copies stay recorded. Interrupted
-  `.partial` files are listed as leftovers.
+  `.partial` files are listed as leftovers. A file written under a fresh name can stay without being listed when DockNest
+  crashes while writing it, or cannot reach the storage to clean it up.
 - **Emergency tool.** A changed emergency tool is published beside the old one as `emergency-open-<sha256 prefix>.js`.
 - **Copy deletion.** "Delete these copies" is refused with `kept_by_storage`.
 - **Restores.** Restores, restore tests, downloads, scrubs, copies from or to the destination, incremental chains and
@@ -130,7 +131,9 @@ interrupted run leaves a `.migration-partial` file the storage keeps. That file 
 writes beside it under a fresh name.
 
 **Leftovers.** The newest 500 leftover file paths are listed. Older ones are no longer named but are still counted per
-destination.
+destination. DockNest never writes to a listed name again, so deleting a leftover cannot hit a file that is being written. When
+writing under a fresh name fails, DockNest deletes the file it created, or lists it when the storage keeps it. Only a
+crash, or a storage that cannot be reached for that clean-up, can still leave one that is not listed.
 
 **Example server setup (OpenSSH).** This uses a dedicated account, here `docknest`, whose files live in its own folder:
 

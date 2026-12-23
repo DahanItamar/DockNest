@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {idleStorageCheck} from './storage-check-fixture.js';
 
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const iso=minutes=>new Date(Date.now()-minutes*60000).toISOString(),REASON='Review the recovery first.';
@@ -8,13 +9,16 @@ const lock={id:'job-lock',siteId:'shop',type:'backup',status:'recovery_required'
 const failed={id:'job-failed',siteId:'shop',type:'backup',status:'failed',stage:'preflight',createdAt:iso(300),error:'SQLite database file is missing or not a regular file: /data/shop.db',details:{}};
 const tested={id:'job-test',siteId:'shop',type:'restore-test',status:'completed',stage:'completed',createdAt:iso(400),details:{testId:'T1',step:'clean_up'}};
 const backup=siteId=>({id:'backup-'+siteId,siteId,capturedAt:iso(1500),createdAt:iso(1500),verified:true,size:5e8});
-const state={servers:[{id:'host',name:'Main host',status:'connected'},{id:'spare',name:'Spare host',status:'connected'}],sites:[site('shop','Shop'),site('blog','Blog')],policies:['shop','blog'].map(siteId=>({siteId,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})),audit:[],storage:{used:0,total:1e12},backups:[backup('shop'),backup('blog')],jobs:[lock,failed,tested]};
+const keys={state:'red',keys:[{ruleId:'laravel-app-key',app:'Laravel',name:'APP_KEY',location:'file:/srv/app/.env',fingerprint:'3a9c71e2',backupId:'bk',status:'missing',reasonCode:'not-included',reason:'The file is not one of the files this app backs up.'}],changed:[{item:'/srv/app/compose.yml',kind:'file',firstSeenAt:iso(90)}],knownGood:{at:iso(9000),source:'safe-edit'}};
+const launch={launchedAt:iso(120),removeUntil:iso(-600)},damaged=siteId=>({backupId:'backup-'+siteId,siteId,siteName:siteId==='shop'?'Shop':'Blog',serverName:'Main host',targetId:'box',targetName:'Backup box',role:'main',state:'damaged',capturedAt:iso(1500),size:5e8});
+const state={servers:[{id:'host',name:'Main host',status:'connected'},{id:'spare',name:'Spare host',status:'connected'}],sites:[site('shop','Shop'),site('blog','Blog')].map(item=>({...item,keys,launch:{...launch,id:'launch-'+item.id}})),policies:['shop','blog'].map(siteId=>({siteId,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})),audit:[],storage:{used:0,total:1e12},backups:[backup('shop'),backup('blog')],jobs:[lock,failed,tested]};
 const card={settings:{enabled:true,cadence:'weekly',serverId:'spare',allowLiveServer:false},last:null,active:null,tests:[]};
 const MOCKS={
  'auth/status':()=>({authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role:'admin'},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+3600000}),
  'auth/activity':()=>({}),'updates/progress':()=>({}),state:()=>state,
  'servers/host/discover':()=>({containers:['shop-web','blog-web'].map(name=>({name,image:name,state:'running'})),staticSites:[]}),
  'sites/shop/restore-tests':()=>card,'restore-tests/summary':()=>({sites:[]}),
+ 'storage-checks':()=>({...idleStorageCheck,problems:{count:2,items:['shop','blog'].map(damaged)}}),
  'restore-tests/T1':()=>({id:'T1',siteId:'shop',state:'finished',result:'passed',totalSeconds:250,steps:[]}),
 };
 try{
@@ -87,6 +91,23 @@ try{
   await dialog.getByRole('button',{name:'Refresh'}).waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Run again'}).count(),0);
   await review(dialog);
+
+  await go('Map');
+  const panel=phone?page.getByRole('dialog').filter({has:page.locator('#map-panel-title')}):page.locator('.map-panel'),action=name=>panel.getByRole('button',{name,exact:true}),REFUSED=['Mark as known-good','Add file','Remove launch','Move to…','Edit'];
+  const details=async name=>{if(phone)await page.getByRole('button',{name:new RegExp('^Details for '+name+',')}).click();else{await page.locator('.map-site',{hasText:name}).focus();await page.keyboard.press('Enter');}await panel.getByRole('heading',{name,exact:true}).waitFor();};
+  await details('Blog');for(const name of REFUSED)assert.equal(await action(name).isEnabled(),true,name+' is offered for an app that is not locked');
+  await page.keyboard.press('Escape');await panel.waitFor({state:'detached'});
+  if(phone){await page.getByRole('button',{name:'More actions for Shop'}).click();await page.getByRole('menuitem',{name:'Review recovery'}).waitFor();assert.equal(await page.getByRole('menuitem',{name:'Move to…'}).count(),0);await page.keyboard.press('Escape');}
+  await details('Shop');await panel.getByText(REASON+' Until then, this app cannot be moved or changed.').waitFor();
+  for(const name of REFUSED)assert.equal(await action(name).count(),0,name+' is always refused, so it is not offered');
+  await shot('map');await action('Review recovery').click();await page.getByText('Why it is locked: '+lock.error).waitFor();await close();
+  await page.keyboard.press('Escape');
+
+  await go('Storage');
+  await page.getByRole('button',{name:'Back up again: Blog'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Back up again: Shop'}).count(),0);
+  await page.getByRole('button',{name:'Review recovery: Shop'}).scrollIntoViewIfNeeded();await shot('storage');
+  await page.getByRole('button',{name:'Review recovery: Shop'}).click();await dialog.getByText('Why it is locked: '+lock.error).waitFor();await close();
   assert.deepEqual(writes,[],'nothing was sent to the server');
   assert.deepEqual(errors,[]);
   await page.close();

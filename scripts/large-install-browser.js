@@ -130,6 +130,11 @@ try{
  await later('every backup is counted',async()=>await page.locator('.filter-bar span').innerText()==='1,421 records');
  await filter.fill('app-000');
  await later('a quiet app is found by its name',()=>group('app-000.example.com').count());
+ await filter.fill('1 2 3 4 5 6 7 8 9');
+ await page.getByText('Search with up to 8 different words.').waitFor();
+ assert.equal(await page.locator('details.backup-group').count(),0);
+ await filter.fill('app-000');
+ await later('the app is found again',()=>group('app-000.example.com').count());
  await group('app-000.example.com').locator('summary').click();
  await page.getByRole('button',{name:'Backup details '+sites[0].backupId}).click();
  await page.getByRole('dialog',{name:'Backup details'}).getByRole('button',{name:/^Close/}).first().click();

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import { db } from '../db.js';
@@ -12,9 +12,9 @@ import * as s3 from './s3.js';
 import * as rclone from './rclone.js';
 import * as folder from './folder.js';
 import { settingsOf,loadSecrets } from './rclone-state.js';
-import { writeMode,keptError,markDeletesRefused,recordLeftovers } from './write-mode.js';
+import { writeMode,keptError,markDeletesRefused,recordLeftovers,isLeftover } from './write-mode.js';
 import { recordObjectLock,settleProtection } from './protection.js';
-export { keptByStorage,KEPT_BY_STORAGE,KEPT_UNTIL_RETEST } from './write-mode.js';
+export { keptByStorage,KEPT_BY_STORAGE,KEPT_UNTIL_RETEST,isLeftover } from './write-mode.js';
 
 export const adapters={sftp,s3,rclone,folder};
 const schemes=Object.keys(adapters);
@@ -134,9 +134,14 @@ function notePublished(targetId,published){
 }
 export async function storedHash(file){const hash=createHash('sha256');for await(const chunk of await openRead(file))hash.update(chunk);return hash.digest('hex');}
 export async function publishVerified(file,published,sha256){
- await pipeline(createReadStream(file),await openWrite(published+'.partial'));await syncFile(published+'.partial');
- if(await storedHash(published+'.partial')!==sha256)throw new Error('Uploaded file checksum mismatch');
- await renameFile(published+'.partial',published);
+ const temporary=isLeftover(published+'.partial')?published+'.'+randomUUID().slice(0,8)+'.partial':published+'.partial';
+ let created=false;
+ try{
+  const output=await openWrite(temporary);output.once('open',()=>{created=true;});
+  await pipeline(createReadStream(file),output);await syncFile(temporary);
+  if(await storedHash(temporary)!==sha256)throw new Error('Uploaded file checksum mismatch');
+  await renameFile(temporary,published);
+ }catch(error){if(created)await removeFile(temporary).catch(()=>{});throw error;}
  if(await storedHash(published)!==sha256)throw new Error('Published file checksum mismatch');
 }
 const mainOnly=' AND id NOT IN (SELECT backup_id FROM backup_main_removed)';

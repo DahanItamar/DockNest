@@ -417,6 +417,86 @@ test('a connection test that cleans up older test files does not wait an hour fo
   } finally { clearTimeout(timer); fixture.kept.clear(); Object.assign(sftpTimes, normalTimes); }
 });
 
+const probeFiles = () => [...fixture.files.keys()].filter(file => file.includes('/.docknest-probe/'));
+for (const operation of ['EXTENDED', 'RENAME', 'REMOVE']) test(`a connection test that is cut at ${operation} lists its test file, and the next test deletes it`, async () => {
+  normal(); for (const file of probeFiles()) fixture.files.delete(file);
+  const { targetId } = sftpTarget('Cut at ' + operation);
+  fixture.cutAt.add(operation);
+  try { await assert.rejects(testSaved(targetId, 'test')); } finally { fixture.cutAt.clear(); }
+  const left = probeFiles(), listed = writeModes.leftovers(targetId).map(item => remoteOf(item.path));
+  assert.ok(left.length > 0 && left.every(file => listed.includes(file)), 'every file that stayed is listed');
+  await testSaved(targetId, 'test');
+  assert.deepEqual([probeFiles(), writeModes.leftovers(targetId)], [[], []]);
+});
+
+test('an append-only connection test that is cut after the refused delete lists its test files', async () => {
+  for (const file of probeFiles()) fixture.files.delete(file);
+  appendOnly();
+  const { targetId } = sftpTarget('Cut after refusal');
+  Object.defineProperty(fixture.denied, 'remove', { configurable: true, enumerable: true, get: () => { fixture.cutAt.add('LSTAT'); return true; } });
+  try { await assert.rejects(testSaved(targetId, 'test')); }
+  finally { Object.defineProperty(fixture.denied, 'remove', { configurable: true, enumerable: true, writable: true, value: false }); fixture.cutAt.clear(); normal(); }
+  assert.deepEqual(writeModes.leftovers(targetId).map(item => remoteOf(item.path)).sort(), probeFiles().sort());
+  assert.equal(probeFiles().length, 2);
+});
+
+test('the clean-up of older unfinished files never takes the file of a copy that is running', async () => {
+  normal();
+  const { targetId } = sftpTarget('Busy copy box'), siteId = site('Busy copy', 7);
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId, retention: null }] }, 'test');
+  const backupId = await publish(siteId, day(5)), row = db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, targetId);
+  writeModes.recordLeftovers(targetId, [row.path + '.partial']);
+  let tested = false;
+  const verify = async file => { if (file.endsWith('.partial') && !tested) { tested = true; await testSaved(targetId, 'test'); } return engine.verifyEncrypted(file); };
+  for (let copy; (copy = journal.claimCopy());) assert.equal((await copies.executeCopy(copy, verify)).status, 'verified');
+  assert.equal(tested, true); assert.equal(writeModes.leftovers(targetId).length, 0);
+  assert.deepEqual([...fixture.files.keys()].filter(file => file.startsWith(remoteOf(row.path))), [remoteOf(row.path)]);
+});
+
+test('two connection tests that overlap never delete a name that a copy uses again', async () => {
+  normal();
+  const { targetId, folder: base } = sftpTarget('Overlapping tests'), folder = base + '/files', names = Array.from({ length: 6 }, (_, index) => `${folder}/older-${index}.partial`);
+  await storage.makeDirectory(`sftp:${targetId}:${folder}`);
+  for (const name of names) fixture.files.set(name, Buffer.from('older'));
+  writeModes.recordLeftovers(targetId, names.map(name => `sftp:${targetId}:${name}`));
+  fixture.late.set('REMOVE', 150);
+  try {
+    const first = testSaved(targetId, 'test');
+    while (fixture.files.has(names[0])) await new Promise(done => setTimeout(done, 10));
+    const second = testSaved(targetId, 'test');
+    await first;
+    assert.equal(writeModes.leftovers(targetId).length, 0);
+    for (const name of names) fixture.files.set(name, Buffer.from('a running copy'));
+    await Promise.all([first, second]);
+    assert.deepEqual(names.filter(name => !fixture.files.has(name)), []);
+  } finally { fixture.late.clear(); for (const name of names) fixture.files.delete(name); }
+});
+
+test('a file that cannot be published removes only what it wrote itself and shows the first error', async () => {
+  normal();
+  const { targetId, folder: base } = sftpTarget('Failed publication'), folder = base + '/files', content = Buffer.from('synthetic tool'), source = join(root, 'tool.js'), sha = digest(content);
+  const published = `sftp:${targetId}:${folder}/tool.js`, partial = remoteOf(published) + '.partial', left = () => filesUnder(remoteOf(published));
+  await writeFile(source, content); await storage.makeDirectory(`sftp:${targetId}:${folder}`);
+  fixture.files.set(partial, Buffer.from('not ours'));
+  await assert.rejects(storage.publishVerified(source, published, sha));
+  assert.equal(fixture.files.get(partial).toString(), 'not ours');
+  writeModes.recordLeftovers(targetId, [published + '.partial']);
+  fixture.faults.rename = true;
+  try {
+    await assert.rejects(storage.publishVerified(source, published, 'f'.repeat(64)), /Uploaded file checksum mismatch/);
+    assert.deepEqual(left(), [partial]);
+    await assert.rejects(storage.publishVerified(source, published, sha), /Failure/);
+    assert.deepEqual(left(), [partial]);
+    fixture.faults.remove = true;
+    await assert.rejects(storage.publishVerified(source, published, 'f'.repeat(64)), /Uploaded file checksum mismatch/);
+    fixture.faults.remove = false; for (const file of left()) if (file !== partial) fixture.files.delete(file);
+    writeModes.recordWriteMode(targetId, 'append-only', 'test');
+    await assert.rejects(storage.publishVerified(source, published, sha), /Failure/);
+    assert.equal(left().length, 2);
+    assert.deepEqual(writeModes.leftovers(targetId).map(item => remoteOf(item.path)).sort(), left().sort());
+  } finally { Object.assign(fixture.faults, { rename: false, remove: false }); }
+});
+
 test('leftovers past the named limit are still counted', () => {
   const { targetId } = sftpTarget('Many leftovers');
   writeModes.recordLeftovers(targetId, Array.from({ length: 503 }, (_, index) => `sftp:${targetId}:/x/${index}.partial`));

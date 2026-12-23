@@ -51,6 +51,7 @@ export function leftovers(targetId = null) {
   try { const value = JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get(LEFTOVERS)?.value ?? '[]'); if (Array.isArray(value)) list = value; } catch {  }
   return targetId ? list.filter(item => item.targetId === targetId) : list;
 }
+export const isLeftover = file => leftovers().some(item => item.path === file);
 const setting = (key, value) => db.prepare('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
 const droppedCounts = () => { try { const value = JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get(DROPPED)?.value ?? '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 export const droppedLeftovers = targetId => Number.isSafeInteger(droppedCounts()[targetId]) ? droppedCounts()[targetId] : 0;

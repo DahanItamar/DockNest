@@ -344,6 +344,9 @@ test('Mark as known-good: busy apps, static websites and a race are refused with
   assert.ok(Object.values(items(siteId)).every(row => row.known_good_source === 'baseline'));
   const busy = await admin('POST', `/sites/${siteId}/keys/known-good`);
   assert.deepEqual([busy.status, busy.body.code], [409, 'SITE_BUSY'], 'the restore test still runs');
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(randomUUID(), siteId, at);
+  const locked = await admin('POST', `/sites/${siteId}/keys/known-good`);
+  assert.deepEqual([locked.status, locked.body.code, locked.body.error], [409, 'SITE_NEEDS_RECOVERY', 'This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.']);
   const plain = await admin('POST', `/sites/${staticSite}/keys/known-good`);
   assert.deepEqual([plain.status, plain.body.code], [409, 'NOT_APPLICABLE']);
 });

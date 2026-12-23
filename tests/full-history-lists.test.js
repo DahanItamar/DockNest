@@ -74,8 +74,17 @@ test('a search looks through every backup by app name, app id, backup id and tim
   assert.deepEqual(await ids('2026-01-01T00:05'), [full]);
   assert.deepEqual(await ids('%'), []);
   assert.deepEqual(await ids('nothing like this'), []);
+  assert.deepEqual(await ids('café  2026-01-01T00:1'), quietBackups.slice(0, 10).reverse(), 'each word is matched on its own, in any order');
+  assert.deepEqual(await ids('2026-01-01T00:1 quiet'), quietBackups.slice(0, 10).reverse());
+  assert.deepEqual(await ids('quiet busy'), [], 'every word has to match');
   const first = await get(`/backups?siteId=${quiet}&search=quiet&limit=59`), second = await get(`/backups?siteId=${quiet}&search=quiet&limit=59&cursor=${first.nextCursor}`);
   assert.deepEqual(second.items.map(item => item.id), [quietBackups[0]]);
+});
+test('a search takes eight different words and refuses more instead of answering wrongly', async () => {
+  const eight = 'quiet café 2026 01 2026-01 t00 00: 01-01';
+  assert.equal((await get('/backups?search=' + encodeURIComponent(eight + ' QUIET'))).items.length > 0, true);
+  const response = await request('/backups?search=' + encodeURIComponent(eight + ' -01'));
+  assert.equal(response.status, 400); assert.match((await response.json()).error, /up to 8 different words/);
 });
 test('the filters are validated and need a session', async () => {
   for (const query of ['siteId=', 'siteId=' + 'a'.repeat(65), "siteId='%20OR%201", 'siteId=a&siteId=b', 'chainId=..%2F', 'search=' + 'a'.repeat(121)]) { const response = await request('/backups?' + query); assert.equal(response.status, 400, query); }

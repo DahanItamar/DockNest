@@ -1,6 +1,6 @@
 import express from 'express';
 import { db, audit } from '../db.js';
-import { enqueueBackup } from '../engine.js';
+import { enqueueBackup, needsRecovery } from '../engine.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { runTestNow, TOO_MANY_MESSAGE } from '../restore-tests/scheduler.js';
 import { recordRun, runOf, noteUse, spendRequest, spendTrigger } from './tokens.js';
@@ -103,7 +103,7 @@ export function automationRoutes(guards = createTokenGuards()) {
       const code = refusalOf(error);
       if (code === 'FAILED') console.error(`API token ${token.id} request failed: ${error?.code ?? error?.name}`);
       audit(actor, 'api_token.used', token.id, { tokenId: token.id, name: token.name, route: ROUTES[kind], siteId: site.id, status: FIXED[code][0], refused: code });
-      return send(res, code);
+      return send(res, code, error?.code === 'SITE_NEEDS_RECOVERY' ? { error: needsRecovery(), needsRecovery: true } : {});
     }
   };
   router.post('/apps/:id/backup', scope('backup'), body, trigger('backup'));

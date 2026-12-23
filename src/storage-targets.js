@@ -58,6 +58,7 @@ function view(row){
  return {...rest,kind:'sftp',hasCredential:Boolean(credential),trackedBytes:used,writeMode:write.writeMode,writeModeCheckedAt:write.checkedAt,deletesRefusedAt:write.deletesRefusedAt,writeModeUnverifiedAt:write.unverifiedAt,unprotectedBefore:write.unprotectedBefore,keptByStorage:keptSummary(row.id,targetPrefix({mode,id:row.id})),protection};
 }
 const probeRefs=(targetId,files=[])=>files.map(file=>targetPrefix({mode:'sftp',id:targetId})+file);
+const cleaning=new Set();
 async function settleWriteMode(targetId,result,actor){
  if(targetMode(db.prepare('SELECT auth_type FROM storage_targets WHERE id=?').get(targetId)??{})!=='sftp'||!result?.writeMode)return;
  recordLeftovers(targetId,probeRefs(targetId,result.probeLeftovers));
@@ -66,9 +67,13 @@ async function settleWriteMode(targetId,result,actor){
  if(result.writeMode!=='normal')return;
  const released=previous.keepsFiles?releaseKept(targetId,prefix):{};
  if(released.backups||released.copies)audit(actor,'storage.kept_released',targetId,released);
+ if(cleaning.has(targetId))return;
+ cleaning.add(targetId);
  const gone=[];
- for(const item of leftovers(targetId)){try{const {adapter,options,value}=parseRemote(item.path);await adapter.removeFile(options,value,'answerMs');gone.push(item.path);}catch(error){if(error?.code===2)gone.push(item.path);else if(error?.code==='ECONNRESET'||error?.errorClass)break;}}
- if(gone.length)forgetLeftovers(gone);
+ try{
+  for(const item of leftovers(targetId)){try{const {adapter,options,value}=parseRemote(item.path);await adapter.removeFile(options,value,'answerMs');gone.push(item.path);}catch(error){if(error?.code===2)gone.push(item.path);else if(error?.code==='ECONNRESET'||error?.errorClass)break;}}
+  if(gone.length)forgetLeftovers(gone);
+ }finally{cleaning.delete(targetId);}
 }
 function recordFailedProbe(targetId,error,actor,test){
  if(!db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(targetId))return;
