@@ -10,6 +10,7 @@ test('known action codes return their audit page label',()=>{
  assert.equal(auditActionLabel('backup.failed'),'Backup failed');
  assert.equal(auditActionLabel('site.storage_update'),'App storage changed');
  assert.equal(auditActionLabel('retention.failed'),'Retention failed');
+ assert.equal(auditActionLabel('server.cleanup'),'Server cleanup');
 });
 
 test('unknown action codes fall back to a capitalised phrase',()=>{

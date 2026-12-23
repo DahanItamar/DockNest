@@ -157,6 +157,7 @@
 .map-root .map-list-store{display:flex;flex-direction:column;gap:12px;margin-top:16px;border-top:1px solid var(--border-subtle);padding-top:12px}
 .map-root .map-list-store>div{display:flex;flex-direction:column;gap:4px}
 .map-root .map-list-store .map-meter{width:calc(100% - 24px);margin-inline:12px}
+.map-root .map-list-store .status{margin-inline:12px}
 .map-root dialog.map-dialog{width:min(560px,calc(100vw - 32px));height:min(600px,calc(100dvh - 32px));padding:0;overflow:hidden;display:none;flex-direction:column}
 .map-root .map-dialog-body{flex:1;min-height:0;padding:24px;display:flex;flex-direction:column;gap:16px;overflow:auto;font-size:var(--fs-body);line-height:var(--lh-body)}
 .map-root .map-dialog-foot{flex:none}

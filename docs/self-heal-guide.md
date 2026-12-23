@@ -37,7 +37,9 @@ Administrators turn it on per app; operators can see the setting and the history
 - **Window.** 10 minutes to 24 hours, default 1 hour.
 
 Two restarts of the same container are always at least 60 seconds apart. If a restart fails, or the server could not
-be reached, DockNest tries again after those 60 seconds; each try counts toward the limit. When a container used up
+be reached, DockNest tries again after those 60 seconds; each try counts toward the limit. When the connection is lost
+after the restart was sent, the history shows **Result unknown**: the restart may have run. It counts like a restart that
+ran, and DockNest tries again only if the server says that the container is still unhealthy. When a container used up
 its restarts in a window, DockNest records "Restart limit reached" once and sends one **Self-heal stopped** alert.
 Restarts resume by themselves as soon as the oldest restart is more than one window ago, if the container is still
 unhealthy then. One server watches at most 50 containers across all its apps; turning self-heal on for an app that

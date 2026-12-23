@@ -1,6 +1,17 @@
 # History API
 
-`GET /api/state` still returns the latest 1000 backups, 500 jobs, 500 restores and 250 audit events for the current interface, with the same fields as before. Rows with identical timestamps are now ordered by id, descending, the same way as the endpoints below. For older entries, or to load history a page at a time, use these endpoints. They need the same signed-in session as `/api/state`:
+`GET /api/state` still returns the latest 1000 backups, 500 jobs, 500 restores and 250 audit events for the current interface, with the same fields as before. Rows with identical timestamps are now ordered by id, descending, the same way as the endpoints below. For older entries, or to load history a page at a time, use the history endpoints below. They need the same signed-in session as `/api/state`.
+
+`GET /api/state` also has `backupStates`, an object with one entry per app id. Unlike the lists, it covers the whole history, so use it for the state of an app:
+
+* `lastBackup`: `id`, `capturedAt`, `size`, `targetId` and `integrity` (`passed`, `failed`, `partial`, `declared` or `not-tested`) of the newest backup, or `null`.
+* `lastGoodBackup`: `id` and `capturedAt` of the newest backup that passed its integrity check, or `null`.
+* `hasCheckedBackup`: `true` when at least one backup passed its integrity check.
+* `locked`: `true` while any job of the app needs recovery. New backups of the app are refused until it is resolved, whatever newer jobs exist.
+* `failedBackupJob`: `id`, `status` (`failed` or `recovery_required`) and `createdAt` of the last finished backup job when it did not succeed, otherwise `null`.
+* `attentionJob`: the open `recovery_required` job of a locked app, whatever newer jobs exist. Otherwise the newest job of the app when its status is `failed`, in the same shape as `jobs`, otherwise `null`. Restore tests, self-heal and domain checks do not count.
+
+The history endpoints:
 
 | Endpoint | Ordered by (newest first) |
 | --- | --- |

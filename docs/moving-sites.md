@@ -367,7 +367,8 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Move jobs use the statuses `move_queued` and `move_running`, so a release without moves never claims them.
 - Step time limits come from `src/moves/state.js` (for example 60 minutes for a deploy, 5 for the test). A backup step
   past its limit fails and the move undoes itself; a server step past its limit sets `needs_attention` because its
-  outcome is unknown, and the owner chooses Try again or Undo (`POST /api/moves/:id/resolve`).
+  outcome is unknown, and the owner chooses Try again or Undo (`POST /api/moves/:id/resolve`). DockNest first checks for
+  up to about two minutes whether both servers have stopped the step; a server that does not answer counts as not stopped.
 - Once a move has entered `rolling_back` (`undoing` in its stored facts), Try again only continues the undo. The final
   backup is used for a live copy only while the old app was not started again after it.
 - `tests/move-model.js` explores every step, undo and switch back against two simulated servers that keep the truth about

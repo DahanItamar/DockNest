@@ -101,6 +101,19 @@ async function board(name,over,{scheme,width}){
  await context.close();
 }
 
+async function unconfirmed(scheme,width){
+ fresh({events:{items:[{id:'u1',container:'demo-0-web',kind:'restart_failed',reasonCode:'unconfirmed',reason:'The restart may have run. DockNest did not get its result, so the result is unknown.',at:ago(5)},...EVENTS],nextCursor:null}});
+ const {context,page}=await open({scheme,width,height:width<600?844:800}),dlg=await openSheet(page,width),tag=`result-unknown-${width===1280?'desktop':'phone'}-${scheme}`;
+ const row=dlg.locator(width<600?'.sh-row':'tbody tr').first();
+ assert.match(await row.innerText(),/The restart may have run\. DockNest did not get its result, so the result is unknown\./,tag);
+ assert.equal((await row.locator('.status').innerText()).trim(),'Result unknown',tag);
+ assert.doesNotMatch(await row.innerText(),/Restart failed|could not be reached|Skipped/,tag);
+ const fits=await row.evaluate(r=>{const b=r.closest('.data-table-wrap').getBoundingClientRect(),inside=e=>{const c=e.getBoundingClientRect();return c.left>=b.left&&c.right<=b.right};return {label:inside(r.querySelector('.status')),reason:inside(r.querySelector('.sh-reason')),cut:[...r.children].some(e=>e.scrollWidth>e.clientWidth+1)}});
+ assert.deepEqual(fits,{label:true,reason:true,cut:false},tag+': the whole reason and the label are visible');
+ await noOverflow(page,tag);await row.scrollIntoViewIfNeeded();await shot(page,tag);
+ await context.close();
+}
+
 async function behaviour(scheme){
  fresh();
  const {context,page}=await open({scheme});
@@ -310,6 +323,7 @@ if(REAL){try{await realApi();assert.deepEqual(errors,[],'no page errors');consol
 try{
  for(const scheme of ['light','dark'])for(const width of [1280,390]){
   await board('05-self-heal-settings',{},{scheme,width});
+  await unconfirmed(scheme,width);
   await board('16-self-heal-off',{enabled:false,events:{items:[],nextCursor:null}},{scheme,width});
   await board('17-self-heal-no-healthcheck',{enabled:false,watched:[],stream:{state:'off',reason:'no_healthcheck',notWatching:'Not watching: no container in this app has a health check'},events:{items:[],nextCursor:null}},{scheme,width});
  }
