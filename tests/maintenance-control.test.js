@@ -213,6 +213,25 @@ test('the limit can be changed or removed while on, also while the end is queued
   const off = addApp(); assert.throws(() => control.changeLimit(off.siteId, 30, 'person'), { message: 'Maintenance is not on.' });
 });
 
+test('turning on with a limit while the page is on already and the state is unknown counts from now', async () => {
+  const known = addApp(); await turnOn(known.siteId); wait(300); state.recordFailure(known.siteId, 'unreachable');
+  await turnOn(known.siteId, 60);
+  assert.equal(minutesLeft(known.siteId), 60); assert.equal(known.host.flag, 'manual'); assert.equal(endJobs(known.siteId).length, 0);
+  wait(59); await settle(); assert.equal(known.host.flag, 'manual'); wait(2); await settle(); assert.equal(known.host.flag, null);
+  const unseen = addApp(); unseen.host.flag = 'manual'; unseen.host.since = clock.ms - 300 * 60_000;
+  await turnOn(unseen.siteId, 60);
+  assert.equal(minutesLeft(unseen.siteId), 60); assert.equal(unseen.host.flag, 'manual'); assert.equal(endJobs(unseen.siteId).length, 0);
+});
+
+test('turning on that fails keeps the limit the page had, and never gives it a new one', async () => {
+  for (const [had, asked] of [[120, null], [120, 30], [null, 30]]) {
+    const { siteId, host } = addApp(); await turnOn(siteId, had); wait(45); state.recordFailure(siteId, 'unreachable'); host.code = 'busy';
+    await turnOn(siteId, asked);
+    assert.deepEqual([stateOf(siteId).limit_minutes, stateOf(siteId).ends_at && minutesLeft(siteId)], [had, had && 75], `had ${had}, asked ${asked}`);
+    assert.equal(host.flag, 'manual'); assert.equal(endJobs(siteId).length, 0);
+  }
+});
+
 test('two people at once: the last press wins and only one job of the app is active', async () => {
   const { siteId, host } = addApp();
   control.enqueueMaintenance(siteId, { enabled: true }, 'first'); control.enqueueMaintenance(siteId, { enabled: false }, 'second');

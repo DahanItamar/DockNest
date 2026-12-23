@@ -140,7 +140,7 @@ export async function executeMaintenance(job) {
     if (result && typeof result.on === 'boolean') recordState(siteId, result); else { recordFailure(siteId, code); requestCheck(siteId); }
     if (action === 'end') return finishEnd(job, row, result, code);
     if (code) {
-      if (action === 'on' && !result && row.is_on === 1 && row.ends_at) db.prepare('UPDATE maintenance_state SET limit_minutes=?,ends_at=? WHERE site_id=?').run(row.limit_minutes, row.ends_at, siteId);
+      if (action === 'on' && row.is_on === 1 && row.holder === 'manual' && stateOf(siteId).is_on === 1) db.prepare('UPDATE maintenance_state SET limit_minutes=?,ends_at=? WHERE site_id=?').run(row.limit_minutes, row.ends_at, siteId);
       finish(job, 'failed', 'failed', outcome(action, code), code);
       return;
     }

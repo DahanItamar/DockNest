@@ -35,7 +35,10 @@ export function recordState(siteId, facts) {
   if (!on) db.prepare(`UPDATE maintenance_state SET owner_hold=0,${NO_LIMIT} WHERE site_id=?`).run(siteId);
   else if (holder === 'manual') {
     db.prepare('UPDATE maintenance_state SET owner_hold=1 WHERE site_id=?').run(siteId);
-    if (row.limit_minutes && !row.ends_at) db.prepare('UPDATE maintenance_state SET ends_at=? WHERE site_id=?').run(iso(Date.parse(since) + row.limit_minutes * 60_000), siteId);
+    if (row.limit_minutes && !row.ends_at) {
+      const asked = db.prepare("SELECT MAX(started_at) at FROM jobs WHERE site_id=? AND type='maintenance' AND json_extract(details,'$.action')='on'").get(siteId).at;
+      db.prepare('UPDATE maintenance_state SET ends_at=? WHERE site_id=?').run(iso(Math.max(Date.parse(since), Date.parse(asked ?? since)) + row.limit_minutes * 60_000), siteId);
+    }
   }
   return stateOf(siteId);
 }

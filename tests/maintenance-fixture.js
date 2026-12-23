@@ -42,7 +42,7 @@ export async function maintenanceFixture() {
     if (request.enabled) {
       if (!host.ready) return answer(siteId, 'not_set_up');
       if (request.page) host.page = request.pageSha256;
-      host.flag = 'manual'; host.since = serverNow();
+      if (host.flag !== 'manual') { host.flag = 'manual'; host.since = serverNow(); }
       return answer(siteId);
     }
     if (request.dueSeconds !== undefined) {
