@@ -491,6 +491,7 @@ test('the account comes from the provider with the stored token, masked on every
 test('the account is shown masked on the paste answer and after Reconnect', async () => {
   provider.account = 'Cap.User@example.invalid';
   const targetId = seedDrive({ settings: { account: undefined } });
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('storage_test_failed:' + targetId, new Date().toISOString());
   db.prepare("UPDATE storage_targets SET status='needs_reconnect' WHERE id=?").run(targetId);
   const started = await (await post('/storage-targets/rclone/authorize', { backend: 'drive', flow: 'token' })).json();
   const pasted = await post('/storage-targets/rclone/authorize/' + started.sessionId, { pasted: JSON.stringify(TOKEN) });
@@ -499,6 +500,7 @@ test('the account is shown masked on the paste answer and after Reconnect', asyn
   assert.ok(!body.includes('Cap.User'));
   const view = await (await post('/storage-targets/' + targetId + '/reconnect', { sessionId: started.sessionId })).json();
   assert.equal(view.account, 'C***@e***.invalid');
+  assert.equal(db.prepare('SELECT 1 FROM settings WHERE key=?').get('storage_test_failed:' + targetId), undefined, 'the passing sign-in test clears the last failed test');
   assert.equal(JSON.parse(db.prepare('SELECT settings FROM storage_target_settings WHERE target_id=?').get(targetId).settings).account, 'Cap.User@example.invalid');
   provider.account = 'fixture.user@example.invalid';
 });

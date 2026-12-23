@@ -35,15 +35,15 @@ function RecoveryActions({backup,busy,onPin,onRestore}){
  return <div className="recovery-actions" ref={box}><button type="button" className="small" aria-label={`Restore backup ${id}`} onClick={()=>onRestore(backup)}>Restore</button><OverflowMenu label={'More actions for backup '+id} items={items}/>{zip&&<ZipDialog backupId={id} onClose={()=>{setZip(false);requestAnimationFrame(()=>box.current?.querySelector('[aria-haspopup=menu]')?.focus())}}/>}</div>;
 }
 
-export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,query,checking,onCheckHardening}){
+export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,onRecovery,states={},query,checking,onCheckHardening}){
  if(!allSites.length)return <section className="panel"><Empty icon={SiteIcon} title="Choose the apps to protect">Connect a server, discover Docker containers, and group the containers that make up each app.</Empty></section>;
  if(!sites.length)return <section className="panel"><Empty icon={SiteIcon} title="No matching apps" action={<button onClick={onClearFilter}>Clear filter</button>}>Try another app name, server or container.</Empty></section>;
  return <Paginated rows={sites} label="Apps" pageSize={4} stableHeight resetKey={query}>{visible=><div className="card-grid site-grid" aria-label="Apps and schedules">{visible.map(site=>{
-  const policy=policies.find(p=>p.siteId===site.id)||{};
+  const policy=policies.find(p=>p.siteId===site.id)||{},state=states[site.id];
   return <article className="card site-card" key={site.id} aria-labelledby={`site-title-${site.id}`}>
    <div className="card-body site-card-body">
     <header className="site-card-head"><h2 className="card-title" title={site.name}><RowOpen chip icon={SiteHeadIcon} label={'Edit configuration for '+site.name} onClick={()=>onEdit(site)}><span className="row-title" id={`site-title-${site.id}`}>{site.name}</span></RowOpen></h2></header>
-    {policy.enabled&&policy.zoneUnknown?<StatusLabel state="needs-review">Paused</StatusLabel>:policy.enabled?<StatusLabel state="success">Enabled</StatusLabel>:<StatusLabel state="queued">{policy.schedule?'Paused':'Not scheduled'}</StatusLabel>}
+    {state?.locked?<StatusLabel state="needs-review">Needs recovery</StatusLabel>:policy.enabled&&policy.zoneUnknown?<StatusLabel state="needs-review">Paused</StatusLabel>:policy.enabled?<StatusLabel state="success">Enabled</StatusLabel>:<StatusLabel state="queued">{policy.schedule?'Paused':'Not scheduled'}</StatusLabel>}
     {policy.zoneUnknown&&<AlertPanel variant="warning" title="Time zone unknown" action={<button type="button" className="cp-link" onClick={()=>onSchedule(site,policy)}>Choose a time zone</button>}>This server does not know the schedule time zone <bdi dir="auto">{policy.timezone}</bdi>, so backups of this app do not run. Choose a time zone to restart them.</AlertPanel>}
     <dl className="def-list site-metadata">
      <div className="def-row"><dt>Server</dt><dd>{name(site.serverId,'servers')}</dd></div>
@@ -64,7 +64,7 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
      {label:'Schedule',icon:SiteIcons.schedule,onSelect:()=>onSchedule(site,policy)},
      {label:'Restore tests',icon:SiteIcons.restore,onSelect:()=>onTests(site)},
      ...(user?.role==='admin'?[{label:'Remove app',icon:SiteIcons.remove,onSelect:()=>onRemove(site)}]:[])]}/>
-    <button className="primary" disabled={busy} onClick={()=>onBackup(site)}>Back up now</button>
+    {state?.locked?<button className="primary" disabled={busy} onClick={()=>onRecovery(state.attentionJob)}>Review recovery</button>:<button className="primary" disabled={busy} onClick={()=>onBackup(site)}>Back up now</button>}
    </footer>
   </article>;
  })}</div>}</Paginated>;

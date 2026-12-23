@@ -8,6 +8,7 @@ import { planLimit, limitView, markLimitsDirty, MIN_LIMIT_BYTES } from './storag
 import { protectionOf, recordBucketLock, recordObjectLock, newestStored, settleProtection } from './storage/protection.js';
 import { writeMode, recordWriteMode, markUnverified, releaseKept, keptSummary, holdsFiles, leftovers, recordLeftovers, forgetLeftovers } from './storage/write-mode.js';
 import { destinationUsage, destinationInUse, requestDestinationCopyDeletion } from './backup-copies.js';
+import { lastTestFailedAt, startTest, recordTest, clearTestFailed } from './storage/test-result.js';
 import { isLoopback } from './storage/s3-client.js';
 import { backupRoot } from './backup-layout.js';
 import { fetchRootFolderId } from './storage/drive-root.js';
@@ -43,7 +44,7 @@ const s3Schema=z.object({
  accessKeyId:z.string().trim().regex(/^[A-Za-z0-9+/=_.-]{1,128}$/,'Enter the access key ID.'),secretAccessKey:z.string().min(1).max(256),
  objectLock:z.object({mode:z.enum(['GOVERNANCE','COMPLIANCE']),days:z.number().int().min(1).max(36500)}).nullable().default(null),
 });
-function safe(row){return {...view(row),limit:limitView(row.id)};}
+function safe(row){return {...view(row),lastTestFailedAt:lastTestFailedAt(row.id),limit:limitView(row.id)};}
 function view(row){
  const {credential,...rest}=row,mode=targetMode(row);
  const used=managedBytes({mode,id:row.id}),protection=protectionOf(row);
@@ -69,8 +70,9 @@ async function settleWriteMode(targetId,result,actor){
  for(const item of leftovers(targetId)){try{const {adapter,options,value}=parseRemote(item.path);await adapter.removeFile(options,value);gone.push(item.path);}catch(error){if(error?.code===2)gone.push(item.path);}}
  if(gone.length)forgetLeftovers(gone);
 }
-function recordFailedProbe(targetId,error,actor){
+function recordFailedProbe(targetId,error,actor,test){
  if(!db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(targetId))return;
+ recordTest(targetId,test,true);
  if(error?.probeLeftovers?.length)recordLeftovers(targetId,probeRefs(targetId,error.probeLeftovers));
  if(error?.writeMode==='broken')markUnverified(targetId,actor);
 }
@@ -81,8 +83,9 @@ async function settleLock(targetId,result){
  if(newest)recordObjectLock(targetId,await statFile(newest).catch(()=>null));
 }
 export async function testSaved(targetId,actor){
- try{const result=await testStorageTarget(targetOptions(targetId));await settleWriteMode(targetId,result,actor);await settleLock(targetId,result);settleProtection(targetId);return result;}
- catch(error){recordFailedProbe(targetId,error,actor);if(error?.bucketLock)recordBucketLock(targetId,error.bucketLock);settleProtection(targetId);throw error;}
+ const test=startTest();
+ try{const result=await testStorageTarget(targetOptions(targetId));await settleWriteMode(targetId,result,actor);await settleLock(targetId,result);settleProtection(targetId);recordTest(targetId,test,false);return result;}
+ catch(error){recordFailedProbe(targetId,error,actor,test);if(error?.bucketLock)recordBucketLock(targetId,error.bucketLock);settleProtection(targetId);throw error;}
 }
 const testView=result=>{const {probeLeftovers,bucketLock,...rest}=result;return {...rest,...(probeLeftovers?.length?{probeLeftovers:probeLeftovers.length}:{})};};
 storageTargets.get('/',async(_req,res)=>{
@@ -170,6 +173,7 @@ storageTargets.delete('/:id',requireRecentAuth,(req,res)=>{
    return {usage,refused:`${target.name} cannot be removed: ${reasons.join('; ')}.`};
   }
   db.prepare('DELETE FROM storage_targets WHERE id=?').run(target.id);
+  clearTestFailed(target.id);
   audit(req.user.id,'storage.removed',target.id,{name:target.name});
   return {removed:true};
  });
