@@ -128,9 +128,14 @@ again with `docker compose up -d`, or a finished setup container that was cleane
 that gets no answer.
 
 DockNest stops a copy only when it knows the containers are the app's: they carry the label of the move, or they belong to the
-app's Compose project on that server. If another container with a recorded name, or of a project with the same name, runs there,
-DockNest does not touch it, does not start the old app and names the container to stop by hand. A copy that was created again
-is stopped but never removed by DockNest; remove it there by hand.
+app's Compose project and its folder on that server. If another container with a recorded name, of a project with the same name,
+or from the app's folder runs there, DockNest does not touch it, does not start the old app and names the container to stop by
+hand (or to rename, when it is not the app's). A copy that was created again is stopped but never removed by DockNest; remove it
+there by hand. While a container that may be such a copy exists, even a stopped one, undoing the move removes nothing, because
+the container may use the copied data.
+
+Stopping the copy turns its maintenance page on. The next move of the app to that server turns that page off before it goes
+live, but only when the flag is exactly the one DockNest left. Any other flag stops the move, which names the file to delete.
 
 Starting the old app needs only the old server. An unrelated problem there (a restore to review, a restore test, an
 unfinished launch) does not stop it. A running job, a server cleanup, or a job of the same app on that server that needs

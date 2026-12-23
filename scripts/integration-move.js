@@ -144,7 +144,7 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await inspectCopy('{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}'), 'false no', 'the recreated copy is stopped before the old app starts');
   assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Running}}', 'movecompose-web-1'), 'true');
   record('docker compose up -d on the new server recreates the copy without the move label: the move still finishes, and Switch back stops the recreated copy before it starts the old app');
-  await run('exec', target, 'sh', '-c', `docker compose -p movecompose -f /srv/move-compose/compose.yaml down --volumes && docker image rm docknest-fixture:local; rm -rf /srv/move-compose /var/lib/docknest/maintenance/${sites.compose} /etc/nginx/conf.d/docknest-${sites.compose}.conf && nginx -s reload`);
+  await run('exec', target, 'sh', '-c', `docker compose -p movecompose -f /srv/move-compose/compose.yaml down --volumes && docker image rm docknest-fixture:local; rm -rf /srv/move-compose /etc/nginx/conf.d/docknest-${sites.compose}.conf && nginx -s reload`);
   await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'movecompose-web-1')) === 'healthy', 'The old Compose app is not healthy');
 
   const composeMove = await moves.previewMove({ siteId: sites.compose, targetServerId: servers[1].id, options: {} }, 'qa');

@@ -165,8 +165,9 @@ function SwitchBackDialog({site,to,move,needsName,onCancel,onConfirm,error,busy,
 function UndoDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
  const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name;
  return <Sheet title={`Start ${site.name} on ${src} again?`} labelId="map-undo-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Undo</button></>}>
-  <p>DockNest tries once more to stop the new copy, then starts <b>{site.name}</b> on {src}. It removes the new copy as soon as {dst} answers.</p>
-  <Note kind="error" icon={IconAlertTriangle}>The new copy may still be running on {dst}. Until it is removed, both copies may send mail or run scheduled jobs.</Note>
+  <p>DockNest tries once more to stop the new copy, then starts <b>{site.name}</b> on {src}. It removes the new copy as soon as {dst} answers. A copy you created again there by hand is not removed: stop and remove it yourself.</p>
+  {move?.stopReason&&<Note kind="warn" icon={IconAlertTriangle}>{move.stopReason}</Note>}
+  <Note kind="error" icon={IconAlertTriangle}>The new copy may still be running on {dst}. Until it is stopped, both copies may send mail or run scheduled jobs.</Note>
   <NameField site={site} name={name} setName={setName} id="map-undo-name"/>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   {prompt}

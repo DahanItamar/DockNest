@@ -436,6 +436,7 @@ export function moveView(moveId) {
     state: publicState(move), engineState: move.state, waitingFor: move.waiting_for, statusLine: statusLine(move, steps, names, actions),
     progress: steps.length ? Math.round(finished / steps.length * 100) : 0, cancelable: actions.cancel, cancelLabel: decision.label ?? null,
     removalWaits: removalWaits(move, steps), copyOnTarget: removalWaits(move, steps) ? copyOnTarget(move, steps) : null, oldCopy: canForgetOldCopy(move, steps) ? copyOnTarget(move, steps) : null, oldCopyForgotten: !!move.preflight.forgotten, withoutOldServer: draft ? null : withoutOldServer(move, steps), appStopped: !!move.preflight.appStopped,
+    stopReason: actions.undoNeedsName ? stepOf(steps, 'final_sync').result.stopReason || null : null,
     dnsMode: move.options.dnsMode, mailBlocked: !!move.preflight.plan.mailBlocking,
     actions,
     dns: dnsRecord(move), downtimeText: move.preflight.result.details.downtime?.text ?? null, error: move.error ? onlyOffered(move.error, actions, copyRuns(steps)) : null,
@@ -737,7 +738,7 @@ async function runUndo(context, planned, undo) {
       if (context.abandoned) return;
       if (!confirmed && !step.resources.startAnyway) {
         const error = `${site.name} is stopped on ${source.name}. DockNest could not confirm that the copy on ${target.name} is stopped, so it did not start ${site.name} by itself. ${reason}Press Try again when ${target.name} answers, or choose Undo to start ${site.name} on ${source.name} now.`;
-        transaction(() => { saveStep(undoFailedStep(step, { undoError: error }, now())); saveMove({ ...loadMove(move.id), error, updated_at: now() }); });
+        transaction(() => { saveStep(undoFailedStep(step, { undoError: error, stopReason: reason.trim() }, now())); saveMove({ ...loadMove(move.id), error, updated_at: now() }); });
         return;
       }
       const { startAnyway, ...resources } = step.resources;

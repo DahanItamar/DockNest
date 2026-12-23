@@ -1079,6 +1079,7 @@ test('a copy whose stop cannot be confirmed never leads to a second running app:
   const undone = await goLiveFailed('foreign-undo'); await settle(6);
   assert.deepEqual([stateOf(undone.moveId), startsOld(undone.moveId)], ['recovery_required', 0]);
   assert.ok(moves.moveView(undone.moveId).statusLine.includes(FOREIGN), moves.moveView(undone.moveId).statusLine);
+  assert.equal(moves.moveView(undone.moveId).stopReason, FOREIGN, 'the Undo dialog shows why the stop failed');
   unreachable.add(undone.source); await assert.rejects(moves.resolveMove(undone.moveId, 'retry', 'admin'), { status: 409 });
   await finishWithoutOld(undone.moveId, 'foreign-undo'); await settle(6);
   assert.equal(stateOf(undone.moveId), 'recovery_required', 'the move does not end while a copy may run');

@@ -587,11 +587,19 @@ def wait_probe(port,host,path,seconds=60):
         except Exception:pass
         if time.time()>=deadline:return last
         time.sleep(2)
+def flag_identity(flag):
+    info=os.lstat(flag);return [info.st_ino,info.st_size,info.st_mtime_ns]
+def clear_left_flag(mdir):
+    flag=mdir/'enabled';mark=mdir/'enabled.move'
+    if os.path.lexists(flag):
+        if not mark.is_file() or json.loads(mark.read_text())!=flag_identity(flag):raise ValueError('The maintenance page of this app is on on the new server, and DockNest did not turn it on there. Delete the file %s on the new server, then move the app again.'%flag)
+        flag.unlink()
+    mark.unlink(missing_ok=True)
 def deploy_maintenance_dir(d,state,n):
     mdir=move_path(n['maintenanceDirectory'],own=True)
     if not within(lexical(mdir),'/var/lib/docknest/maintenance') or lexical(mdir)=='/var/lib/docknest/maintenance':raise ValueError('The maintenance folder on the new server must be below /var/lib/docknest/maintenance')
     if not mdir.exists():journal_resource(d,state,'paths',{'path':str(mdir),'restoreEmpty':False})
-    mdir.mkdir(parents=True,exist_ok=True,mode=0o755)
+    mdir.mkdir(parents=True,exist_ok=True,mode=0o755);clear_left_flag(mdir)
     content=__import__('base64').b64decode(n.get('maintenanceHtml') or '')
     if content:
         if len(content)>256*1024:raise ValueError('Maintenance asset exceeds size limit')
@@ -858,8 +866,10 @@ def deploy_teardown(req):
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
     if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
-    again=sorted(c['name'] for c in copy_containers(req,mid,d,state,test=True)[0] if not c['labelled'])
+    own,others=copy_containers(req,mid,d,state,test=True);again=sorted(c['name'] for c in [*own,*(c for c in others if c['inFolder'])] if not c['labelled'])
     if again:raise ValueError('Container %s was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'%', '.join(again))
+    unsure=sorted(c['name'] for c in others if c['known'])
+    if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it. Then try again.'%', '.join(unsure))
     unblock_mail(mid)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     if ids:docker('rm','-f',*ids)
@@ -892,13 +902,16 @@ def copy_containers(req,mid,d,state,test=False):
     compose=req.get('compose') or {};project=compose.get('project') if names and any((d/('compose.%s.yaml'%mode)).is_file() for mode in ['live','test']) else None
     for line in docker('ps','-a','--no-trunc','--format',COPY_FORMAT).decode().splitlines():
         cid,listed,status,move,mode,joined,folder=line.split('\t',6);known=sorted(names.intersection(listed.split(',')))
-        found={'id':cid,'name':(known or [listed])[0],'running':status not in ['created','exited','dead'],'labelled':move==mid};same=bool(project) and joined==project
+        same=bool(project) and joined==project;inside=bool(project and folder) and folder==compose.get('workingDir')
+        found={'id':cid,'name':(known or [listed])[0],'running':status not in ['created','exited','dead'],'labelled':move==mid,'known':bool(known),'inFolder':inside}
         if found['labelled']:own+=[found] if test or mode=='live' else []
-        elif same and (known or folder==compose.get('workingDir')):own.append(found)
-        elif same or known:others.append(found)
+        elif same and (inside or known and not folder):own.append(found)
+        elif same or known or inside:others.append(found)
     return own,others
 def refuse_unknown(containers,step='Stop'):
-    if containers:raise ValueError('DockNest cannot confirm that container %s on this server belongs to this app, so it does not touch it. %s it there by hand, then try again.'%(', '.join(sorted(c['name'] for c in containers)),step))
+    if not containers:return
+    advice='If it belongs to this app, stop it there by hand; if not, stop or rename it. Then try again.' if step=='Stop' and all(c['known'] and not c['inFolder'] for c in containers) else step+' it there by hand, then try again.'
+    raise ValueError('DockNest cannot confirm that container %s on this server belongs to this app, so it does not touch it. %s'%(', '.join(sorted(c['name'] for c in containers)),advice))
 def missing_from_copy(state):
     names=(state['deployed'].get('live') or {}).get('running') or []
     return sorted(set(names)-set(docker('ps','-a','--format','{{.Names}}').decode().replace(',',' ').split())) if names else []
@@ -987,7 +1000,7 @@ def move_stop_target(req):
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
-        flag.touch(mode=0o644)
+        if not flag.exists():flag.touch(mode=0o644);atomic_json(flag.with_name('enabled.move'),flag_identity(flag))
     cs=inspect([c['id'] for c in own]) if own else []
     if record.is_file() and all(c['Id'] in saved and not c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
     result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
@@ -1009,7 +1022,8 @@ def move_start_target(req):
     restore_policies({'containers':stopped});running=[found[name] for name in dict.fromkeys([*wanted,*(c['name'] for c in stopped if c.get('running'))])]
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
-    if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)
+    if n:
+        for name in ['enabled.move','enabled']:(move_path(n['maintenanceDirectory'],own=True)/name).unlink(missing_ok=True)
     for p in records:p.unlink()
     emit(result={'started':len(running)})
 def move_unretire_source(req):
