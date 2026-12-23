@@ -265,7 +265,7 @@ function jobFixProps(job){
 }
 const recoveryOf=siteId=>{const state=s.backupStates?.[siteId];return state?.locked&&state.attentionJob?()=>open({type:'recovery',item:state.attentionJob}):undefined};
 const elsewhereOf=siteId=>{const oldServer=goneServerOf(s.sites.find(x=>x.id===siteId),s.backupStates?.[siteId],auth.user);return oldServer?backup=>open({type:'restore',item:backup,oldServer}):undefined};
-const restoreServers=s.servers.filter(x=>x.id!==modal?.oldServer),checkingOld=busy&&!!plan&&!!modal?.oldServer;
+const restoreServers=modal?.type==='restore'?s.servers.filter(x=>x.id!==modal.oldServer):[],checkingOld=busy&&!!plan&&!!modal?.oldServer;
 const siteName=appNameOf(s.sites);
 const linkedFor=(site,kind)=>warningsFor(appLinksOf(s.servers,site),site,siteName,kind);
 const impactOf=(site,kind)=>impactFor(s.servers,site,siteName,kind,site.group||null);
