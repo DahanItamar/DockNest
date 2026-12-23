@@ -54,6 +54,8 @@ it. It never deletes your data by itself.
   again** or **Switch back**, and keeps the new copy and its data. If finishing fails because the old server is gone,
   **Finish without the old server** (type the app name) completes the move without stopping the old copy; the move
   then warns that the old copy may start again and offers **Disable old copy** for when that server is back.
+- If the new server is gone for good while DockNest still has to remove the copy there, **Finish without the new server**
+  (type the app name) ends the move. See below.
 - While DockNest waits for DNS, **Cancel and go back** (the same Switch back action) stops the new copy and starts the
   old app again. After 48 hours of waiting the move asks you to check the record. When the domain is behind
   Cloudflare's proxy (orange cloud), public DNS never shows your server; DockNest says so and lets you confirm the
@@ -89,6 +91,12 @@ it. It never deletes your data by itself.
 server is still on or starts again. Until DockNest removes the copy, both may send mail, run scheduled jobs or call
 other services. If you can, turn the new server off or stop the copy there first. DockNest checks every minute and
 removes the copy as soon as that server answers.
+
+**If the new server never comes back,** open the move and choose **Finish without the new server**. DockNest offers it only
+while the old app runs on the old server and only the removal of the copy is left. It checks once more that the new
+server is gone, ends the move and frees the app and both servers for other work. It deletes nothing. A copy may still
+exist on that server and may start again when the server returns; you then have to remove it by hand. The dialog names the
+containers and folders DockNest copied there, and the Audit page keeps those names.
 
 Starting the old app needs only the old server. An unrelated problem there (a restore to review, a restore test, an
 unfinished launch) does not stop it. A running job, a server cleanup, or a job of the same app on that server that needs
@@ -392,7 +400,7 @@ it answers 409 `PREFLIGHT_CHANGED` with the fresh preview in `preview`. Long dow
   "state": "draft | queued | running | waiting_switch | waiting_dns | cancelling | rolling_back | needs_attention | done | switching_back | switched_back | cleaned | rolled_back | cancelled | failed",
   "dnsMode": "manual | cloudflare", "mailBlocked": true,
   "actions": { "cancel": true, "switchBack": false, "dnsProxied": false, "disableOldCopy": false, "removeOldCopy": false, "askRemoveOldCopy": false, "resolve": ["retry", "undo", "finish-without-old-server"], "undoNeedsName": false },
-  "removalWaits": false,
+  "removalWaits": false, "copyOnTarget": null,
   "engineState": "the state.js state, for diagnostics",
   "waitingFor": "owner-switch | dns | null",
   "statusLine": "One plain sentence for the progress screen.",
@@ -447,13 +455,19 @@ old server): stops the old copy and turns its restart off. 202 with the move.
 
 ### POST /api/moves/:id/resolve
 
-`{ "action": "retry" | "undo" | "finish-without-old-server", "confirmation"?: "<site name>" }` for a move in
-`needs_attention`; needs a recent re-verification. `actions.resolve` lists what is allowed (no Undo after the switch;
+`{ "action": "retry" | "undo" | "finish-without-old-server" | "finish-without-new-server", "confirmation"?: "<site name>" }`
+for a move in `needs_attention`; needs a recent re-verification. `actions.resolve` lists what is allowed (no Undo after the switch;
 `finish-without-old-server` only when finishing failed, with the app name). While `actions.undoNeedsName` is true the
 copy may still be running, and `undo` needs the app name too; without it the answer is 409 with
 `code: "UNDO_NEEDS_NAME"`. Answers 409 while a step of the move is still running on a server it needs, or that server
 cannot be reached: `undo` needs only the old server, `finish-without-old-server` only the new one, `retry` both, or only
-the old one while it continues an undo or a switch back.
+the old one while it continues an undo or a switch back. When only the removal of the copy is left, `retry` and `undo` are
+accepted while the new server is gone; the move then waits for it.
+
+`finish-without-new-server` is for a move whose `removalWaits` is true (`cancelling` or `rolling_back`) and needs the app
+name. `copyOnTarget` then holds `{ "containers": ["shop-web"], "folders": ["shop"] }`: names only, for the person who
+removes the copy. The move ends `rolled_back`, or `cancelled` when it was cancelled. 409 when the new server answers or a
+step of the move is queued or running.
 
 ### Step results the UI shows
 

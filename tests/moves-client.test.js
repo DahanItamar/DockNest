@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMovesClient,why,blocked,warningText,ackNotes,duration,friendly,installChecks,jobSteps,jobState} from '../web/map/moves-client.js';
+import {createMovesClient,oldCopyBusy,why,blocked,warningText,ackNotes,duration,friendly,installChecks,jobSteps,jobState} from '../web/map/moves-client.js';
 
 test('duration turns seconds into a short offline estimate',()=>{
  assert.equal(duration(null),null);
@@ -94,6 +94,13 @@ test('createMovesClient builds the requests and URL-encodes ids',()=>{
 
 test('resolve sends the typed app name only when there is one',async()=>{
  const sent=[],client=createMovesClient(async(url,body)=>{sent.push([url,body])});
+ await client.disableOldCopy('m');assert.deepEqual(sent.pop(),['/moves/m/disable-old-copy',{}]);
  await client.resolve('m','retry');await client.resolve('m','undo','shop');
  assert.deepEqual(sent,[['/moves/m/resolve',{action:'retry'}],['/moves/m/resolve',{action:'undo',confirmation:'shop'}]]);
+});
+
+test('a finished move is followed on while its old copy is being disabled or removed',()=>{
+ for(const step of ['retire_old','remove_old'])for(const [state,busy] of [['pending',true],['running',true],['done',false],['failed',false]])assert.equal(oldCopyBusy({state:'done',steps:[{step:'finalize',state:'done'},{step,state}]}),busy);
+ assert.equal(oldCopyBusy({state:'done',steps:[{step:'finalize',state:'running'}]}),false);
+ assert.equal(oldCopyBusy(null),false);
 });

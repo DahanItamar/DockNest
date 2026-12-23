@@ -9,6 +9,7 @@ export function createMovesClient(api){
   list:()=>api('/moves'),
   switchBack:moveId=>api('/moves/'+id(moveId)+'/switch-back',{}),
   removeOldCopy:(moveId,{confirmation,deleteData})=>api('/moves/'+id(moveId)+'/remove-old-copy',{confirmation,deleteData:!!deleteData}),
+  disableOldCopy:moveId=>api('/moves/'+id(moveId)+'/disable-old-copy',{}),
   resolve:(moveId,action,confirmation)=>api('/moves/'+id(moveId)+'/resolve',{action,...(confirmation?{confirmation}:{})}),
   reauth:(password,code)=>api('/auth/reauth',{password,code}),
   cloudflareStatus:()=>api('/settings/cloudflare-dns'),
@@ -19,6 +20,7 @@ export function createMovesClient(api){
 }
 export const FINISHED=new Set(['switched_back','cleaned','done','failed','cancelled','rolled_back','needs_attention']);
 export const STOP_POLLING=new Set(['switched_back','cleaned','done','failed','cancelled','rolled_back']);
+export const oldCopyBusy=m=>(m?.steps||[]).some(s=>['retire_old','remove_old'].includes(s.step)&&['pending','running'].includes(s.state));
 export const BUSY_WORD=new Set(['cancelling','rolling_back','switching_back']);
 export const why=p=>p?.blockers?.[0]||p?.sentence||'This move is not possible right now.';
 export const blocked=p=>!p.ok||p.verdict==='blocked';

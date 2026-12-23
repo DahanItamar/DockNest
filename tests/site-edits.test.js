@@ -36,7 +36,10 @@ const loadAnswer = (text = COMPOSE) => ({ files: [{ path: '/srv/shop/compose.yam
 const verdict = (extra = {}) => ({ ok: true, verdict: { changed: ['services.web.image'], envChanged: { added: [], replaced: [], removed: [] }, imageChanged: true, newPorts: [], hashes: [{ path: '/srv/shop/compose.yaml', before: sha(COMPOSE), after: 'b'.repeat(64) }], reviewedModelSha256: 'c'.repeat(64), ...extra } });
 const transportError = () => Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
 const remoteError = (code, message = 'Docker said: /etc/shadow root:x:secret') => Object.assign(new Error(message), { remoteReported: true, helperCode: code });
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const refuseLikeHelper = request => { if (request.operation.startsWith('edit-') && !(UUID.test(request.editId) && request.siteId && request.allowedRoots?.length && request.invocation)) throw remoteError('INVALID_REQUEST'); };
 se.editTransport.remote = async (_server, request, options) => {
+  refuseLikeHelper(request);
   calls.push({ ...request, options });
   if (answers[request.operation]) return answers[request.operation](request);
   switch (request.operation) {

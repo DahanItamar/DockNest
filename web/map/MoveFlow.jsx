@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {IconCheck,IconLoader2,IconClock,IconCopy,IconChevronDown,IconCircleX,IconAlertTriangle,IconCircleCheck,IconInfoCircle,IconMinus} from '@tabler/icons-react';
 import {LinkedLines,LinkedImpact} from '../linked/LinkedWarning.jsx';
-import {FINISHED,STOP_POLLING,BUSY_WORD,duration,why,warningText,friendly,ackNotes,PACKAGE_NAME,installChecks,jobSteps,jobState} from './moves-client.js';
+import {FINISHED,STOP_POLLING,oldCopyBusy,BUSY_WORD,duration,why,warningText,friendly,ackNotes,PACKAGE_NAME,installChecks,jobSteps,jobState} from './moves-client.js';
 import {isDomainWarning} from './domains-model.js';
 
 export function Sheet({title,labelId,onClose,children,actions,className,fixedHead,focusFirst}){
@@ -168,20 +168,39 @@ function UndoDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
  </Sheet>;
 }
 
+function FinishWithoutDialog({site,to,move,newGone,onCancel,onConfirm,error,busy,prompt}){
+ const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name;
+ const {containers=[],folders=[]}=move?.copyOnTarget||{};
+ return <Sheet title={`Finish without ${newGone?dst:src}?`} labelId="map-finish-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Finish move</button></>}>
+  {newGone?<><p><b>{site.name}</b> runs on {src}. DockNest ends this move and stops waiting for {dst}. It deletes nothing.</p>
+   <Note kind="error" icon={IconAlertTriangle}>A copy may still exist on {dst} and may start again when that server returns. DockNest will not remove it then: remove it there by hand.</Note>
+   {!!containers.length&&<p>Copied containers: <b>{containers.join(', ')}</b></p>}
+   {!!folders.length&&<p>Copied folders: <b>{folders.join(', ')}</b></p>}
+   <p className="map-caption">Only do this when {dst} is gone for good. If it may come back, close this and DockNest removes the copy by itself.</p></>
+  :<><p>DockNest finishes the move on {dst} and leaves {src} as it is. <b>{site.name}</b> keeps running on {dst}.</p>
+   <Note kind="error" icon={IconAlertTriangle}>The old copy on {src} is not stopped and may start again when that server returns. Both copies may then send mail or run scheduled jobs. When {src} is back, open this move and press Disable old copy.</Note>
+   <p className="map-caption">Only do this when {src} cannot be reached. If it may come back soon, use Try again instead.</p></>}
+  <label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby="map-finish-name"/></label>
+  <p id="map-finish-name" className="map-caption">{site.name}</p>
+  {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
+  {prompt}
+ </Sheet>;
+}
+
 export function ProgressDialog({site,to,client,moveId,onClose}){
  const [move,setMove]=useState(null),[err,setErr]=useState(''),[copied,setCopied]=useState(false),[busy,setBusy]=useState(false),[removing,setRemoving]=useState(false);
  const [tick,setTick]=useState(0);
  useEffect(()=>{
   let stop=false,t;
   const poll=async()=>{
-   try{const m=await client.get(moveId);if(stop)return;setMove(m);if(!STOP_POLLING.has(m.state))t=setTimeout(poll,2000)}
+   try{const m=await client.get(moveId);if(stop)return;setMove(m);if(!STOP_POLLING.has(m.state)||oldCopyBusy(m))t=setTimeout(poll,2000)}
    catch(e){if(stop)return;setErr(e.message);t=setTimeout(poll,4000)}
   };
   poll();return()=>{stop=true;clearTimeout(t)};
  },[client,moveId,tick]);
  const state=move?.state,finished=FINISHED.has(state),acts=move?.actions||{};
  const pct=Math.round(Math.min(100,Math.max(0,move?.progress||0)));
-  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false),[confirmUndo,setConfirmUndo]=useState(false);
+  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false),[confirmUndo,setConfirmUndo]=useState(false),[confirmFinish,setConfirmFinish]=useState('');
  async function act(fn){setBusy(true);setErr('');await guard.run(async()=>{await fn();setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}
  async function copy(){const d=move.dns;try{await navigator.clipboard.writeText(`${d.type} ${d.name} ${d.value}`);setCopied(true)}catch{setCopied(false)}}
  const errNote=err&&<Note kind="error" icon={IconCircleX} role="alert">{err}</Note>;
@@ -192,15 +211,19 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
 
  if(confirmUndo)return <UndoDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmUndo(false);setErr('')}} onConfirm={name=>act(async()=>{await client.resolve(moveId,'undo',name);setConfirmUndo(false)})}/>;
 
+ if(confirmFinish&&(acts.resolve||[]).includes(confirmFinish))return <FinishWithoutDialog site={site} to={to} move={move} newGone={confirmFinish==='finish-without-new-server'} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmFinish('');setErr('')}} onConfirm={name=>act(async()=>{await client.resolve(moveId,confirmFinish,name);setConfirmFinish('')})}/>;
+
  if(state==='waiting_dns'||state==='done'){
-  const d=move.dns,done=state==='done';
+  const d=move.dns,done=state==='done',busyOld=oldCopyBusy(move);
   return <Sheet title={done?`${site.name} is live on ${to.name}`:`${site.name} is ready on ${to.name}`} labelId="map-done-title" onClose={onClose} actions={<>
    {!done&&<button type="button" className="link-action" disabled={busy} onClick={()=>act(()=>client.proceed(moveId,'dns'))}>Check DNS now</button>}
    {acts.switchBack&&<button type="button" className="link-action" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}
+   {acts.disableOldCopy&&<button type="button" className="link-action" disabled={busy||busyOld} onClick={()=>act(()=>client.disableOldCopy(moveId))}>{busyOld?'Disabling…':'Disable old copy'}</button>}
    {acts.askRemoveOldCopy&&<button type="button" className="link-action" disabled={busy} onClick={()=>setRemoving(true)}>Remove old copy</button>}
    <button type="button" className="primary" onClick={onClose}>Close</button></>}>
-   {done?<><Note kind="ok" icon={IconCircleCheck} role="status">The domain points to the new server. All done.</Note>
-    {acts.askRemoveOldCopy?<p>It has been 7 days. <b>Remove old copy?</b> The old copy is stopped and still on {move.sourceName||'the old server'}.</p>:acts.switchBack&&<p className="map-caption">The old copy is kept and stopped. You can switch back within 7 days.</p>}</>
+   {done?<>{acts.disableOldCopy?<Note kind="warn" icon={IconAlertTriangle} role="status">{move.statusLine}</Note>:<Note kind="ok" icon={IconCircleCheck} role="status">The domain points to the new server. All done.</Note>}
+    {move.error&&<Note kind="error" icon={IconCircleX} role="alert">{move.error}</Note>}
+    {acts.askRemoveOldCopy?<p>It has been 7 days. <b>Remove old copy?</b> The old copy is stopped and still on {move.sourceName||'the old server'}.</p>:acts.switchBack&&!acts.disableOldCopy&&<p className="map-caption">The old copy is kept and stopped. You can switch back within 7 days.</p>}</>
    :<><p>{d?'One last step: point your domain to the new server.':'The new copy is running.'}</p>
    {record(d)}
    <p className="map-waiting" role="status"><IconLoader2 size={18} stroke={2} aria-hidden="true" className="s-run"/>Waiting for the domain to point here{'…'}</p>
@@ -213,7 +236,8 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  const line=state==='cancelled'?(move.statusLine||'Nothing changed for your visitors.'):state==='rolled_back'?(move.statusLine||'Your app is back on the old server.'):(move?.statusLine||'Starting…');
  const cancelable=move&&acts.cancel&&!BUSY_WORD.has(state);
  const resolve=acts.resolve||[];
- const close=<button type="button" className={resolve.length?'link-action':'primary'} onClick={onClose}>Close</button>;
+ const close=<button type="button" className={state==='needs_attention'&&resolve.length?'link-action':'primary'} onClick={onClose}>Close</button>;
+ const finish=resolve.find(action=>action.startsWith('finish-'));
  let actions;
  if(state==='needs_attention')actions=<>{close}{resolve.includes('undo')&&<button className="link-action" type="button" disabled={busy} onClick={()=>acts.undoNeedsName?setConfirmUndo(true):act(()=>client.resolve(moveId,'undo'))}>Undo</button>}{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{resolve.includes('retry')&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.resolve(moveId,'retry'))}>Try again</button>}</>;
  else if(finished)actions=<>{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{close}</>;
@@ -225,6 +249,7 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
   {state==='switched_back'&&record(move.dns)}
   {errNote}{guard.prompt}
   <ol className="map-steps">{(move?.steps||[]).map(s=><li key={s.step} className={'step-'+s.state}><StepIcon status={s.state}/><span>{s.label}<span className="sr-only">, {STATUS_WORD[s.state]||s.state}</span></span></li>)}</ol>
+  {finish&&<div className="map-inline-actions link-row"><button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmFinish(finish)}>Finish without the {finish==='finish-without-new-server'?'new':'old'} server</button></div>}
   {!finished&&!move?.removalWaits&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
  </Sheet>;
 }

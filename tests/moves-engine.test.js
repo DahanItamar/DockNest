@@ -48,10 +48,13 @@ function backupRow(siteId, seconds = 20) {
 }
 
 const calls = [], deployed = new Map(), faults = {}, probe = { sourceMode: 'none' };
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, NEEDS_CONFIG = ['move-facts', 'move-retire-source', 'move-resume-source', 'move-unretire-source', 'move-remove-old'];
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => ({ plaintextChecksum: 'f'.repeat(64) });
 moves.moveTransport.remote = async (server, request, options = {}) => {
   calls.push({ server: server.name, operation: request.operation, mode: request.mode, request, options });
+  if (request.operation !== 'move-facts' && !UUID.test(request.moveId)) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
+  if (NEEDS_CONFIG.includes(request.operation) && !request.config) throw Object.assign(new Error("'config'"), { remoteReported: true });
   if (faults[request.operation]) throw Object.assign(new Error(faults[request.operation]), { remoteReported: true });
   const state = deployed.get(request.moveId) ?? new Set();
   switch (request.operation) {
@@ -471,6 +474,11 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   let view = await (await admin('/moves/' + draft.id)).json();
   assert.ok(view.actions.resolve.includes('finish-without-old-server'));
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'wrong' })).status, 409);
+  for (const action of ['finish-without-old-server', 'finish-without-new-server']) {
+    assert.equal((await post(staleAdmin, `/moves/${draft.id}/resolve`, { action, confirmation: 'deadsource' })).status, 403);
+    assert.equal((await post(operator, `/moves/${draft.id}/resolve`, { action, confirmation: 'deadsource' })).status, 403);
+  }
+  assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-new-server', confirmation: 'deadsource' })).status, 409, 'the app already runs on the new server');
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'deadsource' })).status, 200);
   await drive(10);
   view = await (await admin('/moves/' + draft.id)).json();

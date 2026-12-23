@@ -38,7 +38,7 @@ moveRoutes.post('/:id/remove-old-copy', requireRecentAuth, handle(async (req, re
   res.status(202).json(removeOldCopy(uuid.parse(req.params.id), body, req.user.id));
 }));
 moveRoutes.post('/:id/resolve', requireRecentAuth, handle(async (req, res) => {
-  const body = z.object({ action: z.enum(['retry', 'undo', 'finish-without-old-server']), confirmation: z.string().max(200).optional() }).strict().parse(req.body);
+  const body = z.object({ action: z.enum(['retry', 'undo', 'finish-without-old-server', 'finish-without-new-server']), confirmation: z.string().max(200).optional() }).strict().parse(req.body);
   res.json(await resolveMove(uuid.parse(req.params.id), body.action, req.user.id, { confirmation: body.confirmation }));
 }));
 

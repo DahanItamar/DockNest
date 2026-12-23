@@ -16,6 +16,7 @@ const { dnsResolver } = await import('../src/moves/dns.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { holdingJob, clearLaneHolds } = await import('../src/lane-holds.js');
 const { acquireLease } = await import('../src/worker-lease.js');
+const { moveActive } = await import('../src/installs.js');
 
 const holder = randomUUID();
 acquireLease(db, holder, { ttl: 3600000 });
@@ -602,4 +603,88 @@ test('a job queued for one step never runs another step on a server it did not c
   await executeJob(wrong);
   assert.deepEqual(calls, []); assert.equal(step(moveId, 'deploy_final').state, 'pending');
   assert.equal(jobStatus(wrong.id), 'completed');
+});
+
+async function removalPending(label) {
+  const scene = await copyUnconfirmed(label);
+  await moves.resolveMove(scene.moveId, 'undo', 'admin', { confirmation: label });
+  await settle(6);
+  assert.equal(moves.moveView(scene.moveId).removalWaits, true);
+  return scene;
+}
+const finishWithoutNew = (moveId, confirmation) => moves.resolveMove(moveId, 'finish-without-new-server', 'admin', { confirmation });
+
+test('the new server is gone for good: finishing without it ends the move, frees the app and both servers and touches no server', async () => {
+  const { moveId, siteId, source, target } = await removalPending('gone');
+  const view = moves.moveView(moveId);
+  assert.deepEqual(view.actions.resolve, ['finish-without-new-server']);
+  assert.deepEqual(view.copyOnTarget, { containers: ['web'], folders: ['app'] });
+  assert.match(view.statusLine, /If gone-new is gone for good, choose Finish without the new server\.$/);
+  assert.equal(moveActive(source), true); assert.equal(moveActive(target), true);
+  await assert.rejects(moves.previewMove({ siteId, targetServerId: target }, 'admin'), { status: 409 });
+  await assert.rejects(finishWithoutNew(moveId), { status: 409, message: /Type the app name/ });
+  await assert.rejects(finishWithoutNew(moveId, 'other'), { status: 409, message: /Type the app name/ });
+  assert.equal(stateOf(moveId), 'rolling_back');
+  calls.length = 0;
+  const ended = await finishWithoutNew(moveId, 'gone');
+  assert.deepEqual([...new Set(calls.map(call => call.operation))], ['move-lock-status'], 'DockNest only checks that the server is still gone');
+  assert.equal(ended.engineState, 'rolled_back'); assert.deepEqual(ended.actions.resolve, []); assert.ok(ended.finishedAt);
+  assert.equal(ended.statusLine, 'gone runs on gone-old. DockNest did not remove the copy on gone-new: it may still exist there and may start again when that server returns. Remove it there by hand. Containers: web. Folders: app.');
+  assert.equal(step(moveId, 'deploy_final').state, 'undo_failed', 'the copy is not shown as removed');
+  const entry = db.prepare("SELECT actor,detail FROM audit_events WHERE action='move.resolve' ORDER BY rowid DESC LIMIT 1").get();
+  assert.equal(entry.actor, 'admin'); assert.deepEqual(JSON.parse(entry.detail), { move: moveId, action: 'finish-without-new-server', copyLeft: { containers: ['web'], folders: ['app'] } });
+  assert.equal(moveActive(source), false); assert.equal(moveActive(target), false);
+  calls.length = 0; unreachable.clear();
+  const clock = Date.now; Date.now = () => clock() + 2 * MINUTE;
+  try { await settle(6); } finally { Date.now = clock; }
+  assert.deepEqual(calls, [], 'nothing runs for the ended move when the server returns');
+  assert.equal(stateOf(moveId), 'rolled_back');
+  assert.ok(await startMove(siteId, serverRow('gone-next')), 'the app can be moved again');
+});
+
+test('finishing without the new server is refused when that server answers or a step still runs', async () => {
+  const { moveId, target } = await removalPending('back');
+  unreachable.clear();
+  await assert.rejects(finishWithoutNew(moveId, 'back'), { status: 409, message: 'back-new answers again. DockNest removes the copy there by itself within a few minutes.' });
+  unreachable.add(target);
+  jobRow(db.prepare('SELECT site_id FROM site_moves WHERE id=?').get(moveId).site_id, 'move_running', 'site-move', { details: { moveId } });
+  await assert.rejects(finishWithoutNew(moveId, 'back'), { status: 409, message: /still working on this move/ });
+  assert.equal(stateOf(moveId), 'rolling_back');
+});
+
+test('finishing without the new server is never offered while the old app is not confirmed running', async () => {
+  const { moveId } = await copyUnconfirmed('down');
+  assert.ok(!actions(moveId).resolve.includes('finish-without-new-server'));
+  await assert.rejects(finishWithoutNew(moveId, 'down'), { status: 409 });
+  db.prepare("UPDATE site_moves SET state='rolling_back' WHERE id=?").run(moveId);
+  db.prepare("UPDATE site_move_steps SET state='failed',resources=json_set(resources,'$.waitsForServer',json('true')) WHERE move_id=? AND step='deploy_final'").run(moveId);
+  db.prepare("UPDATE site_move_steps SET state='done' WHERE move_id=? AND step='final_sync'").run(moveId);
+  assert.deepEqual(actions(moveId).resolve, []);
+  await assert.rejects(finishWithoutNew(moveId, 'down'), { status: 409 });
+  assert.notEqual(step(moveId, 'final_sync').state, 'undone');
+});
+
+test('a move cancelled before its app was stopped can be finished without the new server and stays cancelled', async () => {
+  const { moveId, target } = await finalQueued('early');
+  unreachable.add(target);
+  moves.cancelMove(moveId, 'admin');
+  await settle(6);
+  assert.deepEqual(actions(moveId).resolve, ['finish-without-new-server']);
+  assert.equal((await finishWithoutNew(moveId, 'early')).engineState, 'cancelled');
+  assert.match(moves.moveView(moveId).statusLine, /^early runs on early-old\. DockNest did not remove the copy on early-new/);
+});
+
+test('removing the copy failed and then the new server is gone: Try again and Undo wait for it instead of being refused', async () => {
+  for (const action of ['retry', 'undo']) {
+    const { moveId, target } = await goLiveFailed('lost-' + action);
+    faults['deploy-teardown'] = 'folder is busy';
+    await settle(8);
+    assert.equal(stateOf(moveId), 'recovery_required'); assert.equal(step(moveId, 'final_sync').state, 'undone');
+    delete faults['deploy-teardown']; unreachable.add(target);
+    await moves.resolveMove(moveId, action, 'admin');
+    await settle(6);
+    assert.deepEqual(actions(moveId).resolve, ['finish-without-new-server']);
+    assert.equal((await finishWithoutNew(moveId, 'lost-' + action)).engineState, 'rolled_back');
+    unreachable.clear();
+  }
 });
