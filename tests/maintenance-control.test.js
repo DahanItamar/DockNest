@@ -298,7 +298,7 @@ test('errors never carry a folder, an address or raw server text', async () => {
 });
 
 test('every place that lists active work of an app knows the maintenance statuses', async () => {
-  const files = ['src/job-claim.js', 'src/installs.js', 'src/launches/claim.js', 'src/launches/engine.js', 'src/self-heal/engine.js', 'src/server-cleanup.js', 'src/maintenance/state.js', 'web/jobs-lanes-model.js'];
+  const files = ['src/job-claim.js', 'src/installs.js', 'src/launches/claim.js', 'src/launches/engine.js', 'src/self-heal/engine.js', 'src/server-cleanup.js', 'src/maintenance/state.js', 'src/history-lists.js', 'web/jobs-lanes-model.js'];
   for (const file of files) assert.match(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /'maintenance_running'/, file);
   for (const file of ['src/updates/requests.js', 'scripts/deployment-preflight.js']) assert.match(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /'maint'/, file);
   const { globSync } = await import('node:fs'), known = new Set();

@@ -89,7 +89,7 @@ Next free number at merge time (currently 13; 2.14 may take it first, then renum
   Runs the gate on the server (helper `edit-check`), answers `{ token, diff, summary, warnings }` or 422 with one plain
   reason and `code` (`PRIVILEGE_ADDED`, `PATH_REFUSED`, `FILE_CHANGED`, `COMPOSE_INVALID`, `ISOLATION_FAILED`, `COMPOSE_UNDECLARED`, `SERVICE_REMOVED`,
   `PORT_IN_USE`). The diff masks environment values as `(changed)`.
-- `POST /api/sites/:id/edit/apply` body `{ token, timeLimitSeconds? }`: 403 `REAUTH_REQUIRED`, 409 `SITE_BUSY` /
+- `POST /api/sites/:id/edit/apply` body `{ token, timeLimitSeconds? }`: 403 `REAUTH_REQUIRED`, 409 `SITE_BUSY` / `SITE_NEEDS_RECOVERY` /
   `MOVE_RUNNING` / `EDIT_RUNNING`, else 202 `{ edit: { id } }`.
 - Review answers with `warnings` that include `ENV_REMOVED` / `ENV_SHARED` for removed variables (services named from the
   helper's `envUse`), and refuses with 422 `ENV_REQUIRED` when the Compose file needs the variable and gives no default.

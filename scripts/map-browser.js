@@ -456,12 +456,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await stayOff.isEnabled(),true);
  assert.equal(await stayOff.evaluate(node=>{const text=document.createRange();text.selectNodeContents(node);return node.getBoundingClientRect().width-text.getBoundingClientRect().width>=24}),true,'the button is wide enough for its text');
  await shot(page,scheme,'1440-8j-finish-app-down');
- await d.getByRole('button',{name:'Cancel'}).click();
- await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
- await page.setViewportSize({width:390,height:844});await page.locator('.map-canvas').waitFor({state:'detached'});
- await d.getByRole('button',{name:'End move, app stays off'}).click();await d.getByRole('heading',{name:'End the move and leave the app off?'}).waitFor();
- await shot(page,scheme,'390-8j-finish-app-down');
- await d.getByRole('button',{name:'Cancel'}).click();await page.setViewportSize({width:1440,height:1500});await page.locator('.map-canvas').waitFor({state:'attached'});
+ await page.setViewportSize({width:390,height:844});await page.locator('.map-list').waitFor({state:'attached'});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
  await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
  mock.appDown=false;mock.appStopped=true;mock.removalWaits=true;mock.phase='rolling_back';
  await d.getByRole('button',{name:'Finish without the new server'}).click({timeout:6000});
@@ -912,9 +907,20 @@ async function quietAppsFlow(scheme){
     await openMore(page);
     const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
     for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);
-    await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();await page.keyboard.press('Escape');
+    await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();
+    for(const name of ['Move to…','Edit']){const action=panel.getByRole('button',{name,exact:true});assert.equal(await action.isDisabled(),true,name+' is refused by the server for a locked app');assert.equal(await action.getAttribute('title'),'Review the recovery first.');}
+    await shot(page,scheme,'locked-panel');await page.keyboard.press('Escape');
+    assert.doesNotMatch(await app(long).getAttribute('aria-label'),/Delete to disconnect/);assert.match(await app('blog.example.com').getAttribute('aria-label'),/Delete to disconnect/);
+    await app(long).focus();await page.keyboard.press('Delete');await page.getByText(/ needs recovery\. Review the recovery first\.$/).waitFor();
+    const lockedId=await app(long).getAttribute('data-site');await page.locator(`[data-port-site="${lockedId}"]`).dispatchEvent('pointerdown',{button:0,pointerId:1,clientX:10,clientY:10,bubbles:true});
+    assert.equal(await page.getByRole('button',{name:'Save changes'}).count(),0,'a locked app cannot be taken off its server');
     await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');
-   }else await page.getByRole('button',{name:/^Details for nas-backup/}).click();
+   }else{
+    await app(long).getByRole('button',{name:/^More actions for /}).click();
+    const move=page.getByRole('menuitem',{name:'Move to…'});assert.equal(await move.isDisabled(),true);assert.equal(await move.getAttribute('title'),'Review the recovery first.');
+    await shot(page,scheme,'390-locked-menu');await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:/^Details for nas-backup/}).click();
+   }
    const value=name=>panel.locator('.map-defs>div').filter({has:page.locator('dt',{hasText:new RegExp('^'+name+'$')})}).locator('dd');
    assert.equal(await value('Status').innerText(),'Last test failed');
    assert.match(await value('Test failed').innerText(),/^\d{2}\/\d{2}\/\d{4} \| \d/);
