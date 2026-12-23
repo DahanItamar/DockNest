@@ -456,7 +456,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await stayOff.isEnabled(),true);
  assert.equal(await stayOff.evaluate(node=>{const text=document.createRange();text.selectNodeContents(node);return node.getBoundingClientRect().width-text.getBoundingClientRect().width>=24}),true,'the button is wide enough for its text');
  await shot(page,scheme,'1440-8j-finish-app-down');
- await page.setViewportSize({width:390,height:844});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
+ await page.setViewportSize({width:390,height:844});await page.locator('.map-list').waitFor({state:'attached'});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
  await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
  mock.appDown=false;mock.appStopped=true;mock.removalWaits=true;mock.phase='rolling_back';
  await d.getByRole('button',{name:'Finish without the new server'}).click({timeout:6000});
