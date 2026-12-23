@@ -169,7 +169,7 @@ try{
  await page.unroute('**/api/storage-targets/connect',hold);
  assert.equal(posts.filter(path=>path.endsWith('/storage-targets/connect')).length-before,1);
  await page.getByRole('heading',{name:'Backup destinations'}).waitFor();
- const openStorage=async()=>{if(await page.getByRole('button',{name:'Open navigation'}).isVisible())await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Backup destinations'}).waitFor();};
+ const openStorage=async()=>{if(await page.evaluate(()=>innerWidth<900))await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Storage',exact:true}).click();await page.getByRole('heading',{name:'Backup destinations'}).waitFor();};
  const bucket=db.prepare("SELECT id FROM storage_targets WHERE auth_type='s3-access-key'").get().id;
  const s3Card=page.locator('.storage-card',{hasText:'S3 object storage'});
  assert.match(await s3Card.locator('.def-row',{hasText:'Delete protection'}).innerText(),/Not protected/);

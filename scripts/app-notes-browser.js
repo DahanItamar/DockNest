@@ -9,7 +9,7 @@ const picture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(
 const openApp=async(page,id,narrow)=>{
  if(narrow){await page.locator(`button[aria-label^="Details for ${id}"]`).first().click();return page.getByRole('dialog')}
  await page.locator(`.map-site[data-site="${ids[id]}"]`).focus();await page.keyboard.press('Enter');
- const panel=page.locator('.map-panel');await panel.waitFor();return panel;
+ const panel=page.locator('.map-panel');await panel.getByRole('heading',{name:id,exact:true}).waitFor();return panel;
 };
 const noOverflow=async(page,label)=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow')};
 const seed=(mock,key,text,reviewBy)=>{mock.notes[ids[key]]={text,reviewBy,updatedAt:'2026-11-01T10:00:00.000Z'}};
@@ -118,6 +118,19 @@ try{
   await panel.getByRole('heading',{name:'wiki'}).waitFor();
   assert.equal(await panel.getByRole('heading',{name:'Notes'}).count(),0,'no empty Notes section for operators');
   assert.equal(mock.noteWrites.length,0);
+  await context.close();
+ }
+
+ {
+  const {context,page}=await openMap(browser,createMock(),{role:'operator',height:1100,errors,offOrigin});
+  await page.locator('.map-site').first().waitFor();
+  await page.evaluate(()=>{const real=window.setTimeout;window.setTimeout=(work,ms,...rest)=>real(work,ms||400,...rest)});
+  const focused=()=>page.evaluate(()=>document.activeElement?.dataset?.site??null);
+  await openApp(page,'photos',false);await page.keyboard.press('Escape');await page.locator('.map-panel').waitFor({state:'detached'});
+  await page.waitForFunction(id=>document.activeElement?.dataset?.site===id,ids.photos);
+  await openApp(page,'photos',false);await page.keyboard.press('Escape');await page.locator('.map-panel').waitFor({state:'detached'});
+  await page.locator(`.map-site[data-site="${ids.wiki}"]`).focus();await page.waitForTimeout(800);
+  assert.equal(await focused(),ids.wiki,'closing a panel does not take the focus away from the app you went to next');
   await context.close();
  }
 

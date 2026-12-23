@@ -63,11 +63,11 @@ async function settleWriteMode(targetId,result,actor){
  recordLeftovers(targetId,probeRefs(targetId,result.probeLeftovers));
  const prefix=targetPrefix({mode:'sftp',id:targetId}),previous=recordWriteMode(targetId,result.writeMode,actor,undefined,{holdsFiles:holdsFiles(targetId,prefix)});
  if(result.writeMode==='append-only'&&previous.writeMode!=='append-only'&&writeMode(targetId).unprotectedBefore)result.olderFilesWritable=true;
- if(result.writeMode!=='normal'||!previous.keepsFiles)return;
- const released=releaseKept(targetId,prefix);
+ if(result.writeMode!=='normal')return;
+ const released=previous.keepsFiles?releaseKept(targetId,prefix):{};
  if(released.backups||released.copies)audit(actor,'storage.kept_released',targetId,released);
  const gone=[];
- for(const item of leftovers(targetId)){try{const {adapter,options,value}=parseRemote(item.path);await adapter.removeFile(options,value);gone.push(item.path);}catch(error){if(error?.code===2)gone.push(item.path);}}
+ for(const item of leftovers(targetId)){try{const {adapter,options,value}=parseRemote(item.path);await adapter.removeFile(options,value,'answerMs');gone.push(item.path);}catch(error){if(error?.code===2)gone.push(item.path);else if(error?.code==='ECONNRESET'||error?.errorClass)break;}}
  if(gone.length)forgetLeftovers(gone);
 }
 function recordFailedProbe(targetId,error,actor,test){

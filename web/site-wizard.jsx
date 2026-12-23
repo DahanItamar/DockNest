@@ -1,6 +1,7 @@
 import './wizards.css';
 import {Paginated} from './pagination.jsx';
 import {AlertPanel,Stepper} from "./system.jsx";
+import {RECOVERY_FIRST} from './backup-states.js';
 import React,{useEffect,useRef,useState} from 'react';
 
 import {containerName,containerGroups,suggestedGroups,STACK_MANAGERS} from './container-groups.js';
@@ -45,7 +46,7 @@ function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
  </section>;
 }
 
-export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onSessionExpired}) {
+export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onRecovery,onSessionExpired}) {
  const [autoMaintenance,setAutoMaintenance]=useState(true);
  const [policy,setPolicy]=useState(null),[defaults,setDefaults]=useState(null),[editDefaults,setEditDefaults]=useState(false);
  useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d)){setDefaults(d);setPolicy(choiceOf(d.startAs,d));}}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
@@ -143,6 +144,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  }
  return <form className="modal-body site-wizard" onSubmit={submit}>
   <Stepper label="App setup steps" steps={order.map(name=>labels[name])} current={Math.max(0,order.indexOf(step))}/>
+  {onRecovery&&<AlertPanel variant="warning" title="Needs recovery">You can look at these settings, but not save them. {RECOVERY_FIRST}</AlertPanel>}
   {step==='select'&&<>
    <h3>Which app do you want to back up?</h3>
    <Field label="Source server" value={serverId} onChange={event=>setServerId(event.target.value)} options={[[ '', 'Choose a server'],...servers.map(server=>[server.id,server.name+(server.note?' · '+server.note:'')])]} required/>
@@ -223,6 +225,6 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
    <p className="hint">{isStatic?'Saving does not start a backup. Connect storage, then use Check readiness. Static backups keep your website online and verify the captured files.':'Saving does not start a backup. Connect storage, then use Check readiness. '+(settings.deliveryMode==='direct'?'Direct capture keeps selected services stopped through verification and transfer.':'Selected services stop during the local copy and restart before upload.')}</p>
   </>}
   {error&&<AlertPanel variant="error" title={TRUENAS_OLD.test(error)?'This TrueNAS version is not supported':'The app could not be saved'}>{error}</AlertPanel>}
-  <div className="modal-foot"><button type="button" className="link-action" onClick={onCancel} disabled={busy}>Cancel</button>{step!==order[0]&&<button type="button" className="link-action" disabled={busy} onClick={()=>{setStep(value=>order[Math.max(0,order.indexOf(value)-1)]);setError('');}}>Back</button>}<button className="primary" disabled={busy||loading||!hasSelection||(step==='select'&&!!error)}>{busy?'Saving app…':step==='review'?(initialSite?'Save configuration':'Add app'):'Continue'}</button></div>
+  <div className="modal-foot"><button type="button" className="link-action" onClick={onCancel} disabled={busy}>Cancel</button>{step!==order[0]&&<button type="button" className="link-action" disabled={busy} onClick={()=>{setStep(value=>order[Math.max(0,order.indexOf(value)-1)]);setError('');}}>Back</button>}{onRecovery&&step==='review'?<button type="button" className="primary" onClick={onRecovery}>Review recovery</button>:<button className="primary" disabled={busy||loading||!hasSelection||(step==='select'&&!!error)}>{busy?'Saving app…':step==='review'?(initialSite?'Save configuration':'Add app'):'Continue'}</button>}</div>
  </form>;
 }

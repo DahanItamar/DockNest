@@ -9,7 +9,7 @@ const wording=(test,fallback)=>test.reason||fallback;
 const resultState=test=>test.result==='passed'?'success':test.result==='failed'?'failed':test.result==='couldnt_run'?'needs-review':test.result==='cancelled'?'queued':ACTIVE_STATES.has(test.state)?'running':'queued';
 const resultLabel=test=>({passed:'Passed',failed:'Failed',couldnt_run:'Couldn’t run',cancelled:'Cancelled'})[test.result]||(test.state==='needs_cleanup'?'Needs clean-up':ACTIVE_STATES.has(test.state)?'Running':'Queued');
 
-export function TestJobDetails({client,job,testId,siteName,isAdmin,onRun,onChanged}){
+export function TestJobDetails({client,job,testId,siteName,isAdmin,onRun,onRecovery,onChanged}){
  const [test,setTest]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState('');
  const refreshRef=useRef(null);
  async function refresh(){try{setTest(await client.detail(testId));setError('')}catch(e){setError(e.message||'Could not load this test.')}}
@@ -34,7 +34,7 @@ export function TestJobDetails({client,job,testId,siteName,isAdmin,onRun,onChang
    <div className="dn-actions">
     <button type="button" onClick={()=>act(async()=>{},'')} disabled={busy}>Refresh</button>
     {active?<button type="button" disabled={busy||test.cancelRequested} onClick={()=>act(()=>client.cancel(test.id),'Stopping the test.')}>{test.cancelRequested?'Stopping':'Cancel test'}</button>
-     :<button type="button" disabled={busy} onClick={()=>onRun(test.siteId)}>Run again</button>}
+     :onRecovery?<button type="button" onClick={onRecovery}>Review recovery</button>:<button type="button" disabled={busy} onClick={()=>onRun(test.siteId)}>Run again</button>}
    </div>
   </section>
   <div className="dn-jd-body">

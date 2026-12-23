@@ -1,5 +1,5 @@
 .map-root .map-down-text{margin:0}
-.map-root .map-down-text:focus{outline:none}
+.map-root .map-down-text:focus-visible{outline:none}
 .map-root .map-panel-sub:has(.map-down-text){padding-bottom:var(--dn-space-1)}
 .map-root .map-down-count{margin:0;color:var(--heading);font-weight:600}
 .map-root .map-down-line{display:block}

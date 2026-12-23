@@ -1,0 +1,31 @@
+import { z } from 'zod';
+import { db } from './db.js';
+
+export const LISTED_BACKUPS = 1000;
+const LISTED_JOBS = 500;
+const UNFINISHED = "('queued','running','recovery_required','move_queued','move_running','test_queued','test_running','test_waiting','edit_queued','edit_running','edit_waiting')";
+const LISTED_TYPES = "type NOT IN ('self-heal','domain-check')";
+const newestFirst = (left, right) => left.created_at < right.created_at || (left.created_at === right.created_at && left.id < right.id) ? 1 : -1;
+
+export function listedJobs(attentionJobs) {
+  const rows = db.prepare(`SELECT * FROM jobs WHERE ${LISTED_TYPES} ORDER BY created_at DESC,id DESC LIMIT ?`).all(LISTED_JOBS + 1), jobs = rows.slice(0, LISTED_JOBS);
+  if (rows.length === jobs.length) return { jobs, limited: false };
+  const listed = new Set(jobs.map(job => job.id)), older = new Map();
+  for (const job of [...db.prepare(`SELECT * FROM jobs WHERE status IN ${UNFINISHED} AND ${LISTED_TYPES}`).all(), ...attentionJobs]) if (!listed.has(job.id)) older.set(job.id, job);
+  return { jobs: [...jobs, ...[...older.values()].sort(newestFirst)], limited: true };
+}
+
+const reference = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional();
+const backupFilterQuery = z.object({ siteId: reference, chainId: reference, search: z.string().trim().max(120).toLowerCase().optional() });
+export function backupFilters(query) {
+  const { siteId, chainId, search } = backupFilterQuery.parse(query), filters = [], values = [];
+  if (siteId) { filters.push('site_id=?'); values.push(siteId); }
+  if (chainId) { filters.push('id IN (SELECT backup_id FROM backup_chain_links WHERE chain_id=?)'); values.push(chainId); }
+  if (search) {
+    const named = db.prepare('SELECT id,name FROM sites').all().filter(site => site.name.toLowerCase().includes(search)).map(site => site.id);
+    filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)))');
+    values.push(search, search, search, JSON.stringify(named));
+  }
+  return { filters, values };
+}
+export const backupAppTotals = () => db.prepare('SELECT site_id AS siteId,COUNT(*) AS count,SUM(size) AS bytes,MAX(captured_at) AS latestCapturedAt FROM backups GROUP BY site_id ORDER BY latestCapturedAt DESC,site_id').all();
