@@ -63,9 +63,10 @@ test('recoverable and at risk name the backup, its place and each risk', () => {
   assert.equal(risk('locked'), 'This app needs recovery first. DockNest cannot restore it until you review the recovery.');
   assert.equal(risk('editing'), 'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.');
   assert.equal(risk('editing_lost'), 'A Safe Edit of this app is still open, and that needs the server that is down. Until then, DockNest cannot restore it.');
-  assert.equal(risk('waiting'), 'A job of this app waits for a problem on its server to be reviewed. Until then, DockNest cannot restore it.');
+  assert.equal(risk('waiting'), 'A job of this app cannot start because a problem on a server needs your review. Until that is done, DockNest cannot restore it.');
   assert.equal(risk('fixed_ip'), 'This app uses a fixed IP address, so DockNest cannot restore it automatically.');
   assert.equal(risk('needs_refused', 'Ledger'), 'Needs Ledger, which DockNest cannot restore.');
+  assert.equal(risk('needs_doubtful', 'Ledger'), 'Needs Ledger, which may not work after a restore.');
   assert.equal(risk('needs_unknown', 'Ledger'), 'Needs Ledger, and DockNest does not know whether Ledger can be restored.');
   assert.deepEqual(linesOf(row('unknown', 'kept', { risks: [{ code: 'needs_unknown', name: 'Ledger' }] }), { now }), ['Backed up 4 hours ago. Kept on Main S3.', 'Needs Ledger, and DockNest does not know whether Ledger can be restored.']);
   assert.equal(risk('external_storage'), 'This backup leaves out storage that must be reattached first.');

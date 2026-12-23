@@ -5,7 +5,7 @@ import { isRemoteFile } from '../storage.js';
 import { defaultTargetId, effectiveMainTargetId } from '../site-storage.js';
 import { recoveryBySite, recoverySummary } from '../restore-tests/views.js';
 import { readPlaces, dockPlace, placeOnMachine, placeBesideStorage } from './places.js';
-import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, pacer, plainId, HIDDEN } from './survivors.js';
+import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, DOUBTFUL, pacer, plainId, HIDDEN } from './survivors.js';
 import { linkFacts, restoreOrder, rootCauses } from './order.js';
 
 const RESULTS = ['lost', 'atRisk', 'unknown', 'recoverable'];
@@ -53,14 +53,13 @@ async function assess(app, { backups, destinations, known, pause, kit, isOld, re
   const whole = lists[0].filter(targetId => lists.every(targetIds => targetIds.includes(targetId))), shown = whole.length ? whole : [...new Set(lists.map(([first]) => first))];
   const kept = { ...row, backup: { id: backup.id, capturedAt: backup.capturedAt, places: shown.map(targetId => ({ targetId: plainId(targetId), name: destinationOf(targetId).name })) } };
   const { refused, unrecorded } = refusals(app, survivor, lostServers);
-  if (place !== 'safe') return { ...kept, risks: refused, result: 'unknown', reason: place === 'unknown' ? 'place' : 'unchecked', why: known.get(shown[0]).why ?? null };
-  if (kit && kit.view.state !== 'safe') return { ...kept, risks: refused, result: 'unknown', reason: 'kit' };
-  if (unrecorded) return { ...kept, result: 'unknown', reason: 'unrecorded' };
+  const doubts = [test.state === 'failed' && { code: 'test_failed' }, keyMissing(app.id, survivor.members) && { code: 'key_missing' }].filter(Boolean), open = [...refused, ...doubts];
+  if (place !== 'safe') return { ...kept, risks: open, result: 'unknown', reason: place === 'unknown' ? 'place' : 'unchecked', why: known.get(shown[0]).why ?? null };
+  if (kit && kit.view.state !== 'safe') return { ...kept, risks: open, result: 'unknown', reason: 'kit' };
+  if (unrecorded) return { ...kept, risks: open, result: 'unknown', reason: 'unrecorded' };
   const troubled = new Map(lists.filter(targetIds => targetIds.every(targetId => troubles(targetId).length)).flatMap(([targetId]) => troubles(targetId).map(code => (code === 'same_machine' ? [code, { code }] : [code + targetId, { code, name: destinationOf(targetId).name }]))));
   const risks = [
-    ...refused,
-    test.state === 'never' && { code: 'never_tested' }, test.state === 'failed' && { code: 'test_failed' },
-    isOld(app.id, backup.capturedAt) && { code: 'old' }, keyMissing(app.id, survivor.members) && { code: 'key_missing' },
+    ...open, test.state === 'never' && { code: 'never_tested' }, isOld(app.id, backup.capturedAt) && { code: 'old' },
     ...(unowned?.get(app.id) ?? []).map(name => ({ code: 'unowned', name })), ...troubled.values(),
     ...(kit?.risks ?? []),
   ].filter(Boolean);
@@ -72,7 +71,7 @@ async function assessAll(apps, facts, options) {
   return found;
 }
 
-const stateOf = app => (app.result === 'lost' ? 'lost' : app.risks.some(risk => REFUSED.has(risk.code)) ? 'refused' : app.result === 'unknown' ? 'unknown' : null);
+const stateOf = app => (app.result === 'lost' ? 'lost' : app.risks.some(risk => REFUSED.has(risk.code)) ? 'refused' : app.risks.some(risk => DOUBTFUL.has(risk.code)) ? 'doubtful' : app.result === 'unknown' ? 'unknown' : null);
 function withNeeds(apps, links) {
   const causes = new Map(apps.map(app => [app.siteId, { name: app.name, state: stateOf(app) }]).filter(([, { state }]) => state)), needs = [];
   const found = apps.map(app => {

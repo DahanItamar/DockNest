@@ -41,7 +41,7 @@ export function rootCauses(id, needs, causes) {
     seen.add(next);
     const state = causes.get(next)?.state;
     if (state) found.push(next);
-    if (!state || state === 'unknown') queue.push(next);
+    if (!['lost', 'refused'].includes(state)) queue.push(next);
   }
   return found;
 }

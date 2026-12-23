@@ -21,7 +21,7 @@ function AppList({title,rows,serverName,ownId,context,onOpenApp}){
  })}</ul></section>;
 }
 
-const NEED={lost:()=>', which would be lost.',refused:()=>', which DockNest cannot restore.',unknown:name=><>, and DockNest does not know whether {name} can be restored.</>};
+const NEED={lost:()=>', which would be lost.',refused:()=>', which DockNest cannot restore.',doubtful:()=>', which may not work after a restore.',unknown:name=><>, and DockNest does not know whether {name} can be restored.</>};
 function RestoreOrder({order,rows,admin}){
  const names=new Map(rows.map(row=>[row.siteId,row.name])),name=id=><bdi>{names.get(id)}</bdi>;
  return <section className="map-sec"><h3 className="map-group-title">Suggested restore order</h3>

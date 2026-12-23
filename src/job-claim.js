@@ -1,7 +1,7 @@
 import { db } from './db.js';
-import { HELD as TEST_HELD } from './restore-tests/hold.js';
+import { HELD as TEST_HELD, STUCK as TEST_STUCK } from './restore-tests/hold.js';
 import { CLEANUP_HELD } from './cleanup-hold.js';
-import { LAUNCH_HELD } from './launches/hold.js';
+import { LAUNCH_HELD, LAUNCH_STUCK } from './launches/hold.js';
 import { LANE_HELD } from './lane-holds.js';
 import { MOVE_HELD, MOVE_HOLDS } from './moves/hold.js';
 import { EDIT_HELD, EDIT_HOLDS } from './site-edits/hold.js';
@@ -16,8 +16,9 @@ const HOLDER=a=>`(${MOVE_HOLDS(`json_extract(${a}.details,'$.moveId')`)} OR ${ED
 const RESTART=a=>`(${a}.type='site-move' AND COALESCE(json_extract(${a}.details,'$.undo'),'')='resume-source')`;
 const OWN_RECOVERY=a=>`EXISTS(SELECT 1 FROM jobs r WHERE r.status='recovery_required' AND r.site_id=${a}.site_id AND ${SHARES('r',a)})`;
 const UNSAFE=a=>`(${OWN_RECOVERY(a)} OR ${CLEANUP_HELD(`COALESCE(${TARGET(a)},'')`)} OR ${CLEANUP_HELD(`COALESCE(${SOURCE(a)},'')`)})`;
-const LOCKED_SERVER=a=>`EXISTS(SELECT 1 FROM jobs r WHERE r.status='recovery_required' AND r.type<>'backup' AND ${SHARES('r',a)})`;
-const UNRELATED=a=>`(${LOCKED_SERVER(a)} OR EXISTS(SELECT 1 FROM restore_tests t WHERE ${TEST_HELD} AND t.server_id IN (${SERVERS(a)}) AND NOT (${a}.type='restore-test' AND json_extract(${a}.details,'$.testId')=t.id)) OR ${LAUNCH_HELD(`COALESCE(${TARGET(a)},'')`)} OR ${LAUNCH_HELD(`COALESCE(${SOURCE(a)},'')`)} OR ((${MOVE_HELD(SERVERS(a))} OR ${EDIT_HELD(SERVERS(a))}) AND NOT ${HOLDER(a)}))`;
+const OTHER_TEST=(a,state)=>`EXISTS(SELECT 1 FROM restore_tests t WHERE ${state} AND t.server_id IN (${SERVERS(a)}) AND NOT (${a}.type='restore-test' AND json_extract(${a}.details,'$.testId')=t.id))`;
+const LOCKED_SERVER=a=>`(EXISTS(SELECT 1 FROM jobs r WHERE r.status='recovery_required' AND r.type<>'backup' AND ${SHARES('r',a)}) OR ${OTHER_TEST(a,TEST_STUCK)} OR ${LAUNCH_STUCK(SERVERS(a))})`;
+const UNRELATED=a=>`(${LOCKED_SERVER(a)} OR ${OTHER_TEST(a,TEST_HELD)} OR ${LAUNCH_HELD(`COALESCE(${TARGET(a)},'')`)} OR ${LAUNCH_HELD(`COALESCE(${SOURCE(a)},'')`)} OR ((${MOVE_HELD(SERVERS(a))} OR ${EDIT_HELD(SERVERS(a))}) AND NOT ${HOLDER(a)}))`;
 const HELD=a=>`(${UNSAFE(a)} OR NOT ${RESTART(a)} AND ${UNRELATED(a)})`;
 const WAITING_MULTI=`w.status IN ${QUEUED} AND json_extract(w.details,'$.sourceServerId') IS NOT NULL AND NOT ${HELD('w')}`;
 export const RESERVED=(serverExprs,createdExpr)=>`EXISTS(SELECT 1 FROM jobs w WHERE ${WAITING_MULTI} AND w.created_at<${createdExpr} AND (${TARGET('w')} IN (${serverExprs}) OR ${SOURCE('w')} IN (${serverExprs})))`;

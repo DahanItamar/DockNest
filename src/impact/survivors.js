@@ -154,6 +154,7 @@ export function keyMissing(siteId, members) {
 }
 
 export const REFUSED = new Set(['locked_lost', 'locked', 'waiting', 'editing_lost', 'editing', 'external_storage', 'unsupported', 'moving', ...RESTORE_REFUSALS]);
+export const DOUBTFUL = new Set(['test_failed', 'key_missing']);
 const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime','$.automaticRestore') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
 export function refusals(app, { backup, members }, lostServers) {
   const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime, recorded] = JSON.parse(found), locks = recoveryJobs(app.id), edit = editingSite(app.id), outcome = restoreOutcome(recorded);
