@@ -5,7 +5,7 @@ import { isRemoteFile } from '../storage.js';
 import { defaultTargetId, effectiveMainTargetId } from '../site-storage.js';
 import { recoveryBySite, recoverySummary } from '../restore-tests/views.js';
 import { readPlaces, dockPlace, placeOnMachine, placeBesideStorage } from './places.js';
-import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, pacer, plainId, HIDDEN } from './survivors.js';
+import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, pacer, plainId, HIDDEN } from './survivors.js';
 import { linkFacts, restoreOrder } from './order.js';
 
 const RESULTS = ['lost', 'atRisk', 'unknown', 'recoverable'];
@@ -40,7 +40,7 @@ function kitState(destinations, placeOf, dock) {
   return { view: { state, createdAt: best?.createdAt ?? null, lastCheck }, risks: best?.risks ?? [] };
 }
 
-async function assess(app, { backups, destinations, known, pause, kit, isOld, recovery, unowned, lostServer }) {
+async function assess(app, { backups, destinations, known, pause, kit, isOld, recovery, unowned, lostServers, lostServer }) {
   const placeOf = targetId => known.get(targetId).place, destinationOf = targetId => destinations.get(plainId(targetId));
   const survivor = await newestSurvivor(backups, app.id, placeOf, pause), { place, backup } = survivor, test = lastTest(app.id);
   const row = { siteId: app.id, name: app.name, serverId: app.serverId, risks: [], why: null, backup: null, test, recovery: recoverySummary(recovery) };
@@ -56,6 +56,7 @@ async function assess(app, { backups, destinations, known, pause, kit, isOld, re
   if (kit && kit.view.state !== 'safe') return { ...kept, result: 'unknown', reason: 'kit' };
   const troubled = new Map(lists.filter(targetIds => targetIds.every(targetId => troubles(targetId).length)).flatMap(([targetId]) => troubles(targetId).map(code => (code === 'same_machine' ? [code, { code }] : [code + targetId, { code, name: destinationOf(targetId).name }]))));
   const risks = [
+    ...refusals(app, survivor, lostServers),
     test.state === 'never' && { code: 'never_tested' }, test.state === 'failed' && { code: 'test_failed' },
     isOld(app.id, backup.capturedAt) && { code: 'old' }, keyMissing(app.id, survivor.members) && { code: 'key_missing' },
     ...(unowned?.get(app.id) ?? []).map(name => ({ code: 'unowned', name })), ...troubled.values(),
@@ -67,6 +68,14 @@ async function assessAll(apps, facts, options) {
   const found = [];
   for (const app of apps) { await facts.pause(); found.push(await assess(app, { ...facts, ...options, recovery: facts.recoveries.get(app.id) })); }
   return found;
+}
+
+function withLostNeeds(apps, needs) {
+  const lost = new Map(apps.filter(app => app.result === 'lost').map(app => [app.siteId, app.name]));
+  return apps.map(app => {
+    const missing = app.reason === 'kept' ? [...(needs.get(app.siteId) ?? [])].filter(siteId => lost.has(siteId)) : [];
+    return missing.length ? { ...app, result: 'atRisk', risks: [...missing.map(siteId => ({ code: 'needs_lost', name: lost.get(siteId) })), ...app.risks] } : app;
+  });
 }
 
 async function common() {
@@ -82,8 +91,8 @@ export async function serverImpact(serverId) {
   if (!machine) return null;
   const dock = dockPlace(facts, machine), known = placesOf(destinations, destination => placeOnMachine(destination, machine, facts)), placeOf = targetId => known.get(targetId).place;
   const kit = dock.place === 'elsewhere' ? null : kitState(destinations, placeOf, dock.place), links = linkFacts(machine.ids, active), gone = goneIn(known);
-  const here = app => app.serverIds.some(id => machine.ids.includes(id)), options = { known, kit, unowned: links.unowned };
-  const own = active.filter(here), apps = await assessAll(own, facts, { ...options, lostServer: true }), results = new Map(apps.map(app => [app.siteId, app.result]));
+  const here = app => app.serverIds.some(id => machine.ids.includes(id)), options = { known, kit, unowned: links.unowned, lostServers: machine.ids };
+  const own = active.filter(here), apps = withLostNeeds(await assessAll(own, facts, { ...options, lostServer: true }), links.needs), results = new Map(apps.map(app => [app.siteId, app.result]));
   const elsewhere = active.filter(app => !here(app)), kept = new Set();
   let unsure = 0;
   for (const app of elsewhere) {
@@ -106,7 +115,7 @@ export async function storageImpact(targetId) {
   let removedApps = 0;
   for (const app of active) if (usesStorage(app.id, gone) || await keepsFileIn(backups, app.id, gone, pause)) listed.push(app);
   for (const app of archived) if (await keepsFileIn(backups, app.id, gone, pause)) removedApps++;
-  const apps = await assessAll(listed, facts, { known, kit: null, lostServer: false });
+  const apps = await assessAll(listed, facts, { known, kit: null, lostServers: [], lostServer: false });
   const main = defaultTargetId() === targetId ? 'default' : listed.some(app => effectiveMainTargetId(app.id) === targetId) ? 'chosen' : null;
   return {
     scope: { kind: 'storage', id: targetId }, computedAt: new Date().toISOString(), dockNest: null, dockNestWhy: null, kit: null, onServerId: lost.machine?.ids[0] ?? null, main, counts: tally(apps),

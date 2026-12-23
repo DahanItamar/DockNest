@@ -55,6 +55,12 @@ test('recoverable and at risk name the backup, its place and each risk', () => {
   assert.deepEqual(linesOf(row('recoverable', 'kept'), { now }), ['Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.']);
   assert.deepEqual(linesOf(row('recoverable', 'kept', { recovery: { stale: true } }), { now }), ['Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago, not recent.']);
   assert.deepEqual(linesOf(row('recoverable', 'kept'), { storage: true, now }), ['Another backup is on Main S3, from 4 hours ago.']);
+  assert.equal(risk('locked_lost'), 'This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.');
+  assert.equal(risk('locked'), 'This app needs recovery first. DockNest cannot restore it until you review the recovery.');
+  assert.equal(risk('editing'), 'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.');
+  assert.equal(risk('external_storage'), 'This backup leaves out storage that must be reattached first.');
+  assert.equal(risk('unsupported'), 'DockNest cannot restore this kind of Podman or rootless backup yet.');
+  assert.equal(risk('needs_lost', 'Ledger'), 'Needs Ledger, which would be lost.');
   assert.equal(risk('never_tested'), 'Restore never tested.');
   assert.equal(risk('test_failed'), 'The last restore test failed.');
   assert.equal(risk('old'), 'This backup is 4 hours old.');

@@ -1,7 +1,7 @@
 import { db, audit } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { lockedSite, movingSite, needsRecovery } from '../engine.js';
-import { createRestoreTest, advanceRestoreTest, testableBackup, needsExternalStorage, testTransport } from './engine.js';
+import { lockedSite, movingSite, needsRecovery, needsExternalStorage } from '../engine.js';
+import { createRestoreTest, advanceRestoreTest, testableBackup, testTransport } from './engine.js';
 import { settingsRow, followingDueAt } from './settings.js';
 
 export const MANUAL_TESTS_PER_DAY = 6;

@@ -1,7 +1,7 @@
 import { helperSource } from '../helper-bundle.js';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite } from '../engine.js';
+import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite, needsExternalStorage } from '../engine.js';
 import { runtimeSchema, isRootfulDocker } from '../runtime.js';
 import { chainSize, loadChain, verifyChainLinks } from '../incremental.js';
 import { targetSummary } from '../site-storage.js';
@@ -110,7 +110,6 @@ const recordTestDamage = (test, backupId, damaged, failed) => transaction(() => 
   if (damaged.length) audit('worker', 'backup.integrity_failed', backupId, { test: test.id });
 });
 const sourceRecord = source => source ? { role: source.role === 'copy' ? 'copy' : 'main', targetId: source.targetId ? String(source.targetId).slice(0, 64) : null, name: String(source.name ?? '').slice(0, 80) } : null;
-export const needsExternalStorage = manifest => (manifest?.excludedPaths || manifest?.backupPlan?.coverage?.excludedPaths || []).some(item => item?.requiredForRestore);
 export function createRestoreTest({ siteId, serverId, backupId = null, trigger = 'manual', limits = {}, internet = false, liveServer = false, probe = null, sourceTargetId = null, actor }) {
   if (!['schedule', 'manual'].includes(trigger)) throw httpError(400, 'INVALID', 'Unknown trigger.');
   const checked = validateLimits(limits);

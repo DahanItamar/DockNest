@@ -100,15 +100,18 @@ export function manifestRuntime(helperManifest, savedRuntime) {
   return { formatVersion: 3, runtime: parsed.data, idMap: { uid: map.uid, gid: map.gid, subuid: map.subuid, subgid: map.subgid } };
 }
 
+export function neverRestores(source, { containers = 1, chainLength = 1 } = {}) {
+  if (source && containers !== 1) return 'Restoring an app with several containers into Podman or a rootless engine is not available yet.';
+  return source && chainLength !== 1 ? 'Backups of Podman and rootless apps are not incremental yet.' : '';
+}
+
 export function restoreRuntimeProblem(source, target, capabilities, { containers = 1, chainLength = 1 } = {}) {
   if (!source) return isRootfulDocker(target) ? '' : 'This backup was made from rootful Docker. Restoring it into another engine is not available yet.';
   const parsed = runtimeSchema.safeParse(target ?? source);
   if (!parsed.success) return 'The target container engine is not valid.';
   if (parsed.data.engine !== source.engine) return 'A backup restores only into the same container engine in this release.';
   if (parsed.data.rootless !== source.rootless) return 'A rootless backup restores only into a rootless engine, and a rootful one into a rootful engine, in this release.';
-  if (containers !== 1) return 'Restoring an app with several containers into Podman or a rootless engine is not available yet.';
-  if (chainLength !== 1) return 'Backups of Podman and rootless apps are not incremental yet.';
-  return runtimeRefusal(parsed.data, capabilities);
+  return neverRestores(source, { containers, chainLength }) || runtimeRefusal(parsed.data, capabilities);
 }
 
 const ENGINE_ERROR_REASONS = new Set(['timeout', 'failed', 'too-large', 'unreadable']);

@@ -54,7 +54,7 @@ try{
    ['Ledger','Lost','Never backed up.'],
    ['customer-orders-and-invoicing-archive-for-all-branches','Lost','Every backup is on this machine.'],
    ['Shop DB','At risk','Backed up 5 hours ago. Kept on Main S3.','Restore never tested.'],
-   [hebrew,'At risk','Backed up 8 hours ago. Kept on Main S3.','The last restore test failed.','Uses redis-cache, which no app backs up.'],
+   [hebrew,'At risk','Backed up 8 hours ago. Kept on Main S3.','Needs Ledger, which would be lost.','The last restore test failed.','Uses redis-cache, which no app backs up.'],
    ['Photos','Unknown','DockNest cannot tell whether Basement NAS is on this machine.',network],
    ['Shop','Recoverable','Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.'],
    ['Wiki','Recoverable','Backed up 2 hours ago. Kept on Main S3. Restore tested 3 days ago, not recent.']]);
@@ -157,7 +157,7 @@ try{
   await down(page);await panel(page).getByText('1 recoverable, 1 at risk, 1 lost, 1 unknown').waitFor();
   assert.deepEqual(await texts(rowsOf(panel(page),'Apps')),[['Shop','Lost','Every backup is on this machine.'],['Blog','On boreas','Recoverable','Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.'],
    ['Just added','On boreas','Unknown','DockNest cannot tell whether Basement NAS is on this machine.','Basement NAS is behind Cloudflare, which hides its machine. Check by hand which machine holds it.'],
-   ['Ledger','At risk','Backed up 4 hours ago. Kept on Main S3.','The recovery kit is on Kit drive, which needs sign-in.','The recovery kit is not checked.']],'every counted app has its row');
+   ['Ledger','At risk','Backed up 4 hours ago. Kept on Main S3.','This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.','This backup leaves out storage that must be reattached first.','The recovery kit is on Kit drive, which needs sign-in.','The recovery kit is not checked.']],'every counted app has its row');
   await panel(page).getByText('Two servers share one SSH key. Check by hand which one runs DockNest.').waitFor();
   await rowsOf(panel(page),'Apps').filter({hasText:'Just added'}).getByRole('button').click();
   await page.waitForFunction(()=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent==='Just added was removed.'));

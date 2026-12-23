@@ -112,7 +112,8 @@ export async function verifyRecovery(job){
 function siteInfo(siteId){const site=parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId));if(!site)throw new Error('App not found');const server=db.prepare('SELECT * FROM servers WHERE id=?').get(site.server_id);if(!server)throw new Error('Server not found');site.config.maintenance={required:site.config.maintenanceRequired!==false,directory:'/var/lib/docker-backup-manager/maintenance/'+site.id,publicUrl:site.config.domains?.[0]?'https://'+site.config.domains[0]:'',healthUrl:site.config.healthUrl||'',...site.config.maintenance};return {site,server};}
 function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required')").get(siteId);}
 export const busySite=siteId=>Boolean(busy(siteId));
-export const lockedSite=siteId=>Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").get(siteId));
+export const recoveryJobs=siteId=>db.prepare("SELECT type,CASE WHEN type='restore' AND json_valid(details) THEN json_extract(details,'$.targetServerId') END AS targetServerId FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").all(siteId);
+export const lockedSite=siteId=>recoveryJobs(siteId).length>0;
 export const needsRecovery=(name='This app')=>`${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`;
 export function requireNoRecovery(siteId){if(lockedSite(siteId))throw Object.assign(new Error(needsRecovery()),{status:409,code:'SITE_NEEDS_RECOVERY',publicCode:'SITE_NEEDS_RECOVERY'});}
 const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
@@ -254,6 +255,8 @@ async function sendPackage(server,item,remotePath,{signal,upload=transport.uploa
  try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,own):error;}
  finally{signal?.removeEventListener('abort',stop);}
 }
+export const excludedFrom=manifest=>manifest?.excludedPaths||manifest?.backupPlan?.coverage?.excludedPaths||[];
+export const needsExternalStorage=manifest=>excludedFrom(manifest).some(item=>item?.requiredForRestore);
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
  if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
  const backup=parse(db.prepare('SELECT * FROM backups WHERE id=?').get(backupId));
@@ -287,9 +290,9 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  const externalOnly=Object.keys(mappings||{}).every(name=>name==='externalReadOnly')&&(!mappings.externalReadOnly||Array.isArray(mappings.externalReadOnly));
  if(!externalOnly)blockers.push('Custom port and writable host directory maps require reviewed offline restore');
  if(capabilities.freeBytes<restoreBytes*3+1024**3)blockers.push('Insufficient estimated target capacity');
- const excludedPaths=backup.manifest.excludedPaths||backup.manifest.backupPlan?.coverage?.excludedPaths||[];
+ const excludedPaths=excludedFrom(backup.manifest);
  let externalReferences;
- if(externalOnly&&(mappings.externalReadOnly?.length||excludedPaths.some(path=>path.requiredForRestore))){
+ if(externalOnly&&(mappings.externalReadOnly?.length||needsExternalStorage(backup.manifest))){
   try{externalReferences=await remote(target,{operation:'plan-external-restore',manifest:backup.manifest,externalReadOnly:mappings.externalReadOnly||[]});}
   catch{blockers.push('Required external storage is unavailable or not a reviewed read-only mount on the restore target.');}
  }

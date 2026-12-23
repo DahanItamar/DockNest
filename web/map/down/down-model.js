@@ -24,6 +24,12 @@ export function lasted(iso,now=Date.now()){
 }
 
 const RISKS={
+ locked_lost:()=>'This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.',
+ locked:()=>'This app needs recovery first. DockNest cannot restore it until you review the recovery.',
+ editing:()=>'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.',
+ external_storage:()=>'This backup leaves out storage that must be reattached first.',
+ unsupported:()=>'DockNest cannot restore this kind of Podman or rootless backup yet.',
+ needs_lost:risk=>`Needs ${risk.name}, which would be lost.`,
  never_tested:()=>'Restore never tested.',
  test_failed:()=>'The last restore test failed.',
  old:(risk,row,now)=>`This backup is ${lasted(row.backup.capturedAt,now)} old.`,

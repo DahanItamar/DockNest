@@ -4,6 +4,8 @@ import { PACKAGE_CHECK_METHOD } from '../migrations.js';
 import { targetIdOfPath, effectiveMainTargetId, siteCopyTargets } from '../site-storage.js';
 import { isRemoteFile } from '../storage.js';
 import { linkOf, verifyChainLinks } from '../incremental.js';
+import { editingSite, needsExternalStorage, recoveryJobs } from '../engine.js';
+import { neverRestores } from '../runtime.js';
 import { loadSteps } from '../moves/engine.js';
 import { isMoving, wentLive } from '../moves/state.js';
 
@@ -147,6 +149,17 @@ export function keyMissing(siteId, members) {
     return false;
   };
   return !keys.every(holdsKey);
+}
+
+const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
+export function refusals(app, { backup, members }, lostServers) {
+  const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime] = JSON.parse(found), locks = recoveryJobs(app.id);
+  return [
+    locks.length > 0 && (locks.some(lock => lostServers.includes(lock.targetServerId ?? app.serverId)) ? 'locked_lost' : 'locked'),
+    editingSite(app.id) && 'editing',
+    needsExternalStorage({ excludedPaths, backupPlan: { coverage: { excludedPaths: planned } } }) && 'external_storage',
+    neverRestores(runtime, { containers: containers ?? 0, chainLength: members.length }) && 'unsupported',
+  ].filter(Boolean).map(code => ({ code }));
 }
 
 export const usesStorage = (siteId, targetIds) => targetIds.has(effectiveMainTargetId(siteId)) || siteCopyTargets(siteId).some(copy => targetIds.has(copy.target_id));
