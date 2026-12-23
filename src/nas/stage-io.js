@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { connect as sshConnect, withRuntime as sshWithRuntime } from '../ssh.js';
+import { startCommand } from '../ssh-command.js';
 import { helperSource } from '../helper-bundle.js';
 import { parseCapabilities, identityFor } from './command.js';
 import { prepareHelper, auditSudo } from './run.js';
@@ -26,7 +27,7 @@ export async function helperDownload(server, remotePath, output, onProgress = nu
   const request = requestFor(server, 'stage-read', remotePath), options = await deps.withRuntime(server, request, {}), prepared = prepareHelper(server, request, options);
   const client = await deps.connect(server).catch(error => { void auditSudo(server, prepared, 'failed'); throw error; });
   try {
-    return await new Promise((resolve, reject) => client.exec(prepared.command, { pty: false }, (error, stream) => {
+    return await new Promise((resolve, reject) => startCommand(client, prepared.command, (error, stream) => {
       if (error) { void auditSudo(server, prepared, 'failed'); return reject(error); }
       let total = null, result, remoteError, failure; const counted = hasher();
       const fail = cause => { failure ??= cause; stream.destroy(); output.destroy?.(cause); reject(cause); };
@@ -56,7 +57,7 @@ export async function helperUpload(server, input, remotePath, deps = real) {
   const request = requestFor(server, 'stage-write', remotePath), options = await deps.withRuntime(server, request, {}), prepared = prepareHelper(server, request, options);
   const client = await deps.connect(server).catch(error => { void auditSudo(server, prepared, 'failed'); throw error; });
   try {
-    return await new Promise((resolve, reject) => client.exec(prepared.command, { pty: false }, (error, stream) => {
+    return await new Promise((resolve, reject) => startCommand(client, prepared.command, (error, stream) => {
       if (error) { void auditSudo(server, prepared, 'failed'); return reject(error); }
       let result, remoteError, failure;
       const fail = cause => { failure ??= cause; stream.destroy(); reject(cause); };
