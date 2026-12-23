@@ -35,6 +35,7 @@
     "test:site-setup": "node scripts/site-setup-browser.js",
     "test:pagination": "node scripts/pagination-browser.js",
     "test:maintenance": "node scripts/maintenance-browser.js",
+    "test:maintenance-html": "node scripts/maintenance-html-browser.js",
     "maintenance:export": "node scripts/export-maintenance-assets.js",
     "test:design": "node scripts/berry-browser.js",
     "docs:screenshots": "node scripts/readme-screenshots.js",
