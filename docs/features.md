@@ -20,7 +20,7 @@
 
 ## Operation
 - Jobs page with transfer progress, a step timeline and plain-language error explanations.
-- When a backup cannot restart an app, the app stays locked behind the maintenance page until it is healthy again, and other apps on the same server keep backing up. Review recovery names what is still wrong and lets you correct the app's health and public URL. When the next backup is due, DockNest checks the app again by itself and unlocks it once every check passes; reminders follow after 6 hours, 1 day and 3 days.
+- When a backup cannot restart an app, the app stays locked behind the maintenance page until it is healthy again, and other apps on the same server keep backing up. Review recovery names what is still wrong and lets you correct the app's health and public URL. When the next backup is due, DockNest checks the app again by itself and unlocks it once every check passes; reminders follow after 6 hours, 1 day and 3 days. When the server is gone for good, an administrator can confirm that and restore a backup of the locked app to another server; see [independent recovery](independent-recovery.md#a-locked-app-whose-server-is-gone).
 - DockNest can back up its own data to your storage. See [self-backup](docknest-self-backup.md).
 - A recovery kit restores DockNest and rebuilds backups without it. See [independent recovery](independent-recovery.md).
 - After every Self Backup, DockNest checks that the new recovery kit opens and holds the right key, and alerts you if it does not. See [kit check](emergency-kit.md#kit-check).

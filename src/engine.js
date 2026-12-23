@@ -34,6 +34,7 @@ import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
 import { recordScan, cleanScan } from './keys-safe/store.js';
 import { takeRouting, withoutRouting } from './domains/check.js';
 import { recordDockLocation } from './dock-location.js';
+import { confirmOldServerGone, requireOldServerGone, lockUsed, LOCK_NOT_USED } from './old-server-gone.js';
 import { parseCapabilities } from './nas/command.js';
 import { withRestoreDecisions } from './restore-decisions.js';
 import { NOT_VISIBLE_MESSAGE, notVisibleOnProvider } from './storage/rclone-errors.js';
@@ -297,19 +298,21 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  return {backupId,serverId,mode,mappings,capabilities,...(targetRuntime?{runtime:targetRuntime}:{}),...(chainLength>1?{chainLength}:{}),externalReferences,sources:sources.map(publicSource),source:{targetId:chosen.targetId,role:chosen.role},sourceTargetId:sourceTargetId||null,blockers,executable:blockers.length===0,isolated:true,networkMode:grouped?'isolated-internal':'none',warnings:staticSite?['Static files restore into a new private directory. The live website and nginx configuration stay unchanged.','File contents and ownership are verified. Review the restored website before planning a separate production cutover.']:[...externalWarnings,'No published ports or external network: grouped services communicate only on fresh isolated networks. Use docker exec for validation, then explicitly plan production routing.','Static IP assignments, shared container network namespaces, overlapping mount paths, escaping links/device files and privileged host configuration require offline review.','Application-specific data validation is required after container health succeeds. Original stopped containers stay stopped.'],plannedAt:now()};
 }
 export const freshPlanOptions=plan=>({serverId:plan?.serverId,mode:plan?.mode,mappings:plan?.mappings,sourceTargetId:plan?.sourceTargetId||null,...(plan?.runtime!==undefined?{runtime:plan.runtime}:{})});
-export async function enqueueRestore(backupId,plan,actor='administrator'){
+export async function enqueueRestore(backupId,plan,actor='administrator',{oldServerGone=false}={}){
  requireNoDeploymentHold();{const row=db.prepare('SELECT site_id FROM backups WHERE id=?').get(backupId);if(row)requireNotMoving(row.site_id,actor);}
  const fresh=await planRestore(backupId,freshPlanOptions(plan));
  if(!fresh.executable)throw new Error(fresh.blockers.join('; '));
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
+ const gone=oldServerGone?await confirmOldServerGone(backup.site_id,fresh.serverId,actor):null;
  const restoreId=id(),jobId=id();
  db.exec('BEGIN IMMEDIATE');
  try{
-  if(busy(backup.site_id))throw new Error('App already has active work or unresolved recovery');
+  if(gone)gone.requireUnchanged();else if(busy(backup.site_id))throw new Error('App already has active work or unresolved recovery');
   requireNoDeploymentHold();
   if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
   db.prepare("INSERT INTO restores(id,backup_id,server_id,mode,plan,status,created_at) VALUES(?,?,?,?,?,'queued',?)").run(restoreId,backupId,fresh.serverId,fresh.mode,JSON.stringify(fresh),now());
-  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId,backup.site_id,now(),JSON.stringify({restoreId,backupId,targetServerId:fresh.serverId,...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})}));
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId,backup.site_id,now(),JSON.stringify({restoreId,backupId,targetServerId:fresh.serverId,...(gone?{oldServerGone:gone.details}:{}),...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})}));
+  if(gone)audit(actor,'restore.old_server_gone',backup.site_id,{job:jobId,serverId:gone.details.serverId,targetServerId:fresh.serverId});
   audit(actor,'restore.enqueue',backupId,{job:jobId,restoreId,...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})});db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
  return {id:jobId,restoreId};
@@ -454,6 +457,7 @@ async function executeRestoreJob(job){
  const server=db.prepare('SELECT * FROM servers WHERE id=?').get(restore.server_id);
  try{
   db.prepare("UPDATE restores SET status='running' WHERE id=?").run(restore.id);
+  if(details.oldServerGone&&lockedSite(job.site_id))await requireOldServerGone(job.site_id,server.id);
   stage(job.id,'verifying');
   const chain=await authenticatedChain(backup,details.sourceTargetId||null),chained=inChain(chain.map(item=>item.member));
   const {plaintextChecksum,source}=chain.at(-1);
@@ -486,9 +490,9 @@ async function executeRestoreJob(job){
    db.prepare("UPDATE restores SET status='completed',plan=? WHERE id=?").run(JSON.stringify({...restore.plan,result}),restore.id);
    audit('worker','restore.completed',backup.id,{job:job.id,containerIds:result.containerIds,networkMode:result.networkMode});return true;}))supersedeRestore(restore.id);
  }catch(error){
-  if(restore?.plan?.runtime){try{await transport.remote(server,{operation:'runtime-restore-cleanup',job:job.id,runtime:restore.plan.runtime});}catch{console.error('Cleanup of a failed Podman or rootless restore did not finish.');}}
+  if(restore?.plan?.runtime&&error.code!=='server_not_gone'){try{await transport.remote(server,{operation:'runtime-restore-cleanup',job:job.id,runtime:restore.plan.runtime});}catch{console.error('Cleanup of a failed Podman or rootless restore did not finish.');}}
   if(!transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?",now(),String(error.message).slice(0,1000)))return false;
-   if(error.code!=='backup_unread')for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
+   if(!['backup_unread','server_not_gone'].includes(error.code))for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
    db.prepare("UPDATE restores SET status='failed' WHERE id=?").run(restore.id);
    audit('worker','restore.failed',backup.id,{job:job.id});return true;}))supersedeRestore(restore.id);
  }
@@ -649,14 +653,14 @@ function noteMissed(policy,occurrence,currentDate){
 const rechecking=new Set();
 export function recheckLockedSite(siteId,due){
  const job=db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='backup' AND status='recovery_required' ORDER BY created_at DESC LIMIT 1").get(siteId);
- if(!job||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
+ if(!job||lockUsed(job.id)||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
  let details={};try{details=JSON.parse(job.details||'{}');}catch{}
  if(details.recoveryCheck?.due===due)return null;
  rechecking.add(job.id);
  const record=check=>{const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let current={};try{current=JSON.parse(row?.details||'{}');}catch{}current.recoveryCheck=check;db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(current),job.id);};
  return verifyRecovery(job).then(()=>{
   record({due,at:now(),passed:true});
-  if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required'").run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
+  if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required' AND "+LOCK_NOT_USED).run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
   return true;
  },error=>{record({due,at:now(),passed:false,reason:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
 }

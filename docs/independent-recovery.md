@@ -28,6 +28,31 @@ Wrong passphrases/tampered kits fail authentication before creating output. Impo
 
 Validate recovery on a clean host with the original manager unavailable. Reconnect retained storage using independently verified host keys, authenticate a package using the recovered master key, and run an isolated restore/data check before resuming schedules. Kit encryption does not prove that the application or its external dependencies recover.
 
+## A locked app whose server is gone
+
+A server that dies in the middle of a backup leaves its app locked, and **Review recovery** needs that server. When the
+server is gone for good, an administrator can still restore the app with DockNest:
+
+1. Open **Backups**, open the menu of the backup and choose **Restore to another server**.
+2. Choose the new server and prepare the plan.
+3. Tick that the old server is gone, type the app name and choose **Confirm restore**.
+
+DockNest then checks by itself. It tries every address of the old server at least twice, also under any other
+entry it has for the same machine, and it signs in to the new server to make sure that its own connection works. It
+restores only when the old server gives no answer at all. A refused connection, a changed SSH host key or a failed name
+lookup is not proof, so DockNest refuses and says why. It checks again just before the restore starts.
+
+- **The copy** starts isolated, without public access. You make it public yourself, and add it as a new app.
+- **The old app stays locked,** also when the restore fails and after DockNest restarts. DockNest does not unlock it by
+  itself any more. If the old server comes back, choose **Review recovery**. The old app may have started again there on
+  its own, so make sure that only one copy is in use. Unlocking also starts scheduled backups of the old copy again.
+- **Trying again** is possible after a failed or a finished restore. Every restore needs the confirmation and the check
+  again, and makes its own copy. A restore that was interrupted needs **Review recovery** first.
+- **What the check cannot see:** a running server whose firewall silently drops SSH looks the same as a dead one. So
+  does a server on another network when only the way to that network is down. Make sure yourself.
+- **Not covered:** a server rebuilt at the same address, an app locked by a move or by an interrupted restore, and
+  removing the locked app. For a rebuilt server, use the steps below.
+
 ## Restoring an incremental chain
 
 An incremental backup depends on the packages before it. You need only the recovery kit and a copy of the app's

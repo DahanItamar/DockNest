@@ -25,6 +25,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- An app that was locked because its server died in the middle of a backup can now be restored to another server. An administrator confirms that the old server is gone, and DockNest checks that it does not answer. The old copy stays locked until Review recovery.
+- The notification about a finished or failed restore names the server that got the copy, not the one the app runs on.
 - Changing the server while editing an app no longer empties its public website URL.
 - An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back. Neither the page nor its Try again button sends a form the visitor had filled in a second time.
 - The smaller text on the maintenance page had too little contrast.

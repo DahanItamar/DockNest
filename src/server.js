@@ -16,6 +16,8 @@ import { runbookRoutes } from './runbook/routes.js';
 import { mapGroupRoutes, groupFlags } from './map-groups.js';
 import { appNoteRoutes, noteFlags } from './app-notes.js';
 import { appBackupStates } from './app-backup-state.js';
+import { startOldServerCheck } from './old-server-gone.js';
+import { nothingSent } from './lost-connection.js';
 import { LISTED_BACKUPS, listedJobs, backupFilters, backupAppTotals } from './history-lists.js';
 import { clientRoutes } from './reports/routes.js';
 import { maintenanceRoutes, OWN_BODY_PATH } from './maintenance/routes.js';
@@ -503,7 +505,10 @@ app.post('/api/jobs/:id/recovery', async (req, res) => {
   const site = getSite(job.site_id);
   const data = z.object({ confirmation: z.string(), reviewedRemoteRecovery: z.literal(true) }).parse(req.body);
   if (data.confirmation !== site.name || job.status !== 'recovery_required') return res.status(409).json({ error: 'Confirm the app name and review its remote recovery before acknowledging.' });
-  const result = await verifyRecovery(job);
+  const result = await verifyRecovery(job).catch(error => {
+    if (job.type === 'backup' && nothingSent(error)) error.message = `DockNest could not connect to ${getServer(site.server_id).name} (${error.message}). The app stays locked. If the server is gone for good, an administrator can open Backups and choose Restore to another server in the menu of a backup.`;
+    throw error;
+  });
   if(job.type==='restore'){
     const details=JSON.parse(job.details);
     db.prepare("UPDATE restores SET status='failed' WHERE id=?").run(details.restoreId);
@@ -594,12 +599,14 @@ app.post('/api/backups/:id/restore-plan', async (req, res) => {
   res.json({ plan, sources: plan.sources, source: plan.source });
 });
 app.post('/api/backups/:id/restore', async (req, res) => {
-  const data = z.object({ plan: z.object({ serverId: z.uuid(), mode: z.string(), mappings: z.record(z.string(), z.unknown()).default({}) }).passthrough(), confirmation: z.string(), sourceTargetId: z.string().min(1).max(64).nullable().optional() }).parse(req.body);
+  const data = z.object({ plan: z.object({ serverId: z.uuid(), mode: z.string(), mappings: z.record(z.string(), z.unknown()).default({}) }).passthrough(), confirmation: z.string(), sourceTargetId: z.string().min(1).max(64).nullable().optional(), oldServerGone: z.literal(true).optional() }).parse(req.body);
+  if (data.oldServerGone && req.user.role !== 'admin') return res.status(403).json({ error: 'Administrator access required.', code: 'ADMIN_REQUIRED' });
   const backup = db.prepare('SELECT * FROM backups WHERE id=?').get(req.params.id) || notFound('Backup not found.');
   if (data.confirmation !== getSite(backup.site_id).name) return res.status(409).json({ error: 'Type the app name to confirm the restore.' });
+  if (data.oldServerGone) await startOldServerCheck(backup.site_id, data.plan.serverId);
   const sourceTargetId = data.sourceTargetId || (typeof data.plan.sourceTargetId === 'string' ? data.plan.sourceTargetId : null);
   const plan = await planRestore(backup.id, { serverId: data.plan.serverId, mode: data.plan.mode, mappings: data.plan.mappings, sourceTargetId, runtime: runtimeSchema.optional().parse(data.plan.runtime) }).catch(sourceRefusal);
-  res.status(202).json(await enqueueRestore(backup.id, plan, req.user.id));
+  res.status(202).json(await enqueueRestore(backup.id, plan, req.user.id, { oldServerGone: data.oldServerGone }));
 });
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 const dist = path.resolve('dist');
