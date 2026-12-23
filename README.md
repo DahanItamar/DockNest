@@ -60,7 +60,8 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 | **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, a restore check before a move, and a scheduled storage check that finds damaged or missing backups. |
 | **Watch** | Jobs page with progress, a step timeline and plain-language errors, plus a month calendar of results and planned backups. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
 | **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
-| **Run your servers** | Map, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps with an impact preview, Map layers and PNG/SVG export, Map groups, notes per app, and client PDF reports. |
+| **Maintenance page** | Turn it on and off per app, with an optional time limit, choose from nine designs or make your own, and publish to all apps. |
+| **Run your servers** | Map with search, a list of what needs attention and a view of what you would lose if a server or storage goes down, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps with an impact preview, Map layers and PNG/SVG export, Map groups, notes per app, and client PDF reports. |
 | **Stay secure** | Encrypted backups, S3 Object Lock, append-only SFTP, pinned SSH host keys and sign-in with an authenticator app. |
 
 Full list: [Features](docs/features.md). What changed in each version: [changelog](CHANGELOG.md) and [release notes](https://github.com/DahanItamar/DockNest/releases).
@@ -77,6 +78,10 @@ Full list: [Features](docs/features.md). What changed in each version: [changelo
 ![Map page with three synthetic servers and the apps on each one](docs/media/map.png)
 
 <table>
+  <tr>
+    <td width="50%"><img src="docs/media/maintenance.png" width="100%" alt="Maintenance page listing synthetic apps, with a preview of the maintenance page visitors see on one of them" /></td>
+    <td width="50%"><img src="docs/media/if-this-goes-down.png" width="100%" alt="Map with a panel showing which synthetic apps are recoverable, at risk, lost or unknown if one server goes down" /></td>
+  </tr>
   <tr>
     <td width="50%"><img src="docs/media/servers.png" width="100%" alt="Servers page with three synthetic servers" /></td>
     <td width="50%"><img src="docs/media/backups.png" width="100%" alt="Backup library listing recovery points per synthetic app" /></td>

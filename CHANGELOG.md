@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.12] - 2026-12-24
+
 ### Added
 
 - Maintenance can end by itself: give it a time limit (5 minutes to 24 hours) when you turn it on. DockNest opens the app only when it is healthy; a one-time container that had finished before you turned maintenance on does not count. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
@@ -96,7 +98,6 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Incremental backups stay Verified, and can be restored, when a backup they build on is damaged but has a good copy on another storage. Before, an integrity check marked them Unverified for good. The space limit no longer removes that copy.
 - A backup file with a different size than expected now raises the Backup damaged alert, also on S3 and cloud drives.
 - Restore tests no longer wait for ever. A test shows what it waits for, does not start while an app on the test server is moved or changed by a Safe Edit, and ends as Couldn't run with the reason after 24 hours, or after 7 days behind other tests or jobs, or for changing reasons.
-- A Map export with a group filter on holds only that group's apps and what they use. It names no other app, group, server or alert channel, and leaves out the storage totals and server free space, which cover everything. Before, the file showed every app, group and server.
 - DockNest asks before a changed app note or an unsaved Map move is dropped: when you close or switch panels, leave the Map, sign out or reload. A note you are typing stays when the window is resized or the app list refreshes. If the app is removed meanwhile, the question shows your text so you can copy it. When your session ends, DockNest cannot ask.
 - Operators no longer see "Backup storage: Not backed up yet" for an app that has backups. The Map says the storage is not shown.
 - On a large Map the first server is in view when the Map opens and after Fit to screen, and the view no longer jumps after you drag a card. A card placed very far away can be outside the view, so that the first server stays in it.
@@ -126,6 +127,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Server cleanup: when the connection is lost after a cleanup was sent, DockNest says that some items may already have been removed and asks you to scan again. The Audit log says the same. Before, it said the server could not be reached and recorded that nothing was removed. A cleanup that DockNest refuses because it cannot tell what to keep now gives that reason, and the Audit log no longer calls a refused cleanup "Server cleaned up".
 - Boot recovery is no longer shown as installed on the new server after a move. It counts only on the server it was installed on, and switching the move back shows it again. When DockNest cannot prove which server an earlier install was made on, it reports the install as unproven and outdated until you install it again.
 - `scripts/upgrade.sh`: when an earlier upgrade stopped halfway and left its lock behind, the message now says so, shows how to check that no upgrade is running, and names the folders to remove.
+
+### Security
+
+- A Map export with a group filter on holds only that group's apps and what they use. It names no other app, group, server or alert channel, and leaves out the storage totals and server free space, which cover everything. Before, the file showed every app, group and server. Check filtered exports that you already shared with others.
 
 ## [3.0.11] - 2026-12-22
 
