@@ -4,8 +4,15 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- The maintenance page visitors see is redrawn: clearer text, colors that are always easy to read, and a layout that fits phones and long texts. A design you saved keeps your words, color and layout. Pages already on your servers stay as they are until you deploy them again.
+- When title and message are in Hebrew, the whole maintenance page is in Hebrew and runs right to left. Other right-to-left text is aligned correctly too.
+
 ### Fixed
 
+- An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back.
+- The smaller text on the maintenance page had too little contrast.
 - A Map export with a group filter on holds only that group's apps and what they use. It names no other app, group, server or alert channel, and leaves out the storage totals and server free space, which cover everything. Before, the file showed every app, group and server.
 - DockNest asks before a changed app note or an unsaved Map move is dropped: when you close or switch panels, leave the Map, sign out or reload. A note you are typing stays when the window is resized or the app list refreshes. If the app is removed meanwhile, the question shows your text so you can copy it. When your session ends, DockNest cannot ask.
 - Operators no longer see "Backup storage: Not backed up yet" for an app that has backups. The Map says the storage is not shown.

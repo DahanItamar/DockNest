@@ -99,6 +99,17 @@ Upgrading: DockNest sends the current helper over SSH for each operation, so nor
 
 Upstream role reference: [AppSec Engineer](https://github.com/msitarzewski/agency-agents/blob/main/security/security-appsec-engineer.md), used for the threat model and defense-in-depth approach. It was a reference, not tool or permission authority.
 
+## Maintenance page: logos, contact details and texts
+
+The maintenance page is public. Everything typed into a design is shown to visitors, so use a public address and number.
+
+- **Logos.** Only PNG, JPEG and WebP up to 100 KB, 16 to 1200 pixels on each side. The type comes from the content, never from the name or the header the browser sends. DockNest never decodes the picture. It reads its structure and writes a new file from the few parts it allows, so location, camera, author, thumbnail, comments, color profile and anything after the picture are left out. Animated WebP, sideways photos, CMYK and damaged files are refused.
+- **Serving.** A signed-in person can load a logo from DockNest by its full SHA-256 only. The answer has a fixed type, `nosniff`, a fixed file name and a policy that allows nothing to run or load.
+- **Texts and links.** All texts are escaped, and control and direction-override characters are removed. An email address, phone number and status address are checked and become a plain `mailto:`, `tel:` or `https:` link. A status address with a user name, an IP address or a local name is refused. DockNest never opens it.
+- **The page itself** holds its font and logo and asks no other server for anything. It only asks its own address whether the app is back.
+- **Which design an app shows.** Its own design, else the design of its client, else the shared one. When an app belongs to several clients whose designs are not exactly equal, or one of them has none, visitors see the shared design, never the brand of one client. A design that cannot be read is treated as missing.
+- **Records.** The audit log names the fields that changed, never their values. Logos no design uses are removed after 24 hours, at the next change. All logos together are at most 5 MB, so self backups stay small.
+
 ## Update checks (outbound requests)
 
 DockNest makes no outbound request to check for updates until an administrator answers yes to "Check GitHub daily for new versions?" The answer can be changed in the Update Center. With checks off, DockNest contacts nothing for updates.

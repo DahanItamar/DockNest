@@ -405,6 +405,14 @@ Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is s
 
 **What the upgrade test checks.** The CI `upgrade` job (`npm run test:upgrade -- vX.Y.Z`, `scripts/upgrade-compat.js`) fills a database with the code of each released version since `minUpgradeFrom` (including v2.16.4): users, a session, a server, two apps with schedules, two backups, the Self Backup settings and its kit. It starts the current API on it and checks that the data and the session survive and that the new tables start empty. It then starts the old release on the upgraded database as is (when its migrations are all compatible), checks the downgrade guard, restores the pre-upgrade snapshot and checks that the old release reads its data again. It uses made-up data, not a real Docker host or a real Update Center run: the in-app path and a rollback on a real host are validated separately.
 
+## Maintenance designs in 3.0.12
+
+- Migration 41 (compatible) only adds two tables, for designs of a client or an app and for logos. The shared design stays where it was.
+- A saved design keeps its title, message and color, and gets the closest new theme: Studio becomes Split, Editorial becomes Centered, Compact becomes Minimal. Pages stay light.
+- Pages already on your servers keep working and do not change by themselves. Press **Deploy page** in Maintenance to send the new one.
+
+**Going back to 3.0.11.** It opens the same database and still shows your title, message, color and the closest old layout. It ignores logos, contact details and designs of single apps or clients. If you save the design in 3.0.11, the shared logo, contact details and theme are gone after you upgrade again; designs of apps and clients stay.
+
 ## Stability contract
 
 DockNest follows [Semantic Versioning](https://semver.org/). Within a major version (2.x, and 3.x from 3.0.0), the following stay compatible. A new release may add to them but will not rename, remove or reinterpret them.
