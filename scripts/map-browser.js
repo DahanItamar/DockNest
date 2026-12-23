@@ -104,8 +104,8 @@ const stepsFor=phase=>{
 function moveState(){
  const p=mock.phase;
  return {id:'m',state:p,steps:[...stepsFor(p),...(mock.retiring?[{step:'retire_old',label:'Disable old copy',state:'running'}]:[])],progress:{running:40,waiting_switch:60,switching:70,waiting_dns:90,done:100,cancelling:20,cancelled:20,rolling_back:30,rolled_back:0,needs_attention:50}[p]??0,
-  statusLine:{running:'Copying to the new server.',waiting_switch:'The new copy works. Ready when you are.',cancelling:'Cancelling and cleaning up.',rolling_back:mock.removalWaits?'shop.example.com runs on office-box. DockNest cannot reach media-box; it removes the copy there as soon as that server answers. If media-box is gone for good, choose Finish without the new server.':'Switching back to the old server.',rolled_back:mock.copyLeft?'shop.example.com runs on office-box. DockNest did not remove the copy on media-box: it may still exist there and may start again when that server returns. Remove it there by hand. Containers: shop-web, shop-db. Folders: shop.':'Your app is back on the old server.',done:mock.oldGone?'Done. shop.example.com now runs on media-box. Warning: office-box could not be reached, so the old copy there was not stopped and may start again. When office-box is back, press Disable old copy.':'',needs_attention:mock.copyUnsure?'shop.example.com is stopped on office-box. DockNest could not confirm that the copy on media-box is stopped, so it did not start shop.example.com by itself. Press Try again when media-box answers, or choose Undo to start shop.example.com on office-box now. Other jobs on office-box wait for your choice, for up to 6 hours.':'The old server did not answer. Check it, then open the move again.'}[p]||'',
-  sourceName:'office-box',targetName:'media-box',actions:{cancel:p==='running'||p==='waiting_switch',switchBack:p==='done'&&!mock.askRemove,removeOldCopy:p==='done',askRemoveOldCopy:p==='done'&&mock.askRemove,resolve:p==='needs_attention'?(mock.afterSwitch?['retry',...(mock.oldGone?['finish-without-old-server']:[])]:['retry','undo']):p==='rolling_back'&&mock.removalWaits?['finish-without-new-server']:[],undoNeedsName:p==='needs_attention'&&!!mock.copyUnsure,...(mock.afterSwitch?{switchBack:true}:{}),disableOldCopy:p==='done'&&!!mock.oldGone},copyOnTarget:p==='rolling_back'&&mock.removalWaits?{containers:['shop-web','shop-db'],folders:['shop']}:null,removalWaits:p==='rolling_back'&&!!mock.removalWaits,cancelLabel:p==='cancelling'?'Cancelling...':'Cancel',error:p==='needs_attention'?'The old server did not answer. Check it, then open the move again.':null,
+  statusLine:{running:'Copying to the new server.',waiting_switch:'The new copy works. Ready when you are.',cancelling:'Cancelling and cleaning up.',rolling_back:mock.removalWaits?'shop.example.com runs on office-box. DockNest cannot reach media-box; it removes the copy there as soon as that server answers. If media-box is gone for good, choose Finish without the new server.':'Switching back to the old server.',rolled_back:mock.copyLeft?'shop.example.com runs on office-box. DockNest did not remove the copy on media-box: it may still exist there and may start again when that server returns. Remove it there by hand. Containers: shop-web, shop-db. Folders: shop.':'Your app is back on the old server.',done:mock.oldGone?'Done. shop.example.com now runs on media-box. Warning: office-box could not be reached, so the old copy there was not stopped and may start again. When office-box is back, press Disable old copy. If office-box is gone for good, choose Forget the old copy.':'',cleaned:'Done. shop.example.com runs on media-box. DockNest did not stop or remove the old copy on office-box: it may start again when that server returns. Remove it there by hand. Containers: shop-web, shop-db. Folders: shop.',needs_attention:mock.copyUnsure?'shop.example.com is stopped on office-box. DockNest could not confirm that the copy on media-box is stopped, so it did not start shop.example.com by itself. Press Try again when media-box answers, or choose Undo to start shop.example.com on office-box now. Other jobs on office-box wait for your choice, for up to 6 hours.':'The old server did not answer. Check it, then open the move again.'}[p]||'',
+  sourceName:'office-box',targetName:'media-box',actions:{cancel:p==='running'||p==='waiting_switch',switchBack:p==='done'&&!mock.askRemove,removeOldCopy:p==='done',askRemoveOldCopy:p==='done'&&mock.askRemove,forgetOldCopy:p==='done'&&!!mock.oldGone,resolve:p==='needs_attention'?mock.appDown?['retry','undo','finish-without-old-server']:(mock.afterSwitch?['retry',...(mock.oldGone?['finish-without-old-server']:[])]:['retry','undo']):p==='rolling_back'&&mock.removalWaits?['finish-without-new-server']:[],undoNeedsName:p==='needs_attention'&&!!mock.copyUnsure,...(mock.afterSwitch?{switchBack:true}:{}),disableOldCopy:p==='done'&&!!mock.oldGone},copyOnTarget:p==='rolling_back'&&mock.removalWaits?{containers:['shop-web','shop-db'],folders:['shop']}:null,removalWaits:p==='rolling_back'&&!!mock.removalWaits,withoutOldServer:p==='needs_attention'?(mock.appDown?'leave-stopped':mock.oldGone?'finish':null):null,oldCopy:p==='done'&&mock.oldGone?{containers:['shop-web','shop-db'],folders:['shop']}:null,oldCopyForgotten:!!mock.forgotten,cancelLabel:p==='cancelling'?'Cancelling...':'Cancel',error:p==='needs_attention'?'The old server did not answer. Check it, then open the move again.':null,
   dns:mock.withDns?{type:'A',name:'shop.example.com',value:'203.0.113.7'}:null};
 }
 
@@ -135,8 +135,9 @@ async function open({role='admin',width=1440,height=900,scheme='light',appState=
    if(parts[3]==='start'){if(mock.changeOnce){mock.changeOnce=false;return route.fulfill({status:409,json:{error:'Something changed.',code:'PREFLIGHT_CHANGED'}});}mock.starts.push({id:parts[2],body});mock.phase='running';return route.fulfill({status:202,json:{ok:true}});}
    if(parts[3]==='continue'){mock.continues.push(body.gate);if(body.gate==='dns'&&mock.dnsWrong)return route.fulfill({status:409,json:{error:'The domain still points to the old server.'}});mock.phase=body.gate==='owner-switch'?'waiting_dns':mock.phase;return route.fulfill({json:{ok:true}});}
    if(parts[3]==='cancel'){mock.cancels.push(parts[2]);mock.phase='cancelled';return route.fulfill({json:{ok:true}});}
-   if(parts[3]==='switch-back'){mock.switchBacks++;mock.phase='switched_back';return route.fulfill({status:202,json:{ok:true}});}
+   if(parts[3]==='switch-back'){if(mock.newDead&&body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'DockNest cannot reach media-box to stop the copy there.',code:'SWITCH_BACK_NEEDS_NAME'}});mock.switchBacks++;mock.phase='switched_back';return route.fulfill({status:202,json:{ok:true}});}
    if(parts[3]==='remove-old-copy'){if(body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'The name does not match.'}});mock.removals.push(body);mock.phase='cleaned';return route.fulfill({status:202,json:{ok:true}});}
+   if(parts[3]==='forget-old-copy'){if(body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'Type the app name to confirm forgetting the old copy.'}});mock.forgotten=true;mock.phase='cleaned';return route.fulfill({json:{ok:true}});}
    if(parts[3]==='disable-old-copy'){mock.disabled=(mock.disabled||0)+1;mock.retiring=true;return route.fulfill({status:202,json:{ok:true}});}
    if(parts[3]==='resolve'){if(mock.copyUnsure&&body.action==='undo'&&body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'Type the app name to confirm Undo.',code:'UNDO_NEEDS_NAME'}});if(body.action.startsWith('finish-')&&body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'Type the app name to confirm.'}});mock.resolves.push(body.action);if(body.action==='finish-without-new-server')mock.copyLeft=true;mock.phase={undo:'rolling_back','finish-without-new-server':'rolled_back','finish-without-old-server':'done'}[body.action]||'running';return route.fulfill({json:{ok:true}});}
    if(parts.length===2)return route.fulfill({json:{moves:mock.listMoves}});
@@ -401,6 +402,16 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await finishOld.click();
  await d.getByText('the old copy there was not stopped and may start again',{exact:false}).waitFor({timeout:6000});
  await shot(page,scheme,'1440-8f-disable-old');
+ mock.newDead=true;await d.getByRole('button',{name:'Switch back'}).click();
+ await d.getByRole('heading',{name:'Switch back to office-box?'}).waitFor();
+ const back=d.getByRole('button',{name:'Switch back'}),backs=mock.switchBacks;
+ assert.equal(await d.getByLabel('Type the app name to confirm').count(),0,'the name is asked only when the new server is gone');
+ await back.click();
+ await d.getByText('DockNest cannot reach media-box to stop the copy there. It may still run',{exact:false}).waitFor();
+ assert.equal(await back.isDisabled(),true,'the app name is required');
+ await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await back.isEnabled(),true);
+ await shot(page,scheme,'1440-8i-back-new-gone');
+ await d.getByRole('button',{name:'Cancel'}).click();assert.equal(mock.switchBacks,backs,'nothing was switched');mock.newDead=false;
  await d.getByRole('button',{name:'Disable old copy'}).click();
  await d.getByRole('button',{name:'Disabling\u2026'}).waitFor({timeout:6000});
  mock.retiring=false;mock.oldGone=false;
@@ -430,6 +441,33 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByText('Containers: shop-web, shop-db. Folders: shop.',{exact:false}).waitFor();
  assert.deepEqual(mock.resolves,['undo','finish-without-old-server','finish-without-new-server']);
  mock.removalWaits=false;mock.copyLeft=false;
+ await d.getByRole('button',{name:'Close'}).click();
+ await dragSite(page,SHOP,'media-box');await save.click();
+ await d.getByRole('button',{name:'Move',exact:true}).click();
+ await d.getByRole('heading',{name:'Moving shop.example.com'}).waitFor();
+ mock.appDown=true;mock.phase='needs_attention';
+ await d.getByRole('button',{name:'Finish without the old server'}).click({timeout:6000});
+ await d.getByText('shop.example.com will not run anywhere after this.',{exact:false}).waitFor();
+ await shot(page,scheme,'1440-8j-finish-app-down');
+ await d.getByRole('button',{name:'Cancel'}).click();
+ mock.appDown=false;mock.oldGone=true;mock.phase='done';
+ await d.getByRole('button',{name:'Forget the old copy'}).waitFor({timeout:6000});
+ await page.setViewportSize({width:390,height:844});
+ await d.getByRole('button',{name:'Forget the old copy'}).click();
+ await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
+ await shot(page,scheme,'390-8k-forget');
+ await page.setViewportSize({width:1440,height:1500});
+ await d.getByRole('button',{name:'Forget the old copy'}).click();
+ await d.getByRole('heading',{name:'Forget the old copy?'}).waitFor();
+ await d.getByText('shop-web, shop-db').waitFor();
+ const forget=d.getByRole('button',{name:'Forget old copy'});
+ assert.equal(await forget.isDisabled(),true,'the app name is required');
+ await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
+ await shot(page,scheme,'1440-8k-forget');
+ await forget.click();
+ await d.getByRole('heading',{name:'Move finished'}).waitFor({timeout:6000});
+ await d.getByText('did not stop or remove the old copy on office-box',{exact:false}).waitFor();
+ mock.oldGone=false;mock.forgotten=false;
  await d.getByRole('button',{name:'Close'}).click();
  await dragSite(page,SHOP,'media-box');mock.blockA=true;await save.click();
  await d.getByRole('heading',{name:'Cannot move yet'}).waitFor();

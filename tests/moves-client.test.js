@@ -94,6 +94,8 @@ test('createMovesClient builds the requests and URL-encodes ids',()=>{
 
 test('resolve sends the typed app name only when there is one',async()=>{
  const sent=[],client=createMovesClient(async(url,body)=>{sent.push([url,body])});
+ await client.forgetOldCopy('m','shop');assert.deepEqual(sent.pop(),['/moves/m/forget-old-copy',{confirmation:'shop'}]);
+ await client.switchBack('m');assert.deepEqual(sent.pop(),['/moves/m/switch-back',{}]);await client.switchBack('m','shop');assert.deepEqual(sent.pop(),['/moves/m/switch-back',{confirmation:'shop'}]);
  await client.disableOldCopy('m');assert.deepEqual(sent.pop(),['/moves/m/disable-old-copy',{}]);
  await client.resolve('m','retry');await client.resolve('m','undo','shop');
  assert.deepEqual(sent,[['/moves/m/resolve',{action:'retry'}],['/moves/m/resolve',{action:'undo',confirmation:'shop'}]]);

@@ -41,13 +41,15 @@ function jobRow(siteId, status, type = 'backup', { offset = 0, details = {} } = 
 const setJob = (jobId, status) => db.prepare('UPDATE jobs SET status=?,finished_at=? WHERE id=?').run(status, at(), jobId);
 const jobStatus = jobId => db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status;
 
-const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), copyRuns = new Set();
+const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), rejected = new Set(), stalled = new Set(), copyRuns = new Set();
 const NEEDS_MOVE = ['deploy-restore', 'deploy-teardown', 'move-test', 'move-resume-source', 'move-retire-source', 'move-finalize-target', 'move-certificate', 'move-stop-target', 'move-unretire-source', 'move-lock-status'];
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => { if (faults.upload) throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); return { plaintextChecksum: 'f'.repeat(64) }; };
-moves.moveTransport.remote = async (server, request) => {
+moves.moveTransport.remote = async (server, request, options = {}) => {
   calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId) });
   if (NEEDS_MOVE.includes(request.operation) && !request.moveId) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
+  if (rejected.has(server.id)) throw Object.assign(new Error('Handshake failed'), { hostKeyRejected: true });
+  if (stalled.has(request.operation)) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { aborted: true })), { once: true }));
   if (unreachable.has(server.id)) throw Object.assign(new Error('connect'), { code: 'ECONNREFUSED' });
   const fault = faults[request.mode === 'live' ? 'live' : request.operation];
   if (request.mode === 'live') copyRuns.add(request.moveId);
@@ -67,6 +69,8 @@ moves.moveTransport.remote = async (server, request) => {
     case 'move-resume-source': return { resumed: true, running: 1 };
     case 'move-stop-target': copyRuns.delete(request.moveId); return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
     case 'move-unretire-source': return { started: 1, containers: [] };
+    case 'move-start-target': return { started: 1, containers: [] };
+    case 'move-remove-old': return { containers: 1, volumes: [], paths: [], dataKept: true };
     case 'move-lock-status': return { busy: false };
     default: throw new Error('unexpected operation ' + request.operation);
   }
@@ -125,7 +129,7 @@ async function goLiveFailed(label, domains) {
 }
 test.beforeEach(() => {
   for (const key of Object.keys(faults)) delete faults[key];
-  unreachable.clear(); copyRuns.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
+  unreachable.clear(); rejected.clear(); stalled.clear(); copyRuns.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
   db.exec("UPDATE jobs SET status='failed' WHERE status NOT IN ('completed','failed'); UPDATE site_moves SET state='cancelled' WHERE state NOT IN ('rolled_back','cancelled','failed','switched_back','cleaned'); DELETE FROM settings WHERE key LIKE 'cleanup_hold:%' OR key LIKE 'lane_hold:%'");
 });
 
@@ -685,6 +689,196 @@ test('removing the copy failed and then the new server is gone: Try again and Un
     await settle(6);
     assert.deepEqual(actions(moveId).resolve, ['finish-without-new-server']);
     assert.equal((await finishWithoutNew(moveId, 'lost-' + action)).engineState, 'rolled_back');
+    unreachable.clear();
+  }
+});
+
+async function limited(operation, run) {
+  stalled.add(operation); moves.moveLimits.scale = 0.0002;
+  try { await run(); } finally { stalled.clear(); moves.moveLimits.scale = 1; }
+}
+const liveStarts = () => calls.filter(call => call.mode === 'live').length;
+
+test('an undo that hit its time limit is continued by Try again and never goes live from the old final backup', async () => {
+  for (const [label, operation, words] of [['late-start', 'move-resume-source', /^Starting late-start again on late-start-old took longer than .* Check late-start-old, then choose Try again or Undo\./], ['late-remove', 'deploy-teardown', /^Removing the copy on late-remove-new took longer than .* Check late-remove-new, then choose Try again or Undo\./]]) {
+    const { job, moveId } = await finalRunning(label);
+    completeBackup(job); moves.tickMoves();
+    faults.upload = true; await executeJob(claimJob()); delete faults.upload;
+    if (operation === 'deploy-teardown') await work(() => step(moveId, 'final_sync').state === 'undone', 6);
+    await limited(operation, () => work(() => stateOf(moveId) === 'recovery_required', 6));
+    assert.equal(stateOf(moveId), 'recovery_required', label);
+    assert.match(moves.moveView(moveId).error, words);
+    const before = liveStarts();
+    await moves.resolveMove(moveId, 'retry', 'admin');
+    await settle(12);
+    assert.equal(liveStarts(), before, 'the old final backup never goes live');
+    assert.equal(stateOf(moveId), 'rolled_back');
+  }
+});
+
+test('the live copy is never started once the old app may have been started again', async () => {
+  const { moveId } = await goLiveFailed('stale');
+  await work(() => step(moveId, 'final_sync').state === 'undone', 8);
+  db.prepare("UPDATE site_moves SET state='running' WHERE id=?").run(moveId);
+  db.prepare("UPDATE site_move_steps SET state='done' WHERE move_id=? AND step='final_sync'").run(moveId);
+  db.prepare("UPDATE site_move_steps SET state='pending' WHERE move_id=? AND step='deploy_final'").run(moveId);
+  const before = liveStarts();
+  await work(() => step(moveId, 'deploy_final').state === 'failed', 8);
+  assert.equal(liveStarts(), before);
+  assert.match(step(moveId, 'deploy_final').result.error, /was started again after this final copy/);
+});
+
+async function switched(label, domains) {
+  const scene = await world(label, domains);
+  assert.ok(await work(() => stateOf(scene.moveId) === (domains ? 'completed' : 'waiting')));
+  return scene;
+}
+
+test('Switch back with a dead new server asks for the app name, starts the old app and says the copy may still run', async () => {
+  for (const [label, lose, domains] of [['dead', unreachable], ['reinstalled', rejected, []]]) {
+    const { moveId, siteId, source, target } = await switched(label, domains), was = stateOf(moveId);
+    lose.add(target);
+    await assert.rejects(moves.switchBack(moveId, 'admin'), { status: 409, code: 'SWITCH_BACK_NEEDS_NAME', message: new RegExp(`${label}-new.*may still run`) });
+    await assert.rejects(moves.switchBack(moveId, 'admin', { confirmation: 'other' }), { status: 409, code: 'SWITCH_BACK_NEEDS_NAME' });
+    assert.equal(stateOf(moveId), was, 'nothing changed');
+    await moves.switchBack(moveId, 'admin', { confirmation: label });
+    await settle(8);
+    assert.equal(stateOf(moveId), 'switched_back');
+    assert.equal(kind(domains ? 'move-unretire-source' : 'move-resume-source').at(-1).serverId, source);
+    assert.equal(kind('move-stop-target').length, 0);
+    assert.match(moves.moveView(moveId).statusLine, new RegExp(`The copy on ${label}-new was not stopped: it may still run there.* Containers: web\\.`));
+    assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, source);
+    assert.equal(moveActive(source), false); assert.equal(moveActive(target), false);
+    lose.clear();
+  }
+});
+
+test('the typed name allows one start of the old app: after a failed start DockNest asks again', async () => {
+  const back = await switched('once-back');
+  unreachable.add(back.target); faults['move-resume-source'] = 'docker did not answer';
+  await moves.switchBack(back.moveId, 'admin', { confirmation: 'once-back' });
+  await settle(4);
+  assert.equal(stateOf(back.moveId), 'recovery_required'); assert.equal(kind('move-resume-source').length, 1);
+  delete faults['move-resume-source'];
+  await assert.rejects(moves.resolveMove(back.moveId, 'retry', 'admin'), { status: 409, message: /once-back-new/ });
+  await assert.rejects(moves.switchBack(back.moveId, 'admin'), { status: 409, code: 'SWITCH_BACK_NEEDS_NAME' });
+  await moves.switchBack(back.moveId, 'admin', { confirmation: 'once-back' });
+  await settle(8);
+  assert.equal(stateOf(back.moveId), 'switched_back');
+
+  const undo = await copyUnconfirmed('once-undo');
+  faults['move-resume-source'] = 'docker did not answer'; calls.length = 0;
+  await moves.resolveMove(undo.moveId, 'undo', 'admin', { confirmation: 'once-undo' });
+  await settle(6);
+  assert.equal(stateOf(undo.moveId), 'recovery_required'); assert.equal(kind('move-resume-source').length, 1);
+  delete faults['move-resume-source'];
+  assert.equal(actions(undo.moveId).undoNeedsName, true);
+  await moves.resolveMove(undo.moveId, 'retry', 'admin');
+  await settle(6);
+  assert.equal(kind('move-resume-source').length, 1, 'Try again never uses the name that was typed for another start');
+  await assert.rejects(moves.resolveMove(undo.moveId, 'undo', 'admin'), { status: 409, code: 'UNDO_NEEDS_NAME' });
+});
+
+test('a new server with a changed host key can be left behind; the new key is never accepted', async () => {
+  const { moveId, target } = await copyUnconfirmed('newkey');
+  unreachable.clear(); rejected.add(target);
+  await moves.resolveMove(moveId, 'undo', 'admin', { confirmation: 'newkey' });
+  await settle(6);
+  assert.deepEqual(actions(moveId).resolve, ['finish-without-new-server']);
+  assert.match(moves.moveView(moveId).statusLine, /newkey-new answers with a different host key, so DockNest does not connect to it/);
+  await assert.rejects(finishWithoutNew(moveId, 'other'), { status: 409 });
+  calls.length = 0;
+  assert.equal((await finishWithoutNew(moveId, 'newkey')).engineState, 'rolled_back');
+  assert.deepEqual([...new Set(calls.map(call => call.operation))], ['move-lock-status']);
+  assert.equal(db.prepare('SELECT host_key FROM servers WHERE id=?').get(target).host_key, '0'.repeat(64));
+});
+
+const finishWithoutOld = (moveId, confirmation) => moves.resolveMove(moveId, 'finish-without-old-server', 'admin', { confirmation });
+async function finishFails(label) {
+  const scene = await world(label, []);
+  assert.ok(await work(() => step(scene.moveId, 'deploy_final').state === 'done'));
+  unreachable.add(scene.source);
+  assert.ok(await work(() => stateOf(scene.moveId) === 'recovery_required'));
+  return scene;
+}
+
+test('Finish without the old server is refused while that server answers, and is offered only when it does not', async () => {
+  const { moveId, source } = await finishFails('answers');
+  assert.deepEqual(actions(moveId).resolve, ['retry', 'finish-without-old-server']);
+  unreachable.clear();
+  await assert.rejects(finishWithoutOld(moveId, 'answers'), { status: 409, message: /^answers-old answers/ });
+  assert.equal(stateOf(moveId), 'recovery_required'); assert.deepEqual(actions(moveId).resolve, ['retry']);
+  faults['move-retire-source'] = 'docker did not answer';
+  await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+  assert.deepEqual([stateOf(moveId), actions(moveId).resolve], ['recovery_required', ['retry']]);
+  unreachable.add(source);
+  await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409, message: /answers-old/ });
+  assert.deepEqual(actions(moveId).resolve, ['retry', 'finish-without-old-server']);
+  await finishWithoutOld(moveId, 'answers'); await settle(6);
+  assert.equal(stateOf(moveId), 'completed');
+});
+
+test('the old server is gone for good after a finished move: its old copy can be forgotten and both servers are free', async () => {
+  const { moveId, siteId, source, target } = await finishFails('forget');
+  await finishWithoutOld(moveId, 'forget'); await settle(6);
+  assert.equal(stateOf(moveId), 'completed'); assert.deepEqual([actions(moveId).forgetOldCopy, actions(moveId).removeOldCopy], [true, false]);
+  await assert.rejects(moves.forgetOldCopy(moveId, { confirmation: 'other' }, 'admin'), { status: 409, message: /Type the app name/ });
+  unreachable.clear();
+  await assert.rejects(moves.forgetOldCopy(moveId, { confirmation: 'forget' }, 'admin'), { status: 409, message: /^forget-old answers/ });
+  assert.equal(actions(moveId).forgetOldCopy, false);
+  unreachable.add(source);
+  moves.disableOldCopy(moveId, 'admin'); await settle(4);
+  assert.equal(actions(moveId).forgetOldCopy, true);
+  calls.length = 0;
+  const ended = await moves.forgetOldCopy(moveId, { confirmation: 'forget' }, 'admin');
+  assert.deepEqual([...new Set(calls.map(call => call.operation))], ['move-lock-status'], 'nothing is deleted');
+  assert.equal(ended.engineState, 'cleaned');
+  assert.match(ended.statusLine, /^Done\. forget runs on forget-new\. DockNest did not stop or remove the old copy on forget-old: .* Containers: web\. Folders: app\.$/);
+  assert.equal(db.prepare("SELECT actor FROM audit_events WHERE action='move.forget_old' ORDER BY rowid DESC LIMIT 1").get().actor, 'admin');
+  assert.equal(moveActive(source), false); assert.equal(moveActive(target), false);
+  unreachable.clear();
+  assert.ok(await startMove(siteId, serverRow('forget-next')), 'the app can be moved again');
+});
+
+test('an interrupted test copy stops retrying when its new server is gone, and Cancel ends it at once', async () => {
+  for (const cancel of [false, true]) {
+    const { moveId, target } = await world(cancel ? 'stuck-cancel' : 'stuck');
+    assert.ok(await work(() => step(moveId, 'backup').state === 'done'));
+    db.prepare("UPDATE site_move_steps SET state='running',attempt=1,started_at=? WHERE move_id=? AND step='deploy_test'").run(at(), moveId);
+    unreachable.add(target);
+    if (cancel) moves.cancelMove(moveId, 'admin');
+    await settle(4);
+    const clock = Date.now;
+    if (!cancel) { assert.equal(stateOf(moveId), 'running'); Date.now = () => clock() + 31 * MINUTE; }
+    try { await settle(6); } finally { Date.now = clock; }
+    assert.deepEqual([stateOf(moveId), actions(moveId).resolve], ['rolling_back', ['finish-without-new-server']]);
+    unreachable.clear();
+  }
+});
+
+test('the old server is gone while its app is stopped: the undo ends without it and says the app does not run', async () => {
+  const { moveId, siteId, source, target } = await goLiveFailed('nohome');
+  unreachable.add(source); await settle(6);
+  assert.deepEqual([stateOf(moveId), actions(moveId).resolve], ['recovery_required', ['retry', 'undo', 'finish-without-old-server']]);
+  assert.match(moves.moveView(moveId).statusLine, /If nohome-old is gone for good, choose Finish without the old server\./);
+  await finishWithoutOld(moveId, 'nohome'); await settle(8);
+  assert.equal(stateOf(moveId), 'rolled_back');
+  assert.match(moves.moveView(moveId).statusLine, /^nohome does not run: DockNest could not start it on nohome-old\./);
+  assert.equal(moveActive(source), false); assert.equal(moveActive(target), false); assert.ok(siteId);
+});
+
+test('the old server is gone in the middle of Switch back: the new copy is started again and stays live', async () => {
+  for (const domains of [undefined, []]) {
+    const label = domains ? 'return-done' : 'return', { moveId, siteId, source, target } = await switched(label, domains);
+    await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+    assert.equal(step(moveId, 'sb_stop_new').state, 'done');
+    unreachable.add(source); await settle(4);
+    assert.deepEqual([stateOf(moveId), actions(moveId).resolve], ['recovery_required', ['retry', 'finish-without-old-server']]);
+    await finishWithoutOld(moveId, label); await settle(6);
+    assert.equal(kind('move-start-target').at(-1).serverId, target);
+    assert.equal(stateOf(moveId), domains ? 'completed' : 'waiting');
+    assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, domains ? target : source);
+    if (domains) assert.match(moves.moveView(moveId).statusLine, /Warning: .*may start again/);
     unreachable.clear();
   }
 });

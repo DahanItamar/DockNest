@@ -43,7 +43,9 @@ it. It never deletes your data by itself.
   maintenance page on the new server, stops the new copy (kept, with restart off), starts the old copy with its
   original restart settings, points DNS back (automatically with Cloudflare, otherwise DockNest shows the record to
   change) and moves the app record back. Data written on the new server after the switch is not copied back. DockNest
-  first checks that it can reach the old server; if not, it changes nothing and the new copy keeps running.
+  first checks that it can reach the old server; if not, it changes nothing and the new copy keeps running. If the new
+  server cannot be reached, DockNest asks for the app name first: it then starts the old app without stopping the copy,
+  which may still run there, and names what is left. One typed name allows one start; after a failed start it asks again.
 - After 7 days DockNest asks **Remove old copy?**. It never removes anything by itself. Removing deletes the stopped
   old containers; their data folders and volumes stay unless you tick **Also delete the old data** (data still used by
   another container is always kept). You type the app name to confirm.
@@ -53,7 +55,9 @@ it. It never deletes your data by itself.
   new copy. For an app without a domain, the switch is the moment its copy runs on the new server. If a later step fails (certificate, finish, a lost connection), the move shows the reason with **Try
   again** or **Switch back**, and keeps the new copy and its data. If finishing fails because the old server is gone,
   **Finish without the old server** (type the app name) completes the move without stopping the old copy; the move
-  then warns that the old copy may start again and offers **Disable old copy** for when that server is back.
+  then warns that the old copy may start again and offers **Disable old copy** for when that server is back. If it never
+  comes back, **Forget the old copy** (type the app name) ends the wait: it deletes nothing, names the containers and
+  folders that may be left there, and frees the app and both servers.
 - If the new server is gone for good while DockNest still has to remove the copy there, **Finish without the new server**
   (type the app name) ends the move. See below.
 - While DockNest waits for DNS, **Cancel and go back** (the same Switch back action) stops the new copy and starts the
@@ -96,7 +100,19 @@ removes the copy as soon as that server answers.
 while the old app runs on the old server and only the removal of the copy is left. It checks once more that the new
 server is gone, ends the move and frees the app and both servers for other work. It deletes nothing. A copy may still
 exist on that server and may start again when the server returns; you then have to remove it by hand. The dialog names the
-containers and folders DockNest copied there, and the Audit page keeps those names.
+containers and folders DockNest copied there, and the Audit page keeps those names. The same choice is there when the
+server was installed again and shows a different host key. DockNest never accepts the new key by itself and runs nothing
+on that server.
+
+**If the old server is gone while the move needs it,** choose **Finish without the old server** and type the app name. It is
+offered only after DockNest could not reach that server, and refused while it answers. What it does depends on the moment:
+
+- Finishing failed: the move completes on the new server and leaves the old copy as it is.
+- The app is stopped and DockNest has to start it on the old server again: the move ends and the copy is removed. The app
+  then **does not run anywhere**. Restore its newest backup to another server, or start it by hand when the old server is back.
+- A Switch back stopped halfway: DockNest starts the copy on the new server again and stays there.
+
+If both servers are gone, the move waits until one of them answers.
 
 Starting the old app needs only the old server. An unrelated problem there (a restore to review, a restore test, an
 unfinished launch) does not stop it. A running job, a server cleanup, or a job of the same app on that server that needs
@@ -242,7 +258,8 @@ Collapsed by default and pre-filled; most moves need no changes here.
   file on the target before creating it; refuses anything that already exists), `deploy-teardown` (removes only what
   the journal lists and the `docknest.move=<id>` label confirms; refused once the move finished), `deploy-status`,
   `move-test`, `move-stop-target` (stops only containers labelled with this move and `docknest.move.mode=live`; the one
-  locked move operation that does not wait for a server cleanup, because it removes nothing), `move-resume-source` (also
+  locked move operation that does not wait for a server cleanup, because it removes nothing), `move-start-target` (starts
+  that stopped copy again with its recorded restart settings and turns its maintenance page off), `move-resume-source` (also
   gives back the restart settings an unfinished `move-retire-source` turned off), `move-retire-source`,
   `move-finalize-target`, `move-certificate`. DockNest sends the helper with every call, so a server never runs an older
   one. Isolated restore
@@ -330,6 +347,12 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Step time limits come from `src/moves/state.js` (for example 60 minutes for a deploy, 5 for the test). A backup step
   past its limit fails and the move undoes itself; a server step past its limit sets `needs_attention` because its
   outcome is unknown, and the owner chooses Try again or Undo (`POST /api/moves/:id/resolve`).
+- Once a move has entered `rolling_back` (`undoing` in its stored facts), Try again only continues the undo. The final
+  backup is used for a live copy only while the old app was not started again after it.
+- `tests/move-model.js` explores every step, undo and switch back against two simulated servers that keep the truth about
+  what runs, with up to two faults (errors, lost connections, time limits, worker restarts, lost servers) followed by every
+  action the API offers. The `tests/move-model-*.test.js` files run parts of it side by side and print the shortest
+  failing path. Change a move rule only together with it.
 - Only bridge networks move. After Switch back the stopped new copy stays on the new server; remove it by hand
   (`docker rm` of the containers labelled `docknest.move=<move id>`) before moving the app there again.
 - Cloudflare (`src/moves/cloudflare.js`): the token is checked with read calls only (token verify, zone list, a DNS
@@ -399,8 +422,8 @@ it answers 409 `PREFLIGHT_CHANGED` with the fresh preview in `preview`. Long dow
   "id": "uuid", "siteId": "uuid", "siteName": "Shop", "sourceServerId": "uuid", "sourceName": "old-srv", "targetServerId": "uuid", "targetName": "new-srv",
   "state": "draft | queued | running | waiting_switch | waiting_dns | cancelling | rolling_back | needs_attention | done | switching_back | switched_back | cleaned | rolled_back | cancelled | failed",
   "dnsMode": "manual | cloudflare", "mailBlocked": true,
-  "actions": { "cancel": true, "switchBack": false, "dnsProxied": false, "disableOldCopy": false, "removeOldCopy": false, "askRemoveOldCopy": false, "resolve": ["retry", "undo", "finish-without-old-server"], "undoNeedsName": false },
-  "removalWaits": false, "copyOnTarget": null,
+  "actions": { "cancel": true, "switchBack": false, "dnsProxied": false, "disableOldCopy": false, "forgetOldCopy": false, "removeOldCopy": false, "askRemoveOldCopy": false, "resolve": ["retry", "undo", "finish-without-old-server"], "undoNeedsName": false },
+  "removalWaits": false, "copyOnTarget": null, "withoutOldServer": "finish | leave-stopped | keep-new | null", "oldCopy": null, "oldCopyForgotten": false,
   "engineState": "the state.js state, for diagnostics",
   "waitingFor": "owner-switch | dns | null",
   "statusLine": "One plain sentence for the progress screen.",
@@ -438,14 +461,21 @@ confirms with `{ "gate": "dns", "confirmed": true }` (**I changed it**).
 
 ### POST /api/moves/:id/switch-back
 
-No body; needs a recent re-verification. Allowed while `actions.switchBack` is true: a finished move whose old copy
+`{ "confirmation"?: "<site name>" }`; needs a recent re-verification. Allowed while `actions.switchBack` is true: a finished move whose old copy
 was not removed, a move waiting for DNS (**Cancel and go back**), or a move that needs attention after the switch. 202 with the move (`switching_back`, then `switched_back`). With manual DNS, `dns` then holds the
-record pointing back at the old server. Answers 409 and changes nothing when the old server cannot be reached.
+record pointing back at the old server. Answers 409 and changes nothing when the old server cannot be reached. When the
+new server cannot be reached the answer is 409 with `code: "SWITCH_BACK_NEEDS_NAME"` until the app name is sent.
 
 ### POST /api/moves/:id/disable-old-copy
 
 No body; needs a recent re-verification. Allowed while `actions.disableOldCopy` is true (a move finished without the
 old server): stops the old copy and turns its restart off. 202 with the move.
+
+### POST /api/moves/:id/forget-old-copy
+
+`{ "confirmation": "<site name>" }`; needs a recent re-verification. Allowed while `actions.forgetOldCopy` is true: a
+finished move whose old server could not be reached. `oldCopy` then holds the container and folder names that may be left
+there. Ends the move as `cleaned` with `oldCopyForgotten: true` and deletes nothing. 409 when the old server answers.
 
 ### POST /api/moves/:id/remove-old-copy
 
@@ -457,14 +487,14 @@ old server): stops the old copy and turns its restart off. 202 with the move.
 
 `{ "action": "retry" | "undo" | "finish-without-old-server" | "finish-without-new-server", "confirmation"?: "<site name>" }`
 for a move in `needs_attention`; needs a recent re-verification. `actions.resolve` lists what is allowed (no Undo after the switch;
-`finish-without-old-server` only when finishing failed, with the app name). While `actions.undoNeedsName` is true the
+`finish-without-old-server` only after the old server could not be reached, with the app name; `withoutOldServer` says what
+it does, see above, and it answers 409 while that server answers). While `actions.undoNeedsName` is true the
 copy may still be running, and `undo` needs the app name too; without it the answer is 409 with
 `code: "UNDO_NEEDS_NAME"`. Answers 409 while a step of the move is still running on a server it needs, or that server
-cannot be reached: `undo` needs only the old server, `finish-without-old-server` only the new one, `retry` both, or only
-the old one while it continues an undo or a switch back. When only the removal of the copy is left, `retry` and `undo` are
+cannot be reached. `undo` and `retry` need only the servers of the step they start with. When only the removal of the copy is left, `retry` and `undo` are
 accepted while the new server is gone; the move then waits for it.
 
-`finish-without-new-server` is for a move whose `removalWaits` is true (`cancelling` or `rolling_back`) and needs the app
+`finish-without-new-server` is for a move whose `removalWaits` is true (`cancelling` or `rolling_back`), also when the new server shows a different host key, and needs the app
 name. `copyOnTarget` then holds `{ "containers": ["shop-web"], "folders": ["shop"] }`: names only, for the person who
 removes the copy. The move ends `rolled_back`, or `cancelled` when it was cancelled. 409 when the new server answers or a
 step of the move is queued or running.

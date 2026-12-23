@@ -55,6 +55,7 @@ moves.moveTransport.remote = async (server, request, options = {}) => {
   calls.push({ server: server.name, operation: request.operation, mode: request.mode, request, options });
   if (request.operation !== 'move-facts' && !UUID.test(request.moveId)) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
   if (NEEDS_CONFIG.includes(request.operation) && !request.config) throw Object.assign(new Error("'config'"), { remoteReported: true });
+  if (faults.gone === server.id && ['move-retire-source', 'move-lock-status'].includes(request.operation)) throw Object.assign(new Error('connect'), { code: 'ECONNREFUSED' });
   if (faults[request.operation]) throw Object.assign(new Error(faults[request.operation]), { remoteReported: true });
   const state = deployed.get(request.moveId) ?? new Set();
   switch (request.operation) {
@@ -454,6 +455,7 @@ test('DNS wait: a Cloudflare proxy is explained and confirmed by the owner, Canc
     await drive(2);
     const limited = await (await admin('/moves/' + move.id)).json();
     assert.equal(limited.state, 'needs_attention'); assert.match(limited.statusLine, /still does not point to new-srv after 48 hours/); assert.equal(limited.actions.switchBack, true);
+    assert.equal((await post(admin, `/moves/${move.id}/switch-back`, { force: true })).status, 400);
     assert.equal((await post(admin, `/moves/${move.id}/switch-back`)).status, 202, 'Cancel and go back');
     calls.length = 0; await drive(20);
     assert.equal(engineState(move.id), 'switched_back');
@@ -466,7 +468,7 @@ test('DNS wait: a Cloudflare proxy is explained and confirmed by the owner, Canc
 test('finishing without an unreachable old server warns, and Disable old copy stops it later; the page uses DockNest\'s own folder', async () => {
   const siteId = siteRow('deadsource'); backupRow(siteId);
   const draft = await preview(siteId); assert.equal((await start(draft)).status, 202);
-  faults['move-retire-source'] = 'connection refused';
+  faults.gone = oldServer;
   calls.length = 0; await drive(40);
   assert.equal(engineState(draft.id), 'recovery_required');
   const live = calls.find(call => call.operation === 'deploy-restore' && call.mode === 'live');
@@ -483,9 +485,13 @@ test('finishing without an unreachable old server warns, and Disable old copy st
   await drive(10);
   view = await (await admin('/moves/' + draft.id)).json();
   assert.equal(view.engineState, 'completed'); assert.equal(view.actions.disableOldCopy, true);
-  assert.match(view.statusLine, /Warning: old-srv could not be reached, so the old copy there was not stopped and may start again\. When old-srv is back, press Disable old copy\.$/);
+  assert.match(view.statusLine, /Warning: old-srv could not be reached, so the old copy there was not stopped and may start again\. When old-srv is back, press Disable old copy\. If old-srv is gone for good, choose Forget the old copy\.$/);
   assert.equal(JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config).maintenance.directory, `/var/lib/docknest/maintenance/${siteId}`);
-  delete faults['move-retire-source'];
+  assert.equal(view.actions.forgetOldCopy, true); assert.equal(view.actions.removeOldCopy, false);
+  for (const client of [staleAdmin, operator]) assert.equal((await post(client, `/moves/${draft.id}/forget-old-copy`, { confirmation: 'deadsource' })).status, 403);
+  assert.equal((await post(admin, `/moves/${draft.id}/forget-old-copy`, {})).status, 400);
+  delete faults.gone;
+  assert.equal((await post(admin, `/moves/${draft.id}/forget-old-copy`, { confirmation: 'deadsource' })).status, 409, 'the old server answers');
   assert.equal((await post(staleAdmin, `/moves/${draft.id}/disable-old-copy`)).status, 403);
   assert.equal((await post(admin, `/moves/${draft.id}/disable-old-copy`)).status, 202);
   calls.length = 0; await drive(5);

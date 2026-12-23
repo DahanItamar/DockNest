@@ -930,14 +930,16 @@ def move_resume_source(req):
     if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     for p in records:p.unlink()
     emit(result={'resumed':True,'running':len(running)})
+def saved_containers(*records):
+    return next(({c['id']:c for c in json.loads(p.read_text()).get('containers',[])} for p in records if p.is_file()),{})
 def move_retire_source(req):
     mid=move_id(req);cfg=req['config']
     d,_=move_state(mid,create=True);record=d/'retired.json'
-    if record.is_file():emit(result=json.loads(record.read_text()));return
     if cfg.get('kind')=='static':result={'containers':[],'static':True}
     else:
-        cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending')
-        before={c['id']:c['restartPolicy'] for c in json.loads(pending.read_text())['containers']} if pending.is_file() else {}
+        cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending');saved=saved_containers(record,pending)
+        if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
+        before={cid:c['restartPolicy'] for cid,c in saved.items()}
         result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
         atomic_json(pending,result)
         for c in cs:
@@ -959,22 +961,37 @@ def move_certificate(req):
     live=pathlib.Path('/etc/letsencrypt/live')/('docknest-'+str(n['siteId']))
     write_nginx(d,state,mid,n,{'cert':str(live/'fullchain.pem'),'key':str(live/'privkey.pem')})
     emit(result={'status':'issued','certName':'docknest-'+str(n['siteId'])})
+LIVE_COPY=lambda mid:['--filter','label=docknest.move='+mid,'--filter','label=docknest.move.mode=live']
 def move_stop_target(req):
-    mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json'
-    if record.is_file():emit(result=json.loads(record.read_text()));return
+    mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json';saved=saved_containers(record,d/'stopped.pending')
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
         flag.touch(mode=0o644)
-    ids=docker('ps','-aq','--filter','label=docknest.move='+mid,'--filter','label=docknest.move.mode=live').decode().split()
+    ids=docker('ps','-aq',*LIVE_COPY(mid)).decode().split()
     cs=inspect(ids) if ids else []
-    result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
+    if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
+    result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
     atomic_json(d/'stopped.pending',result)
     for c in cs:
         if c['State'].get('Running'):docker('stop','--time','60',c['Id'])
         docker('update','--restart=no',c['Id'])
     atomic_json(record,result);emit(result=result)
+def move_start_target(req):
+    mid=move_id(req);d,state=move_state(mid);live=state['deployed'].get('live')
+    if not live:raise ValueError('The copy of this move is not on this server')
+    records=[p for p in [d/'stopped.json',d/'stopped.pending'] if p.is_file()]
+    if not records:emit(result={'started':0});return
+    stopped=list(saved_containers(*records).values());present=set(docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split())
+    if any(c['id'] not in present for c in stopped):raise ValueError('A container of the copy is missing on this server')
+    restore_policies({'containers':stopped});was={c['name'] for c in stopped if c.get('running')}
+    running=[name for name in live.get('running') or [] if name in was]
+    if running:restart_services(running)
+    n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
+    if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)
+    for p in records:p.unlink()
+    emit(result={'started':len(running)})
 def move_unretire_source(req):
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'unretired.json'

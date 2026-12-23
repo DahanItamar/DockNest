@@ -14,7 +14,7 @@ const transitions = {
   recovery_required: ['running', 'rolling_back', 'switching_back'],
   completed: ['retention_expired', 'switching_back', 'cleaned'],
   retention_expired: ['switching_back', 'cleaned'],
-  switching_back: ['switched_back', 'recovery_required'],
+  switching_back: ['switched_back', 'recovery_required', 'running', 'completed'],
   rolled_back: [], cancelled: [], failed: [], switched_back: [], cleaned: [],
 };
 export const TRANSITIONS = Object.freeze(Object.fromEntries(Object.entries(transitions).map(([key, value]) => [key, Object.freeze([...value])])));
@@ -107,13 +107,13 @@ export function journalSafe(value, path = 'journal') {
 const indexOf = (steps, name) => steps.findIndex(step => step.step === name);
 const stateOf = (steps, name) => steps[indexOf(steps, name)]?.state;
 export const switchStarted = steps => (stateOf(steps, SWITCH_STEP) === 'skipped' ? stateOf(steps, 'deploy_final') === 'done' : ![undefined, 'pending'].includes(stateOf(steps, SWITCH_STEP)));
-export const wentLive = (move, steps) => !!move.switched_at || (stateOf(steps, SWITCH_STEP) === 'skipped' && (stateOf(steps, 'deploy_final') === 'done' || steps.some(step => step.step === 'finalize' && step.attempt > 0)));
+export const wentLive = (move, steps) => stateOf(steps, 'deploy_final') !== 'undone' && (!!move.switched_at || (stateOf(steps, SWITCH_STEP) === 'skipped' && (stateOf(steps, 'deploy_final') === 'done' || steps.some(step => step.step === 'finalize' && step.attempt > 0))));
 
 export function cancelDecision(move, steps) {
   if (move.state === 'draft') return { allowed: true, next: 'cancelled', label: 'Cancel' };
   if (!isActive(move.state) || ['completed', 'retention_expired', 'switching_back'].includes(move.state)) return { allowed: false, reason: 'This move has already finished.' };
   if (move.state === 'rolling_back') return { allowed: false, reason: 'This move is already being undone.' };
-  if (switchStarted(steps)) return { allowed: false, reason: 'The switch has started, so the move can no longer be cancelled. Use Switch back after it finishes.' };
+  if (switchStarted(steps) || wentLive(move, steps)) return { allowed: false, reason: 'The switch has started, so the move can no longer be cancelled. Use Switch back after it finishes.' };
   const changed = steps.some(step => needsUndo(move, step));
   return { allowed: true, next: changed ? 'rolling_back' : 'cancelled', label: changed ? 'Cancelling...' : 'Cancel' };
 }
@@ -148,7 +148,7 @@ export function nextAction(move, steps, { now = new Date().toISOString() } = {})
   if (move.state === 'retention_expired' || move.state === 'switching_back') return { type: 'none' };
   const running = steps.find(step => step.state === 'running');
   if (move.state === 'rolling_back') {
-    if (wentLive(move, steps) || stateOf(steps, SWITCH_STEP) === 'done') return { type: 'transition', to: 'recovery_required' };
+    if (wentLive(move, steps) || (stateOf(steps, SWITCH_STEP) === 'done' && stateOf(steps, 'deploy_final') !== 'undone')) return { type: 'transition', to: 'recovery_required' };
     if (running) return { type: 'recover', step: running.step };
     if (steps.some(step => step.state === 'undo_failed')) return { type: 'transition', to: 'recovery_required' };
     const [first] = rollbackPlan(move, steps);
@@ -187,6 +187,6 @@ export function retryUndo(step) {
 
 export function applyTransition(move, to, now, changes = {}) {
   assertTransition(move.state, to);
-  const finished = isTerminal(to) ? { finished_at: now } : {};
-  return { ...move, ...changes, ...finished, state: to, waiting_for: to === 'waiting' ? changes.waiting_for ?? move.waiting_for : null, updated_at: now };
+  const finished = isTerminal(to) ? { finished_at: now } : {}, undoing = to === 'rolling_back' ? { preflight: { ...move.preflight, undoing: true } } : {};
+  return { ...move, ...changes, ...undoing, ...finished, state: to, waiting_for: to === 'waiting' ? changes.waiting_for ?? move.waiting_for : null, updated_at: now };
 }

@@ -62,7 +62,7 @@ saved token can never be pointed at a new server by editing the server alone.
 | --- | --- | --- |
 | `backup.failed` | A backup of an app ended failed or needing recovery, a scheduled backup did not start on time (titled "Backup missed", see below), or its schedule was paused (titled "Backups paused") | Same app: at most once per 10 minutes; a missed run once per miss |
 | `backup.succeeded` | A backup finished | Same app: at most once per 10 minutes |
-| `move.finished` | An app move completed, was rolled back, or failed | Once per move state |
+| `move.finished` | An app move completed, was rolled back, or failed; also a cancelled or switched back move that left a copy behind. The text says what was left or that the app does not run | Once per move state |
 | `move.needs_you` | A move waits for the DNS change, for your OK to switch, or for your decision | Once per move state |
 | `server.unreachable` | A server's SSH port did not answer twice in a row (checked every 5 minutes) | Same server: at most once per 6 hours |
 | `server.disk_low` | A server has less than 5 GB free, or more than 90 percent used when its size is known | Same server: at most once per 24 hours |

@@ -48,17 +48,22 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
     const made = job.status === 'completed' && details.incremental, kind = made ? backupKindText(made.backupKind, made.chainPosition, incrementalSettings(job.site_id).interval) : undefined;
     count += emit({ type: job.status === 'completed' ? 'backup.succeeded' : 'backup.failed', ...(kind ? { kind } : {}), key: chainBroken ? `site:${job.site_id}:chain` : `site:${job.site_id}`, at: job.finished_at, jobId: job.id, code, siteId: job.site_id, timeZone: zoneFor(job.site_id), serverId: job.server_id, siteName: job.site, serverName: job.server });
   }
-  const changed = db.prepare(`SELECT m.id,m.state,m.waiting_for,m.updated_at,m.site_id,m.source_server_id,m.target_server_id,s.name AS site,a.name AS source,b.name AS target FROM site_moves m JOIN sites s ON s.id=m.site_id JOIN servers a ON a.id=m.source_server_id JOIN servers b ON b.id=m.target_server_id
-    WHERE m.updated_at>? AND m.state IN ('completed','rolled_back','failed','waiting','recovery_required') ORDER BY m.updated_at LIMIT 100`).all(cursor.moves);
+  const changed = db.prepare(`SELECT m.id,m.state,m.waiting_for,m.updated_at,m.preflight,m.site_id,m.source_server_id,m.target_server_id,s.name AS site,a.name AS source,b.name AS target FROM site_moves m JOIN sites s ON s.id=m.site_id JOIN servers a ON a.id=m.source_server_id JOIN servers b ON b.id=m.target_server_id
+    WHERE m.updated_at>? AND (m.state IN ('completed','rolled_back','failed','waiting','recovery_required') OR m.state IN ('cancelled','switched_back') AND (json_extract(m.preflight,'$.copyLeft')=1 OR json_extract(m.preflight,'$.appStopped')=1)) ORDER BY m.updated_at LIMIT 100`).all(cursor.moves);
   for (const move of changed) {
     moves = move.updated_at;
     const needs = move.state === 'waiting' || move.state === 'recovery_required';
-    count += emit({ type: needs ? 'move.needs_you' : 'move.finished', detail: needs ? (move.state === 'waiting' ? move.waiting_for : 'decision') : move.state, key: `occ:move:${move.id}:${move.state}:${move.waiting_for ?? ''}`, at: move.updated_at, siteId: move.site_id, serverId: move.source_server_id, targetServerId: move.target_server_id, siteName: move.site, serverName: move.source, targetName: move.target });
+    count += emit({ type: needs ? 'move.needs_you' : 'move.finished', detail: needs ? (move.state === 'waiting' ? move.waiting_for : 'decision') : endedDetail(move), key: `occ:move:${move.id}:${move.state}:${move.waiting_for ?? ''}`, at: move.updated_at, siteId: move.site_id, serverId: move.source_server_id, targetServerId: move.target_server_id, siteName: move.site, serverName: move.source, targetName: move.target });
   }
   if (jobs !== cursor.jobs || moves !== cursor.moves || tests.tests !== cursor.tests || tests.cleanups !== cursor.testCleanups || copies.at !== cursor.copies || edits.at !== cursor.edits || launches.at !== cursor.launches || missed.at !== cursor.missed || reconnects.at !== cursor.reconnects || restores.at !== cursor.restores || storage.at !== cursor.storage || protection.at !== cursor.protection) write(CURSOR, { storage: storage.at, protection: protection.at, restores: restores.at, jobs, moves, tests: tests.tests, testCleanups: tests.cleanups, copies: copies.at, edits: edits.at, launches: launches.at, missed: missed.at, reconnects: reconnects.at });
   return count;
 }
 
+function endedDetail({ state, preflight }) {
+  let left = {}; try { left = JSON.parse(preflight); } catch {  }
+  if (state === 'completed') return left.oldCopyRunning ? 'old_copy_left' : state;
+  return left.appStopped ? 'not_running' : left.copyLeft ? 'copy_left' : state;
+}
 function detectRestores(since) {
   let count = 0, last = since;
   const rows = db.prepare(`SELECT j.id,j.status,j.finished_at,s.id AS site_id,s.name AS site,v.name AS server FROM jobs j JOIN sites s ON s.id=j.site_id JOIN servers v ON v.id=s.server_id

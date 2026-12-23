@@ -147,10 +147,16 @@ function RemoveDialog({site,onCancel,onRemove,error,busy,prompt}){
  </Sheet>;
 }
 
-function SwitchBackDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
- const src=move?.sourceName||'the old server',when=move?.downtimeText||'a few minutes';
- return <Sheet title={`Switch back to ${src}?`} labelId="map-back-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={onConfirm}>Switch back</button></>}>
-  <p>The app goes offline for {when}. Changes made since the switch stay on {move?.targetName||to.name} (not copied back).</p>
+function NameField({site,name,setName,id}){
+ return <><label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby={id}/></label>
+  <p id={id} className="map-caption">{site.name}</p></>;
+}
+function SwitchBackDialog({site,to,move,needsName,onCancel,onConfirm,error,busy,prompt}){
+ const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name,when=move?.downtimeText||'a few minutes';
+ return <Sheet title={`Switch back to ${src}?`} labelId="map-back-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||needsName&&name!==site.name} onClick={()=>onConfirm(needsName?name:undefined)}>Switch back</button></>}>
+  <p>The app goes offline for {when}. Changes made since the switch stay on {dst} (not copied back).</p>
+  {needsName&&<><Note kind="error" icon={IconAlertTriangle}>DockNest cannot reach {dst} to stop the copy there. It may still run and may send mail or run scheduled jobs next to {site.name} on {src}. Only go on when {dst} is gone.</Note>
+   <NameField site={site} name={name} setName={setName} id="map-back-name"/></>}
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   {prompt}
  </Sheet>;
@@ -161,8 +167,7 @@ function UndoDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
  return <Sheet title={`Start ${site.name} on ${src} again?`} labelId="map-undo-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Undo</button></>}>
   <p>DockNest tries once more to stop the new copy, then starts <b>{site.name}</b> on {src}. It removes the new copy as soon as {dst} answers.</p>
   <Note kind="error" icon={IconAlertTriangle}>The new copy may still be running on {dst}. Until it is removed, both copies may send mail or run scheduled jobs.</Note>
-  <label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby="map-undo-name"/></label>
-  <p id="map-undo-name" className="map-caption">{site.name}</p>
+  <NameField site={site} name={name} setName={setName} id="map-undo-name"/>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   {prompt}
  </Sheet>;
@@ -177,11 +182,30 @@ function FinishWithoutDialog({site,to,move,newGone,onCancel,onConfirm,error,busy
    {!!containers.length&&<p>Copied containers: <b>{containers.join(', ')}</b></p>}
    {!!folders.length&&<p>Copied folders: <b>{folders.join(', ')}</b></p>}
    <p className="map-caption">Only do this when {dst} is gone for good. If it may come back, close this and DockNest removes the copy by itself.</p></>
+  :move?.withoutOldServer==='leave-stopped'?<><p>DockNest ends this move and removes the copy on {dst}. It does not start <b>{site.name}</b> on {src}.</p>
+   <Note kind="error" icon={IconAlertTriangle}>{site.name} will not run anywhere after this. Restore its newest backup to another server, or start it on {src} by hand when that server is back.</Note>
+   <p className="map-caption">Only do this when {src} is gone for good. If it may come back soon, use Try again instead.</p></>
+  :move?.withoutOldServer==='keep-new'?<><p>DockNest stops switching back and starts <b>{site.name}</b> on {dst} again.</p>
+   <Note kind="error" icon={IconAlertTriangle}>The old copy on {src} may start again when that server returns. Both copies may then send mail or run scheduled jobs.</Note>
+   <p className="map-caption">Only do this when {src} cannot be reached. If it may come back soon, use Try again instead.</p></>
   :<><p>DockNest finishes the move on {dst} and leaves {src} as it is. <b>{site.name}</b> keeps running on {dst}.</p>
    <Note kind="error" icon={IconAlertTriangle}>The old copy on {src} is not stopped and may start again when that server returns. Both copies may then send mail or run scheduled jobs. When {src} is back, open this move and press Disable old copy.</Note>
    <p className="map-caption">Only do this when {src} cannot be reached. If it may come back soon, use Try again instead.</p></>}
-  <label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby="map-finish-name"/></label>
-  <p id="map-finish-name" className="map-caption">{site.name}</p>
+  <NameField site={site} name={name} setName={setName} id="map-finish-name"/>
+  {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
+  {prompt}
+ </Sheet>;
+}
+
+function ForgetDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
+ const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name;
+ const {containers=[],folders=[]}=move?.oldCopy||{};
+ return <Sheet title="Forget the old copy?" labelId="map-forget-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Forget old copy</button></>}>
+  <p><b>{site.name}</b> stays on {dst}. DockNest stops waiting for {src}, so the app can be moved again. It deletes nothing.</p>
+  <Note kind="error" icon={IconAlertTriangle}>The old copy may still exist on {src} and may start again when that server returns. Remove it there by hand. You will not be able to switch back.</Note>
+  {!!containers.length&&<p>Old containers: <b>{containers.join(', ')}</b></p>}
+  {!!folders.length&&<p>Old folders: <b>{folders.join(', ')}</b></p>}
+  <NameField site={site} name={name} setName={setName} id="map-forget-name"/>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
   {prompt}
  </Sheet>;
@@ -200,18 +224,20 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  },[client,moveId,tick]);
  const state=move?.state,finished=FINISHED.has(state),acts=move?.actions||{};
  const pct=Math.round(Math.min(100,Math.max(0,move?.progress||0)));
-  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false),[confirmUndo,setConfirmUndo]=useState(false),[confirmFinish,setConfirmFinish]=useState('');
- async function act(fn){setBusy(true);setErr('');await guard.run(async()=>{await fn();setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}
+  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false),[confirmUndo,setConfirmUndo]=useState(false),[confirmFinish,setConfirmFinish]=useState(''),[confirmForget,setConfirmForget]=useState(false),[backNeedsName,setBackNeedsName]=useState(false);
+ async function act(fn){setBusy(true);setErr('');await guard.run(async()=>{await fn();setTick(n=>n+1)},e=>{setErr(friendly(e));setTick(n=>n+1)});setBusy(false)}
  async function copy(){const d=move.dns;try{await navigator.clipboard.writeText(`${d.type} ${d.name} ${d.value}`);setCopied(true)}catch{setCopied(false)}}
  const errNote=err&&<Note kind="error" icon={IconCircleX} role="alert">{err}</Note>;
  const record=d=>d&&<div className="map-record"><div><span className="map-caption">Record</span><code>{d.type} {d.name} {'→'} {d.value}</code></div><button type="button" onClick={copy}><IconCopy size={18} stroke={1.75} aria-hidden="true"/>{copied?'Copied':'Copy'}</button></div>;
 
- if(removing)return <RemoveDialog site={site} busy={busy} error={err} onCancel={()=>{setRemoving(false);setErr('')}} prompt={guard.prompt} onRemove={async b=>{setBusy(true);setErr('');await guard.run(async()=>{await client.removeOldCopy(moveId,b);setRemoving(false);setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}}/>;
- if(confirmBack)return <SwitchBackDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmBack(false);setErr('')}} onConfirm={async()=>{setBusy(true);setErr('');await guard.run(async()=>{await client.switchBack(moveId);setConfirmBack(false);setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}}/>;
+ if(removing)return <RemoveDialog site={site} busy={busy} error={err} onCancel={()=>{setRemoving(false);setErr('')}} prompt={guard.prompt} onRemove={async b=>{setBusy(true);setErr('');await guard.run(async()=>{await client.removeOldCopy(moveId,b);setRemoving(false);setTick(n=>n+1)},e=>{setErr(friendly(e));setTick(n=>n+1)});setBusy(false)}}/>;
+ if(confirmBack)return <SwitchBackDialog site={site} to={to} move={move} needsName={backNeedsName} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmBack(false);setBackNeedsName(false);setErr('')}} onConfirm={async name=>{setBusy(true);setErr('');await guard.run(async()=>{await client.switchBack(moveId,name);setConfirmBack(false);setBackNeedsName(false);setTick(n=>n+1)},e=>{if(e.code==='SWITCH_BACK_NEEDS_NAME'&&!name)setBackNeedsName(true);else setErr(friendly(e));setTick(n=>n+1)});setBusy(false)}}/>;
 
  if(confirmUndo)return <UndoDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmUndo(false);setErr('')}} onConfirm={name=>act(async()=>{await client.resolve(moveId,'undo',name);setConfirmUndo(false)})}/>;
 
  if(confirmFinish&&(acts.resolve||[]).includes(confirmFinish))return <FinishWithoutDialog site={site} to={to} move={move} newGone={confirmFinish==='finish-without-new-server'} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmFinish('');setErr('')}} onConfirm={name=>act(async()=>{await client.resolve(moveId,confirmFinish,name);setConfirmFinish('')})}/>;
+
+ if(confirmForget&&acts.forgetOldCopy)return <ForgetDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmForget(false);setErr('')}} onConfirm={name=>act(async()=>{await client.forgetOldCopy(moveId,name);setConfirmForget(false)})}/>;
 
  if(state==='waiting_dns'||state==='done'){
   const d=move.dns,done=state==='done',busyOld=oldCopyBusy(move);
@@ -223,7 +249,8 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
    <button type="button" className="primary" onClick={onClose}>Close</button></>}>
    {done?<>{acts.disableOldCopy?<Note kind="warn" icon={IconAlertTriangle} role="status">{move.statusLine}</Note>:<Note kind="ok" icon={IconCircleCheck} role="status">The domain points to the new server. All done.</Note>}
     {move.error&&<Note kind="error" icon={IconCircleX} role="alert">{move.error}</Note>}
-    {acts.askRemoveOldCopy?<p>It has been 7 days. <b>Remove old copy?</b> The old copy is stopped and still on {move.sourceName||'the old server'}.</p>:acts.switchBack&&!acts.disableOldCopy&&<p className="map-caption">The old copy is kept and stopped. You can switch back within 7 days.</p>}</>
+    {acts.askRemoveOldCopy?<p>It has been 7 days. <b>Remove old copy?</b> The old copy is stopped and still on {move.sourceName||'the old server'}.</p>:acts.switchBack&&!acts.disableOldCopy&&<p className="map-caption">The old copy is kept and stopped. You can switch back within 7 days.</p>}
+    {acts.forgetOldCopy&&<div className="map-inline-actions link-row"><button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmForget(true)}>Forget the old copy</button></div>}</>
    :<><p>{d?'One last step: point your domain to the new server.':'The new copy is running.'}</p>
    {record(d)}
    <p className="map-waiting" role="status"><IconLoader2 size={18} stroke={2} aria-hidden="true" className="s-run"/>Waiting for the domain to point here{'…'}</p>
@@ -231,7 +258,7 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
    {errNote}{guard.prompt}
   </Sheet>;
  }
- const titles={failed:`Moving ${site.name} stopped`,cancelled:'Move cancelled',rolled_back:'Move undone',needs_attention:`${site.name} needs your attention`,cancelling:'Cancelling the move',rolling_back:'Undoing the move',waiting_switch:`${site.name} is ready to switch`,switching_back:'Switching back',switched_back:`${site.name} is back on ${move?.sourceName||'the old server'}`,cleaned:'Old copy removed'};
+ const titles={failed:`Moving ${site.name} stopped`,cancelled:'Move cancelled',rolled_back:'Move undone',needs_attention:`${site.name} needs your attention`,cancelling:'Cancelling the move',rolling_back:'Undoing the move',waiting_switch:`${site.name} is ready to switch`,switching_back:'Switching back',switched_back:`${site.name} is back on ${move?.sourceName||'the old server'}`,cleaned:move?.oldCopyForgotten?'Move finished':'Old copy removed'};
  const bad=state==='failed'||state==='needs_attention';
  const line=state==='cancelled'?(move.statusLine||'Nothing changed for your visitors.'):state==='rolled_back'?(move.statusLine||'Your app is back on the old server.'):(move?.statusLine||'Starting…');
  const cancelable=move&&acts.cancel&&!BUSY_WORD.has(state);
@@ -241,16 +268,16 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  let actions;
  if(state==='needs_attention')actions=<>{close}{resolve.includes('undo')&&<button className="link-action" type="button" disabled={busy} onClick={()=>acts.undoNeedsName?setConfirmUndo(true):act(()=>client.resolve(moveId,'undo'))}>Undo</button>}{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{resolve.includes('retry')&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.resolve(moveId,'retry'))}>Try again</button>}</>;
  else if(finished)actions=<>{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{close}</>;
- else if(move?.removalWaits)actions=close;
+ else if(finish)actions=close;
  else actions=<><button className="link-action" type="button" disabled={!cancelable||busy} onClick={()=>act(()=>client.cancel(moveId))}>{move?.cancelLabel||'Cancel'}</button>{state==='waiting_switch'&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.proceed(moveId,'owner-switch'))}>Switch now</button>}</>;
- return <Sheet title={titles[state]||`Moving ${site.name}`} labelId="map-moving-title" onClose={finished||move?.removalWaits?onClose:undefined} actions={actions}>
+ return <Sheet title={titles[state]||`Moving ${site.name}`} labelId="map-moving-title" onClose={finished||finish?onClose:undefined} actions={actions}>
   {!finished&&<div className="map-bar" role="progressbar" aria-label="Move progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><span style={{width:pct+'%'}}/></div>}
   {bad?<Note kind="error" icon={IconCircleX} role="alert">{state==='failed'&&move.error||line}</Note>:<p className="map-status" role="status">{line}</p>}
   {state==='switched_back'&&record(move.dns)}
   {errNote}{guard.prompt}
   <ol className="map-steps">{(move?.steps||[]).map(s=><li key={s.step} className={'step-'+s.state}><StepIcon status={s.state}/><span>{s.label}<span className="sr-only">, {STATUS_WORD[s.state]||s.state}</span></span></li>)}</ol>
   {finish&&<div className="map-inline-actions link-row"><button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmFinish(finish)}>Finish without the {finish==='finish-without-new-server'?'new':'old'} server</button></div>}
-  {!finished&&!move?.removalWaits&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
+  {!finished&&!finish&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
  </Sheet>;
 }
 

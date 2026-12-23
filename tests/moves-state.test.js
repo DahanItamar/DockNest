@@ -209,6 +209,8 @@ test('a move without a domain has gone live once its copy runs; it is never roll
   assert.equal(wentLive({}, steps('done', 'pending')), true);
   assert.equal(wentLive({}, steps('undo_failed', 'failed')), true, 'an Undo that 3.0.11 tried after the finish failed');
   assert.equal(wentLive({ switched_at: '2026-12-01T00:00:00.000Z' }, []), true);
+  assert.equal(wentLive({ switched_at: '2026-12-01T00:00:00.000Z' }, steps('undone', 'failed')), false, 'a copy that was removed is not live');
+  assert.equal(wentLive({}, steps('undone', 'failed')), false);
   const rolling = { state: 'rolling_back', options: { dnsMode: 'manual' } };
   assert.deepEqual(nextAction(rolling, steps('done', 'failed')), { type: 'transition', to: 'recovery_required' });
   assert.equal(nextAction(rolling, steps('failed', 'pending')).undo, 'resume-source');

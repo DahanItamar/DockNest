@@ -99,6 +99,14 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'move-app'), 'true');
   record('A moved site backs up on its new server and keeps running');
 
+  const copy = operation => moves.moveTransport.remote(servers[1], { operation, moveId: preview.id, watchStdin: true }, { keepStdinOpen: true });
+  await copy('move-stop-target');
+  assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}', 'move-app'), 'false no');
+  await copy('move-start-target');
+  assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}', 'move-app'), 'true unless-stopped');
+  assert.equal(await run('exec', target, 'curl', '-s', '-H', 'Host: move.example.invalid', 'http://127.0.0.1/record'), 'final-record', 'the maintenance page is off again');
+  record('The stopped new copy starts again with its restart policy when Switch back cannot go on');
+
   await moves.switchBack(preview.id, 'qa');
   await drive(preview.id, state => ['switched_back', 'recovery_required'].includes(state));
   assert.equal(moves.moveView(preview.id).engineState, 'switched_back', moves.moveView(preview.id).statusLine);

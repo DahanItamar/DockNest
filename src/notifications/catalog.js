@@ -12,7 +12,7 @@ export const NOTIFY_ONLY = Object.freeze({
 const S = 'success', E = 'error', W = 'warning', I = 'info';
 const RULES = {
   'backup.failed': [E, 'backups'], 'backup.succeeded': [S, 'backups'],
-  'move.finished': [event => event.detail === 'failed' ? E : event.detail === 'rolled_back' ? W : S, 'backups'], 'move.needs_you': [W, 'backups'],
+  'move.finished': [event => ['failed', 'not_running'].includes(event.detail) ? E : ['rolled_back', 'copy_left', 'old_copy_left'].includes(event.detail) ? W : S, 'backups'], 'move.needs_you': [W, 'backups'],
   'server.unreachable': [E, 'system'], 'server.disk_low': [W, 'storage'], 'update.available': [I, 'system'],
   'restore_test.failed': [E, 'restore_tests'], 'restore_test.couldnt_run': [W, 'restore_tests'], 'restore_test.recovered': [S, 'restore_tests'], 'restore_test.needs_you': [W, 'restore_tests'],
   'backup.copy_failed': [W, 'storage'], 'backup.copy_recovered': [S, 'storage'], 'backup.copy_gave_up': [E, 'storage'],

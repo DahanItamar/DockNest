@@ -286,7 +286,33 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             calls,result=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
             self.assertEqual(result['containers'][0]['restartPolicy'],'always');self.assertIn(['update','--restart=no','n1'],calls)
             self.assertFalse(any(call[0]=='rm' for call in calls),'switch back never deletes the new copy')
-            again,_=self.run_op(helper.move_stop_target,{'moveId':MOVE},[],temporary);self.assertEqual(again,[])
+            inspected[0].update(State={'Running':False},HostConfig={'RestartPolicy':{'Name':'no'}})
+            again,repeated=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
+            self.assertFalse(any(call[0] in ['stop','update'] for call in again));self.assertEqual(repeated,result)
+    def test_a_copy_that_runs_again_after_a_recorded_stop_is_stopped_again_with_its_first_policies(self):
+        for op,config,name in [(helper.move_stop_target,{},'stopped.json'),(helper.move_stop_target,{},'stopped.pending'),(helper.move_retire_source,{'containers':['web']},'retired.json')]:
+            with self.subTest(name),tempfile.TemporaryDirectory() as temporary:
+                d=pathlib.Path(temporary)/MOVE;d.mkdir()
+                (d/name).write_text(json.dumps({'containers':[{'id':'n1','name':'web','restartPolicy':'always','running':True}]}))
+                now=[{'Id':'n1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
+                calls,result=self.run_op(op,{'moveId':MOVE,'config':config},[(['ps'],b'n1'),(['inspect'],json.dumps(now).encode())],temporary)
+                self.assertTrue(any(call[0]=='stop' and call[-1]=='n1' for call in calls));self.assertEqual(result['containers'][0]['restartPolicy'],'always')
+    def test_start_target_starts_the_stopped_copy_with_its_policies_and_turns_the_maintenance_page_off(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base=pathlib.Path(temporary);d=base/MOVE;d.mkdir();page=base/'page';page.mkdir();(page/'enabled').touch()
+            with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[],temporary)
+            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'running':['db','web']}}}))
+            calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},[],temporary);self.assertEqual((calls,result),([],{'started':0}))
+            (d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
+            stopped=[{'id':'n1','name':'web','restartPolicy':'always','running':True},{'id':'n2','name':'db','restartPolicy':'unless-stopped','running':True},{'id':'n3','name':'once','restartPolicy':'no','running':False}]
+            (d/'stopped.json').write_text(json.dumps({'containers':stopped}))
+            with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)),patch('helper.restart_services') as start:
+                with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1')],temporary)
+                start.assert_not_called();self.assertTrue((page/'enabled').exists())
+                calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1\nn2\nn3')],temporary)
+                start.assert_called_once_with(['db','web'])
+            self.assertEqual([c for c in calls if c[0]=='update'],[['update','--restart=always','n1'],['update','--restart=unless-stopped','n2'],['update','--restart=no','n3']])
+            self.assertEqual(result,{'started':2});self.assertFalse((page/'enabled').exists());self.assertFalse((d/'stopped.json').exists())
     def test_resume_source_restores_the_restart_policies_of_a_half_finished_retire(self):
         for name in ['retired.json','retired.pending']:
             with self.subTest(name),tempfile.TemporaryDirectory() as temporary:

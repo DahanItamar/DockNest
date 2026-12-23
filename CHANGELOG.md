@@ -12,6 +12,13 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - An app without a domain counts as moved once its copy runs on the new server: if finishing the move then fails, you get Switch back instead of an Undo that left both copies running. The move dialog now also shows Switch back when a move needs attention after the switch.
 - Finish without the old server, which the guide already described, is now in the move dialog, with Disable old copy for when that server is back.
 - A move whose new server is gone for good no longer waits for ever and blocks new moves and installs. Finish without the new server ends it once the old app runs, asks for the app name and names the containers and folders to remove by hand if that server returns.
+- Trying a move again after its undo ran into the time limit now continues the undo. Before, it could start the new copy from an older final backup while the old app was running. The message also names the step that took too long.
+- Switch back works when the new server is gone: it asks for the app name, warns that the copy there may still run, and starts the old app. A name you type allows one start only; after a failed start DockNest asks again.
+- If the old server is lost in the middle of a move, Finish without the old server now also ends an undo that cannot start the app there, or starts the new copy again when a Switch back cannot go on. It is offered only when the old server does not answer.
+- A new server that was installed again (its host key changed) no longer blocks a move for good. DockNest never accepts the new key by itself.
+- Forget the old copy: when the old server of a finished move is gone for good, an administrator can end the wait for it, so the app can be moved again. It deletes nothing and names what may be left there.
+- A move whose new server is lost while the test copy is made stops trying after 30 minutes, and Cancel ends it at once.
+- Move alerts say when an old or new copy was left behind, or when the app does not run after a move was ended.
 - The move dialog keeps following a finished move while its old copy is being disabled or removed, and shows why that failed.
 - Switch back checks that the old server answers before it stops the new copy, and gives the old app its restart settings back even when the move had stopped halfway through turning them off.
 - While a move has the app stopped, no other app starts work on either server, so the start on the new server no longer waits for someone else's backup. The final copy stops the app only when both servers are free.
