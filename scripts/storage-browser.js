@@ -310,6 +310,8 @@ try{
  assert.ok(reauthShape.focused,'focus moves into the sign-in check');
  if(process.env.SHOTS_DIR)await missingCard.screenshot({path:join(process.env.SHOTS_DIR,'confirm-right-disk-reauth.png')});
  await reauthBox.getByLabel('Password').fill('synthetic-password');await reauthBox.getByLabel('Authenticator code').fill('123456');
+ await page.route('**/api/storage-targets',async route=>{await new Promise(resolve=>setTimeout(resolve,800));await route.continue();});
+ await page.route('**/api/storage-targets',async route=>{await new Promise(resolve=>setTimeout(resolve,800));await route.continue();});
  await reauthBox.getByRole('button',{name:'Verify and continue'}).click();
  await page.getByText('DockNest uses the folder of Unmounted USB disk again. Select Test to check it.',{exact:true}).waitFor();
  assert.equal(await missingCard.getByText('Folder looks unmounted',{exact:true}).count(),0);
