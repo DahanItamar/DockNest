@@ -11,8 +11,9 @@ const LABELS = Object.freeze({
   he: { state: 'האתר בתחזוקה', retry: 'ניסיון חוזר', checks: 'הדף בודק באופן אוטומטי אם האתר חזר לפעול.', thanks: 'תודה על הסבלנות.', contact: 'יצירת קשר', email: 'דוא״ל', phone: 'טלפון', status: 'עדכוני סטטוס', logo: 'לוגו' },
 });
 const RTL_LETTER = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
-const ADDRESS = String.raw`(?:https?:\/\/|www\.)\S*[\p{L}\p{N}\/]|(?<![\w.+~]|\w-)(?:\w[\w.+-]*@[\w-]+(?:\.[\w-]+)+|(?:[\w.~][\w.~-]*)?(?:\/[\w.~-]+)+\/?|\w[\w-]*(?:\.[\w-]+)+(?:[\/?#][!-~]*[\w\/])?)`;
-const PHONE = String.raw`(?<![\w:])(?:\+\d|\(\+?\d|0\d)[\d ().-]{5,}\d(?![\w:])`;
+const ADDRESS = String.raw`(?:https?:\/\/|www\.)\S*[\p{L}\p{N}\/]|(?<![\w.+~]|\w-)(?:\w[\w.+-]*@[\w-]+(?:\.[\w-]+)+|(?=[\d.-]*[A-Za-z_])\w[\w-]*(?:\.[\w-]+)+(?:[\/?#][!-~]*[\w\/])?|(?:[\w.~][\w.~-]*)?(?:\/[\w.~-]+)+\/?)`;
+const HOURS = String.raw`\d\d?(?:\.\d\d)? ?- ?\d\d?(?:\.\d\d)?(?!\d)`;
+const PHONE = String.raw`(?<![\w:.,]|\d ?- ?)(?!${HOURS}(?: +${HOURS})*(?![ ().-]*\d))(?:\+\d|\(\+?\d|0\d)[\d ().-]{5,}\d(?![\w:])`;
 const ADDRESSES = new RegExp(ADDRESS, 'giu'), OWN_ORDER = new RegExp(`(${ADDRESS}|${PHONE})`, 'giu');
 export function writingOf(text) {
   const letters = text.replace(ADDRESSES, ' ').match(/\p{L}/gu) ?? [], share = pattern => letters.filter(letter => pattern.test(letter)).length / letters.length;
@@ -101,7 +102,7 @@ function statusText(address) {
   const url = new URL(address), full = url.host + url.pathname.replace(/\/$/, '');
   return full.length <= 48 ? full : url.host;
 }
-const RELOAD = "<script>const here=location.href;function openAgain(){if(location.hash)history.replaceState(null,'','?'+Date.now());location.replace(here);setTimeout(()=>history.replaceState(null,'',here),100)}setInterval(async()=>{try{const response=await fetch(here,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502)openAgain()}catch{}},15000+Math.random()*5000)</script>";
+const RELOAD = "<script>const here=location.href;let busy=0;function openAgain(){busy=performance.now()+120000;if(here.includes('#'))history.replaceState(null,'','?'+Date.now());location.replace(here);setTimeout(()=>history.replaceState(null,'',here),100)}setInterval(async()=>{try{const response=await fetch(here,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502&&performance.now()>=busy)openAgain()}catch{}},15000+Math.random()*5000)</script>";
 
 const inOwnOrder = text => text.split(OWN_ORDER).map((part, at) => (at % 2 ? `<bdi dir="ltr">${escape(part)}</bdi>` : escape(part))).join('');
 export function renderMaintenancePage(value, { font = FONT_PATH, logo, interactive = true } = {}) {

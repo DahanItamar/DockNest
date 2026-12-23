@@ -112,7 +112,7 @@ try{
   await visitor.clock.runFor(20000);await visitor.getByRole('heading',{name:'The shop is open'}).waitFor();assert.equal(visitor.url(),address,'The visitor stays at the same address');
   assert.deepEqual(answers.filter(method=>!['GET','HEAD'].includes(method)),[]);assert.ok(requests.filter(url=>!url.startsWith('data:')&&url!=='about:blank').every(url=>url.startsWith('http://127.0.0.1:')),'The page asks no other server');
  }finally{await new Promise(done=>{site.close(done);site.closeAllConnections()})}
- for(const hash of ['','#x'])for(const way of ['check','button'])for(const answer of [200,204]){
+ for(const hash of ['','#','#x'])for(const way of ['check','button'])for(const answer of [200,204]){
   const seen=[],label=['form',hash,way,answer].join(' ');let down=true;
   const shop=createServer((request,response)=>{
    if(request.url==='/form')return response.setHeader('content-type','text/html').end(`<form method="post" action="/pay${hash}"><button>Pay</button></form>`);

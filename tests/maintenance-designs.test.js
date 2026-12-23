@@ -183,10 +183,11 @@ test('a damaged shared design never blocks the app', async () => {
 });
 
 test('an error of the database never reaches the user as it is', async t => {
-  t.mock.method(console, 'error', () => {});
+  const log = t.mock.method(console, 'error', () => {});
   db.exec("CREATE TRIGGER fixture_logo BEFORE INSERT ON maintenance_logos BEGIN SELECT RAISE(ABORT,'fixture internal text'); END; CREATE TRIGGER fixture_design BEFORE INSERT ON maintenance_designs BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: fixture'); END");
   try {
-    for (const answer of [await admin('POST', '/maintenance/logos', png()), await admin('PUT', `/maintenance/designs/app/${shop}`, design('x'))]) assert.deepEqual([answer.status, answer.body], [500, { error: 'DockNest could not use its database. Try again. If it happens again, check the free disk space.' }]);
+    for (const answer of [await admin('POST', '/maintenance/logos', png()), await admin('PUT', `/maintenance/designs/app/${shop}?note=private`, design('x'))]) assert.deepEqual([answer.status, answer.body], [500, { error: 'DockNest could not use its database. Try again. If it happens again, check the free disk space.' }]);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [['DATABASE_ERROR', 1811, 'POST', '/api/maintenance', '/logos'], ['DATABASE_ERROR', 1811, 'PUT', '/api/maintenance', '/designs/app/:id']], 'the log names the route, never an id or a value');
   } finally { db.exec('DROP TRIGGER fixture_logo; DROP TRIGGER fixture_design'); }
   assert.equal((await admin('POST', '/maintenance/logos', png())).status, 201);
 });

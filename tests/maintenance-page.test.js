@@ -89,15 +89,15 @@ test('the published page asks no other server for anything and is found by the p
 });
 
 function openPage(hash = '', random = 0) {
-  const code = between(renderMaintenancePage(full), '<script>', '</script>'), page = { sent: [], answer: 503, address: 'https://shop.example.com/cart?step=2' + hash };
+  const code = between(renderMaintenancePage(full), '<script>', '</script>'), page = { sent: [], answer: 503, now: 0, address: 'https://shop.example.com/cart?step=2' + hash };
   const location = { get href() { return page.address; }, get hash() { return new URL(page.address).hash; }, reload: () => page.sent.push('reload'), replace: to => page.sent.push(to.includes('#') && to.split('#')[0] === page.address.split('#')[0] ? 'only a jump' : 'GET ' + to) };
   const history = { replaceState: (_state, _title, to) => { page.address = new URL(to, page.address).href; } };
   const fetch = async (address, options) => { page.sent.push([address, options.method, options.cache, options.redirect]); if (page.answer instanceof Error) throw page.answer; return { status: page.answer }; };
-  page.click = new Function('setInterval', 'setTimeout', 'fetch', 'location', 'history', 'AbortSignal', 'Math', code + ';return typeof openAgain === "function" ? openAgain : () => location.reload()')((work, ms) => { page.check = work; page.delay = ms; }, work => { page.later = work; }, fetch, location, history, { timeout: ms => { assert.equal(ms, 4000); return null; } }, { random: () => random });
+  page.click = new Function('setInterval', 'setTimeout', 'fetch', 'location', 'history', 'AbortSignal', 'Math', 'performance', code + ';return typeof openAgain === "function" ? openAgain : () => location.reload()')((work, ms) => { page.check = work; page.delay = ms; }, work => { page.later = work; }, fetch, location, history, { timeout: ms => { assert.equal(ms, 4000); return null; } }, { random: () => random }, { now: () => page.now });
   return page;
 }
 test('the page looks for the app itself at the address the visitor opened', async () => {
-  for (const hash of ['', '#/orders']) for (const [answer, opens] of [...[200, 0, 301, 401, 404, 405, 500, 501].map(status => [status, true]), ...[502, 503, 504, 522, new Error('offline')].map(status => [status, false])]) {
+  for (const hash of ['', '#', '#/orders']) for (const [answer, opens] of [...[200, 0, 301, 401, 404, 405, 500, 501].map(status => [status, true]), ...[502, 503, 504, 522, new Error('offline')].map(status => [status, false])]) {
     const page = openPage(hash), address = page.address; page.answer = answer; await page.check();
     assert.deepEqual(page.sent, [[address, 'HEAD', 'no-store', 'manual'], ...(opens ? ['GET ' + address] : [])], `${answer} ${hash}`);
     page.later?.(); assert.equal(page.address, address, 'a stopped load leaves the visitor at the right address');
@@ -105,11 +105,19 @@ test('the page looks for the app itself at the address the visitor opened', asyn
   const preview = renderMaintenancePage(full, { interactive: false }); assert.ok(!preview.includes('<script') && !preview.includes('onclick') && preview.includes(' disabled'));
 });
 test('neither the check nor Try again sends a form a second time', async () => {
-  for (const hash of ['', '#x']) {
+  for (const hash of ['', '#', '#x']) {
     const page = openPage(hash), address = page.address; page.answer = 200; await page.check(); page.later?.(); page.click();
     assert.deepEqual(page.sent.slice(1), ['GET ' + address, 'GET ' + address], 'an ordinary request, never a reload: ' + hash);
   }
   assert.ok(renderMaintenancePage(full).includes('type="button" onclick="openAgain()"') && !renderMaintenancePage(full).includes('.reload('));
+});
+test('a check never drops a slow load, and a load that failed or was stopped does not hold the page for good', async () => {
+  const page = openPage(), get = 'GET ' + page.address, gets = () => page.sent.filter(entry => entry === get).length; page.answer = 200;
+  await page.check(); assert.equal(gets(), 1);
+  for (page.now = 15_000; page.now < 120_000; page.now += 15_000) await page.check();
+  assert.equal(gets(), 1, 'the first load is still on its way');
+  page.now = 120_001; await page.check(); assert.equal(gets(), 2, 'after two minutes it is tried again');
+  page.click(); assert.equal(gets(), 3, 'a click always tries at once'); await page.check(); assert.equal(gets(), 3, 'the load of a click is not dropped either');
 });
 test('open pages do not all check in the same second', () => {
   assert.deepEqual([0, 0.5, 1].map(random => openPage('', random).delay), [15000, 17500, 20000]);
@@ -167,7 +175,15 @@ test('an address or phone number inside a Hebrew line reads in its own order', (
   const lines = message => between(renderMaintenancePage({ ...maintenanceDefaults, title: 'נחזור בקרוב', message }), '<div class="message">', '</div>');
   assert.equal(lines('שאלות? hello@example.com\nhttps://status.example.com/?a=1&b=2.\nחייגו +1 555 0100 או *2700'), '<span dir="rtl">שאלות? <bdi dir="ltr">hello@example.com</bdi></span><span dir="rtl"><bdi dir="ltr">https://status.example.com/?a=1&amp;b=2</bdi>.</span><span dir="rtl">חייגו <bdi dir="ltr">+1 555 0100</bdi> או *2700</span>');
   assert.equal(lines('הכתובת החדשה ב-harborlane.example.com.'), '<span dir="rtl">הכתובת החדשה ב-<bdi dir="ltr">harborlane.example.com</bdi>.</span>');
-  assert.equal(lines('פתוח 16:00 - 18:00'), '<span dir="rtl">פתוח 16:00 - 18:00</span>');
+  for (const text of ['פתוח 16:00 - 18:00', 'מחיר 1,250.00', 'סכום 1,000,000.50', 'הנחה 12.5%', 'רק ₪12.50', 'רק $3.50', 'שעות 08-12 16-20', 'שעות 08.00 - 12.00', 'שעות 08.30-12.30 16.00-19.00', 'ביום 23.12.2026', 'ביום 2026-12-23']) assert.equal(lines(text), `<span dir="rtl">${text}</span>`, text);
+  for (const [before, part] of [['טלפון', '03-555-0100'], ['טלפון', '(03) 555-0100'], ['טלפון', '03 - 555 0100'], ['טלפון', '02-55 50 10 00'], ['קובץ', '3.0.12-notes.txt'], ['אתר', '4u.example.com'], ['אתר', 'shop.example.com/a?b=1'], ['קובץ', '/etc/app/site.conf'], ['דואר', '24.7@example.com']]) assert.equal(lines(`${before} ${part}`), `<span dir="rtl">${before} <bdi dir="ltr">${part}</bdi></span>`, part);
+});
+
+test('the longest message is laid out quickly, whatever is repeated in it', () => {
+  for (const part of ['a', 'a.', 'a-', 'a--', '1.', '1-', '1.1-', '01', '01 - ', '08-12 ', '0 ', '(0', '+1', '/a', 'a/', '~/', 'www.', 'a@', 'a@a.', 'https://', '1,']) {
+    const message = 'שלום שלום\n' + part.repeat(1000).slice(0, 980) + '!', started = performance.now();
+    renderMaintenancePage({ ...maintenanceDefaults, title: 'שלום', message, language: 'he' }); assert.ok(performance.now() - started < 250, part);
+  }
 });
 
 test('Hebrew pages use the approved words, and each line keeps its own direction', () => {
@@ -208,7 +224,7 @@ test('only the chosen theme and no old text is in the page', () => {
   assert.ok(Buffer.byteLength(longest) < 24_000, String(Buffer.byteLength(longest)));
 });
 
-const GOLDEN = { split: '6d1ac7906713ea48', centered: '68382cf9739f42f2', minimal: 'b2e52d8d300af429', business: 'c7f6c229c3a3a957', bold: 'a342c16d405dea72' };
+const GOLDEN = { split: '683d767499883a04', centered: 'c786323f2ccfbde2', minimal: '3b9d6788c3d51b8f', business: '6944384bfcb0b0c4', bold: '01a4f7789c661663' };
 test('a change of the page is deliberate: every published page then shows as an old design', () => {
   const hash = template => createHash('sha256').update(renderMaintenancePage({ ...full, template, mode: 'auto' })).digest('hex').slice(0, 16);
   assert.deepEqual(Object.fromEntries(MAINTENANCE_THEMES.map(template => [template, hash(template)])), GOLDEN);
