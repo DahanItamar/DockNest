@@ -40,6 +40,7 @@ export const REASONS = Object.freeze({
   unreachable: 'The server could not be reached.',
   unavailable: 'Self-heal is not available in this worker.',
   interrupted: 'DockNest stopped during the restart.',
+  unconfirmed: 'The restart may have run. DockNest did not get its result, so the result is unknown.',
   limit: 'Restart limit reached for this window.',
   timeout: 'The restart did not finish in 2 minutes.',
   exit_1: 'Docker could not restart the container.',
