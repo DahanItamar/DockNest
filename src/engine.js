@@ -501,6 +501,7 @@ export function trustedCaptureTime(reported,startedMs,nowMs=Date.now(),skewMs=10
  return Number.isFinite(ms)&&ms>=startedMs-skewMs&&ms<=nowMs+skewMs?{ms,adjusted:false}:{ms:nowMs,adjusted:true};
 }
 export const jobRunners={};
+export const captureHooks={};
 export async function executeJob(job){
  if(jobRunners[job.type])return jobRunners[job.type](job);
  if(job.type==='scrub')return executeScrub(job);
@@ -526,6 +527,7 @@ export async function executeJob(job){
   const onStage=value=>{remoteStage=value;stage(job.id,value);};
   const onDiagnostic=value=>recordBackupDiagnostic(job.id,value);
   const onProgress=value=>recordTransferProgress(job.id,value);
+  if(jobDetails.keepStopped)await captureHooks.beforeStop(jobDetails);
   if(direct){
    published=storageJoin(directory,backupFilename(backupId,new Date()));temporary=published+'.partial';artifactTemporary=temporary;
    preparePublication({backupId,jobId:job.id,siteId:site.id,temporary,published,manifest:{complete:false,deliveryMode:'direct'},capturedAt:now()});

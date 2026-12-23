@@ -134,6 +134,11 @@ start the old app and names the container. Another app with its own Compose file
 there by hand. While a container that may be such a copy, or any container that mounts data the undo would delete, exists, even a
 stopped one, undoing the move removes nothing.
 
+Going live replaces the test copy, so the same containers would stop it. The check before the move names any container that
+already uses a folder of the app on the new server, or that DockNest cannot read. DockNest repeats the check right before the
+final copy, while the app still runs: if it finds one, the app keeps running on the old server, and
+the undo removes the test copy once that container is off the data.
+
 Stopping the copy turns its maintenance page on. The next move of the app to that server turns that page off before it goes
 live, but only when the flag is exactly the one DockNest left. Any other flag is found by the check before the move, which names
 the file to delete. Static sites do not read the flag.
@@ -149,6 +154,7 @@ DockNest refuses a move rather than risk breaking an app. It tells you the reaso
 - "Not enough space on new-srv: needs about 7 GB, has 5 GB free."
 - "new-srv needs nginx. Install it, then try again."
 - "new-srv already has a folder /srv/shop/data. DockNest never overwrites folders."
+- "Container filebrowser on new-srv uses the folder /srv/shop/data of Shop. Stop it and move it off that folder, then check again."
 
 Fix the reason, then press **Save changes** again to re-check.
 

@@ -118,7 +118,7 @@ class MoveFactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             full=pathlib.Path(temporary)/'full';full.mkdir();(full/'x').write_text('1');empty=pathlib.Path(temporary)/'empty';empty.mkdir()
             outputs={'ps':b'web\nother\n','volume':b'shop_data\n','network':b'bridge\nshop_default\n'}
-            with patch('helper.docker',side_effect=lambda *a:outputs[a[0]]):
+            with patch('helper.docker',side_effect=lambda *a:b'' if '--no-trunc' in a else outputs[a[0]]):
                 probe=helper.target_probe({'paths':[str(full),str(empty),str(pathlib.Path(temporary)/'absent')],'names':{'containers':['web','db'],'volumes':['shop_data'],'networks':['shop_net']}})
         self.assertEqual([(pathlib.Path(p['path']).name,p['empty']) for p in probe['existingPaths']],[('full',False),('empty',True)])
         self.assertEqual(probe['conflicts'],{'containers':['web'],'volumes':['shop_data'],'networks':[]})
@@ -410,8 +410,41 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
                 def attempt():return self.run_op(helper.move_stop_target,{'moveId':MOVE,'compose':self.COMPOSE},[([],inspecting)],temporary)
                 if gone:attempt();self.assertEqual(docker.state('web'),('exited','no'))
                 else:
-                    with self.assertRaisesRegex(ValueError,'could not read every container'):attempt()
+                    with self.assertRaisesRegex(ValueError,'could not read container cron on this server'):attempt()
                     self.assertEqual(docker.state('web'),('running','always'))
+    def test_a_folder_mount_without_a_source_is_refused_with_the_name_of_its_container(self):
+        for source in [{},{'Source':None},{'Source':''}]:
+            with self.subTest(source),tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)),patch('helper.remove_path') as removed:
+                self.keeps(temporary,['/srv/shop'],['/srv/shop']);docker=FakeDocker(container('x','odd',{},mounts=[{'Type':'bind','Destination':'/data',**source}]),container('n1','web',MOVED))
+                for op in [helper.move_stop_target,helper.deploy_teardown]:
+                    with self.assertRaisesRegex(ValueError,'could not read container odd on this server'):self.on(docker,op,temporary)
+                removed.assert_not_called();self.assertEqual(docker.state('web'),('running','always'))
+    def test_switch_back_only_asks_to_stop_a_container_that_uses_the_data(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+            self.keeps(temporary,['/srv/shop'],['/srv/shop']);docker=FakeDocker(container('x','files',{},mounts=[bind('/srv/shop')]),container('n1','web',MOVED))
+            with self.assertRaises(ValueError) as caught:self.on(docker,helper.move_stop_target,temporary)
+            self.assertEqual(str(caught.exception),'Container files on this server uses data of this copy, so DockNest cannot confirm that the copy is stopped. Stop it, then try again.')
+    def test_the_check_before_the_final_copy_finds_everything_the_removal_refuses_and_changes_nothing(self):
+        broken=container('x','odd',{},mounts=[{'Type':'bind','Destination':'/data'}])
+        cases=[('uses the folder',container('x','files',{},'exited',mounts=[bind('/srv/shop')])),('created again',container('x','web',PROJECT)),('unsure',container('x','web',{})),('unreadable',broken)]
+        for title,other in cases:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+                self.keeps(temporary,['/srv/shop'],['/srv/shop']);docker=FakeDocker(other,container('n1','setup',MOVED));told=[]
+                for op,extra in [(helper.deploy_teardown,{}),(helper.deploy_status,{'checkRemoval':True})]:
+                    with self.assertRaises(ValueError) as caught:self.on(docker,op,temporary,**extra)
+                    told.append(str(caught.exception))
+                self.assertEqual(told[0],told[1]);self.assertIn(other['name'],told[1]);self.assertEqual({c[0] for c in docker.calls},{'ps','inspect'})
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.os.path.realpath',side_effect=lambda p:str(p)):
+            d=self.keeps(temporary,['/srv/shop'],['/srv/shop']);docker=FakeDocker(container('x','files',{},mounts=[bind('/srv/blog')]),container('n1','web',MOVED))
+            self.assertTrue(self.on(docker,helper.deploy_status,temporary,checkRemoval=True)['present'])
+            (d/'finalized').write_text('{}')
+            with self.assertRaisesRegex(ValueError,'This move finished'):self.on(docker,helper.deploy_status,temporary,checkRemoval=True)
+    def test_the_target_probe_names_containers_that_use_the_folders_and_those_it_cannot_read(self):
+        docker=FakeDocker(container('a','files',{},'exited',mounts=[bind('/srv/shop')]),container('b','sync',{},mounts=[bind('/srv/shop/data')]),container('c','blog',{},mounts=[bind('/srv'),named('shop_data')]),container('e','odd',{},mounts=[{'Type':'bind','Destination':'/data'}]))
+        with patch('helper.os.path.realpath',side_effect=lambda p:str(p)),patch('helper.docker',side_effect=lambda *args:docker(args)):
+            probe=helper.target_probe({'paths':['/srv/shop'],'names':{}})
+            self.assertEqual(probe['folderUsers'],[{'container':'files','folder':'/srv/shop'},{'container':'sync','folder':'/srv/shop'}]);self.assertEqual(probe['unreadableContainers'],['odd'])
+            docker.calls.clear();self.assertEqual(helper.target_probe({'paths':[],'names':{}})['folderUsers'],[]);self.assertNotIn('inspect',[c[0] for c in docker.calls])
     def refuses_removal(self,docker,temporary,text):
         base=pathlib.Path(temporary);d=self.recorded(temporary,compose=bool(self.COMPOSE));data=base/'data';data.mkdir();(data/'shop.db').write_text('newest')
         state=json.loads((d/'resources.json').read_text());state['created']['paths']=[{'path':str(data),'restoreEmpty':False}];(d/'resources.json').write_text(json.dumps(state))

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { storageCapacity } from '../storage.js';
-import { transport, siteInfo, enqueueBackup, uploadBackupTo, maintenanceHtml, jobRunners, discardIncrementalState, editingSite } from '../engine.js';
+import { transport, siteInfo, enqueueBackup, uploadBackupTo, maintenanceHtml, jobRunners, captureHooks, discardIncrementalState, editingSite } from '../engine.js';
 import { incrementalSettings, chainSize } from '../incremental.js';
 import { installActive } from '../installs.js';
 import { launchActive, launchHeld } from '../launches/hold.js';
@@ -169,7 +169,7 @@ export async function previewFacts(siteId, targetServerId, options, ownMove = nu
       ports: sf.ports, bindPaths: sf.bindPaths, handPlaced: sf.handPlaced, runtimeSockets: sf.runtimeSockets ?? [], names: sf.names, networks: sf.networks, nginxDirectives: sf.nginxDirectives, maintenanceReady: sf.maintenanceReady ?? undefined, env: sf.env, hardening: sf.hardening, domainPaths,
       ...(composeOverride ? {} : { unsupported: sf.unsupported, unreadableMounts: sf.unreadableMounts, cpuLimits: sf.cpuLimits }), timings: backup?.seconds ? { backupSeconds: backup.seconds } : undefined },
     source: { id: source.id, name: source.name, addresses: [...new Set([...(await resolved(source.host)), ...(sourceFacts.addresses ?? [])])], ownership: sourceFacts.ownership },
-    target: targetFacts ? { maintenanceFlag: targetFacts.probe?.maintenanceFlag, engines: targetEngines(target), id: target.id, name: target.name, reachable: true, hostKeyOk, ...targetFacts, existingPaths: targetFacts.probe?.existingPaths ?? [], socketProblems: targetFacts.probe?.socketProblems, conflicts: targetFacts.probe?.conflicts ?? {}, apparmorLoaded: targetFacts.probe?.apparmorLoaded, apparmorEnabled: targetFacts.probe?.apparmorEnabled, seccompPresent: targetFacts.probe?.seccompPresent, reservedPorts }
+    target: targetFacts ? { maintenanceFlag: targetFacts.probe?.maintenanceFlag, engines: targetEngines(target), id: target.id, name: target.name, reachable: true, hostKeyOk, ...targetFacts, existingPaths: targetFacts.probe?.existingPaths ?? [], folderUsers: targetFacts.probe?.folderUsers, unreadableContainers: targetFacts.probe?.unreadableContainers, socketProblems: targetFacts.probe?.socketProblems, conflicts: targetFacts.probe?.conflicts ?? {}, apparmorLoaded: targetFacts.probe?.apparmorLoaded, apparmorEnabled: targetFacts.probe?.apparmorEnabled, seccompPresent: targetFacts.probe?.seccompPresent, reservedPorts }
       : { id: target.id, name: target.name, reachable: target.id === source.id, hostKeyOk, freeBytes: 0 },
     state: { sameServer: target.id === source.id, busy: !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type<>'site-move' AND status IN ('queued','running','recovery_required')").get(site.id) || !!editingSite(site.id),
       archived: !!db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id), deploymentHold: deploymentHeld(db),
@@ -584,8 +584,9 @@ function pollBackupStep(move, steps, name) {
     });
     return true;
   }
-  const error = job.status === 'recovery_required' ? 'The final copy stopped partway. Resolve the backup job on the Jobs page; then DockNest restarts the old app.' : 'The backup did not finish, so nothing was changed.';
-  transaction(() => { saveStep(failStep(step, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); });
+  const refused = job.status === 'failed' && step.resources.refused;
+  const error = refused ? `The final copy did not start, and the app still runs on ${server(move.source_server_id).name}. ${refused}` : job.status === 'recovery_required' ? 'The final copy stopped partway. Resolve the backup job on the Jobs page; then DockNest restarts the old app.' : 'The backup did not finish, so nothing was changed.';
+  transaction(() => { saveStep(failStep(refused ? { ...step, attempt: step.attempt - 1 } : step, { result: { error } }, now())); saveMove({ ...move, error, updated_at: now() }); });
   return true;
 }
 function enforcePolledLimit(move, steps) {
@@ -608,6 +609,15 @@ function scheduleDnsCheck(move) {
 }
 
 jobRunners['site-move'] = executeMoveJob;
+captureHooks.beforeStop = async ({ moveId }) => {
+  const move = loadMove(moveId);
+  try { await remote(server(move.target_server_id), onCopy(move, 'deploy-status', { checkRemoval: true }), AbortSignal.timeout(300000 * moveLimits.scale)); }
+  catch (error) {
+    const refused = plain(error), step = stepOf(loadSteps(move), 'final_sync');
+    saveStep({ ...step, resources: { ...step.resources, refused } });
+    throw new Error(refused);
+  }
+};
 export async function executeMoveJob(job) {
   const { moveId, undo } = JSON.parse(job.details || '{}');
   let error = null;

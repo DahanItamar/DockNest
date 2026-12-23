@@ -289,7 +289,11 @@ def target_probe(probe):
     wanted=[str(p) for p in (probe.get('apparmor') or [])[:30] if isinstance(p,str) and APPARMOR_PROFILE.fullmatch(p)]
     seccomp=[p for p in (probe.get('seccomp') or [])[:30] if isinstance(p,str) and COMPOSE_SECCOMP.fullmatch('seccomp='+p) and '..' not in pathlib.PurePosixPath(p).parts]
     sockets=[value for value in (probe.get('sockets') or [])[:20] if isinstance(value,str)]
-    return {'maintenanceFlag':foreign_flag(move_path(probe['maintenance'],own=True)) if probe.get('maintenance') else None,'socketProblems':[{'source':value,'problem':problem} for value in sockets for problem in [target_socket_problem(value)] if problem],'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
+    folders=[str(value) for value in (probe.get('paths') or [])[:200]]
+    listed=dict(line.split('\t',1) for line in docker('ps','-a','--no-trunc','--format','{{.ID}}\t{{.Names}}').decode().splitlines()) if folders else {}
+    records,unreadable=read_containers(listed)
+    users=[{'container':listed[c['Id']],'folder':folder} for folder in folders for c in records if any(within(source,real_path(folder)) for source in bind_sources(c))]
+    return {'folderUsers':users,'unreadableContainers':unreadable,'maintenanceFlag':foreign_flag(move_path(probe['maintenance'],own=True)) if probe.get('maintenance') else None,'socketProblems':[{'source':value,'problem':problem} for value in sockets for problem in [target_socket_problem(value)] if problem],'existingPaths':paths,'conflicts':conflicts,'apparmorLoaded':[p for p in wanted if apparmor_loaded(p)],'apparmorEnabled':os.path.isfile(APPARMOR_PROFILES),
         'seccompPresent':[p for p in seccomp if os.path.isfile(p) and not os.path.islink(p)]}
 OWNERSHIP_SCAN_LIMIT=20000
 OWNERSHIP_FINDINGS=20
@@ -858,16 +862,18 @@ def remove_path(record):
         if not getattr(shutil.rmtree,'avoids_symlink_attacks',False) and os.name=='posix':raise ValueError('Safe directory removal is unavailable on this host')
         shutil.rmtree(p)
     if record.get('restoreEmpty'):p.mkdir(mode=0o755)
+def refuse_removal(req,mid,d,state):
+    if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
+    own,others=copy_containers(req,mid,d,state,test=True,removing=True);again=sorted(c['name'] for c in [*own,*(c for c in others if c['sameFile'])] if not c['labelled'])
+    if again:raise ValueError('Container %s was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'%', '.join(again))
+    refuse_users(others,'removes nothing','Stop it and move it off that data')
+    unsure=sorted(c['name'] for c in others if c['known'] or c['inFolder'])
+    if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it or move it out of the folder of this app. Then try again.'%', '.join(unsure))
 def deploy_teardown(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
-    if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
-    own,others=copy_containers(req,mid,d,state,test=True,removing=True);again=sorted(c['name'] for c in [*own,*(c for c in others if c['sameFile'])] if not c['labelled'])
-    if again:raise ValueError('Container %s was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'%', '.join(again))
-    refuse_users(others,'removes nothing')
-    unsure=sorted(c['name'] for c in others if c['known'] or c['inFolder'])
-    if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it or move it out of the folder of this app. Then try again.'%', '.join(unsure))
+    refuse_removal(req,mid,d,state)
     unblock_mail(mid)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     if ids:docker('rm','-f',*ids)
@@ -896,19 +902,24 @@ def deploy_teardown(req):
     emit(result={'removed':True,'counts':counts})
 COPY_FORMAT='\t'.join(['{{.ID}}','{{.Names}}','{{.State}}',*('{{.Label "%s"}}'%label for label in ['docknest.move','docknest.move.mode','com.docker.compose.project','com.docker.compose.project.working_dir','com.docker.compose.project.config_files'])])
 def real_path(value):return lexical(os.path.realpath(value))
-def data_users(mid,state,ids,removing):
+def bind_sources(container):return [real_path(m['Source']) for m in container.get('Mounts') or [] if m.get('Type')=='bind']
+def read_containers(names):
+    records,_=inspect_each(list(names));read=[c for c in records if all(m.get('Source') for m in c.get('Mounts') or [] if m.get('Type')=='bind')]
+    lost=set(names)-{c['Id'] for c in read}
+    return read,sorted(names[cid] for cid in lost&set(docker('ps','-aq','--no-trunc').decode().split())) if lost else []
+def data_users(mid,state,names,removing):
     created=state['created'];deployed=state['deployed'].values()
     paths=[r['path'] for r in created['paths']] if removing or not deployed else [p for copy in deployed for p in copy.get('paths') or []]
     volumes=set(created['volumes']) and set(created['volumes'])&set(docker('volume','ls','-q','--filter','label=docknest.move='+mid).decode().split())
-    if not ids or not (paths or volumes):return set()
-    roots=[real_path(p) for p in paths];records,lost=inspect_each(ids)
-    if lost and (set(ids)-{c['Id'] for c in records})&set(docker('ps','-aq','--no-trunc').decode().split()):raise ValueError('DockNest could not read every container on this server, so it changed nothing. Try again.')
-    return {c['Id'] for c in records for m in c.get('Mounts') or [] if m.get('Type')=='volume' and m.get('Name') in volumes or m.get('Type')=='bind' and any(within(real_path(m['Source']),root) for root in roots)}
+    if not names or not (paths or volumes):return set()
+    roots=[real_path(p) for p in paths];records,unreadable=read_containers(names)
+    if unreadable:raise ValueError('DockNest could not read container %s on this server, so it changed nothing. Check that container there, then try again.'%', '.join(unreadable))
+    return {c['Id'] for c in records if any(m.get('Type')=='volume' and m.get('Name') in volumes for m in c.get('Mounts') or []) or any(within(source,root) for source in bind_sources(c) for root in roots)}
 def copy_containers(req,mid,d,state,test=False,removing=False):
     names={*state['created']['containers'],*((state['deployed'].get('live') or {}).get('containers') or [])};own=[];others=[]
     compose=req.get('compose') or {};project=compose.get('project') if names and any((d/('compose.%s.yaml'%mode)).is_file() for mode in ['live','test']) else None
     files={real_path(f) for f in compose.get('files') or []};lines=[line.split('\t',7) for line in docker('ps','-a','--no-trunc','--format',COPY_FORMAT).decode().splitlines()]
-    users=data_users(mid,state,[line[0] for line in lines if line[3]!=mid],removing)
+    users=data_users(mid,state,{line[0]:line[1] for line in lines if line[3]!=mid},removing)
     for cid,listed,status,move,mode,joined,folder,listing in lines:
         known=sorted(names.intersection(listed.split(',')))
         used={real_path(os.path.join(folder,f.strip())) for f in listing.split(',') if f.strip()};foreign=bool(used and files) and not used&files
@@ -918,12 +929,12 @@ def copy_containers(req,mid,d,state,test=False,removing=False):
         elif same and (inside or known and not folder):own.append(found)
         elif same or known or inside or found['usesData']:others.append(found)
     return own,others
-def refuse_users(containers,what):
+def refuse_users(containers,what,advice):
     users=sorted(c['name'] for c in containers if c['usesData'])
-    if users:raise ValueError('Container %s on this server uses data of this copy, so DockNest %s. Stop it and move it off that data, then try again.'%(', '.join(users),what))
+    if users:raise ValueError('Container %s on this server uses data of this copy, so DockNest %s. %s, then try again.'%(', '.join(users),what,advice))
 def refuse_unknown(containers,step='Stop'):
     if not containers:return
-    if step=='Stop':refuse_users(containers,'cannot confirm that the copy is stopped')
+    if step=='Stop':refuse_users(containers,'cannot confirm that the copy is stopped','Stop it')
     advice='If it belongs to this app, stop it there by hand; if not, stop or rename it. Then try again.' if step=='Stop' and all(c['known'] and not c['inFolder'] for c in containers) else step+' it there by hand, then try again.'
     raise ValueError('DockNest cannot confirm that container %s on this server belongs to this app, so it does not touch it. %s'%(', '.join(sorted(c['name'] for c in containers)),advice))
 def missing_from_copy(state):
@@ -933,6 +944,7 @@ def deploy_status(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'present':False,'deployed':[],'finalized':False});return
     d,state=move_state(mid)
+    if req.get('checkRemoval'):refuse_removal(req,mid,d,state)
     emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists(),**({'missing':missing_from_copy(state)} if req.get('checkContainers') else {})})
 def move_test(req):
     mid=move_id(req)

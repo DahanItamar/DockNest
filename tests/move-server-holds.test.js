@@ -46,7 +46,7 @@ const NEEDS_MOVE = ['deploy-restore', 'deploy-teardown', 'move-test', 'move-resu
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => { if (faults.upload) throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); return { plaintextChecksum: 'f'.repeat(64) }; };
 moves.moveTransport.remote = async (server, request, options = {}) => {
-  calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId), compose: request.compose });
+  calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId), compose: request.compose, checkRemoval: request.checkRemoval });
   if (NEEDS_MOVE.includes(request.operation) && !request.moveId) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
   if (refusesLogin.has(server.id)) throw refusesLogin.error;
   if (rejected.has(server.id)) throw Object.assign(new Error('Handshake failed'), { hostKeyRejected: true });
@@ -132,6 +132,33 @@ test.beforeEach(() => {
   for (const key of Object.keys(faults)) delete faults[key];
   unreachable.clear(); rejected.clear(); refusesLogin.clear(); stalled.clear(); copyRuns.clear(); halfCopies.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
   db.exec("UPDATE jobs SET status='failed' WHERE status NOT IN ('completed','failed'); UPDATE site_moves SET state='cancelled' WHERE state NOT IN ('rolled_back','cancelled','failed','switched_back','cleaned'); DELETE FROM settings WHERE key LIKE 'cleanup_hold:%' OR key LIKE 'lane_hold:%'");
+});
+
+test('a container that uses the data of the copy is found before the final copy stops the old app', async () => {
+  const captures = [], { transport } = await import('../src/engine.js'), original = transport.remote;
+  transport.remote = async (server, request) => {
+    if (request.operation === 'plan') return { fingerprint: 'plan', services: [], restartOrder: [] };
+    captures.push([request.operation, calls.length]);
+    throw Object.assign(new Error('the capture was reached'), { remoteReported: true });
+  };
+  try {
+    const refused = await finalRunning('watched');
+    faults['deploy-status'] = 'Container filebrowser on this server uses data of this copy, so DockNest removes nothing. Stop it and move it off that data, then try again.';
+    faults['deploy-teardown'] = faults['deploy-status'];
+    await executeJob(refused.job);
+    assert.deepEqual(captures, [], 'the old app was not touched');
+    const asked = calls.findLast(call => call.operation === 'deploy-status');
+    assert.deepEqual([asked.serverId, asked.checkRemoval, asked.moveId], [refused.target, true, refused.moveId]);
+    assert.ok(await work(() => stateOf(refused.moveId) === 'recovery_required'));
+    assert.equal(calls.some(call => call.operation === 'move-resume-source'), false, 'the old app never stopped, so it is not started');
+    const view = moves.moveView(refused.moveId);
+    assert.match(view.error, /Container filebrowser on this server uses data of this copy/);
+    assert.equal(step(refused.moveId, 'final_sync').attempt, 0);
+    delete faults['deploy-status']; delete faults['deploy-teardown'];
+    const clear = await finalRunning('unwatched');
+    await executeJob(clear.job);
+    assert.equal(captures[0]?.[0], 'capture', 'without such a container the final copy starts');
+  } finally { transport.remote = original; }
 });
 
 test('while the moved app is stopped no other app starts work on either server; the hold ends when the new copy is live', async () => {
