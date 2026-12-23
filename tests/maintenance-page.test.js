@@ -307,6 +307,13 @@ test('a gradient is made darker or lighter only when its text needs it, and the 
   assert.ok(readableGradient('#000000', '#FFFFFF').shade > 0); assert.ok(own(lookWith({ background: gradient('#111927', '#0F766E') })).includes('linear-gradient(180deg,#111927,#0F766E)'));
 });
 
+test('a gradient is worked out once, and at most 200 results are kept', () => {
+  const color = number => '#' + number.toString(16).padStart(6, '0').toUpperCase(), first = readableGradient('#ABCDEF', '#123456');
+  assert.equal(readableGradient('#ABCDEF', '#123456'), first); assert.notEqual(readableGradient('#123456', '#ABCDEF'), first); assert.ok(Object.isFrozen(first));
+  for (let number = 0; number < 200; number++) readableGradient(color(number), color(number));
+  const again = readableGradient('#ABCDEF', '#123456'); assert.notEqual(again, first); assert.deepEqual(again, first);
+});
+
 test('the design file: what goes out comes back, and nothing about the business is in it', () => {
   const look = lookWith({ background: photo('light', 70) }), picture = { type: 'image/webp', data: 'AAAA' };
   const text = writeDesignFile({ ...full, name: 'Summer', base: 'split', look, id: 'x', usedBy: 'x' }, { ...picture, sha256: PICTURE });
