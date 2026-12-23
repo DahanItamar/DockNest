@@ -35,8 +35,8 @@ function addJob(siteId, minute, { type = 'backup', status = 'completed', error =
   db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,error) VALUES(?,?,?,?,?,?,?)').run(jobId, siteId, type, status, status, at(minute), error);
   return jobId;
 }
-function addBackup(siteId, minute, { target = 'main', size = 1234, verified = 1 } = {}) {
-  const jobId = addJob(siteId, minute), backupId = id();
+function addBackup(siteId, minute, { target = 'main', size = 1234, verified = 1, status = 'completed' } = {}) {
+  const jobId = addJob(siteId, minute, { status }), backupId = id();
   db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,0,?,?)').run(backupId, siteId, jobId, at(minute), `folder:${target}:/docknest/${backupId}.enc`, size, 'a'.repeat(64), '{}', verified, at(minute + 1));
   return backupId;
 }
@@ -55,14 +55,15 @@ test('one busy app does not push the last backup or the failed backup of a quiet
   assert.equal(body.jobs.length, 500);
   assert.equal(body.backups.some(backup => backup.siteId === quiet), false);
   assert.equal(body.jobs.some(job => job.siteId === failing), false);
-  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas' }, hasCheckedBackup: true, failedBackupJob: null, attentionJob: null });
+  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas', integrity: 'passed' }, hasCheckedBackup: true, lastGoodBackup: { id: quietBackup, capturedAt: at(10) }, locked: false, failedBackupJob: null, attentionJob: null });
   assert.equal(body.backupStates[failing].lastBackup.id, failingBackup);
   assert.deepEqual(body.backupStates[failing].failedBackupJob, { id: failedJob, status: 'failed', createdAt: at(30) });
   assert.equal(body.backupStates[failing].attentionJob.siteId, failing);
   assert.equal(body.backupStates[failing].attentionJob.error, 'Synthetic failure.');
   assert.equal(body.backupStates[locked].failedBackupJob.status, 'recovery_required');
   assert.equal(body.backupStates[locked].attentionJob.id, lockedJob);
-  assert.deepEqual(body.backupStates[empty], { lastBackup: null, hasCheckedBackup: false, failedBackupJob: null, attentionJob: null });
+  assert.deepEqual(body.backupStates[empty], { lastBackup: null, hasCheckedBackup: false, lastGoodBackup: null, locked: false, failedBackupJob: null, attentionJob: null });
+  assert.deepEqual([failing, locked].map(siteId => body.backupStates[siteId].locked), [false, true]);
   assert.equal(archived in body.backupStates, false);
   assert.deepEqual(Object.keys(body.backupStates).sort(), body.sites.map(site => site.id).sort());
 });
@@ -106,9 +107,10 @@ test('a failed integrity check does not count as a checked backup, and a removed
 });
 
 test('the summary matches a full read of every job and backup for random histories', () => {
-  let seed = 7; const next = limit => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % limit; };
+  let seed = 7; const next = limit => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * limit); };
   const sites = Array.from({ length: 40 }, (_, index) => addSite('Random ' + index)), TYPES = ['backup', 'backup', 'backup', 'restore', 'scrub', 'restore-test', 'self-heal'], STATUSES = ['completed', 'completed', 'failed', 'recovery_required', 'running', 'queued'];
-  bulk(() => { for (let minute = 6000; minute < 7200; minute++) { const siteId = sites[next(next(40) + 1)]; if (next(3) === 0) addBackup(siteId, minute); else addJob(siteId, minute, { type: TYPES[next(TYPES.length)], status: STATUSES[next(STATUSES.length)] }); } });
+  bulk(() => { for (let minute = 6000; minute < 7200; minute++) { const siteId = sites[next(next(40) + 1)]; if (next(3) === 0) addBackup(siteId, minute, { status: ['completed', 'completed', 'recovery_required', 'failed'][next(4)], verified: next(2) }); else addJob(siteId, minute, { type: TYPES[next(TYPES.length)], status: STATUSES[next(STATUSES.length)] }); } });
+  const compare = () => {
   const states = new Map(appBackupStates().map(entry => [entry.siteId, entry]));
   for (const siteId of sites) {
     const jobs = db.prepare("SELECT * FROM jobs WHERE site_id=? AND type NOT IN ('self-heal','domain-check','restore-test') ORDER BY created_at DESC,id DESC").all(siteId);
@@ -116,7 +118,65 @@ test('the summary matches a full read of every job and backup for random histori
     const lastJob = jobs.find(job => job.type === 'backup' && !['queued', 'running'].includes(job.status)), bad = job => (job && ['failed', 'recovery_required'].includes(job.status) ? job.id : undefined);
     const entry = states.get(siteId);
     assert.deepEqual([entry.lastBackup?.id, entry.failedBackupJob?.id, entry.attentionJob?.id], [lastBackup, bad(lastJob), bad(jobs[0])]);
+    assert.equal(entry.locked, Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required'").get(siteId)));
+    const integrityOf = backup => { const status = db.prepare("SELECT status FROM backup_verifications WHERE backup_id=? AND kind='integrity'").get(backup.id)?.status ?? 'not-tested'; return status === 'not-tested' && backup.verified ? 'passed' : status; };
+    const backups = db.prepare('SELECT * FROM backups WHERE site_id=? ORDER BY captured_at DESC,id DESC').all(siteId), good = backups.find(backup => integrityOf(backup) === 'passed');
+    assert.deepEqual([entry.lastGoodBackup && { ...entry.lastGoodBackup }, entry.hasCheckedBackup, entry.lastBackup?.integrity], [good ? { id: good.id, capturedAt: good.captured_at } : null, Boolean(good), backups[0] && integrityOf(backups[0])]);
   }
+  };
+  compare();
+  for (let round = 0; round < 60; round++) {
+    const rows = db.prepare('SELECT id FROM backups WHERE site_id IN (SELECT value FROM json_each(?)) ORDER BY id').all(JSON.stringify(sites)), pick = () => rows[next(rows.length)].id;
+    for (let change = next(4); change >= 0; change--) {
+      const roll = next(4);
+      if (roll === 0) addBackup(sites[next(39) + 1], 7200 + round * 5 + change, { verified: next(2) });
+      else if (roll === 1) db.prepare('DELETE FROM backups WHERE id=?').run(next(2) ? pick() : db.prepare('SELECT b.id FROM backup_verification_history h JOIN backups b ON b.id=h.backup_id ORDER BY h.id DESC LIMIT 1').get()?.id ?? pick());
+      else { const target = pick(); if (db.prepare('SELECT 1 FROM backups WHERE id=?').get(target)) recordVerification(target, 'integrity', { status: ['passed', 'failed', 'not-tested'][next(3)] }); }
+    }
+    compare();
+  }
+});
+
+test('a backup published by a job that still needs recovery does not hide the lock', () => {
+  const siteId = addSite('Restarted'); addBackup(siteId, 5200);
+  const backupId = addBackup(siteId, 5210, { status: 'recovery_required' }), entry = appBackupStates().find(item => item.siteId === siteId);
+  assert.equal(entry.lastBackup.id, backupId);
+  assert.equal(entry.failedBackupJob?.status, 'recovery_required');
+  assert.equal(entry.attentionJob?.status, 'recovery_required');
+  addJob(siteId, 5220, { type: 'restore' });
+  assert.equal(appBackupStates().find(item => item.siteId === siteId).locked, true);
+});
+
+test('backups that never passed are read once, and again only for the app whose check changed', () => {
+  const sites = Array.from({ length: 5 }, (_, index) => addSite('Unchecked ' + index)), backups = [];
+  bulk(() => { for (const siteId of sites) for (let minute = 0; minute < 200; minute++) backups.push(addBackup(siteId, 8000 + minute, { verified: 0 })); });
+  const prepare = db.prepare, walks = () => {
+    const read = [];
+    db.prepare = sql => { const statement = prepare.call(db, sql); if (!/v\.kind='integrity'[\s\S]*b\.site_id=/.test(sql)) return statement; return { get: (...values) => { read.push(values[0]); return statement.get(...values); }, all: (...values) => { read.push('all apps'); return statement.all(...values); } }; };
+    try { appBackupStates(); } finally { delete db.prepare; }
+    return read;
+  };
+  walks();
+  assert.deepEqual(walks(), []);
+  recordVerification(backups[0], 'integrity', { status: 'failed' });
+  assert.deepEqual(walks(), [sites[0]]);
+  assert.deepEqual(walks(), []);
+  recordVerification(backups[250], 'integrity', { status: 'passed' });
+  assert.deepEqual(walks(), [sites[1]]);
+  assert.equal(appBackupStates().find(entry => entry.siteId === sites[1]).lastGoodBackup.id, backups[250]);
+  db.prepare('DELETE FROM backups WHERE id=?').run(backups[250]);
+  assert.equal(appBackupStates().find(entry => entry.siteId === sites[1]).lastGoodBackup, null);
+});
+
+test('a check is noticed when its history number was used before by a removed backup', () => {
+  const siteId = addSite('Reused'), of = () => appBackupStates().find(entry => entry.siteId === siteId).lastGoodBackup, removed = addBackup(siteId, 8300), kept = addBackup(siteId, 8310, { verified: 0 }), newest = () => db.prepare('SELECT MAX(id) AS id FROM backup_verification_history').get().id;
+  recordVerification(removed, 'integrity', { status: 'failed' });
+  assert.equal(of(), null);
+  const used = newest();
+  db.prepare('DELETE FROM backups WHERE id=?').run(removed);
+  recordVerification(kept, 'integrity', { status: 'passed' });
+  assert.equal(newest(), used);
+  assert.equal(of()?.id, kept);
 });
 
 test('the per-app queries never read a whole table of backups or jobs', () => {
