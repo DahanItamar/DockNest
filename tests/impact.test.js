@@ -22,11 +22,13 @@ const { impactLimits } = await import('../src/impact/places.js');
 impactLimits.keepMs = 0;
 const { serverImpact, storageImpact } = await import('../src/impact/report.js');
 const { restoreOrder } = await import('../src/impact/order.js');
+const { RESTORE_REFUSALS } = await import('../src/restore-outcome.js');
 const { setProxyRanges } = await import('../src/moves/dns.js');
 const { recordTest, startTest } = await import('../src/storage/test-result.js');
 const { recordDiscoveredLinks } = await import('../src/server-links.js');
 const { recordDockLocation, dockLocation, forgetDockLocation } = await import('../src/dock-location.js');
-const { discover, transport } = await import('../src/engine.js');
+const { discover, transport, enqueueBackup, claimJob, executeJob } = await import('../src/engine.js');
+const { jobClaimable } = await import('../src/job-claim.js');
 const listener = await listenAllowed(app), base = `http://127.0.0.1:${listener.address().port}/api`;
 after(async () => { listener.close(); db.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -37,7 +39,7 @@ hostResolver.lookup = async host => { if (names[host] === undefined) throw new E
 folderReads.statfs = async folder => { const [, type] = Object.entries(folderTypes).find(([key]) => folder.includes(key)) ?? [folder, DISK]; if (type === null) throw new Error('unreadable'); return { type }; };
 os.hostname = () => DOCK;
 
-const TABLES = ['restore_test_steps', 'restore_tests', 'app_keys', 'emergency_keys', 'site_move_steps', 'site_moves', 'backup_copies', 'backup_main_removed', 'storage_limit_operations', 'retention_operations', 'backup_verification_history', 'backup_verifications', 'backup_chain_links', 'backups', 'jobs', 'policies', 'site_storage', 'site_storage_copies', 'site_archives', 'sites', 'server_app_links', 'kit_checks', 'manager_backup_copies', 'manager_backups', 'storage_target_settings', 'storage_targets', 'servers', 'settings', 'rate_limits'];
+const TABLES = ['site_launches', 'site_edit_steps', 'site_edits', 'restore_test_steps', 'restore_tests', 'app_keys', 'emergency_keys', 'site_move_steps', 'site_moves', 'backup_copies', 'backup_main_removed', 'storage_limit_operations', 'retention_operations', 'backup_verification_history', 'backup_verifications', 'backup_chain_links', 'backups', 'jobs', 'policies', 'site_storage', 'site_storage_copies', 'site_archives', 'sites', 'server_app_links', 'kit_checks', 'manager_backup_copies', 'manager_backups', 'storage_target_settings', 'storage_targets', 'servers', 'settings', 'rate_limits'];
 for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all()) db.exec(`DROP TRIGGER "${name}"`);
 beforeEach(() => { db.exec('PRAGMA foreign_keys=OFF'); for (const table of TABLES) db.exec(`DELETE FROM ${table}`); db.exec('PRAGMA foreign_keys=ON'); names = {}; folderTypes = {}; });
 
@@ -73,7 +75,7 @@ function addBackup(siteId, target, hours, { verified = 1, copies = [], chain = n
   const jobId = id(), backupId = id(), checksum = randomBytes(32).toString('hex'), path = target === 'env' ? join(root, 'backups', backupId + '.enc') : `sftp:${target}:/b/${backupId}.enc`;
   const link = chain && { id: chain.id, position: chain.parent ? chain.parent.position + 1 : 0, parentBackupId: chain.parent?.id ?? null, parentSha256: chain.parent?.checksum ?? null };
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','done',?)").run(jobId, siteId, ago(hours));
-  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,1,?,?,0,?,?)').run(backupId, siteId, jobId, ago(hours), path, checksum, JSON.stringify(manifest ?? (link ? { backupKind: chain.parent ? 'incremental' : 'full', chain: link } : {})), verified, ago(hours));
+  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,1,?,?,0,?,?)').run(backupId, siteId, jobId, ago(hours), path, checksum, JSON.stringify({ automaticRestore: 'accepted', ...(manifest ?? (link ? { backupKind: chain.parent ? 'incremental' : 'full', chain: link } : {})) }), verified, ago(hours));
   if (link) db.prepare('INSERT INTO backup_chain_links VALUES(?,?,?,?,?)').run(backupId, chain.parent ? 'incremental' : 'full', chain.id, link.parentBackupId, link.position);
   for (const copy of copies) addCopy(backupId, copy);
   return { id: backupId, checksum, position: link?.position ?? 0 };
@@ -148,7 +150,7 @@ test('an incremental backup survives only with its whole chain', async () => {
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run(loop[2].id, loop[1].id);
   const view = await serverImpact(lost);
   assert.deepEqual(brief(rowOf(view, whole)), ['recoverable', 'kept']);
-  assert.deepEqual(brief(rowOf(view, noBase)), ['lost', 'all_gone']);
+  assert.deepEqual(brief(rowOf(view, noBase)), ['lost', 'part_gone']);
   assert.equal(rowOf(view, middle).backup.id, middleChain[0].id);
   assert.deepEqual(brief(rowOf(view, mixed)), ['recoverable', 'kept']);
   assert.deepEqual(new Set(targetsIn(rowOf(view, mixed))), new Set([cloud, nas]));
@@ -562,7 +564,7 @@ test('the restore order starts with what others need, keeps cycles together and 
   const apps = [['db', 'recoverable'], ['shop', 'recoverable'], ['blog', 'atRisk'], ['loop-a', 'recoverable'], ['loop-b', 'unknown'], ['gone', 'lost'], ['web', 'recoverable'], ['data', 'atRisk']].map(([name, result]) => ({ id: name, name, result }));
   const needs = new Map([['shop', new Set(['db'])], ['blog', new Set(['db', 'shop'])], ['loop-a', new Set(['loop-b'])], ['loop-b', new Set(['loop-a'])], ['web', new Set(['gone'])]]);
   const order = restoreOrder(apps, { needs, databases: new Set(['db', 'data']), links: 'ok' });
-  assert.deepEqual(order, { steps: [['db'], ['loop-a', 'loop-b'], ['shop'], ['data'], ['web'], ['blog']], blocked: ['gone'], links: 'ok', needs: [{ siteId: 'web', lostId: 'gone' }] });
+  assert.deepEqual(order, { steps: [['db'], ['loop-a', 'loop-b'], ['shop'], ['data'], ['web'], ['blog']], blocked: ['gone'], links: 'ok' });
   const unscanned = restoreOrder(apps, { needs: new Map(), databases: new Set(['db']), links: 'never' });
   assert.deepEqual(unscanned.steps.flat(), ['db', 'blog', 'data', 'loop-a', 'loop-b', 'shop', 'web']);
 });
@@ -657,13 +659,170 @@ test('the API answers administrators and operators, hides places and writes noth
   assert.deepEqual(brief(rowOf((await operator(url)).body, siteId)), ['unknown', 'kit_admin']);
 });
 
+const lockApp = (siteId, { type = 'backup', details = {} } = {}) => db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,?,'recovery_required','stopped',?,?)").run(id(), siteId, type, ago(1), JSON.stringify(details));
+const riskAt = async (ask, url, siteId) => { const answer = await ask(url); assert.equal(answer.status, 200); return [...brief(rowOf(answer.body, siteId)), answer.body.counts.recoverable]; };
+
+test('the API never calls an app recoverable while it needs recovery', async () => {
+  const { lost, home, nas } = world(), second = addTarget('Second', { host: '10.1.0.9' }), app = (name, serverId = lost) => { const siteId = addSite(name, serverId); addBackup(siteId, nas, 5, { copies: [second] }); return siteId; };
+  const locked = app('locked'), restored = app('restored'), moved = app('test lock'), admin = session('admin'), operator = session('operator'), url = `/impact?kind=server&id=${lost}`;
+  lockApp(locked); lockApp(restored, { type: 'restore', details: { targetServerId: home } }); lockApp(moved, { type: 'restore-test' });
+  for (const ask of [admin, operator]) assert.deepEqual([await riskAt(ask, url, locked), await riskAt(ask, url, restored), await riskAt(ask, url, moved)], [['atRisk', 'kept', 'locked_lost', 1], ['atRisk', 'kept', 'locked', 1], ['recoverable', 'kept', 1]]);
+  assert.deepEqual(await riskAt(admin, `/impact?kind=storage&id=${nas}`, locked), ['atRisk', 'kept', 'locked', 1]);
+});
+
+test('the API puts an app at risk while its own job waits behind something on the server that does not end by itself', async () => {
+  const { lost, home, nas } = world(), app = (name, serverId) => { const siteId = addSite(name, serverId); addBackup(siteId, nas, 5); return siteId; }, waiting = app('waiting', lost), other = app('other', home), jobId = id();
+  const url = `/impact?kind=server&id=${lost}`;
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','queued','queued',?)").run(jobId, waiting, ago(1));
+  assert.equal(jobClaimable(jobId), true);
+  assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]);
+  const testId = id(), testJob = id();
+  db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at) VALUES(?,?,?,?,'manual','{}','fixture',?,?)").run(testId, other, ago(5), lost, ago(1), ago(1));
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore-test','test_running','testing',?,?)").run(testJob, other, ago(1), JSON.stringify({ testId, targetServerId: lost }));
+  assert.equal(jobClaimable(jobId), false);
+  assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(testJob); db.prepare("UPDATE restore_tests SET result='passed',cleanup='done',finished_at=? WHERE id=?").run(ago(0), testId);
+  assert.equal(jobClaimable(jobId), true);
+  const held = async (hold, free) => { hold(); assert.equal(jobClaimable(jobId), false); for (const role of ['admin', 'operator']) assert.deepEqual(await riskAt(session(role), url, waiting), ['atRisk', 'kept', 'waiting', 0]); free(); assert.equal(jobClaimable(jobId), true); assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]); };
+  const cleanup = state => () => db.prepare('UPDATE restore_tests SET cleanup=? WHERE id=?').run(state, testId), launchId = id(), launch = state => () => db.prepare('UPDATE site_launches SET state=? WHERE id=?').run(state, launchId);
+  await held(cleanup('failed'), cleanup('acknowledged'));
+  cleanup('pending')(); assert.equal(jobClaimable(jobId), false); assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]); cleanup('done')();
+  db.prepare("INSERT INTO site_launches(id,server_id,slug,source,domain,state,created_by,created_at,updated_at) VALUES(?,?,'app','git','app.example.invalid','running','fixture',?,?)").run(launchId, lost, ago(1), ago(1));
+  assert.equal(jobClaimable(jobId), false); assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]);
+  await held(launch('needs_attention'), launch('removed'));
+  lockApp(other, { type: 'restore', details: { targetServerId: lost } });
+  assert.equal(jobClaimable(jobId), false);
+  for (const role of ['admin', 'operator']) assert.deepEqual(await riskAt(session(role), url, waiting), ['atRisk', 'kept', 'waiting', 0]);
+});
+
+test('the API names an app that a Safe Edit still holds', async () => {
+  const { lost, home, nas } = world(), siteId = addSite('edited', lost), done = addSite('done', lost), away = addSite('edited elsewhere', lost), admin = session('admin');
+  for (const [site, result, serverId] of [[siteId, null, lost], [done, 'applied', lost], [away, null, home]]) { addBackup(site, nas, 5); const row = db.prepare('PRAGMA table_info(site_edits)').all().filter(column => column.notnull && column.dflt_value === null && column.name !== 'id').map(column => column.name), known = { site_id: site, server_id: serverId, state: result ? 'done' : 'needs_attention', created_at: ago(1) }; db.prepare(`INSERT INTO site_edits(id,result,${row.join()}) VALUES(?,?,${row.map(() => '?').join()})`).run(id(), result, ...row.map(name => known[name] ?? '{}')); }
+  const url = `/impact?kind=server&id=${lost}`;
+  assert.deepEqual([await riskAt(admin, url, siteId), await riskAt(admin, url, done), await riskAt(admin, url, away)], [['atRisk', 'kept', 'editing_lost', 1], ['recoverable', 'kept', 1], ['atRisk', 'kept', 'editing', 1]]);
+});
+
+test('the API judges what the surviving backup leaves out or cannot restore', async () => {
+  const { lost, here, nas } = world(), admin = session('admin'), url = `/impact?kind=server&id=${lost}`, needed = [{ path: '/data', reason: 'external', requiredForRestore: true }], optional = [{ path: '/cache', reason: 'cache' }];
+  const app = (name, ...manifests) => { const siteId = addSite(name, lost); for (const [index, [target, manifest]] of manifests.entries()) addBackup(siteId, target, 5 + index, { manifest }); return siteId; }, podman = { engine: 'podman', rootless: false };
+  const cases = [
+    [app('external', [nas, { excludedPaths: needed }]), ['atRisk', 'kept', 'external_storage']], [app('planned', [nas, { backupPlan: { coverage: { excludedPaths: needed } } }]), ['atRisk', 'kept', 'external_storage']],
+    [app('optional', [nas, { excludedPaths: optional }]), ['recoverable', 'kept']], [app('newest is gone', [here, { excludedPaths: needed }], [nas, {}]), ['recoverable', 'kept']], [app('older leaves out', [here, {}], [nas, { excludedPaths: needed }]), ['atRisk', 'kept', 'external_storage']],
+    [app('podman group', [nas, { runtime: podman, containers: [{}, {}] }]), ['atRisk', 'kept', 'unsupported']], [app('podman app', [nas, { runtime: podman, containers: [{}] }]), ['recoverable', 'kept']], [app('docker group', [nas, { containers: [{}, {}] }]), ['recoverable', 'kept']],
+  ];
+  const { body } = await admin(url);
+  assert.deepEqual(cases.map(([siteId]) => brief(rowOf(body, siteId))), cases.map(([, expected]) => expected));
+  assert.deepEqual(body.counts, { lost: 0, atRisk: 4, unknown: 0, recoverable: 4 });
+});
+
+test('the API judges a backup by what the server recorded about restoring it', async () => {
+  const { lost, here, nas } = world(), url = `/impact?kind=server&id=${lost}`, app = (name, ...backups) => { const siteId = addSite(name, lost); for (const [index, [target, automaticRestore]] of backups.entries()) addBackup(siteId, target, 5 + index, { manifest: { automaticRestore } }); return siteId; };
+  const cases = [
+    ...[...RESTORE_REFUSALS].map(code => [app(code, [nas, code]), ['atRisk', 'kept', code]]),
+    [app('accepted', [nas, 'accepted']), ['recoverable', 'kept']], [app('older', [nas]), ['unknown', 'unrecorded']], [app('not a code', [nas, 'anything']), ['unknown', 'unrecorded']], [app('not text', [nas, { fixed_ip: 1 }]), ['unknown', 'unrecorded']],
+    [app('newest is gone', [here, 'accepted'], [nas]), ['unknown', 'unrecorded']], [app('newest was refused', [here, 'host_access'], [nas, 'accepted']), ['recoverable', 'kept']],
+  ];
+  const chained = addSite('chained', lost), base = addBackup(chained, nas, 9, { chain: { id: 'c' } }), link = { id: 'c', position: 1, parentBackupId: base.id, parentSha256: base.checksum };
+  addBackup(chained, nas, 5, { chain: { id: 'c', parent: base }, manifest: { backupKind: 'incremental', chain: link, automaticRestore: 'fixed_ip' } }); cases.push([chained, ['atRisk', 'kept', 'fixed_ip']]);
+  const locked = app('locked', [nas]); lockApp(locked); cases.push([locked, ['atRisk', 'kept', 'locked_lost']]);
+  for (const role of ['admin', 'operator']) { const { body } = await session(role)(url); assert.deepEqual(cases.map(([siteId]) => brief(rowOf(body, siteId))), cases.map(([, expected]) => expected)); }
+});
+
+test('a finished backup keeps only a known answer about restoring it, and the API uses it', async t => {
+  const { lost } = world(), url = `/impact?kind=server&id=${lost}`, admin = session('admin'), siteId = addSite('app', lost), original = { ...transport }; let recorded, kind;
+  t.after(() => Object.assign(transport, original));
+  transport.remote = async (_server, { operation }) => (operation === 'plan' ? { fingerprint: 'plan' } : operation === 'cleanup' ? { removed: true } : operation === 'list-staging' ? { root: '/var/lib/docknest', jobs: [] }
+    : { remotePath: '/var/lib/docknest/job/payload.tar.gz', root: '/var/lib/docknest/job', manifest: { kind, complete: true, capturedAt: Date.now() / 1000, downtimeSeconds: 1, originalImages: [], architecture: 'amd64', containers: [], consistency: { status: 'passed' }, ...recorded } });
+  transport.download = async (_server, _path, output) => { output.end(Buffer.from('authenticated fixture payload')); };
+  const saved = async (outcome, type = 'docker') => {
+    [recorded, kind] = [outcome, type]; enqueueBackup(siteId, 'test'); const job = claimJob(); await executeJob(job);
+    const { status, details } = db.prepare('SELECT status,details FROM jobs WHERE id=?').get(job.id); assert.equal(status, 'completed', details);
+    return JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(JSON.parse(details).backupId).manifest).automaticRestore;
+  };
+  assert.equal(await saved({ automaticRestore: 'fixed_ip' }), 'fixed_ip');
+  assert.deepEqual((await riskAt(admin, url, siteId)).slice(0, 3), ['atRisk', 'kept', 'fixed_ip']);
+  assert.equal(await saved({ automaticRestore: 'accepted' }, 'static'), 'accepted');
+  assert.deepEqual((await riskAt(admin, url, siteId)).slice(0, 2), ['recoverable', 'kept']);
+  for (const outcome of [{}, { automaticRestore: 'Static IP 192.0.2.7' }, { automaticRestore: ['fixed_ip'] }]) { assert.equal(await saved(outcome), undefined); assert.deepEqual((await riskAt(admin, url, siteId)).slice(0, 2), ['unknown', 'unrecorded']); }
+});
+
+test('the API puts an app at risk when an app it needs would be lost, as the restore order says', async () => {
+  const { lost, here, nas } = world(), app = (name, target) => { const siteId = addSite(name, lost); if (target) addBackup(siteId, target, 5); return siteId; }, unsure = addTarget('Shelf', { host: '10.2.0.60' });
+  const store = app('store', here), web = app('web', nas), front = app('front', nas), first = app('ring-a', nas), last = app('ring-b', nas), cloud = app('cloud', unsure), reader = app('reader', nas), pairA = app('pair-a', nas), pairB = app('pair-b', here);
+  const container = (name, links) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links, dependsOn: [] } });
+  recordDiscoveredLinks(lost, { containers: [container('store', []), container('web', ['store']), container('front', ['web']), container('ring-a', ['ring-b']), container('ring-b', ['ring-a']), container('cloud', []), container('reader', ['cloud']), container('pair-a', ['pair-b']), container('pair-b', ['pair-a'])] });
+  for (const role of ['admin', 'operator']) {
+    const { body } = await session(role)(`/impact?kind=server&id=${lost}`);
+    assert.deepEqual([web, pairA].map(siteId => rowOf(body, siteId).risks), [[{ code: 'needs_lost', name: 'store' }], [{ code: 'needs_lost', name: 'pair-b' }]]);
+    assert.deepEqual(rowOf(body, front).risks, [{ code: 'needs_lost', name: 'store' }]);
+    assert.deepEqual([store, web, front, first, last, cloud, reader, pairA, pairB].map(siteId => rowOf(body, siteId).result), ['lost', 'atRisk', 'atRisk', 'recoverable', 'recoverable', 'unknown', 'unknown', 'atRisk', 'lost']);
+    assert.deepEqual(rowOf(body, reader).risks, [{ code: 'needs_unknown', name: 'cloud' }]);
+    assert.deepEqual(new Set(body.order.needs.map(need => [need.siteId, need.needsId, need.state].join())), new Set([[web, store, 'lost'].join(), [front, store, 'lost'].join(), [reader, cloud, 'unknown'].join(), [pairA, pairB, 'lost'].join()]));
+    assert.deepEqual([body.counts, body.apps.map(row => row.result)], [{ lost: 2, atRisk: 3, unknown: 2, recoverable: 2 }, ['lost', 'lost', 'atRisk', 'atRisk', 'atRisk', 'unknown', 'unknown', 'recoverable', 'recoverable']]);
+  }
+});
+
+test('the API follows what an app needs to the app that is the real cause', async () => {
+  const { lost, home, here, nas } = world(), names = new Map(), app = (name, manifest, options) => { const siteId = addSite(name, lost, options); addBackup(siteId, name === 'gone' ? here : nas, 5, { manifest }); names.set(name, siteId); return siteId; };
+  const causes = { gone: 'needs_lost', stuck: 'needs_refused', outside: 'needs_refused', podman: 'needs_refused', fixed: 'needs_refused' }, manifests = { outside: { excludedPaths: [{ path: '/data', reason: 'external', requiredForRestore: true }] }, podman: { runtime: { engine: 'podman', rootless: false }, containers: [{}, {}] }, fixed: { automaticRestore: 'fixed_ip' } }, links = {};
+  for (const cause of Object.keys(causes)) { app(cause, manifests[cause]); links[cause] = []; for (const [level, target] of [['near', cause], ['middle', 'near-' + cause], ['far', 'middle-' + cause]]) { app(`${level}-${cause}`); links[`${level}-${cause}`] = [target]; } }
+  lockApp(names.get('stuck'));
+  const unsure = addSite('unsure', lost); names.set('unsure', unsure); addBackup(unsure, addTarget('Shelf', { host: '10.2.0.60' }), 5); lockApp(unsure); app('near-unsure'); Object.assign(links, { unsure: [], 'near-unsure': ['unsure'] });
+  app('ring-a'); app('ring-b'); app('ring-c'); Object.assign(links, { 'ring-a': ['ring-b'], 'ring-b': ['ring-c'], 'ring-c': ['ring-a', 'gone'] });
+  app('untested', undefined, { tested: null }); app('reader'); app('far-reader'); Object.assign(links, { untested: [], reader: ['untested'], 'far-reader': ['reader'] });
+  recordDiscoveredLinks(lost, { containers: Object.entries(links).map(([name, targets]) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links: targets, dependsOn: [] } })) });
+  const { body } = await session('operator')(`/impact?kind=server&id=${lost}`), risks = name => rowOf(body, names.get(name)).risks, order = name => body.order.needs.filter(need => need.siteId === names.get(name)).map(need => [need.needsId, need.state]);
+  const expected = [...Object.keys(causes).flatMap(cause => ['near', 'middle', 'far'].map(level => [`${level}-${cause}`, cause])), ...['ring-a', 'ring-b', 'ring-c'].map(name => [name, 'gone'])];
+  for (const [name, cause] of expected) { assert.deepEqual(risks(name), [{ code: causes[cause], name: cause }], name); assert.deepEqual(order(name), [[names.get(cause), cause === 'gone' ? 'lost' : 'refused']], name); }
+  assert.deepEqual([brief(rowOf(body, unsure)), risks('near-unsure')], [['unknown', 'place', 'locked_lost'], [{ code: 'needs_refused', name: 'unsure' }]]);
+  assert.deepEqual(['untested', 'reader', 'far-reader'].map(risks), [[{ code: 'never_tested' }], [], []]);
+  assert.equal(body.order.needs.length, expected.length + 1);
+  assert.deepEqual(body.counts, { lost: 1, atRisk: 24, unknown: 1, recoverable: 2 });
+});
+
+test('the API never calls an app recoverable when an app it needs is Unknown', async () => {
+  const { lost, here, nas } = world(), sites = {}, app = (name, { target = nas, manifest, tested } = {}) => { sites[name] = addSite(name, lost, tested === undefined ? {} : { tested }); addBackup(sites[name], target, 5, { manifest }); };
+  app('unsure', { manifest: { automaticRestore: undefined } }); app('gone', { target: here }); app('fixed', { manifest: { automaticRestore: 'fixed_ip' } });
+  app('near'); app('far'); app('untested', { tested: null }); app('ring-a'); app('ring-b'); app('both-lost'); app('both-refused'); app('free'); app('behind', { manifest: { automaticRestore: undefined } }); app('through');
+  const links = { unsure: [], gone: [], fixed: [], near: ['unsure'], far: ['near'], untested: ['unsure'], 'ring-a': ['ring-b'], 'ring-b': ['ring-a', 'unsure'], 'both-lost': ['unsure', 'gone'], 'both-refused': ['unsure', 'fixed'], free: [], behind: ['gone'], through: ['behind'] };
+  recordDiscoveredLinks(lost, { containers: Object.entries(links).map(([name, targets]) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links: targets, dependsOn: [] } })) });
+  const unsure = { code: 'needs_unknown', name: 'unsure' }, gone = { code: 'needs_lost', name: 'gone' }, fixed = { code: 'needs_refused', name: 'fixed' };
+  const expected = { near: ['unknown', [unsure]], far: ['unknown', [unsure]], untested: ['atRisk', [unsure, { code: 'never_tested' }]], 'ring-a': ['unknown', [unsure]], 'ring-b': ['unknown', [unsure]], 'both-lost': ['atRisk', [unsure, gone]], 'both-refused': ['atRisk', [unsure, fixed]], free: ['recoverable', []], behind: ['unknown', [gone]], through: ['atRisk', [{ code: 'needs_unknown', name: 'behind' }, gone]] };
+  const byName = risks => [...risks].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.code.localeCompare(b.code));
+  for (const role of ['admin', 'operator']) {
+    const { body } = await session(role)(`/impact?kind=server&id=${lost}`);
+    for (const [name, [result, risks]] of Object.entries(expected)) { const row = rowOf(body, sites[name]); assert.deepEqual([row.result, byName(row.risks)], [result, byName(risks)], name); }
+    const { needs } = body.order, stateOf = name => needs.filter(need => need.siteId === sites[name]).map(need => need.state).sort();
+    assert.deepEqual([stateOf('near'), stateOf('both-lost'), stateOf('through'), stateOf('behind'), stateOf('free')], [['unknown'], ['lost', 'unknown'], ['lost', 'unknown'], ['lost'], []]);
+    assert.deepEqual(body.counts, { lost: 1, atRisk: 5, unknown: 6, recoverable: 1 });
+  }
+});
+
+test('the API puts an app at risk when an app it needs failed its restore test or misses its key', async () => {
+  const { lost, here, nas } = world(), sites = {}, app = (name, { target = nas, manifest, tested = 'passed' } = {}) => { sites[name] = addSite(name, lost, { tested }); addBackup(sites[name], target, 5, { manifest }); };
+  app('failed', { tested: 'failed' }); app('keyless'); app('never', { tested: null }); app('gone', { target: here }); app('unsure', { tested: 'failed', manifest: { automaticRestore: undefined } });
+  db.prepare("INSERT INTO app_keys(site_id,rule_id,location,fingerprint,first_seen_at) VALUES(?,'rule','env:KEY',?,?)").run(sites.keyless, 'a'.repeat(32), ago(900));
+  const old = addSite('old', lost); sites.old = old; addBackup(old, nas, 8 * 24);
+  const links = { failed: ['gone'], keyless: [], never: [], gone: [], unsure: [], old: [], near: ['keyless'], far: ['near'], both: ['failed'], calm: ['never', 'old'], 'near-unsure': ['unsure'], 'ring-a': ['ring-b', 'keyless'], 'ring-b': ['ring-a'] };
+  for (const name of Object.keys(links)) if (!sites[name]) app(name);
+  recordDiscoveredLinks(lost, { containers: Object.entries(links).map(([name, targets]) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links: targets, dependsOn: [] } })) });
+  const doubt = name => ({ code: 'needs_doubtful', name }), gone = { code: 'needs_lost', name: 'gone' };
+  const expected = { failed: ['atRisk', [gone, { code: 'test_failed' }]], keyless: ['atRisk', [{ code: 'key_missing' }]], near: ['atRisk', [doubt('keyless')]], far: ['atRisk', [doubt('keyless')]], both: ['atRisk', [doubt('failed'), gone]], calm: ['recoverable', []], unsure: ['unknown', [{ code: 'test_failed' }]], 'near-unsure': ['atRisk', [doubt('unsure')]], 'ring-a': ['atRisk', [doubt('keyless')]], 'ring-b': ['atRisk', [doubt('keyless')]] };
+  for (const role of ['admin', 'operator']) {
+    const { body } = await session(role)(`/impact?kind=server&id=${lost}`);
+    for (const [name, [result, risks]] of Object.entries(expected)) assert.deepEqual([rowOf(body, sites[name]).result, rowOf(body, sites[name]).risks], [result, risks], name);
+    assert.deepEqual(body.order.needs.filter(need => need.siteId === sites.both).map(need => [need.needsId, need.state]), [[sites.failed, 'doubtful'], [sites.gone, 'lost']]);
+    assert.equal(body.order.needs.some(need => need.siteId === sites.calm), false);
+  }
+});
+
 test('the API limits how often it is asked and never repeats an internal error', async () => {
   const admin = session('admin'), url = `/impact?kind=server&id=${id()}`, logged = [], log = console.error;
   console.error = line => logged.push(line);
   db.exec('ALTER TABLE backup_chain_links RENAME TO hidden_links');
   try { const answer = await admin(url); assert.deepEqual([answer.status, answer.body], [500, { error: 'This could not be checked.', code: 'CHECK_FAILED' }]); }
   finally { db.exec('ALTER TABLE hidden_links RENAME TO backup_chain_links'); console.error = log; }
-  assert.equal(logged.join().includes('backup_chain_links'), false);
+  assert.deepEqual(logged, ['The "If this goes down" check failed: ERR_SQLITE_ERROR']);
   for (let index = 1; index < 20; index++) assert.equal((await admin(url)).status, 404);
   const last = await admin(url);
   assert.deepEqual([last.status, last.body.error], [429, 'Too many checks. Try again in a minute.']);
@@ -706,7 +865,7 @@ test('300 apps with 50,000 backups are answered within the time budget', async (
   const { lost, home, here, nas } = world();
   const apps = Array.from({ length: 300 }, (_, index) => addSite('app-' + index, index % 2 ? home : lost, { config: { services: [] } })), pad = 'x'.repeat(2000);
   const put = { job: db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','completed','done',?)"), backup: db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,1,?,?,0,1,?)'), copy: db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,created_at,updated_at) VALUES(?,?,?,'verified',?,?,?)") };
-  const manifest = JSON.stringify({ containers: [{ Name: '/app', Config: { Env: [pad] } }] });
+  const manifest = JSON.stringify({ automaticRestore: 'accepted', containers: [{ Name: '/app', Config: { Env: [pad] } }] });
   db.exec('BEGIN');
   for (let index = 0; index < 50_000; index++) {
     const siteId = apps[index % 300], backupId = `b-${index}`, at = ago(2 + Math.floor(index / 300) * 24);

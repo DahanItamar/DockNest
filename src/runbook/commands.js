@@ -200,7 +200,7 @@ export function restoreCommands({ app, backup, storages, reveal }) {
   if (backup.chain) {
     steps.push({ text: 'Check and decrypt the whole backup chain with the recovery kit.', command: command('node', `${KIT}/recovery/decrypt-backup.js`, '--chain', backup.fileName, `${KIT}/master.key`, 'chain') });
     steps.push({ text: 'Rebuild the files. It prints where each folder belongs and the images to load, in order. Put each folder there and load each image before you start the app.', command: command('python3', `${KIT}/recovery/helper.py`, 'restore-chain', 'chain', 'files') });
-    steps.push(startStep(app, backup));
+    steps.push(...outsideSteps(backup), startStep(app, backup));
     return steps;
   }
   steps.push({ text: 'Decrypt the backup with the recovery kit and unpack it.', command: [command('node', `${KIT}/recovery/decrypt-backup.js`, backup.fileName, `${KIT}/master.key`, 'payload.tar.gz'), command('mkdir', '-m', '0700', 'package'), command('tar', '-xzf', 'payload.tar.gz', '-C', 'package')].join('\n') });
@@ -209,7 +209,7 @@ export function restoreCommands({ app, backup, storages, reveal }) {
     const parent = path.posix.dirname(app.documentRoot);
     steps.push({ text: 'Put the website files back in their folder. Files already there are kept.', command: command('mkdir', '-p', parent, raw('&&'), TAR, 'package/static-files.tar', '-C', parent) });
     if (configs.length) steps.push({ text: 'Put the nginx settings back.', command: configs.join('\n') });
-    steps.push(startStep(app, backup));
+    steps.push(...outsideSteps(backup), startStep(app, backup));
     return steps;
   }
   steps.push({ text: 'Load the saved container images.', command: command('docker', 'load', '-i', 'package/images.tar') });
@@ -230,9 +230,14 @@ export function restoreCommands({ app, backup, storages, reveal }) {
   }
   if (configs.length) steps.push({ text: app.composeFiles?.length ? 'Put the Compose files back.' : 'Put the settings files back.', command: configs.join('\n') });
   if (backup.dumps?.length) steps.push({ text: `This backup saved ${backup.dumps.join(', ')} as an online dump, so its data folder is empty. Before you start the whole app, start only that database and load its dump with the steps this prints.`, command: command('sed', '-n', '/^# Database dumps/,$p', 'package/restore-guide.md') });
-  steps.push(startStep(app, backup));
+  steps.push(...outsideSteps(backup), startStep(app, backup));
   return steps;
 }
+
+const outsideSteps = ({ outside }) => [
+  ...(outside.required.length ? [{ text: `Put these folders back yourself. The app needs them, and this backup does not hold them: ${outside.required.join(', ')}. Do not start the app before they are there.` }] : []),
+  ...(outside.other.length ? [{ text: `For your information: this backup also leaves out ${outside.other.join(', ')}. It is not marked as needed for a restore.` }] : []),
+];
 
 function startStep(app, backup) {
   if (app.kind === 'static') return { text: 'Check the nginx settings and reload nginx.', command: [command('nginx', '-t'), command('systemctl', 'reload', 'nginx')].join('\n') };
