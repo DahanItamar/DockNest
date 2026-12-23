@@ -136,6 +136,86 @@ try{
   assert.equal(mock.noteWrites.at(-1).body.expectedUpdatedAt,null);
   await context.close();
  }
+ for(const [scheme,width,height] of [['light',1280,1100],['dark',1280,1100],['light',390,844],['dark',390,844]]){
+  const narrow=width<900,L=`${scheme} ${width}`;
+  const mock=createMock();
+  const {context,page}=await openMap(browser,mock,{scheme,width,height,touch:narrow,errors,offOrigin});
+  await page.locator(narrow?'.map-list':'.map-site').first().waitFor();
+  const ask=page.getByRole('dialog',{name:'Discard the note changes?'}),keep=ask.getByRole('button',{name:'Keep editing'});
+  const field=page.locator('.map-note-edit textarea'),text='Restore order: database first, then web.';
+  const panel=await openApp(page,'wiki',narrow);
+  await panel.getByRole('button',{name:'Add note'}).click();
+  await field.fill(text);
+  const kept=async what=>{
+   await ask.waitFor({timeout:4000});
+   assert.equal(await keep.evaluate(e=>e===document.activeElement),true,L+' '+what+': Keep editing has the focus');
+   await page.keyboard.press('Enter');
+   await ask.waitFor({state:'detached'});
+   assert.equal(await field.inputValue(),text,L+' '+what+': the note is still there');
+   await page.waitForFunction(()=>document.activeElement?.matches('.map-note-edit textarea'),null,{timeout:4000});
+  };
+  await page.keyboard.press('Escape');
+  await ask.waitFor({timeout:4000});
+  await picture(page,`notes-discard-${width}-${scheme}.png`);
+  await noOverflow(page,L+' discard');
+  await page.keyboard.press('Escape');
+  await ask.waitFor({state:'detached'});
+  assert.equal(await field.inputValue(),text,L+': Escape on the question keeps editing');
+  await field.focus();await page.keyboard.press('Escape');await kept('Escape again');
+  await (narrow?page.locator('.map-sheet-close').getByRole('button',{name:'Close'}):page.locator('.map-panel-head').getByRole('button',{name:'Close'})).click();await kept('Close');
+  if(!narrow){
+   await page.locator(`.map-site[data-site="${ids.photos}"]`).click();await kept('another app');
+   await page.locator('[data-node="server:a"]').click();await kept('a server');
+   await page.getByRole('radio',{name:'Backups',exact:true}).check({timeout:2000}).catch(()=>{});await kept('a layer');
+   await page.locator(`.map-site[data-site="${ids.wiki}"]`).click();
+   assert.equal(await ask.count(),0,L+': the same app asks nothing');
+   assert.equal(await field.inputValue(),text);
+   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Jobs',exact:true}).click();
+   await ask.waitFor({timeout:4000});
+   await keep.click();
+   assert.equal(await field.inputValue(),text,L+': the page stays');
+   await page.locator(`.map-site[data-site="${ids.photos}"]`).click();
+   await ask.getByRole('button',{name:'Discard changes'}).click();
+   await page.locator('.map-panel').getByRole('heading',{name:'photos',exact:true}).waitFor();
+  }else{
+   await page.keyboard.press('Escape');await ask.getByRole('button',{name:'Discard changes'}).click();
+   await page.getByRole('dialog').waitFor({state:'detached'});
+  }
+  await openApp(page,'media',narrow);
+  await page.getByRole('button',{name:'Add note'}).click();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  assert.equal(await ask.count(),0,L+': nothing changed, no question');
+  assert.equal(await page.locator(narrow?'dialog[open]':'.map-panel').count(),0,L+': the panel closed');
+  assert.equal(mock.noteWrites.length,0);
+  await context.close();
+ }
+ {
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{height:1100,errors,offOrigin});
+  await page.locator('.map-site').first().waitFor();
+  const panel=await openApp(page,'wiki',false);
+  await panel.getByRole('button',{name:/^Move to/}).click();
+  await page.getByRole('dialog').getByRole('button',{name:/server-b/}).click();
+  const save=page.getByRole('button',{name:'Save changes'});
+  await save.waitFor();
+  const nav=name=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
+  const ask=page.getByRole('dialog',{name:'Leave without saving the move?'});
+  await nav('Jobs');
+  await ask.waitFor({timeout:4000});
+  await picture(page,'move-leave.png');
+  assert.equal(await ask.getByRole('button',{name:'Keep editing'}).evaluate(e=>e===document.activeElement),true);
+  await page.keyboard.press('Enter');
+  assert.equal(await save.count(),1,'the move is still pending');
+  await nav('Map');
+  assert.equal(await ask.count(),0,'staying on the Map asks nothing');
+  await nav('Jobs');await ask.getByRole('button',{name:'Discard changes'}).click();
+  await page.locator('.jobs-page').waitFor();
+  await nav('Map');await page.locator('.map-site').first().waitFor();
+  assert.equal(await save.count(),0);
+  await nav('Jobs');
+  await page.locator('.jobs-page').waitFor();
+  await context.close();
+ }
  assert.deepEqual(errors,[],'page errors');
  assert.deepEqual(offOrigin,[],'requests that left the origin');
  console.log('App notes browser checks passed.');

@@ -323,6 +323,107 @@ try{
   for(const dir of await page.locator('.map-gname').evaluateAll(list=>list.map(e=>e.getAttribute('dir'))))assert.equal(dir,'auto','group names follow the text direction');
   await context.close();
  }
+ {
+  const mock=createMock(),stamped='2026-12-01T00:00:00.000Z';
+  mock.groups=[{id:'g-media',name:'Media',siteIds:[ids.photos,ids.media],updatedAt:stamped},{id:'g-client',name:'Client A',siteIds:[ids.shop,ids.shopDb,ids.blog],updatedAt:stamped}];
+  const keptOn={photos:'t-media',media:'t-media',shop:'t-client',blog:'t-client',wiki:'t-client'};
+  const sites=baseSites().map(s=>{const key=Object.keys(ids).find(k=>ids[k]===s.id);return keptOn[key]?{...s,storage:{mainTargetId:keptOn[key]}}:s});
+  const storage={activeTargetId:'t-media',targets:[{id:'t-media',name:'disk-media',kind:'local',status:'connected'},{id:'t-client',name:'disk-clientside',kind:'local',status:'connected'}]};
+  const alerts={nodes:[{id:'c-media',name:'ops-media',provider:'ntfy'},{id:'c-client',name:'clientside-mail',provider:'ntfy'}],rules:[{id:'r1',channelId:'c-media',sourceKind:'site',sourceId:ids.photos,events:[],enabled:true},{id:'r2',channelId:'c-client',sourceKind:'site',sourceId:ids.shop,events:[],enabled:true},{id:'r3',channelId:'c-client',sourceKind:'server',sourceId:'b',events:[],enabled:true}]};
+  const domains=sites.map(s=>({domain:s.config.domains[0],siteId:s.id,serverId:s.serverId}));
+  const {context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin,sites,storage,alerts,domains});
+  await page.locator('.map-gframe').first().waitFor();
+  await page.getByLabel('Show group').selectOption('g-media');
+  const others=['wiki','shop','blog','server-b','Client A','disk-clientside','clientside-mail'];
+  const exported=async()=>{
+   await page.getByRole('button',{name:'More map actions'}).click();
+   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]);
+   const raw=await (await import('node:fs/promises')).readFile(await download.path(),'utf8');
+   return decodeURIComponent(raw);
+  };
+  for(const [layer,present] of [['Apps',['photos','media']],['Backups',['photos','media','disk-media']],['Domains',['photos','media','photos.example.invalid']],['Alerts',['photos','media','ops-media']]]){
+   await page.getByRole('radio',{name:layer,exact:true}).check();
+   await page.locator('.map-site').first().waitFor();
+   const svg=await exported();
+   for(const name of others)assert.ok(!svg.includes(name),layer+': the filtered export names '+name);
+   for(const name of [...present,'Media','server-a','2 apps'])assert.ok(svg.includes(name),layer+': the filtered export keeps '+name);
+   assert.ok(!svg.includes('5 apps'),layer+': the server counts only the exported apps');
+  }
+  await page.getByRole('button',{name:'More map actions'}).click();
+  await page.locator('.overflow-menu-note',{hasText:'Export saves only the Media group'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('radio',{name:'Apps',exact:true}).check();
+  await page.getByRole('button',{name:'Group menu for Media'}).click();await page.getByRole('menuitem',{name:'Collapse group'}).click();
+  await page.locator('.map-gcollapsed').waitFor();
+  const shut=await exported();
+  for(const name of [...others,'photos'])assert.ok(!shut.includes(name),'collapsed: the filtered export names '+name);
+  assert.ok(shut.includes('2 apps, collapsed')&&shut.includes('Media'));
+  await page.getByLabel('Show group').selectOption('none');
+  const loose=await exported();
+  for(const name of ['photos','media','shop','blog','server-b','Client A','Media'])assert.ok(!loose.includes('>'+name)&&!loose.includes(name+'.example'),'not in a group: the export names '+name);
+  assert.ok(loose.includes('>wiki<'));
+  await context.close();
+ }
+ {
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin});
+  await page.locator('.map-gframe').first().waitFor();
+  const gone=name=>{mock.groups=mock.groups.filter(g=>g.name!==name)},frame=name=>page.getByRole('group',{name:new RegExp('^Group '+name+',')});
+  gone('Client A');
+  await page.getByRole('button',{name:'Group menu for Client A'}).click();await page.getByRole('menuitem',{name:'Rename group'}).click();
+  const dialog=page.getByRole('dialog',{name:'Rename group'});
+  await dialog.getByLabel('Group name').fill('Client B');await dialog.getByRole('button',{name:'Save name'}).click();
+  await page.locator('.map-live').getByText('That group was already removed.').waitFor({timeout:5000});
+  await frame('Client A').waitFor({state:'detached'});
+  assert.equal(await page.getByRole('dialog').count(),0);
+  mock.groups=createMock().groups;
+  await page.getByRole('button',{name:'Refresh dashboard'}).click();
+  await frame('Client A').waitFor({timeout:5000});
+  gone('Client A');
+  await page.getByRole('button',{name:'Group menu for Client A'}).click();await page.getByRole('menuitem',{name:'Remove group'}).click();
+  await page.locator('.map-live').getByText('That group was already removed.').waitFor({timeout:5000});
+  await frame('Client A').waitFor({state:'detached'});
+  gone('Media');
+  await page.getByRole('button',{name:'Refresh dashboard'}).click();
+  await frame('Media').waitFor({state:'detached',timeout:5000});
+  await context.close();
+ }
+ for(const [scheme,width,height] of [['light',1280,1100],['dark',390,844]]){
+  const mock=createMock();mock.listFails=true;
+  const {context,page}=await openMap(browser,mock,{scheme,width,height,errors:[],offOrigin});
+  const message=page.getByRole('alert').filter({hasText:'Groups could not be loaded.'});
+  await message.waitFor({timeout:5000});
+  await picture(page,`groups-failed-${width}-${scheme}.png`);
+  await noOverflow(page,'groups failed '+width);
+  const retry=message.getByRole('button',{name:'Try again'});
+  await retry.focus();
+  mock.listFails=false;await page.keyboard.press('Enter');
+  await message.waitFor({state:'detached'});
+  await page.locator(width<900?'.map-list-sub':'.map-gframe').first().waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement===document.body),false,'focus stays on the page after Try again');
+  mock.listFails=true;
+  await page.getByRole('button',{name:'Refresh dashboard'}).click();
+  await message.waitFor({timeout:5000});
+  assert.ok(await page.locator(width<900?'.map-list-sub':'.map-gframe').count()>0,'groups already loaded stay');
+  await context.close();
+ }
+ {
+  const mock=createMock(),backups=[{id:'bk1',siteId:ids.photos,capturedAt:new Date().toISOString(),size:1024}];
+  const {context,page}=await openMap(browser,mock,{role:'operator',height:1300,errors,offOrigin,backups,storage:{targets:[]}});
+  await page.locator('.map-site').first().waitFor();
+  const open=async id=>{await page.locator(`.map-site[data-site="${id}"]`).focus();await page.keyboard.press('Enter');return page.locator('.map-panel')};
+  let panel=await open(ids.photos);
+  const value=async()=>panel.locator('.map-defs > div',{hasText:'Backup storage'}).locator('dd').textContent();
+  assert.equal(await value(),'Only administrators can see where');
+  await picture(page,'operator-storage-panel.png');
+  await page.keyboard.press('Escape');
+  panel=await open(ids.wiki);
+  assert.equal(await value(),'Not backed up yet');
+  await page.keyboard.press('Escape');
+  await page.getByRole('radio',{name:'Backups',exact:true}).check();
+  await page.getByText('Backups layer: each app shows its last backup. Only administrators can see where backups are kept.').waitFor();
+  assert.equal(await page.getByText('Lines go to where the backup is kept.').count(),0);
+  await context.close();
+ }
  assert.deepEqual(errors,[],'page errors');
  assert.deepEqual(offOrigin,[],'requests that left the origin');
  console.log('Map groups browser checks passed.');

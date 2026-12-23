@@ -700,4 +700,14 @@ export const GRID=16;
 export const snapToGrid=v=>Math.round(v/GRID)*GRID||0;
 const HOME_PAD=16;
 export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-size*k)/2;return free>=0?free:l.custom?0:HOME_PAD};return {x:mid(w,l.width)-l.x0*k,y:mid(h,l.height)-l.y0*k}};
+const outside=(at,size,room)=>at<0||at+size>room;
+export const serverInView=(l,t,w,h)=>{
+ const b=l.servers[0]?.block;
+ return !b||l.x0<0||l.y0<0||(!outside(t.x+b.x*t.k,b.w*t.k,w)&&!outside(t.y+b.y*t.k,b.h*t.k,h));
+};
+export const keepServerInView=(l,t,w,h)=>{
+ if(serverInView(l,t,w,h))return t;
+ const b=l.servers[0].block;
+ return {k:t.k,x:outside(t.x+b.x*t.k,b.w*t.k,w)?w/2-(b.x+b.w/2)*t.k:t.x,y:outside(t.y+b.y*t.k,b.h*t.k,h)?h/2-(b.y+b.h/2)*t.k:t.y};
+};
 export const clippedIn=(l,t,w,h)=>t.x+l.x0*t.k<-2||t.y+l.y0*t.k<-2||t.x+(l.x0+l.width)*t.k>w+2||t.y+(l.y0+l.height)*t.k>h+2;

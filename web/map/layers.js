@@ -6,6 +6,7 @@ export const NOTES={
  domains:'Domains layer: each domain is drawn to the server it points at.',
  alerts:'Alerts layer: alert channels and the lines that feed them.',
 };
+export const layerNoteText=(layer,seesStorage)=>layer==='backups'&&!seesStorage?'Backups layer: each app shows its last backup. Only administrators can see where backups are kept.':NOTES[layer];
 const NONE={channels:[],rules:[]};
 const layerKey=userId=>'docknest-map-layer:'+(userId||'');
 const legacyKey=userId=>'docknest-map-domains:'+(userId||'');

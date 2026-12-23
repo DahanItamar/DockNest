@@ -70,6 +70,31 @@ try{
   }
   await context.close();
  }
+ {
+  const huge=Array.from({length:128},(_,i)=>({id:id(i+100),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  for(const [width,height,list] of [[1280,900,huge],[390,844,huge],[1280,900,sites.slice(0,4)]]){
+   const mock=createMock();mock.groups=[];
+   const {context,page}=await openMap(browser,mock,{width,height,sites:list,errors,offOrigin});
+   const narrow=width<900,first=narrow?page.locator('.map-list-head').first():page.locator('.map-server').first();
+   await first.waitFor();
+   const seen=async when=>{
+    const view=narrow?{x:0,y:0,width,height}:await page.locator('.map-viewport').boundingBox(),box=await first.boundingBox();
+    assert.ok(box.x>=view.x&&box.y>=view.y&&box.x+box.width<=view.x+view.width&&box.y+box.height<=view.y+view.height,`${list.length} apps ${width} ${when}: the first server is in view (${Math.round(box.x-view.x)}, ${Math.round(box.y-view.y)})`);
+   };
+   await seen('at first');
+   if(!narrow){
+    assert.ok(await scaleOf(page)>=0.64,'readable zoom');
+    await page.getByRole('button',{name:'Fit to screen'}).click();await seen('after Fit to screen');
+    assert.ok(await scaleOf(page)>=0.64,'readable zoom after fit');
+    if(list.length===4){
+     const b=await nodes(page),view=await page.locator('.map-viewport').boundingBox();
+     assert.ok(b.every(x=>inside(x,view)),'a small map still fits completely');
+    }
+   }
+   if(shots)await page.screenshot({path:path.join(shots,`map-first-server-${list.length}-${width}.png`)});
+   await context.close();
+  }
+ }
 }finally{await browser.close()}
 assert.deepEqual(errors,[],'no page errors');
 assert.deepEqual(offOrigin,[],'no off-origin requests');
