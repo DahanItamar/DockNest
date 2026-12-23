@@ -2,7 +2,6 @@ import { db, audit, transaction } from '../db.js';
 import { PACKAGE_CHECK_METHOD, mainRemoved } from '../artifact-journal.js';
 import { applyIntegrityOutcome } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
-import { claimableInstall } from '../installs.js';
 import { CLAIMABLE_LAUNCH_SQL } from '../launches/claim.js';
 import { selfBackupDue } from '../self-backup.js';
 import { deploymentHeld } from '../deployment-hold.js';
@@ -20,13 +19,14 @@ const copiesOf = backupId => db.prepare("SELECT target_id,path,'copy' AS role FR
 const filesOf = backup => mainRemoved(backup.id) ? copiesOf(backup.id) : [{ target_id: targetIdOfPath(backup.path), path: backup.path, role: 'main' }];
 const free = file => !/^(s3|rclone):/.test(file.path);
 
+const otherWorkWaits = () => claimableJobExists() || selfBackupDue() || Boolean(db.prepare("SELECT 1 FROM server_installs WHERE status='queued'").get() || db.prepare(CLAIMABLE_LAUNCH_SQL).get());
 function remember(backupId, change) {
   const state = saved(KEY), known = new Set(cleared().map(row => row.id));
   const next = Object.fromEntries(Object.entries({ ...state, [backupId]: { ...state[backupId], ...change } }).filter(([id]) => known.has(id)));
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(KEY, JSON.stringify(next));
 }
 export function claimVerificationRepair(at = checkHooks.now()) {
-  if (deploymentHeld(db)) return null;
+  if (deploymentHeld(db) || otherWorkWaits()) return null;
   const state = saved(KEY);
   const backup = cleared().find(row => row.parent_verified !== 0 && (state[row.id]?.next ?? 0) <= at && (state[row.id]?.reads ?? 0) < MAX_READS && filesOf(row).some(free));
   if (!backup) return null;
@@ -55,7 +55,6 @@ function settle(backup, file, state) {
     if (dependents.length) report(backup, file, 'chain_broken', { dependents: dependents.length });
   });
 }
-const otherWorkWaits = () => claimableJobExists() || selfBackupDue() || Boolean(claimableInstall() || db.prepare(CLAIMABLE_LAUNCH_SQL).get());
 export async function executeVerificationRepair(backup, { active = () => true } = {}) {
   if (!chainSound(backup.id)) return { state: 'skipped' };
   const controller = new AbortController(), states = [];

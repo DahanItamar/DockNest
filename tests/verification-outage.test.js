@@ -299,8 +299,9 @@ test('reading a package stops at once when a job is waiting or DockNest stops, a
     clearedByOldRelease(backupId);
     let item = repair.claimVerificationRepair();
     assert.equal((await repair.executeVerificationRepair(item, { active: () => false })).state, 'pending');
-    const job = engine.enqueueBackup(app.siteId, 'fixture');
     item = repair.claimVerificationRepair(Date.now() + 3600_000);
+    const job = engine.enqueueBackup(app.siteId, 'fixture');
+    assert.equal(repair.claimVerificationRepair(Date.now() + 86_400_000), null, 'no read starts while a job waits');
     assert.equal((await repair.executeVerificationRepair(item)).state, 'pending');
     assert.deepEqual(verified([backupId]), [0]);
     db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(job.id);
@@ -331,8 +332,9 @@ test('a backup or a self backup that becomes due during a repair stops the read,
     assert.deepEqual(seen, ['due', 'pending', 'backup']);
     db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(app.siteId);
     db.prepare("INSERT INTO settings(key,value) VALUES('self_backup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{}');
+    const item = repair.claimVerificationRepair(Date.now() + 3600_000);
     db.prepare("INSERT INTO manager_backups(id,status,created_at) VALUES('kit','queued',?)").run(stamp());
-    assert.equal((await repair.executeVerificationRepair(repair.claimVerificationRepair(Date.now() + 3600_000))).state, 'pending', 'a self backup goes first');
+    assert.equal((await repair.executeVerificationRepair(item)).state, 'pending', 'a self backup goes first');
     db.prepare("DELETE FROM manager_backups WHERE id='kit'").run(); db.prepare("DELETE FROM settings WHERE key='self_backup'").run();
   });
   forget(app);
