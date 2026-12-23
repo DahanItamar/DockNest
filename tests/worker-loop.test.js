@@ -189,7 +189,24 @@ test('an error in a copy still ends the loop, and a drain signal stops the ticks
  slow.tick=()=>{if(stopping)late++;};slow.claimCopy=()=>({id:'slow'});slow.tickMs=5;
  slow.executeCopy=async()=>{stopping=true;await new Promise(done=>setTimeout(done,40));finished=true;};
  await runWorkerLoop(slow);assert.deepEqual([finished,late],[true,0]);
- const broken=loopSteps(()=>true,async()=>{}).steps;let copying=false;broken.tickMs=5;broken.tick=()=>{if(copying)throw new Error('tick failed');};
- broken.claimCopy=()=>({id:'slow'});broken.executeCopy=async()=>{copying=true;await new Promise(done=>setTimeout(done,40));};
- await assert.rejects(runWorkerLoop(broken),/tick failed/,'a failing tick ends the loop as it does between jobs');
+});
+test('one failed tick during a copy is tried again; an error that repeats ends the loop after the copy',async()=>{
+ const run=async failing=>{
+  let stopping=false,copying=false,ticks=0,finished=false;const {steps}=loopSteps(()=>!stopping,async()=>{});steps.tickMs=5;
+  steps.tick=()=>{if(copying&&failing(++ticks))throw new Error('database is locked');};
+  steps.claimCopy=()=>({id:'slow'});steps.executeCopy=async()=>{copying=true;await new Promise(done=>setTimeout(done,150));copying=false;finished=true;stopping=true;};
+  const error=await runWorkerLoop(steps).then(()=>null,caught=>caught.message);
+  return {error,ticks,finished};
+ };
+ const once=await run(tick=>tick===1);assert.deepEqual([once.error,once.finished],[null,true]);assert.ok(once.ticks>3,'the ticks go on');
+ const apart=await run(tick=>tick%2===1);assert.equal(apart.error,null,'failures with good ticks in between do not add up');
+ const always=await run(()=>true);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
+});
+test('the schedule keeps ticking while a job, a Self Backup or a kit check runs, also with one job at a time',async()=>{
+ for(const kind of ['Job','SelfBackup','KitCheck']){
+  let stopping=false,ran=false,ticks=0;const {steps}=loopSteps(()=>!stopping,async()=>{});steps.tickMs=5;steps.tick=()=>{if(ran)ticks++;};
+  steps['claim'+kind]=()=>ran?null:(ran=true,{id:'long'});
+  steps['execute'+kind]=async()=>{await new Promise(done=>setTimeout(done,60));stopping=true;};
+  await runWorkerLoop(steps);assert.ok(ticks>=2,kind);
+ }
 });

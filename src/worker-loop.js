@@ -1,9 +1,15 @@
 export const MAINTENANCE_OVERDUE_MS=3600000;
+const FAILED_TICKS=3;
 export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,claimRepair,executeRepair,maxJobs=()=>1,tickMs=3000}){
  const lanes=new Set();let failure=null;
  const start=work=>{const lane=(async()=>work())().catch(error=>{failure??={error};}).finally(()=>lanes.delete(lane));lanes.add(lane);};
  const ticking=async work=>{
-  const timer=setInterval(()=>{try{if(!failure&&active())tick();}catch(error){failure??={error};}},tickMs);
+  let failed=0;
+  const timer=setInterval(()=>{
+   if(failure)return;
+   try{if(active())tick();failed=0;}
+   catch(error){if(++failed>=FAILED_TICKS)failure={error};else console.error('The schedule could not be checked while other work runs; it is tried again.');}
+  },tickMs);
   try{await work();}finally{clearInterval(timer);}
  };
  const claimLane=()=>{
@@ -16,19 +22,19 @@ export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true
  };
  try{
   while(active()&&!failure){
-   if(lanes.size&&(maintenanceOverdue()||selfBackupDue())){await Promise.all(lanes);continue;}
+   if(lanes.size&&(maintenanceOverdue()||selfBackupDue())){await ticking(()=>Promise.all(lanes));continue;}
    if(!lanes.size){await maintain();if(!active())break;}
    tick();
    if(!active())break;
    if(!lanes.size){
     const managerJob=claimSelfBackup();
-    if(managerJob){await executeSelfBackup(managerJob);continue;}
+    if(managerJob){await ticking(()=>executeSelfBackup(managerJob));continue;}
     if(!active())break;
     const kitCheck=claimKitCheck?.();
-    if(kitCheck){await executeKitCheck(kitCheck);continue;}
+    if(kitCheck){await ticking(()=>executeKitCheck(kitCheck));continue;}
    }
    const work=lanes.size<maxJobs()?claimLane():null;
-   if(work){start(work);if(lanes.size>=maxJobs())await Promise.race(lanes);continue;}
+   if(work){start(work);if(lanes.size>=maxJobs())await ticking(()=>Promise.race(lanes));continue;}
    if(lanes.size){await Promise.race([...lanes,idle()]);continue;}
    const copy=active()?claimCopy?.():null;
    if(copy){await ticking(()=>executeCopy(copy));continue;}
