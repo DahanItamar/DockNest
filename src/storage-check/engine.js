@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { COPY_ERRORS, mainRemoved } from '../artifact-journal.js';
-import { verifyEncrypted, applyIntegrityOutcome, DAMAGED_ERROR } from '../engine.js';
+import { applyIntegrityOutcome, failCopyFile, goodPath, mainRemoved } from '../artifact-journal.js';
+import { verifyEncrypted, DAMAGED_ERROR } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { targetIdOfPath, targetSummary } from '../site-storage.js';
@@ -154,7 +154,7 @@ export async function outcome(item, signal) {
   }
 }
 export function chainSound(backupId) {
-  try { return verifyChainLinks(loadChain(backupId)).every(member => member.id === backupId || member.verified === 1); } catch { return false; }
+  try { return verifyChainLinks(loadChain(backupId)).every(member => member.id === backupId || goodPath(member)); } catch { return false; }
 }
 const itemKey = item => [item.run_id, item.backup_id, item.target_id];
 function unrecoverable(item) {
@@ -166,7 +166,6 @@ function unrecoverable(item) {
   applyIntegrityOutcome({ failed: removed ? [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] : [], dependents, origin: 'the storage check' });
   if (dependents.length) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, code: 'chain_broken', dependents: dependents.length });
 }
-export const failCopyFile = (backupId, targetId, state, at) => db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], state, state, iso(at), backupId, targetId);
 const presentOn = (runId, targetId) => Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND target_id=? AND state IN ('passed','damaged') LIMIT 1").get(runId, targetId));
 const sameAsBefore = (item, state) => db.prepare("SELECT state FROM storage_check_items WHERE backup_id=? AND target_id=? AND role=? AND run_id<>? AND state IN ('passed','damaged','missing') ORDER BY checked_at DESC LIMIT 1").get(item.backup_id, item.target_id, item.role, item.run_id)?.state === state;
 function consequences(item, state, at) {

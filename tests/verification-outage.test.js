@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, mkdir, rm, rename, readFile, copyFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, rm, rename as renameOnce, readFile, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -26,9 +26,14 @@ const { folderReads } = await import('../src/storage/folder.js');
 const check = await import('../src/storage-check/engine.js');
 const { storageCheckView } = await import('../src/storage-check/views.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
+const { maintainCopies } = await import('../src/backup-copies.js');
+const { planLimit } = await import('../src/storage-limit.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-outage' }), sftp = await startSftpFixture();
 after(async () => { await s3.close(); await sftp.close?.(); db.close(); await rm(root, { recursive: true, force: true }); });
 
+async function rename(from, to, tries = 40) {
+  for (;;) try { return await renameOnce(from, to); } catch (error) { if (!['EPERM', 'EBUSY'].includes(error.code) || !--tries) throw error; await new Promise(done => setTimeout(done, 50)); }
+}
 const METHOD = 'startup published package existence and size check unavailable or failed';
 const stamp = () => new Date().toISOString();
 function target({ host = 'local', port = 443, username = '', hostKey = '', authType, credential = '{}', mode, settings }) {
@@ -83,7 +88,7 @@ async function copyTo(backupId, targetId) {
   const file = `folder:${targetId}:${keyOf(backupId)}`, bytes = [];
   for await (const chunk of await storage.openRead(pathOf(backupId))) bytes.push(chunk);
   await storage.makeDirectory(file.slice(0, file.lastIndexOf('/')));
-  const output = await storage.openWrite(file); await new Promise((done, fail) => output.on('error', fail).end(Buffer.concat(bytes), done));
+  const output = await storage.openWrite(file); await new Promise((done, fail) => output.on('error', fail).on('close', done).end(Buffer.concat(bytes)));
   db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,file_owned,created_at,updated_at) VALUES(?,?,?,'verified',?,1,?,?)").run(backupId, targetId, file, stamp(), stamp(), stamp());
   return file;
 }
@@ -154,7 +159,7 @@ test('a missing or resized file on a reachable destination still fails, and is w
   for (let round = 0; round < 3; round++) assert.equal((await cycle()).pending, 2);
   assert.deepEqual(verified([good, gone, resized]), [1, 0, 0]);
   assert.deepEqual([good, gone, resized].map(failures), [0, 1, 1]);
-  assert.deepEqual([good, gone, resized].map(reviews), [0, 1, 1]);
+  assert.deepEqual([[good, gone, resized].map(reviews), damage(resized)], [[0, 1, 0], ['damaged main']]);
   assert.equal(backupVerification(gone).integrity.status, 'failed');
   forget(app);
 });
@@ -467,5 +472,162 @@ test('when every backup on a reachable storage is missing, the Storage page and 
   for (const [file, content] of kept) sftp.files.set(file, content);
   await save();
   assert.equal(attention().targets[id], undefined);
+  forget(app);
+});
+
+const plannable = async backupId => { try { await engine.uploadBackupTo({ id: 'srv' }, backupId, 'plan', { prepare: () => { throw new Error('ready'); } }); } catch (error) { return error.message === 'ready'; } return false; };
+const damage = backupId => db.prepare("SELECT json_extract(detail,'$.code') AS code,json_extract(detail,'$.role') AS role FROM audit_events WHERE action='backup.damaged' AND target=? ORDER BY rowid").all(backupId).map(row => [row.code, row.role].filter(Boolean).join(' '));
+async function chainWithCopy(name) {
+  const main = await folderTarget(name + '-main'), away = await folderTarget(name + '-copy'), app = site(main.id);
+  const base = await publish(app, { chain: { id: name, position: 0 } }), child = await publish(app, { chain: { id: name, position: 1, parent: base } }), tip = await publish(app, { chain: { id: name, position: 2, parent: child } });
+  await copyTo(base, away.id); await spoil(diskFile(main.disk, base));
+  return { main, away, app, base, child, tip };
+}
+
+test('a manual check of an incremental passes when the damaged base has a good copy, and restore agrees', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('scrub-child');
+  const job = await scrub(child);
+  assert.deepEqual([job.status, job.error], ['completed', null]);
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1]);
+  assert.deepEqual([await plannable(child), await plannable(tip)], [true, true]);
+  assert.deepEqual(damage(base), ['damaged main'], 'the damaged main file is reported');
+  await scrub(child);
+  assert.deepEqual([verified([base, child, tip]), damage(base)], [[0, 1, 1], ['damaged main']], 'a second check says nothing new');
+  await spoil(diskFile(away.disk, base));
+  assert.equal((await scrub(child)).status, 'failed');
+  assert.deepEqual(verified([base, child, tip]), [0, 0, 0], 'no good file of the base is left');
+  assert.equal(copyState(base, away.id).status, 'gave_up');
+  assert.deepEqual([await plannable(child), await plannable(tip)], [false, false]);
+  forget(app);
+});
+
+test('a manual check of a damaged base with a good copy fails the base alone; without a good copy the backups that build on it fail too', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('scrub-base');
+  const job = await scrub(base);
+  assert.deepEqual([job.status, job.error], ['failed', 'The main file of this backup is damaged. Its copy on another storage is good, and a restore uses that copy.']);
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1]);
+  assert.equal(JSON.parse(job.details).chainBroken, undefined);
+  assert.deepEqual([await plannable(base), await plannable(tip)], [true, true]);
+  await spoil(diskFile(away.disk, base));
+  assert.match((await scrub(base)).error, /^Package integrity could not be verified/);
+  assert.deepEqual(verified([base, child, tip]), [0, 0, 0]);
+  forget(app);
+});
+
+test('an incremental that was marked failed because of its base is verified again by Check now, a manual check and the repair once a good copy of the base exists', async () => {
+  const { app, base, child, tip } = await chainWithCopy('dead-end');
+  const mark = () => { journal.applyIntegrityOutcome({ failed: [{ id: base, method: 'full package authentication unavailable or failed' }], dependents: [tip, child], origin: 'the scrub of ' + base }); };
+  mark();
+  check.startRun('manual', 'fixture');
+  for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+  check.tickStorageCheck();
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1], 'Check now');
+  mark();
+  assert.equal((await scrub(tip)).status, 'completed');
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1], 'manual check');
+  clearedByOldRelease(child, tip);
+  assert.deepEqual(await repairAll(), [[child, 'passed'], [tip, 'passed']]);
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1], 'repair');
+  assert.equal(await plannable(tip), true);
+  forget(app);
+});
+
+test('when the storage of the only copy is away, a manual check records the damaged main file and leaves the rest alone', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('copy-away');
+  await rename(away.disk, away.disk + '-off');
+  const job = await scrub(child);
+  assert.deepEqual([job.status, job.error], ['failed', 'A file that this backup needs is damaged, and DockNest could not read another one. Check the storage destinations on the Storage page, then run the check again.']);
+  assert.deepEqual([verified([base, child, tip]), failures(child), copyState(base, away.id).status], [[0, 1, 1], 0, 'verified']);
+  await rename(away.disk + '-off', away.disk);
+  assert.equal((await scrub(child)).status, 'completed');
+  forget(app);
+});
+
+test('when the last good copy of a damaged base is removed, the backups that build on it are no longer shown as verified', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('copy-removed');
+  await scrub(base);
+  assert.deepEqual(verified([base, child, tip]), [0, 1, 1]);
+  db.prepare("UPDATE backup_copies SET delete_state='pending' WHERE backup_id=? AND target_id=?").run(base, away.id);
+  await maintainCopies();
+  assert.equal(copyState(base, away.id).status, 'deleted');
+  assert.deepEqual([verified([base, child, tip]), await plannable(tip)], [[0, 0, 0], false]);
+  assert.ok(damage(base).includes('chain_broken'));
+  forget(app);
+});
+
+test('a space limit never removes the last good copy of a damaged base that other backups need', async () => {
+  const { away, app, base } = await chainWithCopy('copy-limit'), newer = await publish(app);
+  await copyTo(newer, away.id);
+  const planned = () => planLimit(away.id, 1).units.flatMap(unit => unit.steps.map(step => step.backupId));
+  assert.deepEqual(planned(), [base], 'a healthy base does not need its copy');
+  await scrub(base);
+  assert.deepEqual(planned(), []);
+  forget(app);
+});
+
+test('a read error on one file of a reachable storage is named as such, not as storage that is away', async () => {
+  const { disk, id } = await folderTarget('bad-sector'), app = site(id), [first, second] = [await publish(app), await publish(app)], real = folderReads.stat;
+  folderReads.stat = async value => { if (value === diskFile(disk, first)) throw Object.assign(new Error('i/o error, read'), { code: 'EIO' }); return real(value); };
+  let job;
+  try { job = await scrub(first); } finally { folderReads.stat = real; }
+  assert.deepEqual([job.status, job.error], ['failed', 'DockNest could not read a file of this backup, although its storage can be reached. The backup keeps its earlier result. The disk may have a problem: check it, then run the check again.']);
+  assert.deepEqual([verified([first, second]), failures(first)], [[1, 1], 0]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='backup.scrub.unreadable' AND target=?").get(first).n, 1);
+  forget(app);
+});
+
+test('a file with another size is damaged: recorded once with the normal alert, without a download, also on S3 and for backups an older release cleared', async () => {
+  const bucket = s3Target(), app = site(bucket), [base, old] = [await publish(app, { chain: { id: 'sizes', position: 0 } }), await publish(app)];
+  const next = await publish(app, { chain: { id: 'sizes', position: 1, parent: base } });
+  clearedByOldRelease(old);
+  for (const backupId of [base, old]) { const key = [...s3.objects.keys()].find(item => pathOf(backupId).endsWith(item.split('/').at(-1))), object = s3.objects.get(key); s3.objects.set(key, object.body ? { ...object, body: object.body.subarray(0, 100) } : object.subarray(0, 100)); }
+  s3.requests.length = 0;
+  for (let round = 0; round < 3; round++) await cycle();
+  assert.equal(s3.requests.filter(request => request.method === 'GET' && pathOf(base).endsWith(String(request.path ?? request.url).split('?')[0].split('/').at(-1))).length, 0, 'nothing is downloaded');
+  assert.deepEqual(verified([base, old, next]), [0, 0, 0]);
+  assert.deepEqual([damage(base), damage(old)], [['damaged main', 'chain_broken'], ['damaged main']]);
+  assert.notEqual(backupVerification(old).integrity.method, METHOD);
+  assert.equal(attention().targets[bucket], undefined, 'a proven loss does not ask for another check');
+  forget(app);
+});
+
+test('a resized copy that stands in for a removed main file is recorded on that copy, and a second copy keeps the backup', async () => {
+  const main = await folderTarget('resized-main'), one = await folderTarget('resized-one'), two = await folderTarget('resized-two'), app = site(main.id), backupId = await publish(app);
+  await copyTo(backupId, two.id); await copyTo(backupId, one.id); await removeMain(backupId);
+  await writeFile(diskFile(one.disk, backupId), 'short');
+  await cycle();
+  assert.deepEqual([verified([backupId]), copyState(backupId, one.id).status, copyState(backupId, two.id).status], [[1], 'gave_up', 'verified']);
+  await writeFile(diskFile(two.disk, backupId), 'short');
+  await cycle();
+  assert.deepEqual([verified([backupId]), copyState(backupId, two.id).status], [[0], 'gave_up']);
+  assert.equal(attention().targets[main.id], undefined);
+  forget(app);
+});
+
+test('a queued install that cannot start does not stop the repair; one that can start goes first', async () => {
+  const { id } = await folderTarget('install-held'), app = site(id), backupId = await publish(app);
+  clearedByOldRelease(backupId);
+  const review = randomUUID();
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(review, app.siteId, stamp());
+  db.prepare("INSERT INTO server_installs(id,server_id,package,status,stage,steps,actor,created_at) VALUES('held',?,'nginx','queued','queued','[]','fixture',?)").run(app.serverId, stamp());
+  const claimed = repair.claimVerificationRepair();
+  assert.equal(claimed?.id, backupId);
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(review);
+  assert.equal(repair.claimVerificationRepair(Date.now() + 86_400_000), null, 'the install can start now');
+  assert.equal(db.prepare("SELECT status FROM server_installs WHERE id='held'").get().status, 'queued', 'looking does not claim it');
+  db.prepare("DELETE FROM server_installs WHERE id='held'").run();
+  assert.equal((await repair.executeVerificationRepair(claimed)).state, 'passed');
+  forget(app);
+});
+
+test('when a base is missing, the backups that build on it are not shown as verified either, and all of them recover when the file is back', async () => {
+  const { disk, id } = await folderTarget('base-gone'), app = site(id);
+  const base = await publish(app, { chain: { id: 'gone', position: 0 } }), child = await publish(app, { chain: { id: 'gone', position: 1, parent: base } }), other = await publish(app);
+  await rename(diskFile(disk, base), diskFile(disk, base) + '.away');
+  await cycle();
+  assert.deepEqual([verified([base, child, other]), await plannable(child)], [[0, 0, 1], false]);
+  await rename(diskFile(disk, base) + '.away', diskFile(disk, base));
+  assert.deepEqual(await repairAll(), [[base, 'passed'], [child, 'passed']]);
+  assert.equal(await plannable(child), true);
   forget(app);
 });

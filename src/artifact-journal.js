@@ -7,7 +7,7 @@ import { COPY_DAMAGED_ERROR } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
 import { siteCopyTargets,effectiveRetention,sameLocation,copyPathFor,targetIdOfPath,targetSummary,locationOf,diskAliases } from './site-storage.js';
-import { recordChainLink,hasDependents } from './incremental.js';
+import { recordChainLink,hasDependents,dependentsOf } from './incremental.js';
 const now=()=>new Date().toISOString();
 const missing=error=>error.code==='ENOENT'||error.code===2;
 export async function fileExists(file){try{await statFile(file);return true;}catch(error){if(missing(error))return false;throw error;}}
@@ -144,7 +144,8 @@ export function forgetLostFiles(targetId,prefix,actor){
    cancelled.set(copy.target_id,(cancelled.get(copy.target_id)??0)+1);
   }
   const copiesKept=[...cancelled].map(([id,backups])=>{const name=targetSummary(id)?.name??'Removed destination',one=backups===1;return {targetId:id,targetName:name,backups,message:`Kept ${one?'the copy':backups+' copies'} on "${name}" that ${one?'was':'were'} being deleted, because ${one?'its main backup is':'their main backups are'} gone and ${one?'it':'they'} can only be restored from copies now.`};});
-  const forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(now(),targetId).changes;
+  const forgottenAt=now(),forgottenCopies=db.prepare("UPDATE backup_copies SET status='deleted',delete_state=NULL,next_attempt_at=NULL,file_owned=0,delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted'").run(forgottenAt,targetId).changes;
+  for(const backupId of copies)failStranded(backupId,{runId:'copies-'+forgottenAt,origin:'the removal of a copy'});
   for(const backupId of copies)if(db.prepare("SELECT 1 FROM backups WHERE id=? AND id IN (SELECT backup_id FROM backup_main_removed) AND NOT EXISTS(SELECT 1 FROM backup_copies WHERE backup_id=backups.id AND status='verified')").get(backupId)){dropBackupRow(backupId);dropped++;}
   const recoveryKits=db.prepare('DELETE FROM manager_backup_copies WHERE target_id=?').run(targetId).changes+db.prepare("DELETE FROM manager_backups WHERE target_id=? AND status IN ('completed','failed')").run(targetId).changes;
   const result={backupsRemoved:dropped,backupsKeptByCopy:kept,copiesRemoved:forgottenCopies,recoveryKitsRemoved:recoveryKits,...(copiesKept.length?{copiesKept}:{})};
@@ -188,6 +189,8 @@ export function packagePath(backup){
  const copy=db.prepare("SELECT path FROM backup_copies WHERE backup_id=? AND status='verified' AND (delete_state IS NULL OR delete_state='deferred') ORDER BY delete_state IS NOT NULL,verified_at DESC,target_id LIMIT 1").get(backup.id);
  return copy?.path??backup.path;
 }
+export const verifiedCopies=backupId=>db.prepare("SELECT target_id,path,delete_state FROM backup_copies WHERE backup_id=? AND status='verified' ORDER BY delete_state IS NOT NULL,verified_at DESC,target_id").all(backupId);
+export const goodPath=backup=>backup.verified===1&&!mainRemoved(backup.id)?backup.path:verifiedCopies(backup.id)[0]?.path??null;
 
 export const COPY_RETRY_MS=Object.freeze([5*60_000,30*60_000,2*3600_000]),COPY_RETRY_EVERY_MS=6*3600_000,COPY_GIVE_UP_MS=7*86400_000;
 export const COPY_ERRORS=Object.freeze({
@@ -455,6 +458,7 @@ export function markCopyDeleted(copy){
 export function settleAfterCopyRemoval(copy){
  return transaction(()=>{
   markCopyDeleted(copy);
+  failStranded(copy.backup_id,{runId:'copies-'+now(),origin:'the removal of a copy'});
   if(!db.prepare('SELECT 1 FROM backups WHERE id=?').get(copy.backup_id)||!mainRemoved(copy.backup_id))return 'kept';
   if(db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(copy.backup_id))return 'kept';
   dropBackupRow(copy.backup_id);audit('worker','backup.removed',copy.backup_id,{lastCopyOn:copy.target_id});return 'removed';
@@ -472,18 +476,47 @@ async function provenMissing(file,witness){
  if(!witness)return false;
  try{return !await fileExists(file)&&await fileExists(witness);}catch{return false;}
 }
+export const onlyFileFails=async(file,error)=>!missing(error)&&await rootState(file)==='ready';
 export async function packageGone(file,error){
  if(!missing(error)||await rootWithoutFile(file)!=='ready')return false;
  const place=storagePlace(file),others=db.prepare("SELECT a.* FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed' ORDER BY b.captured_at DESC").all().map(publishedFile).filter(other=>other!==file&&storagePlace(other)===place).slice(0,WITNESSES);
  try{for(const other of others)if(await fileExists(other))return true;}catch{return false;}
  return !others.length;
 }
+const SIZE_METHOD='the stored package has another size than the backup that was saved';
+export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin='',jobId=null}){
+ for(const {id:backupId,method} of passed){recordVerification(backupId,'integrity',{status:'passed',method},jobId);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(backupId);}
+ for(const {id:backupId,method} of failed){recordVerification(backupId,'integrity',{status:'failed',method},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(backupId);}
+ for(const dependent of dependents){recordVerification(dependent,'integrity',{status:'failed',method:'a chain link it depends on is missing or does not match, found during '+origin},jobId);db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(dependent);}
+}
+export const failCopyFile=(backupId,targetId,state,at)=>db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified'").run(COPY_ERRORS[state],state,state,new Date(at).toISOString(),backupId,targetId);
+export const notYetFailed=backupId=>Boolean(db.prepare("SELECT 1 FROM backups b LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity' WHERE b.id=? AND (b.verified=1 OR v.status='failed' AND json_extract(v.evidence,'$.method')=?)").get(backupId,PACKAGE_CHECK_METHOD));
+function failStranded(backupId,{runId,origin,jobId=null}){
+ const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);if(!backup||goodPath(backup))return;
+ const dependents=dependentsOf(backupId).filter(notYetFailed);if(!dependents.length)return;
+ applyIntegrityOutcome({dependents,origin,jobId});
+ if(runId)audit('worker','backup.damaged',backupId,{runId,siteId:backup.site_id,targetId:targetIdOfPath(backup.path),code:'chain_broken',dependents:dependents.length});
+}
+export function recordDamage(backup,{targetId,role,state='damaged',method,runId,origin,jobId=null}){
+ if(role==='copy')failCopyFile(backup.id,targetId,state,Date.now());
+ if(runId)audit('worker','backup.damaged',backup.id,{runId,siteId:backup.site_id,targetId,role,code:state});
+ if(role==='main'||mainRemoved(backup.id)&&!goodPath(backup))applyIntegrityOutcome({failed:[{id:backup.id,method}],jobId});
+ failStranded(backup.id,{runId,origin,jobId});
+}
+function failResized(operation,file,runId){
+ transaction(()=>{
+  const backup=db.prepare('SELECT * FROM backups WHERE id=? AND id NOT IN (SELECT backup_id FROM retention_operations) AND id NOT IN (SELECT backup_id FROM storage_limit_operations)').get(operation.backup_id);
+  if(!backup||!notYetFailed(backup.id)||publishedFile(operation)!==file)return;
+  recordDamage(backup,{targetId:targetIdOfPath(file),role:mainRemoved(backup.id)?'copy':'main',method:SIZE_METHOD,runId,origin:'the package check',jobId:operation.job_id});
+ });
+}
 function clearVerified(operation,file){
  transaction(()=>{
   const open=db.prepare('SELECT 1 FROM backups WHERE id=? AND verified=1 AND id NOT IN (SELECT backup_id FROM retention_operations) AND id NOT IN (SELECT backup_id FROM storage_limit_operations)').get(operation.backup_id);
   if(!open||publishedFile(operation)!==file)return;
-  db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(operation.backup_id);
-  recordVerification(operation.backup_id,'integrity',{status:'failed',method:PACKAGE_CHECK_METHOD},operation.job_id);
+  const clear=backupId=>{db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(backupId);recordVerification(backupId,'integrity',{status:'failed',method:PACKAGE_CHECK_METHOD},operation.job_id);};
+  clear(operation.backup_id);
+  if(!goodPath(db.prepare('SELECT * FROM backups WHERE id=?').get(operation.backup_id)))for(const dependent of dependentsOf(operation.backup_id))if(db.prepare('SELECT 1 FROM backups WHERE id=? AND verified=1').get(dependent))clear(dependent);
   audit('worker','publication.completed_package_review_required',operation.backup_id,{});
  });
 }
@@ -500,13 +533,13 @@ async function emptiedDestinations(absent,witnesses,unsure){
  return emptied;
 }
 async function checkCompletedPackages(){
- const witnesses=new Map(),unreachable=new Set(),unsure=new Set(),absent=[];let pending=0;
+ const runId='packages-'+now(),witnesses=new Map(),unreachable=new Set(),unsure=new Set(),absent=[];let pending=0;
  for(const operation of db.prepare("SELECT a.*,b.verified,b.created_at AS backup_created_at FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed'").all()){
   const file=publishedFile(operation),place=storagePlace(file);
-  if(unreachable.has(place)){pending++;continue;}
+  if(unreachable.has(place)||file===operation.published&&mainRemoved(operation.backup_id)){pending++;continue;}
   try{
    const {size}=await statFile(file);witnesses.set(place,file);
-   if(size!==operation.size){pending++;clearVerified(operation,file);}
+   if(size!==operation.size){pending++;failResized(operation,file,runId);}
   }catch(error){
    pending++;
    if(missing(error)&&!(notVisibleOnProvider(error)&&hiddenByClientChange(file,operation.backup_created_at)))absent.push({operation,file,place});

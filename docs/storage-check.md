@@ -40,8 +40,10 @@ Without reading the packages, DockNest also looks every few minutes whether each
 size. This works with the storage check off.
 
 - Storage that cannot be reached changes nothing. Backups stay verified, and the look is repeated later.
-- A backup stops being verified only when its file has a different size, or when it is missing while another backup on
-  the same storage is found.
+- A file with a different size is damaged. It is recorded as damaged with a "Backup damaged" alert, without a download,
+  also on S3 and cloud drives.
+- A file that is missing while another backup on the same storage is found makes the backup not verified. Backups that
+  build on it are then not verified either, unless a verified copy of it is left.
 - When the storage answers but none of its backups are on it, nothing is marked. The storage card shows **No backups
   found**, and one "Storage check couldn't run" alert is raised.
 
@@ -52,14 +54,17 @@ repairs what it can by itself:
   backups, restore tests, moves and Self Backups still start on time: the read stops for them. A backup that passes is
   verified again and the audit log shows "Backup verified again".
 - A backup that does not match is recorded as damaged and is not read again. When the main package was removed, the
-  other verified copies are tried first, and a damaged copy is marked as failed. The backups that build on a damaged
-  backup are marked only when no verified copy of it is left.
+  other verified copies are tried first, and a damaged copy is marked as failed.
 - If the storage is away, DockNest tries again after 15 minutes, then less often, at least once a day. After three
   interrupted reads of the same backup it stops trying.
 - It never downloads from S3 or a cloud drive by itself, because the provider may charge for downloads.
 
 For backups that are left, administrators see **N backups need a check** on the storage card. **Check now** there starts
 the normal storage check, which reads every backup and copy on all storage.
+
+A damaged backup that others build on does not break them while a verified copy of it is left: a restore uses that copy.
+They are marked as not verified when the last good copy is damaged or removed. This is the same for the storage check, an
+integrity check, the repair above and the restore plan.
 
 The Storage page shows a red banner and a **Damaged backups** list while a damaged or missing backup is still kept.
 For a copy, **Retry copy** makes the copy again from a good main package; the old copy is only replaced after the main
@@ -72,6 +77,7 @@ result. While a check runs, its progress updates with the rest of the page.
 Each storage destination can have an optional limit, set from the card's menu: **Space limit**. When the backups
 DockNest keeps there go over the limit, DockNest removes the oldest backups it no longer needs until they fit.
 
+- It never removes the last good copy of a damaged backup that other backups build on.
 - It never removes a pinned backup or the newest backup of an app on this storage (the newest verified one there, or
   the newest one if none is verified). A main package and a copy both count as being on the storage.
 - Incremental backups are removed as a whole chain, newest first, and only when every backup in the chain may go.
