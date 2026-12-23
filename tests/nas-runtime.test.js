@@ -136,6 +136,23 @@ test('readiness: root on Unraid with Python uses the host runtime', async () => 
   assert.equal(result.checks.find(c => c.id === 'key-persistence').status, 'ok');
 });
 
+test('readiness: a lost connection is reported as it is at every step, never as something missing on the server', async () => {
+  const lost = new Error('the connection is gone');
+  for (const options of [
+    { fake: { files: unraidFiles, python: null, docker: '27.0.3', image: fakeId, authKeys: true }, username: 'root', unraid: true, imageId: fakeId },
+    { fake: { files: { '/etc/version': 'TrueNAS-SCALE 25.10.0', midclt: 1 }, python: '3 11', docker: '28.0.1' }, username: 'truenas_admin' },
+    { fake: { files: { '/etc/synoinfo.conf': 'x=1', '/etc.defaults/VERSION': 'productversion="7.2.1"\n' }, python: '3 11', docker: '28.0.1' }, username: 'root', synology: true },
+  ]) {
+    const { fake, ...rest } = options, good = fakeRun(fake); let steps = 0;
+    await checkNas({ ...rest, run: argv => { steps++; return good.run(argv); } });
+    assert.ok(steps > 5);
+    for (let last = 0; last < steps; last++) {
+      let step = 0;
+      await assert.rejects(checkNas({ ...rest, run: async argv => { if (step++ >= last) throw lost; return good.run(argv); } }), error => error === lost, `${rest.username} step ${last}`);
+    }
+  }
+});
+
 test('readiness: sudo that needs a password fails closed with one fix and runs nothing as root', async () => {
   const fake = fakeRun({ files: { '/etc/version': 'TrueNAS-SCALE 25.10.0', midclt: 1 }, python: '3 11', docker: '28.0.1', sudoOk: false });
   const result = await checkNas({ run: fake.run, username: 'truenas_admin' });

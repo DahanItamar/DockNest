@@ -39,7 +39,8 @@ Administrators turn it on per app; operators can see the setting and the history
 Two restarts of the same container are always at least 60 seconds apart. If a restart fails, or the server could not
 be reached, DockNest tries again after those 60 seconds; each try counts toward the limit. When the connection is lost
 after the restart was sent, the history shows **Result unknown**: the restart may have run. It counts like a restart that
-ran, and DockNest tries again only if the server says that the container is still unhealthy. When a container used up
+ran, and DockNest tries again only if the server says that the container is still unhealthy. A restart that was cut off
+because DockNest itself stopped also shows **Result unknown**; that one is not tried again by itself. When a container used up
 its restarts in a window, DockNest records "Restart limit reached" once and sends one **Self-heal stopped** alert.
 Restarts resume by themselves as soon as the oldest restart is more than one window ago, if the container is still
 unhealthy then. One server watches at most 50 containers across all its apps; turning self-heal on for an app that
@@ -66,7 +67,8 @@ container if it is still unhealthy (within about 15 seconds; at the exact moment
 
 Two new events for app, server and DockNest lines on the Map:
 
-- **Container restarted**: the first restart of a container in a window (every restart is in the history).
+- **Container restarted**: the first restart of a container in a window whose result is known (every restart is in the
+  history).
 - **Self-heal stopped**: a container used up its restarts, or a watched container was recreated or removed.
 
 Existing alert lines do not get these events automatically. Add them to a line if you want them.
@@ -106,8 +108,8 @@ The watch uses one extra SSH session per server, held open while self-heal is on
 ## History
 
 Every unhealthy event, restart, failed restart, skip, limit and recovery is kept for 90 days, then deleted by the
-worker's regular maintenance. The audit log records who turned self-heal on, off or changed it, and every restart and
-"gave up" (actor `self-heal`).
+worker's regular maintenance. The audit log records who turned self-heal on, off or changed it, and every restart, restart
+with an unknown result and "gave up" (actor `self-heal`).
 
 ## Upgrading and rolling back
 

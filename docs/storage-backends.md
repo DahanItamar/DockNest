@@ -107,7 +107,8 @@ wrappers. On an append-only destination, new files are created 0400, so the acco
   DockNest records the refusal (`storage.delete_refused`) and keeps everything there from then on. The card asks the
   owner to test the destination again.
 - **An append-only destination allows deletes again.** DockNest keeps skipping deletes until a test finds it normal. That
-  test releases what retention kept, so the next retention run deletes it. It also tries each listed leftover file once.
+  test releases what retention kept, so the next retention run deletes it. It also tries each listed leftover file; when
+  the storage stops answering, the rest waits for the next test.
 - **A test fails.** The previously detected mode is unchanged.
 - **A test finds the destination broken.** Deletes are refused but files can still be changed. The destination is marked
   unverified, DockNest keeps every file there, and the card shows a warning instead of **Append-only** until a test passes.

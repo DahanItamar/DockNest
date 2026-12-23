@@ -95,13 +95,13 @@ for (const how of ['port closed', 'other host key', 'closed at sign-in', 'sign-i
   assert.match(message, how === 'other host key' ? /^The saved host key for Demo host no longer matches\./ : /^DockNest could not reach Demo host\./);
   assert.deepEqual(sent, ['cleanup-scan']);
 });
-test('an error DockNest does not know, or one the server reports, counts as sent', async () => {
+test('an error DockNest does not know counts as sent; one the server reports proves that nothing was restarted', async () => {
   const real = transport.remote;
   try {
     transport.remote = async () => { throw new Error('something new'); };
     assert.equal((await heal('answer')).event, 'restart_failed:unconfirmed');
     transport.remote = async () => { throw Object.assign(new Error('Docker did not answer'), { remoteReported: true, exitCode: 1 }); };
-    assert.equal((await heal('answer')).event, 'restart_failed:unconfirmed');
+    assert.equal((await heal('answer')).event, 'skipped:not_started');
     transport.remote = async () => { throw Object.assign(new Error('The start was not confirmed'), { remoteReported: false, exitCode: null }); };
     assert.equal((await heal('answer')).event, 'restart_failed:unconfirmed');
   } finally { transport.remote = real; }

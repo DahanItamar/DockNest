@@ -23,7 +23,7 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
   else checks.push(ok('nas-version', `${nas.kind} ${nas.version ?? ''}`.trim()));
 
   if (identity === 'sudo') {
-    const sudo = await run([...sudoPrefix(), 'true']).catch(() => ({ code: 1 }));
+    const sudo = await run([...sudoPrefix(), 'true']);
     if (sudo.code !== 0) {
       checks.push(fail('identity', `${username} cannot run sudo without a password.`, SUDO_FIX, { identity, passwordless: false }));
       return { nas, identity, ready: false, checks };
@@ -38,7 +38,7 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
   else if (!docker) checks.push(fail('runtime', 'The server has no usable Python and no Docker.', 'Install or start Docker first.'));
   else if (!isPinnedImageId(imageId)) checks.push(fail('runtime', 'This DockNest build has no helper runtime image.', 'Update DockNest to a release that includes the helper runtime.'));
   else {
-    const image = await runAsRoot([docker.binary, 'image', 'inspect', '--format', '{{.Id}}', imageId]).catch(() => ({ code: 1, stdout: '' }));
+    const image = await runAsRoot([docker.binary, 'image', 'inspect', '--format', '{{.Id}}', imageId]);
     helperRuntime = 'container';
     checks.push(image.code === 0 && String(image.stdout).trim() === imageId ? ok('runtime', 'The helper runtime image is loaded.', { helperRuntime }) : warn('runtime', 'The helper runtime image will be loaded on the first connection.', 'Nothing to do.', { helperRuntime }));
   }
@@ -49,7 +49,7 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
   const stagingBase = await stagingFacts(run, nas.kind);
   if (!stagingBase) checks.push(fail('staging', 'DockNest found no storage pool for its working folder.', 'Create a pool or volume first.'));
   else {
-    const probe = await runAsRoot(['df', '-Pk', '--', stagingBase.split('/').slice(0, 3).join('/')]).catch(() => ({ code: 1, stdout: '' }));
+    const probe = await runAsRoot(['df', '-Pk', '--', stagingBase.split('/').slice(0, 3).join('/')]);
     const free = Number(String(probe.stdout).trim().split('\n').pop()?.trim().split(/\s+/)[3]) * 1024;
     if (probe.code !== 0 || !Number.isFinite(free)) checks.push(fail('staging', `${stagingBase} could not be checked.`, 'Make sure the storage pool is online.', { stagingBase }));
     else if (free < MIN_STAGING_FREE) checks.push(fail('staging', `${stagingBase} has too little free space.`, 'Free at least 2 GB on that pool.', { stagingBase, freeBytes: free }));
@@ -57,7 +57,7 @@ export async function checkNas({ run, username = 'root', imageId = HELPER_RUNTIM
     if (nas.kind === 'unraid' && stagingBase.startsWith('/mnt/user/')) checks.push(warn('hard-links', '/mnt/user is a union of disks; hard links across disks are not kept.', 'Use a /mnt/cache path when you have a cache pool.'));
   }
   if (nas.kind === 'unraid' && identity === 'root') {
-    const kept = await run(['test', '-s', '/boot/config/ssh/root/authorized_keys']).catch(() => ({ code: 1 }));
+    const kept = await run(['test', '-s', '/boot/config/ssh/root/authorized_keys']);
     checks.push(kept.code === 0 ? ok('key-persistence', 'The SSH key survives a reboot.') : warn('key-persistence', 'The SSH key may be lost on reboot (Unraid keeps /root in RAM).', 'Add the key to /boot/config/ssh/root/authorized_keys.'));
   }
   const ready = !checks.some(check => check.status === 'fail');
