@@ -223,6 +223,11 @@ export const runbookStateSchema = `
 CREATE TABLE IF NOT EXISTS runbook_state (id INTEGER PRIMARY KEY CHECK (id = 1),digest TEXT CHECK (digest IS NULL OR length(digest) = 64),parts TEXT CHECK (parts IS NULL OR length(parts) <= 1048576),made_at TEXT,made_by TEXT CHECK (made_by IS NULL OR length(made_by) <= 64),notes TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 4000));
 CREATE TABLE IF NOT EXISTS app_login_notes (site_id TEXT PRIMARY KEY REFERENCES sites(id),sealed TEXT NOT NULL CHECK (length(sealed) <= 16384),updated_at TEXT NOT NULL,updated_by TEXT NOT NULL CHECK (length(updated_by) <= 64));
 `;
+export const maintenanceDesignsSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_logos (sha256 TEXT PRIMARY KEY CHECK (length(sha256) = 64),type TEXT NOT NULL CHECK (type IN ('image/png','image/jpeg','image/webp')),width INTEGER NOT NULL,height INTEGER NOT NULL,bytes BLOB NOT NULL CHECK (length(bytes) <= 102400),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS maintenance_designs (id TEXT PRIMARY KEY,client_id TEXT UNIQUE REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT UNIQUE REFERENCES sites(id) ON DELETE CASCADE,design TEXT NOT NULL,logo_sha256 TEXT REFERENCES maintenance_logos(sha256),updated_at TEXT NOT NULL,CHECK ((client_id IS NULL) <> (site_id IS NULL)));
+CREATE INDEX IF NOT EXISTS maintenance_designs_logo ON maintenance_designs(logo_sha256);
+`;
 export const clientReportsSchema = `
 CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),agency TEXT CHECK (agency IS NULL OR length(agency) <= 80),contact TEXT CHECK (contact IS NULL OR length(contact) <= 120),accent TEXT CHECK (accent IS NULL OR length(accent) <= 32),include TEXT NOT NULL DEFAULT '{}' CHECK (length(include) <= 512),schedule_enabled INTEGER NOT NULL DEFAULT 0 CHECK (schedule_enabled IN (0,1)),timezone TEXT NOT NULL DEFAULT 'UTC',connection_id TEXT REFERENCES connections(id) ON DELETE SET NULL,recipients TEXT NOT NULL DEFAULT '[]' CHECK (length(recipients) <= 1024),next_due_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS client_apps (client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,PRIMARY KEY (client_id,site_id));
@@ -440,6 +445,7 @@ export const migrations = [
   { version: 36, name: 'copy-file-ownership', compatible: true, up: copyFileOwnership },
   { version: 37, name: 'copy-damaged-file', compatible: true, up: copyDamagedFile },
   { version: 38, name: 'boot-recovery-servers', compatible: true, up: bootRecoveryServers },
+  { version: 41, name: 'maintenance-designs', compatible: true, up: db => db.exec(maintenanceDesignsSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;
