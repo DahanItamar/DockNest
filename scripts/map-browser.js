@@ -1029,9 +1029,9 @@ async function freeDragTest(){
  assert.ok(far[0]<-150&&far[1]<-150,'the node went left of and above 0: '+JSON.stringify([auto,far]));
  assert.ok(far[0]%16===0&&far[1]%16===0,'it still snaps to the grid');
  const vb=await viewBox(page);assert.ok(vb[0]<=far[0]&&vb[1]<=far[1],'the lines canvas grew to the left and up');
- await page.getByRole('button',{name:'Fit to screen'}).click();await inView(page,node,'Fit shows the moved node');
+ await page.getByRole('button',{name:'Fit to screen'}).click();await inView(page,page.locator('.map-server').first(),'Fit keeps the first server in view, even when a card is placed very far away');
  await reopen(page);
- assert.deepEqual(await place(node),far,'the moved node stays after a reload');await inView(page,node,'and opens in view');
+ assert.deepEqual(await place(node),far,'the moved node stays after a reload');await inView(page,page.locator('.map-server').first(),'and opens with the first server in view');
  await pickMore(page,'Tidy up');await page.waitForTimeout(150);
  assert.deepEqual(await place(node),auto,'Tidy up puts it back in the automatic layout');await neat(page,'after Tidy up');
  assert.deepEqual((await viewBox(page)).slice(0,2),[0,0],'and the canvas starts at 0 again');

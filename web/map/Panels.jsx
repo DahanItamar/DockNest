@@ -11,7 +11,7 @@ export function SidePanel({title,labelId,narrow,onClose,footer,children,icon,sub
  useEffect(()=>{if(!narrow)head.current?.focus()},[narrow,title]);
  if(narrow)return <Sheet title={title} labelId={labelId} onClose={onClose} actions={<div className="map-panel-foot">{footer||<span/>}</div>}>
   <span className="map-sheet-close"><IconButton label="Close" icon={IconX} onClick={onClose}/></span>{sub}{children}</Sheet>;
- return <aside className="map-panel" aria-labelledby={labelId} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose()}}}>
+ return <aside className="map-panel" aria-labelledby={labelId} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose()}}}>
   <div className="map-panel-head">{icon&&<span className="map-panel-icon">{icon}</span>}<h2 id={labelId} ref={head} tabIndex={-1}>{title}</h2><IconButton label="Close" icon={IconX} onClick={onClose}/></div>
   {sub&&<div className="map-panel-sub">{sub}</div>}
   <div className="map-panel-body">{children}</div>

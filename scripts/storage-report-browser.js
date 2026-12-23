@@ -211,5 +211,19 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Add storage destination' }).count(), 1);
     await context.close();
   }
+  for (const [width, height, scheme] of [[1280, 900, 'light'], [1280, 900, 'dark'], [390, 844, 'light']]) {
+    const targets = [s3Target(1, 'Cloud bucket')], report = mockReport({ targets, days: 1 });
+    const { context, page } = await openStorage({ width, height }, scheme, { report, targets });
+    const tiles = page.getByLabel('Storage report').locator('.sr-metrics .berry-metric-compact'); await tiles.first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const cut = await tiles.locator('small').evaluateAll(list => list.filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent));
+    assert.deepEqual(cut, [], `${width} ${scheme}: every summary caption is shown in full`);
+    const heights = await tiles.evaluateAll(list => list.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.y), Math.round(r.height)]; }));
+    for (const [y, h] of heights) assert.equal(h, heights.find(other => other[0] === y)[1], `${width}: cards in a row stay equal`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${width}: no sideways scroll`);
+    await page.getByLabel('Storage report').locator('.sr-metrics').screenshot({ path: join(process.env.SHOTS_DIR || directory, `storage-captions-${width}-${scheme}.png`) });
+    await context.close();
+  }
+
   console.log('Storage page passed: tiles, By app, short-history chart, no history, one destination spanning, S3 without capacity, 12-site scroll, By destination without kept-by-storage, errors, light and dark, 390 px phone.');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); }
