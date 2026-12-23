@@ -4,6 +4,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Find on the map: press / or the search button to find an app, server, backup storage, domain or group by name. The Map opens the layer or group needed to show it, and Done puts the view back as it was.
+- Need attention on the map: a button shows how many things are marked as needing attention and steps through them one by one, with the reason for each. On a phone it shows them as a list.
+
 ### Fixed
 
 - Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.
