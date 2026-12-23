@@ -418,7 +418,7 @@ class RecoveryReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d)/'none').mkdir();(pathlib.Path(d)/'none'/'enabled').write_text('')
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/',base+'/')
-        self.assertIn('Maintenance remains enabled. Turn it off with Disable & check health',str(error.exception))
+        self.assertIn('Maintenance remains enabled. Turn it off on the Maintenance page',str(error.exception))
         listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError) as error:self.verify(d,base+'/','http://127.0.0.1:%d/'%port)

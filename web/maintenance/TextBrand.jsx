@@ -2,7 +2,7 @@ import React,{useEffect,useReducer,useState} from 'react';
 import {Save,RefreshCw,Check,Folder} from '../icons.jsx';
 import {AlertPanel} from '../system.jsx';
 import {MAINTENANCE_LIMITS,maintenanceDefaults} from '../../shared/maintenance-design.js';
-import {designReach,inheritedDesign,plural} from './model.js';
+import {designReach,inheritedDesign,inheritNote,plural} from './model.js';
 import {designKey,draftReducer,emptyDraft,savedDesign,viewDraft} from './draft.js';
 import {LOGO_BYTES} from './limits.js';
 import {htmlOf,usable} from './library.js';
@@ -15,7 +15,7 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
  const [who,setWho]=useState('all'),[clientId,setClientId]=useState(clients[0]?.id??''),[siteId,setSiteId]=useState(targets[0]?.siteId??'');
  const [state,dispatch]=useReducer(draftReducer,emptyDraft),[device,setDevice]=useState('desktop'),[savedKey,setSavedKey]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const scope=who==='all'?'shared':who,target=who==='client'?clientId:who==='app'?siteId:null,key=designKey(scope,target),stored=savedDesign(designs,key);
- const inherited=who==='app'?inheritedDesign(siteId,{...designs,clients}).design:designs.shared;
+ const source=who==='app'?inheritedDesign(siteId,{...designs,clients}):{design:designs.shared,source:'shared'},inherited=source.design,follows=inheritNote(source);
  const {design:edited,dirty}=viewDraft(state,key,stored),design=edited??inherited,locked=!edited;
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty]);
  const change=changes=>{setSavedKey('');dispatch({type:'edit',key,saved:stored,changes})};
@@ -40,8 +40,8 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
  return <><section className="mt-head"><div><h2>Text and brand</h2><p>What the page says. Set it once for all apps, or for one {clients.length?'client or app':'app'}.</p></div>
    <Segment label="Text and brand for" value={who} options={[['all','All apps'],...(clients.length?[['client','One client']]:[]),...(targets.length?[['app','One app']]:[])]} onChange={next=>select(()=>setWho(next))}/></section>
   {who!=='all'&&<section className="panel mt-scope"><label className="field"><span>{who==='client'?'Client':'App'}</span><select value={target} onChange={event=>{const next=event.target.value;select(()=>who==='client'?setClientId(next):setSiteId(next))}}>{who==='client'?clients.map(item=><option key={item.id} value={item.id}>{item.name}</option>):targets.map(app=><option key={app.siteId} value={app.siteId}>{app.name}</option>)}</select></label>
-   <p>{edited?'Has its own text and brand. Changes for all apps do not reach it.':'Uses the text and brand of all apps.'}</p>
-   {edited?<button type="button" disabled={busy} onClick={stored?remove:()=>dispatch({type:'undo'})}>Use the one for all apps</button>:<button type="button" onClick={()=>dispatch({type:'create',key,from:inherited})}>Create its own</button>}</section>}
+   <p>{edited?'Has its own text and brand. Changes for all apps do not reach it.':follows.note}</p>
+   {edited?<button type="button" disabled={busy} onClick={stored?remove:()=>dispatch({type:'undo'})}>{follows.action}</button>:<button type="button" onClick={()=>dispatch({type:'create',key,from:inherited})}>Create its own</button>}</section>}
   {error&&<AlertPanel onDismiss={()=>setError('')}>{error}</AlertPanel>}
   <div className="mt-editor"><form className="panel mt-fields" onSubmit={event=>{event.preventDefault();save()}}>
     <h3>Words</h3>{field('Title','title',{maxLength:MAINTENANCE_LIMITS.title,required:true})}

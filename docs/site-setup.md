@@ -28,7 +28,7 @@ If any step fails, DockNest puts every file back and reloads nginx. The app is s
 
 ### Turn maintenance on yourself
 
-Open **Maintenance** and choose **Enable** or **Disable & check health** next to the app. Both run as a job of that app; **Jobs** shows the result. They wait for work of the same app that is running, not for other apps.
+Open **Maintenance**, pick the app and choose **Turn on** or **Turn off**. When you turn it on you can also choose a time limit. Both run as a job of that app; **Jobs** shows the result. They wait for work of the same app that is running, not for other apps.
 
 - **On** needs a page that is set up. DockNest checks that visitors get the page and that the app's health address does not show the page itself. If either check fails, it opens the app again and says why. An app that is unhealthy can still be put in maintenance.
 - **Off** checks the app's health and its public address first. If a check fails, the page stays up. The containers that ran when you turned maintenance on must run again and be healthy; a one-time container that had finished, or one you had stopped, is not needed. A container DockNest did not see then, for example because you changed its name in the app's settings, must run too, unless it is a one-time container that finished without an error. If DockNest does not know which ran (the page was already on, or an earlier version turned it on), all containers of the app must run.
@@ -49,7 +49,7 @@ Open **Maintenance** and choose **Enable** or **Disable & check health** next to
 
 **What DockNest knows.** DockNest asks the server for the real state after its own work, after a change of the app's settings, and when someone asks for a check. When the server does not answer, the state is unknown and the last known state is kept beside it. After a change whose result is unknown, after a failed backup and after an upgrade, DockNest asks again after half a minute, then after 1, 5, 15, 30 and 60 minutes, and then every hour until the server answers. Otherwise it does not poll.
 
-The dashboard does not offer the time limit, the check and publishing to all apps yet. Signed-in users can use these routes; each has a limit per person:
+On the **Maintenance** page you can change the time limit of a page that is on, choose **Check now** for an app and **Publish to all apps**. These use the routes below; signed-in users can also call them directly, and each has a limit per person:
 
 | Route | Body | Answer |
 | --- | --- | --- |

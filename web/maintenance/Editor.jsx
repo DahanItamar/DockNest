@@ -12,7 +12,7 @@ const GROUPS=[['layout','Layout',PanelTop],['background','Background',Photo],['c
 export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,onSaved,onPublish}){
  const [stored,setStored]=useState(start),[state,dispatch]=useReducer(draftReducer,emptyDraft);
  const [group,setGroup]=useState('background'),[device,setDevice]=useState(narrow?'phone':'desktop'),[scheme,setScheme]=useState('light');
- const [published,setPublished]=useState(false),[justSaved,setJustSaved]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[conflict,setConflict]=useState(false);
+ const [published,setPublished]=useState(false),[justSaved,setJustSaved]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[conflict,setConflict]=useState(false),[gone,setGone]=useState(false);
  const key=stored.id??'new',{design:edit,dirty}=viewDraft(state,key,stored),unsaved=dirty||!stored.id||Boolean(stored.broken);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty]);
  const change=changes=>{setJustSaved(false);dispatch({type:'edit',key,saved:stored,changes})};
@@ -20,10 +20,10 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
  const attempt=async request=>{
   setBusy(true);setError('');
   try{await request()}
-  catch(problem){if(problem.code==='DESIGN_CHANGED')setConflict(true);else{setError(problem.message);dispatch({type:'failed',fields:problem.data?.fields})}}
+  catch(problem){if(problem.code==='DESIGN_CHANGED')setConflict(true);else if(problem.status===404&&stored.id){setConflict(false);setGone(true)}else{setError(problem.message);dispatch({type:'failed',fields:problem.data?.fields})}}
   setBusy(false);
  };
- const take=item=>{setConflict(false);setStored(editOfCustom(item));dispatch({type:'undo'});setJustSaved(true);setPublished(false)};
+ const take=item=>{setConflict(false);setGone(false);setStored(editOfCustom(item));dispatch({type:'undo'});setJustSaved(true);setPublished(false)};
  const save=()=>attempt(async()=>{
   const {base,...fields}=body(edit);
   take(stored.id?await client.changeCustom(stored.id,{...fields,revision:stored.revision}):await client.addCustom({base,...fields}));
@@ -31,7 +31,7 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
  });
  const reload=()=>attempt(async()=>{
   const current=(await client.custom()).designs.find(item=>item.id===stored.id);
-  if(!current)throw new Error('This design no longer exists.');
+  if(!current){setConflict(false);setGone(true);return}
   take(current);setJustSaved(false);await onSaved();
  });
  const saveCopy=()=>attempt(async()=>{take(await client.addCustom(copyOf(edit,list)));await onSaved()});
@@ -55,6 +55,7 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
     :<button type="button" className="primary mt-big" disabled={busy||!edit.name.trim()||(edit.look.background.type==='picture'&&!edit.picture)} onClick={save}><Save size={16} aria-hidden="true"/>Save design</button>}
   </header>
   {conflict&&<AlertPanel variant="warning" title="This design was changed by someone else" action={<span className="mt-alert-actions"><button type="button" disabled={busy} onClick={reload}>Reload it</button><button type="button" disabled={busy} onClick={saveCopy}>Save a copy</button></span>}>Reload it, or save yours as a copy.</AlertPanel>}
+  {gone&&<AlertPanel variant="warning" title="This design was deleted" action={<span className="mt-alert-actions"><button type="button" disabled={busy} onClick={saveCopy}>Save a copy</button></span>}>Somebody deleted it. Save yours as a copy to keep it.</AlertPanel>}
   {stored.broken&&<AlertPanel variant="warning" title="This design could not be read">It starts again from the {themeName(stored.base)} theme. Save it to keep it.</AlertPanel>}
   {error&&<AlertPanel onDismiss={()=>setError('')}>{error}</AlertPanel>}
   <div className="mt-editor">

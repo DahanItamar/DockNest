@@ -76,7 +76,7 @@ def verify_recovery(req):
         raise ValueError('Application health has not recovered' if reason is None else 'Application health has not recovered: '+reason)
     m=cfg.get('maintenance',{})
     if m.get('required') and maintenance_holder(m['directory'])!='manual':
-        if (pathlib.Path(m['directory'])/'enabled').exists():raise ValueError('Maintenance remains enabled. Turn it off with Disable & check health on the Maintenance page, then try again.')
+        if (pathlib.Path(m['directory'])/'enabled').exists():raise ValueError('Maintenance remains enabled. Turn it off on the Maintenance page, then try again.')
         if 'public' not in cfg['_skippedProbes']:
             if not m.get('publicUrl'):raise ValueError('Public health probe required')
             try:status,body=public_probe(m,cfg.get('domains',()))

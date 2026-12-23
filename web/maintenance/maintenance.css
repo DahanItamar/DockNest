@@ -174,6 +174,7 @@
 .mt-choice input{position:absolute;opacity:0}
 .mt-choice label>span{display:flex;flex-direction:column}
 .mt-dialog small{color:var(--text-muted);font-size:var(--fs-caption)}
+.rebrand-page dialog .mt-choice label.selected small{color:var(--text-primary)}
 @media(max-width:1023px){
  .mt-editor{grid-template-columns:minmax(0,1fr)}
  .mt-editor>.mt-canvas{order:-1}

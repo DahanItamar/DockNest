@@ -12,7 +12,8 @@ export function PublishDialog({Modal,feed,state,started,onClose}){
   setBusy(false);
  };
  const summary=results&&publishSummary(results);
- return <Modal title="Publish to all apps" onClose={onClose}><div className="modal-body mt-dialog">
+ const title=asking||!results||run.length===apps.length?'Publish to all apps':run.length===1?'Publish to '+run[0].name:`Publish to ${run.length} apps`;
+ return <Modal title={title} onClose={onClose}><div className="modal-body mt-dialog">
   {error&&<AlertPanel>{error}</AlertPanel>}
   {asking||!results?<><p className="mt-lead">{publishCounts(apps)}</p><div className="modal-foot"><button type="button" onClick={onClose}>Cancel</button><button type="button" className="primary" autoFocus disabled={busy} onClick={()=>publish(null)}>Publish</button></div></>:<>
    <div role="status" className="mt-progress"><b>{summary.waiting?`Publishing: ${summary.done} of ${summary.total} done`:summary.end}</b><progress max={summary.total} value={summary.done} aria-label="Publishing progress"/></div>

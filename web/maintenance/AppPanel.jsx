@@ -9,8 +9,11 @@ const MENU=Object.freeze({'Turn on':Wrench,'Turn off':Wrench,'Change time limit'
 export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onDesign,onDismiss,failure}){
  const {app,row,name,domain,siteId}=entry;
  const [device,setDevice]=useState('desktop'),[confirm,setConfirm]=useState(null),[limit,setLimit]=useState(''),[publishFirst,setPublishFirst]=useState(true),[alerts,setAlerts]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[asking,setAsking]=useState(false);
- const select=useRef(null),main=useRef(null),opened=useRef(false);
- useEffect(()=>{if(confirm){opened.current=true;select.current?.focus()}else if(opened.current)main.current?.focus()},[confirm]);
+ const select=useRef(null),main=useRef(null),heading=useRef(null),opened=useRef(false),[settled,setSettled]=useState(0);
+ useEffect(()=>{
+  if(confirm){opened.current=true;select.current?.focus();return}
+  if(opened.current)(main.current&&!main.current.disabled?main.current:heading.current)?.focus();
+ },[confirm,settled]);
  useEffect(()=>{
   if(!confirm||!limit||alerts)return;
   let live=true;
@@ -20,7 +23,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
  const act=async request=>{
   setBusy(true);setError('');
   try{await request();setConfirm(null)}catch(problem){setError(problem.message)}
-  setBusy(false);
+  setBusy(false);opened.current=true;setSettled(count=>count+1);
  };
  const ask=mode=>{setLimit(mode==='limit'&&app.limitMinutes?String(app.limitMinutes):'');setPublishFirst(true);setConfirm(mode)};
  const minutes=limit?Number(limit):null;
@@ -42,7 +45,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
  return <section className="mt-view" aria-label={name}>
   <header>
    {onBack&&<button type="button" className="mt-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>Apps</button>}
-   <div><p className="mt-eyebrow"><bdi>{name}</bdi>{domain&&<> · <bdi dir="ltr">{domain}</bdi></>}</p><h2 aria-live="polite">{confirm==='on'?'This is what visitors will see':row.headline}</h2></div>
+   <div><p className="mt-eyebrow"><bdi>{name}</bdi>{domain&&<> · <bdi dir="ltr">{domain}</bdi></>}</p><h2 ref={heading} tabIndex={-1} aria-live="polite">{confirm==='on'?'This is what visitors will see':row.headline}</h2></div>
    {!bare&&!onBack&&<DeviceSwitch value={device} onChange={setDevice}/>}
   </header>
   <div className={'mt-glass'+(confirm?' next':'')}>
@@ -72,6 +75,6 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
     </div>
    </>}
   </footer>
-  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again. If the server is busy or does not answer, you can try a normal turn off again.</AlertPanel><div className="modal-foot"><button type="button" autoFocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await feed.turn(siteId,{enabled:false,openAnyway:true});setAsking(false)})}>Open anyway</button></div></div></Modal>}
+  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again. If the server is busy or does not answer, you can try a normal turn off again.</AlertPanel><div className="modal-foot"><button type="button" data-autofocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await feed.turn(siteId,{enabled:false,openAnyway:true});setAsking(false)})}>Open anyway</button></div></div></Modal>}
  </section>;
 }

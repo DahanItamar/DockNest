@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -10,6 +11,7 @@ export async function maintenanceFixture() {
   await mkdir(process.env.BACKUP_DIR, { recursive: true });
   const { app } = await import('../src/server.js');
   const { db } = await import('../src/db.js');
+  process.once('exit', () => { db.close(); rmSync(directory, { recursive: true, force: true }); });
   const { digest } = await import('../src/crypto.js');
   const engine = await import('../src/engine.js');
   const state = await import('../src/maintenance/state.js');

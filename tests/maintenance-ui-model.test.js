@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LIMITS, alertCovered, appsSummary, checksDue, compareRows, designReach, failedIds, firstCheck, inheritedDesign, publishCounts, publishResults, publishRun, publishSummary, rowOf } from '../web/maintenance/model.js';
+import { LIMITS, alertCovered, appsSummary, checksDue, compareRows, designReach, failedIds, inheritNote, inheritedDesign, publishCounts, publishResults, publishRun, publishSummary, rowOf } from '../web/maintenance/model.js';
 
 const now = Date.parse('2026-12-23T12:00:00.000Z'), ago = minutes => new Date(now - minutes * 60_000).toISOString(), ahead = minutes => new Date(now + minutes * 60_000).toISOString();
 const app = (status, extra = {}) => ({ siteId: 'a', name: 'Shop', status, oldDesign: false, lastKnown: null, onSince: ago(10), holder: null, checkedAt: ago(1), triedAt: ago(1), checkError: null, endsAt: null, nextTryAt: null, endError: null, request: null, publishedAt: null, publishError: null, setupError: null, canSetUp: true, job: null, waiting: null, ...extra });
@@ -97,8 +97,6 @@ test('the page checks apps older than ten minutes and names the first check', ()
   assert.equal(checksDue([app('ready', { checkedAt: ago(11), triedAt: ago(11) })], now), true);
   assert.equal(checksDue([app('unknown', { checkedAt: ago(60), triedAt: ago(2) })], now), false);
   assert.equal(checksDue([app('ready', { checkedAt: null, triedAt: null, request: 'check' }), app('not_needed', { checkedAt: null, triedAt: null })], now), false);
-  assert.equal(firstCheck([app('unknown', { checkedAt: null, triedAt: null, request: 'check' })]), true);
-  assert.equal(firstCheck([app('ready')]), false);
 });
 
 test('publish results follow the server answer for each app', () => {
@@ -134,4 +132,17 @@ test('the alert warning follows enabled and connected lines only', () => {
   assert.equal(alertCovered(rule({ enabled: false }), app('ready'), 's'), false);
   assert.equal(alertCovered({ ...rule(), nodes: [{ id: 'n', connectionId: null }] }, app('ready'), 's'), false);
   assert.deepEqual(LIMITS[0], ['', 'When I turn it off']);
+});
+
+test('an app without its own text says whose text it uses', () => {
+  assert.deepEqual(inheritNote({ source: 'client', client: { name: 'Harbor' } }), { note: 'Uses the text and brand of its client, Harbor.', action: 'Use the one of its client' });
+  assert.equal(inheritNote({ source: 'shared', clientsDiffer: true }).note, 'Uses the text and brand of all apps, because its clients have different ones.');
+  assert.equal(inheritNote({ source: 'shared' }).action, 'Use the one for all apps');
+});
+
+test('a server that did not answer is said once', () => {
+  const app = { siteId: 'a', status: 'unknown', checkError: 'unreachable', oldDesign: true, publishError: 'unreachable', lastKnown: null, checkedAt: null };
+  const said = failure => rowOf(app, { failure }).notes.filter(note => note.text.includes('The server did not answer.')).length;
+  assert.equal(said(null), 1);
+  assert.equal(said({ action: 'on', error: 'The server did not answer. The status is unknown.' }), 0);
 });

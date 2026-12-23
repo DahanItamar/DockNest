@@ -31,13 +31,13 @@ export function shortTime(value,now=Date.now()){
 export const publishFailure=code=>SKIPPED[code]??FAILED[code]??'The page could not be saved on the server.';
 export const isOpen=app=>Boolean(app.job||app.request);
 export const checksDue=(apps,now=Date.now())=>apps.some(app=>app.status!=='not_needed'&&!isOpen(app)&&!(Date.parse(app.checkedAt)>now-STALE_MS)&&!(Date.parse(app.triedAt)>now-STALE_MS));
-export const firstCheck=apps=>{const list=apps.filter(app=>app.status!=='not_needed');return list.length>0&&list.every(app=>!app.checkedAt&&!app.triedAt&&!app.checkError)&&list.some(app=>app.request)};
 export const publishable=app=>!['not_needed','not_set_up'].includes(app.status);
 export const isOn=app=>app.status==='on'||app.status==='on_job';
 
 const time=(prefix,value,now,suffix='')=>({text:prefix+shortTime(value,now)+suffix,title:formatDate(value)});
-function unknownNotes(app,now){
- const reason=app.checkError==='unreachable'?'The server did not answer.':app.checkError?'The last check did not finish.':'';
+const SILENT='The server did not answer.';
+function unknownNotes(app,now,told){
+ const reason=app.checkError==='unreachable'?told?'':SILENT:app.checkError?'The last check did not finish.':'';
  const first=app.checkedAt?time('Last checked ',app.checkedAt,now,reason?'. '+reason:'.'):{text:reason||'Not checked yet.'};
  return app.lastKnown?[first,{text:'Last known: '+KNOWN[app.lastKnown]}]:[first];
 }
@@ -50,7 +50,7 @@ function onState(app,now){
  if(app.endError)return {state:'needs-review',note:{text:'Not ended automatically. Check the app, then turn it off.'}};
  return view;
 }
-function statusOf(app,{canAct,now,jobKind}){
+function statusOf(app,{canAct,now,jobKind,told}){
  const row={group:'ready',headline:'Visitors see your app',flag:app.oldDesign?'Not published yet':'Preview',label:{state:'success',text:'Ready'},notes:[],button:null,more:[]};
  const button=(action,disabled=false)=>({action,text:action,disabled});
  if(app.status==='not_needed')return Object.assign(row,{group:'none',headline:'Static site',label:{state:'queued',text:'Static site'},notes:[{text:'Static sites have no maintenance page.'}]});
@@ -62,7 +62,7 @@ function statusOf(app,{canAct,now,jobKind}){
  }else if(app.status==='on_job'){
   Object.assign(row,{label:{state:'running',text:'On during a job'},notes:[{text:JOB_NOTES[jobKind]??'It turns off when the job ends.'}],more:['Check now']});
  }else if(app.status==='unknown'){
-  Object.assign(row,{group:'attention',headline:'DockNest does not know what visitors see',flag:'Preview',label:{state:'pending',text:'Unknown'},notes:unknownNotes(app,now),button:button('Check now'),more:[...(app.lastKnown==='on'?['Turn off']:[]),...(app.lastKnown&&app.lastKnown!=='not_set_up'?['Publish to this app']:[])]});
+  Object.assign(row,{group:'attention',headline:'DockNest does not know what visitors see',flag:'Preview',label:{state:'pending',text:'Unknown'},notes:unknownNotes(app,now,told),button:button('Check now'),more:[...(app.lastKnown==='on'?['Turn off']:[]),...(app.lastKnown&&app.lastKnown!=='not_set_up'?['Publish to this app']:[])]});
  }else if(app.status==='old_design'){
   Object.assign(row,{group:'attention',flag:'Not published yet',label:{state:'needs-review',text:'Old design'},notes:[{text:'Visitors would see an older page.'}],button:button('Publish'),more:['Turn on','Check now']});
  }else if(app.status==='not_set_up'){
@@ -73,12 +73,12 @@ function statusOf(app,{canAct,now,jobKind}){
  return row;
 }
 export function rowOf(app,{canAct=true,settingUp=false,asked=false,failure=null,jobKind=null,now=Date.now()}={}){
- const on=isOn(app),row=statusOf(app,{canAct,now,jobKind});
+ const on=isOn(app),row=statusOf(app,{canAct,now,jobKind,told:Boolean(failure?.action==='on'&&failure.error.startsWith(SILENT))});
  const busy=text=>{row.label={state:'queued',text};row.button=canAct?{action:null,text,disabled:true}:null};
  row.offFailed=!app.job&&(Boolean(app.canOpenAnyway)||app.status==='on'&&failure?.action==='off');
  if(row.offFailed){row.label={state:'failed',text:'Still on'};row.notes=[{text:failure?.action==='off'?'Could not turn off. '+failure.error:'Could not turn off.'}]}
  if(app.status==='unknown'&&app.lastKnown==='on')row.notes.push({text:'You can try to turn it off again from the More menu.'});
- if(app.oldDesign&&app.publishError&&!app.request)row.notes.push({text:publishFailure(app.publishError)});
+ if(app.oldDesign&&app.publishError&&!app.request){const text=publishFailure(app.publishError);if(!row.notes.some(note=>note.text.includes(text))&&!(failure?.error.startsWith(SILENT)&&text===SILENT))row.notes.push({text})}
  if(settingUp)busy('Setting up');
  else if(app.job&&!(app.job.action==='end'&&app.waiting)){
   busy(app.job.action==='on'?'Turning on':'Turning off');
@@ -124,6 +124,10 @@ export function inheritedDesign(siteId,{shared,own,clients}){
  const wanted=new Set(mine.map(item=>JSON.stringify(item.design??shared)));
  const chosen=wanted.size===1?mine.find(item=>item.design):null;
  return chosen?{design:chosen.design,source:'client',client:chosen.client,clientsDiffer:false}:{design:shared,source:'shared',client:null,clientsDiffer:wanted.size>1};
+}
+export function inheritNote({source,client,clientsDiffer}){
+ if(source==='client')return {note:`Uses the text and brand of its client, ${client.name}.`,action:'Use the one of its client'};
+ return {note:clientsDiffer?'Uses the text and brand of all apps, because its clients have different ones.':'Uses the text and brand of all apps.',action:'Use the one for all apps'};
 }
 export function designReach(scope,id,apps,designs,clients){
  const source=new Map(designs.apps.map(item=>[item.id,item.source])),mine=scope==='client'?clients.find(client=>client.id===id)?.apps??[]:[];

@@ -80,6 +80,6 @@ export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onS
    <div className="tabs" role="tablist" aria-label="Maintenance" onKeyDown={move}>{TABS.map(([key,title,Icon])=><button type="button" key={key} id={'mt-tab-'+key} role="tab" aria-selected={tab===key} aria-controls="mt-panel" tabIndex={tab===key?0:-1} onClick={()=>open(key)}><Icon size={16} aria-hidden="true"/>{title}</button>)}</div>
    <div role="tabpanel" id="mt-panel" aria-labelledby={'mt-tab-'+tab}>{panel}</div></>}
   {publishing&&apps&&<PublishDialog Modal={Modal} feed={feed} state={state} started={publishing==='results'} onClose={()=>setPublishing(false)}/>}
-  {leaving&&<Modal title="Leave without saving?" onClose={()=>setLeaving(null)}><div className="modal-body mt-dialog"><p className="mt-lead">Your changes are not saved.</p><div className="modal-foot"><button type="button" autoFocus onClick={()=>setLeaving(null)}>Keep editing</button><button type="button" className="danger" onClick={()=>{dirty.current=false;setLeaving(null);leaving()}}>Leave</button></div></div></Modal>}
+  {leaving&&<Modal title="Leave without saving?" onClose={()=>setLeaving(null)}><div className="modal-body mt-dialog"><p className="mt-lead">Your changes are not saved.</p><div className="modal-foot"><button type="button" data-autofocus onClick={()=>setLeaving(null)}>Keep editing</button><button type="button" className="danger" onClick={()=>{dirty.current=false;setLeaving(null);leaving()}}>Leave</button></div></div></Modal>}
  </div>;
 }

@@ -112,6 +112,7 @@ async function turnOnAndPublish(){
  assert.equal(calls.some(call=>call.path==='/sites/booking/maintenance'),false,'Cancel sends nothing');
  await main(page).click();await main(page).click();
  await page.waitForFunction(()=>!document.querySelector('.mt-confirm'));
+ await page.waitForFunction(()=>document.activeElement!==document.body);
  assert.deepEqual(calls.find(call=>call.path==='/sites/booking/maintenance').body,{enabled:true});
  assert.equal(await page.getByRole('button',{name:'Open anyway'}).count(),0);
  await page.getByRole('button',{name:'Publish to all apps',exact:true}).click();
@@ -130,6 +131,7 @@ async function ways(){
   assert.deepEqual(await page.locator('.mt-bar-buttons button').evaluateAll(list=>list.slice(0,2).map(button=>button.textContent)),['Turn off','Open anyway'],'Turn off comes first on a phone');
   await page.getByRole('button',{name:'Open anyway',exact:true}).click();
   assert.equal(calls.some(call=>call.path==='/sites/shop/maintenance'),false,'Open anyway asks first');
+  assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Cancel','Open anyway starts on Cancel');
   await page.getByRole('dialog').getByRole('button',{name:'Open anyway'}).click();
   await page.getByRole('dialog').waitFor({state:'detached'});
   assert.deepEqual(calls.find(call=>call.path==='/sites/shop/maintenance').body,{enabled:false,openAnyway:true});
@@ -188,7 +190,7 @@ async function moveHeld(){
   await dialog.getByLabel('Source server').selectOption('spare');
   await dialog.getByRole('button',{name:/shop/}).first().click();
   await dialog.getByRole('button',{name:'Continue'}).click();
-  await dialog.getByLabel('Public website URL').fill('https://shop.example.com');
+  assert.equal(await dialog.getByLabel('Public website URL').inputValue(),'https://shop.example.com','Changing the server keeps the public address');
   await toReview();
   for(const box of await dialog.getByRole('checkbox').all())await box.check();
   await save.click();
@@ -206,6 +208,13 @@ async function moveHeld(){
  await save.click();
  await dialog.getByText(ANSWERS).waitFor();
  assert.equal(await dialog.getByText('The server cannot be reached').count(),0);
+ await dialog.getByRole('button',{name:'Cancel'}).click();
+ await page.getByRole('button',{name:'Add app',exact:true}).first().click();
+ await dialog.getByLabel('Source server').selectOption('spare');
+ await dialog.getByRole('button',{name:/shop/}).first().click();
+ await dialog.getByRole('button',{name:'Continue'}).click();
+ const address=dialog.getByLabel('Public website URL');for(let at=0;at<2&&!await address.count();at++)await dialog.getByRole('button',{name:'Continue'}).click();
+ assert.equal(await dialog.getByLabel('Public website URL').inputValue(),'https://shop.example.com','A new app gets the suggested address');
  await page.context().close();
 }
 async function operator(){
@@ -361,6 +370,9 @@ async function gallery(){
  const tops=await cards.evaluateAll(list=>list.map(card=>Math.round(card.getBoundingClientRect().top)));
  assert.equal(tops.length,9);
  assert.deepEqual([...new Set(tops)].map(top=>tops.filter(value=>value===top).length),[3,3,3],'Three full rows of designs on a desktop');
+ await page.locator('.mt-gallery').last().getByRole('button',{name:/^Use for/}).first().click();
+ await page.getByRole('dialog').waitFor();
+ await accessible(page,'use a design for');
  await page.context().close();
 }
 async function layouts(){

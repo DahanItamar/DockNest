@@ -12,7 +12,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Nine designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split, Quiet and Ticket.
 - Designs of your own for the maintenance page, up to 50: choose layout, card, corners, font, sizes, button and background (a color, a gradient or a picture), and put the parts in your order. The text stays easy to read on every color and picture. Changing a design shows every app that uses it as having an old design until you publish again. Deleting one returns its apps to the design it started from.
 - Administrators can import an HTML page as a maintenance design. DockNest rebuilds it without scripts, forms and anything from other servers, and lists what was removed. Outside styles, web fonts and SVG drawings are lost, and the words of the page are not checked.
-- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them (through the API for now). The history names who did it.
+- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them. The history names who did it.
 - New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 
 ### Changed
@@ -22,6 +22,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Changing the server while editing an app no longer empties its public website URL.
 - An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back. Neither the page nor its Try again button sends a form the visitor had filled in a second time.
 - The smaller text on the maintenance page had too little contrast.
 - When DockNest cannot use its database, for example because the disk is full, the message is a plain sentence instead of internal text.

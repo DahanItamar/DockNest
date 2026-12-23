@@ -69,7 +69,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  useEffect(()=>{
   let current=true;
   const preserve=firstDiscovery.current&&!!initialSite;firstDiscovery.current=false;
-  setContainers([]);setStaticSites([]);setSiteSearch('');if(!preserve){setStaticRoot('');setPrimary('');setAdditional([]);filesEdited.current={composeFiles:false,configFiles:false};healthEdited.current=false;domainsEdited.current=false;publicEdited.current=false;setPublicUrl('');}setBrowser('');setError('');setLoading(!!serverId);
+  setContainers([]);setStaticSites([]);setSiteSearch('');if(!preserve){setStaticRoot('');setPrimary('');setAdditional([]);filesEdited.current={composeFiles:false,configFiles:false};healthEdited.current=false;publicEdited.current=domainsEdited.current=!!initialSite;if(!initialSite)setPublicUrl('');}setBrowser('');setError('');setLoading(!!serverId);
   setSettings(previous=>({...previous,...(!nameEdited.current?{name:''}:{}),...(!preserve?{composeFiles:'',configFiles:'',externalReferencesConfirmed:false,cleanShutdownConfirmed:false,exclusiveSourcesConfirmed:false}:{})}));
   if(serverId)api('/servers/'+serverId+'/discover').then(result=>{
    if(current){setContainers((result.containers||[]).filter(container=>containerName(container)));setStaticSites(result.staticSites||[]);}
