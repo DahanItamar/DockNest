@@ -215,21 +215,22 @@ function waitOf(test) {
 const withdraw = job => !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status IN ('test_queued','test_waiting')").run(iso(clock()), job.id).changes === 1;
 const WATCH_MS = 60_000, MAX_GAP_MS = 3600_000;
 let watch = id();
-function watchedMs(test, kind) {
-  const at = clock(), last = test.progress.wait, same = last?.kind === kind, gap = same && last.watch === watch ? Math.max(0, at - last.at) : null;
-  if (gap !== null && gap < WATCH_MS) return last.ms + gap;
-  const ms = same ? last.ms + Math.min(gap ?? 0, MAX_GAP_MS) : 0;
-  saveProgress(test, { wait: { kind, ms, at, watch } });
-  return ms;
+function watchedWait(test, kind) {
+  const at = clock(), last = test.progress.wait, same = last?.kind === kind, seen = last?.watch === watch && last.at <= at;
+  const gap = seen ? Math.min(at - last.at, MAX_GAP_MS) : 0, wait = { kind, ms: same ? last.ms + gap : 0, total: (last?.total ?? 0) + gap, at, watch };
+  if (!same || !seen || gap >= WATCH_MS) saveProgress(test, { wait });
+  return wait;
 }
 function startOrWait(test, job) {
   const blocked = waitOf(test), kind = blocked ?? (job?.status === 'test_queued' ? 'jobs' : null), wait = WAITS[kind];
   setWaiting(test.id, wait?.text ?? null);
   if (!blocked && job?.status !== 'test_queued') { if (job) requeue(job); else ensureJob(test, 'check_space'); return; }
   if (blocked && job?.status === 'test_queued') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_queued'").run(job.id);
-  if (!wait.inLine && !nextInLine(test)) return;
-  if (watchedMs(test, kind) < (wait.inLine ? testTiming.lineHours : testTiming.blockedHours) * 3600_000 || !withdraw(job)) return;
-  conclude(test, 'couldnt_run', { step: null, reason: `The test could not start within ${wait.inLine ? '7 days' : '24 hours'}. ${typeof wait.ended === 'function' ? wait.ended(test) : wait.ended}` });
+  const counts = wait.inLine || nextInLine(test), { ms, total } = watchedWait(test, counts ? kind : 'behind');
+  const sameReason = counts && ms >= (wait.inLine ? testTiming.lineHours : testTiming.blockedHours) * 3600_000;
+  if (!sameReason && total < testTiming.lineHours * 3600_000 || !withdraw(job)) return;
+  const ended = !sameReason ? `The last reason: ${wait.text}` : typeof wait.ended === 'function' ? wait.ended(test) : wait.ended;
+  conclude(test, 'couldnt_run', { step: null, reason: `The test could not start within ${sameReason && !wait.inLine ? '24 hours' : '7 days'}. ${ended}` });
 }
 export function tickRestoreTests() {
   for (const { id: testId } of db.prepare("SELECT id FROM restore_tests WHERE result IS NULL OR cleanup='pending' ORDER BY created_at,id").all()) {

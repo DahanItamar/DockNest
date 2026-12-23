@@ -90,7 +90,7 @@ The test details show **Tested from** with the storage that was read.
 - Backups go first. A test waits if a backup, restore or install is running there, while an app is moved from or to that
   server or has an open Safe Edit, or if a backup is due before the test could finish. The app shows **Waiting**, and the restore tests dialog shows what it waits for.
 - A test that waits 24 hours for the same reason ends as **Couldn't run** with the reason. A test that only waits behind
-  other tests or jobs gets 7 days. If backups on the test server run too often for a test to fit between them, lower
+  other tests or jobs, or for changing reasons, gets 7 days in total. If backups on the test server run too often for a test to fit between them, lower
   the time limit or choose another test server.
 - The copy needs free space of three times the backup plus 1 GiB.
 - Memory and CPU are capped per container. Disk is not capped. DockNest checks free space before the containers

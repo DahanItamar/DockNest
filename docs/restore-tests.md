@@ -65,9 +65,10 @@ the feature was not claimed as validated at first. It was validated in 2.13.1 on
   same is checked again when the worker starts the queued job; if something came up, the job goes back to
   `test_waiting` and nothing is sent to the server. Until the test starts, `active.waiting` holds the reason.
 - A test that cannot start ends as `couldnt_run` with the reason, and its job is withdrawn: after 24 hours when
-  something on the test server blocks it, or after 7 days when it only waits behind other tests or jobs. Only waiting
-  for the same reason that DockNest watched counts: another reason starts the count again, and time while DockNest was
-  off is left out. It never starts over a due backup. The next scheduled test is created as usual.
+  something on the test server blocks it, or after 7 days when it only waits behind other tests or jobs. Another reason
+  starts these counts again, but 7 days of waiting in total always end the test, whatever the reasons were and wherever
+  it stands in line; the result then names the last reason. Time while DockNest was off is left out. It never starts
+  over a due backup. The next scheduled test is created as usual.
 - After queueing, `next_due_at` advances by the cadence (1, 7 or 30 days) until it is in the future. A long outage does
   not cause a burst of catch-up tests.
 - "Run test now": administrators and operators (as safe as a manual restore), at most one unfinished test per app and
