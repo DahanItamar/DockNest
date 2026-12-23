@@ -211,6 +211,7 @@ try {
       assert.equal(await row('Nothing left').getByText('No app left. This token cannot start anything.').count(), 1);
       assert.equal(await row('Partly removed').getByText(/No app left/).count(), 0);
       assert.equal(await overflow(page), false);
+      if (width >= 900) assert.deepEqual(await page.locator('.at-panel td').evaluateAll(list => list.filter(td => td.scrollWidth > td.clientWidth).map(td => td.textContent)), [], 'no cell is cut off');
       assert.equal(await row('Nothing left').getByText(/No app left/).evaluate(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= e.closest('td').getBoundingClientRect().right + 1), true, 'the note is shown in full');
       if (width < 900) await page.setViewportSize({ width, height: 2200 });
       await page.locator('.at-panel').screenshot({ path: join(shots, `tokens-removed-${width}-${scheme}.png`), animations: 'disabled' });
