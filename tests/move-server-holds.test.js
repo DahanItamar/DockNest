@@ -14,6 +14,7 @@ const { claimJob, executeJob, enqueueBackup } = await import('../src/engine.js')
 const moves = await import('../src/moves/engine.js');
 const { dnsResolver } = await import('../src/moves/dns.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
+const { jobClaimable } = await import('../src/job-claim.js');
 const { holdingJob, clearLaneHolds } = await import('../src/lane-holds.js');
 const { acquireLease } = await import('../src/worker-lease.js');
 const { moveActive } = await import('../src/installs.js');
@@ -158,6 +159,48 @@ test('a container that uses the data of the copy is found before the final copy 
     const clear = await finalRunning('unwatched');
     await executeJob(clear.job);
     assert.equal(captures[0]?.[0], 'capture', 'without such a container the final copy starts');
+  } finally { transport.remote = original; }
+});
+
+test('a final copy that was refused before the stop holds no server, and one that failed after the stop still does', async () => {
+  const { transport } = await import('../src/engine.js'), original = transport.remote;
+  transport.remote = async (server, request, onStage) => {
+    if (request.operation === 'plan') return { fingerprint: 'plan', services: [], restartOrder: [] };
+    onStage('source_ready');
+    throw Object.assign(new Error('no space left'), { remoteReported: true });
+  };
+  const others = scene => [enqueueBackup(scene.onSource).id, enqueueBackup(scene.onTarget).id];
+  try {
+    const lost = await finalRunning('refused-lost');
+    unreachable.add(lost.target);
+    await executeJob(lost.job);
+    assert.ok(await work(() => step(lost.moveId, 'deploy_test').resources.waitsForServer));
+    assert.equal(stateOf(lost.moveId), 'rolling_back');
+    const free = others(lost);
+    assert.deepEqual(free.map(jobClaimable), [true, true], 'the new server cannot be reached, but the app was never stopped');
+    free.forEach(jobId => setJob(jobId, 'completed')); unreachable.clear();
+    db.prepare("UPDATE site_moves SET state='cancelled' WHERE id=?").run(lost.moveId);
+
+    const blocked = await finalRunning('refused-container');
+    faults['deploy-status'] = faults['deploy-teardown'] = 'Container filebrowser on this server uses data of this copy, so DockNest removes nothing.';
+    await executeJob(blocked.job);
+    assert.ok(await work(() => stateOf(blocked.moveId) === 'recovery_required'));
+    const open = others(blocked);
+    assert.deepEqual(open.map(jobClaimable), [true, true], 'the container is still there, but the app was never stopped');
+    assert.doesNotMatch(moves.moveView(blocked.moveId).statusLine, /wait for your choice/);
+    open.forEach(jobId => setJob(jobId, 'completed')); delete faults['deploy-status']; delete faults['deploy-teardown'];
+
+    const stopped = await finalRunning('failed-stopped');
+    await executeJob(stopped.job);
+    assert.equal(jobStatus(stopped.job.id), 'failed');
+    const held = others(stopped);
+    moves.tickMoves();
+    assert.deepEqual([step(stopped.moveId, 'final_sync').state, step(stopped.moveId, 'final_sync').attempt], ['failed', 1]);
+    assert.deepEqual(held.map(jobClaimable), [false, false], 'the app is stopped, so both servers stay held');
+    faults['move-resume-source'] = 'did not start';
+    await executeJob(claimJob()); moves.tickMoves();
+    assert.equal(stateOf(stopped.moveId), 'recovery_required');
+    assert.equal(jobClaimable(held[0]), false, 'the old server stays held while the app does not run');
   } finally { transport.remote = original; }
 });
 
