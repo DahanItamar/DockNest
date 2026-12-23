@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-import {launch,openMap,createMock,ids,shots,latest,dayOffset} from './groups-notes-fixture.js';
+import {launch,openMap,createMock,ids,shots,latest,dayOffset,baseSites} from './groups-notes-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
 const errors=[],offOrigin=[];
@@ -283,6 +283,39 @@ try{
   mock.state={notifications:{unread:6,recent:[1,2,3,4,5,6].map(i=>({id:'n'+i,severity:'error',title:'Backup failed '+i,body:'x',createdAt:new Date().toISOString(),link:null}))}};
   await page.locator('.nc-more').click({timeout:9000});await stays('the +N more button');
   assert.equal(mock.noteWrites.length,0);
+  await context.close();
+ }
+ {
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{height:1100,errors,offOrigin});
+  await page.route('**/api/sites/*/note',async route=>{if(route.request().method()!=='GET')await new Promise(resolve=>setTimeout(resolve,900));await route.fallback()});
+  await page.locator('.map-site').first().waitFor();
+  const panel=await openApp(page,'wiki',false),ask=page.getByRole('dialog',{name:'Discard the note changes?'});
+  await panel.getByRole('button',{name:'Add note'}).click();await page.locator('.map-note-edit textarea').fill('Saved while asked');
+  await page.getByRole('button',{name:'Save note'}).click();
+  await page.locator('.map-panel-head').getByRole('button',{name:'Close'}).click();
+  await ask.waitFor({timeout:4000});
+  await page.locator('.map-panel .map-note-text').waitFor({timeout:5000});
+  await ask.waitFor({state:'detached',timeout:3000}).catch(()=>assert.fail('the question stays after the note was saved'));
+  assert.equal(await page.locator('.map-panel').count(),1);
+  await context.close();
+ }
+ for(const [scheme,width,height] of [['light',1280,1100],['dark',390,844]]){
+  const narrow=width<900,mock=createMock(),{context,page}=await openMap(browser,mock,{scheme,width,height,touch:narrow,errors,offOrigin});
+  await page.locator(narrow?'.map-list':'.map-site').first().waitFor();
+  await openApp(page,'wiki',narrow);await page.getByRole('button',{name:'Add note'}).click();
+  const text='Line one of the note.\n<b>not markup</b> שלום';
+  await page.locator('.map-note-edit textarea').fill(text);
+  mock.state={sites:baseSites().filter(s=>s.id!==ids.wiki)};
+  await page.locator('.map-note-edit').waitFor({state:'detached',timeout:9000});
+  await page.evaluate(()=>{location.hash='#/update-center'});
+  const ask=page.getByRole('dialog',{name:'Discard the note changes?'});await ask.waitFor();
+  const copy=ask.getByRole('textbox',{name:'Your note'});
+  assert.equal(await copy.count(),1,'the text of a note whose app is gone can be copied');
+  assert.equal(await copy.inputValue(),text);
+  assert.equal(await copy.getAttribute('readonly'),'');
+  assert.equal(await ask.getByRole('button',{name:'Keep editing'}).evaluate(e=>e===document.activeElement),true);
+  await picture(page,`note-app-gone-${width}-${scheme}.png`);
+  await noOverflow(page,'gone app '+width);
   await context.close();
  }
  for(const clean of [false,true]){

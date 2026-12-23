@@ -338,6 +338,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  });
  const unsaved=noteDirty.current||!!edit;
  useEffect(()=>{
+  if(!leaving?.note||noteDirty.current)return;
+  setLeaving(leaving.move?{...leaving,note:false}:null);
+  if(!leaving.move)setTimeout(()=>document.getElementById('map-panel-title')?.focus(),0);
+ },[leaving,draft]);
+ useEffect(()=>{
   if(!unsaved)return;
   const h=e=>{e.preventDefault();e.returnValue=''};
   window.addEventListener('beforeunload',h);return()=>window.removeEventListener('beforeunload',h);
@@ -388,6 +393,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer,groupsFailed]);
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
+ const release=()=>{if(mode.current!=='held')return;mode.current=modeBefore.current;apply()};
+ useLayoutEffect(release,[layer]);
+ useEffect(()=>{window.addEventListener('resize',release);return()=>window.removeEventListener('resize',release)});
  useEffect(()=>{
   const el=view.current;if(!el||typeof ResizeObserver==='undefined')return;
   const ro=new ResizeObserver(()=>apply());ro.observe(el);return()=>ro.disconnect();
@@ -501,7 +509,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
 
  if(!servers.length&&!sites.length)return <section className="map-root map-empty"><IconMap2 size={28} stroke={1.5} aria-hidden="true"/><h2>Nothing to show yet</h2><p>Connect a server and add an app. They will appear here, arranged automatically.</p></section>;
  const vh=view.current?.clientHeight||0,vw=view.current?.clientWidth||0,clipped=!narrow&&vh>0&&clippedIn(layout,t,vw,vh);
- const noteName=leaving?.note&&draft?.name,moveName=leaving?.move&&byId.sites[edit?.siteId]?.name;
+ const noteName=leaving?.note&&draft?.name,noteGone=leaving?.note&&draft&&!byId.sites[draft.siteId],moveName=leaving?.move&&byId.sites[edit?.siteId]?.name;
  function keepEditing(){if(!leaving)return;const {note,from}=leaving;setLeaving(null);setGhost(null);if(note&&draft&&(panel?.kind!=='site'||panel.id!==draft.siteId))setPanel({kind:'site',id:draft.siteId});setTimeout(()=>(note?document.querySelector('.map-note-edit textarea'):from)?.focus?.(),0)}
  function discardChanges(){if(!leaving)return;const {go}=leaving;setLeaving(null);setDraft(null);noteDirty.current=false;go()}
  const flowSite=flow&&byId.sites[flow.siteId],flowTo=flow&&byId.servers[flow.targetId],flowFrom=flowSite&&byId.servers[flowSite.serverId];
@@ -512,7 +520,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const verb=unconnected&&flow?.siteId===unconnected.siteId?'Connect':'Move';
  const dialogs=<>
   {leaving&&<Sheet className="map-fit" focusFirst="[data-keep]" labelId="map-leave-title" title={leaving.note&&leaving.move?'Discard unsaved changes?':leaving.move?'Leave without saving the move?':'Discard the note changes?'} onClose={keepEditing} actions={<div className="map-panel-foot"><button type="button" className="link-action" onClick={discardChanges}>Discard changes</button><button type="button" className="primary" data-keep onClick={keepEditing}>Keep editing</button></div>}>
-   {leaving.note&&<p>The note for <bdi>{noteName}</bdi> is not saved.</p>}
+   {leaving.note&&<p>The note for <bdi>{noteName}</bdi> is not saved.</p>}{noteGone&&<><p>This app is no longer in the list. Copy the text if you want to keep it.</p><label className="map-field">Your note<textarea readOnly dir="auto" rows={6} value={draft.text}/></label></>}
    {leaving.move&&<p>The move of <bdi>{moveName}</bdi> is not saved. Leaving the Map drops it.</p>}
   </Sheet>}
   {flow?.kind==='target'&&<TargetDialog verb={verb} site={flowSite} servers={servers.filter(s=>s.id!==flowSite.serverId||verb==='Connect')} results={verb==='Connect'?{...(checks[flow.siteId]||{}),[flowSite.serverId]:{ok:true}}:checks[flow.siteId]||{}} onCancel={()=>closeFlow(false)} onPick={id=>narrow?openReview(flow.siteId,id):choose(flow.siteId,id)}/>}

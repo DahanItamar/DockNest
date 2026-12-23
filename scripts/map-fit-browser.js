@@ -121,6 +121,25 @@ try{
   if(shots)await page.screenshot({path:path.join(shots,'map-first-server-moved-card.png')});
   await context.close();
  }
+ for(const count of [4,12])for(const width of [1280,900]){
+  const some=Array.from({length:count},(_,i)=>({id:id(i+600),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  const mock=createMock();mock.groups=[];
+  const {context,page}=await openMap(browser,mock,{width,height:900,sites:some,errors,offOrigin});
+  const canvas=page.locator('.map-canvas');await page.locator('.map-site').first().waitFor();
+  const settled=async()=>{await page.waitForTimeout(6800);return (await canvas.getAttribute('style')).match(/-?[\d.]+/g).map(Number)};
+  const reopened=async()=>{await page.reload();await page.locator('.berry-sidebar').waitFor();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();await page.locator('.map-site').first().waitFor();return settled()};
+  const same=(a,b,what)=>assert.ok(a.every((v,i)=>Math.abs(v-b[i])<(i<2?3:0.01)),`${count} apps ${width}: ${what} re-centres after a drag: ${a} instead of ${b}`);
+  const drag=async(dx,dy)=>{const b=await page.locator('.map-site').first().boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+dx,b.y+b.height/2+dy,{steps:8});await page.mouse.up()};
+  await drag(90,-200);
+  await page.getByRole('radio',{name:'Backups',exact:true}).check();
+  const layered=await settled();
+  same(layered,await reopened(),'a layer change');
+  await drag(90,130);
+  await page.setViewportSize({width:width===900?960:width-60,height:840});
+  const resized=await settled();
+  same(resized,await reopened(),'a window resize');
+  await context.close();
+ }
 }finally{await browser.close()}
 assert.deepEqual(errors,[],'no page errors');
 assert.deepEqual(offOrigin,[],'no off-origin requests');
