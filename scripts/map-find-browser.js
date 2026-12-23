@@ -283,6 +283,44 @@ try{
   await context.close();
  }
 
+ for(const width of [1280,768]){
+  const {context,page}=await open({width});
+  const place=()=>page.evaluate(()=>{
+   const view=document.querySelector('.map-viewport'),on=document.activeElement,card=on.closest('[data-node]')||on,a=view.getBoundingClientRect(),b=card.getBoundingClientRect(),panel=document.querySelector('.map-panel')?.getBoundingClientRect();
+   return {name:card.dataset.node||on.getAttribute('aria-label'),onMap:!!on.closest('.map-canvas'),inside:b.left>=a.left&&b.top>=a.top&&b.right<=(panel?panel.left:a.right)&&b.bottom<=a.bottom,shown:card.contains(document.elementFromPoint((b.left+b.right)/2,(b.top+b.bottom)/2)),scrolled:[view.scrollLeft,view.scrollTop]};
+  });
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.locator('.map-viewport').focus();
+  for(let i=0;i<4;i++)await page.keyboard.press('+');
+  const seen=[];
+  for(const step of ['Tab','Shift+Tab']){
+   for(let i=0;i<40;i++){
+    await page.keyboard.press(step);await settle();
+    const at=await place();
+    if(!at.onMap){if(seen.length)break;continue}
+    seen.push(at.name);
+    assert.deepEqual([at.inside,at.shown,at.scrolled],[true,true,[0,0]],step+' shows the focused card: '+at.name);
+   }
+   if(step==='Tab')assert.ok(seen.filter(name=>name.startsWith('site:')).length>=7,'every card was reached: '+seen);
+  }
+  const card=page.locator('[data-node="server:b"]');
+  await card.focus();await settle();
+  await page.keyboard.press('Enter');await page.locator('.map-panel').waitFor();
+  const kept=await canvas(page);
+  await page.keyboard.press('Escape');await page.locator('.map-panel').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.activeElement?.dataset.node==='server:b');await settle();
+  assert.equal(await canvas(page),kept,'closing the panel keeps the view');
+  const view=await page.locator('.map-viewport').boundingBox();
+  await page.locator('.map-viewport').focus();
+  while((await card.boundingBox()).x<view.x+view.width-90)await page.keyboard.press('ArrowLeft');
+  while((await card.boundingBox()).y<view.y+20)await page.keyboard.press('ArrowUp');
+  const cut=await canvas(page),edge=await card.boundingBox();
+  assert.ok(edge.x+edge.width>view.x+view.width,'the card is cut off');
+  await page.mouse.click(edge.x+12,edge.y+edge.height/2);await page.locator('.map-panel').waitFor();await settle();
+  assert.equal(await canvas(page),cut,'a click never moves the map');
+  await context.close();
+ }
+
  {
   const {context,page}=await open({role:'operator'});
   await find(page,'main s3');

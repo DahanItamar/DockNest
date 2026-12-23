@@ -5,7 +5,7 @@ import { isRemoteFile } from '../storage.js';
 import { defaultTargetId, effectiveMainTargetId } from '../site-storage.js';
 import { recoveryBySite, recoverySummary } from '../restore-tests/views.js';
 import { readPlaces, dockPlace, placeOnMachine, placeBesideStorage } from './places.js';
-import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, DOUBTFUL, pacer, plainId, HIDDEN } from './survivors.js';
+import { readApps, readBackups, newestSurvivor, allGone, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, DOUBTFUL, pacer, plainId, HIDDEN } from './survivors.js';
 import { linkFacts, restoreOrder, rootCauses } from './order.js';
 
 const RESULTS = ['lost', 'atRisk', 'unknown', 'recoverable'];
@@ -46,7 +46,7 @@ async function assess(app, { backups, destinations, known, pause, kit, isOld, re
   const row = { siteId: app.id, name: app.name, serverId: app.serverId, risks: [], why: null, backup: null, test, recovery: recoverySummary(recovery) };
   if (['none', 'gone'].includes(place)) {
     if (!lostServer) return { ...row, result: 'atRisk', reason: 'none_left' };
-    return { ...row, result: 'lost', reason: place === 'gone' ? 'all_gone' : backups.bySite.has(app.id) ? 'none_usable' : 'never' };
+    return { ...row, result: 'lost', reason: place === 'gone' ? (allGone(backups, app.id, placeOf) ? 'all_gone' : 'part_gone') : backups.bySite.has(app.id) ? 'none_usable' : 'never' };
   }
   const troubles = targetId => [...(destinationOf(targetId).trouble ? [destinationOf(targetId).trouble] : []), ...(known.get(targetId).near ? ['same_machine'] : [])];
   const lists = survivor.targets.map(targetIds => { const clean = targetIds.filter(targetId => !troubles(targetId).length); return clean.length ? clean : targetIds; });

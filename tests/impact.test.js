@@ -150,7 +150,7 @@ test('an incremental backup survives only with its whole chain', async () => {
   db.prepare('UPDATE backup_chain_links SET parent_id=? WHERE backup_id=?').run(loop[2].id, loop[1].id);
   const view = await serverImpact(lost);
   assert.deepEqual(brief(rowOf(view, whole)), ['recoverable', 'kept']);
-  assert.deepEqual(brief(rowOf(view, noBase)), ['lost', 'all_gone']);
+  assert.deepEqual(brief(rowOf(view, noBase)), ['lost', 'part_gone']);
   assert.equal(rowOf(view, middle).backup.id, middleChain[0].id);
   assert.deepEqual(brief(rowOf(view, mixed)), ['recoverable', 'kept']);
   assert.deepEqual(new Set(targetsIn(rowOf(view, mixed))), new Set([cloud, nas]));

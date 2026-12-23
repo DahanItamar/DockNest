@@ -12,6 +12,7 @@ test('every reason has its own sentence', () => {
   const only = (reason, options) => linesOf(row('unknown', reason), { now, ...options });
   assert.deepEqual(only('never'), ['Never backed up.']);
   assert.deepEqual(only('all_gone'), ['Every backup is on this machine.']);
+  assert.deepEqual(only('part_gone'), ['Every backup that DockNest can restore needs a file on this machine.']);
   assert.deepEqual(only('none_usable'), ['No backup that DockNest can restore.']);
   assert.deepEqual(only('none_left'), ['The app is not affected, but no backup would be left.']);
   assert.deepEqual(only('kit'), ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.', 'Save a new kit to storage outside this machine on the Self Backup page, then check again.']);

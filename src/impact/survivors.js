@@ -91,6 +91,8 @@ function filesOf(member, placeOf, mainState) {
   return state === 'failed' ? files : [{ targetId: member.main, place: state === 'unclear' && place !== 'gone' ? 'unchecked' : place }, ...files];
 }
 
+export const allGone = (backups, siteId, placeOf) => backups.bySite.get(siteId).every(backup => RANK[possible(backup, placeOf)] <= RANK.gone);
+
 export async function newestSurvivor(backups, siteId, placeOf, pause) {
   let found = { place: 'none', targets: [] };
   for (const backup of backups.bySite.get(siteId) ?? []) {

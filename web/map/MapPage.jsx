@@ -215,6 +215,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(back)setTimeout(()=>{if([from,document.body].includes(document.activeElement))(opener.current?.isConnected?opener.current:view.current)?.focus?.()},0);
  })}
  useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
+ const besideFind=el=>{const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0;return el.clientWidth-beside>=200?beside:0},leftOfPanel=el=>document.querySelector('.map-panel')?.offsetLeft??el.clientWidth;
  const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null),focusLater=useRef(0);
  const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null);
  tNow.current=t;
@@ -527,7 +528,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const el=view.current;if(!el||!peek||(peek.details&&spot.current?.n===peek.n)||gesture.current?.type==='node'||narrow)return;
   if(spot.current&&spot.current.n===peek.n&&(spot.current.t!==tNow.current||peek.moved))return;
   const node=peek.key?target.keys[peek.key]:target.frames.find(f=>f.id===peek.groupId);if(!node)return;
-  const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0,right=peek.details?document.querySelector('.map-panel')?.offsetLeft??el.clientWidth:el.clientWidth;
+  const left=besideFind(el),right=peek.details?leftOfPanel(el):el.clientWidth;
   const k=clamp(tNow.current.k,FIT_MIN,1),next={k,x:left+(right-left)/2-(node.x+node.w/2)*k,y:el.clientHeight/2-(node.y+node.h/2)*k};
   spot.current={n:peek.n,t:next};tNow.current=next;setT(next);
  },[peek,target,viewH,narrow]);
@@ -558,6 +559,14 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel);
  },[zoomAt,narrow,servers.length]);
 
+ function showFocused(e){
+  if(e.key!=='Tab')return;
+  const el=view.current;el.scrollTo(0,0);
+  const area=el.getBoundingClientRect(),card=(e.target.closest('[data-node]')||e.target).getBoundingClientRect();
+  const shift=(from,to,low,high)=>from<low?low-from:to>high?Math.max(high-to,low-from):0;
+  const x=shift(card.left-area.left,card.right-area.left,besideFind(el)+FIT_PAD,Math.min(leftOfPanel(el),el.querySelector('.map-controls').offsetLeft)-FIT_PAD),y=shift(card.top-area.top,card.bottom-area.top,FIT_PAD,el.clientHeight-FIT_PAD);
+  if(x||y){mode.current='user';setT(p=>({...p,x:p.x+x,y:p.y+y}));el.scrollIntoView({block:'nearest'})}
+ }
  const toCanvas=(e)=>{const r=view.current.getBoundingClientRect();return [(e.clientX-r.left-t.x)/t.k,(e.clientY-r.top-t.y)/t.k]};
  const alertAt=(px,py)=>layout.alerts.find(n=>px>=n.x-HIT&&px<=n.x+n.w+HIT&&py>=n.y-HIT&&py<=n.y+n.h+HIT);
  const serverAt=(px,py)=>layout.servers.find(s=>{const b=s.block;return px>=s.x-HIT&&px<=s.x+s.w+HIT&&py>=s.y-HIT&&py<=b.y+b.h+HIT&&px>=b.x&&px<=b.x+b.w});
@@ -874,7 +883,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   {finder?.mode==='steps'&&<AttentionStep boxRef={findBox} item={finder.list[finder.at]} at={finder.at} total={finder.list.length} reasons={reasonsOf(finder.list[finder.at])} changes={peekSentences(peek,groupList)} onStep={at=>goStep(finder.list,at)} onDetails={()=>openDetails(finder.list[finder.at])} onDone={()=>endFind()}/>}
   {!finder&&peek&&!peek.details&&<div ref={findBox} className="map-find" role="group" aria-label="Temporary view"><p className="map-caption" role="status" dir="auto">{peekLine(peek,groupList)}</p><div className="map-find-actions"><button type="button" className="primary" onClick={()=>endFind()}>Done</button></div></div>}
   <div ref={view} className="map-viewport" style={viewH?{height:viewH}:undefined} tabIndex={0} role="group" aria-label="Map. Use arrow keys to move, plus and minus to zoom, 0 to fit to screen." onKeyDown={key} onDragOver={e=>{if(dragItem.current)e.preventDefault()}} onDrop={drop} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-   <div className={'map-canvas'+(focused?' impact':'')} style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
+   <div className={'map-canvas'+(focused?' impact':'')} onKeyUp={showFocused} style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
     <svg className="map-lines" width={layout.width} height={layout.height} style={{left:layout.x0,top:layout.y0}} viewBox={`${layout.x0} ${layout.y0} ${layout.width} ${layout.height}`}>
      <defs>
       {['','-warn','-pending','-rule','-dok','-dwn','-der','-dnc'].map(k=><marker key={k} id={'map-arrow'+k} viewBox="0 0 8 8" refX="0" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L8 4 L0 8 Z" className={'arr'+k}/></marker>)}

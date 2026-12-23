@@ -60,6 +60,7 @@ const RISKS={
 };
 const FIXED={
  all_gone:'Every backup is on this machine.',
+ part_gone:'Every backup that DockNest can restore needs a file on this machine.',
  none_usable:'No backup that DockNest can restore.',
  never:'Never backed up.',
  none_left:'The app is not affected, but no backup would be left.',
