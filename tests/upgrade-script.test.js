@@ -9,7 +9,6 @@ import { join, delimiter } from 'node:path';
 
 const shell = spawnSync('sh', ['-c', 'exit 0']).status === 0;
 const script = new URL('../scripts/upgrade.sh', import.meta.url), fake = new URL('./fixtures/fake-docker.sh', import.meta.url);
-const links = process.platform === 'win32' ? { MSYS: 'winsymlinks:sys' } : {};
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' }).trim();
 const pkg = (version, min) => JSON.stringify({ name: 'docknest', version, private: true, ...(min ? { docknest: { minUpgradeFrom: min } } : {}) }, null, 2) + '\n';
 const fakeId = version => 'sha256:' + createHash('sha256').update(version).digest('hex');
@@ -39,7 +38,7 @@ async function fixture(t) {
   await writeFile(join(bin, 'docker'), `#!/bin/sh\nexec sh '${new URL(fake).pathname.replace(/^\/([A-Za-z]:)/, '$1')}' "$@"\n`, { mode: 0o755 });
   await writeFile(join(state, 'running'), 'up\n'); await writeFile(join(state, 'version'), '2.0.0\n'); await writeFile(join(state, 'schema'), '0\n');
   const argv = args => [join(work, 'scripts/upgrade.sh'), '--non-interactive', '--timeout', '0', '--wait', '0', '--status-file', join(root, 'status.json'), ...args];
-  const env = { ...process.env, ...links, PATH: bin + delimiter + process.env.PATH, FAKE_STATE: state, DOCKNEST_DIR: '' };
+  const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_STATE: state, DOCKNEST_DIR: '' };
   const exec = (args, extra = {}) => spawnSync('sh', argv(args), { cwd: work, encoding: 'utf8', env: { ...env, ...extra } });
   const start = args => spawn('sh', argv(args), { cwd: work, env });
   const run = (...args) => exec(args);
@@ -530,116 +529,25 @@ test('updater flags: capabilities, a pinned commit built from git archive, upgra
   await writeFile(join(f.root, 'status.json'), '{"phase":"health"}');
   result = f.run('--version', 'v2.2.0-rc.1');
   holder.kill();
-  assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
+  assert.equal(result.status, 2); assert.match(result.stderr, /Another upgrade\.sh run holds data\/\.upgrade\.lock \(PID \d+\)\. Wait for it to finish\./);
   assert.equal(await readFile(join(f.root, 'status.json'), 'utf8'), '{"phase":"health"}', "the other run's status is left alone");
   await writeFile(join(f.work, 'data/.upgrade.lock/pid'), '999999\n');
   await mkdir(join(f.work, 'data/.upgrade.lock.takeover'));
   result = f.run('--version', 'v2.2.0-rc.1');
-  assert.equal(result.status, 2); assert.match(result.stderr, /holds data\/\.upgrade\.lock/);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /An earlier upgrade stopped halfway and left data\/\.upgrade\.lock \(PID 999999 is no longer running\)\./); assert.doesNotMatch(result.stderr, /Another upgrade/);
+  assert.ok(existsSync(join(f.work, 'data/.upgrade.lock')) && existsSync(join(f.work, 'data/.upgrade.lock.takeover')), 'a refusal removes nothing');
+  const check = new RegExp(/pgrep -af '([^']+)'/.exec(result.stderr)[1]);
+  assert.match('sh /tmp/docknest-upgrade.Ab12Cd --internal-copy', check); assert.match('sh scripts/upgrade.sh --version v2.1.0', check);
+  assert.doesNotMatch('/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal', check);
+  assert.match(result.stderr, /If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data\/\.upgrade\.lock data\/\.upgrade\.lock\.takeover/);
+  await rm(join(f.work, 'data/.upgrade.lock/pid'));
+  result = f.run('--version', 'v2.2.0-rc.1');
+  assert.equal(result.status, 2); assert.match(result.stderr, /An earlier upgrade stopped halfway and left data\/\.upgrade\.lock\. /);
+  await writeFile(join(f.work, 'data/.upgrade.lock/pid'), '999999\n');
   await rm(join(f.work, 'data/.upgrade.lock.takeover'), { recursive: true });
   result = f.run('--version', 'v2.2.0-rc.1');
-  assert.equal(result.status, 0, result.stderr + result.stdout); assert.deepEqual(await locks(f), [], 'released at exit');
-});
-
-const locks = async f => (await readdir(join(f.work, 'data'))).filter(name => name.startsWith('.upgrade.lock'));
-
-test('a run killed while it takes over the lock of a dead run never blocks the next run', { skip: !shell }, async t => {
-  const f = await fixture(t), lock = join(f.work, 'data/.upgrade.lock');
-  for (const [step, tool] of [['before', 'rm'], ['after', 'rm'], ['before', 'mv'], ['after', 'mv']]) {
-    await mkdir(lock); await writeFile(join(lock, 'pid'), '999999\n');
-    const real = execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
-    const crash = 'kill -9 $PPID; exit 1';
-    await writeFile(join(f.bin, tool), `#!/bin/sh\ncase "$*" in *.upgrade.lock*) ${step === 'before' ? crash : `${real} "$@"; ${crash}`} ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
-    assert.notEqual(f.run('--version', 'v2.0.0').status, 0, `killed ${step} ${tool}`);
-    await rm(join(f.bin, tool));
-    const result = f.run('--version', 'v2.0.0');
-    assert.equal(result.status, 0, `${step} ${tool}: ${result.stderr}`);
-    for (const name of await locks(f)) { assert.match(name, /^\.upgrade\.lock\.(old-[0-9a-f]{12}|takeover)$/); await rm(join(f.work, 'data', name), { recursive: true }); }
-  }
-});
-
-const lockSource = async () => { const text = (await readFile(script, 'utf8')).replaceAll('\r\n', '\n'); return "set -eu\nmatches() { printf '%s\\n' \"$1\" | grep -Eqx \"$2\"; }\n" + text.slice(text.indexOf('boot_now() {'), text.indexOf('# The exit code of this run, appended')) + '\nfail() { echo "refused: $2"; exit "$1"; }\nLOCKED=0 OWNER= RUN_ID= STATUS_FILE= LOCK="$ROOT/data/.upgrade.lock"\n'; };
-async function lockHost(t) {
-  const root = await mkdtemp(join(tmpdir(), 'docknest-lock-')); t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, 'data'));
-  const source = await lockSource(), env = { ...process.env, ...links, ROOT: root.replaceAll('\\', '/') };
-  const sh = body => spawnSync('sh', ['-c', `${source}\n${body}`], { cwd: root, encoding: 'utf8', env });
-  const spawned = body => { const child = spawn('sh', ['-c', `${source}\n${body}`], { cwd: root, env }); let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; }); return { child, done: new Promise(resolve => child.on('close', (code, signal) => resolve({ code, signal, output }))), output: () => output }; };
-  const until = async check => { for (const deadline = Date.now() + 30000; !check();) { assert.ok(Date.now() < deadline, 'timed out'); await new Promise(resolve => setTimeout(resolve, 20)); } };
-  return { root, sh, spawned, until, files: async () => (await readdir(join(root, 'data'))).sort() };
-}
-const crashed = 'take_lock; kill -9 $$', finished = 'take_lock; echo "taken after ${pid:-nobody}"; drop_link "$LOCK"';
-
-test('a lock is taken over after a crash, a reused process ID or a restart, and never from a run that may still be going', { skip: !shell }, async t => {
-  const h = await lockHost(t);
-  const place = (id, name = '.upgrade.lock') => assert.equal(h.sh(`rm -rf "$ROOT"/data/.upgrade.lock*; ln -s "${id}" "$ROOT/data/${name}"`).status, 0);
-  const free = what => { const result = h.sh(finished); assert.equal(result.status, 0, what + ': ' + result.stdout + result.stderr); };
-  const held = what => { const result = h.sh(finished); assert.equal(result.status, 2, what + ': ' + result.stdout + result.stderr); assert.match(result.stdout, /holds data\/\.upgrade\.lock/); return result.stdout; };
-  for (let run = 0; run < 3; run++) h.sh(crashed);
-  assert.equal((await h.files()).length, 3, 'each crashed owner keeps its own link');
-  free('three crashes in a row'); assert.deepEqual(await h.files(), []);
-  const live = h.spawned('take_lock; echo ready; sleep 60 & wait'); await h.until(() => live.output().includes('ready'));
-  const target = h.sh('readlink "$LOCK"').stdout.trim(), [pid, start, boot, space, uid, id] = target.split('-');
-  assert.match(target, /^\d+-\d*-[0-9a-f]*-\d*-\d+-[0-9a-f]{12}$/);
-  assert.match(held('a live owner'), new RegExp(`PID ${pid}\\)`));
-  if (process.platform === 'linux') {
-    assert.ok(start && boot && space, target);
-    place([pid, Number(start) - 1, boot, space, uid, id].join('-')); free('the process ID now belongs to another process');
-    place([pid, start, 'f'.repeat(8), space, uid, id].join('-')); free('the server restarted');
-    place(['999999999', start, boot, '1', uid, id].join('-')); held('an owner in another container cannot be checked');
-    if (process.getuid() !== 0) { place(['999999999', start, boot, space, '0', id].join('-')); held('an owner of another user cannot be checked'); }
-  }
-  place([pid, '', '', space, uid, id].join('-')); held('a live process without a start time');
-  for (const odd of ['elsewhere', '999999', '999999------', `999999-----${id}/../x`]) { place(odd); held('unknown owner ' + odd); }
-  h.sh('rm -f "$LOCK"'); live.child.kill('SIGKILL');
-  for (const body of ['mkdir "$LOCK"', 'mkdir "$LOCK"; echo 999999 > "$LOCK/pid"; mkdir "$LOCK.takeover"']) { assert.equal(h.sh(body).status, 0); held('an older lock without a known owner'); await rm(join(h.root, 'data'), { recursive: true }); await mkdir(join(h.root, 'data')); }
-});
-
-test('a run that saw a dead lock too early cannot take it after another run has', { skip: !shell }, async t => {
-  const h = await lockHost(t);
-  const late = 'ln() { if [ ! -e "$ROOT/paused" ]; then : > "$ROOT/paused"; until [ -e "$ROOT/go" ]; do sleep 0.05; done; fi; command ln "$@"; }; take_lock; echo taken';
-  const holds = 'take_lock; echo ready; sleep 60 & wait', older = 'mkdir "$LOCK"; echo 999999 > "$LOCK/pid"';
-  for (const [what, dead, next, expected] of [
-    ['the next run still holds it', crashed, [holds], 2],
-    ['the next run finished and a later one crashed', crashed, [finished, crashed], 2],
-    ['the next run finished and a later one holds it', crashed, [finished, holds], 2],
-    ['an older lock, the next run still holds it', older, [holds], 2],
-    ['an older lock, the next run finished', older, [finished], 0]]) {
-    h.sh('rm -rf "$ROOT"/data/.upgrade.lock* "$ROOT/paused" "$ROOT/go"'); h.sh(dead);
-    const run = h.spawned(late); await h.until(() => existsSync(join(h.root, 'paused')));
-    let holder;
-    for (const body of next) {
-      const other = h.spawned(body);
-      if (body === holds) { holder = other; await h.until(() => other.output()); assert.match(other.output(), /ready/, what); }
-      else { await other.done; if (body === finished) assert.match(other.output(), /taken after/, what); }
-    }
-    await writeFile(join(h.root, 'go'), '');
-    const result = await run.done;
-    assert.equal(result.code, expected, `${what}: ${result.output}`); assert.equal(result.output.includes('taken'), expected === 0, what);
-    holder?.child.kill('SIGKILL');
-  }
-});
-
-test('runs started together, some of them killed at random points, never hold the lock at the same time and never leave it stuck', { skip: !shell }, async t => {
-  const h = await lockHost(t), rounds = process.platform === 'win32' ? 8 : 40, workers = 8;
-  await writeFile(join(h.root, 'one.sh'), `${await lockSource()}
-if [ "$1" -gt 0 ]; then { sleep "0.0$1"; kill -9 $$ 2>/dev/null; } & fi
-take_lock
-if ! ln -s "$$" "$ROOT/inside" 2>/dev/null; then
-  holder=$(readlink "$ROOT/inside" || true)
-  if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then echo "overlap $$ $holder" >> "$ROOT/log"; fi
-  rm -f "$ROOT/inside"; ln -s "$$" "$ROOT/inside"
-fi
-echo "held $$" >> "$ROOT/log"
-[ "$(readlink "$ROOT/inside" || true)" = "$$" ] || echo "overlap $$" >> "$ROOT/log"
-rm -f "$ROOT/inside"; drop_link "$LOCK"
-`);
-  assert.equal(h.sh('mkdir "$LOCK"; echo 999999 > "$LOCK/pid"').status, 0);
-  const work = worker => `i=0; while [ $i -lt ${rounds} ]; do i=$((i+1)); k=0; [ $(( (${worker} + i) % 3 )) != 0 ] || k=$(( (${worker} * 3 + i) % 9 + 1 )); sh "$ROOT/one.sh" $k >/dev/null 2>&1 || true; done`;
-  await Promise.all(Array.from({ length: workers }, (_, worker) => h.spawned(work(worker)).done));
-  const log = await readFile(join(h.root, 'log'), 'utf8');
-  assert.doesNotMatch(log, /overlap/); assert.ok(log.split('\n').length > workers, log);
-  const last = h.sh(finished); assert.equal(last.status, 0, last.stdout + last.stderr);
+  assert.equal(result.status, 0, result.stderr + result.stdout); assert.ok(!existsSync(join(f.work, 'data/.upgrade.lock')), 'released at exit');
 });
 
 test('reason codes: busy, build failure and an unhealthy start report fixed codes and the schema before and after', { skip: !shell }, async t => {

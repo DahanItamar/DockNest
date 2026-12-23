@@ -82,7 +82,7 @@ git_() { git -c "safe.directory=$ROOT" "$@"; }
 PHASE=init LAST_PHASE=init FROM='' TO='' STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ) HINT=''
 FINISHED=0 HOLD=0 CHECKED_OUT=0 STOPPED=0 SNAPSHOT='' STATUS_TMP='' DB_SCHEMA='' IMAGE_MODE=0 PREV_IMAGE='' PREV_ID='' NEW_IMAGE=''
 SAVE='' NEW_ID='' IMAGES_BEFORE='' IMAGES_LISTED=0 LOCAL_IMAGE='' COMPAT_AFTER='' CLEANUP=0 PINNING=0 PIN_ACTION='' CLEANUP_PID='' WATCHDOG_PID='' WARN_FILE='' WARNING=''
-REASON='' SCHEMA_TO='' START_FAILED=0 HEALTH_FAIL='' FETCH_FAILED=0 PREV_DIGESTS='' VERIFY_DIR='' LOCKED=0 OWNER='' RUN_ID='' LOCK="$ROOT/data/.upgrade.lock"
+REASON='' SCHEMA_TO='' START_FAILED=0 HEALTH_FAIL='' FETCH_FAILED=0 PREV_DIGESTS='' VERIFY_DIR='' LOCKED=0 LOCK="$ROOT/data/.upgrade.lock"
 # REPO: this install's image repository; PREV_REF: the stable tag that pins the previous release's image (pin_previous).
 REPO='' PREV_REF='' OLD_PREV='' CLEAN_FILE='' CLEANED=''
 [ "$DRY_RUN" = 1 ] && STATUS_FILE=''
@@ -117,73 +117,30 @@ status() { # status OK ERROR
 phase() { PHASE=$1 LAST_PHASE=$1; echo "==> $2"; status; }
 cleanup_files() {
   [ -z "$STATUS_TMP" ] || rm -f "$STATUS_TMP"; [ -z "$WARN_FILE" ] || rm -f "$WARN_FILE"; [ -z "$CLEAN_FILE" ] || rm -f "$CLEAN_FILE"; [ -z "$VERIFY_DIR" ] || rm -rf "$VERIFY_DIR"
-  [ "$LOCKED" != 1 ] || drop_link "$LOCK"
+  [ "$LOCKED" != 1 ] || rm -rf "$LOCK"
   case "$COPY" in */docknest-upgrade.*) rm -f "$COPY" ;; esac
 }
-# One run at a time: the lock is a symbolic link whose target names its owner (PID-START-BOOT-PIDSPACE-UID-ID), created in
-# one atomic step. A lock whose owner is gone is not deleted: the next owner creates a second link named after the dead
-# owner's unique ID, which only one run can create and which is followed only from that dead lock. A folder is the lock of
-# an older upgrade.sh; it is cleared while holding data/.upgrade.lock.takeover, taken the same way.
-boot_now() { { tr -cd '0-9a-f' < /proc/sys/kernel/random/boot_id | cut -c1-8; } 2>/dev/null || true; }
-start_of() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
-pid_space() { readlink /proc/self/ns/pid 2>/dev/null | tr -cd '0-9' || true; }
+# One run at a time: a lock folder (mkdir is atomic) holding the owner's PID. A lock whose process is gone is taken
+# over only while holding a second mkdir mutex, and only after its PID is read again under that mutex: a run that saw
+# the same stale lock earlier then finds the new owner's live PID and refuses, so two runs can never both own it.
+lock_pid() { _pid=$(cat "$LOCK/pid" 2>/dev/null || true); case "$_pid" in ''|*[!0-9]*) return 1 ;; esac; echo "$_pid"; }
 pid_alive() { kill -0 "$1" 2>/dev/null || [ -d "/proc/$1" ]; }
-owner_gone() {
-  matches "$1" '[0-9]+-[0-9]*-[0-9a-f]*-[0-9]*-[0-9]+-[0-9a-f]{12}' || return 1
-  IFS=- read -r _pid _start _boot _space _uid _ <<EOF
-$1
-EOF
-  _boot_now=$(boot_now)
-  if [ -n "$_boot" ] && [ -n "$_boot_now" ] && [ "$_boot" != "$_boot_now" ]; then return 0; fi
-  [ "$_space" = "$(pid_space)" ] || return 1
-  [ "$(id -u)" = 0 ] || [ "$(id -u)" = "$_uid" ] || return 1
-  pid_alive "$_pid" || return 0
-  _start_now=$(start_of "$_pid")
-  [ -n "$_start" ] && [ -n "$_start_now" ] && [ "$_start" != "$_start_now" ]
-}
-take_link() {
-  _at=$1
-  while [ -L "$_at" ]; do
-    _id=$(readlink "$_at") || return 1
-    pid=${_id%%-*}
-    owner_gone "$_id" || return 1
-    _at="$1.${_id##*-}"
-  done
-  [ ! -e "$_at" ] && ln -s "$OWNER" "$_at" 2>/dev/null || return 1
-  _link=$1
-  while _id=$(readlink "$_link"); do
-    [ "$_id" != "$OWNER" ] || return 0
-    _link="$1.${_id##*-}"
-  done
-  if [ "$(readlink "$_at" || true)" = "$OWNER" ]; then rm -f "$_at"; else rm -f "$_at/$OWNER"; fi
-  return 1
-}
-drop_link() {
-  _link=$1
-  while _id=$(readlink "$_link"); do
-    rm -f "$_link" || return 0
-    [ "$_id" != "$OWNER" ] || return 0
-    _link="$1.${_id##*-}"
-  done
-}
-folder_pid() { _pid=$(cat "$LOCK/pid" 2>/dev/null || true); case "$_pid" in ''|*[!0-9]*) return 1 ;; esac; echo "$_pid"; }
-clear_old_lock() {
-  pid=$(folder_pid) && ! pid_alive "$pid" || return 1
-  _dead=$pid
-  take_link "$LOCK.takeover" || return 1
-  if [ ! -L "$LOCK" ] && [ "$(folder_pid || true)" = "$_dead" ]; then mv "$LOCK" "$LOCK.old-$RUN_ID" && rm -rf "$LOCK.old-$RUN_ID"; fi
-  drop_link "$LOCK.takeover"
-}
 take_lock() {
   [ -d "$ROOT/data" ] && [ ! -L "$ROOT/data" ] || return 0 # nothing to protect yet; preflight refuses without data/
-  RUN_ID=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-  OWNER="$$-$(start_of $$)-$(boot_now)-$(pid_space)-$(id -u)-$RUN_ID" pid=''
-  if [ -L "$LOCK" ] || [ ! -d "$LOCK" ] || clear_old_lock; then
-    if take_link "$LOCK"; then LOCKED=1; return 0; fi
+  pid='' mutex="$LOCK.takeover"
+  if mkdir "$LOCK" 2>/dev/null; then LOCKED=1; echo "$$" > "$LOCK/pid"; return 0; fi
+  if [ ! -L "$LOCK" ] && pid=$(lock_pid) && ! pid_alive "$pid" && mkdir "$mutex" 2>/dev/null; then
+    if [ "$(lock_pid || true)" = "$pid" ] && rm -rf "$LOCK" && mkdir "$LOCK" 2>/dev/null; then
+      LOCKED=1; echo "$$" > "$LOCK/pid"; rmdir "$mutex"; return 0
+    fi
+    rmdir "$mutex"
   fi
   STATUS_FILE='' # the status file belongs to the run that holds the lock
-  [ -n "$pid" ] || [ -L "$LOCK" ] || [ -e "$LOCK" ] || fail 2 'Could not create data/.upgrade.lock. Retry; if this repeats, check that this user can write to data/ and that its file system supports symbolic links.'
-  fail 2 "Another upgrade.sh run holds data/.upgrade.lock (PID ${pid:-unknown}). Wait for it to finish. If no upgrade.sh is running on this host, remove what it left with: rm -rf data/.upgrade.lock data/.upgrade.lock.*"
+  recover="To check for a running upgrade: pgrep -af 'docknest-upgrade|upgrade\\.sh'. If it lists one, wait for it to finish. If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data/.upgrade.lock data/.upgrade.lock.takeover"
+  if [ -n "$pid" ] && pid_alive "$pid"; then
+    fail 2 "Another upgrade.sh run holds data/.upgrade.lock (PID $pid). Wait for it to finish. If it never does, an earlier upgrade stopped halfway and another program now has its process ID. $recover"
+  fi
+  fail 2 "An earlier upgrade stopped halfway and left data/.upgrade.lock${pid:+ (PID $pid is no longer running)}. $recover"
 }
 # The exit code of this run, appended to its upgrade backup's result marker: retention never removes the backup of a
 # run that ended 5 or 6, or of one that has no recorded exit code (interrupted).
