@@ -154,9 +154,10 @@ export function computeAppLinks(facts, containerOwner, isDatabase) {
   const collect = collector();
   const sharing = containers.filter(container => !container.sharedMountIgnored);
   volumes(sharing, ownerOf, collect);
-  folders(sharing, ownerOf, collect);
   dependencies(containers, ownerOf, collect);
-  return collect.result(networks(containers, ownerOf, container => databases.has(container), collect));
+  const hubs = networks(containers, ownerOf, container => databases.has(container), collect);
+  folders(sharing, ownerOf, collect);
+  return collect.result(hubs);
 }
 
 export function linksOfApp(view, appId) {

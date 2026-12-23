@@ -158,6 +158,13 @@ test('a read-only mount is ignored only as a strict parent: the same folder and 
   assert.deepEqual(pair({ binds: ['/srv', '/srv/'], readOnlyBinds: ['/srv/'] }, { binds: ['/srv/media'] }), ['/srv/media'], 'the same folder mounted writable too counts as writable');
 });
 
+test('folder links that use up the work budget never cost a database or Compose link', () => {
+  const facts = Array.from({ length: 60 }, (_, index) => fact('app-' + index, { binds: ['/srv', '/srv/app-' + index], networks: index < 2 ? on('data') : [], links: index === 3 ? ['app-2'] : [], image: index ? 'demo/app:1' : 'postgres:16' }));
+  const view = compute(facts, fleetOwners(60)), kinds = (first, second) => view.links.find(link => link.appIds.join() === [first, second].join()).details.map(detail => detail.kind);
+  assert.equal(view.partial, true);
+  assert.ok(kinds('site-0', 'site-1').includes('database')); assert.ok(kinds('site-2', 'site-3').includes('link'));
+});
+
 test('more than 200 apps below one folder fit the work budget', () => {
   const view = compute(fleet(400, {}), fleetOwners(400, true)), started = performance.now();
   assert.equal(view.links.length, 400); assert.equal(view.partial, false);
