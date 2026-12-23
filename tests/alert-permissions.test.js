@@ -227,17 +227,23 @@ test('an operator\'s failed test is one sentence at one fixed time, for a refusa
   assert.equal(passed.status, 200); assert.ok(passed.ms < 590, 'a success answers at once');
 });
 
-test('an operator test still running at the fixed time (a slow or silent host) is answered as failed at that time', async () => {
+test('an operator test still running at the fixed time (a slow or silent host) is answered as failed at that time', async t => {
   reset(); operatorsOn(true); routes.operatorPolicy.failMs = 400;
   const made = (await operator('POST', '/connections', telegram())).body;
-  let release; const pending = new Promise(resolve => { release = resolve; });
-  mockFetch(async () => { await pending; return ok(); });
+  let release, reached; const pending = new Promise(resolve => { release = resolve; });
+  mockFetch(async () => { reached(); await pending; return ok(); });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   for (const [route, body] of [[`/connections/${made.id}/test`, undefined], ['/connections/test', telegram()]]) {
-    const answer = await operator('POST', route, body);
+    const sending = new Promise(resolve => { reached = resolve; });
+    let answered = false; const asked = operator('POST', route, body).finally(() => { answered = true; });
+    await sending; t.mock.timers.tick(399);
+    assert.equal((await operator('GET', '/connections')).status, 200); assert.equal(answered, false, `${route} is not answered early`);
+    t.mock.timers.tick(1); await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(1);
+    const answer = await asked;
     assert.equal(answer.status, 502, route); assert.deepEqual(answer.body, { error: 'DockNest could not deliver to this address.', code: 'TEST_FAILED' });
-    assert.ok(answer.ms >= 390 && answer.ms < 700, `answered after ${answer.ms} ms`);
+    assert.ok(answer.ms >= 400 && answer.ms <= 401, `answered after ${answer.ms} ms`);
   }
-  release(); await new Promise(resolve => setTimeout(resolve, 50));
+  t.mock.timers.reset(); release(); await new Promise(resolve => setImmediate(resolve));
   routes.operatorPolicy.failMs = 300;
 });
 
