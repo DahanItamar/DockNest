@@ -1,5 +1,6 @@
 import {STEP_LABELS,ACTIVE_STATES,isTestJob,testIdOf} from './restore-tests-client.js';
 
+const NOT_STARTED={state:'queued',label:'Waiting',stage:'Not started'};
 const ACTIVE_JOB=new Set(['test_queued','test_running','test_waiting']);
 const lower=text=>String(text||'').toLowerCase();
 
@@ -29,6 +30,7 @@ export function testSummary(entry,info){
   const failedName=lower(STEP_LABELS[failedKey]||failedKey);
   if(info.state==='needs_cleanup')return {state:'needs-review',label:'Needs clean-up',stage:'Clean-up did not finish'};
   if(ACTIVE_STATES.has(info.state)){
+   if(info.state==='queued'&&steps.find(step=>step.step==='check_space')?.detail)return {...NOT_STARTED};
    const now=steps.find(step=>step.state==='running');
    return {state:info.state==='queued'?'queued':'running',label:info.state==='queued'?'Queued':'Running',stage:now?(STEP_LABELS[now.step]||now.step):info.state==='cleaning'?'Cleaning up':'Starting'};
   }
@@ -38,6 +40,7 @@ export function testSummary(entry,info){
   if(info.result==='cancelled')return {state:'queued',label:'Cancelled',stage:'Cancelled'};
  }
  const active=entry.jobs.find(job=>ACTIVE_JOB.has(job.status));
+ if(active?.status==='test_waiting'&&active.stage==='check_space')return {...NOT_STARTED};
  if(active)return {state:active.status==='test_queued'?'queued':'running',label:active.status==='test_queued'?'Queued':'Running',stage:String(active.stage||'—').replace(/_/g,' ')};
  const bad=entry.jobs.find(job=>job.status==='failed');
  if(bad){const key=(typeof bad.details==='object'&&bad.details?.step)||bad.stage;return {state:'failed',label:'Failed',stage:STEP_LABELS[key]?'Failed at '+lower(STEP_LABELS[key]):'Failed'};}

@@ -15,7 +15,7 @@ import { backupFilename } from './backup-layout.js';
 import { siteMainStorage, targetSummary, targetIdOfPath } from './site-storage.js';
 import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
-import { packagePath } from './artifact-journal.js';
+import { packagePath,packageGone } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
@@ -116,9 +116,11 @@ export function enqueueScrub(backupId,actor='administrator'){
  try{requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');if(busy(backup.site_id))throw new Error('App already has active work');const job=id();db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'scrub','queued','queued',?,?)").run(job,backup.site_id,now(),JSON.stringify({backupId}));audit(actor,'backup.scrub.enqueue',backupId,{job});db.exec('COMMIT');return {id:job};}catch(error){db.exec('ROLLBACK');throw error;}
 }
 export const failInterruptedScrubs=()=>db.prepare("UPDATE jobs SET status='failed',stage='failed',error='DockNest stopped during this integrity check. Nothing was changed. Run it again, or select Check now on the Storage page.',finished_at=? WHERE type='scrub' AND status IN ('running','recovery_required')").run(now()).changes;
+export const DAMAGED_ERROR=/unable to authenticate|Unsupported backup format|Truncated backup/;
+const STORAGE_AWAY='DockNest could not reach the storage of this backup, so it was not checked. Nothing was changed. Check the connection on the Storage page, then run the check again.';
 async function executeScrub(job){
  const {backupId}=JSON.parse(job.details);const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- let members=null,damaged=null,chainError=null,invisible=null;const brokenDependents=[];let dependentError=null;
+ let members=null,damaged=null,chainError=null,invisible=null,away=false;const brokenDependents=[];let dependentError=null;
  if(backup&&linkOf(backupId)){
   try{members=verifyChainLinks(loadChain(backupId));}catch(error){chainError=error;}
   for(const dependent of dependentsOf(backupId)){try{verifyChainLinks(loadChain(dependent));}catch(error){brokenDependents.push(dependent);dependentError??=error;}}
@@ -128,11 +130,12 @@ async function executeScrub(job){
   stage(job.id,'verifying');
   if(chainError)throw chainError;
   for(const member of members??[backup]){
-   const sum=await verifyEncrypted(packagePath(member)).catch(error=>{if(notVisibleOnProvider(error)&&hiddenByClientChange(packagePath(member),member.created_at))invisible=error;return null;});
-   if(invisible)break;
+   const sum=await verifyEncrypted(packagePath(member)).catch(async error=>{if(notVisibleOnProvider(error)&&hiddenByClientChange(packagePath(member),member.created_at))invisible=error;else if(!DAMAGED_ERROR.test(String(error?.message))&&!await packageGone(packagePath(member),error))away=true;return null;});
+   if(invisible||away)break;
    if(sum!==member.checksum){damaged=member.id===backupId?null:member;throw new Error('Stored checksum differs');}
   }
   if(invisible){transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),NOT_VISIBLE_MESSAGE,JSON.stringify({backupId,notVisible:true})))return;audit('worker','backup.scrub.not_visible',backupId,{job:job.id});});return;}
+  if(away){transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?,details=?",now(),STORAGE_AWAY,JSON.stringify({backupId,storageAway:true})))return;audit('worker','backup.scrub.storage_away',backupId,{job:job.id});});return;}
   const passed=()=>applyIntegrityOutcome({passed:(members??[backup]).map(member=>({id:member.id,method:member.id===backupId?'full AES-256-GCM authentication and SHA256':'full AES-256-GCM authentication and SHA256, as part of the chain of '+backupId})),jobId:job.id});
   if(brokenDependents.length){
    const details=JSON.stringify({backupId,chainBroken:true,brokenDependents:brokenDependents.length});

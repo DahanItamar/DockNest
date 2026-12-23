@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { COPY_ERRORS } from '../artifact-journal.js';
-import { verifyEncrypted, applyIntegrityOutcome } from '../engine.js';
+import { COPY_ERRORS, mainRemoved } from '../artifact-journal.js';
+import { verifyEncrypted, applyIntegrityOutcome, DAMAGED_ERROR } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { targetIdOfPath, targetSummary } from '../site-storage.js';
@@ -15,7 +15,6 @@ export const CADENCES = Object.freeze(['weekly', 'monthly']);
 export const KEEP_ITEM_RUNS = 3, KEEP_RUNS = 50;
 export const checkHooks = { pollMs: 2000, maxYields: 3, now: () => Date.now(), protection: Promise.resolve() };
 const BAD = new Set(['damaged', 'missing']);
-const DAMAGED_ERROR = /unable to authenticate|Unsupported backup format|Truncated backup/;
 const iso = ms => new Date(ms).toISOString();
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 export const activeRun = () => db.prepare("SELECT * FROM storage_check_runs WHERE state='running'").get() ?? null;
@@ -167,14 +166,15 @@ function unrecoverable(item) {
   applyIntegrityOutcome({ failed: removed ? [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] : [], dependents, origin: 'the storage check' });
   if (dependents.length) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, code: 'chain_broken', dependents: dependents.length });
 }
+export const failCopyFile = (backupId, targetId, state, at) => db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], state, state, iso(at), backupId, targetId);
 const presentOn = (runId, targetId) => Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND target_id=? AND state IN ('passed','damaged') LIMIT 1").get(runId, targetId));
 const sameAsBefore = (item, state) => db.prepare("SELECT state FROM storage_check_items WHERE backup_id=? AND target_id=? AND role=? AND run_id<>? AND state IN ('passed','damaged','missing') ORDER BY checked_at DESC LIMIT 1").get(item.backup_id, item.target_id, item.role, item.run_id)?.state === state;
 function consequences(item, state, at) {
-  if (item.role === 'main' && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
+  if ((item.role === 'main' || mainRemoved(item.backup_id)) && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
   if (!BAD.has(state)) return;
   const repeat = sameAsBefore(item, state);
   if (item.role === 'main') applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: state === 'missing' ? 'the package was missing from storage during the storage check' : 'full package authentication failed during the storage check' }] });
-  else db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], state, state, iso(at), item.backup_id, item.target_id);
+  else failCopyFile(item.backup_id, item.target_id, state, at);
   if (!repeat) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, role: item.role, code: state });
   unrecoverable(item);
 }

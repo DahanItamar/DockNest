@@ -6,9 +6,11 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- A backup disk or storage that is away for a short time no longer turns good backups into Unverified. Only a file that is really missing or has a different size does. Backups an earlier release marked this way are read and checked again in quiet moments, and become usable when they pass.
-- An integrity check of a backup that was interrupted by a restart of DockNest now ends as failed. It no longer needs a recovery review and no longer stops other backups on that server.
-- Restore tests no longer wait for ever. A test shows what it waits for, ignores the schedule of apps that cannot be backed up now, and ends as Couldn't run with the reason after 24 hours, or after 7 days behind other tests or jobs.
+- A backup disk or storage that is away for a short time no longer turns good backups into Unverified. Only a file that is really missing or has a different size does. Backups an earlier release marked this way are read and verified again in quiet moments on local folders and SFTP. For S3 and cloud drives, where downloads may cost money, the Storage page shows how many need a check and offers Check now.
+- A scheduled backup no longer waits until a long copy or storage check has finished. The copy or check pauses for it, up to three times.
+- The Storage page shows when a storage answers but none of its backups are on it any more, and one alert is raised.
+- An integrity check of a backup that was interrupted by a restart of DockNest now ends as failed. It no longer needs a recovery review and no longer stops other backups on that server. An integrity check that cannot reach the storage no longer marks the backup as Unverified.
+- Restore tests no longer wait for ever. A test shows what it waits for, does not start while an app on the test server is moved or changed by a Safe Edit, and ends as Couldn't run with the reason after 24 hours, or after 7 days behind other tests or jobs.
 
 ## [3.0.11] - 2026-12-22
 

@@ -1,7 +1,11 @@
 export const MAINTENANCE_OVERDUE_MS=3600000;
-export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,claimRepair,executeRepair,maxJobs=()=>1}){
+export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,claimRepair,executeRepair,maxJobs=()=>1,tickMs=3000}){
  const lanes=new Set();let failure=null;
  const start=work=>{const lane=(async()=>work())().catch(error=>{failure??={error};}).finally(()=>lanes.delete(lane));lanes.add(lane);};
+ const ticking=async work=>{
+  const timer=setInterval(()=>{try{if(!failure&&active())tick();}catch(error){failure??={error};}},tickMs);
+  try{await work();}finally{clearInterval(timer);}
+ };
  const claimLane=()=>{
   const install=claimInstall?.();
   if(install)return()=>executeInstall(install);
@@ -27,11 +31,11 @@ export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true
    if(work){start(work);if(lanes.size>=maxJobs())await Promise.race(lanes);continue;}
    if(lanes.size){await Promise.race([...lanes,idle()]);continue;}
    const copy=active()?claimCopy?.():null;
-   if(copy){await executeCopy(copy);continue;}
+   if(copy){await ticking(()=>executeCopy(copy));continue;}
    const check=active()?claimStorageCheck?.():null;
-   if(check){await executeStorageCheck(check);continue;}
+   if(check){await ticking(()=>executeStorageCheck(check));continue;}
    const repair=active()?claimRepair?.():null;
-   if(repair)await executeRepair(repair);else await idle();
+   if(repair)await ticking(()=>executeRepair(repair));else await idle();
   }
  }finally{await Promise.all(lanes);}
  if(failure)throw failure.error;

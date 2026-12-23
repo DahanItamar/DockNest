@@ -60,12 +60,14 @@ the feature was not claimed as validated at first. It was validated in 2.13.1 on
   it is now plus one cadence period.
 - The worker's tick queues a due test only when the app has no queued or running backup, no unfinished move, no
   unfinished test and no deployment hold. Otherwise it waits for the next tick.
-- A created test starts only when no backup on the test server is due within its time limit. Apps that cannot be backed
-  up now (a job needs a recovery review, a move or a Safe Edit is open) do not count. Until it starts, `active.waiting`
-  holds the reason.
-- A test that cannot start ends as `couldnt_run` with the reason, and its queued job is withdrawn: after 24 hours when
-  something on the test server blocks it, or after 7 days when it only waits behind other tests or jobs. It never
-  starts over a due backup. The next scheduled test is created as usual.
+- A created test starts only when no app is being moved from or to the test server, no Safe Edit is open there, and no
+  backup there is due within its time limit. The schedule of an app that needs a recovery review does not count. The
+  same is checked again when the worker starts the queued job; if something came up, the job goes back to
+  `test_waiting` and nothing is sent to the server. Until the test starts, `active.waiting` holds the reason.
+- A test that cannot start ends as `couldnt_run` with the reason, and its job is withdrawn: after 24 hours when
+  something on the test server blocks it, or after 7 days when it only waits behind other tests or jobs. Only waiting
+  for the same reason that DockNest watched counts: another reason starts the count again, and time while DockNest was
+  off is left out. It never starts over a due backup. The next scheduled test is created as usual.
 - After queueing, `next_due_at` advances by the cadence (1, 7 or 30 days) until it is in the future. A long outage does
   not cause a burst of catch-up tests.
 - "Run test now": administrators and operators (as safe as a manual restore), at most one unfinished test per app and

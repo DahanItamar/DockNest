@@ -172,3 +172,24 @@ test('repair of cleared verifications runs last, after storage check items, and 
  await runWorkerLoop(steps);
  assert.deepEqual(calls.filter(call=>!['maintain','tick','claimSelf'].includes(call)),['run','check','repair:one','repair:two']);
 });
+test('the schedule keeps ticking while a copy, a storage check item or a repair runs',async()=>{
+ for(const kind of ['Copy','StorageCheck','Repair']){
+  let stopping=false,release,ran=false;const until=new Promise(done=>{release=done;});const {calls,steps}=loopSteps(()=>!stopping,async()=>{});
+  let ticks=0;steps.tick=()=>{if(ran&&++ticks===2)release();};
+  steps['claim'+kind]=()=>ran?null:(ran=true,{id:'long'});
+  steps['execute'+kind]=async()=>{const due=await Promise.race([until.then(()=>true),new Promise(done=>setTimeout(()=>done(false),500))]);calls.push(kind+':'+due);stopping=true;};
+  steps.tickMs=5;
+  await runWorkerLoop(steps);assert.ok(calls.includes(kind+':true'),kind);
+ }
+});
+test('an error in a copy still ends the loop, and a drain signal stops the ticks but not the running copy',async()=>{
+ const {steps}=loopSteps(()=>true,async()=>{});steps.claimCopy=()=>({id:'bad'});steps.executeCopy=async()=>{throw new Error('copy failed');};
+ await assert.rejects(runWorkerLoop(steps),/copy failed/);
+ let stopping=false,late=0,finished=false;const slow=loopSteps(()=>!stopping,async()=>{}).steps;
+ slow.tick=()=>{if(stopping)late++;};slow.claimCopy=()=>({id:'slow'});slow.tickMs=5;
+ slow.executeCopy=async()=>{stopping=true;await new Promise(done=>setTimeout(done,40));finished=true;};
+ await runWorkerLoop(slow);assert.deepEqual([finished,late],[true,0]);
+ const broken=loopSteps(()=>true,async()=>{}).steps;let copying=false;broken.tickMs=5;broken.tick=()=>{if(copying)throw new Error('tick failed');};
+ broken.claimCopy=()=>({id:'slow'});broken.executeCopy=async()=>{copying=true;await new Promise(done=>setTimeout(done,40));};
+ await assert.rejects(runWorkerLoop(broken),/tick failed/,'a failing tick ends the loop as it does between jobs');
+});

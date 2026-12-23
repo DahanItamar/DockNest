@@ -1,7 +1,7 @@
 import { helperSource } from '../helper-bundle.js';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite, editingSite } from '../engine.js';
+import { transport, uploadBackupTo, jobRunners, restoreSources, movingSite } from '../engine.js';
 import { runtimeSchema, isRootfulDocker } from '../runtime.js';
 import { chainSize, loadChain, verifyChainLinks } from '../incremental.js';
 import { targetSummary } from '../site-storage.js';
@@ -172,6 +172,7 @@ function conclude(test, result, { step = test.step, reason = null, checks = [] }
 }
 
 const activeJob = testId => db.prepare("SELECT id,status FROM jobs WHERE type='restore-test' AND json_extract(details,'$.testId')=? AND status IN ('test_queued','test_running','test_waiting')").get(testId);
+const requeue = job => db.prepare("UPDATE jobs SET status='test_queued' WHERE id=? AND status='test_waiting'").run(job.id);
 function ensureJob(test, step) {
   const jobId = id();
   transaction(() => {
@@ -181,10 +182,12 @@ function ensureJob(test, step) {
     db.prepare('UPDATE restore_tests SET job_id=? WHERE id=?').run(jobId, test.id);
   });
 }
-const cannotBackUp = siteId => !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required' AND type NOT IN ('site-move','restore-test')").get(siteId) || !!movingSite(siteId) || !!editingSite(siteId);
+const inReview = siteId => !!db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required' AND type NOT IN ('site-move','restore-test')").get(siteId);
 function backupDueOn(serverId, untilMs) {
-  return db.prepare('SELECT p.site_id FROM policies p JOIN sites s ON s.id=p.site_id WHERE p.enabled=1 AND s.server_id=? AND p.next_run IS NOT NULL AND p.next_run<=? AND p.site_id NOT IN (SELECT site_id FROM site_archives)').all(serverId, iso(untilMs)).some(policy => !cannotBackUp(policy.site_id));
+  return db.prepare('SELECT p.site_id FROM policies p JOIN sites s ON s.id=p.site_id WHERE p.enabled=1 AND s.server_id=? AND p.next_run IS NOT NULL AND p.next_run<=? AND p.site_id NOT IN (SELECT site_id FROM site_archives)').all(serverId, iso(untilMs)).some(policy => !inReview(policy.site_id));
 }
+const movingOn = serverId => db.prepare('SELECT id,site_id FROM site_moves WHERE source_server_id=? OR target_server_id=?').all(serverId, serverId).some(move => movingSite(move.site_id)?.id === move.id);
+const editingOn = serverId => !!db.prepare('SELECT 1 FROM site_edits WHERE server_id=? AND result IS NULL').get(serverId);
 const reviewHolds = test => db.prepare("SELECT * FROM jobs WHERE status='recovery_required' AND (type<>'backup' OR site_id=?)").all(test.site_id).some(job => jobServers(job).includes(test.server_id));
 const nextInLine = test => db.prepare('SELECT id FROM restore_tests WHERE server_id=? AND result IS NULL AND started_at IS NULL ORDER BY created_at,id LIMIT 1').get(test.server_id)?.id === test.id;
 const setWaiting = (testId, text) => { db.prepare("UPDATE restore_test_steps SET detail=? WHERE test_id=? AND step='check_space' AND detail IS NOT ?").run(text, testId, text); };
@@ -194,26 +197,38 @@ const WAITS = {
   leftovers: { text: 'Waiting for the clean-up of an earlier restore test on the test server.', ended: 'An earlier restore test did not clean up the test server. Resolve it on the Jobs page.' },
   cleanup: { text: 'Waiting for a server clean-up on the test server.', ended: 'A server clean-up kept the test server busy. Run the test again.' },
   launch: { text: 'Waiting for an app launch on the test server.', ended: 'An app launch on the test server is not finished. Finish or remove it first.' },
+  move: { text: 'Waiting for an app move on the test server.', ended: 'An app is being moved from or to the test server. Finish or cancel the move first.' },
+  edit: { text: 'Waiting for a Safe Edit on the test server.', ended: 'A Safe Edit on the test server is not finished. Finish or undo it first.' },
   review: { text: 'Waiting for a recovery review of another job on the test server.', ended: 'Another job on the test server needs a recovery review. Finish it on the Jobs page.' },
   backup: { text: 'Waiting for a backup that is due on the test server.', ended: test => `A backup on the test server is always due before a ${test.limits.timeLimitMinutes}-minute test would finish. Lower the time limit in Advanced settings or choose another test server.` },
 };
-function waitOf(test, job) {
+function waitOf(test) {
   const holder = heldBy(test.server_id);
-  if (holder && holder !== test.id) return loadTest(holder).cleanup === 'failed' ? WAITS.leftovers : WAITS.line;
-  if (cleanupHeld(test.server_id)) return WAITS.cleanup;
-  if (launchHeld(test.server_id)) return WAITS.launch;
-  if (job) return reviewHolds(test) ? WAITS.review : WAITS.jobs;
-  return backupDueOn(test.server_id, clock() + test.limits.timeLimitMinutes * 60000) ? WAITS.backup : null;
+  if (holder && holder !== test.id) return loadTest(holder).cleanup === 'failed' ? 'leftovers' : 'line';
+  if (cleanupHeld(test.server_id)) return 'cleanup';
+  if (launchHeld(test.server_id)) return 'launch';
+  if (movingOn(test.server_id)) return 'move';
+  if (editingOn(test.server_id)) return 'edit';
+  if (reviewHolds(test)) return 'review';
+  return backupDueOn(test.server_id, clock() + test.limits.timeLimitMinutes * 60000) ? 'backup' : null;
 }
-const withdraw = job => !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status='test_queued'").run(iso(clock()), job.id).changes === 1;
+const withdraw = job => !job || db.prepare("UPDATE jobs SET status='completed',stage='cancelled',finished_at=? WHERE id=? AND status IN ('test_queued','test_waiting')").run(iso(clock()), job.id).changes === 1;
+const WATCH_MS = 60_000, MAX_GAP_MS = 3600_000;
+let watch = id();
+function watchedMs(test, kind) {
+  const at = clock(), last = test.progress.wait, same = last?.kind === kind, gap = same && last.watch === watch ? Math.max(0, at - last.at) : null;
+  if (gap !== null && gap < WATCH_MS) return last.ms + gap;
+  const ms = same ? last.ms + Math.min(gap ?? 0, MAX_GAP_MS) : 0;
+  saveProgress(test, { wait: { kind, ms, at, watch } });
+  return ms;
+}
 function startOrWait(test, job) {
-  const wait = waitOf(test, job);
+  const blocked = waitOf(test), kind = blocked ?? (job?.status === 'test_queued' ? 'jobs' : null), wait = WAITS[kind];
   setWaiting(test.id, wait?.text ?? null);
-  if (!wait) { ensureJob(test, 'check_space'); return; }
+  if (!blocked && job?.status !== 'test_queued') { if (job) requeue(job); else ensureJob(test, 'check_space'); return; }
+  if (blocked && job?.status === 'test_queued') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_queued'").run(job.id);
   if (!wait.inLine && !nextInLine(test)) return;
-  const since = wait.inLine ? 'lineSince' : 'blockedSince', hours = wait.inLine ? testTiming.lineHours : testTiming.blockedHours;
-  if (!test.progress[since]) { saveProgress(test, { [since]: clock() }); return; }
-  if (clock() - test.progress[since] < hours * 3600_000 || !withdraw(job)) return;
+  if (watchedMs(test, kind) < (wait.inLine ? testTiming.lineHours : testTiming.blockedHours) * 3600_000 || !withdraw(job)) return;
   conclude(test, 'couldnt_run', { step: null, reason: `The test could not start within ${wait.inLine ? '7 days' : '24 hours'}. ${typeof wait.ended === 'function' ? wait.ended(test) : wait.ended}` });
 }
 export function tickRestoreTests() {
@@ -234,14 +249,14 @@ function advance(test) {
       return;
     }
     if (!test.started_at) {
-      if ((!job || job.status === 'test_queued') && !deploymentHeld(db)) startOrWait(test, job);
+      if (job?.status !== 'test_running' && !deploymentHeld(db)) startOrWait(test, job);
       return;
     }
     if (job && job.status !== 'test_waiting') return;
     if (test.cancel_requested) { conclude(test, 'cancelled', { reason: 'The test was cancelled.' }); return; }
     if (clock() >= Date.parse(test.deadline_at)) { conclude(test, 'couldnt_run', { reason: `Test couldn't finish: time limit (${test.limits.timeLimitMinutes} minutes). Raise it in Advanced.` }); return; }
     if (test.step === 'check_health' && (test.progress.nextPollAt ?? 0) > clock()) return;
-    if (job) { db.prepare("UPDATE jobs SET status='test_queued' WHERE id=? AND status='test_waiting'").run(job.id); return; }
+    if (job) { requeue(job); return; }
     ensureJob(test, test.step);
     return;
   }
@@ -258,8 +273,8 @@ export async function executeRestoreTestJob(job) {
     if (step === 'clean_up') await runCleanup(test);
     else if (test.result === null && (test.step === step || (step === 'check_space' && !test.started_at))) await runStep(test, step);
   } catch (caught) { error = plainReason(caught?.message, 'The restore test step failed.'); console.error(`Restore test ${testId} step ${step} failed: ${caught?.code ?? caught?.name}`); }
-  const after = !error && step === 'check_health' ? loadTest(testId) : null;
-  if (after?.result === null && after.step === 'check_health') db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_running'").run(job.id);
+  const after = error ? null : loadTest(testId);
+  if (after?.result === null && (step === 'check_health' ? after.step === step : !after.started_at)) db.prepare("UPDATE jobs SET status='test_waiting' WHERE id=? AND status='test_running'").run(job.id);
   else db.prepare("UPDATE jobs SET status=?,stage=?,finished_at=?,error=? WHERE id=? AND status='test_running'").run(error ? 'failed' : 'completed', error ? 'failed' : 'completed', iso(clock()), error, job.id);
 }
 async function guarded(test, work) {
@@ -296,7 +311,8 @@ function stopped(test, error) {
 const unreachable = error => error?.remoteReported ? plainReason(error.message) : 'The test server could not be reached.';
 async function runStep(test, step) {
   if (step === 'check_space' && !test.started_at) {
-    const at = clock();
+    const at = clock(), blocked = waitOf(test);
+    if (blocked) { setWaiting(test.id, WAITS[blocked].text); return; }
     try {
       transaction(() => {
         db.prepare("UPDATE restore_tests SET started_at=?,deadline_at=?,step='check_space' WHERE id=? AND started_at IS NULL").run(iso(at), iso(at + test.limits.timeLimitMinutes * 60000), test.id);
@@ -461,6 +477,7 @@ export async function acknowledgeRestoreTestCleanup(testId, actor) {
 }
 
 export function recoverInterruptedRestoreTests() {
+  watch = id();
   for (const job of db.prepare("SELECT * FROM jobs WHERE type='restore-test' AND status='test_running'").all()) {
     db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Worker interrupted; the restore test cleans up from its journal.',finished_at=? WHERE id=? AND status='test_running'").run(iso(clock()), job.id);
     const { testId, step } = JSON.parse(job.details || '{}');

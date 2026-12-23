@@ -36,6 +36,15 @@ export function CardCheck({result}){
  return <div className={'sc-last'+(bad?' is-bad':partial?' is-partial':'')}><Icon size={20} stroke={1.75} aria-hidden="true"/><span><b>Last checked {age(result.checkedAt)}</b><small>{readAny(result)?resultText(result):'No backups stored here now'}</small></span></div>;
 }
 
+export function CheckNotice({attention,targetId,running,onCheck,named=false}){
+ const [busy,setBusy]=useState(false),[failure,setFailure]=useState(''),entry=attention?.targets?.[targetId];
+ if(!entry)return null;
+ const title=text=>named?entry.name+': '+text.charAt(0).toLowerCase()+text.slice(1):text,count=entry.unverified,one=count===1;
+ if(entry.gone)return <AlertPanel variant="warning" title={title('No backups found')}>DockNest expects {plural(entry.gone,'backup')} here but finds none. Check that the right disk, folder or bucket is connected. If the files were deleted, back up the apps again.</AlertPanel>;
+ async function start(){if(busy)return;setBusy(true);setFailure('');try{await onCheck();}catch(error){setFailure(error.message);}finally{setBusy(false);}}
+ return <><AlertPanel variant="warning" title={title(plural(count,'backup')+(one?' needs':' need')+' a check')} action={running?undefined:<button type="button" className="link-action sc-show" aria-disabled={busy||undefined} onClick={start}>Check now</button>}>{one?'Its':'Their'} storage was away for a while, so {one?'it is':'they are'} not counted as verified. {running?'A storage check is running now.':'Check now reads every backup and copy on all your storage and verifies '+(one?'it':'them')+' again.'+(attention.costs?' Your cloud provider may charge for downloads.':'')}</AlertPanel>{failure&&<AlertPanel variant="error">{failure}</AlertPanel>}</>;
+}
+
 function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){
  const ref=useRef(null),[form,setForm]=useState({enabled:settings.enabled,cadence:settings.cadence,day:settings.day,time:settings.time}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close();};},[]);
@@ -82,7 +91,7 @@ function DamagedTable({items,count,busy,onBackup,onRetry}){
  </div></section>;
 }
 
-export function StorageCheck({api,check,onSessionExpired}){
+export function StorageCheck({api,check,onCheck,onSessionExpired}){
  const {view,error,reload}=check,[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[failure,setFailure]=useState('');
  async function act(fn,message){
   if(busy)return;setBusy(true);setFailure('');setNotice('');
@@ -97,6 +106,7 @@ export function StorageCheck({api,check,onSessionExpired}){
  const percent=active&&active.total?Math.round(active.done/active.total*100):0;
  return <>
   {count>0&&<AlertPanel variant="error" title={count===1?'1 backup is damaged':count+' backups are damaged'} action={<button type="button" className="link-action sc-show" onClick={showDamaged}>{count===1?'Show damaged backup':'Show damaged backups'}</button>}>{count===1?'It no longer matches its saved fingerprint or is missing, so it may not restore.':'They no longer match their saved fingerprints or are missing, so they may not restore.'} Back up the app again or retry the copy to replace it.</AlertPanel>}
+  <CheckNotice attention={view.attention} targetId="env" running={!!active} onCheck={onCheck} named/>
   <section className="card sc-panel" aria-labelledby="sc-title"><div className="card-body">
    <div className="sc-head"><span className="icon-chip"><ShieldCheck size={20} stroke={1.75} aria-hidden="true"/></span><div><h2 className="card-title" id="sc-title">Storage check</h2><p className="t-caption">Reads every backup and copy and compares it with its saved fingerprint, so damage is found before you need a restore.</p></div></div>
    <dl className="def-list sc-facts">

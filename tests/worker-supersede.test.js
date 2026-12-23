@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, stat } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,4 +68,17 @@ test('a superseded Self Backup keeps the outcome recorded by the new holder',asy
  insert.run('kit-own','running',at,null);
  await executeSelfBackup({id:'kit-own',created_at:at,target_id:null});
  assert.match(db.prepare("SELECT status,error FROM manager_backups WHERE id='kit-own'").get().error,/Self Backup failed/);
+});
+test('the real worker verifies a backup again that an older release cleared',async()=>{
+ const {encryptStream,verifyEncrypted}=await import('../src/engine.js'),{recordVerification}=await import('../src/recovery-evidence.js');
+ await mkdir(process.env.BACKUP_DIR,{recursive:true});const file=join(process.env.BACKUP_DIR,'cleared.enc');
+ await encryptStream(Readable.from([randomBytes(4000)]),createWriteStream(file));
+ db.prepare("INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,verified,created_at) VALUES('cleared','site-z','job-origin',?,?,?,?,'{}',0,?)").run(at,file,(await stat(file)).size,await verifyEncrypted(file),at);
+ recordVerification('cleared','integrity',{status:'failed',method:'startup published package existence and size check unavailable or failed'});
+ db.exec('DELETE FROM worker_lease');
+ const verified=()=>db.prepare("SELECT verified FROM backups WHERE id='cleared'").get().verified;
+ const worker=spawn(process.execPath,['--no-addons','src/worker.js'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:process.env,stdio:'ignore',windowsHide:true});
+ try{for(let round=0;round<200&&!verified();round++)await new Promise(done=>setTimeout(done,100));}
+ finally{const closed=new Promise(done=>worker.once('close',done));worker.kill();await closed;}
+ assert.equal(verified(),1);
 });

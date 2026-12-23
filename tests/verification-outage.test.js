@@ -23,6 +23,9 @@ const { siteMainStorage } = await import('../src/site-storage.js');
 const { recordVerification, backupVerification } = await import('../src/recovery-evidence.js');
 const { latestTestableBackup } = await import('../src/restore-tests/engine.js');
 const { folderReads } = await import('../src/storage/folder.js');
+const check = await import('../src/storage-check/engine.js');
+const { storageCheckView } = await import('../src/storage-check/views.js');
+const { runWorkerLoop } = await import('../src/worker-loop.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-outage' }), sftp = await startSftpFixture();
 after(async () => { await s3.close(); await sftp.close?.(); db.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -75,6 +78,31 @@ async function publish({ siteId, serverId, targetId }, { chain = null } = {}) {
 function forget({ siteId }) {
   db.prepare('DELETE FROM artifact_operations WHERE site_id=?').run(siteId);
   db.prepare('DELETE FROM backup_verifications WHERE backup_id IN (SELECT id FROM backups WHERE site_id=?)').run(siteId);
+}
+async function copyTo(backupId, targetId) {
+  const file = `folder:${targetId}:${keyOf(backupId)}`, bytes = [];
+  for await (const chunk of await storage.openRead(pathOf(backupId))) bytes.push(chunk);
+  await storage.makeDirectory(file.slice(0, file.lastIndexOf('/')));
+  const output = await storage.openWrite(file); await new Promise((done, fail) => output.on('error', fail).end(Buffer.concat(bytes), done));
+  db.prepare("INSERT INTO backup_copies(backup_id,target_id,path,status,verified_at,file_owned,created_at,updated_at) VALUES(?,?,?,'verified',?,1,?,?)").run(backupId, targetId, file, stamp(), stamp(), stamp());
+  return file;
+}
+async function removeMain(backupId) {
+  await storage.removeFile(pathOf(backupId));
+  db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(backupId, pathOf(backupId), stamp());
+}
+const copyState = (backupId, targetId) => db.prepare('SELECT status,last_error,damaged_file FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, targetId);
+async function spoil(file) { const bytes = await readFile(file); bytes[200] ^= 1; await writeFile(file, bytes); }
+const attention = () => storageCheckView({ admin: true }).attention;
+async function scrub(backupId) {
+  const { id } = engine.enqueueScrub(backupId, 'fixture');
+  await engine.executeJob(engine.claimJob());
+  return db.prepare('SELECT status,error,details FROM jobs WHERE id=?').get(id);
+}
+async function slowReads(work) {
+  const poll = check.checkHooks.pollMs, real = folderReads.stat;
+  check.checkHooks.pollMs = 5; folderReads.stat = async value => { await new Promise(done => setTimeout(done, 40)); return real(value); };
+  try { return await work(); } finally { check.checkHooks.pollMs = poll; folderReads.stat = real; }
 }
 const cycle = () => journal.reconcileArtifacts(engine.verifyEncrypted, { checkCompleted: true });
 const verified = ids => ids.map(backupId => db.prepare('SELECT verified FROM backups WHERE id=?').get(backupId)?.verified);
@@ -195,6 +223,7 @@ test('cloud drive: a network error and files hidden by a new Google app are not 
 });
 
 const repair = await import('../src/storage-check/repair.js').catch(() => ({ claimVerificationRepair: () => null }));
+const restarted = () => import('../src/storage-check/repair.js?restart=' + randomUUID());
 async function repairAll(at) {
   const states = [];
   for (let item; (item = repair.claimVerificationRepair(at)); ) states.push([item.id, (await repair.executeVerificationRepair(item)).state]);
@@ -286,4 +315,155 @@ test('no package is read for repair during a deployment hold', async () => {
   assert.equal(repair.claimVerificationRepair(), null);
   db.prepare("DELETE FROM settings WHERE key='deployment_hold'").run();
   assert.deepEqual(await repairAll(), [[backupId, 'passed']]);
+});
+
+test('a backup or a self backup that becomes due during a repair stops the read, in the real worker loop', async () => {
+  const { id } = await folderTarget('scheduled'), app = site(id), backupId = await publish(app);
+  clearedByOldRelease(backupId);
+  await slowReads(async () => {
+    const seen = []; let rounds = 0, reading = false;
+    await runWorkerLoop({
+      active: () => rounds < 400, maintain: async () => {}, tick: () => { if (reading && !seen.includes('due')) { seen.push('due'); db.prepare('UPDATE policies SET enabled=1,next_run=? WHERE site_id=?').run(new Date(Date.now() - 1000).toISOString(), app.siteId); engine.tickScheduler(new Date()); } },
+      claimSelfBackup: () => null, claimJob: () => engine.claimJob(), executeJob: async job => { seen.push(job.type); db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(job.id); rounds = 400; },
+      claimRepair: () => reading ? null : repair.claimVerificationRepair(), executeRepair: async item => { reading = true; seen.push((await repair.executeVerificationRepair(item)).state); },
+      tickMs: 5, idle: () => { rounds++; return new Promise(done => setTimeout(done, 5)); },
+    });
+    assert.deepEqual(seen, ['due', 'pending', 'backup']);
+    db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(app.siteId);
+    db.prepare("INSERT INTO settings(key,value) VALUES('self_backup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{}');
+    db.prepare("INSERT INTO manager_backups(id,status,created_at) VALUES('kit','queued',?)").run(stamp());
+    assert.equal((await repair.executeVerificationRepair(repair.claimVerificationRepair(Date.now() + 3600_000))).state, 'pending', 'a self backup goes first');
+    db.prepare("DELETE FROM manager_backups WHERE id='kit'").run(); db.prepare("DELETE FROM settings WHERE key='self_backup'").run();
+  });
+  forget(app);
+});
+
+test('three interrupted reads end the automatic repair, also across restarts, and the Storage page asks for a check', async () => {
+  const { id } = await folderTarget('interrupted'), app = site(id), [backupId, child] = [await publish(app), await publish(app)];
+  db.prepare("INSERT INTO backup_chain_links(backup_id,backup_kind,chain_id,parent_id,chain_position) VALUES(?,'incremental',?,?,1)").run(child, randomUUID(), backupId);
+  clearedByOldRelease(backupId, child);
+  const day = 86_400_000;
+  await slowReads(async () => {
+    for (let round = 1; round <= 3; round++) {
+      assert.equal(attention().targets[id], undefined, 'no notice while DockNest still tries');
+      const fresh = await restarted(), item = fresh.claimVerificationRepair(Date.now() + round * 2 * day);
+      assert.equal(item?.id, backupId);
+      assert.equal((await restarted()).claimVerificationRepair(Date.now() + round * 2 * day), null, 'the wait before the next attempt survives a restart');
+      assert.equal((await fresh.executeVerificationRepair(item, { active: () => false })).state, 'pending');
+    }
+  });
+  assert.equal((await restarted()).claimVerificationRepair(Date.now() + 90 * day), null);
+  assert.equal(attention().targets[id].unverified, 2, 'the backup that builds on it is counted too');
+  assert.equal(storageCheckView({}).attention, null, 'only administrators see it');
+  forget(app);
+});
+
+test('storage that is away does not use up the three reads', async () => {
+  const { disk, id } = await folderTarget('away-often'), app = site(id), backupId = await publish(app);
+  clearedByOldRelease(backupId); await rename(disk, disk + '-away');
+  for (let round = 0; round < 6; round++) await repairAll(Date.now() + round * 2 * 86_400_000);
+  await rename(disk + '-away', disk);
+  assert.deepEqual(await repairAll(Date.now() + 20 * 86_400_000), [[backupId, 'passed']]);
+});
+
+test('S3 and cloud drives are never downloaded by the repair; the notice and Check now verify them again', async () => {
+  const bucket = s3Target(), app = site(bucket), ids = [await publish(app), await publish(app)], cloud = driveTarget(), other = site(cloud), onDrive = await publish(other);
+  clearedByOldRelease(...ids, onDrive);
+  s3.requests.length = 0;
+  assert.deepEqual(await repairAll(Date.now() + 86_400_000 * 30), []);
+  assert.equal(s3.requests.length, 0);
+  const shown = attention();
+  assert.deepEqual([shown.targets[bucket].unverified, shown.targets[cloud].unverified, shown.costs], [2, 1, true]);
+  check.startRun('manual', 'fixture');
+  for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+  check.tickStorageCheck();
+  assert.deepEqual(verified([...ids, onDrive]), [1, 1, 1]);
+  assert.equal(attention().targets[bucket], undefined);
+  forget(app); forget(other);
+});
+
+test('with the main file removed, every verified copy is tried: a damaged copy is recorded and a good one verifies the backup', async () => {
+  const main = await folderTarget('copies-main'), one = await folderTarget('copies-one'), two = await folderTarget('copies-two'), app = site(main.id);
+  const base = await publish(app, { chain: { id: 'copies', position: 0 } }), child = await publish(app, { chain: { id: 'copies', position: 1, parent: base } });
+  await copyTo(base, two.id); await copyTo(base, one.id); await removeMain(base);
+  await spoil(diskFile(one.disk, base));
+  clearedByOldRelease(base);
+  assert.deepEqual(await repairAll(), [[base, 'passed']]);
+  assert.deepEqual(verified([base, child]), [1, 1]);
+  assert.deepEqual({ ...copyState(base, one.id) }, { status: 'gave_up', last_error: journal.COPY_ERRORS.damaged, damaged_file: 1 });
+  assert.equal(copyState(base, two.id).status, 'verified');
+  assert.equal(db.prepare("SELECT json_extract(detail,'$.role') AS role FROM audit_events WHERE action='backup.damaged' AND target=?").get(base).role, 'copy');
+  await spoil(diskFile(two.disk, base)); clearedByOldRelease(base);
+  assert.deepEqual(await repairAll(Date.now() + 86_400_000), [[base, 'damaged']]);
+  assert.deepEqual(verified([base, child]), [0, 0], 'no copy is left, so the backup that builds on it fails too');
+  forget(app);
+});
+
+test('a damaged main file with a verified copy elsewhere fails alone, not the backups that build on it', async () => {
+  const main = await folderTarget('base-main'), away = await folderTarget('base-copy'), app = site(main.id);
+  const base = await publish(app, { chain: { id: 'base', position: 0 } }), child = await publish(app, { chain: { id: 'base', position: 1, parent: base } });
+  await copyTo(base, away.id); await spoil(diskFile(main.disk, base)); clearedByOldRelease(base);
+  assert.deepEqual(await repairAll(), [[base, 'damaged']]);
+  assert.deepEqual(verified([base, child]), [0, 1]);
+  assert.equal(copyState(base, away.id).status, 'verified');
+  forget(app);
+});
+
+test('Check now verifies a backup again from its copy when the main file was removed', async () => {
+  const main = await folderTarget('check-main'), kept = await folderTarget('check-copy'), app = site(main.id), backupId = await publish(app);
+  await copyTo(backupId, kept.id); await removeMain(backupId); clearedByOldRelease(backupId);
+  check.startRun('manual', 'fixture');
+  for (let item; (item = check.claimStorageCheckItem());) await check.executeStorageCheckItem(item);
+  check.tickStorageCheck();
+  assert.deepEqual(verified([backupId]), [1]);
+  forget(app);
+});
+
+test('an integrity check while the storage is away fails without touching the backup; real damage and a lost file are recorded', async () => {
+  const { disk, id } = await folderTarget('scrubbed'), app = site(id), [first, second] = [await publish(app), await publish(app)];
+  await rename(disk, disk + '-away');
+  const away = await scrub(first);
+  assert.equal(away.status, 'failed');
+  assert.equal(away.error, 'DockNest could not reach the storage of this backup, so it was not checked. Nothing was changed. Check the connection on the Storage page, then run the check again.');
+  await mkdir(disk); await writeFile(join(disk, '.docknest-destination'), id + '\n'); await mkdir(join(disk, 'docknest'));
+  assert.equal((await scrub(first)).error, away.error, 'an empty folder at the mount point');
+  await rm(disk, { recursive: true }); await rename(disk + '-away', disk);
+  assert.deepEqual([verified([first, second]), failures(first)], [[1, 1], 0]);
+  assert.equal((await scrub(first)).status, 'completed');
+  await spoil(diskFile(disk, first)); await rm(diskFile(disk, second));
+  assert.match((await scrub(first)).error, /^Package integrity could not be verified/);
+  assert.match((await scrub(second)).error, /^Package integrity could not be verified/);
+  assert.deepEqual([verified([first, second]), failures(first), failures(second)], [[0, 0], 1, 1]);
+  forget(app);
+});
+
+test('an integrity check of a chain changes nothing when the storage of its base is away', async () => {
+  const near = await folderTarget('chain-near'), far = await folderTarget('chain-far'), app = site(far.id);
+  const base = await publish(app, { chain: { id: 'far', position: 0 } });
+  const child = await publish({ ...app, targetId: near.id }, { chain: { id: 'far', position: 1, parent: base } });
+  await rename(far.disk, far.disk + '-away');
+  assert.match((await scrub(child)).error, /^DockNest could not reach the storage/);
+  assert.deepEqual([verified([base, child]), failures(base), failures(child)], [[1, 1], 0, 0]);
+  await rename(far.disk + '-away', far.disk);
+  forget(app);
+});
+
+test('when every backup on a reachable storage is missing, the Storage page and one alert say so and nothing is marked failed', async () => {
+  const id = sftpTarget(), app = site(id), ids = [await publish(app), await publish(app)];
+  const save = async () => db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(await cycle()));
+  const told = () => db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='storage_check.couldnt_run' AND target=?").get(id).n;
+  await save();
+  assert.equal(attention().targets[id], undefined);
+  const kept = new Map(sftp.files); sftp.files.clear();
+  await save(); await save();
+  assert.equal(attention().targets[id].gone, 2);
+  assert.equal(told(), 1);
+  db.prepare('UPDATE storage_targets SET port=1 WHERE id=?').run(id); await save();
+  db.prepare('UPDATE storage_targets SET port=? WHERE id=?').run(sftp.options.port, id); await save();
+  assert.equal(told(), 1, 'a lost connection in between does not repeat the alert');
+  assert.deepEqual([verified(ids), ids.map(failures)], [[1, 1], [0, 0]]);
+  for (const [file, content] of kept) sftp.files.set(file, content);
+  await save();
+  assert.equal(attention().targets[id], undefined);
+  forget(app);
 });
