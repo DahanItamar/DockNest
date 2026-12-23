@@ -1,6 +1,6 @@
 import { db, audit } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
-import { movingSite } from '../engine.js';
+import { lockedSite, movingSite, needsRecovery } from '../engine.js';
 import { createRestoreTest, advanceRestoreTest, testableBackup, needsExternalStorage, testTransport } from './engine.js';
 import { settingsRow, followingDueAt } from './settings.js';
 
@@ -52,6 +52,7 @@ export function runTestNow(site, { backupId = null, actor }) {
   if (settings.server_id === site.server_id && settings.allow_live_server !== 1) throw httpError(409, 'LIVE_SERVER_NOT_ALLOWED', 'Testing on the live server needs the live-server opt-in.');
   const open = unfinishedTest(site.id);
   if (open) throw httpError(409, 'TEST_ACTIVE', open.cleanup === 'failed' ? 'The last test of this app could not clean up. Resolve it in Jobs first.' : 'This app already has a restore test that has not finished.');
+  if (lockedSite(site.id)) throw httpError(409, 'SITE_NEEDS_RECOVERY', needsRecovery());
   if (siteBusy(site.id)) throw httpError(409, 'SITE_BUSY', 'This app is busy with a backup, restore or move. Try again when it finishes.');
   const since = iso(testTransport.now() - 86_400_000);
   if (db.prepare("SELECT COUNT(*) AS n FROM restore_tests WHERE site_id=? AND trigger='manual' AND created_at>?").get(site.id, since).n >= MANUAL_TESTS_PER_DAY) throw httpError(429, 'TOO_MANY_TESTS', TOO_MANY_MESSAGE);

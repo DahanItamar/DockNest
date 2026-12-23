@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { MAINTENANCE_GALLERY, MAINTENANCE_THEMES, MAINTENANCE_LIMITS, maintenanceDefaults, maintenanceDefaultText, maintenanceDesign, maintenanceEmail, maintenancePhone, maintenanceStatusUrl, normalizeMaintenance, storedMaintenance } from '../shared/maintenance-design.js';
-import { renderMaintenancePage, writingOf } from '../shared/maintenance-page.js';
+import { MAINTENANCE_GALLERY, MAINTENANCE_THEMES, MAINTENANCE_LIMITS, maintenanceDefaults, maintenanceDesign, maintenanceEmail, maintenancePhone, maintenanceStatusUrl, normalizeMaintenance, storedMaintenance } from '../shared/maintenance-design.js';
+import { renderMaintenancePage } from '../shared/maintenance-page.js';
 import { contrastRatio, maintenancePalette, readableGradient } from '../shared/maintenance-colors.js';
 import { BACKGROUND_CHOICES, CUSTOM_LIMITS, DESIGN_FILE_MESSAGES, LOOK_CHOICES, MAINTENANCE_BLOCKS, SHADE_STRENGTH, freeName, lookProblem, maintenanceLook, readDesignFile, startingLook, writeDesignFile } from '../shared/maintenance-look.js';
 
@@ -20,7 +20,7 @@ test('an old saved design keeps its text, color and heading style and gets the c
   }
   assert.deepEqual(maintenanceDesign(null), maintenanceDefaults);
   assert.deepEqual([maintenanceDefaults.template, maintenanceDefaults.mode], ['split', 'light']);
-  assert.deepEqual(maintenanceDesign({ template: 'x', mode: 'x', color: 'red;}', logo: '../x', logoPlate: 'x', language: 'x', email: 'x', phone: 'x', statusUrl: 'http://x', layout: '__proto__' }), maintenanceDefaults);
+  assert.deepEqual(maintenanceDesign({ template: 'x', mode: 'x', color: 'red;}', logo: '../x', logoPlate: 'x', email: 'x', phone: 'x', statusUrl: 'http://x', layout: '__proto__' }), maintenanceDefaults);
 });
 
 test('a damaged saved design falls back to the default, whatever type sits in a field', () => {
@@ -33,7 +33,7 @@ test('a damaged saved design falls back to the default, whatever type sits in a 
 
 test('version 3.0.11 can still read the shared design, and a save there is read back with the newer text', () => {
   const release3011 = value => ({ title: typeof value.title === 'string' && value.title.trim() ? value.title.slice(0, 150) : 'default', message: typeof value.message === 'string' && value.message.trim() ? value.message.slice(0, 1000) : 'default', color: /^#[0-9a-f]{6}$/i.test(value.color || '') ? value.color : 'default', layout: ['studio', 'editorial', 'compact'].includes(value.layout) ? value.layout : 'default', theme: 'light', typeScale: ['balanced', 'bold'].includes(value.typeScale) ? value.typeScale : 'default' });
-  const layouts = { split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact', letter: 'compact', status: 'compact', terminal: 'compact' };
+  const layouts = { split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact', letter: 'compact', status: 'compact', terminal: 'compact', ticket: 'compact' };
   everyTheme(template => {
     const design = { ...full, template, mode: 'dark' }, stored = JSON.parse(JSON.stringify(storedMaintenance(design)));
     assert.deepEqual(release3011(stored), { title: full.title, message: full.message, color: full.color, layout: layouts[template], theme: 'light', typeScale: template === 'bold' ? 'bold' : 'balanced' });
@@ -57,11 +57,11 @@ test('contact details: what is accepted, how it is stored, what is refused', () 
 const attacks = ['</title><script>evil()</script>', '"><img src=x onerror=evil()>', "' onmouseover='evil()", '&lt;script&gt;&#x3c;', '</style><style>*{display:none}', '</h1></main><footer>', '{{evil}}${evil}', 'javascript:evil()', 'data:text/html,<script>evil()</script>', '${alert(1)}', '\u202eevil\u202c \u200b\u2066x\u2069', '<!--', ']]>', '\0\x1b[31m', '"'.repeat(1000), 'url(https://evil.example/x)', '\ud800'];
 test('hostile text in any field of any theme stays text', () => {
   everyTheme(template => {
-    const clean = tagsOf(renderMaintenancePage({ ...full, template, language: 'en' }));
-    for (const attack of attacks) for (const field of ['title', 'message', 'businessName', 'color', 'template', 'mode', 'typeScale', 'language', 'logo', 'logoPlate', 'email', 'phone', 'statusUrl']) {
-      const html = renderMaintenancePage({ ...full, template, language: 'en', [field]: attack }), label = `${template} ${field} ${attack.slice(0, 20)}`;
-      const checked = field === 'template' ? tagsOf(renderMaintenancePage({ ...full, language: 'en' })) : clean;
-      if (['title', 'message', 'businessName', 'color', 'mode', 'typeScale', 'language', 'logoPlate', 'template'].includes(field) && !(field === 'businessName' && !maintenanceDesign({ businessName: attack }).businessName)) assert.equal(tagsOf(html), checked, label);
+    const clean = tagsOf(renderMaintenancePage({ ...full, template }));
+    for (const attack of attacks) for (const field of ['title', 'message', 'businessName', 'color', 'template', 'mode', 'typeScale', 'logo', 'logoPlate', 'email', 'phone', 'statusUrl']) {
+      const html = renderMaintenancePage({ ...full, template, [field]: attack }), label = `${template} ${field} ${attack.slice(0, 20)}`;
+      const checked = field === 'template' ? tagsOf(renderMaintenancePage({ ...full })) : clean;
+      if (['title', 'message', 'businessName', 'color', 'mode', 'typeScale', 'logoPlate', 'template'].includes(field) && !(field === 'businessName' && !maintenanceDesign({ businessName: attack }).businessName)) assert.equal(tagsOf(html), checked, label);
       assert.equal(html.match(/<script>/g).length, 1, label); assert.equal(html.match(/<style>/g).length, 1, label); assert.equal(html.match(/<title>/g).length, 1, label);
       assert.ok(!/<[^>]*\son(?!click="openAgain\(\)")[a-z]+=/i.test(html.replace(/="[^"]*"/g, value => (value === '="openAgain()"' ? value : '=""')).replace(/ onclick="openAgain\(\)"/, '')), label);
       assert.ok(!/[\u202a-\u202e\u2066-\u2069\u200b\0\x1b]/.test(html), label);
@@ -151,53 +151,14 @@ test('the plate behind the logo: automatic in dark and on Poster, or as chosen',
   for (const template of MAINTENANCE_THEMES) { assert.equal(plate({ template, logoPlate: 'light' }), '#FFFFFF;--plate-space:8px'); assert.equal(plate({ template, logoPlate: 'dark' }), '#364152;--plate-space:8px'); }
 });
 
-test('the language follows the words: Hebrew from 30% Hebrew letters, other right-to-left text keeps English labels', () => {
-  assert.deepEqual(writingOf('האתר Example Shop בתחזוקה'), { lang: 'he', dir: 'rtl' }); assert.deepEqual(writingOf('Back soon at שלום'), { lang: 'en', dir: 'ltr' });
-  assert.deepEqual(writingOf('سنعود قريبا'), { lang: '', dir: 'rtl' }); assert.equal(writingOf('16:00 *** 🥐'), null);
-  const start = design => renderMaintenancePage({ ...maintenanceDefaults, ...design }).match(/<html lang="(.*?)" dir="(.*?)">/).slice(1).join(' ');
+test('every label is English, and typed text runs in the direction of its own letters', () => {
   everyTheme(template => {
-    assert.equal(start({ template }), 'en ltr'); assert.equal(start({ template, ...maintenanceDefaultText.he }), 'he rtl');
-    assert.equal(start({ template, language: 'he' }), 'he rtl'); assert.equal(start({ template, ...maintenanceDefaultText.he, language: 'en' }), 'en ltr');
-    assert.equal(start({ template, title: '16:00', message: '...', businessName: 'מאפיית הנמל' }), 'en ltr', 'the business name does not decide');
-    assert.equal(start({ template, title: 'سنعود قريبا', message: 'الموقع قيد الصيانة.' }), 'en rtl');
-  });
-});
-
-test('web and email addresses, file names and phone numbers do not decide the direction', () => {
-  const start = design => renderMaintenancePage({ ...maintenanceDefaults, ...design }).match(/<html lang="(.*?)" dir="(.*?)">/).slice(1).join(' ');
-  assert.equal(start({ title: 'נחזור בקרוב', message: 'עדכונים: https://status.harborlane.example.com/incidents' }), 'he rtl');
-  for (const text of ['שאלות? hello@example.com', 'עדכון: www.harborlane.example.com/news', 'עדכון: status.harborlane.example.com', 'קובץ: docker-compose.production.yml', 'קובץ: /var/www/harborlane/configuration', 'חייגו +1 555 0100', 'שאלות? 03-555-0100']) assert.deepEqual(writingOf(text), { lang: 'he', dir: 'rtl' }, text);
-  assert.deepEqual(writingOf('Updates: https://example.com/עדכונים-שוטפים-כאן'), { lang: 'en', dir: 'ltr' });
-  assert.deepEqual(writingOf('Questions? hello@example.com'), { lang: 'en', dir: 'ltr' });
-  for (const text of ['hello@example.com', 'https://status.example.com/', '+1 555 0100']) assert.equal(writingOf(text), null, text);
-  assert.equal(start({ title: 'Back soon', message: 'https://status.example.com/' }), 'en ltr');
-});
-test('an address or phone number inside a Hebrew line reads in its own order', () => {
-  const lines = message => between(renderMaintenancePage({ ...maintenanceDefaults, title: 'נחזור בקרוב', message }), '<div class="message">', '</div>');
-  assert.equal(lines('שאלות? hello@example.com\nhttps://status.example.com/?a=1&b=2.\nחייגו +1 555 0100 או *2700'), '<span dir="rtl">שאלות? <bdi dir="ltr">hello@example.com</bdi></span><span dir="rtl"><bdi dir="ltr">https://status.example.com/?a=1&amp;b=2</bdi>.</span><span dir="rtl">חייגו <bdi dir="ltr">+1 555 0100</bdi> או *2700</span>');
-  assert.equal(lines('הכתובת החדשה ב-harborlane.example.com.'), '<span dir="rtl">הכתובת החדשה ב-<bdi dir="ltr">harborlane.example.com</bdi>.</span>');
-  for (const text of ['פתוח 16:00 - 18:00', 'מחיר 1,250.00', 'סכום 1,000,000.50', 'הנחה 12.5%', 'רק ₪12.50', 'רק $3.50', 'שעות 08-12 16-20', 'שעות 08.00 - 12.00', 'שעות 08.30-12.30 16.00-19.00', 'ביום 23.12.2026', 'ביום 2026-12-23']) assert.equal(lines(text), `<span dir="rtl">${text}</span>`, text);
-  for (const [before, part] of [['טלפון', '03-555-0100'], ['טלפון', '(03) 555-0100'], ['טלפון', '03 - 555 0100'], ['טלפון', '02-55 50 10 00'], ['קובץ', '3.0.12-notes.txt'], ['אתר', '4u.example.com'], ['אתר', 'shop.example.com/a?b=1'], ['קובץ', '/etc/app/site.conf'], ['דואר', '24.7@example.com']]) assert.equal(lines(`${before} ${part}`), `<span dir="rtl">${before} <bdi dir="ltr">${part}</bdi></span>`, part);
-});
-
-test('the longest message is laid out quickly, whatever is repeated in it', () => {
-  for (const part of ['a', 'a.', 'a-', 'a--', '1.', '1-', '1.1-', '01', '01 - ', '08-12 ', '0 ', '(0', '+1', '/a', 'a/', '~/', 'www.', 'a@', 'a@a.', 'https://', '1,']) {
-    const message = 'שלום שלום\n' + part.repeat(1000).slice(0, 980) + '!', started = performance.now();
-    renderMaintenancePage({ ...maintenanceDefaults, title: 'שלום', message, language: 'he' }); assert.ok(performance.now() - started < 250, part);
-  }
-});
-
-test('Hebrew pages use the approved words, and each line keeps its own direction', () => {
-  everyTheme(template => {
-    const html = renderMaintenancePage({ ...full, template, title: 'נחזור בקרוב', message: 'אנחנו משדרגים.\nWe are upgrading.\n16:00' });
-    for (const text of [...(template === 'minimal' ? [] : ['האתר בתחזוקה', 'תודה על הסבלנות.']), 'ניסיון חוזר', 'הדף בודק באופן אוטומטי אם האתר חזר לפעול.', 'דוא״ל', 'טלפון', 'עדכוני סטטוס', 'Powered by DockNest']) assert.ok(html.includes(text), template + ' ' + text);
-    for (const text of ['Try again', 'Maintenance in progress', 'Thank you', '>Email<', '>Phone<']) assert.ok(!html.includes(text), template + ' ' + text);
-    assert.ok(html.includes('<h1 dir="rtl">נחזור בקרוב</h1>') && html.includes('<span dir="rtl">אנחנו משדרגים.</span><span dir="ltr" lang="en">We are upgrading.</span><span dir="rtl">16:00</span>'));
-    assert.ok(html.includes('<span class="name" dir="ltr" lang="en">Harbor Lane Bakery</span>'));
+    const html = renderMaintenancePage({ ...full, template, title: 'נחזור בקרוב', message: 'אנחנו משדרגים.\n\nWe are upgrading.', businessName: 'מאפיית הנמל' });
+    assert.ok(html.startsWith('<!doctype html><html lang="en" dir="ltr">')); assert.ok(html.includes('<h1 dir="auto">נחזור בקרוב</h1>') && html.includes('<span dir="auto">אנחנו משדרגים.</span><span dir="auto">&nbsp;</span><span dir="auto">We are upgrading.</span>') && html.includes('<span class="name" dir="auto">מאפיית הנמל</span>'));
+    for (const text of ['Try again', 'This page checks availability automatically.', 'Email', 'Phone', 'Status updates', 'Powered by DockNest', ...(template === 'minimal' ? [] : ['Maintenance in progress', 'Thank you for your patience.'])]) assert.ok(html.includes(text), template + ' ' + text);
     assert.equal(html.match(/<a href="(?:mailto|tel|https):[^>]* dir="ltr"/g).length, 3);
   });
-  const arabic = renderMaintenancePage({ ...full, title: 'سنعود قريبا', message: 'الموقع قيد الصيانة.' });
-  assert.ok(arabic.includes('<h1 dir="rtl" lang="">') && arabic.includes('<p dir="ltr">Thank you for your patience.</p>'));
+  assert.ok(!('language' in maintenanceDesign({ language: 'he' })));
 });
 
 test('contact links hold only an address or digits, and nothing is drawn for an empty field', () => {
@@ -225,7 +186,7 @@ test('only the chosen theme and no old text is in the page', () => {
   assert.ok(Buffer.byteLength(longest) < 24_000, String(Buffer.byteLength(longest)));
 });
 
-const GOLDEN = { business: '6944384bfcb0b0c4', bold: '01a4f7789c661663', centered: 'eddcdbe055020996', letter: 'f05d1cc351fd00d1', status: 'a27f0d162e872280', terminal: '20a4fec9931a0476', split: '683d767499883a04', minimal: 'fb61253871a2a7a3' };
+const GOLDEN = { business: '75a269a49c3850ee', bold: '0e93e9af8cae52e8', centered: 'cbf204bb92538e8c', letter: '9aad1ffdfb264ea3', status: 'c262b6ab8b00f783', terminal: '670b32d4edafa592', split: '9df1e35fcaad89cd', minimal: '9ba3a21d2fa00c24', ticket: 'f5c0a6d5ba6351e3' };
 test('a change of the page is deliberate: every published page then shows as an old design', () => {
   const hash = template => createHash('sha256').update(renderMaintenancePage({ ...full, template, mode: 'auto' })).digest('hex').slice(0, 16);
   assert.deepEqual(Object.fromEntries(MAINTENANCE_THEMES.map(template => [template, hash(template)])), GOLDEN);
@@ -236,9 +197,9 @@ const photo = (shade, strength = SHADE_STRENGTH[shade].min) => ({ type: 'picture
 const gradient = (from, to, direction = 'down') => ({ type: 'gradient', from, to, direction });
 const own = (look, design = {}, options = {}) => renderMaintenancePage({ ...full, ...design }, { look, ...(look.background.type === 'picture' ? { picture: PICTURE } : {}), ...options });
 
-test('the gallery names all eight designs once', () => {
-  assert.deepEqual(MAINTENANCE_GALLERY.map(theme => theme.name), ['Notice', 'Poster', 'Door sign', 'Letter', 'Status board', 'Terminal', 'Split', 'Quiet']);
-  assert.deepEqual(MAINTENANCE_THEMES, MAINTENANCE_GALLERY.map(theme => theme.id)); assert.equal(new Set(MAINTENANCE_THEMES).size, 8);
+test('the gallery names all nine designs once', () => {
+  assert.deepEqual(MAINTENANCE_GALLERY.map(theme => theme.name), ['Notice', 'Poster', 'Door sign', 'Letter', 'Status board', 'Terminal', 'Split', 'Quiet', 'Ticket']);
+  assert.deepEqual(MAINTENANCE_THEMES, MAINTENANCE_GALLERY.map(theme => theme.id)); assert.equal(new Set(MAINTENANCE_THEMES).size, 9);
 });
 
 test('no page shows a progress bar or a time to be back', () => {
@@ -339,7 +300,7 @@ test('a new name is free, in the limit and never cuts a letter in two', () => {
   const long = freeName('x'.repeat(80), ['x'.repeat(60)]); assert.equal(long, 'x'.repeat(56) + ' (2)'); assert.equal(freeName('x'.repeat(59) + '🥖', []), 'x'.repeat(59));
 });
 
-const GOLDEN_LOOKS = { business: '50447a8051682c20', bold: '9ccd7d1f8aaa0bda', centered: 'fc47af83334735e5', letter: '38504f9e1481a901', status: '11f2a062f942e9a4', terminal: 'e535787c57a7496c', split: '0b4422499220afdd', minimal: 'a746edbb637e3e3b', gradient: '18f9ba5d69ade446', picture: 'd1eeae7b52169a3c' };
+const GOLDEN_LOOKS = { business: '4b6da0e6ad275f56', bold: '72efdaeeb4f6f0ae', centered: '8a8fac1beac4835f', letter: '5ae3c3fdba7d8e70', status: 'af619d7051cf0e60', terminal: '01f45bf6a663e560', split: '3605dfccc51d0aad', minimal: 'fab7b457652a0545', ticket: '78e826785079cd31', gradient: '515d22ddd04b4a63', picture: '416f5830bf26749a' };
 test('a change of the look of your own designs is deliberate too', () => {
   const looks = { ...Object.fromEntries(MAINTENANCE_THEMES.map(theme => [theme, startingLook(theme)])), gradient: lookWith({ background: gradient('#FF0000', '#00FF00', 'center'), card: 'clear' }), picture: lookWith({ background: photo('light'), layout: 'bottom', button: 'outline' }) };
   assert.deepEqual(Object.fromEntries(Object.entries(looks).map(([name, look]) => [name, createHash('sha256').update(own(look, { mode: 'auto' })).digest('hex').slice(0, 16)])), GOLDEN_LOOKS);

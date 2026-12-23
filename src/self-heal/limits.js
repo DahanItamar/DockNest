@@ -19,7 +19,8 @@ export function backoffMs(attempt, random = Math.random) {
 }
 
 export const TRANSIENT = new Set(['site_busy', 'work_queued', 'moving', 'maintenance', 'settling', 'deployment_hold']);
-export const RETRYABLE = new Set(['unreachable', 'locked', 'maintenance_flag', 'cleanup']);
+export const RETRYABLE = new Set(['unreachable', 'locked', 'maintenance_flag', 'cleanup', 'not_started']);
+export const UNKNOWN = Object.freeze(['unconfirmed', 'interrupted']);
 export const REASONS = Object.freeze({
   site_busy: 'DockNest was working on this app.',
   work_queued: 'A backup or change for this app was waiting, so the restart stepped aside.',
@@ -39,7 +40,9 @@ export const REASONS = Object.freeze({
   removed: 'The app was removed.',
   unreachable: 'The server could not be reached.',
   unavailable: 'Self-heal is not available in this worker.',
-  interrupted: 'DockNest stopped during the restart.',
+  not_started: 'The server reported an error before the restart, so nothing was restarted.',
+  interrupted: 'DockNest stopped during the restart, so the result is unknown.',
+  unconfirmed: 'The restart may have run. DockNest did not get its result, so the result is unknown.',
   limit: 'Restart limit reached for this window.',
   timeout: 'The restart did not finish in 2 minutes.',
   exit_1: 'Docker could not restart the container.',

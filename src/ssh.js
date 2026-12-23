@@ -5,7 +5,7 @@ import { open } from './crypto.js';
 import { sftpWriteStream } from './sftp-streams.js';
 import { sftpReadStream } from './sftp-read-stream.js';
 import { openSftp } from './sftp-session.js';
-import { startCommand } from './ssh-command.js';
+import { startCommand, stoppedWaiting } from './ssh-command.js';
 import { pipeline } from 'node:stream/promises';
 import { helperSource } from './helper-bundle.js';
 import { prepareHelper, auditSudo } from './nas/run.js';
@@ -35,7 +35,7 @@ export async function remote(server, request, onStage=()=>{}, onDiagnostic=()=>{
   return await new Promise((resolve,reject)=>{
    startCommand(client,command,(err,stream)=>{
     if(err){void auditSudo(server,prepared,'failed');return reject(err);}
-    if(options.signal){const abort=()=>{reject(Object.assign(new Error('DockNest stopped waiting for this step.'),{aborted:true}));try{stream.close();}catch{}};if(options.signal.aborted){abort();return;}options.signal.addEventListener('abort',abort,{once:true});}
+    options.signal?.addEventListener('abort',()=>{reject(stoppedWaiting());try{stream.close();}catch{}},{once:true});
     let buffer='',result,remoteError,remoteCode;
     stream.on('data',chunk=>{
      buffer+=chunk.toString();
@@ -47,7 +47,7 @@ export async function remote(server, request, onStage=()=>{}, onDiagnostic=()=>{
     stream.once('close',code=>{void auditSudo(server,prepared,code===0&&result?'ok':'failed');return code===0&&result?resolve(result):reject(Object.assign(new Error(remoteError||'Remote helper failed; inspect recovery status before retrying'),{remoteReported:!!remoteError,exitCode:Number.isInteger(code)?code:null,...(remoteCode?{helperCode:remoteCode}:{})}));});
     const payload=encoded+'\n'+JSON.stringify(request)+'\n';
     if(options.keepStdinOpen)stream.write(payload);else stream.end(payload);
-   });
+   },options.signal);
   });
  } finally {client.end();}
 }

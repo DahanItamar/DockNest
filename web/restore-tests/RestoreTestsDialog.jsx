@@ -7,6 +7,7 @@ import {useGuard} from '../map/MoveFlow.jsx';
 import {RecoveryCard} from '../recovery/RecoveryCard.jsx';
 import {LinkedWarning} from '../linked/LinkedWarning.jsx';
 import {runError,settingsError} from './restore-tests-client.js';
+import {RECOVERY_FIRST} from '../backup-states.js';
 import {CADENCES,CPU,DEFAULT_SETTINGS,MEMORY,TIME,cpuLimit,limitFrom,memoryLimit,timeLimit,whyNoRun} from './model.js';
 
 function LimitField({label,spec,state,onChange,disabled,help,placeholder,inputMode,aria,error,focusRef}){
@@ -22,7 +23,7 @@ function LimitField({label,spec,state,onChange,disabled,help,placeholder,inputMo
  </div>;
 }
 
-export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAdmin,onClose,onSaved,onChanged,onSessionExpired}){
+export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAdmin,onClose,onSaved,onChanged,onRecovery,onSessionExpired}){
  const [card,setCard]=useState(null),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState('');
  const [form,setForm]=useState(null),[startN,setStartN]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),[started,setStarted]=useState(false),[tried,setTried]=useState(false),[advOpen,setAdvOpen]=useState(false);
  const focusRef=useRef(null),guard=useGuard(client);
@@ -129,9 +130,9 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
   {guard.prompt&&<div className="map-root">{guard.prompt}</div>}
   {error&&<AlertPanel variant="error" title="Could not finish">{error}</AlertPanel>}
   <div className="modal-foot">
-   <span key={started?'started'+startN:'idle'} className={'t-caption rt-why'+(started?' rt-done':'')} role="status">{started?'Test started.':reason}</span>
+   <span key={started?'started'+startN:'idle'} className={'t-caption rt-why'+(started?' rt-done':'')} role="status">{started?'Test started.':onRecovery?RECOVERY_FIRST:reason}</span>
    <button type="button" className="link-action" onClick={onClose}>Cancel</button>
-   <button type="button" className="link-action" disabled={busy||guard.waiting||!!reason} onClick={run}>Run test</button>
+   {onRecovery?<button type="button" className="link-action" onClick={onRecovery}>Review recovery</button>:<button type="button" className="link-action" disabled={busy||guard.waiting||!!reason} onClick={run}>Run test</button>}
    {isAdmin&&<button type="submit" className="primary" disabled={busy||guard.waiting}>Save</button>}
   </div>
  </form>;

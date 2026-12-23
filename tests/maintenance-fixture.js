@@ -19,7 +19,7 @@ export async function maintenanceFixture() {
   state.maintenanceClock.now = () => clock.ms;
   control.maintenanceRunner.active = checks.maintenanceChecks.active = () => true;
   const hosts = new Map(), calls = [], at = () => new Date(clock.ms).toISOString(), serverNow = () => clock.ms + clock.serverOffset;
-  const hooks = { before: async () => {} };
+  const hooks = { before: async () => {}, after: async () => {} };
 
   function addServer(name = 'Server') {
     const serverId = randomUUID();
@@ -38,6 +38,7 @@ export async function maintenanceFixture() {
   function maintenance(request) {
     const siteId = request.siteKey, host = hosts.get(siteId);
     if (host.down) throw unreachable();
+    if (host.locked) return answer(siteId, 'busy');
     if (host.code) return answer(siteId, host.code);
     if (request.enabled) {
       if (!host.ready) return answer(siteId, 'not_set_up');
@@ -49,7 +50,7 @@ export async function maintenanceFixture() {
       if (host.flag !== 'manual') return answer(siteId, 'not_manual');
       if (!request.ignoreAge && (serverNow() - host.since) / 1000 < request.dueSeconds - 1) return answer(siteId, 'not_due');
     }
-    if (host.flag && !host.healthy) return answer(siteId, 'unhealthy');
+    if (host.flag && !host.healthy && !request.openAnyway) return answer(siteId, 'unhealthy');
     host.flag = null; host.since = null;
     return answer(siteId);
   }
@@ -57,6 +58,8 @@ export async function maintenanceFixture() {
     if (request.apps.some(app => hosts.get(app.id).down)) throw unreachable();
     return { apps: request.apps.map(app => {
       const host = hosts.get(app.id);
+      if (host.locked) return { id: app.id, published: false, code: 'busy' };
+      if (app.ownerHold && host.flag === 'job' && serverNow() - host.since >= Math.max(120, app.holdSeconds ?? 0) * 1000) host.flag = 'manual';
       if (!app.page) return { id: app.id, published: false, ...answer(app.id) };
       if (!host.ready) return { id: app.id, published: false, ...answer(app.id, 'not_set_up') };
       if (host.code) return { id: app.id, published: false, ...answer(app.id, host.code) };
@@ -67,8 +70,7 @@ export async function maintenanceFixture() {
   engine.transport.remote = async (server, request) => {
     calls.push({ serverId: server.id, ...request });
     await hooks.before(server, request);
-    if (request.operation === 'maintenance') return maintenance(request);
-    if (request.operation === 'maintenance-sync') return sync(request);
+    if (request.operation === 'maintenance' || request.operation === 'maintenance-sync') { const result = (request.operation === 'maintenance' ? maintenance : sync)(request); await hooks.after(server, request); return result; }
     if (request.operation === 'deploy-maintenance') return {};
     throw new Error('unexpected ' + request.operation);
   };

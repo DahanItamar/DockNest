@@ -1,7 +1,7 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, emit, private_staging_base, run, sync_maintenance_flag)
+    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, emit, inspect, private_staging_base, run, sync_maintenance_flag)
 from .paths import (
     lexical, maintenance_directory_problem, maintenance_link_escape, warn, within)
 from .net import (
@@ -15,19 +15,52 @@ class MaintenanceOptional(ValueError):pass
 MAINTENANCE_NOT_SET_UP='The maintenance page is not set up for this app, so visitors may see an error for the few seconds its containers are stopped.'
 MAINTENANCE_OWNER=b'manual'
 MAINTENANCE_PAGE_LIMIT=512*1024
+MAINTENANCE_FLAG_LIMIT=64*1024
 MAINTENANCE_ADOPT_AGE=120
 MAINTENANCE_SYNC_APPS=100
 class MaintenanceProblem(ValueError):
     def __init__(self,message,code):super().__init__(message);self.code=code
-def maintenance_holder(directory):
+def maintenance_holder(directory):return read_maintenance_flag(directory)[0]
+def read_maintenance_flag(directory):
     flag=pathlib.Path(directory)/'enabled'
-    if os.path.islink(flag):return 'job'
+    if os.path.islink(flag):return 'job',b''
     try:fd=os.open(flag,os.O_RDONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0))
-    except FileNotFoundError:return None
-    except OSError as error:return 'job' if error.errno==errno.ELOOP else 'unknown'
-    try:return 'manual' if stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd,65)==MAINTENANCE_OWNER else 'job'
-    except OSError:return 'unknown'
+    except FileNotFoundError:return None,b''
+    except OSError as error:return 'job' if error.errno==errno.ELOOP else 'unknown',b''
+    try:
+        content=os.read(fd,MAINTENANCE_FLAG_LIMIT+1) if stat.S_ISREG(os.fstat(fd).st_mode) else b''
+        return 'manual' if content==MAINTENANCE_OWNER or content.startswith(MAINTENANCE_OWNER+b'\n{') and len(content)<=MAINTENANCE_FLAG_LIMIT else 'job',content
+    except OSError:return 'unknown',b''
     finally:os.close(fd)
+def write_maintenance_flag(cfg,directory,content):
+    flag=directory/'enabled';temporary=directory/('enabled.tmp-'+str(uuid.uuid4()));mode=0o644 if cfg['maintenance'].get('readableFlag') else 0o600
+    if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
+    if flag.exists() and not flag.is_file():raise ValueError('Maintenance flag must be a regular file')
+    fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,mode)
+    try:
+        with os.fdopen(fd,'wb') as output:
+            if hasattr(os,'fchmod'):os.fchmod(fd,mode)
+            output.write(content);output.flush();os.fsync(fd)
+        os.replace(temporary,flag)
+    finally:temporary.unlink(missing_ok=True)
+def running_containers(cfg):
+    found={}
+    for name in cfg['containers']:
+        try:
+            container=inspect([name])[0]
+            found[name]=container['Name'].lstrip('/') if container['State']['Running'] else None
+        except Exception:pass
+    return b'\n'+json.dumps(found).encode() if any(found.values()) else b''
+def finished_once(name):
+    try:container=inspect([name])[0];state=container['State'];return state['Status']=='exited' and state['ExitCode']==0 and container['HostConfig']['RestartPolicy']['Name'] not in ('always','unless-stopped')
+    except Exception:return False
+def required_containers(cfg):
+    try:
+        saved=json.loads(read_maintenance_flag(cfg['maintenance']['directory'])[1][len(MAINTENANCE_OWNER):])
+        names=[saved.get(name,name) for name in cfg['containers'] if (saved[name] is not None if name in saved else not finished_once(name))]
+        if any(saved.values()) and names and all(isinstance(name,str) for name in names):return names
+    except Exception:pass
+    return cfg['containers']
 def write_maintenance_owner(directory,owner=MAINTENANCE_OWNER,since=None):
     flag=pathlib.Path(directory)/'enabled'
     fd=os.open(flag,os.O_WRONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0))
@@ -36,6 +69,9 @@ def write_maintenance_owner(directory,owner=MAINTENANCE_OWNER,since=None):
         os.ftruncate(fd,0);os.write(fd,owner)
     finally:os.close(fd)
     if since is not None:os.utime(flag,ns=(since,since))
+def hold_seconds(request):
+    value=request.get('holdSeconds')
+    return value if type(value) is int and value>=0 else 0
 def adopt_maintenance(cfg,minimum_age=0):
     try:
         directory=pathlib.Path(cfg['maintenance']['directory']);flag=directory/'enabled'
@@ -43,7 +79,10 @@ def adopt_maintenance(cfg,minimum_age=0):
         info=os.lstat(flag)
         if stat.S_ISREG(info.st_mode) and info.st_size==0 and time.time()-info.st_mtime>=minimum_age:write_maintenance_owner(directory,since=info.st_mtime_ns)
     except Exception:pass
-def maintenance(cfg,enabled,owner=False):
+def owner_health(cfg):
+    try:return health(required_containers(cfg),probe_url(cfg,'health'),cfg.get('domains',()),fallback=True)
+    except Exception:return False
+def maintenance(cfg,enabled,owner=False,anyway=False):
     m=cfg.get('maintenance',{})
     if not m.get('required'):return
     directory=pathlib.Path(m['directory'])
@@ -67,9 +106,9 @@ def maintenance(cfg,enabled,owner=False):
         finally:os.close(fd)
     if enabled:
         was_enabled=(directory/'enabled').exists();holder=maintenance_holder(directory)
-        enable_flag()
+        if owner and holder!='manual':write_maintenance_flag(cfg,directory,MAINTENANCE_OWNER+(b'' if was_enabled else running_containers(cfg)))
+        else:enable_flag()
         try:
-            if owner and holder!='manual':write_maintenance_owner(directory)
             if 'public' not in cfg.get('_skippedProbes',()):
                 if not m.get('publicUrl'):raise ValueError('Public maintenance probe URL required')
                 status,body=public_probe(m,cfg.get('domains',()))
@@ -83,25 +122,28 @@ def maintenance(cfg,enabled,owner=False):
             elif owner and holder!='manual':write_maintenance_owner(directory,b'')
             raise
     else:
-        if not health(cfg.get('_runningContainers',cfg['containers']),probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise MaintenanceProblem('Health probe failed; maintenance retained','unhealthy')
+        if not anyway and not (owner_health(cfg) if owner else health(cfg.get('_runningContainers',cfg['containers']),probe_url(cfg,'health'),cfg.get('domains',()),fallback=True)):raise MaintenanceProblem('Health probe failed; maintenance retained','unhealthy')
         holder=maintenance_holder(directory)
         if not owner and holder in ('manual','unknown'):
             if holder=='unknown':warn('DockNest could not read who turned the maintenance page on, so the page stays on.')
             return
-        since=(directory/'enabled').stat().st_mtime_ns if holder=='manual' else None
-        (directory/'enabled').unlink(missing_ok=True)
-        if probe_url(cfg,'public'):
-            try:
-                try:status,body=public_probe(m,cfg.get('domains',()))
-                except ProbePolicyError:policy_fallback('public');status,body=200,b''
-                if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('Public access did not recover')
-                sync_maintenance_flag(directory)
-            except Exception:
-                enable_flag()
-                if holder=='manual':write_maintenance_owner(directory,since=since)
-                sync_maintenance_flag(directory)
-                raise MaintenanceProblem('Public probe failed; maintenance retained','public_check')
-        else:sync_maintenance_flag(directory)
+        aside=directory/('enabled.tmp-'+str(uuid.uuid4()))
+        try:os.replace(directory/'enabled',aside)
+        except FileNotFoundError:pass
+        try:
+            if probe_url(cfg,'public') and not anyway:
+                try:
+                    try:status,body=public_probe(m,cfg.get('domains',()))
+                    except ProbePolicyError:policy_fallback('public');status,body=200,b''
+                    if status!=200 or b'dbm-maintenance-v1' in body:raise ValueError('Public access did not recover')
+                    sync_maintenance_flag(directory)
+                except Exception:
+                    if os.path.lexists(aside):os.replace(aside,directory/'enabled')
+                    else:enable_flag()
+                    sync_maintenance_flag(directory)
+                    raise MaintenanceProblem('Public probe failed; maintenance retained','public_check')
+            else:sync_maintenance_flag(directory)
+        finally:aside.unlink(missing_ok=True)
 def maintenance_health_hidden(cfg):
     url=probe_url(cfg,'health')
     if not url:return False
@@ -131,7 +173,9 @@ def maintenance_wait_lock(site,seconds=30):
     deadline=time.monotonic()+seconds
     while True:
         try:lock=heal_lock(site)
-        except PermissionError:return True
+        except OSError as error:
+            if error.errno in (errno.EACCES,errno.EPERM,errno.EROFS):return True
+            raise
         if lock is not None or time.monotonic()>=deadline:return lock
         time.sleep(1)
 def switch_maintenance(req):
@@ -145,7 +189,6 @@ def switch_maintenance(req):
         if lock is not True:lock.close()
     emit(result={**maintenance_state(directory),'code':code})
 def switch_maintenance_code(cfg,directory,enabled,req,due):
-    if req.get('ownerHold') is True:adopt_maintenance(cfg)
     try:
         refused=skip_refused_probes(cfg)
         if enabled:
@@ -157,12 +200,15 @@ def switch_maintenance_code(cfg,directory,enabled,req,due):
             maintenance(cfg,True,owner=True)
             return None
         if not os.path.lexists(directory/'enabled'):return None
+        if due is None and req.get('openAnyway') is True:
+            maintenance(cfg,False,owner=True,anyway=True)
+            return None
         if due is not None:
             state=maintenance_state(directory)
             if state['holder']!='manual':return 'not_manual'
             if req.get('ignoreAge') is not True and state['onForSeconds']<due:return 'not_due'
             until=time.monotonic()+60
-            while time.monotonic()<until and not health(cfg['containers'],probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
+            while time.monotonic()<until and not owner_health(cfg):time.sleep(2)
         maintenance(cfg,False,owner=True)
         return None
     except Exception as error:return maintenance_code(error)
@@ -176,14 +222,20 @@ def sync_maintenance(req):
     result=[]
     for app in apps:
         entry={'id':str(app.get('id')),'published':False,'code':None}
-        try:sync_maintenance_app(app,pages,entry)
+        lock=None
+        try:
+            lock=maintenance_wait_lock(app.get('id'),0)
+            if lock is None:entry['code']='busy'
+            else:sync_maintenance_app(app,pages,entry)
         except Exception as error:entry['code']='disk_full' if maintenance_code(error)=='disk_full' else error.code if isinstance(error,MaintenanceProblem) else 'other'
+        finally:
+            if lock not in (None,True):lock.close()
         result.append(entry)
     emit(result={'apps':result})
 def sync_maintenance_app(app,pages,entry):
     cfg=app['config'];directory=pathlib.Path(cfg['maintenance']['directory'])
     if not directory.is_absolute() or '..' in directory.parts or maintenance_link_escape(directory):raise MaintenanceProblem('Unsafe maintenance directory','bad_directory')
-    if app.get('ownerHold') is True:adopt_maintenance(cfg,MAINTENANCE_ADOPT_AGE)
+    if app.get('ownerHold') is True:adopt_maintenance(cfg,max(MAINTENANCE_ADOPT_AGE,hold_seconds(app)))
     entry.update(maintenance_state(directory))
     if entry['holder']=='unknown':raise MaintenanceProblem('Unreadable maintenance flag','unreadable')
     if app.get('page') is None:return

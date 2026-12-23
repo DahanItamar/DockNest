@@ -17,7 +17,7 @@ import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
 import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
-import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, ownerHold, failureCode } from './maintenance/state.js';
+import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, adoption, failureCode } from './maintenance/state.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
 import { recordDiscoveredLinks } from './server-links.js';
@@ -110,6 +110,8 @@ export async function verifyRecovery(job){
 function siteInfo(siteId){const site=parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId));if(!site)throw new Error('App not found');const server=db.prepare('SELECT * FROM servers WHERE id=?').get(site.server_id);if(!server)throw new Error('Server not found');site.config.maintenance={required:site.config.maintenanceRequired!==false,directory:'/var/lib/docker-backup-manager/maintenance/'+site.id,publicUrl:site.config.domains?.[0]?'https://'+site.config.domains[0]:'',healthUrl:site.config.healthUrl||'',...site.config.maintenance};return {site,server};}
 function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required')").get(siteId);}
 export const busySite=siteId=>Boolean(busy(siteId));
+export const lockedSite=siteId=>Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").get(siteId));
+export const needsRecovery=(name='This app')=>`${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`;
 const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
 export function movingSite(siteId){if(!movesTable())return null;return db.prepare("SELECT id,state FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned','completed','retention_expired')").get(siteId)||null;}
 export function requireNotMoving(siteId,actor=''){const move=movingSite(siteId);if(move&&actor!=='move:'+move.id)throw Object.assign(new Error('This app is being moved. Wait for the move to finish or cancel it first.'),{status:409,code:'SITE_MOVING'});requireNotEditing(siteId,actor);}
@@ -542,7 +544,7 @@ export async function executeJob(job){
   let jobDetails={};try{jobDetails=JSON.parse(job.details||'{}');}catch{}
   const decision=decideCapture({site,plan,directory,jobDetails});
   const onlineDumps=site.config.kind!=='static'&&site.config.onlineDumps===true&&!jobDetails.moveId&&!decision;
-  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...(ownerHold(site.id)?{ownerHold:true}:{}),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
+  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...adoption(site.id),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
   const onStage=value=>{remoteStage=value;stage(job.id,value);};
   const onDiagnostic=value=>recordBackupDiagnostic(job.id,value);
   const onProgress=value=>recordTransferProgress(job.id,value);

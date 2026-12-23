@@ -1,7 +1,7 @@
 import { listenAllowed } from './listen-allowed.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { maintenanceFixture } from './maintenance-fixture.js';
 
@@ -58,11 +58,19 @@ test('an app shows the page, a replaced file makes it old, and damage in the dat
   t.mock.method(console, 'error', () => {});
   const shop = addApp(), design = await add('Winter'), text = async () => (await maintenancePage(shop.siteId)).toString(), status = async () => (await admin('GET', '/apps')).body.apps.find(item => item.siteId === shop.siteId).status;
   saveDesign({ scope: 'app', target: shop.siteId }, { ...maintenanceDefaults, title: 'Closed <today>', custom: design.id }, 'person'); assert.equal(designFor(shop.siteId).design.template, 'letter');
-  assert.ok((await text()).includes('<h1>Closed &lt;today&gt;</h1><p>Winter</p>') && (await text()).includes("Content-Security-Policy") && (await text()).includes('Powered by DockNest'));
+  assert.ok((await text()).includes('<h1><bdi>Closed &lt;today&gt;</bdi></h1><p>Winter</p>') && (await text()).includes("Content-Security-Policy") && (await text()).includes('Powered by DockNest'));
   await admin('POST', '/publish', {}); await settle(); assert.equal(await status(), 'ready'); await admin('PUT', '/html/' + design.id, { name: 'Winter', page: { body: ['New'] }, revision: 1 }); assert.equal(await status(), 'old_design'); wait(1); await admin('POST', '/publish', {}); await settle(); assert.equal(await status(), 'ready');
   for (const page of ['{', '{"body":["x"]}', JSON.stringify({ ...cleanPage(raw).page, body: ['x', ['script', {}, ['x']]] }), JSON.stringify({ ...cleanPage(raw).page, css: 'p{background:url(x)}' }), stored(design.id) + ' ']) {
     db.prepare('UPDATE maintenance_custom SET look=?').run(page); assert.ok((await text()).includes('<body class="letter">'), page); assert.equal((await admin('GET', '/custom/' + design.id)).body.design.page, null);
   }
+});
+
+test('an app goes into maintenance with an imported page, and the page goes off by itself at its time limit', async () => {
+  const shop = addApp(), design = await add('Winter'); saveDesign({ scope: 'app', target: shop.siteId }, { ...maintenanceDefaults, title: 'Back at noon', custom: design.id }, 'person');
+  assert.equal((await operator('POST', `/../sites/${shop.siteId}/maintenance`, { enabled: true, limitMinutes: 30, publishFirst: true })).status, 202); await settle();
+  const sent = f.calls.findLast(call => call.operation === 'maintenance'), page = Buffer.from(sent.page, 'base64'), hash = createHash('sha256').update(page).digest('hex'), shown = async () => (await admin('GET', '/apps')).body.apps.find(item => item.siteId === shop.siteId);
+  assert.ok(page.includes('<h1><bdi>Back at noon</bdi></h1><p>Winter</p>')); assert.deepEqual([sent.pageSha256, shop.host.page, shop.host.flag], [hash, hash, 'manual']); const on = await shown(); assert.deepEqual([on.status, on.oldDesign, on.limitMinutes], ['on', false, 30]);
+  wait(29); await settle(); assert.equal(shop.host.flag, 'manual'); wait(2); await settle(); const off = await shown(); assert.deepEqual([shop.host.flag, off.status, off.oldDesign, off.endsAt, shop.host.page], [null, 'ready', false, null, hash]); assert.equal(audits('maintenance.ended').length, 1);
 });
 
 test('pictures go through the cleaner: hidden data is cut out, a picture that is too large or damaged goes', async () => {
@@ -84,8 +92,8 @@ test('limits: size before reading, size after cleaning, time, and how often', as
 
 test('what the import accepts can always be published: the finished page is measured with the largest logo and texts', async () => {
   const shop = addApp(), logo = addLogo(png(16), 'person').logo; db.prepare('UPDATE maintenance_logos SET bytes=? WHERE sha256=?').run(Buffer.alloc(LOGO_LIMITS.bytes), logo);
-  const { title, message, lines, businessName } = MAINTENANCE_LIMITS, dense = size => ('א' + '"/a'.repeat(size)).slice(0, size), statusUrl = 'https://status.example.com/?' + '&'.repeat(272);
-  const design = { ...maintenanceDefaults, logo, title: dense(title), message: '\n'.repeat(lines - 1) + dense(message - lines), businessName: '"'.repeat(businessName), email: 'a'.repeat(60) + '@' + 'b'.repeat(60) + '.example.com', phone: '+1 555 0100', statusUrl };
+  const { title, message, lines, businessName } = MAINTENANCE_LIMITS, statusUrl = 'https://status.example.com/?' + '&'.repeat(272);
+  const design = { ...maintenanceDefaults, logo, title: '"'.repeat(title), message: '"\n'.repeat(lines - 1) + '"'.repeat(message - 2 * lines + 2), businessName: '"'.repeat(businessName), email: 'a'.repeat(60) + '@' + 'b'.repeat(60) + '.example.com', phone: '+1 555 0100', statusUrl };
   const all = '{{title}}{{message}}{{business}}{{logo}}{{contact}}{{retry}}'.repeat(5), kinds = {
     selectors: size => ({ css: Array.from({ length: size }, () => 'a{top:1px}').join(''), body: [all] }), lists: size => ({ css: Array.from({ length: size }, () => 'a,b,i,u{top:1px}').join(''), body: [all] }), stars: size => ({ css: '*{top:1px}'.repeat(size), body: ['x'] }),
     text: size => ({ body: [all, '<'.repeat(size)] }), links: size => ({ body: [all, ...Array.from({ length: 100 }, () => ['a', { href: 'https://a.example.com/?' + '&'.repeat(size / 100) }, ['x']])] }),

@@ -162,11 +162,11 @@ function scopedCss(page) {
   if (!scoped.has(page)) scoped.set(page, writeCss(readCss(page.css), '.docknest-page'));
   return scoped.get(page);
 }
-export function ownHtmlPage(page, { lang, dir, title, marker, policy, script, notice, fills }) {
+export function ownHtmlPage(page, { title, marker, policy, script, notice, fills }) {
   const left = { ...MOST };
   const fill = (text, inLink) => text.split(PLACEHOLDER).map((part, at) => (at % 2 ? (left[part]-- > 0 ? fills[part](inLink) : '') : escapeText(part))).join('');
   const settings = { ...(page.lang && { lang: page.lang }), class: `docknest-page ${page.class}`.trim(), ...(page.id && { id: page.id }), ...(page.style && { style: page.style }) };
-  return `<!doctype html><html lang="${escapeValue(page.lang || lang)}" dir="${page.dir || dir}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${marker}<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeText(title)}</title>
+  return `<!doctype html><html lang="${escapeValue(page.lang || 'en')}" dir="${page.dir || 'ltr'}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${marker}<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeText(title)}</title>
 <style>
 ${FRAME_CSS}
 </style>
@@ -181,7 +181,7 @@ export function requirePublishable(page) {
   if (new TextEncoder().encode(ownHtmlPage(page, FULLEST)).length > HTML_LIMITS.finishedBytes) refuse('finished');
 }
 const room = size => 'x'.repeat(size), ROOM = Object.freeze({
-  title: 10 * MAINTENANCE_LIMITS.title, message: 10 * MAINTENANCE_LIMITS.message, business: 10 * MAINTENANCE_LIMITS.businessName, logo: 137_000,
-  contact: 10 * (MAINTENANCE_LIMITS.email + MAINTENANCE_LIMITS.phone + MAINTENANCE_LIMITS.statusUrl) + 1000, retry: 200,
+  title: 7 * MAINTENANCE_LIMITS.title, message: 7 * MAINTENANCE_LIMITS.message, business: 7 * MAINTENANCE_LIMITS.businessName, logo: 137_000,
+  contact: 7 * (MAINTENANCE_LIMITS.email + MAINTENANCE_LIMITS.phone + MAINTENANCE_LIMITS.statusUrl) + 1000, retry: 200,
 });
-const FULLEST = Object.freeze({ lang: 'en', dir: 'ltr', title: room(ROOM.title), marker: '', policy: '', script: room(2000), notice: '', fills: Object.fromEntries(Object.entries(ROOM).map(([name, size]) => [name, () => room(size)])) });
+const FULLEST = Object.freeze({ title: room(ROOM.title), marker: '', policy: '', script: room(2000), notice: '', fills: Object.fromEntries(Object.entries(ROOM).map(([name, size]) => [name, () => room(size)])) });

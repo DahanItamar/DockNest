@@ -19,7 +19,7 @@ const { transport } = await import('../src/engine.js');
 const { addLogo, designFor, saveDesign, LOGO_KEEP_MS, LOGO_STORAGE_BYTES } = await import('../src/maintenance/designs.js');
 const { maintenancePage, PAGE_BYTES } = await import('../src/maintenance/page.js');
 const { exportRecoveryKit, restoreRecoveryKit } = await import('../src/recovery-kit.js');
-const { maintenanceDefaults, maintenanceDefaultText, MAINTENANCE_THEMES } = await import('../shared/maintenance-design.js');
+const { maintenanceDefaults, MAINTENANCE_THEMES } = await import('../shared/maintenance-design.js');
 const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`, at = new Date().toISOString();
 test.after(async () => { await new Promise(resolve => listener.close(resolve)); db.close(); await rm(directory, { recursive: true, force: true }); });
@@ -153,7 +153,7 @@ test('one complete design is needed, and each wrong field is named without repea
   const put = body => admin('PUT', '/maintenance/designs/shared', body), before = JSON.stringify(designFor(wiki));
   for (const field of Object.keys(maintenanceDefaults)) { const { [field]: _left, ...rest } = maintenanceDefaults, answer = await put(rest); assert.equal(answer.status, 400, field); assert.deepEqual(Object.keys(answer.body.fields), [field]); }
   for (const body of [{ ...maintenanceDefaults, extra: 1 }, { ...maintenanceDefaults, layout: 'studio' }, [], {}]) assert.equal((await put(body)).status, 400);
-  const wrong = { title: [' ', 'x'.repeat(151), 5, null, '\u200b'], message: ['', 'x'.repeat(1001), Array(21).fill('x').join('\n')], color: ['red', '#12345', '#12345G', 'url(x)'], template: ['studio', '__proto__', ''], custom: ['x', '', 'A1B2C3D4-0000-4000-8000-000000000000', 'a1b2c3d4-0000-4000-8000-000000000000'], mode: ['system'], typeScale: ['huge'], language: ['ar'], businessName: ['x'.repeat(81)], logo: ['x', 'A'.repeat(64), '../x', '', 'b'.repeat(64)], logoPlate: ['none'], email: ['secret-address@localhost', 'a@example.com?bcc=b@example.com'], phone: ['#21#', '12'], statusUrl: ['http://status.example.com', 'javascript:alert(1)', 'https://user:pass@example.com', 'https://192.0.2.7/'] };
+  const wrong = { title: [' ', 'x'.repeat(151), 5, null, '\u200b'], message: ['', 'x'.repeat(1001), Array(21).fill('x').join('\n')], color: ['red', '#12345', '#12345G', 'url(x)'], template: ['studio', '__proto__', ''], custom: ['x', '', 'A1B2C3D4-0000-4000-8000-000000000000', 'a1b2c3d4-0000-4000-8000-000000000000'], mode: ['system'], typeScale: ['huge'], businessName: ['x'.repeat(81)], logo: ['x', 'A'.repeat(64), '../x', '', 'b'.repeat(64)], logoPlate: ['none'], email: ['secret-address@localhost', 'a@example.com?bcc=b@example.com'], phone: ['#21#', '12'], statusUrl: ['http://status.example.com', 'javascript:alert(1)', 'https://user:pass@example.com', 'https://192.0.2.7/'] };
   for (const [field, values] of Object.entries(wrong)) for (const value of values) {
     const answer = await put({ ...maintenanceDefaults, [field]: value }), label = `${field} ${JSON.stringify(value)?.slice(0, 30)}`;
     assert.equal(answer.status, 400, label); assert.deepEqual(Object.keys(answer.body.fields), [field], label); assert.equal(answer.body.error, answer.body.fields[field]);
@@ -165,7 +165,7 @@ test('one complete design is needed, and each wrong field is named without repea
 });
 
 test('every refused field has a fixed sentence, never the text of the validator', async () => {
-  const sentences = { title: ['Use 1 to 150 characters.'], message: ['Use 1 to 1000 characters.', 'Use at most 20 lines.'], color: ['Choose a color.'], template: ['Choose a theme.'], custom: ['Choose a design again.'], mode: ['Choose Light, Dark or Match device.'], typeScale: ['Choose a heading style.'], language: ['Choose a language.'], businessName: ['Use at most 80 characters.'], logo: ['Add the logo again.'], logoPlate: ['Choose a background for the logo.'], email: ['Enter an email address, like info@example.com.'], phone: ['Enter a phone number with 3 to 15 digits.'], statusUrl: ['Enter a public address that starts with https://.'] };
+  const sentences = { title: ['Use 1 to 150 characters.'], message: ['Use 1 to 1000 characters.', 'Use at most 20 lines.'], color: ['Choose a color.'], template: ['Choose a theme.'], custom: ['Choose a design again.'], mode: ['Choose Light, Dark or Match device.'], typeScale: ['Choose a heading style.'], businessName: ['Use at most 80 characters.'], logo: ['Add the logo again.'], logoPlate: ['Choose a background for the logo.'], email: ['Enter an email address, like info@example.com.'], phone: ['Enter a phone number with 3 to 15 digits.'], statusUrl: ['Enter a public address that starts with https://.'] };
   assert.deepEqual(Object.keys(sentences), Object.keys(maintenanceDefaults));
   for (const [field, allowed] of Object.entries(sentences)) for (const value of [undefined, 5, true, [], {}, { toString: 'x' }, 'x'.repeat(5000), ...(['logo', 'custom'].includes(field) ? [] : [null])]) {
     db.exec('DELETE FROM rate_limits'); const answer = await admin('PUT', '/maintenance/designs/shared', { ...maintenanceDefaults, [field]: value });
@@ -267,15 +267,15 @@ test('the page of an app holds its logo and font, stays under the limit, and is 
     assert.equal((await admin('PUT', `/maintenance/designs/app/${shop}`, { ...full, template })).status, 200);
     const bytes = await maintenancePage(shop); assert.ok(bytes.length < PAGE_BYTES, `${template} ${bytes.length}`); assert.ok(bytes.includes('src="data:image/png;base64,') && bytes.includes("url('data:font/woff2;base64,") !== ['letter', 'terminal'].includes(template) && !bytes.includes('/api/') && !bytes.includes('/fonts/'));
   }
-  assert.equal((await admin('POST', `/sites/${shop}/maintenance/deploy`)).status, 200); assert.equal((await admin('POST', `/sites/${wiki}/maintenance/deploy`)).status, 200);
-  assert.deepEqual(sent.map(request => request.operation), ['deploy-maintenance', 'deploy-maintenance']);
-  assert.deepEqual(Buffer.from(sent[0].html, 'base64'), await maintenancePage(shop)); assert.deepEqual(Buffer.from(sent[1].html, 'base64'), await maintenancePage(wiki)); assert.notEqual(sent[0].html, sent[1].html);
+  assert.equal((await admin('POST', `/sites/${shop}/maintenance/setup`, {})).status, 200); assert.equal((await admin('POST', `/sites/${wiki}/maintenance/setup`, {})).status, 200);
+  const published = sent.filter(request => request.operation === 'deploy-maintenance');
+  assert.deepEqual(sent.map(request => request.operation), ['deploy-maintenance', 'setup-maintenance', 'deploy-maintenance', 'setup-maintenance']);
+  assert.deepEqual(Buffer.from(published[0].html, 'base64'), await maintenancePage(shop)); assert.deepEqual(Buffer.from(published[1].html, 'base64'), await maintenancePage(wiki)); assert.notEqual(published[0].html, published[1].html);
 });
 
-test('with nothing saved an app gets the new default page, and Hebrew defaults make a Hebrew page', async () => {
+test('with nothing saved an app gets the new default page', async () => {
   assert.deepEqual(designFor(shop), { design: maintenanceDefaults, source: 'shared', clientId: null, clientsDiffer: false });
   assert.deepEqual(await maintenancePage(shop), await readFile(new URL('../remote/maintenance.html', import.meta.url)), 'the page in the helper folder is the same default');
-  saveDesign({ scope: 'shared' }, { ...maintenanceDefaults, ...maintenanceDefaultText.he }, admin.id); assert.ok((await maintenancePage(shop)).includes('<html lang="he" dir="rtl">'));
 });
 
 test('the ready-made page keeps its exact bytes in every checkout', async () => {

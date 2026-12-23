@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
-import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, editingSite } from '../engine.js';
+import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
 import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
@@ -509,6 +509,7 @@ export function applySiteEdit(siteId, { token, timeLimitSeconds = LIMITS.timeLim
       if (deploymentHeld(db)) throw httpError(409, 'DEPLOYMENT_HOLD', 'An update is in progress. Try again when it finishes.');
       if (movingSite(siteId)) throw httpError(409, 'MOVE_RUNNING', 'This app is being moved. Wait for the move to finish first.');
       if (editingSite(siteId)) throw httpError(409, 'EDIT_RUNNING', 'This app already has a change in progress.');
+      if (lockedSite(siteId)) throw httpError(409, 'SITE_NEEDS_RECOVERY', needsRecovery());
       if (busySite(siteId)) throw httpError(409, 'SITE_BUSY', 'This app is busy with a backup or restore. Try again when it finishes.');
       if (maintenanceActive(siteId)) throw httpError(409, 'SITE_BUSY', 'Maintenance of this app is being switched on or off. Try again in a minute.');
       const recent = db.prepare('SELECT COUNT(*) AS n FROM site_edits WHERE site_id=? AND created_at>?').get(siteId, iso(clock() - 3600_000)).n;
@@ -527,7 +528,7 @@ export function applySiteEdit(siteId, { token, timeLimitSeconds = LIMITS.timeLim
     });
   } catch (error) {
     if (/UNIQUE constraint failed: site_edits\.site_id/.test(error.message)) { taken.restore(); throw httpError(409, 'EDIT_RUNNING', 'This app already has a change in progress.'); }
-    if (['DEPLOYMENT_HOLD', 'MOVE_RUNNING', 'EDIT_RUNNING', 'SITE_BUSY', 'RATE_LIMITED'].includes(error.code)) taken.restore();
+    if (['DEPLOYMENT_HOLD', 'MOVE_RUNNING', 'EDIT_RUNNING', 'SITE_NEEDS_RECOVERY', 'SITE_BUSY', 'RATE_LIMITED'].includes(error.code)) taken.restore();
     throw error;
   }
   return { edit: { id: editId } };

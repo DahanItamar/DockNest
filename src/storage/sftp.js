@@ -14,7 +14,7 @@ export function resolve(options,remote){
  if(!normalized.startsWith(options.root+'/'))throw new Error('Backup path is outside managed SFTP storage');
  return normalized;
 }
-async function session(options){
+async function session(options,slowLimit){
  if(!options.host||!options.username||!options.hostKey||(!options.keyFile&&!options.passwordFile&&!options.privateKey&&!options.password))throw new Error('Configure the storage connection and verified host key first');
  const client=new Client();
  let hostRejected=false,phase='ssh';
@@ -26,7 +26,7 @@ async function session(options){
    client.connect({host:options.host,port:options.port,username:options.username,privateKey,password,hostHash:'sha256',hostVerifier:hash=>{const matches=hash.toLowerCase()===options.hostKey.toLowerCase();hostRejected=!matches;return matches;},readyTimeout:15000,keepaliveInterval:10000,keepaliveCountMax:10});
   });
   phase='sftp';
-  return {client,sftp:await openSftp(client)};
+  return {client,sftp:await openSftp(client,slowLimit)};
  }catch(error){client.end();throw connectionFailure(error,options,{hostRejected,phase});}
 }
 function connectionFailure(error,options,context){
@@ -35,7 +35,7 @@ function connectionFailure(error,options,context){
  return Object.assign(new Error(storageConnectionError(error,context)),{errorClass});
 }
 const call=(sftp,name,...args)=>new Promise((resolve,reject)=>sftp[name](...args,(error,result)=>error?reject(error):resolve(result)));
-async function withSession(options,fn){const {client,sftp}=await session(options);try{return await fn(sftp);}finally{client.end();}}
+async function withSession(options,fn,slowLimit){const {client,sftp}=await session(options,slowLimit);try{return await fn(sftp);}finally{client.end();}}
 async function ownedRemote(sftp,options,value){
  const root=(await call(sftp,'realpath',options.root)).replace(/\/$/,''),canonical=await call(sftp,'realpath',value);
  if(!canonical.startsWith(root+'/'))throw new Error('Backup path escapes managed SFTP storage');
@@ -71,7 +71,7 @@ async function allowed(operation,refused=EXPLICITLY_REFUSED){try{await operation
 async function writeProbe(sftp,file){
  let handle;
  try{handle=await call(sftp,'open',file,'wx',0o400);}catch(error){if(error.code===3)throw Object.assign(new Error(WRITE_REFUSED),{status:400});throw error;}
- try{await call(sftp,'write',handle,PROBE,0,PROBE.length,0);try{await call(sftp,'ext_openssh_fsync',handle);}catch{throw new Error('Storage requires working fsync@openssh.com support for durable backup files');}}
+ try{await call(sftp,'write',handle,PROBE,0,PROBE.length,0);try{await call(sftp,'ext_openssh_fsync',handle);}catch(error){if(error.code==='ECONNRESET')throw error;throw new Error('Storage requires working fsync@openssh.com support for durable backup files');}}
  finally{await call(sftp,'close',handle);}
 }
 async function probeMatches(sftp,file){
@@ -121,7 +121,7 @@ export async function test(options){
    }
    throw error;
   }
- });
+ },'answerMs');
 }
 export const readiness=options=>withSession(options,async sftp=>{const attrs=await call(sftp,'stat',options.root);if(!attrs.isDirectory())throw new Error('Storage directory missing');});
 export const makeDirectory=(options,value)=>withSession(options,sftp=>makeRemoteDirectory(sftp,value));
@@ -151,7 +151,7 @@ export function syncFile(options,value){
  });
 }
 export const renameFile=(options,from,to)=>withSession(options,async sftp=>call(sftp,'rename',await ownedRemote(sftp,options,from),to));
-export const removeFile=(options,value)=>withSession(options,async sftp=>call(sftp,'unlink',await ownedRemote(sftp,options,value)));
+export const removeFile=(options,value,slowLimit)=>withSession(options,async sftp=>call(sftp,'unlink',await ownedRemote(sftp,options,value)),slowLimit);
 export function removeDirectory(options,value){
  return withSession(options,async sftp=>{
   const canonical=await call(sftp,'realpath',value),root=(await call(sftp,'realpath',options.root)).replace(/\/$/,'');

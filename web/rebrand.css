@@ -49,6 +49,9 @@
 .backup-group-content{border-top:1px solid var(--border-subtle);padding:0 24px;background:var(--background)}
 .recovery-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(100px,.8fr) minmax(100px,.7fr) auto;align-items:center;gap:24px;padding:20px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--fs-body)}
 .recovery-row:last-child{border-bottom:0}
+.library-more{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--dn-space-3);padding:var(--dn-space-3) 0}
+.library-more p{margin:0}
+.list-note{margin:0;padding:var(--dn-space-3) var(--dn-space-4)}
 .recovery-status{min-width:0}.recovery-status small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .recovery-point{min-width:0}
 .recovery-point b{font-family:inherit;font-variant-numeric:tabular-nums;font-size:var(--fs-body);font-weight:400;line-height:1.5;display:block}
