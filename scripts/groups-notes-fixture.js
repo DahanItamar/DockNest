@@ -1,4 +1,5 @@
 import {chromium} from '@playwright/test';
+import {withBackupStates} from './backup-states-fixture.js';
 
 export const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 export const shots=process.env.SHOTS_DIR||null;
@@ -97,7 +98,7 @@ export async function openMap(browser,mock,{role='admin',width=1280,height=900,s
   if(noteMatch)return noteApi(mock,route,noteMatch[1],req,role);
   if(endpoint==='/api/moves'&&req.method()==='POST')return route.fulfill({json:{ok:true,id:'m1',verdict:'ready',blockers:[],warnings:[]}});
   if(endpoint==='/api/updates/progress')return route.fulfill({json:{active:false,state:'idle'}});
-  return route.fulfill({json:endpoint==='/api/auth/status'?auth:endpoint==='/api/state'?{...state,alertsAccess:role==='admin'}:endpoint==='/api/version'?{version:'0.0.0'}:{}});
+  return route.fulfill({json:endpoint==='/api/auth/status'?auth:endpoint==='/api/state'?{...withBackupStates(state),alertsAccess:role==='admin'}:endpoint==='/api/version'?{version:'0.0.0'}:{}});
  });
  await page.goto(base+'/');
  await page.locator('.berry-sidebar').waitFor().catch(()=>{});

@@ -12,6 +12,7 @@ import { destinationUsage } from './backup-copies.js';
 import { folderSpots, overlappingFolder } from './site-storage.js';
 import { fetchRootFolderId } from './storage/drive-root.js';
 import { RECONNECT_STATUS, loadSecrets, replaceToken, saveSettings, settingsOf } from './storage/rclone-state.js';
+import { clearTestFailed } from './storage/test-result.js';
 
 export const rcloneRoutes = Router();
 export const CLIENT_CHANGED = 'Earlier backups on this destination will no longer be visible to DockNest.';
@@ -160,6 +161,7 @@ rcloneRoutes.post('/:id/reconnect', requireRecentAuth, rateLimit('rclone-connect
     if (account) saveSettings(row.id, { account });
     replaceToken(row.id, options.secrets.token, taken.client, req.user.id);
     db.prepare('UPDATE storage_targets SET last_tested_at=? WHERE id=?').run(new Date().toISOString(), row.id);
+    clearTestFailed(row.id);
   });
   oauth.cancel({ sessionId, userId: req.user.id });
   res.json(rcloneView(db.prepare('SELECT * FROM storage_targets WHERE id=?').get(row.id), 0));

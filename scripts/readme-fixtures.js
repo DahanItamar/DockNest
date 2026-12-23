@@ -1,3 +1,5 @@
+import {withBackupStates} from './backup-states-fixture.js';
+
 export const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5176';
 export const now=Date.now(),time=hours=>new Date(now-hours*3600000).toISOString(),iso=time(0);
 export const servers=[
@@ -34,7 +36,7 @@ export async function open(browser,{video=null,init=null,width=1440,height=1000,
   const path=new URL(route.request().url()).pathname;
   const over=extra?extra(path):undefined;
   const json=over!==undefined?over:path==='/api/auth/status'&&!signedIn?{authenticated:false,setupRequired:false,csrfToken:'',serverTime:now}:path==='/api/self-backup'?selfBackup:path==='/api/auth/status'?{authenticated:true,setupRequired:false,csrfToken:'demo-fixture',user:{id:'demo-admin',name:'Administrator',role:'admin'},serverTime:now,idleExpiresAt:now+1800000,absoluteExpiresAt:now+28800000}
-  :path==='/api/state'?{...pageState,update:{available:'v2.4.0'}}:path==='/api/storage-targets'?storageTargets:path==='/api/alerts'?alerts:path==='/api/updates'?updates:path==='/api/version'?{version:'2.3.0',schemaVersion:5}
+  :path==='/api/state'?{...withBackupStates(pageState),update:{available:'v2.4.0'}}:path==='/api/storage-targets'?storageTargets:path==='/api/alerts'?alerts:path==='/api/updates'?updates:path==='/api/version'?{version:'2.3.0',schemaVersion:5}
   :path.startsWith('/api/updates/releases/')?meta:path==='/api/updates/history'?{items:[{id:'r1',version:'v2.3.0',at:time(200),outcome:'succeeded',source:'in-app'},{id:null,version:'v2.2.0',at:time(900),outcome:'succeeded',source:'cli'}],next:null}
   :path==='/api/updates/progress'?{active:false,phase:null,to:null,state:null,stale:false,updatedAt:null,events:[]}:path==='/api/updates/whats-new'?{show:false}:{};
   return route.fulfill({json});

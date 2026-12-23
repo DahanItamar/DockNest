@@ -37,10 +37,9 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
   const activity=bucketActivity(s,period),metricData=bucketActivity(s,metricPeriod);
   const backups=newest(s.backups),jobs=newest(s.jobs);
   const week=backups.filter(b=>new Date(b.capturedAt||b.createdAt)>new Date(Date.now()-7*86400000));
-  const latestJob=id=>jobs.find(j=>j.siteId===id&&j.type!=='restore-test');
-  const attention=s.sites.filter(site=>['failed','recovery_required'].includes(latestJob(site.id)?.status));
-  const attentionJobs=attention.map(x=>latestJob(x.id)),attentionFailed=attentionJobs.some(j=>j.status==='failed'),attentionJob=attentionJobs.find(j=>j.status==='failed')||attentionJobs[0];
-  const covered=s.sites.filter(site=>backups.some(b=>b.siteId===site.id&&isIntegrityChecked(b)));
+  const backupState=site=>s.backupStates?.[site.id];
+  const attentionJobs=s.sites.map(site=>backupState(site)?.attentionJob).filter(Boolean),attentionFailed=attentionJobs.some(j=>j.status==='failed'),attentionJob=attentionJobs.find(j=>j.status==='failed')||attentionJobs[0];
+  const covered=s.sites.filter(site=>backupState(site)?.hasCheckedBackup);
   const storagePercent=s.storage?.total?Math.min(100,Math.round((s.storage.used||0)/s.storage.total*100)):null;
   const downtime=week.filter(b=>Number.isFinite(b.downtimeMs));
   const failedTests=s.sites.map(site=>({site,card:tests[site.id]})).filter(x=>x.card?.last?.result==='failed'&&!x.card.active).sort((a,b)=>new Date(b.card.last.finishedAt)-new Date(a.card.last.finishedAt));
@@ -64,7 +63,7 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
 
         <section className="dash-panel dash-sites" aria-labelledby="dash-sites-title">
           <header className="dash-panel-head"><div><h2 id="dash-sites-title">Apps at a glance</h2></div><button className="dash-link" onClick={()=>navigate('Apps & Schedules')}>Manage apps <ArrowRight size={16}/></button></header>
-          {attention.length>0?<AlertPanel variant={attentionFailed?'error':'warning'} title={`${attention.length} ${attention.length===1?'app needs':'apps need'} attention`} action={<button type="button" className="text link-btn dash-alert-action" onClick={()=>attentionJob.status==='recovery_required'?open({type:'recovery',item:attentionJob}):open({type:'job',item:attentionJob})}>{attentionJob.status==='recovery_required'?'Review recovery':'Open job'}</button>}>{attentionJob.error?<span dir="auto" title={String(attentionJob.error)}>{shortText(attentionJob.error,160)}</span>:attentionFailed?'The latest backup job failed.':'A job needs recovery review before your next capture.'}</AlertPanel>:<div className="dash-summary">
+          {attentionJobs.length>0?<AlertPanel variant={attentionFailed?'error':'warning'} title={`${attentionJobs.length} ${attentionJobs.length===1?'app needs':'apps need'} attention`} action={<button type="button" className="text link-btn dash-alert-action" onClick={()=>attentionJob.status==='recovery_required'?open({type:'recovery',item:attentionJob}):open({type:'job',item:attentionJob})}>{attentionJob.status==='recovery_required'?'Review recovery':'Open job'}</button>}>{attentionJob.error?<span dir="auto" title={String(attentionJob.error)}>{shortText(attentionJob.error,160)}</span>:attentionFailed?'The latest backup job failed.':'A job needs recovery review before your next capture.'}</AlertPanel>:<div className="dash-summary">
             <span className="dash-summary-icon"><BrandIcon name="sites" size={20}/></span>
             <div><strong>{s.sites.length?'Your apps, in one place':s.servers.length?'Choose your first app':'Start with your first Docker host'}</strong><p>{s.sites.length?'Expand an app to browse its recovery points.':s.servers.length?'Select the containers that make up the app you want to protect.':'Connect a server, then choose the apps you want to back up.'}</p></div>
           </div>}
@@ -89,7 +88,7 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
                       <IconButton label={`Restore backup ${backup.id}`} onClick={()=>open({type:'restore',item:backup})}><BrandIcon name="restore" size={22}/></IconButton>
                       <IconButton label={`Backup details ${backup.id}`} onClick={()=>open({type:'result',title:'Backup details',item:backup})}><BrandIcon name="details" size={22}/></IconButton>
                     </div>
-                  </div>)}</Paginated>:<p className="dash-history-empty">No recovery points yet. Run your first backup from Apps & Schedules.</p>}
+                  </div>)}</Paginated>:<p className="dash-history-empty">{backupState(site)?.lastBackup?`The last recovery point is from ${shortDate(backupState(site).lastBackup.capturedAt)}. Only the newest recovery points of all apps are listed here.`:'No recovery points yet. Run your first backup from Apps & Schedules.'}</p>}
                 </div>
               </details>;
             })}</Paginated>

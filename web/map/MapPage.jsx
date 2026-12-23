@@ -109,7 +109,7 @@ function MapList({visible,siteGroup,groupList,gfilter,collapsedGroups,onToggleGr
  </div>;
 }
 
-export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],user,api,onSessionExpired,alertsAccess=false,leaveRef,refreshed,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
+export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies=[],jobs=[],backupStates={},user,api,onSessionExpired,alertsAccess=false,leaveRef,refreshed,onOpenConnections,onAddServer,onAddStorage,onAddSite,onOpenSite,onOpenServer,onOpenStorage,onRefresh,onSafeEdit,onEditHistory}){
  const narrow=useNarrow(),canMove=user?.role==='admin';
  const [targets,setTargets]=useState(null),[adrag,setAdrag]=useState(null),[hot,setHot]=useState(null),[positions,setPositions]=useState(()=>loadLayout(user?.id).offsets),[legacy,setLegacy]=useState(()=>loadLayout(user?.id).legacy),[classic,setClassic]=useState(()=>loadLayout(user?.id).classic),[kept,setKept]=useState(()=>loadLayout(user?.id).kept),[dragPos,setDragPos]=useState(null),[sel,setSel]=useState(null),[ghost,setGhost]=useState(null),[,bump]=useState(0);
  const H=useRef({past:[],future:[]}),dragItem=useRef(null);
@@ -126,7 +126,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  useEffect(()=>{if(groupData)saveView(user?.id,gview)},[user?.id,gview,groupData]);
  useEffect(()=>{if(!canMove||!api)return;let live=true;api('/storage-targets').then(r=>{if(live&&Array.isArray(r?.targets))setTargets(r)}).catch(()=>{});return()=>{live=false}},[canMove,api]);
  const storage=useMemo(()=>targets?.targets||[],[targets]);
- const backupOf=useMemo(()=>backupStorageOf({sites,backups:backups||[],policies:policies||[],activeTargetId:targets?.activeTargetId,known:new Set(storage.map(t=>t.id))}),[backups,policies,sites,targets,storage]);
+ const backupOf=useMemo(()=>backupStorageOf({sites,states:backupStates,backups:backups||[],policies:policies||[],activeTargetId:targets?.activeTargetId,known:new Set(storage.map(t=>t.id))}),[backups,backupStates,policies,sites,targets,storage]);
  const mayAlert=user?.role==='admin'||!!alertsAccess,fail=()=>Promise.reject(new Error('Alerts are not available.'));
  const alertsClient=useMemo(()=>createAlertsClient(api||fail),[api]),connClient=useMemo(()=>createConnectionsClient(api||fail),[api]);
  const [alerts,setAlerts]=useState(NO_ALERTS),[aflow,setAflow]=useState(null),[canAlert,setCanAlert]=useState(false),[undone,setUndo]=useState(null);
@@ -539,8 +539,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   {aflow?.kind==='delete'&&<DeleteNodeSheet node={aflow.node} count={aflow.count} client={alertsClient} onClose={closeAflow} onDeleted={async()=>{const gone=aflow.node;setAflow(null);if(panel?.kind==='alert'&&panel.id===gone.id)setPanel(null);await loadAlerts();setUndo(null);setNote(gone.name+' is deleted.');setTimeout(()=>view.current?.focus?.(),0)}}/>}
  </>;
 
- const lastBackup=id=>(backups||[]).find(b=>b.siteId===id),lastJob=id=>(jobs||[]).find(j=>j.siteId===id&&/backup/i.test(j.type||'')&&j.status!=='running'&&j.status!=='queued');
- const siteWarn=s=>!byId.servers[s.serverId]||unconnected?.siteId===s.id||lastJob(s.id)?.status==='failed';
+ const lastBackup=s=>backupStates[s.id]?.lastBackup,backupFailed=s=>backupStates[s.id]?.failedBackupJob?.status==='failed';
+ const siteWarn=s=>!byId.servers[s.serverId]||unconnected?.siteId===s.id||backupFailed(s);
  const when=v=>{const d=new Date(v);if(isNaN(d))return '';const day=new Date(d).setHours(0,0,0,0),today=new Date().setHours(0,0,0,0),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return day===today?'Today '+time:day===today-864e5?'Yesterday '+time:formatDate(v,{shortTime:true})};
  const tool=(label,pkg,v,server)=>{
   if(v===undefined)return null;
@@ -554,7 +554,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='add')return <SidePanel narrow={narrow} labelId="map-panel-title" title="Add to the map" onClose={close}><AddToMap onDragItem={canMove||alertsOn?i=>{dragItem.current=i}:undefined} onAddServer={canMove?()=>{closePanel(false);onAddServer?.()}:undefined} onAddStorage={canMove?()=>{closePanel(false);onAddStorage?.()}:undefined} onAddAlert={alertsOn?()=>addNode():undefined} onConnections={alertsOn&&onOpenConnections?()=>{closePanel(false);onOpenConnections()}:undefined}/></SidePanel>;
   if(panel.kind==='add-server'&&byId.servers[panel.id])return <AddServerPanel key={panel.id} onDragItem={canMove?i=>{dragItem.current={...i,serverId:panel.id}}:undefined} server={byId.servers[panel.id]} sites={sites} api={api} narrow={narrow} onClose={close} onPick={c=>{closePanel(false);onAddSite?.(panel.id,c.name)}} onNewSite={canMove?e=>{closePanel(false);setFlow({kind:'launch',serverId:panel.id})}:undefined}/>;
   if(panel.kind==='site'&&byId.sites[panel.id]){
-   const s=byId.sites[panel.id],home=byId.servers[s.serverId],dbs=databasesOf(s),doms=domainsOf(s),lb=lastBackup(s.id),target=byId.storage[backupOf[s.id]],failed=lastJob(s.id)?.status==='failed',pol=(policies||[]).find(x=>x.siteId===s.id),ports=Array.isArray(s.config?.ports)?s.config.ports.map(String):[],sched=pol?.enabled?(pol.zoneUnknown?'Paused: time zone unknown':pol.nextRun?'Next run '+when(pol.nextRun):'On a schedule'):'No schedule';
+   const s=byId.sites[panel.id],home=byId.servers[s.serverId],dbs=databasesOf(s),doms=domainsOf(s),lb=lastBackup(s),target=byId.storage[backupOf[s.id]],failed=backupFailed(s),pol=(policies||[]).find(x=>x.siteId===s.id),ports=Array.isArray(s.config?.ports)?s.config.ports.map(String):[],sched=pol?.enabled?(pol.zoneUnknown?'Paused: time zone unknown':pol.nextRun?'Next run '+when(pol.nextRun):'On a schedule'):'No schedule';
    const appRows=appDomainRows(s);
    const cs=Array.isArray(s.config?.containers)?s.config.containers:[],names=cs.length&&cs.every(x=>typeof x==='string')?cs.join(', '):cs.length?String(cs.length):'';
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={s.name} icon={<SiteIcon site={s} size={20}/>} sub={<StatusLabel state={failed?'failed':lb?'success':'queued'}>{failed?'Last backup failed':lb?'Backed up '+when(lb.capturedAt):'Not backed up yet'}</StatusLabel>} onClose={close} footer={<>{((canMove&&home)||(canMove&&onSafeEdit&&s.config?.kind!=='static'))&&<span className="link-row">{canMove&&home&&<button type="button" className="link-action" onClick={e=>moveTo(s.id,opener.current||e.currentTarget)}>Move to{'…'}</button>}{canMove&&onSafeEdit&&s.config?.kind!=='static'&&<button type="button" className="link-action" onClick={()=>onSafeEdit(s)}>Edit</button>}</span>}<button type="button" className="primary" onClick={()=>onOpenSite?.(s)}>Open app</button></>}>
@@ -600,9 +600,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    return <DomainPanel key={r.domain} row={r} onAddApp={canMove&&onAddSite?d=>{closePanel(false);onAddSite(d.hops?.proxy?.params?.serverId||d.serverId,d.domain)}:undefined} others={others} checkingOf={d=>!!dom.checking[d]} errorOf={d=>dom.errors[d]} status={nodeStatus(r.domain)} narrow={narrow} ctx={{serverName:id=>byId.servers[id]?.name||'the server',siteName:site?.name||'the app'}} checking={!!dom.checking[r.domain]} error={dom.errors[r.domain]} canCheck={canDomains} onCheck={d=>{dom.check(d);others.forEach(o=>dom.check(o.domain))}} onClose={close} onConnections={onOpenConnections} onOpenApp={byId.sites[r.siteId]?id=>onOpenSite?.(byId.sites[id]):undefined}/>;
   }
   if(panel.kind==='storage'&&byId.storage[panel.id]){
-   const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=(backups||[]).filter(b=>here.some(x=>x.id===b.siteId)&&b.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
+   const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=here.map(lastBackup).filter(b=>b?.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={t.name} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenStorage?.(t)}>Open storage</button>}>
-    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',t.needsReconnect?'Needs sign-in':t.status==='connected'?'Connected':t.status?'Needs attention':'Not checked yet'],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
+    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',t.needsReconnect?'Needs sign-in':t.lastTestFailedAt?<StatusLabel state="failed">Last test failed</StatusLabel>:t.status==='connected'?'Connected':t.status?'Needs attention':'Not checked yet'],!t.needsReconnect&&t.lastTestFailedAt&&['Test failed',when(t.lastTestFailedAt)],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
     <section><h3 className="map-group-title">Backed up here</h3>{here.length?<ul className="map-plain">{here.map(x=><li key={x.id}>{x.name}</li>)}</ul>:<p className="map-caption">No apps back up here yet.</p>}</section>
    </SidePanel>;
   }
@@ -617,7 +617,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>litNodes.has(k)?' lit':'';
  const hov=(h)=>({onPointerEnter:()=>setHot(h),onPointerLeave:()=>setHot(null)});
  const sourceList=[{kind:'docknest',id:null,name:'DockNest'},...servers.map(x=>({kind:'server',id:x.id,name:x.name})),...sites.map(x=>({kind:'site',id:x.id,name:x.name}))];
- const backupWordOf=s=>backupLine(layer,{failed:lastJob(s.id)?.status==='failed',capturedAt:lastBackup(s.id)?.capturedAt});
+ const backupWordOf=s=>backupLine(layer,{failed:backupFailed(s),capturedAt:lastBackup(s)?.capturedAt});
  const chooseLayer=id=>keepNote(()=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);closePanel(false)});
  const layerIcon={apps:IconApps,backups:IconShieldCheck,domains:IconWorld,alerts:IconBell};
  const layerControl=layers.length>1&&<div className="bd-segment map-layers" role="radiogroup" aria-label="Map layer">{LAYERS.filter(([id])=>layers.includes(id)).map(([id,name])=>{const I=layerIcon[id];return <label key={id} title={name} className={layer===id?'selected':''}><input type="radio" name="map-layer" value={id} checked={layer===id} onChange={()=>chooseLayer(id)}/><I size={16} stroke={1.75} aria-hidden="true"/><span className="map-layer-name">{name}</span></label>})}</div>;

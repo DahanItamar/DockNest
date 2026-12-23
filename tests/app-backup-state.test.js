@@ -1,0 +1,128 @@
+import { listenAllowed } from './listen-allowed.js';
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+const root = await mkdtemp(join(tmpdir(), 'docknest-app-backup-state-'));
+Object.assign(process.env, { DATA_DIR: root, MASTER_KEY_FILE: join(root, 'master.key'), SETUP_TOKEN_FILE: join(root, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: 'http://127.0.0.1:3000' });
+await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
+const { app } = await import('../src/server.js');
+const { db, id } = await import('../src/db.js');
+const { digest } = await import('../src/crypto.js');
+const { recordVerification } = await import('../src/recovery-evidence.js');
+const { appBackupStates } = await import('../src/app-backup-state.js');
+const { backupStorageOf } = await import('../web/map/backup-storage.js');
+const server = await listenAllowed(app);
+const base = `http://127.0.0.1:${server.address().port}/api`, start = Date.parse('2026-01-01T00:00:00Z'), at = minute => new Date(start + minute * 60_000).toISOString();
+after(async () => { server.close(); db.close(); await rm(root, { recursive: true, force: true }); });
+function session(role) {
+  const user = id(), token = randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO users(id,email,password_hash,totp_secret,recovery_codes,enrolled,created_at,name,role) VALUES(?,?,?,?,?,1,?,?,?)').run(user, role + '@example.invalid', 'fixture', 'fixture', '[]', at(0), role, role);
+  db.prepare('INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,last_activity_at,created_at,authenticated_at) VALUES(?,?,?,?,?,?,?)').run(digest(token), user, 'fixture-csrf', Date.now() + 3600000, Date.now(), Date.now(), Date.now());
+  return token;
+}
+const admin = session('admin'), operator = session('operator');
+const state = async (token = admin) => { const response = await fetch(base + '/state', { headers: { Cookie: 'dbm_session=' + token } }), body = await response.json(); assert.equal(response.status, 200, JSON.stringify(body)); return body; };
+
+const serverId = id();
+db.prepare('INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) VALUES(?,?,?,?,?,?,?,?)').run(serverId, 'web-1', 'web-1.example.invalid', 22, 'root', 'synthetic', '0'.repeat(64), at(0));
+function addSite(name) { const siteId = id(); db.prepare('INSERT INTO sites(id,server_id,name,config,created_at) VALUES(?,?,?,?,?)').run(siteId, serverId, name, JSON.stringify({ containers: ['app'] }), at(0)); return siteId; }
+function addJob(siteId, minute, { type = 'backup', status = 'completed', error = null } = {}) {
+  const jobId = id();
+  db.prepare('INSERT INTO jobs(id,site_id,type,status,stage,created_at,error) VALUES(?,?,?,?,?,?,?)').run(jobId, siteId, type, status, status, at(minute), error);
+  return jobId;
+}
+function addBackup(siteId, minute, { target = 'main', size = 1234, verified = 1 } = {}) {
+  const jobId = addJob(siteId, minute), backupId = id();
+  db.prepare('INSERT INTO backups(id,site_id,job_id,captured_at,path,size,checksum,manifest,pinned,verified,created_at) VALUES(?,?,?,?,?,?,?,?,0,?,?)').run(backupId, siteId, jobId, at(minute), `folder:${target}:/docknest/${backupId}.enc`, size, 'a'.repeat(64), '{}', verified, at(minute + 1));
+  return backupId;
+}
+const bulk = run => { db.exec('BEGIN'); run(); db.exec('COMMIT'); };
+
+const quiet = addSite('Quiet'), failing = addSite('Failing'), locked = addSite('Locked'), busy = addSite('Busy'), empty = addSite('Empty'), archived = addSite('Archived');
+const quietBackup = addBackup(quiet, 10, { target: 'nas', size: 777 });
+const failingBackup = addBackup(failing, 20), failedJob = addJob(failing, 30, { status: 'failed', error: 'Synthetic failure.' });
+addBackup(locked, 25); const lockedJob = addJob(locked, 35, { status: 'recovery_required', error: 'Synthetic lock.' });
+addBackup(archived, 5); db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(archived, at(6));
+bulk(() => { for (let index = 0; index < 1100; index++) addBackup(busy, 100 + index * 2); });
+
+test('one busy app does not push the last backup or the failed backup of a quiet app out of the app state', async () => {
+  const body = await state();
+  assert.equal(body.backups.length, 1000);
+  assert.equal(body.jobs.length, 500);
+  assert.equal(body.backups.some(backup => backup.siteId === quiet), false);
+  assert.equal(body.jobs.some(job => job.siteId === failing), false);
+  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas' }, hasCheckedBackup: true, failedBackupJob: null, attentionJob: null });
+  assert.equal(body.backupStates[failing].lastBackup.id, failingBackup);
+  assert.deepEqual(body.backupStates[failing].failedBackupJob, { id: failedJob, status: 'failed', createdAt: at(30) });
+  assert.equal(body.backupStates[failing].attentionJob.siteId, failing);
+  assert.equal(body.backupStates[failing].attentionJob.error, 'Synthetic failure.');
+  assert.equal(body.backupStates[locked].failedBackupJob.status, 'recovery_required');
+  assert.equal(body.backupStates[locked].attentionJob.id, lockedJob);
+  assert.deepEqual(body.backupStates[empty], { lastBackup: null, hasCheckedBackup: false, failedBackupJob: null, attentionJob: null });
+  assert.equal(archived in body.backupStates, false);
+  assert.deepEqual(Object.keys(body.backupStates).sort(), body.sites.map(site => site.id).sort());
+});
+
+test('an operator gets the same summary, and no storage path is in it', async () => {
+  const [asAdmin, asOperator] = [await state(admin), await state(operator)];
+  assert.deepEqual(asOperator.backupStates, asAdmin.backupStates);
+  assert.doesNotMatch(JSON.stringify(asOperator.backupStates), /docknest|\.enc|folder:/);
+});
+
+test('the Map draws a quiet app to the storage that holds its last backup', async () => {
+  const body = await state();
+  assert.equal(backupStorageOf({ sites: body.sites, states: body.backupStates, backups: body.backups, activeTargetId: 'main', known: new Set(['main', 'nas']) })[quiet], 'nas');
+});
+
+test('a later finished backup clears the failure even when its file is gone; a queued one does not', () => {
+  const siteId = addSite('Retried'), of = () => appBackupStates().find(entry => entry.siteId === siteId);
+  addBackup(siteId, 5000); const failed = addJob(siteId, 5010, { status: 'failed' });
+  assert.equal(of().failedBackupJob.id, failed);
+  const queued = addJob(siteId, 5020, { status: 'queued' });
+  assert.equal(of().failedBackupJob.id, failed);
+  assert.equal(of().attentionJob, null);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(queued);
+  assert.equal(of().failedBackupJob, null);
+  const restore = addJob(siteId, 5030, { type: 'restore', status: 'failed' });
+  assert.equal(of().failedBackupJob, null);
+  assert.equal(of().attentionJob.id, restore);
+  for (const type of ['self-heal', 'domain-check', 'restore-test']) addJob(siteId, 5040, { type, status: 'failed' });
+  assert.equal(of().attentionJob.id, restore);
+});
+
+test('a failed integrity check does not count as a checked backup, and a removed main file keeps its storage', () => {
+  const siteId = addSite('Damaged'), of = () => appBackupStates().find(entry => entry.siteId === siteId), backupId = addBackup(siteId, 5100, { target: 'nas' });
+  recordVerification(backupId, 'integrity', { status: 'failed' });
+  assert.equal(of().hasCheckedBackup, false);
+  recordVerification(backupId, 'integrity', { status: 'passed' });
+  assert.equal(of().hasCheckedBackup, true);
+  db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(backupId, `folder:nas:/docknest/${backupId}.enc`, at(5101));
+  db.prepare('UPDATE backups SET path=? WHERE id=?').run(`folder:copy:/docknest/${backupId}.enc`, backupId);
+  assert.equal(of().lastBackup.targetId, 'nas');
+});
+
+test('the summary matches a full read of every job and backup for random histories', () => {
+  let seed = 7; const next = limit => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % limit; };
+  const sites = Array.from({ length: 40 }, (_, index) => addSite('Random ' + index)), TYPES = ['backup', 'backup', 'backup', 'restore', 'scrub', 'restore-test', 'self-heal'], STATUSES = ['completed', 'completed', 'failed', 'recovery_required', 'running', 'queued'];
+  bulk(() => { for (let minute = 6000; minute < 7200; minute++) { const siteId = sites[next(next(40) + 1)]; if (next(3) === 0) addBackup(siteId, minute); else addJob(siteId, minute, { type: TYPES[next(TYPES.length)], status: STATUSES[next(STATUSES.length)] }); } });
+  const states = new Map(appBackupStates().map(entry => [entry.siteId, entry]));
+  for (const siteId of sites) {
+    const jobs = db.prepare("SELECT * FROM jobs WHERE site_id=? AND type NOT IN ('self-heal','domain-check','restore-test') ORDER BY created_at DESC,id DESC").all(siteId);
+    const lastBackup = db.prepare('SELECT id FROM backups WHERE site_id=? ORDER BY captured_at DESC,id DESC LIMIT 1').get(siteId)?.id;
+    const lastJob = jobs.find(job => job.type === 'backup' && !['queued', 'running'].includes(job.status)), bad = job => (job && ['failed', 'recovery_required'].includes(job.status) ? job.id : undefined);
+    const entry = states.get(siteId);
+    assert.deepEqual([entry.lastBackup?.id, entry.failedBackupJob?.id, entry.attentionJob?.id], [lastBackup, bad(lastJob), bad(jobs[0])]);
+  }
+});
+
+test('the per-app queries never read a whole table of backups or jobs', () => {
+  const plans = [], prepare = db.prepare;
+  db.prepare = sql => { if (/^\s*SELECT/.test(sql)) plans.push(sql); return prepare.call(db, sql); };
+  try { appBackupStates(); } finally { delete db.prepare; }
+  assert.ok(plans.length >= 5);
+  for (const sql of plans) for (const row of db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array(sql.split('?').length - 1).fill('[]'))) assert.doesNotMatch(row.detail, /^SCAN (backups|jobs|b|j|n)\b/, sql);
+});

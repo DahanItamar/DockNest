@@ -28,6 +28,17 @@ for(let index=0;index<APPS;index++){
  db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId,siteId,jobId,now(),path.join(dir,backupId+'.enc'),4096,'a'.repeat(64),JSON.stringify({kind:'docker',containers:[]}),0,1,now());
  sites.push({siteId,backupId});
 }
+const daysAgo=days=>new Date(Date.now()-days*86400000).toISOString();
+const addJob=(siteId,status,at,error=null)=>{const jobId=randomUUID();db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,started_at,finished_at,error) VALUES(?,?,'backup',?,?,?,?,?,?)").run(jobId,siteId,status,status,at,at,at,error);return jobId;};
+const ageBackup=({siteId,backupId},days)=>{db.prepare('UPDATE backups SET captured_at=?,created_at=? WHERE id=?').run(daysAgo(days),daysAgo(days),backupId);db.prepare('UPDATE jobs SET created_at=?,started_at=?,finished_at=? WHERE site_id=?').run(daysAgo(days),daysAgo(days),daysAgo(days),siteId);};
+ageBackup(sites[0],40);
+ageBackup(sites[1],50);addJob(sites[1].siteId,'failed',daysAgo(40),'Synthetic failure.');
+db.exec('BEGIN');
+for(let index=0;index<1100;index++){
+ const at=new Date(Date.now()-(index+1)*60000).toISOString(),backupId=randomUUID(),jobId=addJob(sites[5].siteId,'completed',at);
+ db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(backupId,sites[5].siteId,jobId,at,path.join(dir,backupId+'.enc'),4096,'a'.repeat(64),JSON.stringify({kind:'docker',containers:[]}),0,1,at);
+}
+db.exec('COMMIT');
 const restoreTest=({siteId,backupId},{result=null,startedAt=null,step=null,cleanup=null})=>{const testId=randomUUID();db.prepare("INSERT INTO restore_tests(id,site_id,backup_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at,finished_at,result,step,cleanup) VALUES(?,?,?,?,?,'manual','{}','fixture',?,?,?,?,?,?)").run(testId,siteId,backupId,now(),spare,now(),startedAt,result?now():null,result,step,cleanup);return testId;};
 for(const index of [1,2])restoreTest(sites[index],{result:'passed',cleanup:'done'});
 restoreTest(sites[4],{result:'failed',cleanup:'done'});
@@ -60,6 +71,10 @@ try{
  assert.match((await page.locator('.dash-site',{hasText:'app-004.example.com'}).locator('.dash-site-latest').textContent()).trim(),/^Failed/);
  assert.match((await page.locator('.dash-site',{hasText:'app-001.example.com'}).locator('.dash-site-latest').textContent()).trim(),/^Passed/);
  assert.equal((await page.locator('.dash-site',{hasText:'app-000.example.com'}).locator('.dash-site-latest').textContent()).trim(),'Not tested');
+ assert.equal(await page.locator('.dash-metric strong').first().innerText(),`${APPS} / ${APPS}`,'an app counts as covered when newer backups of a busy app fill the list');
+ assert.match(await page.locator('.dash-sites .alert-panel').first().innerText(),/1 app needs attention[\s\S]*Synthetic failure\./,'a failed backup stays visible when newer jobs of a busy app fill the list');
+ await page.locator('.dash-site',{hasText:'app-000.example.com'}).locator('summary').click();
+ assert.match(await page.locator('.dash-site[open] .dash-history-empty').innerText(),/^The last recovery point is from .+ Only the newest recovery points of all apps are listed here\.$/);
  let before=summaryCalls(),total=calls.length;
  await minute(page);
  assert.deepEqual(calls.filter(c=>c.status===429).map(c=>c.path).slice(0,5),[],'no request hit the rate limit in the first minute');
@@ -90,6 +105,11 @@ try{
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
   await minute(page,30_000);
  }
+ await page.locator('.map-layers label',{hasText:'Backups'}).click();
+ const cardText=name=>page.locator('.map-site',{hasText:name}).first().innerText();
+ assert.match(await cardText('app-000.example.com'),/Backed up 1 month ago/,'the Map keeps the last backup of a quiet app');
+ assert.match(await cardText('app-001.example.com'),/Last backup failed/,'the Map keeps the failed backup of a quiet app');
+ assert.match(await cardText('app-005.example.com'),/Backed up (just now|\d+ minutes? ago)/);
  assert.equal(perApp().length,0,'no restore test request per app on any page');
  const limited=calls.filter(c=>c.status===429);
  assert.deepEqual(limited,[],'no request hit the rate limit');
