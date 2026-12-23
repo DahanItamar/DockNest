@@ -146,7 +146,7 @@ export async function outcome(item, signal) {
   try { attrs = await statFile(item.path); }
   catch (error) { return readFailure(item, error); }
   if (Number(attrs.size) !== item.size) return await sizeReadTwice(item.path, attrs.size) ? 'damaged' : 'unreachable';
-  try { return await verifyEncrypted(item.path, undefined, { signal }) === item.checksum ? 'passed' : 'damaged'; }
+  try { return await verifyEncrypted(item.path, undefined, { signal, size: item.size }) === item.checksum ? 'passed' : 'damaged'; }
   catch (error) {
     if (signal.aborted) throw error;
     if (hidden(item, error)) return 'skipped';

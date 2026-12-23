@@ -1,6 +1,6 @@
 import { db, audit, transaction } from '../db.js';
 import { PACKAGE_CHECK_METHOD, REAL_INTEGRITY_CHECK } from '../migrations.js';
-import { applyIntegrityOutcome, mainRemoved, recordDamage, verifiedCopies } from '../artifact-journal.js';
+import { applyIntegrityOutcome, mainRemoved, notYetFailed, recordDamage, verifiedCopies } from '../artifact-journal.js';
 import { claimableInstallExists } from '../installs.js';
 import { claimableJobExists } from '../job-claim.js';
 import { CLAIMABLE_LAUNCH_SQL } from '../launches/claim.js';
@@ -64,16 +64,23 @@ export async function executeVerificationRepair(backup, { active = () => true } 
   return { state };
 }
 
+const checkedSince = (backupId, at) => Boolean(db.prepare("SELECT 1 FROM backup_verifications WHERE backup_id=? AND kind='integrity' AND status='passed' AND checked_at>?").get(backupId, at));
 export function checksNeeded() {
-  const state = saved(KEY), noticed = new Set(), targets = {};
+  const state = saved(KEY), noticed = new Set(), targets = {}, { emptied = {}, oddSizes = {}, checkedAt = '' } = saved('artifact_reconciliation');
   const entry = targetId => targets[targetId] ??= { name: targetSummary(targetId)?.name ?? 'Removed destination', unverified: 0, gone: 0 };
-  for (const [targetId, gone] of Object.entries(saved('artifact_reconciliation').emptied ?? {})) entry(targetId).gone = gone;
+  for (const [targetId, gone] of Object.entries(emptied)) entry(targetId).gone = gone;
   for (const backup of cleared().reverse()) {
     const files = filesOf(backup), { reads = 0, missing = false } = state[backup.id] ?? {};
     const stuck = noticed.has(backup.parent_id) || (missing || reads >= MAX_READS || !files.some(free)) && chainSound(backup.id);
     if (!stuck || !files.length || !clearedOnlyByPackageCheck(backup.id)) continue;
     noticed.add(backup.id);
     entry(files[0].target_id).unverified++;
+  }
+  for (const [backupId, cycles] of Object.entries(oddSizes)) {
+    const backup = db.prepare('SELECT id,path FROM backups WHERE id=?').get(backupId), file = backup && filesOf(backup)[0];
+    if (cycles < 2 || !file || noticed.has(backupId) || !notYetFailed(backupId) || checkedSince(backupId, checkedAt)) continue;
+    const needed = entry(file.target_id);
+    needed.unverified++; needed.odd = (needed.odd ?? 0) + 1;
   }
   const costs = Boolean(db.prepare("SELECT 1 FROM backups WHERE (path LIKE 's3:%' OR path LIKE 'rclone:%') AND id NOT IN (SELECT backup_id FROM backup_main_removed) UNION ALL SELECT 1 FROM backup_copies WHERE status='verified' AND (path LIKE 's3:%' OR path LIKE 'rclone:%') LIMIT 1").get());
   return { costs, targets };

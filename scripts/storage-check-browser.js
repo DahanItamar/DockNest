@@ -214,14 +214,16 @@ try {
     db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(item.backupId);
     db.prepare("INSERT INTO backup_verifications(backup_id,kind,status,evidence,checked_at) VALUES(?,'integrity','failed',?,?)").run(item.backupId, JSON.stringify({ status: 'failed', method: 'startup published package existence and size check unavailable or failed' }), finished);
   }
-  db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?)").run(JSON.stringify({ pending: 2, emptied: { [nas]: 2 } }));
+  db.prepare("INSERT INTO settings VALUES('artifact_reconciliation',?)").run(JSON.stringify({ pending: 2, emptied: { [nas]: 2 }, oddSizes: { [backups.find(item => item.targetId === archive && item.siteId !== 'crm').backupId]: 2 }, checkedAt: new Date().toISOString() }));
   for (const scheme of ['light', 'dark']) {
     const { context, page } = await open(scheme);
     const notice = card(page, 'offsite-bucket').getByRole('alert').filter({ hasText: '3 backups need a check' });
     await notice.waitFor();
     assert.match(await notice.innerText(), /Their storage was away for a while, so they are not counted as verified\. Check now reads every backup and copy on all your storage and verifies them again\. Your cloud provider may charge for downloads\./);
     assert.match(await card(page, 'nas-bucket').getByRole('alert').filter({ hasText: 'No backups found' }).innerText(), /No backups found[\s\S]*DockNest expects 2 backups here but finds none\./);
-    assert.equal(await card(page, 'archive-bucket').getByText('need a check').count(), 0);
+    const odd = card(page, 'archive-bucket').getByRole('alert').filter({ hasText: '1 backup needs a check' });
+    assert.match(await odd.innerText(), /DockNest cannot tell whether it is good: its storage was away or reports a different file size each time\. Check now reads every backup and copy on all your storage and verifies it again\./);
+    await odd.scrollIntoViewIfNeeded(); await shot(page, 'storage-check-notice-size', 1280, scheme, false);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await notice.scrollIntoViewIfNeeded();

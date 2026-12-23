@@ -482,7 +482,9 @@ export async function packageGone(file,error){
  try{for(const other of others)if(await fileExists(other))return true;}catch{return false;}
  return !others.length;
 }
-export const sizeReadTwice=async(file,size)=>(await statFile(file).catch(()=>null))?.size===size;
+const sizeNow=async file=>(await statFile(file).catch(()=>null))?.size;
+export const sizeReadTwice=async(file,size)=>await sizeNow(file)===size;
+const lastReconciliation=()=>JSON.parse(db.prepare("SELECT value FROM settings WHERE key='artifact_reconciliation'").get()?.value||'{}');
 const SIZE_METHOD='the stored package has another size than the backup that was saved';
 export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin='',jobId=null}){
  for(const {id:backupId,method} of passed){recordVerification(backupId,'integrity',{status:'passed',method},jobId);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(backupId);}
@@ -521,7 +523,7 @@ function clearVerified(operation,file){
  });
 }
 async function emptiedDestinations(absent,witnesses,unsure){
- const found=new Map(),emptied={},before=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='artifact_reconciliation'").get()?.value||'{}').emptied??{},away=new Set([...unsure].map(place=>place.slice(place.indexOf(':')+1)));
+ const found=new Map(),emptied={},before=lastReconciliation().emptied??{},away=new Set([...unsure].map(place=>place.slice(place.indexOf(':')+1)));
  for(const {file,place} of absent)if(!witnesses.has(place)&&!unsure.has(place))found.set(place,{file,count:(found.get(place)?.count??0)+1});
  for(const {file,count} of found.values()){
   const targetId=targetIdOfPath(file);
@@ -533,25 +535,30 @@ async function emptiedDestinations(absent,witnesses,unsure){
  return emptied;
 }
 async function checkCompletedPackages(){
- const runId='packages-'+now(),witnesses=new Map(),unreachable=new Set(),unsure=new Set(),absent=[];let pending=0;
+ const runId='packages-'+now(),witnesses=new Map(),unreachable=new Set(),unsure=new Set(),absent=[],oddBefore=lastReconciliation().oddSizes??{},oddSizes={};let pending=0;
+ const keepOdd=backupId=>{if(oddBefore[backupId])oddSizes[backupId]=oddBefore[backupId];};
  for(const operation of db.prepare("SELECT a.*,b.verified,b.created_at AS backup_created_at FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed'").all()){
   const file=publishedFile(operation),place=storagePlace(file);
-  if(unreachable.has(place)||file===operation.published&&mainRemoved(operation.backup_id)){pending++;continue;}
+  if(unreachable.has(place)||file===operation.published&&mainRemoved(operation.backup_id)){pending++;keepOdd(operation.backup_id);continue;}
   try{
    const {size}=await statFile(file);witnesses.set(place,file);
-   if(size!==operation.size){pending++;if(await sizeReadTwice(file,size))failResized(operation,file,runId);}
+   if(size===operation.size)continue;
+   pending++;const again=await sizeNow(file);
+   if(again===size)failResized(operation,file,runId);
+   else if(again===undefined)keepOdd(operation.backup_id);
+   else if(again!==operation.size)oddSizes[operation.backup_id]=(oddBefore[operation.backup_id]??0)+1;
   }catch(error){
    pending++;
    if(missing(error)&&!(notVisibleOnProvider(error)&&hiddenByClientChange(file,operation.backup_created_at)))absent.push({operation,file,place});
-   else{unsure.add(place);if(!missing(error)&&await rootState(file)!=='ready')unreachable.add(place);}
+   else{unsure.add(place);keepOdd(operation.backup_id);if(!missing(error)&&await rootState(file)!=='ready')unreachable.add(place);}
   }
  }
  for(const {operation,file,place} of absent)if(operation.verified&&!unreachable.has(place)&&await provenMissing(file,witnesses.get(place)))clearVerified(operation,file);
- return {pending,emptied:await emptiedDestinations(absent,witnesses,unsure)};
+ return {pending,emptied:await emptiedDestinations(absent,witnesses,unsure),oddSizes};
 }
 export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompleted=async()=>{}}={}){
  const result={published:0,deleted:0,pending:0};
- if(checkCompleted){const {pending,emptied}=await checkCompletedPackages();result.pending+=pending;if(Object.keys(emptied).length)result.emptied=emptied;}
+ if(checkCompleted){const {pending,emptied,oddSizes}=await checkCompletedPackages();result.pending+=pending;if(Object.keys(emptied).length)result.emptied=emptied;if(Object.keys(oddSizes).length)result.oddSizes=oddSizes;}
  for(const operation of db.prepare("SELECT * FROM artifact_operations WHERE state IN ('prepared','authenticated')").all()){
   try{
    if(operation.state==='prepared'){

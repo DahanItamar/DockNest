@@ -15,7 +15,7 @@ import { backupFilename } from './backup-layout.js';
 import { siteMainStorage, targetSummary, targetIdOfPath } from './site-storage.js';
 import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
-import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,verifiedCopies } from './artifact-journal.js';
+import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
@@ -141,7 +141,7 @@ async function failedRead(file,member,error){
  return await onlyFileFails(file,error)?'unreadable':'away';
 }
 async function checkPackage(file,member){
- try{return await verifyEncrypted(file)===member.checksum?'passed':'damaged';}
+ try{return await verifyEncrypted(file,undefined,{size:member.size})===member.checksum?'passed':'damaged';}
  catch(error){return failedRead(file,member,error);}
 }
 const UNREAD={hidden:{message:NOT_VISIBLE_MESSAGE,action:'backup.scrub.not_visible',detail:{notVisible:true}},away:{message:STORAGE_AWAY,action:'backup.scrub.storage_away',detail:{storageAway:true}},unreadable:{message:FILE_UNREADABLE,action:'backup.scrub.unreadable',detail:{unreadable:true}}};
@@ -200,7 +200,7 @@ async function authenticatedSource(backup,sourceTargetId=null){
  const files=[],candidates=restoreSources(backup).filter(source=>source.path&&(sourceTargetId?source.targetId===sourceTargetId&&source.status==='verified':source.role==='main'||source.status==='verified'));
  for(const source of candidates){
   let state='damaged';
-  try{const inspected=await inspectEncrypted(source.path);if(inspected.checksum===backup.checksum)return {...inspected,source};}catch(error){state=await failedRead(source.path,backup,error);}
+  try{const inspected=await inspectEncrypted(source.path,undefined,{size:backup.size});if(inspected.checksum===backup.checksum)return {...inspected,source};}catch(error){state=await failedRead(source.path,backup,error);}
   files.push({targetId:source.targetId,role:source.role,state});
  }
  throw Object.assign(new Error(sourceTargetId?'The chosen copy could not be read or did not authenticate':files.length&&files.every(file=>file.state==='missing')?'The file of this backup is missing from its storage.':'Encrypted backup checksum differs from stored checksum'),{status:409,files});
@@ -314,11 +314,13 @@ export async function encryptStream(input,output,secret=key()){
  await pipeline(input,cipher,output,{end:false});
  await new Promise((resolve,reject)=>{output.once('finish',resolve);output.once('error',reject);output.end(cipher.getAuthTag());});
 }
-export async function verifyEncrypted(file,secret=key(),{signal}={}){
- return (await inspectEncrypted(file,secret,{signal})).checksum;
+export async function verifyEncrypted(file,secret=key(),options){
+ return (await inspectEncrypted(file,secret,options)).checksum;
 }
-async function inspectEncrypted(file,secret=key(),{signal}={}){
- const size=(await statFile(file)).size;if(size<32)throw new Error('Truncated backup');
+async function inspectEncrypted(file,secret=key(),{signal,size:saved}={}){
+ const size=(await statFile(file)).size;
+ if(saved!==undefined&&size!==Number(saved)&&!await sizeReadTwice(file,size))throw new Error('The storage did not report the same file size twice');
+ if(size<32)throw new Error('Truncated backup');
  const readRange=async(start,end)=>{const parts=[];for await(const chunk of await openRead(file,{start,end}))parts.push(chunk);return Buffer.concat(parts);};
  const header=await readRange(0,15),tag=await readRange(size-16,size-1);
  if(header.subarray(0,4).toString()!=='DBM1')throw new Error('Unsupported backup format');

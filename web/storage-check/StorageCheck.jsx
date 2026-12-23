@@ -40,9 +40,10 @@ export function CheckNotice({attention,targetId,running,onCheck,named=false}){
  const [busy,setBusy]=useState(false),[failure,setFailure]=useState(''),entry=attention?.targets?.[targetId];
  if(!entry)return null;
  const title=text=>named?entry.name+': '+text.charAt(0).toLowerCase()+text.slice(1):text,count=entry.unverified,one=count===1;
+ const why=entry.odd?'DockNest cannot tell whether '+(one?'it is good: its':'they are good: their')+' storage was away or reports a different file size each time.':(one?'Its':'Their')+' storage was away for a while, so '+(one?'it is':'they are')+' not counted as verified.';
  if(entry.gone)return <AlertPanel variant="warning" title={title('No backups found')}>DockNest expects {plural(entry.gone,'backup')} here but finds none. Check that the right disk, folder or bucket is connected. If the files were deleted, back up the apps again.</AlertPanel>;
  async function start(){if(busy)return;setBusy(true);setFailure('');try{await onCheck();}catch(error){setFailure(error.message);}finally{setBusy(false);}}
- return <><AlertPanel variant="warning" title={title(plural(count,'backup')+(one?' needs':' need')+' a check')} action={running?undefined:<button type="button" className="link-action sc-show" aria-disabled={busy||undefined} onClick={start}>Check now</button>}>{one?'Its':'Their'} storage was away for a while, so {one?'it is':'they are'} not counted as verified. {running?'A storage check is running now.':'Check now reads every backup and copy on all your storage and verifies '+(one?'it':'them')+' again.'+(attention.costs?' Your cloud provider may charge for downloads.':'')}</AlertPanel>{failure&&<AlertPanel variant="error">{failure}</AlertPanel>}</>;
+ return <><AlertPanel variant="warning" title={title(plural(count,'backup')+(one?' needs':' need')+' a check')} action={running?undefined:<button type="button" className="link-action sc-show" aria-disabled={busy||undefined} onClick={start}>Check now</button>}>{why} {running?'A storage check is running now.':'Check now reads every backup and copy on all your storage and verifies '+(one?'it':'them')+' again.'+(attention.costs?' Your cloud provider may charge for downloads.':'')}</AlertPanel>{failure&&<AlertPanel variant="error">{failure}</AlertPanel>}</>;
 }
 
 function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){

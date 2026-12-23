@@ -23,10 +23,11 @@ const { siteMainStorage } = await import('../src/site-storage.js');
 const { recordVerification, backupVerification } = await import('../src/recovery-evidence.js');
 const restoreTests = await import('../src/restore-tests/engine.js'), { latestTestableBackup } = restoreTests;
 const { folderReads } = await import('../src/storage/folder.js');
+const { sftpTimes } = await import('../src/sftp-session.js');
 const check = await import('../src/storage-check/engine.js');
 const { storageCheckView } = await import('../src/storage-check/views.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
-const { maintainCopies, onlyPackageBackups, requestDestinationCopyDeletion } = await import('../src/backup-copies.js');
+const { destinationUsage, maintainCopies, onlyPackageBackups, requestDestinationCopyDeletion } = await import('../src/backup-copies.js');
 const { planLimit } = await import('../src/storage-limit.js');
 const s3 = await startS3Fixture({ bucket: 'docknest-outage' }), sftp = await startSftpFixture();
 after(async () => { await s3.close(); await sftp.close?.(); db.close(); await rm(root, { recursive: true, force: true }); });
@@ -342,6 +343,23 @@ test('a backup or a self backup that becomes due during a repair stops the read,
     assert.equal((await repair.executeVerificationRepair(item)).state, 'pending', 'a self backup goes first');
     db.prepare("DELETE FROM manager_backups WHERE id='kit'").run(); db.prepare("DELETE FROM settings WHERE key='self_backup'").run();
   });
+  forget(app);
+});
+
+for (const [name, fault] of [['drops the connection', 'cutAt'], ['stays connected but stops answering', 'stalled']]) test(`a storage server that ${name} during an automatic repair does not hold up the next backup, in the real worker loop`, async () => {
+  const id = sftpTarget(), app = site(id), backupId = await publish(app), limit = sftpTimes.answerMs, seen = [];
+  clearedByOldRelease(backupId); sftpTimes.answerMs = 300; sftp[fault].add('READ');
+  let rounds = 0, job, timer;
+  const loop = runWorkerLoop({
+    active: () => rounds < 400, maintain: async () => {}, tick: () => {}, claimSelfBackup: () => null, claimJob: () => engine.claimJob(),
+    executeJob: async claimed => { seen.push(claimed.id === job?.id); db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(claimed.id); rounds = 400; },
+    claimRepair: () => seen.length ? null : repair.claimVerificationRepair(), executeRepair: async item => { setTimeout(() => { job = engine.enqueueBackup(app.siteId, 'fixture'); }, 100); seen.push((await repair.executeVerificationRepair(item)).state); },
+    tickMs: 5, idle: () => { rounds++; return new Promise(done => setTimeout(done, 5)); },
+  }).then(() => 'ended');
+  try { assert.equal(await Promise.race([loop, new Promise(done => { timer = setTimeout(done, 10_000, 'still waiting'); })]), 'ended'); }
+  finally { clearTimeout(timer); sftp[fault].clear(); sftpTimes.answerMs = limit; }
+  assert.equal(seen.length, 2); assert.match(seen[0], /^(pending|unreachable)$/); assert.equal(seen[1], true);
+  assert.deepEqual([verified([backupId]), failures(backupId)], [[0], 3], 'a lost connection is not damage');
   forget(app);
 });
 
@@ -765,12 +783,12 @@ test('Check now: a base already known as damaged, its storage away now, and its 
   forget(app);
 });
 
-async function readingSizes(file, sizes, work) {
-  const real = folderReads.stat;
+async function readingSizes(file, readings, work) {
+  const real = folderReads.stat, sizes = [...readings];
   folderReads.stat = async value => {
     const attrs = await real(value);
     if (value !== file || !sizes.length) return attrs;
-    const size = sizes.shift();
+    const size = sizes.shift(); if (size === 'right') return attrs;
     if (size === 'error') throw Object.assign(new Error('i/o error'), { code: 'EIO' });
     return new Proxy(attrs, { get: (target, key) => key === 'size' ? size : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
   };
@@ -795,6 +813,26 @@ test('Check now: one wrong size reading proves nothing, for a main file and for 
   forget(app);
 });
 
+test('an integrity check, a restore, a restore test and the storage check read a wrong size again before they call a file damaged', async () => {
+  const { disk, id } = await folderTarget('inspected-sizes'), app = site(id), backupId = await publish(app), file = diskFile(disk, backupId);
+  const good = () => [verified([backupId])[0], failures(backupId), damage(backupId), backupVerification(backupId).isolatedRestore.status];
+  const unread = 'DockNest could not read this backup from its storage. Check the storage destinations on the Storage page, then try again.';
+  for (const [name, sizes] of [['right the second time', [1000]], ['two different sizes', [1000, 100]], ['too small, then no answer', [0, 'error']]]) {
+    const job = await readingSizes(file, sizes, () => scrub(backupId));
+    assert.deepEqual([job.status, JSON.parse(job.details).unreadable, good()], ['failed', true, [1, 0, [], 'not-tested']], 'integrity check: ' + name);
+    const restored = await readingSizes(file, sizes, () => restoreJob(app, backupId));
+    assert.deepEqual([restored.error, restored.sent, good()], [unread, [], [1, 0, [], 'not-tested']], 'restore: ' + name);
+    const tested = await readingSizes(file, sizes, () => restoreTest(app, backupId));
+    assert.deepEqual([tested.result, good()], ['couldnt_run', [1, 0, [], 'not-tested']], 'restore test: ' + name);
+    await readingSizes(file, ['right', ...sizes], checkNow);
+    assert.deepEqual(good(), [1, 0, [], 'not-tested'], 'storage check: ' + name);
+  }
+  assert.equal((await scrub(backupId)).status, 'completed');
+  const failed = await readingSizes(file, [1000, 1000], () => scrub(backupId));
+  assert.deepEqual([failed.status, verified([backupId]), failures(backupId)], ['failed', [0], 1], 'the same wrong size twice is damage');
+  forget(app);
+});
+
 test('one wrong size reading proves nothing; the same wrong size twice is damage', async () => {
   const { disk, id } = await folderTarget('sizes'), app = site(id), backupId = await publish(app);
   const cycleWith = async sizes => (await readingSizes(diskFile(disk, backupId), sizes, cycle)).pending;
@@ -808,16 +846,52 @@ test('one wrong size reading proves nothing; the same wrong size twice is damage
   forget(app);
 });
 
+test('a file size that is wrong and different at every reading asks for a check after two cycles in a row, and is never called damage', async () => {
+  const { disk, id } = await folderTarget('odd-sizes'), app = site(id), backupId = await publish(app), file = diskFile(disk, backupId);
+  const maintain = async (sizes = []) => { const result = await readingSizes(file, sizes, cycle); db.prepare("INSERT INTO settings(key,value) VALUES('artifact_reconciliation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ ...result, checkedAt: stamp() })); return attention()?.targets[id]; };
+  try {
+    assert.equal(await maintain([100, 200]), undefined, 'one odd cycle says nothing');
+    assert.equal(await maintain(), undefined, 'a good cycle in between starts again');
+    assert.equal(await maintain([100, 200]), undefined);
+    assert.equal(await maintain([100]), undefined, 'a second reading that is right starts again too');
+    await maintain([100, 200]);
+    await rename(disk, disk + '-away'); await maintain(); await rename(disk + '-away', disk);
+    const shown = { unverified: 1, gone: 0, odd: 1 }, { name, ...needed } = await maintain([300, 100]) ?? {};
+    assert.deepEqual(needed, shown, 'a cycle without the storage in between does not start again');
+    assert.deepEqual([verified([backupId]), failures(backupId), damage(backupId), reviews(backupId)], [[1], 0, [], 0]);
+    const { name: again, ...still } = await maintain([100, 200]) ?? {}; assert.deepEqual(still, shown);
+    await new Promise(done => setTimeout(done, 5)); assert.equal((await scrub(backupId)).status, 'completed');
+    assert.equal(attention().targets[id], undefined, 'a check that passed ends the notice at once');
+    assert.equal(await maintain(), undefined);
+    await maintain([100, 200]); await maintain([100, 100]);
+    assert.deepEqual([damage(backupId), attention().targets[id]], [['damaged main'], undefined], 'the same wrong size twice is still damage');
+  } finally { db.prepare("DELETE FROM settings WHERE key='artifact_reconciliation'").run(); }
+  forget(app);
+});
+
 test('removing the last good copy of a damaged base warns for the base and for every backup that builds on it', async () => {
   const { away, app, base, child, tip } = await chainWithCopy('last-copy'), spare = await folderTarget('last-copy-spare');
   await copyTo(tip, away.id);
   assert.equal(onlyPackageBackups(away.id), 0, 'nothing is known as damaged yet');
   await scrub(base);
   assert.equal(onlyPackageBackups(away.id), 3);
-  assert.throws(() => requestDestinationCopyDeletion(away.id, {}, 'fixture'), error => error.code === 'last_packages' && error.lastPackages === 3 && /^3 backups exist only on this destination\./.test(error.message));
+  assert.throws(() => requestDestinationCopyDeletion(away.id, {}, 'fixture'), error => error.code === 'last_packages' && error.lastPackages === 3 && error.message === 'After these copies are deleted, 3 backups can no longer be restored: the main file they need is damaged or not verified. Confirm to continue.');
+  assert.deepEqual([destinationUsage(away.id).onlyPackageBackups, destinationUsage(away.id).unrestorableBackups], [3, 3]);
   await copyTo(base, spare.id);
   assert.equal(onlyPackageBackups(away.id), 0, 'another good copy is left');
   assert.deepEqual(verified([base, child, tip]), [0, 1, 1]);
+  forget(app);
+});
+
+test('the warning before copies are deleted says which backups are deleted and which can no longer be restored, and that is what happens', async () => {
+  const { away, app, base, child, tip } = await chainWithCopy('last-both'), alone = await publish(app);
+  await copyTo(alone, away.id); await removeMain(alone); await scrub(base);
+  assert.throws(() => requestDestinationCopyDeletion(away.id, {}, 'fixture'), error => error.lastPackages === 4 && error.message === '1 backup exists only on this destination. Deleting these copies deletes it. After these copies are deleted, 3 backups can no longer be restored: the main file they need is damaged or not verified. Confirm to continue.');
+  assert.deepEqual([destinationUsage(away.id).onlyPackageBackups, destinationUsage(away.id).unrestorableBackups], [4, 3]);
+  requestDestinationCopyDeletion(away.id, { includeLastPackages: true }, 'fixture'); await maintainCopies();
+  assert.deepEqual(verified([alone]), [undefined], 'the only file is gone, so the backup is gone');
+  assert.deepEqual(verified([base, child, tip]).map(value => value !== undefined), [true, true, true], 'the others stay listed');
+  assert.deepEqual([await plannable(base), await plannable(child), await plannable(tip)], [false, false, false], 'and cannot be restored');
   forget(app);
 });
 
