@@ -186,6 +186,69 @@ try {
   assert.equal(await overflow(page), false);
   await create.screenshot({ path: join(shots, 'create-mobile.png'), animations: 'disabled' });
   await create.getByRole('button', { name: 'Close dialog' }).click();
+  {
+    const open = async (width, height, scheme, prepare) => {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+      await context.addCookies([{ name: 'dbm_session', value: cookie, url: base }]);
+      await context.addInitScript(s => { try { localStorage.setItem('docknest-theme', s); } catch {} }, scheme);
+      const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+      await prepare?.(page);
+      await page.goto(base);
+      if (width < 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+      await page.getByRole('navigation').getByRole('button', { name: 'Access', exact: true }).click();
+      return { context, page };
+    };
+    const gone = site('Gone app'), alsoGone = site('מערכת ישנה עם שם ארוך מאוד שהוסרה מהרשימה');
+    const part = createToken({ name: 'Partly removed', apps: [shop, gone], actions: ['backup'], expiresInDays: 90 }, user);
+    const none = createToken({ name: 'Nothing left', apps: [gone, alsoGone], actions: ['backup'], expiresInDays: 90 }, user);
+    for (const removed of [gone, alsoGone]) db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(removed, iso());
+    for (const [width, height, scheme] of [[1280, 900, 'light'], [390, 844, 'dark']]) {
+      const { context, page } = await open(width, height, scheme);
+      const row = name => page.locator('.at-panel tr', { hasText: name });
+      await row('Nothing left').waitFor();
+      assert.equal(await row('Nothing left').locator('.at-chip', { hasText: /^Removed: / }).count(), 2);
+      assert.equal(await row('Partly removed').locator('.at-chip', { hasText: /^Removed: / }).count(), 1);
+      assert.equal(await row('Nothing left').getByText('No app left. This token cannot start anything.').count(), 1);
+      assert.equal(await row('Partly removed').getByText(/No app left/).count(), 0);
+      assert.equal(await overflow(page), false);
+      assert.equal(await row('Nothing left').getByText(/No app left/).evaluate(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= e.closest('td').getBoundingClientRect().right + 1), true, 'the note is shown in full');
+      if (width < 900) await page.setViewportSize({ width, height: 2200 });
+      await page.locator('.at-panel').screenshot({ path: join(shots, `tokens-removed-${width}-${scheme}.png`), animations: 'disabled' });
+      await context.close();
+    }
+    db.prepare('DELETE FROM api_tokens WHERE id IN (?,?)').run(part.item.id, none.item.id);
+  }
+  {
+    const open = async (width, height, scheme, prepare) => {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+      await context.addCookies([{ name: 'dbm_session', value: cookie, url: base }]);
+      await context.addInitScript(s => { try { localStorage.setItem('docknest-theme', s); } catch {} }, scheme);
+      const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+      await prepare?.(page);
+      await page.goto(base);
+      if (width < 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+      await page.getByRole('navigation').getByRole('button', { name: 'Access', exact: true }).click();
+      return { context, page };
+    };
+    for (const [width, height, scheme] of [[1280, 900, 'light'], [390, 844, 'dark']]) {
+      let fail = true;
+      const { context, page } = await open(width, height, scheme, p => p.route('**/api/api-tokens', route => fail ? route.fulfill({ status: 500, json: { error: 'The server could not complete the request.' } }) : route.continue()));
+      const panel = page.locator('.at-panel');
+      await panel.getByText('Could not load API tokens').waitFor();
+      assert.equal(await panel.getByText('Loading API tokens').count(), 0);
+      assert.equal(await panel.getByText(/No tokens/).count(), 0);
+      assert.equal(await panel.getByRole('button', { name: 'Create token' }).count(), 0);
+      assert.equal(await panel.getByRole('alert').count(), 1);
+      await panel.screenshot({ path: join(shots, `tokens-failed-${width}-${scheme}.png`), animations: 'disabled' });
+      await panel.getByRole('button', { name: 'Try again' }).focus();
+      fail = false;
+      await page.keyboard.press('Enter');
+      await panel.getByRole('button', { name: 'Create token' }).waitFor();
+      assert.equal(await panel.getByText('Could not load API tokens').count(), 0);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'at-title');
+      await context.close();
+    }
+  }
   assert.deepEqual(errors, []);
   console.log('API tokens UI passed: empty state with a working curl example, create with checks and a fresh sign-in check, show once with copy and stored-safely box, scoped use, revoke and remove, light and dark, 390 px phone layout.');
 } finally {

@@ -34,7 +34,8 @@ function Expiry({ token, now }) {
   if (token.status === 'expiring') return <span className="at-expiry"><span className="at-state at-warning"><TriangleAlert size={16} stroke={1.75} aria-hidden="true" />{text}</span><small>{day(token.expiresAt)}</small></span>;
   return <span className="at-expiry"><span>{day(token.expiresAt)}</span><small>in {left} days</small></span>;
 }
-const Chips = ({ items }) => <span className="at-chips">{items.map(item => <span key={item.key} className={'at-chip' + (item.muted ? ' at-muted' : '')} dir="auto" title={item.label}>{item.label}</span>)}</span>;
+const appLabel = app => app.removed ? 'Removed: ' + app.name : app.name;
+const Chips = ({ items }) => <span className="at-chips">{items.map(item => <span key={item.key} className={'at-chip' + (item.muted ? ' at-muted' : '')} dir="auto" title={item.title || item.label}>{item.label}</span>)}</span>;
 
 function CreateDialog({ api, sites, limits, onClose, onCreated }) {
   const guard = useReauth({ reauth: (password, code) => api('/auth/reauth', { password, code }) }), nameRef = useRef(null);
@@ -116,7 +117,7 @@ function RevokeDialog({ token, busy, error, onCancel, onConfirm }) {
     <div className="modal-body cx-form">
       <p>Scripts that use this token stop working at once. This cannot be undone.</p>
       <dl className="at-facts">
-        <div className="def-row"><dt>Apps</dt><dd dir="auto">{token.apps.map(app => app.name).join(', ')}</dd></div>
+        <div className="def-row"><dt>Apps</dt><dd dir="auto">{token.apps.map(appLabel).join(', ')}</dd></div>
         <div className="def-row"><dt>Last used</dt><dd>{used(token.lastUsedAt)}</dd></div>
       </dl>
       {error && <AlertPanel variant="error">{error}</AlertPanel>}
@@ -153,19 +154,22 @@ export function ApiTokens({ api, sites = [], onSessionExpired }) {
     setBusy(false);
   }
   const tokens = data?.tokens || [], working = tokens.filter(token => ['active', 'expiring'].includes(token.status)).length;
+  const failed = !data && Boolean(error);
+  const retry = async () => { setError(''); await load(); document.getElementById('at-title')?.focus(); };
   const create = <button type="button" className="primary" ref={opener} disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'create' }); }}><Plus size={16} aria-hidden="true" /> Create token</button>;
   return <section className="panel at-panel" aria-labelledby="at-title">
-    <div className="panel-head"><h2 id="at-title" tabIndex={-1}><Key size={24} stroke={1.5} aria-hidden="true" />API tokens</h2><div className="at-head-actions"><span className="access-count">{countLabel(tokens.length, 'token')}</span>{create}</div></div>
-    {error && !dialog && <div className="at-messages"><AlertPanel variant="error">{error}</AlertPanel></div>}
+    <div className="panel-head"><h2 id="at-title" tabIndex={-1}><Key size={24} stroke={1.5} aria-hidden="true" />API tokens</h2>{!failed && <div className="at-head-actions">{data && <span className="access-count">{countLabel(tokens.length, 'token')}</span>}{create}</div>}</div>
+    {error && !dialog && data && <div className="at-messages"><AlertPanel variant="error">{error}</AlertPanel></div>}
     {notice && <div className="at-messages"><AlertPanel variant="success" onDismiss={() => setNotice('')}>{notice}</AlertPanel></div>}
-    {!data ? <p className="loading" role="status">Loading API tokens…</p> : !tokens.length
+    {failed ? <EmptyState tone="error" icon={TriangleAlert} title="Could not load API tokens" action={<button type="button" onClick={retry}>Try again</button>}>{error}</EmptyState>
+      : !data ? <p className="loading" role="status">Loading API tokens…</p> : !tokens.length
       ? <EmptyState icon={Key} title="No API tokens yet" action={<div className="at-empty-action"><pre className="command-preview cx-wrap at-example" tabIndex={0} aria-label="Example command">{exampleCommand(location.origin, sites[0]?.id)}</pre></div>}>Let a script or another tool start a backup or a restore test, without sharing your login. Each token works only for the apps and actions you pick, and it always expires.</EmptyState>
       : <>
         <div className="at-table"><DataTable headers={['Name', 'Apps', 'Allowed actions', 'Expires', 'Last used', 'Actions']} columns={['18%', '20%', '18%', '18%', '13%', '13%']} numeric={[5]}>{tokens.map(token => {
           const live = ['active', 'expiring'].includes(token.status);
           return <tr key={token.id} className={live ? undefined : 'at-dead'}>
             <td><b dir="auto">{token.name}</b></td>
-            <td><Chips items={token.apps.map(app => ({ key: app.id, label: app.name, muted: app.removed }))} /></td>
+            <td><Chips items={token.apps.map(app => ({ key: app.id, label: app.removed ? <>Removed: <bdi>{app.name}</bdi></> : app.name, title: appLabel(app), muted: app.removed }))} />{live && token.apps.every(app => app.removed) && <span className="at-state at-warning at-gone"><TriangleAlert size={16} stroke={1.75} aria-hidden="true" />No app left. This token cannot start anything.</span>}</td>
             <td><Chips items={token.actions.map(action => ({ key: action, label: ACTION_LABELS[action] }))} /></td>
             <td><Expiry token={token} now={now} /></td>
             <td>{used(token.lastUsedAt)}</td>
