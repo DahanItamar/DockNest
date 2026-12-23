@@ -77,7 +77,7 @@ test('option off: the request, package and calls are exactly as before (no chain
   assert.deepEqual(helper.calls, ['plan', 'capture', 'cleanup', 'list-staging']);
   assert.equal(JSON.parse(backup.manifest).formatVersion, 1); assert.equal(JSON.parse(backup.manifest).backupKind, undefined);
   assert.equal(link(backup.id), null); assert.equal(details(row).incremental, undefined);
-  assert.deepEqual(inc.chainViews([backup]).get(backup.id), { backupKind: 'full', chainId: null, parentId: null, chainPosition: null, chainLength: 1, dependents: 0, pinnedByChain: false });
+  assert.deepEqual(inc.chainViews([backup]).get(backup.id), { backupKind: 'full', chainId: null, parentId: null, parentCapturedAt: null, chainPosition: null, chainLength: 1, dependents: 0, pinnedByChain: false });
 });
 
 test('a chain: full, then increments that name their parent; commit only after publication; the interval starts a new chain', async () => {
@@ -100,7 +100,7 @@ test('a chain: full, then increments that name their parent; commit only after p
   assert.equal(lastRequest().mode, 'full'); assert.equal(details(fourth.row).incremental.fullReason, 'interval');
   assert.notEqual(link(fourth.backup.id).chain_id, link(first.backup.id).chain_id);
   const views = inc.chainViews([first.backup, second.backup, third.backup]);
-  assert.deepEqual(views.get(first.backup.id), { backupKind: 'full', chainId: link(first.backup.id).chain_id, parentId: null, chainPosition: 0, chainLength: 1, chainInterval: 2, dependents: 2, pinnedByChain: false });
+  assert.deepEqual(views.get(first.backup.id), { backupKind: 'full', chainId: link(first.backup.id).chain_id, parentId: null, parentCapturedAt: null, chainPosition: 0, chainLength: 1, chainInterval: 2, dependents: 2, pinnedByChain: false });
   assert.deepEqual(views.get(third.backup.id).chainLength, 3);
   assert.equal(inc.chainSize(third.backup.id), first.backup.size + second.backup.size + third.backup.size, 'restore space is the sum of the chain');
 });

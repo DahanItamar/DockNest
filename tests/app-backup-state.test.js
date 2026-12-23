@@ -14,6 +14,7 @@ const { db, id } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
 const { recordVerification } = await import('../src/recovery-evidence.js');
 const { appBackupStates } = await import('../src/app-backup-state.js');
+const { busySite } = await import('../src/engine.js');
 const { backupStorageOf } = await import('../web/map/backup-storage.js');
 const server = await listenAllowed(app);
 const base = `http://127.0.0.1:${server.address().port}/api`, start = Date.parse('2026-01-01T00:00:00Z'), at = minute => new Date(start + minute * 60_000).toISOString();
@@ -52,10 +53,10 @@ bulk(() => { for (let index = 0; index < 1100; index++) addBackup(busy, 100 + in
 test('one busy app does not push the last backup or the failed backup of a quiet app out of the app state', async () => {
   const body = await state();
   assert.equal(body.backups.length, 1000);
-  assert.equal(body.jobs.length, 500);
+  assert.equal(body.jobs.length, 502);
   assert.equal(body.backups.some(backup => backup.siteId === quiet), false);
-  assert.equal(body.jobs.some(job => job.siteId === failing), false);
-  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas', integrity: 'passed' }, hasCheckedBackup: true, lastGoodBackup: { id: quietBackup, capturedAt: at(10) }, locked: false, failedBackupJob: null, attentionJob: null });
+  assert.deepEqual(body.jobs.slice(500).map(job => job.siteId), [locked, failing]);
+  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas', integrity: 'passed', downtimeSeconds: null }, hasCheckedBackup: true, lastGoodBackup: { id: quietBackup, capturedAt: at(10) }, locked: false, failedBackupJob: null, attentionJob: null });
   assert.equal(body.backupStates[failing].lastBackup.id, failingBackup);
   assert.deepEqual(body.backupStates[failing].failedBackupJob, { id: failedJob, status: 'failed', createdAt: at(30) });
   assert.equal(body.backupStates[failing].attentionJob.siteId, failing);
@@ -128,9 +129,9 @@ test('the summary matches a full read of every job and backup for random histori
     const jobs = db.prepare("SELECT * FROM jobs WHERE site_id=? AND type NOT IN ('self-heal','domain-check','restore-test') ORDER BY created_at DESC,id DESC").all(siteId);
     const lastBackup = db.prepare('SELECT id FROM backups WHERE site_id=? ORDER BY captured_at DESC,id DESC LIMIT 1').get(siteId)?.id;
     const lastJob = jobs.find(job => job.type === 'backup' && !['queued', 'running'].includes(job.status)), bad = job => (job && ['failed', 'recovery_required'].includes(job.status) ? job.id : undefined);
-    const entry = states.get(siteId), lock = db.prepare("SELECT id FROM jobs WHERE site_id=? AND status='recovery_required' ORDER BY created_at DESC,id DESC LIMIT 1").get(siteId)?.id;
+    const entry = states.get(siteId), lock = db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required' ORDER BY created_at DESC,id DESC LIMIT 1").get(siteId)?.id;
     assert.deepEqual([entry.lastBackup?.id, entry.failedBackupJob?.id, entry.attentionJob?.id], [lastBackup, bad(lastJob), lock ?? bad(jobs[0])]);
-    assert.equal(entry.locked, Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status='recovery_required'").get(siteId)));
+    assert.equal(entry.locked, Boolean(lock));
     const integrityOf = backup => { const status = db.prepare("SELECT status FROM backup_verifications WHERE backup_id=? AND kind='integrity'").get(backup.id)?.status ?? 'not-tested'; return status === 'not-tested' && backup.verified ? 'passed' : status; };
     const backups = db.prepare('SELECT * FROM backups WHERE site_id=? ORDER BY captured_at DESC,id DESC').all(siteId), good = backups.find(backup => integrityOf(backup) === 'passed');
     assert.deepEqual([entry.lastGoodBackup && { ...entry.lastGoodBackup }, entry.hasCheckedBackup, entry.lastBackup?.integrity], [good ? { id: good.id, capturedAt: good.captured_at } : null, Boolean(good), backups[0] && integrityOf(backups[0])]);
@@ -161,6 +162,13 @@ test('a backup published by a job that still needs recovery does not hide the lo
     const later = appBackupStates().find(item => item.siteId === siteId);
     assert.deepEqual([later.locked, later.attentionJob?.id], [true, lock]);
   }
+});
+
+test('a move or a restore test that needs recovery does not lock the app, as the server still accepts its backup', () => {
+  const siteId = addSite('Tested'); addBackup(siteId, 5300);
+  for (const type of ['restore-test', 'site-move']) addJob(siteId, 5310, { type, status: 'recovery_required' });
+  assert.equal(busySite(siteId), false);
+  assert.equal(appBackupStates().find(item => item.siteId === siteId).locked, false);
 });
 
 test('backups that never passed are read once, and again only for the app whose check changed', () => {

@@ -14,7 +14,7 @@ export async function startSftpFixture(){
  const host={private:generateHostKey()},password=randomBytes(32).toString('base64url');
  const files=new Map(),directories=new Set(['/']),clients=new Set(),channels=new Set(),opened=new Set(),events=[];
  let counter=0;
- const stalled=new Set(),cutAt=new Set(),late=new Map(),cut=()=>{for(const client of clients)client._sock.destroy();};
+ const stalled=new Set(),kept=new Set(),cutAt=new Set(),late=new Map(),cut=()=>{for(const client of clients)client._sock.destroy();};
  const volume={blockSize:4096,blocks:0,free:0,available:0};
  const faults={signIn:false,start:false,delayMs:0,writes:false,fsync:false,rename:false,remove:false,corruptReads:false};
  const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false,mkdir:new Set(),lstat:new Set(),open:new Set()},features={posixRename:false,keys:false};
@@ -32,6 +32,7 @@ export async function startSftpFixture(){
     stream.emit=(name,...args)=>{
      if(cutAt.has(name)){cut();return true;}
      if(stalled.has(name))return true;
+     if(name==='REMOVE'&&kept.has(args[1])){events.push({operation:'unanswered',file:args[1]});return true;}
      if(late.has(name)){setTimeout(()=>answer(name,...args),late.get(name));return true;}
      if(faults.delayMs&&name==='READ'){slow=Math.max(slow,Date.now())+faults.delayMs;setTimeout(()=>answer(name,...args),slow-Date.now());return true;}
      return answer(name,...args);
@@ -97,5 +98,5 @@ export async function startSftpFixture(){
   }));
  });
  server.listen(0,'127.0.0.1');await new Promise((resolve,reject)=>server.once('listening',resolve).once('error',reject));
- return {files,directories,stalled,cutAt,late,cut,channels,opened,faults,denied,links,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
+ return {files,directories,stalled,kept,cutAt,late,cut,channels,opened,faults,denied,links,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
 }
