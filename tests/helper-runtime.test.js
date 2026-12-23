@@ -173,6 +173,12 @@ test('a maintenance check mounts the page folder of every app, skips refused fol
   assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/mnt/tank/pages/b']); assert.deepEqual(inspected, []);
 });
 
+test('turning maintenance on or off needs only the page folder, so a container that is gone never blocks it', async () => {
+  const run = mountRunner([]), request = { operation: 'maintenance', enabled: false, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory: '/mnt/tank/pages/a' }, containers: ['gone'] } };
+  const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => argv.includes('docker') ? { code: 1, stdout: '' } : run(argv), identity: 'sudo', nasKind: 'truenas' });
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a']);
+});
+
 test('a looking call skips what the deny-list refuses; names that are not container names are dropped', async () => {
   const mounts = await computeRuntimeMounts({ server: nasServer, request: { operation: 'discover' }, run: mountRunner(['/etc/nginx', '/mnt/tank/apps/a'], ['a'.repeat(64)]), identity: 'sudo', nasKind: 'truenas' });
   assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/apps/a']);

@@ -29,7 +29,7 @@ async function bindSources(run, lead, names) {
 }
 async function containerNames(run, lead, request) {
   const configured = Array.isArray(request?.config?.containers) ? request.config.containers : null;
-  if (request?.operation === 'maintenance-sync') return [];
+  if (['maintenance', 'maintenance-sync'].includes(request?.operation)) return [];
   if (configured) return configured.filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 100);
   if (!LOOKING.has(request?.operation)) return [];
   const out = await run([...lead, 'docker', 'ps', '-aq', '--no-trunc']);
