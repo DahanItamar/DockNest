@@ -1,4 +1,4 @@
-import React from 'react';
+import React,{useEffect,useState} from 'react';
 import {AlertPanel} from '../system.jsx';
 import {Download,CheckCircle2,Clock} from '../icons.jsx';
 import {isIntegrityChecked} from '../verification-core.js';
@@ -6,8 +6,11 @@ import {chainOf} from './model.js';
 import {chainDownloadUrl} from './incremental-client.js';
 import './incremental.css';
 
-export function ChainDialog({backup,backups,date,bytes,onClose}){
- const rows=chainOf(backup,backups),total=rows.reduce((sum,item)=>sum+(item.size||item.sizeBytes||0),0);
+export function ChainDialog({backup,backups,load,date,bytes,onClose}){
+ const [chain,setChain]=useState(load?null:backups),[error,setError]=useState(''),[tries,setTries]=useState(0);
+ useEffect(()=>{if(!load)return;let live=true;setError('');load(backup.chainId).then(result=>{if(live)setChain(result.items)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[backup.chainId,tries]);
+ if(!chain)return <div className="modal-body site-wizard inc-chain">{error?<AlertPanel variant="error" title="The chain could not be loaded" action={<button type="button" onClick={()=>setTries(value=>value+1)}>Try again</button>}>{error}</AlertPanel>:<p role="status">Loading the chain…</p>}</div>;
+ const rows=chainOf(backup,chain),total=rows.reduce((sum,item)=>sum+(item.size||item.sizeBytes||0),0);
  return <div className="modal-body site-wizard inc-chain">
   <p className="t-caption inc-chain-sum">{rows.length} {rows.length===1?'backup':'backups'} in this chain, {bytes(total)} stored.</p>
   {rows.length<2&&<AlertPanel variant="info" title="Chain not complete">Only this backup of the chain is listed.</AlertPanel>}

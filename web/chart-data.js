@@ -7,5 +7,5 @@ export function bucketActivity({backups=[],jobs=[]},period='week',now=new Date()
  const series=[{label:'Integrity-checked points',color:'--dn-viz-1',values:Array(count).fill(0)},{label:'Integrity not checked',color:'--dn-viz-3',values:Array(count).fill(0)},{label:'Completed restores',color:'--dn-viz-2',values:Array(count).fill(0)},{label:'Failed jobs',color:'--dn-viz-4',values:Array(count).fill(0)}];
  function place(row,index){const time=new Date(row.capturedAt||row.createdAt||row.startedAt);const i=buckets.findIndex(b=>time>=b.start&&time<b.end);if(i>=0)series[index].values[i]++}
  backups.forEach(row=>place(row,isIntegrityChecked(row)?0:1));jobs.forEach(row=>{if(/failed|recovery_required/.test(row.status))place(row,3);else if(row.type==='restore'&&/complete|success/.test(row.status))place(row,2)});
- return {labels:buckets.map(b=>b.label),series};
+ return {from:start,labels:buckets.map(b=>b.label),series};
 }

@@ -587,9 +587,12 @@ test('site locks: a queued backup refuses Apply; an unfinished edit refuses back
   const queued = enqueueBackup(siteId, admin.id);
   const busy = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
   assert.equal(busy.status, 409); assert.equal(busy.body.code, 'SITE_BUSY');
+  db.prepare("UPDATE jobs SET status='recovery_required' WHERE id=?").run(queued.id);
+  const locked = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
+  assert.deepEqual([locked.status, locked.body.code, locked.body.error], [409, 'SITE_NEEDS_RECOVERY', 'This app needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.']);
   db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(queued.id);
   const applied = await json(await admin('POST', `/sites/${siteId}/edit/apply`, { token: reviewed.body.token }));
-  assert.equal(applied.status, 202, 'the token survived SITE_BUSY');
+  assert.equal(applied.status, 202, 'the token survived both refusals');
   assert.equal((await json(await admin('POST', `/sites/${siteId}/backup`))).body.code, 'SITE_EDITING');
   db.prepare('UPDATE policies SET enabled=1,next_run=? WHERE site_id=?').run(new Date(now - 1000).toISOString(), siteId);
   tickScheduler(new Date(now));

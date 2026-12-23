@@ -374,7 +374,7 @@ All routes need a session; changes need CSRF. Settings: administrator only. Read
 running test.
 
 `POST /api/sites/:id/restore-tests` body `{ "backupId": "uuid" }` (optional) → 202 `{ "id", "jobId" }`. 409
-`TEST_ACTIVE`, `NO_VERIFIED_BACKUP`, `SITE_BUSY`, `NO_TEST_SERVER`, `EXTERNAL_STORAGE`; 429 `TOO_MANY_TESTS`.
+`TEST_ACTIVE`, `NO_VERIFIED_BACKUP`, `SITE_BUSY`, `SITE_NEEDS_RECOVERY`, `NO_TEST_SERVER`, `EXTERNAL_STORAGE`; 429 `TOO_MANY_TESTS`.
 
 `GET /api/restore-tests/:id` → full detail:
 

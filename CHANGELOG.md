@@ -51,7 +51,13 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - A Map group removed in another tab or by another user now disappears on Refresh, and Rename or Remove say it was already removed.
 - On installs with many backups, the Map and the Dashboard no longer show an app as not backed up, or lose its failed backup warning, because newer backups or jobs of other apps filled the list. The Dashboard also says when the last recovery point of an app is older than the ones it lists.
 - The Map shows "Needs recovery" on an app that has a job waiting for a recovery check, on the card, in the phone list and in the details. Apps & Schedules shows it too, with Review recovery instead of Back up now, and the Dashboard keeps its alert when a newer job of that app exists. Before, the app looked healthy while its new backups were refused.
+- An app that needs recovery no longer offers actions that DockNest would refuse. The Dashboard, Backups, restore tests, job details and the app settings offer Review recovery instead. Move, Edit, Check readiness and Remove app are off and say why. Schedule, storage and restore test settings can still be changed.
+- Safe Edit, restore tests and the move check now say that an app needs recovery and where to review it. Before, they said that the app was busy and asked to try again when it finishes, which never happened by itself.
 - When a storage test fails, the Storage page and the Map now say that the last test failed and when, until a newer test passes or you sign in to the drive again. A drive that needs a new sign-in shows Needs sign-in on the Map. Backups to that destination still run as before.
+- Backups lists every recovery point again. On installs with more than 1,000 backups, apps whose backups were all older were missing, so they could not be found or restored there. The filter now also finds apps by name, and a list that is not complete says so.
+- Jobs keeps old jobs that are not finished or still need attention in the list, however many newer jobs there are.
+- An incremental backup no longer says "Depends on a missing backup" when the backup it depends on exists but is an old one, and its chain is shown in full.
+- On installs with many backups, the Dashboard says from which date its counts and charts start, and job details show the expected downtime for every app.
 - When Map groups cannot be loaded, the Map says so and offers Try again. Until they load, groups cannot be changed and a filtered export is not made.
 - On a phone, pressing Escape several times no longer leaves an app that cannot be opened.
 - After you confirm a backup disk, the message appears only when the storage card has been updated.

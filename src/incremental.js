@@ -211,11 +211,11 @@ export function recordChainLink(backupId, manifest) {
   return true;
 }
 
-const outsideChain = Object.freeze({ backupKind: 'full', chainId: null, parentId: null, chainPosition: null, chainLength: 1, dependents: 0, pinnedByChain: false });
+const outsideChain = Object.freeze({ backupKind: 'full', chainId: null, parentId: null, parentCapturedAt: null, chainPosition: null, chainLength: 1, dependents: 0, pinnedByChain: false });
 export function chainViews(backups) {
   const result = new Map(), ids = backups.map(backup => backup.id);
   if (!ids.length) return result;
-  const links = db.prepare('SELECT l.*,b.pinned FROM backup_chain_links l JOIN backups b ON b.id=l.backup_id WHERE l.chain_id IN (SELECT chain_id FROM backup_chain_links WHERE backup_id IN (SELECT value FROM json_each(?)))').all(JSON.stringify(ids));
+  const links = db.prepare('SELECT l.*,b.pinned,b.captured_at FROM backup_chain_links l JOIN backups b ON b.id=l.backup_id WHERE l.chain_id IN (SELECT chain_id FROM backup_chain_links WHERE backup_id IN (SELECT value FROM json_each(?)))').all(JSON.stringify(ids));
   const byId = new Map(links.map(link => [link.backup_id, link])), children = new Map();
   for (const link of links) if (link.parent_id) (children.get(link.parent_id) ?? children.set(link.parent_id, []).get(link.parent_id)).push(link.backup_id);
   const below = id => { const out = []; for (const child of children.get(id) ?? []) out.push(child, ...below(child)); return out; };
@@ -223,7 +223,7 @@ export function chainViews(backups) {
     const link = byId.get(backup.id);
     if (!link) { result.set(backup.id, { ...outsideChain }); continue; }
     const dependents = below(backup.id);
-    result.set(backup.id, { backupKind: link.backup_kind, chainId: link.chain_id, parentId: link.parent_id, chainPosition: link.chain_position, chainLength: link.chain_position + 1, chainInterval: incrementalSettings(backup.site_id).interval, dependents: dependents.length, pinnedByChain: dependents.some(id => byId.get(id)?.pinned === 1) });
+    result.set(backup.id, { backupKind: link.backup_kind, chainId: link.chain_id, parentId: link.parent_id, parentCapturedAt: byId.get(link.parent_id)?.captured_at ?? null, chainPosition: link.chain_position, chainLength: link.chain_position + 1, chainInterval: incrementalSettings(backup.site_id).interval, dependents: dependents.length, pinnedByChain: dependents.some(id => byId.get(id)?.pinned === 1) });
   }
   return result;
 }

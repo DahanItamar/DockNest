@@ -20,7 +20,7 @@ const FIXED = {
   RATE_LIMITED: [429, 'This API token sent too many requests. Try again later.'],
   FAILED: [500, 'DockNest could not finish this request.'],
 };
-const CODES = { SITE_BUSY: 'APP_BUSY', SITE_MOVING: 'APP_BUSY', SITE_EDITING: 'APP_BUSY', NO_VERIFIED_BACKUP: 'NO_BACKUP', NO_VERIFIED_COPY: 'NO_BACKUP', NO_TEST_SERVER: 'NO_TEST_SERVER', LIVE_SERVER_NOT_ALLOWED: 'LIVE_SERVER_NOT_ALLOWED', TEST_ACTIVE: 'TEST_ACTIVE', TOO_MANY_TESTS: 'TOO_MANY_TESTS' };
+const CODES = { SITE_BUSY: 'APP_BUSY', SITE_NEEDS_RECOVERY: 'APP_BUSY', SITE_MOVING: 'APP_BUSY', SITE_EDITING: 'APP_BUSY', NO_VERIFIED_BACKUP: 'NO_BACKUP', NO_VERIFIED_COPY: 'NO_BACKUP', NO_TEST_SERVER: 'NO_TEST_SERVER', LIVE_SERVER_NOT_ALLOWED: 'LIVE_SERVER_NOT_ALLOWED', TEST_ACTIVE: 'TEST_ACTIVE', TOO_MANY_TESTS: 'TOO_MANY_TESTS' };
 const refuse = (code, extra = {}) => Object.assign(new Error(code), { refusal: code, ...extra });
 const send = (res, code, extra = {}) => { const [status, error] = FIXED[code]; return res.status(status).json({ error, code, ...extra }); };
 export function refusalOf(error) {
