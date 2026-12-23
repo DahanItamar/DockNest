@@ -91,3 +91,9 @@ test('createMovesClient builds the requests and URL-encodes ids',()=>{
  client.preview('s1','srv1',{plan:'x'});
  assert.deepEqual(calls.at(-1),['/moves',{siteId:'s1',targetServerId:'srv1',options:{plan:'x'}}]);
 });
+
+test('resolve sends the typed app name only when there is one',async()=>{
+ const sent=[],client=createMovesClient(async(url,body)=>{sent.push([url,body])});
+ await client.resolve('m','retry');await client.resolve('m','undo','shop');
+ assert.deepEqual(sent,[['/moves/m/resolve',{action:'retry'}],['/moves/m/resolve',{action:'undo',confirmation:'shop'}]]);
+});

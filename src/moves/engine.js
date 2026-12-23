@@ -865,7 +865,7 @@ export async function resolveMove(moveId, action, actor, { confirmation } = {}) 
     if (move.state !== 'recovery_required') throw httpError(409, 'This move does not need a decision.');
     if (db.prepare("SELECT 1 FROM jobs WHERE type='site-move' AND json_extract(details,'$.moveId')=? AND status IN ('move_queued','move_running')").get(moveId)) throw httpError(409, 'DockNest is still working on this move. Try again in a minute.');
     const steps = loadSteps(move), switchingBack = steps.some(step => SWITCH_BACK_STEPS.includes(step.step) && step.state !== 'pending' || SWITCH_BACK_STEPS.includes(step.step) && step.state === 'pending');
-    const stuck = steps.filter(step => ['running', 'failed', 'undo_failed'].includes(step.state));
+    const stuck = steps.filter(step => ['running', 'failed', 'undo_failed'].includes(step.state)), unconfirmed = action === 'undo' && undoNeedsName(move, steps);
     if (action === 'finish-without-old-server') {
       const site = db.prepare('SELECT name FROM sites WHERE id=?').get(move.site_id);
       const finalize = steps.find(step => step.step === 'finalize');
@@ -878,7 +878,7 @@ export async function resolveMove(moveId, action, actor, { confirmation } = {}) 
     }
     if (action === 'undo') {
       if (wentLive(move, steps) || switchingBack) throw httpError(409, 'The switch has happened, so this move cannot be undone. Use Switch back.');
-      if (undoNeedsName(move, steps)) {
+      if (unconfirmed) {
         if (confirmation !== db.prepare('SELECT name FROM sites WHERE id=?').get(move.site_id)?.name) throw httpError(409, 'The copy on the new server may still be running. Type the app name to confirm Undo.', { code: 'UNDO_NEEDS_NAME' });
         const final = stepOf(steps, 'final_sync');
         final.resources.startAnyway = true; saveStep(final);
@@ -891,7 +891,7 @@ export async function resolveMove(moveId, action, actor, { confirmation } = {}) 
       for (const step of stuck) saveStep(undoing ? { ...step, state: 'failed' } : { ...step, state: 'pending', finished_at: null });
       saveMove(applyTransition(move, switchingBack ? 'switching_back' : undoing ? 'rolling_back' : 'running', now(), { error: null }));
     }
-    audit(actor, 'move.resolve', move.site_id, { move: moveId, action });
+    audit(actor, 'move.resolve', move.site_id, { move: moveId, action, ...(unconfirmed ? { copyStopUnconfirmed: true } : {}) });
     return moveView(moveId);
   });
 }

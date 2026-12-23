@@ -156,6 +156,18 @@ function SwitchBackDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
  </Sheet>;
 }
 
+function UndoDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
+ const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name;
+ return <Sheet title={`Start ${site.name} on ${src} again?`} labelId="map-undo-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Undo</button></>}>
+  <p>DockNest tries once more to stop the new copy, then starts <b>{site.name}</b> on {src}. It removes the new copy as soon as {dst} answers.</p>
+  <Note kind="error" icon={IconAlertTriangle}>The new copy may still be running on {dst}. Until it is removed, both copies may send mail or run scheduled jobs.</Note>
+  <label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby="map-undo-name"/></label>
+  <p id="map-undo-name" className="map-caption">{site.name}</p>
+  {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}
+  {prompt}
+ </Sheet>;
+}
+
 export function ProgressDialog({site,to,client,moveId,onClose}){
  const [move,setMove]=useState(null),[err,setErr]=useState(''),[copied,setCopied]=useState(false),[busy,setBusy]=useState(false),[removing,setRemoving]=useState(false);
  const [tick,setTick]=useState(0);
@@ -169,7 +181,7 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  },[client,moveId,tick]);
  const state=move?.state,finished=FINISHED.has(state),acts=move?.actions||{};
  const pct=Math.round(Math.min(100,Math.max(0,move?.progress||0)));
-  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false);
+  const guard=useGuard(client),[confirmBack,setConfirmBack]=useState(false),[confirmUndo,setConfirmUndo]=useState(false);
  async function act(fn){setBusy(true);setErr('');await guard.run(async()=>{await fn();setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}
  async function copy(){const d=move.dns;try{await navigator.clipboard.writeText(`${d.type} ${d.name} ${d.value}`);setCopied(true)}catch{setCopied(false)}}
  const errNote=err&&<Note kind="error" icon={IconCircleX} role="alert">{err}</Note>;
@@ -177,6 +189,8 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
 
  if(removing)return <RemoveDialog site={site} busy={busy} error={err} onCancel={()=>{setRemoving(false);setErr('')}} prompt={guard.prompt} onRemove={async b=>{setBusy(true);setErr('');await guard.run(async()=>{await client.removeOldCopy(moveId,b);setRemoving(false);setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}}/>;
  if(confirmBack)return <SwitchBackDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmBack(false);setErr('')}} onConfirm={async()=>{setBusy(true);setErr('');await guard.run(async()=>{await client.switchBack(moveId);setConfirmBack(false);setTick(n=>n+1)},e=>setErr(friendly(e)));setBusy(false)}}/>;
+
+ if(confirmUndo)return <UndoDialog site={site} to={to} move={move} busy={busy} error={err} prompt={guard.prompt} onCancel={()=>{setConfirmUndo(false);setErr('')}} onConfirm={name=>act(async()=>{await client.resolve(moveId,'undo',name);setConfirmUndo(false)})}/>;
 
  if(state==='waiting_dns'||state==='done'){
   const d=move.dns,done=state==='done';
@@ -201,16 +215,17 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
  const resolve=acts.resolve||[];
  const close=<button type="button" className={resolve.length?'link-action':'primary'} onClick={onClose}>Close</button>;
  let actions;
- if(state==='needs_attention')actions=<>{close}{resolve.includes('undo')&&<button className="link-action" type="button" disabled={busy} onClick={()=>act(()=>client.resolve(moveId,'undo'))}>Undo</button>}{resolve.includes('retry')&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.resolve(moveId,'retry'))}>Try again</button>}</>;
+ if(state==='needs_attention')actions=<>{close}{resolve.includes('undo')&&<button className="link-action" type="button" disabled={busy} onClick={()=>acts.undoNeedsName?setConfirmUndo(true):act(()=>client.resolve(moveId,'undo'))}>Undo</button>}{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{resolve.includes('retry')&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.resolve(moveId,'retry'))}>Try again</button>}</>;
  else if(finished)actions=<>{acts.switchBack&&<button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmBack(true)}>Switch back</button>}{close}</>;
+ else if(move?.removalWaits)actions=close;
  else actions=<><button className="link-action" type="button" disabled={!cancelable||busy} onClick={()=>act(()=>client.cancel(moveId))}>{move?.cancelLabel||'Cancel'}</button>{state==='waiting_switch'&&<button type="button" className="primary" disabled={busy} onClick={()=>act(()=>client.proceed(moveId,'owner-switch'))}>Switch now</button>}</>;
- return <Sheet title={titles[state]||`Moving ${site.name}`} labelId="map-moving-title" onClose={finished?onClose:undefined} actions={actions}>
+ return <Sheet title={titles[state]||`Moving ${site.name}`} labelId="map-moving-title" onClose={finished||move?.removalWaits?onClose:undefined} actions={actions}>
   {!finished&&<div className="map-bar" role="progressbar" aria-label="Move progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><span style={{width:pct+'%'}}/></div>}
-  {bad?<Note kind="error" icon={IconCircleX} role="alert">{move.error||line}</Note>:<p className="map-status" role="status">{line}</p>}
+  {bad?<Note kind="error" icon={IconCircleX} role="alert">{state==='failed'&&move.error||line}</Note>:<p className="map-status" role="status">{line}</p>}
   {state==='switched_back'&&record(move.dns)}
   {errNote}{guard.prompt}
   <ol className="map-steps">{(move?.steps||[]).map(s=><li key={s.step} className={'step-'+s.state}><StepIcon status={s.state}/><span>{s.label}<span className="sr-only">, {STATUS_WORD[s.state]||s.state}</span></span></li>)}</ol>
-  {!finished&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
+  {!finished&&!move?.removalWaits&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
  </Sheet>;
 }
 

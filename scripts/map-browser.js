@@ -104,8 +104,8 @@ const stepsFor=phase=>{
 function moveState(){
  const p=mock.phase;
  return {id:'m',state:p,steps:stepsFor(p),progress:{running:40,waiting_switch:60,switching:70,waiting_dns:90,done:100,cancelling:20,cancelled:20,rolling_back:30,rolled_back:0,needs_attention:50}[p]??0,
-  statusLine:{running:'Copying to the new server.',waiting_switch:'The new copy works. Ready when you are.',cancelling:'Cancelling and cleaning up.',rolling_back:'Switching back to the old server.',rolled_back:'Your app is back on the old server.'}[p]||'',
-  sourceName:'office-box',actions:{cancel:p==='running'||p==='waiting_switch',switchBack:p==='done'&&!mock.askRemove,removeOldCopy:p==='done',askRemoveOldCopy:p==='done'&&mock.askRemove,resolve:p==='needs_attention'?['retry','undo']:[]},cancelLabel:p==='cancelling'?'Cancelling...':'Cancel',error:p==='needs_attention'?'The old server did not answer. Check it, then open the move again.':null,
+  statusLine:{running:'Copying to the new server.',waiting_switch:'The new copy works. Ready when you are.',cancelling:'Cancelling and cleaning up.',rolling_back:'Switching back to the old server.',rolled_back:'Your app is back on the old server.',needs_attention:mock.copyUnsure?'shop.example.com is stopped on office-box. DockNest could not confirm that the copy on media-box is stopped, so it did not start shop.example.com by itself. Press Try again when media-box answers, or choose Undo to start shop.example.com on office-box now. Other jobs on office-box wait for your choice, for up to 6 hours.':'The old server did not answer. Check it, then open the move again.'}[p]||'',
+  sourceName:'office-box',targetName:'media-box',actions:{cancel:p==='running'||p==='waiting_switch',switchBack:p==='done'&&!mock.askRemove,removeOldCopy:p==='done',askRemoveOldCopy:p==='done'&&mock.askRemove,resolve:p==='needs_attention'?(mock.afterSwitch?['retry']:['retry','undo']):[],undoNeedsName:p==='needs_attention'&&!!mock.copyUnsure,...(mock.afterSwitch?{switchBack:true}:{})},removalWaits:p==='rolling_back'&&!!mock.removalWaits,cancelLabel:p==='cancelling'?'Cancelling...':'Cancel',error:p==='needs_attention'?'The old server did not answer. Check it, then open the move again.':null,
   dns:mock.withDns?{type:'A',name:'shop.example.com',value:'203.0.113.7'}:null};
 }
 
@@ -137,7 +137,7 @@ async function open({role='admin',width=1440,height=900,scheme='light',appState=
    if(parts[3]==='cancel'){mock.cancels.push(parts[2]);mock.phase='cancelled';return route.fulfill({json:{ok:true}});}
    if(parts[3]==='switch-back'){mock.switchBacks++;mock.phase='switched_back';return route.fulfill({status:202,json:{ok:true}});}
    if(parts[3]==='remove-old-copy'){if(body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'The name does not match.'}});mock.removals.push(body);mock.phase='cleaned';return route.fulfill({status:202,json:{ok:true}});}
-   if(parts[3]==='resolve'){mock.resolves.push(body.action);mock.phase=body.action==='undo'?'rolling_back':'running';return route.fulfill({json:{ok:true}});}
+   if(parts[3]==='resolve'){if(mock.copyUnsure&&body.action==='undo'&&body.confirmation!=='shop.example.com')return route.fulfill({status:409,json:{error:'Type the app name to confirm Undo.',code:'UNDO_NEEDS_NAME'}});mock.resolves.push(body.action);mock.phase=body.action==='undo'?'rolling_back':'running';return route.fulfill({json:{ok:true}});}
    if(parts.length===2)return route.fulfill({json:{moves:mock.listMoves}});
    if(parts.length===3)return route.fulfill({json:moveState()});
    return route.fulfill({json:[]});
@@ -364,9 +364,28 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('alert').getByText('The old server did not answer.',{exact:false}).waitFor({timeout:6000});
  await shot(page,scheme,'1440-8b-attention');
  await d.getByRole('button',{name:'Try again'}).waitFor();
+ assert.equal(await d.getByRole('button',{name:'Switch back'}).count(),0,'no switch back before the switch');
+ mock.copyUnsure=true;
+ await d.getByRole('alert').getByText('could not confirm that the copy on media-box is stopped',{exact:false}).waitFor({timeout:6000});
  await d.getByRole('button',{name:'Undo'}).click();
- for(let i=0;i<60&&mock.resolves.length<1;i++)await new Promise(r=>setTimeout(r,100));
+ await d.getByRole('heading',{name:'Start shop.example.com on office-box again?'}).waitFor();
+ await d.getByText('may still be running on media-box',{exact:false}).waitFor();
+ const undo=d.getByRole('button',{name:'Undo'});
+ assert.equal(await undo.isDisabled(),true,'the app name is required');
+ await d.getByLabel('Type the app name to confirm').fill('shop');assert.equal(await undo.isDisabled(),true);
+ await shot(page,scheme,'1440-8c-undo');
+ await d.getByRole('button',{name:'Cancel'}).click();
+ await d.getByRole('button',{name:'Try again'}).waitFor();assert.deepEqual(mock.resolves,[],'Cancel sends nothing');
+ await d.getByRole('button',{name:'Undo'}).click();
+ await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
+ mock.removalWaits=true;await undo.click();
+ await d.getByRole('heading',{name:'Undoing the move'}).waitFor({timeout:6000});
  assert.deepEqual(mock.resolves,['undo']);
+ await d.getByRole('button',{name:'Close'}).waitFor();assert.equal(await d.getByRole('button',{name:'Cancel'}).count(),0,'waiting for a server does not trap the dialog');
+ mock.copyUnsure=false;mock.removalWaits=false;mock.afterSwitch=true;mock.phase='needs_attention';
+ await d.getByRole('button',{name:'Switch back'}).waitFor({timeout:6000});
+ assert.equal(await d.getByRole('button',{name:'Undo'}).count(),0,'no Undo after the switch');
+ mock.afterSwitch=false;
  mock.phase='rolled_back';
  await d.getByRole('heading',{name:'Move undone'}).waitFor({timeout:6000});
  await d.getByText('Your app is back on the old server.').first().waitFor();

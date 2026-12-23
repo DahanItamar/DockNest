@@ -429,6 +429,7 @@ test('a stop that is not confirmed never starts the old app by itself; Undo need
   await assert.rejects(moves.resolveMove(moveId, 'undo', 'admin', { confirmation: 'other' }), { status: 409 });
   assert.equal(stateOf(moveId), 'recovery_required');
   await moves.resolveMove(moveId, 'undo', 'admin', { confirmation: 'unsure' });
+  assert.equal(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='move.resolve' ORDER BY rowid DESC LIMIT 1").get().detail).copyStopUnconfirmed, true, 'the choice is in the audit log');
   await settle(6);
   assert.deepEqual(kind('move-resume-source').map(call => call.serverId), [source]);
   assert.equal(stateOf(moveId), 'rolling_back', 'the removal stays pending');

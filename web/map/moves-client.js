@@ -9,7 +9,7 @@ export function createMovesClient(api){
   list:()=>api('/moves'),
   switchBack:moveId=>api('/moves/'+id(moveId)+'/switch-back',{}),
   removeOldCopy:(moveId,{confirmation,deleteData})=>api('/moves/'+id(moveId)+'/remove-old-copy',{confirmation,deleteData:!!deleteData}),
-  resolve:(moveId,action)=>api('/moves/'+id(moveId)+'/resolve',{action}),
+  resolve:(moveId,action,confirmation)=>api('/moves/'+id(moveId)+'/resolve',{action,...(confirmation?{confirmation}:{})}),
   reauth:(password,code)=>api('/auth/reauth',{password,code}),
   cloudflareStatus:()=>api('/settings/cloudflare-dns'),
   saveCloudflareToken:token=>api('/settings/cloudflare-dns',{token},'PUT'),
