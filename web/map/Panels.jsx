@@ -19,7 +19,10 @@ export function SidePanel({title,labelId,narrow,onClose,footer,children,icon,sub
  </aside>;
 }
 
-export const Search=({value,onChange,label='Search'})=><label className="map-search"><IconSearch size={18} stroke={1.75} aria-hidden="true"/><input type="search" aria-label={label} placeholder="Search" value={value} onChange={e=>onChange(e.target.value)}/></label>;
+export function Search({value,onChange,label='Search',input,onClear}){
+ const icon=<IconSearch size={18} stroke={1.75} aria-hidden="true"/>,field=<input type="search" aria-label={label} placeholder="Search" value={value} onChange={e=>onChange(e.target.value)} {...input}/>;
+ return onClear?<div className="map-search">{icon}{field}<IconButton label="Clear" icon={IconX} onClick={onClear}/></div>:<label className="map-search">{icon}{field}</label>;
+}
 const Row=({icon:Icon,title,caption,onClick,onDrag})=><li><button type="button" className="map-row" onClick={onClick} draggable={onDrag?true:undefined} onDragStart={onDrag?e=>{e.dataTransfer.setData('text/plain',title);e.dataTransfer.effectAllowed='copy';onDrag()}:undefined}><Icon size={24} stroke={1.5} aria-hidden="true"/><span><b className="map-name">{title}</b><span className="map-caption">{caption}</span></span><IconChevronRight size={18} stroke={1.75} aria-hidden="true"/></button></li>;
 
 export function AddToMap({onAddServer,onAddStorage,onAddAlert,onConnections,onDragItem}){

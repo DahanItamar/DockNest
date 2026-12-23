@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {formatBytes} from '../../shared/format-bytes.js';
 import {backupStorageOf} from './backup-storage.js';
-import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink} from '@tabler/icons-react';
+import {IconServer,IconBox,IconAppWindow,IconDatabaseExport,IconPlus,IconMinus,IconArrowsMaximize,IconMap2,IconAlertTriangle,IconCircleCheck,IconClock,IconInfoCircle,IconCopy,IconCheck,IconRocket,IconShieldCheck,IconLink,IconSearch} from '@tabler/icons-react';
 import {Apps as IconApps,Folders,Photo as IconPhoto,VectorTriangle as IconVectorTriangle} from '../icons.jsx';
 import {StatusLabel,IconButton,RowOpen,OverflowMenu,AlertPanel as Message} from '../system.jsx';
 import {IconTrash,IconBell,IconWorld,IconWorldOff,IconArrowBackUp,IconArrowForwardUp,IconLayoutGrid} from '@tabler/icons-react';
@@ -42,6 +42,11 @@ import {GroupFrames,CollapsedGroup,GroupFilter,SelectionBar,GroupDialog,GroupFie
 import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,showsSite,listRows,collapseSites,isCollapsedId,groupIdOf,createGroupsClient,ALL,NONE,MAX_GROUPS} from './map-groups.js';
 import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
+import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList} from './attention.js';
+import {peekFor,openPeek,changesView,movedPeek,detailsPeek,ownChoice,peekedLayer,peekedView,peekSentences,peekLine,peekReturn,nodeKey} from './peek.js';
+import {buildIndex,slashOpens} from './find/find-model.js';
+import {DownPanel,DownEntry} from './down/DownPanel.jsx';
+import {FindBox,FindField,AttentionStep,AttentionButton,AttentionList} from './find/FindBox.jsx';
 
 const bytes=v=>v?formatBytes(v):'';
 const MIN=0.2,MAX=2,FIT_MIN=0.8,FIT_FLOOR=0.65,FIT_PAD=16;
@@ -51,9 +56,9 @@ const HIT=16;
 const NO_STATES=Object.freeze({}),NO_ALERTS=Object.freeze({nodes:[],rules:[],connections:[],providers:[],role:null}),listOf=v=>Array.isArray(v)?v:[];
 
 function serverStatus(server){
+ if(serverReason(server))return <StatusLabel state="failed">{serverReason(server)}</StatusLabel>;
  if(server.status==='connected')return <StatusLabel state="success">Connected</StatusLabel>;
- if(!server.status||server.status==='unchecked')return <StatusLabel state="queued">Not checked yet</StatusLabel>;
- return <StatusLabel state="failed">Needs attention</StatusLabel>;
+ return <StatusLabel state="queued">Not checked yet</StatusLabel>;
 }
 function serverFacts(server,sites){
  const free=bytes(server.capabilities?.freeBytes);
@@ -61,7 +66,7 @@ function serverFacts(server,sites){
 }
 const siteFacts=site=>Array.isArray(site.config?.containers)?count(site.config.containers.length,'container'):'Docker app';
 const SiteIcon=({site,size})=>{const I=!site.config?.containers?.length&&site.config?.documentRoot?IconAppWindow:IconBox;return <I size={size} stroke={1.5} aria-hidden="true"/>};
-const TEST_FAILED=<StatusLabel state="failed">Last test failed</StatusLabel>,storageMark=t=>t.needsReconnect?<NeedsSignIn/>:t.lastTestFailedAt?TEST_FAILED:null,storageWord=t=>t.needsReconnect?'Needs sign-in. ':t.lastTestFailedAt?'The last test failed. ':'';
+const storageMark=t=>{const reason=storageReason(t);return !reason?null:t.needsReconnect?<NeedsSignIn/>:<StatusLabel state="failed">{reason}</StatusLabel>},storageWord=t=>{const reason=storageReason(t);return !reason?'':(reason==='Last test failed'?'The last test failed':reason)+'. '};
 function storageFacts(t){
  const cap=Number(t.capacity_bytes||t.capacityBytes||0),used=Number(t.trackedBytes||0);
  if(t.kind!=='s3'&&cap>0)return {text:`${bytes(Math.max(0,cap-used))||'0 B'} free of ${bytes(cap)}`,pct:clamp(used/cap,0,1)};
@@ -123,23 +128,26 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const loadGroups=useCallback(()=>{if(!api)return Promise.resolve();return gClient.list().then(r=>{setGroupData(cleanGroups(r?.groups));setGroupsFailed(false);return true}).catch(e=>{if(e.status!==401)setGroupsFailed(true);return false})},[gClient,api]);
  useEffect(()=>{loadGroups()},[loadGroups,siteKey,refreshed]);
  const siteGroup=useMemo(()=>siteGroupOf(groupList,sites),[groupList,sites]);
- const gv=useMemo(()=>groupData?cleanView(gview,groupList):{collapsed:[],filter:ALL},[gview,groupData,groupList]);
+ const [peek,setPeek]=useState(null),[finder,setFinder]=useState(null);
+ const gvSaved=useMemo(()=>groupData?cleanView(gview,groupList):{collapsed:[],filter:ALL},[gview,groupData,groupList]);
+ const gv=useMemo(()=>peekedView(gvSaved,peek),[gvSaved,peek]);
  const visibleApps=useMemo(()=>new Set(sites.filter(s=>showsSite(gv.filter,siteGroup,s.id)).map(s=>s.id)),[sites,gv.filter,siteGroup]);
- useEffect(()=>{if(groupData&&(gv.filter!==gview.filter||gv.collapsed.length!==gview.collapsed.length))setGview(gv)},[gv,groupData,gview]);
+ useEffect(()=>{if(groupData&&(gvSaved.filter!==gview.filter||gvSaved.collapsed.length!==gview.collapsed.length))setGview(gvSaved)},[gvSaved,groupData,gview]);
  useEffect(()=>{if(groupData)saveView(user?.id,gview)},[user?.id,gview,groupData]);
- useEffect(()=>{if(!canMove||!api)return;let live=true;api('/storage-targets').then(r=>{if(live&&Array.isArray(r?.targets))setTargets(r)}).catch(()=>{});return()=>{live=false}},[canMove,api]);
+ const [targetsSettled,setTargetsSettled]=useState(false),[alertsSettled,setAlertsSettled]=useState(false);
+ useEffect(()=>{if(!canMove||!api)return;let live=true;api('/storage-targets').then(r=>{if(live&&Array.isArray(r?.targets))setTargets(r)}).catch(()=>{}).finally(()=>{if(live)setTargetsSettled(true)});return()=>{live=false}},[canMove,api]);
  const storage=useMemo(()=>targets?.targets||[],[targets]);
  const backupOf=useMemo(()=>backupStorageOf({sites,states:backupStates,backups:backups||[],policies:policies||[],activeTargetId:targets?.activeTargetId,known:new Set(storage.map(t=>t.id))}),[backups,backupStates,policies,sites,targets,storage]);
  const mayAlert=user?.role==='admin'||!!alertsAccess,fail=()=>Promise.reject(new Error('Alerts are not available.'));
  const alertsClient=useMemo(()=>createAlertsClient(api||fail),[api]),connClient=useMemo(()=>createConnectionsClient(api||fail),[api]);
  const [alerts,setAlerts]=useState(NO_ALERTS),[aflow,setAflow]=useState(null),[canAlert,setCanAlert]=useState(false),[undone,setUndo]=useState(null);
- const loadAlerts=useCallback(()=>{if(!mayAlert||!api){setCanAlert(false);setAlerts(NO_ALERTS);return Promise.resolve()}return alertsClient.load().then(r=>{setCanAlert(true);setAlerts({nodes:listOf(r?.nodes),rules:listOf(r?.rules),connections:listOf(r?.connections),providers:listOf(r?.providers),role:r?.role||null})}).catch(e=>{if(e.status===403){setCanAlert(false);setAlerts(NO_ALERTS)}})},[alertsClient,mayAlert,api]);
+ const loadAlerts=useCallback(()=>{if(!mayAlert||!api){setCanAlert(false);setAlerts(NO_ALERTS);return Promise.resolve()}return alertsClient.load().then(r=>{setCanAlert(true);setAlerts({nodes:listOf(r?.nodes),rules:listOf(r?.rules),connections:listOf(r?.connections),providers:listOf(r?.providers),role:r?.role||null})}).catch(e=>{if(e.status===403){setCanAlert(false);setAlerts(NO_ALERTS)}}).finally(()=>setAlertsSettled(true))},[alertsClient,mayAlert,api]);
  useEffect(()=>{loadAlerts();const t=setInterval(loadAlerts,30000);return()=>clearInterval(t)},[loadAlerts]);
  const alertsOn=canAlert&&mayAlert;
  const canDomains=!!api&&(user?.role==='admin'||user?.role==='operator'),domKey=useMemo(()=>sites.map(x=>x.id+':'+domainsOf(x).join(',')).join('|'),[sites]);
  const dom=useDomains(api,canDomains,domKey);
  const [layerPref,setLayerPref]=useState(()=>loadLayer(user?.id)),[forcedApps,setForcedApps]=useState(false);
- const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),layer=forcedApps?'apps':effectiveLayer(layerPref,layers),showCov=layer==='backups';
+ const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),baseLayer=forcedApps?'apps':effectiveLayer(layerPref,layers),layer=peekedLayer(baseLayer,peek),showCov=layer==='backups';
  const connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
  const domRows=useMemo(()=>Object.fromEntries((dom.view?.domains||[]).map(r=>[r.domain,r])),[dom.view]);
  const serverIdSet=useMemo(()=>new Set(servers.map(x=>x.id)),[servers]);
@@ -155,13 +163,13 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const shownInputs=useMemo(()=>({...layerInputs(layer,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:classic}),[layer,storage,col,alertLayout,domLayout,siteGroup,classic]);
  const target=useMemo(()=>layoutMap(servers,col.sites,{...shownInputs,offsets:positions,kept,positions:livePos}),[servers,col.sites,shownInputs,positions,kept,livePos]);
  useEffect(()=>{
-  if(!Object.keys(legacy).length)return;
+  if(peek||!Object.keys(legacy).length)return;
   const ready={apps:servers.length>0||sites.length>0,backups:Boolean(targets),alerts:canAlert,domains:Boolean(dom.view)};
   const single=classic||!Object.keys(positions).length,needed=new Set(Object.keys(legacy).map(layerOf)),autos=Object.fromEntries(Object.entries(ready).map(([name,on])=>[name,on&&needed.has(name)?layoutMap(servers,col.sites,{...layerInputs(name,{storage,backupOf:col.backupOf,links:col.links,alerts:alertLayout,domains:domLayout}),siteGroup,singleColumn:single}).autos:null]));
   const {offsets,rest}=convertLegacy(legacy,autos);
   if(Object.keys(rest).length===Object.keys(legacy).length)return;
   setPositions(p=>({...offsets,...p}));if(single&&Object.keys(offsets).length)setClassic(true);setKept(k=>({...k,...Object.fromEntries(Object.keys(offsets).map(key=>[key,true]))}));setLegacy(rest);
- },[legacy,classic,positions,servers,sites,col,targets,canAlert,dom.view,storage,alertLayout,domLayout,siteGroup]);
+ },[peek,legacy,classic,positions,servers,sites,col,targets,canAlert,dom.view,storage,alertLayout,domLayout,siteGroup]);
  const anim=useRef(null),shown=useRef(null),[tick,setTick]=useState(0);
  useLayoutEffect(()=>{
   const next=Object.fromEntries(Object.entries(target.keys).map(([k,n])=>[k,{x:n.x,y:n.y}])),from=shown.current;
@@ -182,6 +190,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const groups=useMemo(()=>groupForList(servers,sites,siteGroup),[servers,sites,siteGroup]);
  const nameOf=useMemo(()=>appNameOf(sites),[sites]);
  const byId=useMemo(()=>({servers:Object.fromEntries(servers.map(s=>[s.id,s])),sites:Object.fromEntries(sites.map(s=>[s.id,s])),storage:Object.fromEntries(storage.map(s=>[s.id,s]))}),[servers,sites,storage]);
+ const searchIndex=useMemo(()=>buildIndex({
+  apps:sites.map(s=>({id:s.id,name:s.name,server:byId.servers[s.serverId]?.name})),servers,storage,
+  domains:canDomains&&dom.view?dom.view.domains.map(r=>({id:domLayout.find(n=>n.id===r.domain||n.aliases.includes(r.domain))?.id||r.domain,name:r.domain,app:byId.sites[r.siteId]?.name})):[],
+  groups:groupList.map(g=>({id:g.id,name:g.name,apps:g.siteIds.filter(id=>byId.sites[id]).length})).filter(g=>g.apps),
+ }),[sites,servers,storage,canDomains,dom.view,domLayout,groupList,byId]);
  const view=useRef(null),mode=useRef('home'),modeBefore=useRef('home'),pointers=useRef(new Map()),gesture=useRef(null);
  const [t,setT]=useState({x:0,y:0,k:1}),[drag,setDrag]=useState(null),[note,setNote]=useState('');
  const client=useMemo(()=>createMovesClient(api||(()=>Promise.reject(new Error('Moving is not available.')))),[api]);
@@ -191,14 +204,128 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const keepNote=go=>{if(noteDirty.current){setLeaving({note:true,go});return}setDraft(null);go()};
  function openPanel(p,el){
   if(p.kind==='site'&&isCollapsedId(p.id)){toggleGroup(groupIdOf(p.id));return}
-  const show=()=>{opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});setPanel(p)};
-  if((panel?.kind===p.kind&&panel.id===p.id)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
+  const found=peek&&!peek.details&&p.kind+':'+p.id===peek.key;
+  const show=()=>{if(found){setFinder(null);setPeek(p=>detailsPeek(p,true))}opener.current=el;setFlow(null);setGhost(null);if(['server','site','storage','alert','docknest','domain'].includes(p.kind))setSel({type:'node',key:p.kind==='docknest'?'docknest:root':p.kind+':'+p.id});else if(p.kind==='down')setSel({type:'node',key:p.scope+':'+p.id});setPanel(p)};
+  if((panel?.kind===p.kind&&panel.id===p.id&&panel.scope===p.scope)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
  }
- function closePanel(back=true){keepNote(()=>{const from=document.activeElement;setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>{if([from,document.body].includes(document.activeElement))opener.current?.focus?.()},0)})}
- useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
- const toggleGroup=id=>{setGview(v=>toggleCollapsed(v,id));setSel(null)};
+ function closePanel(back=true){keepNote(()=>{
+  const from=document.activeElement;
+  if(back&&peek?.details)endFind({focus:false,closing:true});
+  else{setPanel(null);setGhost(null);setSel(null)}
+  if(back)setTimeout(()=>{if([from,document.body].includes(document.activeElement))(opener.current?.isConnected?opener.current:view.current)?.focus?.()},0);
+ })}
+ useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
+ const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null),focusLater=useRef(0);
+ const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null);
+ tNow.current=t;
+ const userPanned=()=>!!spot.current&&spot.current.t!==tNow.current,nodeEl=key=>[...(view.current?.querySelectorAll('[data-node]')||[])].find(n=>n.dataset.node===key);
+ const panelOf=item=>({kind:item.type==='app'?'site':item.type,id:item.id});
+ const stillThere=(type,id)=>{
+  if(type==='app'||type==='site')return !!byId.sites[id];
+  if(type==='server')return !!byId.servers[id];
+  if(type==='storage')return !targets||!!byId.storage[id];
+  if(type==='alert')return !canAlert||alerts.nodes.some(n=>n.id===id);
+  if(type==='domain')return !dom.view||domLayout.some(n=>n.id===id);
+  if(type==='group')return !groupData||groupList.some(g=>g.id===id&&g.siteIds.some(x=>byId.sites[x]));
+  return type==='docknest';
+ };
+ const panelThere=p=>p.kind==='domain'?!dom.view||!!domRows[p.id]:stillThere(p.scope||p.kind,p.id),lastSeen=useRef(null);
+ const applyNow=useRef(null);
+ function restoreView(){
+  wantFocus.current=null;
+  if(peek){
+   const back=peekReturn(peek,{panned:userPanned()});
+   setPeek(null);setSel(back.sel);
+   if(back.position){mode.current=back.position.mode;if(back.position.t)setT(back.position.t);requestAnimationFrame(()=>applyNow.current?.())}
+  }
+  spot.current=null;
+ }
+ function endFind({focus=true,reopen=true,closing=false}={}){
+  const held=finder?.held||peek?.before.held;
+  setFinder(null);restoreView();
+  const open=!closing&&panel&&panelThere(panel);
+  if(panel&&!open){setPanel(null);setGhost(null)}
+  if(reopen&&!narrow&&held&&!open){
+   if(held.panel&&panelThere(held.panel))setPanel(held.panel);
+   const key=held.sel?.type==='node'?held.sel.key:'',at=key.indexOf(':');
+   setSel(!key||stillThere(key.slice(0,at),key.slice(at+1))?held.sel:null);
+  }
+  if(focus){const from=findOpener.current;clearTimeout(focusLater.current);focusLater.current=setTimeout(()=>(from?.isConnected&&from!==document.body?from:document.querySelector('[data-find]')||view.current)?.focus?.({preventScroll:true}),0)}
+ }
+ function holdPanel(then){
+  keepNote(()=>{
+   clearTimeout(focusLater.current);
+   const held=panel&&!peek?.details?{panel,sel}:peek?finder?.held||peek.before.held:sel?{panel,sel}:finder?.held||null;
+   if(panel){setPanel(null);setGhost(null);setSel(null)}
+   setPeek(p=>detailsPeek(p,false));
+   then(held);
+  });
+ }
+ function startSearch(){findOpener.current=document.activeElement;holdPanel(held=>{if(peek){restoreView();setSel(null)}setFinder({mode:'search',query:'',shown:null,held})})}
+ function showMatch(item,toNode,held,then){
+  const key=nodeKey(item),change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup}),panned=userPanned(),was=mode.current;
+  setPanel(null);setFlow(null);setAflow(null);setGhost(null);
+  setPeek(p=>openPeek(p,{item,change,panned,before:{t,mode:was,sel,held}}));
+  setSel(key?{type:'node',key}:null);mode.current='user';wantFocus.current=toNode?key||'':null;
+  then();
+ }
+ const pickMatch=(item,byKeyboard)=>holdPanel(held=>showMatch(item,byKeyboard,held,()=>setFinder(f=>({mode:'search',query:f?.query||'',shown:item,held}))));
+ const goStep=(list,at)=>holdPanel(held=>showMatch(list[at],false,held,()=>setFinder({mode:'steps',list,at,held})));
+ const typeFind=query=>{
+  if(finder.shown&&query!==finder.query)restoreView();
+  setFinder(f=>({...f,query,shown:query===f.query?f.shown:null}));
+ };
+ function openDetails(item){
+  openPanel(panelOf(item),nodeEl(nodeKey(item))||view.current);
+ }
+ function openRow(item,panelId=item.id){
+  const next={...panelOf(item),id:panelId},change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
+  if(narrow||!stillThere(item.type,item.id)||(!peek&&!changesView(change))){openPanel(next,opener.current);return}
+  keepNote(()=>{
+   const panned=userPanned(),was=mode.current;
+   setFinder(null);
+   setPeek(p=>detailsPeek(openPeek(p,{item,change,panned,before:{t,mode:was,sel:null,held:{panel,sel}}}),true));
+   mode.current='user';openPanel(next,opener.current);
+  });
+ }
+ const openDomainRow=name=>openRow({type:'domain',id:domLayout.find(n=>n.id===name||n.aliases.includes(name))?.id||name,name},name);
+ function phonePick(item){
+  if(item.type!=='group'){openPanel(panelOf(item),findInput.current);return}
+  const change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
+  setPhoneQuery('');setPhoneList(null);
+  setPeek(p=>{const next=openPeek(p,{item,change,before:{t:null,mode:'home',sel,held:null}});return changesView(next)?next:null});
+  setTimeout(()=>{const head=document.querySelector(`[data-group="${CSS.escape(item.id)}"] button`);head?.scrollIntoView({block:'center'});head?.focus({preventScroll:true})},0);
+ }
+ useEffect(()=>{
+  const h=e=>{
+   if(!(servers.length||sites.length)||!slashOpens(e,document))return;
+   e.preventDefault();
+   if(narrow)findInput.current?.focus();
+   else if(finder?.mode==='search')holdPanel(held=>{setFinder(f=>({...f,held}));findInput.current?.focus()});
+   else startSearch();
+  };
+  document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
+ });
+ const toggleGroup=id=>{const shut=gv.collapsed.includes(id);setGview(v=>v.collapsed.includes(id)===shut?toggleCollapsed(v,id):v);setPeek(p=>ownChoice(p,'group',id));setSel(null)};
+ const pickFilter=filter=>{setGview(v=>({...v,filter}));setPeek(p=>ownChoice(p,'filter'))};
  const [shFlow,setShFlow]=useState(null),shClient=useMemo(()=>createSelfHealClient(api||(()=>Promise.reject(new Error('Self-heal is not available.')))),[api]);
  const [checks,setChecks]=useState({}),[flow,setFlow]=useState(null),opener=useRef(null);
+ useEffect(()=>{
+  if(!peek?.details||panel||flow||aflow||gflow||shFlow)return;
+  endFind({focus:false,reopen:false});setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
+ },[peek,panel,flow,aflow,gflow,shFlow]);
+ useEffect(()=>{
+  if(!peek||noteDirty.current||stillThere(peek.item.type,peek.item.id))return;
+  const name=peek.item.name;endFind();setNote(name+' was removed.');
+ },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
+ useEffect(()=>{
+  if(!['server','storage','domain','site','alert','down'].includes(panel?.kind))return;
+  if(panelThere(panel)){lastSeen.current={panel,name:panel.name||(panel.kind==='domain'?panel.id:panel.kind==='alert'?alerts.nodes.find(n=>n.id===panel.id)?.name:(panel.kind==='site'?byId.sites:panel.kind==='server'?byId.servers:byId.storage)[panel.id]?.name)};return}
+  const name=lastSeen.current?.panel===panel&&lastSeen.current.name;
+  if(!name||noteDirty.current)return;
+  setPanel(p=>p===panel?null:p);setNote(name+' was removed.');
+  setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
+ },[panel,byId,targets,canAlert,alerts.nodes,dom.view,domRows]);
  const changing=canMove&&!!edit,pending=edit&&edit.targetId?edit:null,unconnected=edit&&!edit.targetId?edit:null;
  const siteChecks=checks[drag?.id]||{};
  function precheck(siteId){
@@ -355,15 +482,16 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  useEffect(()=>{if(classic&&!Object.keys(positions).length)setClassic(false)},[classic,positions]);
  useEffect(()=>saveLayout(user?.id,positions,legacy,classic,kept),[user?.id,positions,legacy,classic,kept]);
  useEffect(()=>{
+  if(peek)return;
   const loaded=servers.length>0||sites.length>0,ids=list=>list.map(x=>x.id);
   setPositions(p=>prunePositions(p,{server:loaded?ids(servers):null,site:loaded?[...ids(sites),...col.sites.filter(x=>x.group).map(x=>x.id)]:null,storage:targets?ids(storage):null,alert:canAlert?ids(alerts.nodes):null,domain:dom.view?dom.view.domains.map(r=>r.domain):null}));
- },[servers,sites,col.sites,targets,storage,canAlert,alerts.nodes,dom.view]);
+ },[peek,servers,sites,col.sites,targets,storage,canAlert,alerts.nodes,dom.view]);
  const snap=()=>({positions,edit,classic,kept});
  function pushHist(){H.current.past.push(snap());if(H.current.past.length>50)H.current.past.shift();H.current.future=[];bump(n=>n+1)}
  function restore(from,to,word){const h=H.current;if(!h[from].length)return;h[to].push(snap());const v=h[from].pop();setPositions(v.positions);setClassic(v.classic);setKept(v.kept);setEdit(v.edit);bump(n=>n+1);setNote(word)}
  const undo=()=>restore('past','future','Undone.'),redo=()=>restore('future','past','Redone.');
  useEffect(()=>{
-  const h=e=>{if(e.key==='Escape'){setSel(null);setPicked([]);setGrouping(false);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
+  const h=e=>{if(e.key==='Escape'){if(e.isComposing)return;if((finder||peek)&&!panel&&!e.defaultPrevented&&!document.querySelector('dialog[open],[role=menu]')){e.preventDefault();endFind();return}setSel(null);setPicked([]);setGrouping(false);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
  useEffect(()=>{if(picked.length)setGrouping(false)},[picked]);
@@ -395,10 +523,24 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  useEffect(()=>{setGerr('')},[panel]);
   useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer,groupsFailed]);
+ useLayoutEffect(()=>{
+  const el=view.current;if(!el||!peek||(peek.details&&spot.current?.n===peek.n)||gesture.current?.type==='node'||narrow)return;
+  if(spot.current&&spot.current.n===peek.n&&(spot.current.t!==tNow.current||peek.moved))return;
+  const node=peek.key?target.keys[peek.key]:target.frames.find(f=>f.id===peek.groupId);if(!node)return;
+  const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0,right=peek.details?document.querySelector('.map-panel')?.offsetLeft??el.clientWidth:el.clientWidth;
+  const k=clamp(tNow.current.k,FIT_MIN,1),next={k,x:left+(right-left)/2-(node.x+node.w/2)*k,y:el.clientHeight/2-(node.y+node.h/2)*k};
+  spot.current={n:peek.n,t:next};tNow.current=next;setT(next);
+ },[peek,target,viewH,narrow]);
+ useEffect(()=>{
+  const key=wantFocus.current;if(key===null||!peek)return;
+  const el=key?nodeEl(key):view.current;if(!el)return;
+  wantFocus.current=null;el.focus({preventScroll:true});
+ },[peek,tick]);
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
  const release=()=>{if(mode.current!=='held')return;mode.current=modeBefore.current;apply()};
- useLayoutEffect(release,[layer]);
+ applyNow.current=apply;
+ useLayoutEffect(release,[baseLayer]);
  useEffect(()=>{window.addEventListener('resize',release);return()=>window.removeEventListener('resize',release)});
  useEffect(()=>{
   const el=view.current;if(!el||typeof ResizeObserver==='undefined')return;
@@ -477,7 +619,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   pointers.current.delete(e.pointerId);
   const g=gesture.current;
   if(g?.type==='pan'&&!g.moved&&g.node&&e.type==='pointerup'){const [kind,...rest]=g.node.dataset.node.split(':'),rid=rest.join(':');if(kind==='rule'){setSel({type:'line',id:'r'+rid});if(rid.startsWith('bundle:'))openAlert(rid.slice(7),null,view.current);else{const r=alerts.rules.find(x=>x.id===rid);if(r)editRule(r,view.current)}}else openPanel({kind,id:rid},g.node);}
-  if(g?.type==='node'&&e.type==='pointerup'){if(g.moved&&dragPos){pushHist();setKept(({[dragPos.key]:_,...rest})=>rest);setPositions(({[dragPos.key]:_,...rest})=>{const moved=offsetOf(target.autos[dragPos.key],dragPos.x,dragPos.y);return moved?{...rest,[dragPos.key]:moved}:rest});setNote('Moved. Undo with Ctrl+Z.')}else if(!g.moved){const [kind,...rest]=g.node.dataset.node.split(':');openPanel({kind,id:rest.join(':')},g.node)}}
+  if(g?.type==='node'&&e.type==='pointerup'){if(g.moved&&dragPos){setPeek(movedPeek);pushHist();setKept(({[dragPos.key]:_,...rest})=>rest);setPositions(({[dragPos.key]:_,...rest})=>{const moved=offsetOf(target.autos[dragPos.key],dragPos.x,dragPos.y);return moved?{...rest,[dragPos.key]:moved}:rest});setNote('Moved. Undo with Ctrl+Z.')}else if(!g.moved){const [kind,...rest]=g.node.dataset.node.split(':');openPanel({kind,id:rest.join(':')},g.node)}}
   if(g?.type==='pick'&&e.type==='pointerup'&&byId.sites[g.id])togglePick(g.id);
   if(g?.type==='marquee'&&e.type==='pointerup'){
    if(g.moved&&box){const x0=Math.min(box.x0,box.x1),x1=Math.max(box.x0,box.x1),y0=Math.min(box.y0,box.y1),y1=Math.max(box.y0,box.y1);setPicked([...new Set([...picked,...[...layout.sites,...layout.unassigned].filter(r=>byId.sites[r.id]&&r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0).map(r=>r.id)])])}
@@ -545,7 +687,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  </>;
 
  const lastBackup=s=>backupStates[s.id]?.lastBackup,backupFailed=s=>backupStates[s.id]?.failedBackupJob?.status==='failed',locked=s=>!!backupStates[s?.id]?.locked,lockNote=id=>`${short(byId.sites[id]?.name)} needs recovery. ${RECOVERY_FIRST}`;
- const siteWarn=s=>!byId.servers[s.serverId]||unconnected?.siteId===s.id||backupFailed(s)||locked(s);
+ const factsFor=s=>appFacts(s,{connected:!!byId.servers[s.serverId]&&unconnected?.siteId!==s.id,state:backupStates[s.id],key:keyState(s)});
+ const siteWarn=s=>appProblems(factsFor(s)).length>0;
  const when=v=>{const d=new Date(v);if(isNaN(d))return '';const day=new Date(d).setHours(0,0,0,0),today=new Date().setHours(0,0,0,0),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return day===today?'Today '+time:day===today-864e5?'Yesterday '+time:formatDate(v,{shortTime:true})};
  const tool=(label,pkg,v,server)=>{
   if(v===undefined)return null;
@@ -582,6 +725,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const sv=byId.servers[panel.id],c=sv.capabilities||{},mine=sites.filter(x=>x.serverId===sv.id).length,free=bytes(c.freeBytes);
    const nginx=c.nginx===undefined?undefined:(c.nginx?.installed??!!c.nginx),certbot=c.certbot===undefined?undefined:(c.certbot?.installed??!!c.certbot);
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={sv.name} icon={<IconServer size={20} stroke={1.5} aria-hidden="true"/>} sub={<>{serverStatus(sv)}{c.nas?.kind&&<NasLabel kind={c.nas.kind}/>}</>} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenServer?.(sv)}>Open server</button>}>
+    {canDomains&&<DownEntry onOpen={()=>openPanel({kind:'down',scope:'server',id:sv.id,name:sv.name},opener.current)}/>}
     {canMove&&c.nas?.kind&&<NasReadiness api={api} server={sv} onSessionExpired={onSessionExpired}/>}
     <section className="map-sec"><h3 className="map-group-title">Details</h3><Defs rows={[['Address',<Val text={sv.host} label="address"/>],['SSH','Port '+sv.port+', user '+sv.username],sv.hostKey&&['Host key',<Val text={sv.hostKey} label="host key">{String(sv.hostKey).replace(/^SHA256:/,'').slice(0,16)+'…'}</Val>],(c.os||c.osName)&&['System',c.os||c.osName],c.architecture&&['Architecture',c.architecture],!c.nas&&['Docker',c.dockerVersion||c.docker||'Not checked yet'],tool('Compose','compose',c.composeVersion===null?false:c.composeVersion,sv),tool('nginx','nginx',nginx,sv),tool('Certbot','certbot',certbot,sv),(free||c.totalBytes)&&['Disk',free?free+' free'+(c.totalBytes?' of '+bytes(c.totalBytes):''):bytes(c.totalBytes)+' total'],['Apps',String(mine)]]}/></section>
     {canMove&&running.id===sv.id&&running.list.length>0&&<section><h3 className="map-group-title">Launches</h3><ul className="map-rows">{running.list.map(x=><LaunchRow key={x.id} item={x} onOpen={e=>{opener.current=e.currentTarget;setPanel(null);setFlow({kind:'launch-open',serverId:sv.id,launchId:x.id})}}/>)}</ul></section>}
@@ -589,6 +733,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     {canMove&&<section className="map-sec"><h3 className="map-group-title">Tools</h3><span className="link-row"><button type="button" className="link-action" onClick={e=>openPanel({kind:'add-server',id:sv.id},e.currentTarget)}>Add an app found here</button></span></section>}
     {alertsOn&&<SourceAlerts source={{kind:'server',id:sv.id,name:sv.name}} rules={alerts.rules} nodes={alerts.nodes} onEdit={editRule} onAdd={pickChannel}/>}
    </SidePanel>;
+  }
+  if(panel.kind==='down'){
+   const storageLost=panel.scope==='storage',node=storageLost?byId.storage[panel.id]:byId.servers[panel.id];
+   if(!node)return null;
+   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={(id,name)=>stillThere('app',id)?openRow({type:'app',id,name}):setNote(name+' was removed.')} onDomain={r=>openDomainRow(r.domain)} onServer={id=>openPanel({kind:'down',scope:'server',id,name:byId.servers[id].name},opener.current)} onClose={close}/>;
   }
   if(panel.kind==='docknest'&&alertsOn){
    const src={kind:'docknest',id:null,name:'DockNest'};
@@ -608,23 +757,24 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='storage'&&byId.storage[panel.id]){
    const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=here.map(lastBackup).filter(b=>b?.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={t.name} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenStorage?.(t)}>Open storage</button>}>
-    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',t.needsReconnect?'Needs sign-in':t.lastTestFailedAt?TEST_FAILED:t.status==='connected'?'Connected':t.status?'Needs attention':'Not checked yet'],!t.needsReconnect&&t.lastTestFailedAt&&['Test failed',when(t.lastTestFailedAt)],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
+    <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',storageMark(t)&&!t.needsReconnect?storageMark(t):storageReason(t)||(t.status==='connected'?'Connected':'Not checked yet')],!t.needsReconnect&&t.lastTestFailedAt&&['Test failed',when(t.lastTestFailedAt)],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
+    <DownEntry onOpen={()=>openPanel({kind:'down',scope:'storage',id:t.id,name:t.name},opener.current)}/>
     <section><h3 className="map-group-title">Backed up here</h3>{here.length?<ul className="map-plain">{here.map(x=><li key={x.id}>{x.name}</li>)}</ul>:<p className="map-caption">No apps back up here yet.</p>}</section>
    </SidePanel>;
   }
   return null;
  }
- const panelKey=!panel?null:panel.kind==='alert'?'alert:'+panel.id:panel.kind==='docknest'?'docknest:root':['server','site','storage','domain'].includes(panel.kind)?panel.kind+':'+panel.id:null;
+ const panelKey=!panel?null:panel.kind==='alert'?'alert:'+panel.id:panel.kind==='docknest'?'docknest:root':panel.kind==='down'?panel.scope+':'+panel.id:['server','site','storage','domain'].includes(panel.kind)?panel.kind+':'+panel.id:null;
  const ends=[...layout.paths.map(p=>['w'+p.id,'server:'+p.serverId,'site:'+p.id]),...layout.backupPaths.map(p=>['b'+p.id,'site:'+p.id,'storage:'+p.storageId]),...layout.linkPaths.map(p=>['l'+p.id,'site:'+p.a,'site:'+p.b]),...layout.domainPaths.filter(p=>p.serverId||p.parentId).map(p=>['d'+p.id,'domain:'+p.id,p.parentId?'domain:'+p.parentId:'server:'+p.serverId]),...layout.rulePaths.map(p=>['r'+p.id,p.sourceKind&&p.sourceKind!=='docknest'?p.sourceKind+':'+p.sourceId:'docknest:root','alert:'+p.channelId])];
  const actKey=hot||(sel?.type==='node'?sel.key:null),actLine=!hot&&sel?.type==='line'?sel.id:null,lit=new Set(),litNodes=new Set();
  if(actLine){const e=ends.find(x=>x[0]===actLine);if(e){lit.add(e[0]);litNodes.add(e[1]);litNodes.add(e[2])}}
  else if(actKey){litNodes.add(actKey);for(const [id,a,b] of ends)if(a===actKey||b===actKey){lit.add(id);litNodes.add(a);litNodes.add(b)}}
  const impactKey=sel?.type==='node'&&sel.key.startsWith('site:')&&(!hot||hot===sel.key)?sel.key:null,focused=!!impactKey&&layout.linkPaths.some(p=>'site:'+p.a===impactKey||'site:'+p.b===impactKey);
- const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>litNodes.has(k)?' lit':'';
+ const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>(litNodes.has(k)?' lit':'')+(peek?.key===k?' found':'');
  const hov=(h)=>({onPointerEnter:()=>setHot(h),onPointerLeave:()=>setHot(null)});
  const sourceList=[{kind:'docknest',id:null,name:'DockNest'},...servers.map(x=>({kind:'server',id:x.id,name:x.name})),...sites.map(x=>({kind:'site',id:x.id,name:x.name}))];
  const backupWordOf=s=>backupLine(layer,{locked:locked(s),failed:backupFailed(s),capturedAt:lastBackup(s)?.capturedAt});
- const chooseLayer=id=>keepNote(()=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);closePanel(false)});
+ const chooseLayer=id=>keepNote(()=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);setPeek(p=>ownChoice(p,'layer'));closePanel(false)});
  const layerIcon={apps:IconApps,backups:IconShieldCheck,domains:IconWorld,alerts:IconBell};
  const layerControl=layers.length>1&&<div className="bd-segment map-layers" role="radiogroup" aria-label="Map layer">{LAYERS.filter(([id])=>layers.includes(id)).map(([id,name])=>{const I=layerIcon[id];return <label key={id} title={name} className={layer===id?'selected':''}><input type="radio" name="map-layer" value={id} checked={layer===id} onChange={()=>chooseLayer(id)}/><I size={16} stroke={1.75} aria-hidden="true"/><span className="map-layer-name">{name}</span></label>})}</div>;
  const layerNote=layer!=='apps'&&<p className="map-layer-note map-caption"><IconInfoCircle size={16} stroke={1.75} aria-hidden="true"/><span>{layerNoteText(layer,canMove)}</span></p>;
@@ -632,12 +782,12 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const groupsMessage=groupsFailed&&<Message variant="error" action={<button type="button" onClick={retryGroups}>Try again</button>}>{groupData?'Groups could not be loaded. You see the ones loaded before.':'Groups could not be loaded.'}</Message>;
  const filtered=gv.filter!==ALL;
  const exportLayout=()=>{
-  if(!filtered)return layout;
-  const apps=new Set([...layout.sites,...layout.unassigned].filter(n=>(col.collapsedNodes[n.id]?.memberIds||[n.id]).some(id=>visibleApps.has(id))).map(n=>n.id));
+  if(!filtered)return target;
+  const apps=new Set([...target.sites,...target.unassigned].filter(n=>(col.collapsedNodes[n.id]?.memberIds||[n.id]).some(id=>visibleApps.has(id))).map(n=>n.id));
   const mine=sites.filter(s=>visibleApps.has(s.id)),domainsUsed=list=>new Set(list.flatMap(s=>appDomainRows(s).map(r=>r.domain)));
   const own=domainsUsed(mine),others=domainsUsed(sites.filter(s=>!visibleApps.has(s.id)));
-  const domainIds=new Set(layout.domains.filter(n=>own.has(n.id)||(!others.has(n.id)&&groupOf(n.id).names.some(d=>own.has(d)))).map(n=>n.id));
-  return exportScope({layout,apps,storageIds:new Set(mine.map(s=>backupOf[s.id]).filter(Boolean)),domainIds,rules:alertLayout.rules,group:gv.filter});
+  const domainIds=new Set(target.domains.filter(n=>own.has(n.id)||(!others.has(n.id)&&groupOf(n.id).names.some(d=>own.has(d)))).map(n=>n.id));
+  return exportScope({layout:target,apps,storageIds:new Set(mine.map(s=>backupOf[s.id]).filter(Boolean)),domainIds,rules:alertLayout.rules,group:gv.filter});
  };
  const exportLabels=drawn=>Object.fromEntries([
   ...drawn.servers.map(n=>{const s=byId.servers[n.id],own=sites.filter(x=>x.serverId===s.id&&visibleApps.has(x.id)).length;return ['server:'+n.id,{name:s.name,caption:filtered?own?count(own,'app'):'':serverFacts(s,own)}]}),
@@ -658,12 +808,24 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    download(blob,name);setNote('Map saved as '+name+'.');
   }catch{setNote('The map could not be saved. Try again.')}
  }
- const moreMenu=<OverflowMenu label="More map actions" note={filtered?'Export saves only '+(gv.filter===NONE?'the apps that are not in a group':'the '+groupById(gv.filter)?.name+' group')+' and what those apps use. Names and links only.':'Export saves the map as you see it. Names and links only.'} items={[...(canMove?[{label:'Tidy up',icon:IconLayoutGrid,onSelect:tidy}]:[]),{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
+ const exportWhat=filtered?'only '+(gv.filter===NONE?'the apps that are not in a group':'the '+groupById(gv.filter)?.name+' group')+' and what those apps use':gvSaved.filter===ALL?'the map as you see it':'all groups, as shown now';
+ const moreMenu=<OverflowMenu label="More map actions" note={'Export saves '+exportWhat+'. Names and links only.'} items={[...(canMove?[{label:'Tidy up',icon:IconLayoutGrid,onSelect:tidy}]:[]),{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
  const alertsList=alertsOn&&<AlertsList nodes={alerts.nodes} rules={alerts.rules} providers={alerts.providers} sourceName={sourceName} onOpen={(n,el)=>openPanel({kind:'alert',id:n.id},el)} onEditRule={editRule} onDelete={requestDelete} onAdd={el=>addNode(el)} onDocknest={el=>pickChannel({kind:'docknest',id:null,name:'DockNest'},el)}/>;
  const groupBar=<GroupUndo undone={gundo} onUndo={undoRemoveGroup} onDismiss={()=>setGundo(null)}/>;
  const undoBar=undone&&<div className="map-undo" role="status"><span>{undone.name} is deleted.</span><button type="button" onClick={undoDelete}>Undo</button></div>;
  const claimed=new Set(sites.flatMap(x=>appDomainRows(x).map(r=>r.domain))),nowhereSet=new Set(dom.view?.groups?.pointsNowhere||[]),looseRows=canDomains&&dom.view?dom.view.domains.filter(r=>!claimed.has(r.domain)).map(r=>({...r,nowhere:nowhereSet.has(r.domain)})):[];
- if(narrow)return <div className="map-root">{strip}{layerControl&&<div className="map-toolbar">{layerControl}</div>}{layerNote}{groupsMessage}<MapList locked={locked} recoveryOf={recoveryOf} visible={visibleApps} siteGroup={siteGroup} groupList={groupList} gfilter={gv.filter} collapsedGroups={gv.collapsed} onToggleGroup={toggleGroup} onFilter={v=>setGview(g=>({...g,filter:v}))} layer={layer} backupOf={backupWordOf} cov={showCov?coverage.byServer:null} servers={servers} nameOf={nameOf} groups={groups} storage={layer==='backups'?storage:[]} canMove={canMove} canAdd={canMove||alertsOn} undo={<>{undoBar}{groupBar}</>} onMoveTo={moveTo} onDetails={(p,el)=>openPanel(p,el)} onAddSite={(id,el)=>openPanel({kind:'add-server',id},el)} onAdd={el=>openPanel({kind:'add'},el)} alertsList={layer==='alerts'?alertsList:null} domainsOf={layer==='domains'&&canDomains&&dom.view?appDomainRows:undefined} statusOf={statusOf} looseDomains={layer==='domains'?looseRows:[]} onDomain={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>{panelBody()}{dialogs}</div>;
+ const serverName=id=>byId.servers[id]?.name;
+ const attentionReady=(!api||((!canMove||targetsSettled)&&(!mayAlert||alertsSettled)))&&dom.status!=='loading';
+ const attention=attentionReady?attentionList({groups,storage,domains:canDomains&&dom.view?domLayout:[],alerts:alertsOn?alerts.nodes:[],appFacts:factsFor,domainStatus:nodeStatus}):[];
+ const reasonsOf=item=>attention.find(x=>x.type===item.type&&x.id===item.id)?.reasons||[];
+ const domainNote=!canDomains||dom.status==='ready'?'':dom.status==='loading'?'Domains are not included yet.':'Domains could not be loaded.';
+ if(narrow)return <div className="map-root">{strip}{layerControl&&<div className="map-toolbar">{layerControl}</div>}{layerNote}{groupsMessage}<div className="map-find-phone" role="search">
+  <FindField index={searchIndex} query={phoneQuery} onQuery={setPhoneQuery} onPick={phonePick} note={phoneQuery?domainNote:''} clearable inputRef={findInput}/>
+  {!phoneQuery&&!changing&&(attention.length>0||phoneList)&&<AttentionButton total={attention.length} aria-expanded={!!phoneList} onClick={()=>setPhoneList(v=>v?null:attention)}/>}
+  {!phoneQuery&&phoneList&&<AttentionList items={phoneList.map(x=>({...x,reasons:!stillThere(x.type,x.id)?['Removed.']:reasonsOf(x).length?reasonsOf(x):['No longer needs attention.']}))} onOpen={(item,el)=>stillThere(item.type,item.id)?openPanel(panelOf(item),el):setNote(item.name+' was removed.')}/>}
+  {!phoneQuery&&peek&&!peek.details&&<div className="map-find-shownline"><span role="status" dir="auto">{peekLine(peek,groupList)}</span><button type="button" onClick={()=>endFind()}>Done</button></div>}
+  <div className="map-live" role="status" aria-live="polite">{note}</div>
+ </div>{!phoneQuery&&!phoneList&&<MapList locked={locked} recoveryOf={recoveryOf} visible={visibleApps} siteGroup={siteGroup} groupList={groupList} gfilter={gv.filter} collapsedGroups={gv.collapsed} onToggleGroup={toggleGroup} onFilter={pickFilter} layer={layer} backupOf={backupWordOf} cov={showCov?coverage.byServer:null} servers={servers} nameOf={nameOf} groups={groups} storage={layer==='backups'?storage:[]} canMove={canMove} canAdd={canMove||alertsOn} undo={<>{undoBar}{groupBar}</>} onMoveTo={moveTo} onDetails={(p,el)=>openPanel(p,el)} onAddSite={(id,el)=>openPanel({kind:'add-server',id},el)} onAdd={el=>openPanel({kind:'add'},el)} alertsList={layer==='alerts'?alertsList:null} domainsOf={layer==='domains'&&canDomains&&dom.view?appDomainRows:undefined} statusOf={statusOf} looseDomains={layer==='domains'?looseRows:[]} onDomain={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>}{panelBody()}{dialogs}</div>;
 
  const M=METRICS,item=(r)=>({left:r.x,top:r.y,width:r.w,height:r.h});
  const at=(x,y)=>({left:x,top:y});
@@ -691,8 +853,10 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  };
  return <section className="map-root" aria-label="Infrastructure map">
   {api&&<div className="map-toolbar map-tb">{layerControl}<div className="map-tb-end">
-   {!changing&&groupList.length>0&&<GroupFilter groups={groupList} value={gv.filter} onChange={v=>setGview(g=>({...g,filter:v}))}/>}
-   {!changing&&mayGroup&&<><button type="button" ref={groupBtn} className="map-tb-ghost" aria-disabled={full||!groupsReady||undefined} aria-describedby={full||!groupsReady?'map-group-limit':undefined} title={full?limitText:groupsReady?undefined:waitText} onClick={startGroup}><Folders size={16} stroke={1.75} aria-hidden="true"/>New group</button>{(full||!groupsReady)&&<span id="map-group-limit" className="sr-only">{full?limitText:waitText}</span>}</>}
+   <IconButton data-find label="Find on the map (/)" icon={IconSearch} aria-expanded={finder?.mode==='search'} onClick={()=>finder?.mode==='search'?endFind():startSearch()}/>
+   {!changing&&attention.length>0&&<AttentionButton className="map-tb-ghost map-tb-attention" brief total={attention.length} aria-expanded={finder?.mode==='steps'} onClick={e=>{if(finder?.mode==='steps'){endFind();return}findOpener.current=e.currentTarget;goStep(attention,0)}}/>}
+   {!changing&&groupList.length>0&&<GroupFilter groups={groupList} value={gv.filter} onChange={pickFilter}/>}
+   {!changing&&mayGroup&&<><button type="button" ref={groupBtn} className="map-tb-ghost" aria-disabled={full||!groupsReady||undefined} aria-describedby={full||!groupsReady?'map-group-limit':undefined} title={full?limitText:groupsReady?'New group':waitText} onClick={startGroup}><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-tb-newtext">New group</span></button>{(full||!groupsReady)&&<span id="map-group-limit" className="sr-only">{full?limitText:waitText}</span>}</>}
    {canMove&&!changing&&<span className="map-tb-sep" aria-hidden="true"/>}
    {canMove&&<><IconButton label="Undo" icon={IconArrowBackUp} disabled={!H.current.past.length} onClick={undo}/><IconButton label="Redo" icon={IconArrowForwardUp} disabled={!H.current.future.length} onClick={redo}/></>}
    {moreMenu}
@@ -706,6 +870,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   {groupsMessage}
   {strip}
   <div className="map-stage">
+  {finder?.mode==='search'&&<FindBox boxRef={findBox} inputRef={findInput} index={searchIndex} query={finder.query} shown={finder.shown} changes={peekSentences(peek,groupList)} note={domainNote} onQuery={typeFind} onPick={pickMatch} onDetails={()=>openDetails(finder.shown)} onClose={()=>endFind()}/>}
+  {finder?.mode==='steps'&&<AttentionStep boxRef={findBox} item={finder.list[finder.at]} at={finder.at} total={finder.list.length} reasons={reasonsOf(finder.list[finder.at])} changes={peekSentences(peek,groupList)} onStep={at=>goStep(finder.list,at)} onDetails={()=>openDetails(finder.list[finder.at])} onDone={()=>endFind()}/>}
+  {!finder&&peek&&!peek.details&&<div ref={findBox} className="map-find" role="group" aria-label="Temporary view"><p className="map-caption" role="status" dir="auto">{peekLine(peek,groupList)}</p><div className="map-find-actions"><button type="button" className="primary" onClick={()=>endFind()}>Done</button></div></div>}
   <div ref={view} className="map-viewport" style={viewH?{height:viewH}:undefined} tabIndex={0} role="group" aria-label="Map. Use arrow keys to move, plus and minus to zoom, 0 to fit to screen." onKeyDown={key} onDragOver={e=>{if(dragItem.current)e.preventDefault()}} onDrop={drop} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
    <div className={'map-canvas'+(focused?' impact':'')} style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
     <svg className="map-lines" width={layout.width} height={layout.height} style={{left:layout.x0,top:layout.y0}} viewBox={`${layout.x0} ${layout.y0} ${layout.width} ${layout.height}`}>
@@ -739,19 +906,19 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     {layout.domains.map(n=>{const r=domRows[n.id];if(!r)return null;const st=nodeStatus(n.id),word=DOMAIN_WORD[st],extra=n.aliases?.length;return <React.Fragment key={'dn'+n.id}>
      <div {...hov('domain:'+n.id)} data-node={'domain:'+n.id} tabIndex={0} aria-label={`${n.id}. ${word}. Press Enter for the path from this domain to your app.`} onKeyDown={e=>enter(e,{kind:'domain',id:n.id})} className={'map-dnode'+(st==='queued'||st==='running'?' dashed':'')+nodeCls('domain:'+n.id)} style={item(n)} title={n.id}>
       <IconWorld size={24} stroke={1.5} aria-hidden="true"/>
-      {React.createElement(st==='success'?IconCircleCheck:st==='failed'?IconAlertTriangle:st==='needs-review'?IconAlertTriangle:IconClock,{className:'map-badge dom-'+st,size:16,stroke:2,'aria-hidden':'true'})}
+      {React.createElement(domainReason(st)?IconAlertTriangle:st==='success'?IconCircleCheck:IconClock,{className:'map-badge dom-'+st,size:16,stroke:2,'aria-hidden':'true'})}
       <span className="map-label"><b className="map-name">{n.id}</b>{n.partOf&&<span className="map-caption">part of {n.partOf}</span>}{extra>0&&<span className="map-caption">{extra===1&&n.aliases[0]===('www.'+n.id)?'+ www':'+ '+extra+(extra===1?' alias':' aliases')}</span>}<span className="sr-only">{word}</span></span>
      </div>
      {<span aria-hidden="true" data-handle={'out:domain:'+n.id} data-port-domain={canMove?n.id:undefined} className={'map-port out'+(canMove?' grab':'')+(drag?.domain===n.id?' active':'')} style={at(n.out.x,n.out.y)}/>}
      {n.in&&<span aria-hidden="true" className="map-port" data-handle={'in:domain:'+n.id} style={at(n.in.x,n.in.y)}/>}
      {n.loose&&<span aria-hidden="true" className={'map-port loose '+(n.loose==='nowhere'?'dead':'pending')} style={at(n.out.x+44,n.out.y)}/>}
     </React.Fragment>})}
-    {layout.alerts.map(r=>{const ch=alerts.nodes.find(c=>c.id===r.id),pv=providerOf(alerts.providers,ch.provider),needs=ch.needsConnection,failed=ch.lastSend==='failed',bad=failed||needs;return <React.Fragment key={'n'+r.id}>
+    {layout.alerts.map(r=>{const ch=alerts.nodes.find(c=>c.id===r.id),pv=providerOf(alerts.providers,ch.provider),needs=ch.needsConnection,bad=alertReason(ch),failed=bad==='Last message failed';return <React.Fragment key={'n'+r.id}>
      <div {...hov('alert:'+r.id)} data-node={'alert:'+r.id} data-alert={r.id} tabIndex={0} aria-label={`${ch.name}. ${pv?.label||ch.provider} alerts${needs?'. Needs a connection':failed?'. The last message could not be sent':''}. Press Enter for details${alertsOn?', or Delete to delete it':''}.`} onKeyDown={e=>{if(enter(e,{kind:'alert',id:r.id}))return;if(alertsOn&&(e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();e.stopPropagation();requestDelete(ch,e.currentTarget)}}} className={'map-alert'+nodeCls('alert:'+r.id)+(adrag?.over===r.id?' target':'')} style={item(r)}>
       {alertsOn&&<button type="button" className="cx-del" tabIndex={-1} aria-label={'Delete '+ch.name} title={'Delete '+ch.name} onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();requestDelete(ch,e.currentTarget.parentElement)}}><IconTrash size={16} stroke={1.75} aria-hidden="true"/></button>}
       <NodeIcon provider={pv} size={32}/>
       {bad&&<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>}
-      <span className="map-label"><b className="map-name" title={ch.name}>{ch.name}</b><span className={'map-caption'+(bad?' warn':'')}>{needs?'Needs a connection':failed?'Last message failed':pv?.label||ch.provider}</span></span>
+      <span className="map-label"><b className="map-name" title={ch.name}>{ch.name}</b><span className={'map-caption'+(bad?' warn':'')}>{bad||pv?.label||ch.provider}</span></span>
      </div>
      <span aria-hidden="true" data-handle={'in:'+r.id} className={'map-port'+(adrag?.over===r.id?' active':'')} style={at(r.in.x,r.in.y)}/>
     </React.Fragment>})}
@@ -767,12 +934,12 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
     {layout.storage.map(r=><span key={'i'+r.id} aria-hidden="true" data-handle={'in:'+r.id} className="map-port" style={at(r.x,r.y+r.h/2)}/>)}
     {layout.servers.map(r=>{const s=byId.servers[r.id],mine=layout.sites.filter(x=>x.serverId===r.id),realCount=sites.filter(x=>x.serverId===r.id).length,bad=drag&&r.id!==byId.sites[drag.id]?.serverId&&siteChecks[r.id]&&blocked(siteChecks[r.id]);
      return <div key={r.id} role="group" aria-labelledby={'map-server-'+r.id} className="map-group">
-      <div {...hov('server:'+r.id)} data-node={'server:'+r.id} tabIndex={0} aria-label={`${s.name}. ${serverFacts(s,realCount)}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'server',id:r.id})} className={'map-server'+nodeCls('server:'+r.id)+(drag?.over===r.id?' target':'')+(bad?' blocked':'')+(pending?.targetId===r.id?' chosen':'')+(s.status&&s.status!=='connected'&&s.status!=='unchecked'?' attention':'')} style={item(r)}>
+      <div {...hov('server:'+r.id)} data-node={'server:'+r.id} tabIndex={0} aria-label={`${s.name}. ${serverFacts(s,realCount)}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'server',id:r.id})} className={'map-server'+nodeCls('server:'+r.id)+(drag?.over===r.id?' target':'')+(bad?' blocked':'')+(pending?.targetId===r.id?' chosen':'')+(serverReason(s)?' attention':'')} style={item(r)}>
        <IconServer size={44} stroke={1.5} aria-hidden="true"/>
-       {s.status==='connected'?<IconCircleCheck className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>:!s.status||s.status==='unchecked'?<IconClock className="map-badge" size={16} stroke={2} aria-hidden="true"/>:<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>}
+       {serverReason(s)?<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>:s.status==='connected'?<IconCircleCheck className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>:<IconClock className="map-badge" size={16} stroke={2} aria-hidden="true"/>}
        <span className="map-label"><b id={'map-server-'+r.id} className="map-name" title={s.name}>{s.name}</b>
         <span className={'map-caption'+(bad?' bad':'')}>{bad?why(siteChecks[r.id]):pending?.targetId===r.id?'New home for '+byId.sites[pending.siteId]?.name:serverFacts(s,realCount)}</span>
-        {showCov&&s.status==='connected'&&<CoverageLine entry={coverage.byServer[s.id]}/>}{s.status==='connected'?<span className="sr-only">Connected</span>:<span className="map-caption warn">{!s.status||s.status==='unchecked'?'Not checked yet':'Needs attention'}</span>}</span>
+        {showCov&&s.status==='connected'&&<CoverageLine entry={coverage.byServer[s.id]}/>}{s.status==='connected'?<span className="sr-only">Connected</span>:<span className="map-caption warn">{serverReason(s)||'Not checked yet'}</span>}</span>
       </div>
       {canMove&&<button type="button" className="map-plus" aria-label={'New app on '+s.name} style={at(r.x+r.w+14,r.y+r.h/2+14)} onPointerDown={e=>e.stopPropagation()} onClick={e=>openPanel({kind:'add-server',id:r.id},e.currentTarget)}><IconPlus size={16} stroke={2} aria-hidden="true"/></button>}
       {mine.map(renderSite)}
