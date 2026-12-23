@@ -32,7 +32,7 @@ function readBlocks(value) {
   const valid = value.every(block => hasExactly(block, ['id', 'shown']) && MAINTENANCE_BLOCKS.includes(block.id) && typeof block.shown === 'boolean' && (block.shown || !ALWAYS_SHOWN.includes(block.id)));
   return valid ? value.map(({ id, shown }) => ({ id, shown })) : null;
 }
-export const LOOK_FIELDS = list(...Object.keys(LOOK_CHOICES), 'background', 'blocks');
+const LOOK_FIELDS = list(...Object.keys(LOOK_CHOICES), 'background', 'blocks');
 export function lookProblem(value) {
   if (!isObject(value)) return 'look';
   const extra = Object.keys(value).some(key => !LOOK_FIELDS.includes(key));

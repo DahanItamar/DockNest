@@ -28,14 +28,23 @@ export function maintenancePalette(accent, template, scheme) {
   return { ...base, title: template === 'bold' ? detail : base.text, detail, button: accent, buttonText: textOn(accent) };
 }
 
-export function readableGradient(from, to) {
+function shadedGradient(from, to) {
   const way = Array.from({ length: 65 }, (_, at) => mix(from, to, at / 64));
   const [light, dark] = [['#FFFFFF', '#000000'], ['#000000', '#FFFFFF']].map(([text, over]) => {
     let shade = 0;
     while (shade < 100 && !way.every(color => contrastRatio(text, mix(color, over, shade / 100)) >= MIN_CONTRAST + 0.05)) shade++;
     return { text, shade, from: mix(from, over, shade / 100), to: mix(to, over, shade / 100) };
   });
-  return light.shade <= dark.shade ? light : dark;
+  return Object.freeze(light.shade <= dark.shade ? light : dark);
+}
+const KEPT_GRADIENTS = 200, gradients = new Map();
+export function readableGradient(from, to) {
+  const key = from + to;
+  if (!gradients.has(key)) {
+    if (gradients.size >= KEPT_GRADIENTS) gradients.clear();
+    gradients.set(key, shadedGradient(from, to));
+  }
+  return gradients.get(key);
 }
 const CLEAR = 0.8;
 export function lookPalette({ background, card }, accent, scheme) {

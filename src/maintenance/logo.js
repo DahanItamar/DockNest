@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
 
 export const LOGO_LIMITS = Object.freeze({ bytes: 102_400, side: { min: 16, max: 1200 }, scans: 20 });
-export const PICTURE_SIDE = 1920;
+const PICTURE_SIDE = 1920;
 export const LOGO_MESSAGES = Object.freeze({
   type: 'Use a PNG, JPEG or WebP picture.',
   bytes: 'The logo is larger than 100 KB.',
