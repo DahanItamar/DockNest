@@ -125,10 +125,10 @@ test('busy, queued work, maintenance, move and settle make a restart wait (recor
   assert.equal(heal.blockReason(f.siteId), 'settling'); assert.deepEqual(jobsOf(f.siteId), []);
   now += 91_000; heal.tickSelfHeal(); await work();
   assert.equal(restarts.filter(r => r.siteKey === f.siteId).length, 1, 'restarted after the settle time');
-  db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'admin', 'maintenance.set', f.siteId, JSON.stringify({ enabled: true }), at());
+  db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder,owner_hold) VALUES(?,1,'manual',1)").run(f.siteId);
   assert.equal(heal.blockReason(f.siteId), 'maintenance');
   now += 1000;
-  db.prepare('INSERT INTO audit_events VALUES (?,?,?,?,?,?)').run(randomUUID(), 'admin', 'maintenance.set', f.siteId, JSON.stringify({ enabled: false }), at());
+  db.prepare('UPDATE maintenance_state SET is_on=0,holder=NULL,owner_hold=0 WHERE site_id=?').run(f.siteId);
   assert.equal(heal.blockReason(f.siteId), null);
   const target = serverRow('skips-target');
   db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES(?,?,?,?,'copying','{}','{}','x','admin',?,?)").run(randomUUID(), f.siteId, f.serverId, target, at(), at());

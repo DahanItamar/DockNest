@@ -3,7 +3,7 @@ import { identityFor, sudoPrefix } from './command.js';
 import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from './mounts.js';
 import { ensureRuntimeImage } from './runtime-image.js';
 
-const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore']);
+const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const CACHE_MS = 5 * 60 * 1000;
@@ -13,7 +13,7 @@ const parent = path => (typeof path === 'string' && path.startsWith('/') ? posix
 export function requestPaths(server, request, facts) {
   const config = request?.config && typeof request.config === 'object' ? request.config : {};
   const list = value => (Array.isArray(value) ? value : []);
-  return [facts?.stagingBase, request?.stagingBase, config.stagingRoot, config.documentRoot, config.maintenance?.directory,
+  return [facts?.stagingBase, request?.stagingBase, config.stagingRoot, config.documentRoot, config.maintenance?.directory, ...list(request?.apps).map(app => app?.config?.maintenance?.directory),
     ...list(config.composeFiles).map(parent), ...list(config.configFiles).map(parent)].filter(value => typeof value === 'string');
 }
 
@@ -28,6 +28,7 @@ async function bindSources(run, lead, names) {
 }
 async function containerNames(run, lead, request) {
   const configured = Array.isArray(request?.config?.containers) ? request.config.containers : null;
+  if (request?.operation === 'maintenance-sync') return [];
   if (configured) return configured.filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 100);
   if (!LOOKING.has(request?.operation)) return [];
   const out = await run([...lead, 'docker', 'ps', '-aq', '--no-trunc']).catch(() => ({ code: 1, stdout: '' }));

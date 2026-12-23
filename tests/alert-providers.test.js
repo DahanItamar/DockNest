@@ -619,6 +619,8 @@ test('template: every event has a title, a catalogue reason, the names the owner
     'backup.damaged': ['Backup damaged', 'A backup on the copy destination no longer matches its saved fingerprint, so it may not restore. Newer backups that do not build on it are not affected. Open DockNest to back up again.'],
     'storage.check_couldnt_run': ["Storage check couldn't run", 'The storage check could not reach the copy destination, so it checked and changed nothing there. Open DockNest to check the connection.'],
     'storage.limit_unmet': ['Space limit not met', 'The newest backup of each app on the copy destination already needs more than its space limit. DockNest deleted nothing. Raise the limit or add storage.'],
+    'maintenance.needs_you': ['Maintenance did not end', 'The time limit passed, but DockNest could not turn maintenance off. The maintenance page stays up. Open DockNest to check it.'],
+    'maintenance.recovered': ['Maintenance ended', 'DockNest tried again and the app is open to visitors.'],
   };
   assert.deepEqual(Object.keys(expected).sort(), [...events.EVENTS].sort(), 'the catalogue covers every event');
   for (const [type, [title, reason]] of Object.entries(expected)) {

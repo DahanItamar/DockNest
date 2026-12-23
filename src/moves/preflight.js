@@ -86,6 +86,7 @@ export function evaluateMove(facts, options = {}) {
 
   if (state.sameServer || source.id === target.id) add('eligibility', 'block', 'Same server', `This app is already on ${target.name}.`);
   if (!target.reachable || target.hostKeyOk === false) add('eligibility', 'block', 'Server not reachable', `DockNest cannot connect to ${target.name}. Test it on the Servers page.`);
+  if (state.maintenanceOn) add('maintenance', 'block', 'Maintenance', 'Turn maintenance off before moving this app.');
   if (state.busy || state.archived || state.deploymentHold || state.activeMove) add('eligibility', 'block', 'App is busy', `${site.name} is busy with another job. Try again when it finishes.`);
   const reachable = !checks.some(item => item.title === 'Server not reachable');
 

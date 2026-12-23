@@ -328,6 +328,22 @@ test('switch back within the 7 days: the new copy stops, the old copy starts, th
   assert.equal((await post(admin, `/moves/${moveId}/switch-back`)).status, 409);
 });
 
+test('maintenance a person holds stops the start of a move and a switch back, and a finished move forgets the state of the old server', async () => {
+  const hold = siteId => db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder,owner_hold,checked_at) VALUES(?,1,'manual',1,?) ON CONFLICT(site_id) DO UPDATE SET is_on=1,holder='manual',owner_hold=1,check_error=NULL").run(siteId, at());
+  const siteId = siteRow('paused'); backupRow(siteId); const body = await preview(siteId);
+  hold(siteId);
+  const refused = await start(body); assert.equal(refused.status, 409); assert.equal(engineState(body.id), 'draft');
+  assert.match(JSON.stringify(await (await post(admin, '/moves', { siteId, targetServerId: newServer })).json()), /Turn maintenance off before moving this app\./);
+  db.prepare('UPDATE maintenance_state SET is_on=0,holder=NULL,owner_hold=0,ready=1 WHERE site_id=?').run(siteId);
+  const { siteId: movedId, moveId } = await finishedMove('paused-later'), state = () => ({ ...db.prepare('SELECT checked_at,is_on,request FROM maintenance_state WHERE site_id=?').get(movedId) });
+  hold(movedId);
+  const back = await post(admin, `/moves/${moveId}/switch-back`); assert.equal(back.status, 409); assert.equal((await back.json()).error, 'Turn maintenance off first.');
+  db.prepare("UPDATE maintenance_state SET check_error='unreachable' WHERE site_id=?").run(movedId);
+  assert.equal((await post(admin, `/moves/${moveId}/switch-back`)).status, 202, 'a new server that is gone does not stop the way back'); await drive(20);
+  assert.equal(engineState(moveId), 'switched_back'); assert.deepEqual(state(), { checked_at: null, is_on: null, request: 'check' });
+  db.exec('DELETE FROM rate_limits');
+});
+
 test('the old copy is never removed by itself; removal needs the site name and keeps data unless asked', async () => {
   const { moveId } = await finishedMove('cleanup');
   db.prepare('UPDATE site_moves SET retain_until=? WHERE id=?').run(new Date(Date.now() - 1000).toISOString(), moveId);

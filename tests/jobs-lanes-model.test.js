@@ -67,6 +67,13 @@ test('a move waits for running jobs on either of its servers', () => {
   assert.deepEqual(reason(mail, [job('j1', 'shop-db', 'running', 0), mail]), { kind: 'running', siteId: 'shop-db', serverName: 'server-b' });
 });
 
+test('a maintenance step waits for work of its own app only, and no other app waits for it', () => {
+  const step = job('m', 'wiki', 'maintenance_queued', 5, {}, 'maintenance'), running = job('m2', 'wiki', 'maintenance_running', 0, {}, 'maintenance');
+  assert.equal(reason(step, [job('j', 'reports', 'running', 0), step]), null); assert.equal(reason(step, [job('j', 'wiki', 'running', 0), step]).siteId, 'wiki');
+  assert.equal(reason(job('j', 'reports', 'queued', 1), [running]), null); assert.equal(reason(job('j', 'wiki', 'queued', 1), [running]).siteId, 'wiki');
+  assert.equal(isActiveJob(step), true); assert.equal(jobPhase(running), 'running');
+});
+
 test('lane counts count running and waiting jobs', () => {
   assert.deepEqual(laneCounts([job('j1', 'wiki', 'running', 0), move('m1', 'mail', 1), job('j2', 'reports', 'queued', 2), job('d1', 'blog', 'completed', 3)]), { running: 1, waiting: 2 });
 });

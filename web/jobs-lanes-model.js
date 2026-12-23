@@ -1,5 +1,5 @@
-const RUNNING = new Set(['running', 'move_running', 'edit_running', 'test_running', 'domain_running', 'heal_running']);
-const WAITING = new Set(['queued', 'move_queued', 'edit_queued', 'test_queued', 'domain_queued', 'heal_queued']);
+const RUNNING = new Set(['running', 'move_running', 'edit_running', 'test_running', 'domain_running', 'heal_running', 'maintenance_running']);
+const WAITING = new Set(['queued', 'move_queued', 'edit_queued', 'test_queued', 'domain_queued', 'heal_queued', 'maintenance_queued']);
 const detailsOf = job => job.details && typeof job.details === 'object' ? job.details : {};
 const serversOf = (job, sites) => { const details = detailsOf(job); return [details.targetServerId ?? sites.find(site => site.id === job.siteId)?.serverId, details.sourceServerId].filter(Boolean); };
 const older = (first, second) => first.createdAt < second.createdAt || (first.createdAt === second.createdAt && String(first.id) < String(second.id));
@@ -11,7 +11,7 @@ export function waitingReason(job, jobs, sites, servers) {
   if (!WAITING.has(job.status)) return null;
   const mine = serversOf(job, sites);
   for (const other of jobs) {
-    if (!RUNNING.has(other.status)) continue;
+    if (!RUNNING.has(other.status) || other.siteId !== job.siteId && (other.type === 'maintenance' || job.type === 'maintenance')) continue;
     const shared = serversOf(other, sites).find(id => mine.includes(id));
     if (shared) return { kind: 'running', siteId: other.siteId, serverName: servers.find(server => server.id === shared)?.name ?? 'the same server' };
   }
