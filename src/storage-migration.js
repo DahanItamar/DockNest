@@ -3,7 +3,7 @@ import { createHash,randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { db,transaction } from './db.js';
 import { backupRoot,backupLayout,backupFilename,managerBackupFilename } from './backup-layout.js';
-import { targetOptions,parseRemote,isRemoteFile,targetPrefix,openRead,openWrite,makeDirectory,statFile,syncFile,renameFile,removeFile,keptByStorage } from './storage.js';
+import { targetOptions,parseRemote,isRemoteFile,targetPrefix,openRead,openWrite,makeDirectory,statFile,syncFile,renameFile,removeFile,keptByStorage,isLeftover } from './storage.js';
 import { fileExists } from './artifact-journal.js';
 
 export function migrationPlan(){
@@ -63,7 +63,8 @@ export async function migrateStorage(){
   }
   await verify(entry,entry.source);
   if(!await fileExists(entry.destination)){
-   if(await fileExists(temporary))try{await removeFile(temporary);}catch(error){if(!keptByStorage(error))throw error;temporary=entry.destination+'.'+randomUUID().slice(0,8)+'.migration-partial';}
+   if(await fileExists(temporary))try{await removeFile(temporary);}catch(error){if(!keptByStorage(error))throw error;}
+   if(isLeftover(temporary))temporary=entry.destination+'.'+randomUUID().slice(0,8)+'.migration-partial';
    await makeDirectory(entry.destination.slice(0,entry.destination.lastIndexOf('/')));
    const input=await openRead(entry.source);let output;
    try{output=await openWrite(temporary);await pipeline(input,output);}finally{input.destroy();output?.destroy();}

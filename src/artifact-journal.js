@@ -354,8 +354,8 @@ export function copyPathProblem(copy){
 export const copyFileOwned=copy=>copy.status==='verified'||(copy.file_owned===1&&copy.last_error!==COPY_ERRORS.conflict);
 const onDisk=file=>!isRemoteFile(String(file))||String(file).startsWith('folder:');
 export const copyFileHooks={stat:statFile,rename:renameFile};
-async function diskStat(file){try{return await copyFileHooks.stat(file);}catch(error){if(missing(error))return null;throw error;}}
-const identityKnown=attrs=>Number.isFinite(attrs?.ino)&&attrs.ino!==0&&Number.isFinite(attrs.dev);
+async function diskStat(file){try{return await copyFileHooks.stat(file,{bigint:true});}catch(error){if(missing(error))return null;throw error;}}
+const identityKnown=attrs=>typeof attrs?.ino==='bigint'&&attrs.ino!==0n&&typeof attrs.dev==='bigint';
 const sameFile=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
 const DELETING='.deleting';
 function renames(file){

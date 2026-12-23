@@ -130,7 +130,7 @@ interrupted run leaves a `.migration-partial` file the storage keeps. That file 
 writes beside it under a fresh name.
 
 **Leftovers.** The newest 500 leftover file paths are listed. Older ones are no longer named but are still counted per
-destination.
+destination. DockNest never writes to a listed name again, so deleting a leftover cannot hit a file that is being written.
 
 **Example server setup (OpenSSH).** This uses a dedicated account, here `docknest`, whose files live in its own folder:
 

@@ -417,6 +417,42 @@ test('a connection test that cleans up older test files does not wait an hour fo
   } finally { clearTimeout(timer); fixture.kept.clear(); Object.assign(sftpTimes, normalTimes); }
 });
 
+const probeFiles = () => [...fixture.files.keys()].filter(file => file.includes('/.docknest-probe/'));
+for (const operation of ['EXTENDED', 'RENAME', 'REMOVE']) test(`a connection test that is cut at ${operation} lists its test file, and the next test deletes it`, async () => {
+  normal(); for (const file of probeFiles()) fixture.files.delete(file);
+  const { targetId } = sftpTarget('Cut at ' + operation);
+  fixture.cutAt.add(operation);
+  try { await assert.rejects(testSaved(targetId, 'test')); } finally { fixture.cutAt.clear(); }
+  const left = probeFiles(), listed = writeModes.leftovers(targetId).map(item => remoteOf(item.path));
+  assert.ok(left.length > 0 && left.every(file => listed.includes(file)), 'every file that stayed is listed');
+  await testSaved(targetId, 'test');
+  assert.deepEqual([probeFiles(), writeModes.leftovers(targetId)], [[], []]);
+});
+
+test('an append-only connection test that is cut after the refused delete lists its test files', async () => {
+  for (const file of probeFiles()) fixture.files.delete(file);
+  appendOnly();
+  const { targetId } = sftpTarget('Cut after refusal');
+  Object.defineProperty(fixture.denied, 'remove', { configurable: true, enumerable: true, get: () => { fixture.cutAt.add('LSTAT'); return true; } });
+  try { await assert.rejects(testSaved(targetId, 'test')); }
+  finally { Object.defineProperty(fixture.denied, 'remove', { configurable: true, enumerable: true, writable: true, value: false }); fixture.cutAt.clear(); normal(); }
+  assert.deepEqual(writeModes.leftovers(targetId).map(item => remoteOf(item.path)).sort(), probeFiles().sort());
+  assert.equal(probeFiles().length, 2);
+});
+
+test('the clean-up of older unfinished files never takes the file of a copy that is running', async () => {
+  normal();
+  const { targetId } = sftpTarget('Busy copy box'), siteId = site('Busy copy', 7);
+  siteStorage.updateSiteStorage(siteId, { mainTargetId: null, copies: [{ targetId, retention: null }] }, 'test');
+  const backupId = await publish(siteId, day(5)), row = db.prepare('SELECT * FROM backup_copies WHERE backup_id=? AND target_id=?').get(backupId, targetId);
+  writeModes.recordLeftovers(targetId, [row.path + '.partial']);
+  let tested = false;
+  const verify = async file => { if (file.endsWith('.partial') && !tested) { tested = true; await testSaved(targetId, 'test'); } return engine.verifyEncrypted(file); };
+  for (let copy; (copy = journal.claimCopy());) assert.equal((await copies.executeCopy(copy, verify)).status, 'verified');
+  assert.equal(tested, true); assert.equal(writeModes.leftovers(targetId).length, 0);
+  assert.deepEqual([...fixture.files.keys()].filter(file => file.startsWith(remoteOf(row.path))), [remoteOf(row.path)]);
+});
+
 test('leftovers past the named limit are still counted', () => {
   const { targetId } = sftpTarget('Many leftovers');
   writeModes.recordLeftovers(targetId, Array.from({ length: 503 }, (_, index) => `sftp:${targetId}:/x/${index}.partial`));

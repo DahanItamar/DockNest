@@ -106,6 +106,15 @@ test('a storage that does not finish the flush in the connection test is reporte
   try { await assert.rejects(sftp.test(options), /requires working fsync@openssh\.com support/); } finally { box.faults.fsync = false; }
 });
 
+test('a flush of a backup file that the storage does not finish names the real reason and still fails', async () => {
+  Object.assign(sftpTimes, { slowMs: 500 }); box.stalled.add('EXTENDED');
+  await assert.rejects(sftp.syncFile(options, FILE), /^Error: The SFTP server did not answer in time$/);
+  box.stalled.clear(); box.cutAt.add('EXTENDED');
+  await assert.rejects(sftp.syncFile(options, FILE), /^Error: The SFTP connection was lost before the server answered$/);
+  box.cutAt.clear(); box.faults.fsync = true;
+  try { await assert.rejects(sftp.syncFile(options, FILE), /requires working fsync@openssh\.com support/); } finally { box.faults.fsync = false; }
+});
+
 for (const operation of ['EXTENDED', 'RENAME', 'REMOVE', 'RMDIR']) test(`the connection test does not wait an hour for ${operation}`, async () => {
   sftpTimes.slowMs = 60_000; box.stalled.add(operation);
   const result = await outcome(sftp.test(options), 3000); box.cut();

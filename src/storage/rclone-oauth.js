@@ -30,6 +30,12 @@ function command(args) {
   const bin = config.rcloneBin;
   return bin.endsWith('.js') ? { cmd: process.execPath, args: [bin, ...args] } : { cmd: bin, args };
 }
+const PORT_TAKEN = /address already in use|only one usage of each socket address/i;
+function startFailure(ending, output) {
+  if (ending === 'error') return fail('The sign-in helper could not start. Check that rclone is installed.', 503, 'rclone_missing');
+  if (PORT_TAKEN.test(output)) return fail(`The sign-in needs port ${LISTEN_PORT}, but another program is already using it where DockNest runs. Stop that program, then start the sign-in again.`, 409, 'oauth_port_taken');
+  return fail('The sign-in helper stopped before the sign-in could begin. Try again.', 502, 'oauth_helper');
+}
 const waitFor = (test, ms, message) => new Promise((resolveWait, reject) => {
   const started = Date.now();
   const tick = () => { const value = test(); if (value) return resolveWait(value); if (Date.now() - started > ms) return reject(fail(message, 504, 'oauth_timeout')); setTimeout(tick, 50); };
@@ -80,7 +86,7 @@ export async function start({ userId, backend, flow = 'address', clientId, clien
       session.exited = new Promise(resolveExit => { session.child.once('error', () => resolveExit('error')); session.child.once('close', () => resolveExit('closed')); });
       const found = await Promise.race([
         waitFor(() => new RegExp(`${AUTH_HOST.replaceAll('.', '\\.')}:${LISTEN_PORT}/auth\\?state=([A-Za-z0-9_-]{8,128})`).exec(session.output)?.[1], 20_000, 'The sign-in helper did not start. Try again.'),
-        session.exited.then(() => { throw fail('The sign-in helper could not start. Check that rclone is installed.', 503, 'rclone_missing'); }),
+        session.exited.then(ending => { throw startFailure(ending, session.output); }),
       ]);
       if (!issuedState(found)) throw fail('The sign-in helper gave an unexpected answer.', 502, 'oauth_helper');
       session.state = found;

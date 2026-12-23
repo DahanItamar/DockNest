@@ -68,3 +68,11 @@ test('an interrupted migration into an append-only destination resumes beside th
   assert.ok(leftovers(target).some(item=>item.path==='sftp:storage:'+partial),'it is listed as a leftover');
  }finally{recordWriteMode(target,'normal','test');}
 });
+test('a migration never writes to a partial name that the storage test still has to delete',async()=>{
+ const {recordLeftovers,forgetLeftovers}=await import('../src/storage/write-mode.js');
+ archive('listed');const partial=migrationPlan()[0].destination+'.migration-partial';
+ recordLeftovers(target,[partial]);fixture.events.length=0;
+ try{assert.equal((await migrateStorage()).migrated,1);}finally{forgetLeftovers([partial]);}
+ const written=fixture.events.filter(event=>event.operation==='write').map(event=>event.file);
+ assert.ok(written.length>0);assert.ok(!written.includes(partial.slice('sftp:storage:'.length)));
+});
