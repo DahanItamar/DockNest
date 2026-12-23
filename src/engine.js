@@ -17,7 +17,7 @@ import { retainCopies } from './backup-copies.js';
 import { markLimitsDirty, limitsSet } from './storage-limit.js';
 import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
-import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, ownerHold, failureCode } from './maintenance/state.js';
+import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, adoption, failureCode } from './maintenance/state.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
 import { recordDiscoveredLinks } from './server-links.js';
@@ -543,7 +543,7 @@ export async function executeJob(job){
   let jobDetails={};try{jobDetails=JSON.parse(job.details||'{}');}catch{}
   const decision=decideCapture({site,plan,directory,jobDetails});
   const onlineDumps=site.config.kind!=='static'&&site.config.onlineDumps===true&&!jobDetails.moveId&&!decision;
-  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...(ownerHold(site.id)?{ownerHold:true}:{}),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
+  const request={operation:'capture',job:job.id,config:site.config,planFingerprint:plan.fingerprint,diagnostics:process.env.DOCKNEST_CAPTURE_DIAGNOSTICS==='1',...(jobDetails.keepStopped?{keepStopped:true}:{}),...adoption(site.id),...(decision?{incremental:decision.request}:{}),...(onlineDumps?{onlineDumps:true}:{}),...(site.config.kind!=='static'?{keys:keysRequest(server.id)}:{})};
   const onStage=value=>{remoteStage=value;stage(job.id,value);};
   const onDiagnostic=value=>recordBackupDiagnostic(job.id,value);
   const onProgress=value=>recordTransferProgress(job.id,value);

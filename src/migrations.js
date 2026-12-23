@@ -403,10 +403,11 @@ CREATE TABLE IF NOT EXISTS maintenance_state (
   site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
   ready INTEGER,is_on INTEGER,on_since TEXT,holder TEXT CHECK (holder IN ('manual','job')),
   page_sha256 TEXT,checked_at TEXT,tried_at TEXT,check_error TEXT,
-  owner_hold INTEGER NOT NULL DEFAULT 0,
-  limit_minutes INTEGER,ends_at TEXT,
-  end_tries INTEGER NOT NULL DEFAULT 0,next_try_at TEXT,end_error TEXT,alerted_at TEXT,
+  owner_hold INTEGER NOT NULL DEFAULT 0,adopt_from TEXT,
+  limit_minutes INTEGER,limit_from TEXT,ends_at TEXT,
+  end_tries INTEGER NOT NULL DEFAULT 0,busy_tries INTEGER NOT NULL DEFAULT 0,next_try_at TEXT,end_error TEXT,alerted_at TEXT,
   request TEXT CHECK (request IN ('check','publish')),requested_at TEXT,requested_by TEXT,
+  until_answered INTEGER NOT NULL DEFAULT 0,check_tries INTEGER NOT NULL DEFAULT 0,next_check_at TEXT,
   publish_error TEXT,published_at TEXT,setup_error TEXT
 );
 `;
@@ -418,7 +419,7 @@ function maintenanceState(db) {
     try { enabled = JSON.parse(row.detail).enabled === true; } catch { }
     asked.set(row.target, enabled);
   }
-  const hold = db.prepare("INSERT OR IGNORE INTO maintenance_state(site_id,owner_hold,request,requested_at,requested_by) SELECT id,1,'check',?,'upgrade' FROM sites WHERE id=? AND id NOT IN (SELECT site_id FROM site_archives)");
+  const hold = db.prepare("INSERT OR IGNORE INTO maintenance_state(site_id,owner_hold,adopt_from,request,requested_at,requested_by,until_answered) SELECT id,1,?1,'check',?1,'upgrade',1 FROM sites WHERE id=?2 AND id NOT IN (SELECT site_id FROM site_archives) AND CASE WHEN json_valid(config) THEN json_extract(config,'$.kind') END IS NOT 'static'");
   for (const [siteId, enabled] of asked) if (enabled && siteId) hold.run(new Date().toISOString(), siteId);
 }
 export const migrations = [

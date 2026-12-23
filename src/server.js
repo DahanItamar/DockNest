@@ -53,7 +53,7 @@ import { normalizeDomain } from '../shared/domains.js';
 import { ENGINE_IDS, SQL_ENGINE_IDS, engineCheckField, engineCapabilities } from '../shared/database-engines.js';
 import { coverageConflict } from './site-coverage.js';
 import { maintenanceControlRoutes } from './maintenance/control-routes.js';
-import { blocksChanges, forgetState, maintenanceActive, requestCheck } from './maintenance/state.js';
+import { forgetState, heldByPerson, stateOf, maintenanceActive, requestCheck } from './maintenance/state.js';
 import { exportFullZip,clearInterruptedExports,startZipExport,findZipExport,zipExportState,activeZipExportFor,cancelZipExport,streamZipExport } from './backup-export.js';
 import { reportErrorFields, serverTestFailure } from './storage-errors.js';
 import { siteStorageView, siteStorageSummary, updateSiteStorage } from './site-storage.js';
@@ -148,6 +148,10 @@ const notFound = message => { const error = new Error(message); error.status = 4
 const getServer = serverId => db.prepare('SELECT * FROM servers WHERE id=?').get(serverId) || notFound('Server not found.');
 const getSite = siteId => parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId)) || notFound('App not found.');
 const MAINTENANCE_SWITCHING = 'Maintenance of this app is being switched on or off. Try again in a minute.';
+const MAINTENANCE_BEFORE_CHANGE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway.';
+const MAINTENANCE_BEFORE_MOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, confirm that the maintenance page may still be showing there.';
+const MAINTENANCE_BEFORE_REMOVE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway. If its server cannot be reached, you can remove the app after you confirm that the maintenance page may still be showing there.';
+const maintenanceHeld = siteId => ({ code: 'maintenance_on', serverUnreachable: stateOf(siteId).check_error === 'unreachable' });
 const safeServer = row => { const { private_key, ...rest } = parse(row); return rest; };
 const view = (row, verifications) => {
   const parsed = parse(row), converted = { ...parsed };
@@ -396,6 +400,8 @@ app.patch('/api/sites/:id', async (req, res) => {
   if (refusal) return res.status(403).json(refusal);
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
+  const pageMayStay = req.body.maintenancePageMayStay === true;
+  let pageLeft = false;
   const conflict = transaction(() => {
     requireNotMoving(site.id);
     const current = getSite(site.id);
@@ -404,7 +410,9 @@ app.patch('/api/sites/:id', async (req, res) => {
     if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id)) return { error: 'Resolve the active job before changing capture settings.' };
     if (maintenanceActive(site.id)) return { error: MAINTENANCE_SWITCHING };
     const moved = data.serverId !== site.server_id, placed = moved || JSON.stringify(saved?.domains || []) !== JSON.stringify(next.domains) || siteInfo(site.id).site.config.maintenance.directory !== next.maintenance.directory || (saved?.kind ?? 'docker') !== next.kind;
-    if (placed && blocksChanges(site.id)) return { error: 'Turn maintenance off first.' };
+    const held = placed && heldByPerson(site.id) ? maintenanceHeld(site.id) : null;
+    if (held && !(moved && held.serverUnreachable && pageMayStay)) return { ...held, error: moved ? MAINTENANCE_BEFORE_MOVE : MAINTENANCE_BEFORE_CHANGE };
+    pageLeft = Boolean(held);
     const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
     if (overlap) return overlap;
     db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
@@ -412,7 +420,7 @@ app.patch('/api/sites/:id', async (req, res) => {
     return null;
   });
   if (conflict) return res.status(409).json(conflict);
-  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
+  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}), ...(pageLeft ? { maintenancePageMayStay: true } : {}) }); res.json({ ...getSite(site.id), ...(pageLeft ? { maintenancePageMayStay: true } : {}) });
 });
 app.post('/api/sites/:id/policy', (req, res) => {
   const site = getSite(req.params.id);
@@ -434,16 +442,22 @@ app.put('/api/sites/:id/storage', requireAdmin, requireRecentAuth, (req, res) =>
 app.delete('/api/sites/:id', requireAdmin, (req,res)=>{
   const site=getSite(req.params.id);
   requireNotMoving(site.id);
+  let held=null,pageLeft=false;
   transaction(()=>{
     if(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id))throw Object.assign(new Error('Finish the active job or resolve recovery before removing this app.'),{status:409});
     if(maintenanceActive(site.id))throw Object.assign(new Error(MAINTENANCE_SWITCHING),{status:409});
-    if(blocksChanges(site.id))throw Object.assign(new Error('Turn maintenance off first.'),{status:409});
+    if(heldByPerson(site.id)){
+      held=maintenanceHeld(site.id);
+      if(!held.serverUnreachable||req.body?.maintenancePageMayStay!==true)return;
+      pageLeft=true;
+    }
     db.prepare('INSERT OR IGNORE INTO site_archives(site_id,archived_at) VALUES (?,?)').run(site.id,now());
     db.prepare('UPDATE policies SET enabled=0,next_run=NULL WHERE site_id=?').run(site.id);
-    audit(req.user.id,'site.removed',site.id,{backupsPreserved:true});
+    audit(req.user.id,'site.removed',site.id,{backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
   });
+  if(held&&!pageLeft)return res.status(409).json({...held,error:MAINTENANCE_BEFORE_REMOVE});
   if(incrementalSettings(site.id).enabled)discardIncrementalState(site.id).catch(()=>{});
-  res.json({id:site.id,removed:true,backupsPreserved:true});
+  res.json({id:site.id,removed:true,backupsPreserved:true,...(pageLeft?{maintenancePageMayStay:true}:{})});
 });
 app.post('/api/sites/:id/backup', (req, res) => res.status(202).json(enqueueBackup(req.params.id, req.user.id)));
 app.post('/api/sites/:id/readiness', async (req,res)=>res.json(await checkReadiness(req.params.id)));

@@ -7,6 +7,7 @@ import { maintenanceStatus } from '../../shared/maintenance-status.js';
 import { currentPages } from './current-page.js';
 import { activeApps, requestChecks, requestPublish } from './checks.js';
 import { enqueueMaintenance, changeLimit } from './control.js';
+import { canOpenAnyway } from './state.js';
 
 export const maintenanceControlRoutes = express.Router();
 const MINUTE_MS = 60_000, SLOW_DOWN = 'Too many requests. Try again in a minute.', publishes = userRateLimit('maintenance-publish', 10, MINUTE_MS, SLOW_DOWN);
@@ -15,7 +16,7 @@ const checks = userRateLimit('maintenance-check', 12, MINUTE_MS, SLOW_DOWN), set
 const notFound = () => Object.assign(new Error('App not found.'), { status: 404 });
 const minutes = z.number().int().min(5).max(1440).nullable();
 const chosenApps = z.object({ siteIds: z.array(z.uuid()).min(1).max(500).optional() }).strict();
-const switchBody = z.object({ enabled: z.boolean(), limitMinutes: minutes.optional(), publishFirst: z.boolean().optional() }).strict();
+const switchBody = z.object({ enabled: z.boolean(), limitMinutes: minutes.optional(), publishFirst: z.boolean().optional(), openAnyway: z.literal(true).optional() }).strict().refine(body => !body.enabled || !body.openAnyway, 'openAnyway is only for turning maintenance off.');
 const limitBody = z.object({ limitMinutes: minutes }).strict();
 const appId = req => (db.prepare('SELECT id FROM sites WHERE id=?').get(req.params.id) ?? (() => { throw notFound(); })()).id;
 function siteIdsOf(req) {
@@ -42,7 +43,7 @@ function appView(site, row, current, admin) {
     siteId: site.id, name: site.name, status, oldDesign, lastKnown, onSince: row?.on_since ?? null, holder: row?.holder ?? null, checkedAt: row?.checked_at ?? null, triedAt: row?.tried_at ?? null, checkError: row?.check_error ?? null,
     limitMinutes: row?.limit_minutes ?? null, endsAt: row?.ends_at ?? null, endTries: row?.end_tries ?? 0, nextTryAt: row?.next_try_at ?? null, endError: row?.end_error === 'not_due' ? null : row?.end_error ?? null,
     request: row?.request ?? null, requestedAt: row?.requested_at ?? null, publishedAt: row?.published_at ?? null, publishError: row?.publish_error ?? null, setupError: row?.setup_error ?? null,
-    canSetUp: admin && !isStatic, job: job && { id: job.id, action: job.action, status: job.status }, waiting: waitingFor(job) ?? (attention && Date.parse(row.ends_at) <= Date.now() ? 'attention' : null),
+    nextCheckAt: row?.next_check_at ?? null, canOpenAnyway: row?.is_on !== 0 && canOpenAnyway(site.id), canSetUp: admin && !isStatic, job: job && { id: job.id, action: job.action, status: job.status }, waiting: waitingFor(job) ?? (attention && Date.parse(row.ends_at) <= Date.now() ? 'attention' : null),
   };
 }
 maintenanceControlRoutes.get('/maintenance/apps', async (req, res) => {

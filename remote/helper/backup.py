@@ -24,7 +24,7 @@ from .incremental import (
 from .net import (
     ProbePolicyError, certificate_facts, health, probe_url, public_probe, restart_reason, skip_refused_probes)
 from .maintenance import (
-    MAINTENANCE_NOT_SET_UP, MaintenanceOptional, adopt_maintenance, maintenance)
+    MAINTENANCE_NOT_SET_UP, MaintenanceOptional, adopt_maintenance, hold_seconds, maintenance)
 from .discovery import (
     hardening_report, nginx_sites, temporary_mounts)
 from .restore_gaps import (
@@ -611,7 +611,7 @@ def capture(req,output=None):
     cfg['_runningContainers']=running
     cfg['_serviceContracts']=plan['services']
     if output is not None:cfg['_directDelivery']=True
-    if req.get('ownerHold') is True:adopt_maintenance(cfg)
+    if req.get('ownerHold') is True:adopt_maintenance(cfg,hold_seconds(req))
     atomic_json(root/'recovery-plan.json',{'running':running,'containers':[c['Id'] for c in cs]})
     atomic_json(root/'boot-recovery.json',{'version':1,'bootId':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'running':running,'identities':{c['Id']:c['Image'] for c in cs},'config':cfg})
     stop_timeout=int(cfg.get('stopTimeout',60))

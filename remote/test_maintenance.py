@@ -122,6 +122,23 @@ class WhoOwnsTheFlag(MaintenanceCase):
         app={'id':SITE,'config':self.config(),'ownerHold':True}
         self.flag.touch();self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['holder'],'job')
         self.age(300);self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['holder'],'manual')
+    def test_a_flag_that_is_younger_than_the_upgrade_is_never_taken_over(self):
+        app={'id':SITE,'config':self.config(),'ownerHold':True,'holdSeconds':3600}
+        self.flag.touch();self.age(600);self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['holder'],'job')
+        self.age(3700);self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['holder'],'manual')
+    def capture_until_the_app_would_stop(self,**request):
+        class Reached(Exception):pass
+        cfg={**self.config(),'cleanShutdownConfirmed':True,'stagingRoot':str(self.base/'staging')};job=str(uuid.uuid4());container={'Id':'web','Image':'image','State':{'Running':True},'Mounts':[],'SizeRw':0}
+        with patch('helper.preflight',return_value=[container]),patch('helper.backup_plan',return_value={'fingerprint':'plan','services':[],'restartOrder':['web']}),patch('helper.online_sqlite_checks'),\
+             patch('helper.create_staging_root',side_effect=lambda path:pathlib.Path(path).mkdir(parents=True)),patch('helper.docker',return_value=b'[]'),patch('helper.mount_exclusions',return_value={}),\
+             patch('helper.shutil.disk_usage',return_value=type('Usage',(),{'free':1<<50})()),patch('helper.atomic_json',side_effect=Reached),self.assertRaises(Reached):
+            helper.capture({'config':cfg,'job':job,'planFingerprint':'plan',**request})
+    def test_the_first_backup_after_the_upgrade_takes_a_page_over_before_it_stops_the_app(self):
+        self.flag.touch();before=self.age(7200)
+        self.capture_until_the_app_would_stop();self.assertEqual(self.flag.read_bytes(),b'')
+        self.capture_until_the_app_would_stop(ownerHold=True,holdSeconds=7300);self.assertEqual(self.flag.read_bytes(),b'','a flag made after the upgrade is a job\'s')
+        self.capture_until_the_app_would_stop(ownerHold=True,holdSeconds=60);self.assertEqual((self.flag.read_bytes(),self.flag.stat().st_mtime_ns),(b'manual',before))
+        self.backup();self.assertTrue(self.flag.exists())
     def test_a_check_without_a_recorded_person_takes_nothing_over(self):
         self.flag.touch();self.age(86400)
         self.assertEqual(self.op('maintenance-sync',apps=[{'id':SITE,'config':self.config()}])['apps'][0]['holder'],'job')
@@ -187,6 +204,21 @@ class TurningOnAndOff(MaintenanceCase):
     def test_a_busy_app_changes_nothing(self):
         with patch('helper.heal_lock',return_value=None),patch('helper.time.sleep'),patch('helper.time.monotonic',side_effect=range(0,1000,20)):self.assertEqual(self.person(True)['code'],'busy')
         self.assertFalse(self.flag.exists())
+    def test_off_can_skip_the_checks_only_when_it_is_asked_to(self):
+        self.person(True);self.healthy=False;self.public=(502,b'bad gateway')
+        self.assertEqual((self.person(False)['code'],self.flag.exists()),('unhealthy',True))
+        self.assertEqual((self.person(False,openAnyway='yes')['code'],self.flag.exists()),('unhealthy',True))
+        result=self.person(False,openAnyway=True);self.assertEqual((result['code'],result['on'],self.flag.exists()),(None,False,False))
+    def test_a_container_that_is_gone_is_a_failed_check_and_never_blocks_opening_anyway(self):
+        self.person(True)
+        with patch('helper.health',side_effect=RuntimeError('No such object: shop')):
+            self.assertEqual((self.person(False)['code'],self.flag.exists()),('unhealthy',True))
+            self.assertEqual((self.person(False,openAnyway=True)['code'],self.flag.exists()),(None,False))
+    def test_a_timed_end_and_a_backup_never_skip_the_checks(self):
+        self.person(True);self.healthy=False;waits=[]
+        with patch('helper.time.sleep',side_effect=waits.append),patch('helper.time.monotonic',side_effect=lambda:len(waits)*2.0):self.assertEqual(self.person(False,dueSeconds=0,openAnyway=True)['code'],'unhealthy')
+        self.flag.write_bytes(b'')
+        with self.assertRaisesRegex(ValueError,'Health probe failed'):helper.maintenance(self.config(),False)
     def test_a_helper_user_without_the_lock_folder_can_still_switch(self):
         with patch('helper.heal_lock',side_effect=PermissionError(13,'denied')):self.assertIsNone(self.person(True)['code'])
 
@@ -247,6 +279,28 @@ class CheckAndPublish(MaintenanceCase):
         page=PAGE+b'new';sha=hashlib.sha256(page).hexdigest();app,directory=self.app('shop',page=sha);(directory/'enabled').write_bytes(b'manual')
         result=self.op('maintenance-sync',apps=[app],pages={sha:base64.b64encode(page).decode()})['apps'][0]
         self.assertEqual((result['on'],result['holder'],(directory/'enabled').read_bytes()),(True,'manual',b'manual'))
+    def test_an_app_that_is_being_switched_is_busy_and_only_that_app(self):
+        page=PAGE+b'new';sha=hashlib.sha256(page).hexdigest();held,first=self.app('held',page=sha);free,second=self.app('free',page=sha)
+        with patch('helper.heal_lock',side_effect=lambda site:None if site=='held' else True):result={app['id']:app for app in self.op('maintenance-sync',apps=[held,free],pages={sha:base64.b64encode(page).decode()})['apps']}
+        self.assertEqual(result['held'],{'id':'held','published':False,'code':'busy'});self.assertEqual((first/'maintenance.html').read_bytes(),PAGE)
+        self.assertEqual((result['free']['code'],(second/'maintenance.html').read_bytes()),(None,page))
+    @unittest.skipIf(os.name=='nt','file locks need Linux')
+    def test_a_check_during_off_waits_for_the_real_lock_and_frees_its_own(self):
+        import fcntl
+        self.person(True);root=self.base/'locks';root.mkdir();app={'id':SITE,'config':self.config()};seen=[]
+        def lock(site):
+            handle=open(root/site,'a')
+            try:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:handle.close();return None
+            return handle
+        def probe(m,domains=()):
+            stream=io.StringIO()
+            with patch.object(helper,'EVENT_STREAM',stream):helper.sync_maintenance({'apps':[app]})
+            seen.append(json.loads(stream.getvalue())['result']['apps'][0]);return (502,b'bad gateway')
+        with patch('helper.heal_lock',side_effect=lock):
+            with patch('helper.public_probe',side_effect=probe):self.assertEqual(self.person(False)['code'],'public_check')
+            self.assertEqual(seen,[{'id':SITE,'published':False,'code':'busy'}])
+            for _ in range(2):self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['holder'],'manual')
     def test_an_unreadable_flag_is_not_reported_as_a_known_state(self):
         app,_=self.app('shop');(self.base/'shop'/'enabled').touch()
         with patch('helper.maintenance_holder',return_value='unknown'):self.assertEqual(self.op('maintenance-sync',apps=[app])['apps'][0]['code'],'unreadable')

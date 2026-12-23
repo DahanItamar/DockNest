@@ -3,7 +3,7 @@ import { transport, siteInfo, movingSite, editingSite } from '../engine.js';
 import { currentPage } from './current-page.js';
 import { requireNoDeploymentHold, deploymentHeld } from '../deployment-hold.js';
 import { CLAIMABLE_MAINTENANCE_SQL } from '../job-claim.js';
-import { END_TRIES_MINUTES, MAX_END_TRIES, MAINTENANCE_ACTIVE, maintenanceClock, iso, stateOf, ensureState, requestCheck, recordState, recordFailure, setLimit, failureCode, ownerHold } from './state.js';
+import { END_TRIES_MINUTES, MAX_END_TRIES, QUIET_BUSY_TRIES, MAINTENANCE_ACTIVE, maintenanceClock, iso, stateOf, ensureState, requestCheck, recordState, recordFailure, setLimit, startTurningOn, undoTurningOn, canOpenAnyway, failureCode } from './state.js';
 
 const CALL_MS = 240_000, JOBS_AT_ONCE = 3, HOUR_MS = 3600_000;
 const conflict = message => Object.assign(new Error(message), { status: 409 });
@@ -17,7 +17,7 @@ export const REFUSED = Object.freeze({
   attention: 'A job of this app needs attention first. See Jobs.',
   on: 'Maintenance is already on.',
   off: 'Maintenance is not on.',
-  turnOff: 'Turn maintenance off first.',
+  anyway: 'Turn maintenance off first. You can open the app anyway only after that failed on its checks.',
 });
 const OUTCOMES = Object.freeze({
   on: {
@@ -57,7 +57,7 @@ export function refuseBusyApp(siteId) {
   if (movingSite(siteId)) throw conflict(REFUSED.moving);
   if (editingSite(siteId)) throw conflict(REFUSED.editing);
 }
-export function enqueueMaintenance(siteId, { enabled, limitMinutes = null, publishFirst = false }, actor) {
+export function enqueueMaintenance(siteId, { enabled, limitMinutes = null, publishFirst = false, openAnyway = false }, actor) {
   if (siteInfo(siteId).site.config.kind === 'static') throw Object.assign(new Error(REFUSED.static), { status: 400 });
   let stale = false;
   try {
@@ -71,7 +71,8 @@ export function enqueueMaintenance(siteId, { enabled, limitMinutes = null, publi
         if (!row.check_error && row.is_on === 1 && row.holder === 'manual') { stale = true; throw conflict(REFUSED.on); }
         if (!row.check_error && row.ready === 0) { stale = true; throw conflict(REFUSED.setUp); }
       }
-      return { id: insertJob(siteId, enabled ? 'on' : 'off', enabled ? { limitMinutes, publishFirst, actor } : { actor }) };
+      if (openAnyway && !canOpenAnyway(siteId)) throw conflict(REFUSED.anyway);
+      return { id: insertJob(siteId, enabled ? 'on' : 'off', enabled ? { limitMinutes, publishFirst, actor } : { ...(openAnyway ? { openAnyway } : {}), actor }) };
     });
   } catch (error) { if (stale) requestCheck(siteId, actor); throw error; }
 }
@@ -82,12 +83,22 @@ export function changeLimit(siteId, limitMinutes, actor) {
     const row = stateOf(siteId);
     if (row?.is_on !== 1 || row.holder !== 'manual') throw conflict(REFUSED.off);
     db.prepare("UPDATE jobs SET status='completed',stage='skipped',finished_at=? WHERE site_id=? AND status='maintenance_queued' AND json_extract(details,'$.action')='end'").run(iso(maintenanceClock.now()), siteId);
-    setLimit(siteId, limitMinutes, maintenanceClock.now());
+    setLimit(siteId, limitMinutes);
     audit(actor, 'maintenance.limit', siteId, { limitMinutes });
   });
   return stateOf(siteId);
 }
 
+function alertUnconfirmedLimits(nowMs) {
+  for (const row of db.prepare("SELECT * FROM maintenance_state WHERE limit_minutes IS NOT NULL AND limit_from IS NOT NULL AND ends_at IS NULL AND alerted_at IS NULL AND check_tries>=3").all()) {
+    const dueMs = Date.parse(row.limit_from) + row.limit_minutes * 60_000;
+    if (nowMs < dueMs || Date.parse(row.tried_at) < dueMs || db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(row.site_id)) continue;
+    transaction(() => {
+      db.prepare('UPDATE maintenance_state SET alerted_at=? WHERE site_id=?').run(iso(nowMs), row.site_id);
+      audit('worker', 'maintenance.end_failed', row.site_id, { code: 'unconfirmed', first: true });
+    });
+  }
+}
 function keepClocksHonest(nowMs) {
   for (const row of db.prepare('SELECT * FROM maintenance_state WHERE ends_at IS NOT NULL AND limit_minutes IS NOT NULL').all()) {
     const limitMs = row.limit_minutes * 60_000;
@@ -98,6 +109,7 @@ function keepClocksHonest(nowMs) {
 export function queueDueEnds(nowMs = maintenanceClock.now()) {
   if (deploymentHeld(db)) return 0;
   keepClocksHonest(nowMs);
+  alertUnconfirmedLimits(nowMs);
   let queued = 0;
   const due = db.prepare(`SELECT m.site_id FROM maintenance_state m WHERE m.ends_at<=? AND m.is_on=1 AND m.holder='manual' AND m.end_tries<${MAX_END_TRIES} AND (m.next_try_at IS NULL OR m.next_try_at<=?)
     AND m.site_id NOT IN (SELECT site_id FROM site_archives) AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.site_id=m.site_id AND (j.status IN ${MAINTENANCE_ACTIVE} OR j.status='recovery_required')) ORDER BY m.ends_at`).all(iso(nowMs), iso(nowMs));
@@ -127,26 +139,30 @@ export async function executeMaintenance(job) {
   try {
     const { site, server } = siteInfo(siteId), request = { operation: 'maintenance', siteKey: siteId, config: site.config, enabled: action === 'on' };
     if (action === 'on') {
-      setLimit(siteId, details.limitMinutes ?? null, null);
+      startTurningOn(siteId, details.limitMinutes ?? null);
       if (details.publishFirst) { published = await currentPage(siteId); Object.assign(request, { page: published.html.toString('base64'), pageSha256: published.sha256 }); }
     }
-    if (action === 'end') Object.assign(request, { dueSeconds: dueSeconds(row), ownerHold: ownerHold(siteId), ...(row.end_error === 'not_due' ? { ignoreAge: true } : {}) });
+    if (action === 'end') Object.assign(request, { dueSeconds: dueSeconds(row), ...(row.end_error === 'not_due' ? { ignoreAge: true } : {}) });
+    if (action === 'off' && details.openAnyway) request.openAnyway = true;
     result = await transport.remote(server, request, () => {}, () => {}, { signal: AbortSignal.timeout(CALL_MS) });
     code = typeof result?.code === 'string' ? result.code : null;
     if (!code && (result?.on === true) !== (action === 'on')) code = 'other';
   } catch (error) { code = failureCode(error); }
   transaction(() => {
     if (!hasOwnJob(job.id)) return;
-    if (result && typeof result.on === 'boolean') recordState(siteId, result); else { recordFailure(siteId, code); requestCheck(siteId); }
+    const lost = typeof result?.on !== 'boolean', busy = !lost && code === 'busy';
+    if (lost) recordFailure(siteId, code);
+    if (lost || busy) requestCheck(siteId); else recordState(siteId, result);
+    if (action === 'on' && code && (busy || (lost ? !details.limitMinutes && row.is_on === 1 && row.holder === 'manual' : stateOf(siteId).is_on === 1))) undoTurningOn(row);
     if (action === 'end') return finishEnd(job, row, result, code);
     if (code) {
-      if (action === 'on' && row.is_on === 1 && row.holder === 'manual' && stateOf(siteId).is_on === 1) db.prepare('UPDATE maintenance_state SET limit_minutes=?,ends_at=? WHERE site_id=?').run(row.limit_minutes, row.ends_at, siteId);
       finish(job, 'failed', 'failed', outcome(action, code), code);
       return;
     }
     if (published) db.prepare('UPDATE maintenance_state SET published_at=?,publish_error=NULL WHERE site_id=?').run(iso(maintenanceClock.now()), siteId);
     finish(job, 'completed', 'completed');
     audit(details.actor ?? 'worker', 'maintenance.set', siteId, action === 'on' ? { enabled: true, limitMinutes: details.limitMinutes ?? null } : { enabled: false });
+    if (details.openAnyway) audit(details.actor ?? 'worker', 'maintenance.opened_anyway', siteId);
   });
 }
 const hasOwnJob = jobId => Boolean(db.prepare("SELECT 1 FROM jobs WHERE id=? AND status='maintenance_running'").get(jobId));
@@ -166,8 +182,13 @@ function finishEnd(job, before, result, code) {
     finish(job, 'completed', 'skipped', null, code);
     return;
   }
+  if (code === 'busy' && before.busy_tries < QUIET_BUSY_TRIES) {
+    db.prepare('UPDATE maintenance_state SET busy_tries=busy_tries+1,next_try_at=? WHERE site_id=?').run(iso(nowMs + 60_000), siteId);
+    finish(job, 'completed', 'skipped', null, code);
+    return;
+  }
   const reason = ['unhealthy', 'unreachable', 'public_check'].includes(code) ? code : 'other', tries = before.end_tries + 1, wait = END_TRIES_MINUTES[tries - 1];
-  db.prepare('UPDATE maintenance_state SET end_tries=?,next_try_at=?,end_error=?,alerted_at=COALESCE(alerted_at,?) WHERE site_id=?').run(tries, wait ? iso(nowMs + wait * 60_000) : null, reason, iso(nowMs), siteId);
+  db.prepare('UPDATE maintenance_state SET end_tries=?,busy_tries=0,next_try_at=?,end_error=?,alerted_at=COALESCE(alerted_at,?) WHERE site_id=?').run(tries, wait ? iso(nowMs + wait * 60_000) : null, reason, iso(nowMs), siteId);
   finish(job, 'failed', 'failed', outcome('end', code), reason);
   audit('worker', 'maintenance.end_failed', siteId, { code: reason, try: tries, ...(before.alerted_at ? {} : { first: true }) });
 }

@@ -9,6 +9,8 @@ const { app, db, engine, state, calls, hosts, hooks, addApp, settle, jobs, addJo
 const listener = await listenAllowed(app); test.after(() => listener.close());
 const base = `http://127.0.0.1:${listener.address().port}/api`;
 const admin = f.user('admin'), operator = f.user('operator');
+const BEFORE_CHANGE = 'Turn maintenance off first. If the app does not pass its checks, you can then open it anyway.', BEFORE_MOVE = BEFORE_CHANGE + ' If its server cannot be reached, confirm that the maintenance page may still be showing there.';
+const BEFORE_REMOVE = BEFORE_CHANGE + ' If its server cannot be reached, you can remove the app after you confirm that the maintenance page may still be showing there.', ANYWAY_LATER = 'Turn maintenance off first. You can open the app anyway only after that failed on its checks.';
 const send = async (who, method, route, body) => {
   const response = await fetch(base + route, { method, headers: who.headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), text = await response.text();
   assert.doesNotMatch(text, /192\.0\.2|ETIMEDOUT|\/var\/lib\/docknest\/maintenance|\/opt\/shop/, route + ' names no address or folder');
@@ -102,12 +104,41 @@ test('an app cannot be removed, or moved to another server, domain or folder whi
   await send(admin, 'POST', `/sites/${siteId}/maintenance`, { enabled: true });
   assert.equal((await send(admin, 'PATCH', '/sites/' + siteId, body())).status, 409, 'not while it is being switched'); assert.equal((await send(admin, 'DELETE', '/sites/' + siteId)).status, 409);
   await settle();
-  for (const change of [body({ serverId: other }), body({}, { domains: ['new.example.invalid'] }), body({}, { maintenance: { ...saved.maintenance, directory: '/var/lib/docknest/maintenance/other' } }), body({}, { kind: 'static', documentRoot: '/var/www/shop', containers: [], composeFiles: [] })]) assert.deepEqual(await send(admin, 'PATCH', '/sites/' + siteId, change), { status: 409, body: { error: 'Turn maintenance off first.' } });
-  assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId), { status: 409, body: { error: 'Turn maintenance off first.' } });
+  for (const change of [body({ serverId: other }), body({}, { domains: ['new.example.invalid'] }), body({}, { maintenance: { ...saved.maintenance, directory: '/var/lib/docknest/maintenance/other' } }), body({}, { kind: 'static', documentRoot: '/var/www/shop', containers: [], composeFiles: [] })]) assert.deepEqual(await send(admin, 'PATCH', '/sites/' + siteId, { ...change, maintenancePageMayStay: true }), { status: 409, body: { code: 'maintenance_on', serverUnreachable: false, error: change.serverId === other ? BEFORE_MOVE : BEFORE_CHANGE } });
+  assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, { maintenancePageMayStay: true }), { status: 409, body: { code: 'maintenance_on', serverUnreachable: false, error: BEFORE_REMOVE } });
   const allowed = await fetch(base + '/sites/' + siteId, { method: 'PATCH', headers: admin.headers, body: JSON.stringify(body({ name: 'Held again' })) }); assert.equal(allowed.status, 200, 'a wrong health address can still be corrected');
   assert.equal(state.stateOf(siteId).request, 'check');
   host.down = true; wait(1); await settle();
-  assert.equal(state.stateOf(siteId).check_error, 'unreachable'); assert.equal((await send(admin, 'DELETE', '/sites/' + siteId)).status, 200, 'a server that is gone does not hold the app for ever');
+  assert.equal(state.stateOf(siteId).check_error, 'unreachable'); 
+  assert.equal((await send(admin, 'PATCH', '/sites/' + siteId, { ...body({}, { domains: ['new.example.invalid'] }), maintenancePageMayStay: true })).status, 409, 'a domain can wait for its server');
+  for (const wrong of [undefined, {}, { maintenancePageMayStay: 'yes' }]) assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, wrong), { status: 409, body: { code: 'maintenance_on', serverUnreachable: true, error: BEFORE_REMOVE } });
+  assert.equal(db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(siteId), undefined);
+  assert.deepEqual(await send(admin, 'DELETE', '/sites/' + siteId, { maintenancePageMayStay: true }), { status: 200, body: { id: siteId, removed: true, backupsPreserved: true, maintenancePageMayStay: true } }, 'a server that is gone does not hold the app for ever');
+  assert.deepEqual(audits('site.removed', siteId).at(-1).detail, { backupsPreserved: true, maintenancePageMayStay: true });
+});
+
+test('an app whose old server is gone can get another server once the person confirms that its page may stay', async () => {
+  const { siteId, host } = addApp({ name: 'Rescued' }), other = f.addServer('New'), saved = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config);
+  await send(admin, 'POST', `/sites/${siteId}/maintenance`, { enabled: true }); await settle(); host.down = true; await send(admin, 'POST', '/maintenance/check', { siteIds: [siteId] }); await settle();
+  const change = { serverId: other, name: 'Rescued', config: { ...saved, healthUrl: 'https://shop.example.invalid/health' } };
+  const refused = await send(admin, 'PATCH', '/sites/' + siteId, change); assert.deepEqual([refused.status, refused.body.error, refused.body.serverUnreachable], [409, BEFORE_MOVE, true]);
+  const moved = await fetch(base + '/sites/' + siteId, { method: 'PATCH', headers: admin.headers, body: JSON.stringify({ ...change, maintenancePageMayStay: true }) }); assert.equal(moved.status, 200); assert.equal((await moved.json()).maintenancePageMayStay, true);
+  assert.equal(audits('site.update', siteId).at(-1).detail.maintenancePageMayStay, true);
+});
+
+test('an app that cannot pass its checks can be opened anyway, only after its last Off failed on them, and with its own history entry', async () => {
+  const { siteId, host } = addApp({ name: 'Broken', healthy: false }), route = `/sites/${siteId}/maintenance`, anyway = { enabled: false, openAnyway: true };
+  assert.equal((await send(admin, 'POST', route, { enabled: true, openAnyway: true })).status, 400); assert.equal((await send(admin, 'POST', route, { enabled: false, openAnyway: false })).status, 400);
+  await send(admin, 'POST', route, { enabled: true, limitMinutes: 60 }); await settle();
+  const early = await send(admin, 'POST', route, anyway); assert.deepEqual([early.status, early.body.error], [409, ANYWAY_LATER]); assert.equal((await appOf(admin, siteId)).canOpenAnyway, false);
+  wait(61); await settle(); assert.equal(state.stateOf(siteId).end_error, 'unhealthy'); assert.equal((await send(admin, 'POST', route, anyway)).status, 409, 'a failed timed end is not a failed Off');
+  await send(admin, 'POST', route, { enabled: false }); await settle(); assert.equal(host.flag, 'manual'); assert.equal((await appOf(operator, siteId)).canOpenAnyway, true);
+  assert.ok([401, 403].includes((await fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(anyway) })).status));
+  assert.equal((await send(operator, 'POST', route, anyway)).status, 202); await settle();
+  assert.equal(host.flag, null); assert.equal(jobs(siteId).at(-1).status, 'completed'); assert.deepEqual(audits('maintenance.opened_anyway', siteId).map(row => row.actor), [operator.userId]); assert.equal((await appOf(admin, siteId)).canOpenAnyway, false);
+  assert.deepEqual(calls.filter(call => call.openAnyway).map(call => [call.siteKey, call.enabled, 'dueSeconds' in call]), [[siteId, false, false]], 'no other step ever skips the checks');
+  await send(admin, 'POST', route, { enabled: true }); await settle(); assert.equal((await send(admin, 'POST', route, anyway)).status, 409, 'an older failure does not count after a new On');
+  host.down = true; await send(admin, 'POST', route, { enabled: false }); await settle(); assert.equal((await send(admin, 'POST', route, anyway)).status, 409, 'a server that did not answer is not a failed check');
 });
 
 test('changing the server of an app starts with an unknown state there', async () => {

@@ -98,9 +98,9 @@ test('an answer for an app that moved to another server, was removed or was swit
 });
 
 test('a page that a job turned on during the upgrade is not taken over while the app works', async () => {
-  const { siteId } = addApp(); db.prepare("UPDATE maintenance_state SET owner_hold=1,request='check',tried_at=NULL WHERE site_id=?").run(siteId);
+  const { siteId } = addApp(), ask = db.prepare("UPDATE maintenance_state SET owner_hold=1,adopt_from=?,request='check',next_check_at=NULL WHERE site_id=?"); ask.run(f.at(), siteId);
   const working = addJob(siteId, 'running'); await checks.tickChecks(); assert.equal(syncs().at(-1).apps[0].ownerHold, undefined);
-  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(working); db.prepare("UPDATE maintenance_state SET owner_hold=1,request='check',tried_at=NULL WHERE site_id=?").run(siteId);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(working); ask.run(f.at(), siteId);
   await checks.tickChecks(); assert.equal(syncs().at(-1).apps[0].ownerHold, true);
 });
 

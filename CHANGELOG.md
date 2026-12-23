@@ -8,6 +8,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - Maintenance can end by itself: give it a time limit (5 minutes to 24 hours, through the API for now) when you turn it on. DockNest opens the app only when it is healthy. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
 - DockNest can put the maintenance page on all apps with one request, shows the result per app and can repeat only the ones that failed (through the API for now).
+- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them (through the API for now). The history names who did it.
 - New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 
 ### Fixed
@@ -16,7 +17,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Turning on maintenance for an app whose page is not set up is now refused with that reason. Before, DockNest said it was on while visitors still saw the app.
 - When the health address of an app shows the maintenance page itself, DockNest notices it while turning maintenance on and opens the app again. Before, maintenance could then never be turned off.
 - Turning maintenance on or off no longer keeps the browser waiting: it runs as a job of the app, and the Jobs page shows the result. It waits for a running backup of the same app and not for other apps. The history names the person who did it.
-- An app cannot be removed, moved, or given another server, domain or maintenance folder while its maintenance page is on. Before, the page could stay up for good.
+- An app cannot be removed, moved, or given another server, domain or maintenance folder while its maintenance page is on. Before, the page could stay up for good. When its server cannot be reached, you can remove the app or give it another server after you confirm that the page may still be showing on the old one.
+- When the server's answer to a maintenance change is lost, DockNest keeps asking until it knows whether the page is on. A time limit you gave still counts from when you turned maintenance on, and you get one alert if DockNest cannot find out in time.
 - Self-heal knows that an app is in maintenance from the real state on the server, not from the last button press.
 - Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.
 - When starting an app on its new server fails, DockNest first stops the new copy, then starts the old app, then removes the copy. An unrelated job or problem on the new server no longer keeps the app offline. If the copy was never started, the old app starts at once.

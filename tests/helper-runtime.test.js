@@ -142,6 +142,13 @@ test('a backup call mounts the app folders and the staging base, and refuses a s
   await assert.rejects(computeRuntimeMounts({ server: nasServer, request, run: async () => ({ code: 1, stdout: '' }), identity: 'sudo', nasKind: 'truenas' }), MountRefused, 'Docker failing means no guess');
 });
 
+test('a maintenance check mounts the page folder of every app, skips refused folders and asks Docker for nothing', async () => {
+  const app = directory => ({ id: directory, config: { stagingRoot: '/mnt/tank/.docknest', maintenance: { directory } } }), inspected = [], run = mountRunner([]);
+  const request = { operation: 'maintenance-sync', apps: [app('/mnt/tank/pages/a'), app('/mnt/tank/pages/b'), app('/etc/pages'), null, { id: 'bare' }] };
+  const mounts = await computeRuntimeMounts({ server: nasServer, request, run: async argv => { if (argv.includes('docker')) inspected.push(argv); return run(argv); }, identity: 'sudo', nasKind: 'truenas' });
+  assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/pages/a', '/mnt/tank/pages/b']); assert.deepEqual(inspected, []);
+});
+
 test('a looking call skips what the deny-list refuses; names that are not container names are dropped', async () => {
   const mounts = await computeRuntimeMounts({ server: nasServer, request: { operation: 'discover' }, run: mountRunner(['/etc/nginx', '/mnt/tank/apps/a'], ['a'.repeat(64)]), identity: 'sudo', nasKind: 'truenas' });
   assert.deepEqual(mounts, ['/mnt/tank/.docknest', '/mnt/tank/apps/a']);
