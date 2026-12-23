@@ -14,7 +14,7 @@ from .move import (
 class MaintenanceOptional(ValueError):pass
 MAINTENANCE_NOT_SET_UP='The maintenance page is not set up for this app, so visitors may see an error for the few seconds its containers are stopped.'
 MAINTENANCE_OWNER=b'manual'
-MAINTENANCE_PAGE_LIMIT=256*1024
+MAINTENANCE_PAGE_LIMIT=512*1024
 MAINTENANCE_ADOPT_AGE=120
 MAINTENANCE_SYNC_APPS=100
 class MaintenanceProblem(ValueError):

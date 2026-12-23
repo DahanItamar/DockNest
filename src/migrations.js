@@ -228,6 +228,10 @@ CREATE TABLE IF NOT EXISTS maintenance_logos (sha256 TEXT PRIMARY KEY CHECK (len
 CREATE TABLE IF NOT EXISTS maintenance_designs (id TEXT PRIMARY KEY,client_id TEXT UNIQUE REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT UNIQUE REFERENCES sites(id) ON DELETE CASCADE,design TEXT NOT NULL,logo_sha256 TEXT REFERENCES maintenance_logos(sha256),updated_at TEXT NOT NULL,CHECK ((client_id IS NULL) <> (site_id IS NULL)));
 CREATE INDEX IF NOT EXISTS maintenance_designs_logo ON maintenance_designs(logo_sha256);
 `;
+export const maintenanceCustomSchema = `
+CREATE TABLE IF NOT EXISTS maintenance_custom (id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,kind TEXT NOT NULL CHECK (kind IN ('blocks','html')),base TEXT NOT NULL,look TEXT NOT NULL CHECK (length(CAST(look AS BLOB)) <= 245760),picture_sha256 TEXT REFERENCES maintenance_logos(sha256),revision INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS maintenance_custom_picture ON maintenance_custom(picture_sha256);
+`;
 export const clientReportsSchema = `
 CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),agency TEXT CHECK (agency IS NULL OR length(agency) <= 80),contact TEXT CHECK (contact IS NULL OR length(contact) <= 120),accent TEXT CHECK (accent IS NULL OR length(accent) <= 32),include TEXT NOT NULL DEFAULT '{}' CHECK (length(include) <= 512),schedule_enabled INTEGER NOT NULL DEFAULT 0 CHECK (schedule_enabled IN (0,1)),timezone TEXT NOT NULL DEFAULT 'UTC',connection_id TEXT REFERENCES connections(id) ON DELETE SET NULL,recipients TEXT NOT NULL DEFAULT '[]' CHECK (length(recipients) <= 1024),next_due_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS client_apps (client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,PRIMARY KEY (client_id,site_id));
@@ -477,6 +481,7 @@ export const migrations = [
   { version: 39, name: 'verification-history-indexes', compatible: true, up: db => db.exec(verificationHistoryIndexes) },
   { version: 40, name: 'maintenance-state', compatible: true, up: maintenanceState },
   { version: 41, name: 'maintenance-designs', compatible: true, up: db => db.exec(maintenanceDesignsSchema) },
+  { version: 42, name: 'maintenance-custom', compatible: true, up: db => db.exec(maintenanceCustomSchema) },
 ];
 export const schemaVersion = migrations.at(-1).version;
 export const snapshotsKept = 5;

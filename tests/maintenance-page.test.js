@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { MAINTENANCE_THEMES, MAINTENANCE_LIMITS, maintenanceDefaults, maintenanceDefaultText, maintenanceDesign, maintenanceEmail, maintenancePhone, maintenanceStatusUrl, normalizeMaintenance, storedMaintenance } from '../shared/maintenance-design.js';
+import { MAINTENANCE_GALLERY, MAINTENANCE_THEMES, MAINTENANCE_LIMITS, maintenanceDefaults, maintenanceDefaultText, maintenanceDesign, maintenanceEmail, maintenancePhone, maintenanceStatusUrl, normalizeMaintenance, storedMaintenance } from '../shared/maintenance-design.js';
 import { renderMaintenancePage, writingOf } from '../shared/maintenance-page.js';
-import { contrastRatio, maintenancePalette } from '../shared/maintenance-colors.js';
+import { contrastRatio, maintenancePalette, readableGradient } from '../shared/maintenance-colors.js';
+import { BACKGROUND_CHOICES, CUSTOM_LIMITS, DESIGN_FILE_MESSAGES, LOOK_CHOICES, MAINTENANCE_BLOCKS, SHADE_STRENGTH, freeName, lookProblem, maintenanceLook, readDesignFile, startingLook, writeDesignFile } from '../shared/maintenance-look.js';
 
 const LOGO = 'a'.repeat(64);
 const full = { ...maintenanceDefaults, businessName: 'Harbor Lane Bakery', logo: LOGO, email: 'hello@example.com', phone: '+1 555 0100', statusUrl: 'https://status.example.com/' };
@@ -32,7 +33,7 @@ test('a damaged saved design falls back to the default, whatever type sits in a 
 
 test('version 3.0.11 can still read the shared design, and a save there is read back with the newer text', () => {
   const release3011 = value => ({ title: typeof value.title === 'string' && value.title.trim() ? value.title.slice(0, 150) : 'default', message: typeof value.message === 'string' && value.message.trim() ? value.message.slice(0, 1000) : 'default', color: /^#[0-9a-f]{6}$/i.test(value.color || '') ? value.color : 'default', layout: ['studio', 'editorial', 'compact'].includes(value.layout) ? value.layout : 'default', theme: 'light', typeScale: ['balanced', 'bold'].includes(value.typeScale) ? value.typeScale : 'default' });
-  const layouts = { split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact' };
+  const layouts = { split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact', letter: 'compact', status: 'compact', terminal: 'compact' };
   everyTheme(template => {
     const design = { ...full, template, mode: 'dark' }, stored = JSON.parse(JSON.stringify(storedMaintenance(design)));
     assert.deepEqual(release3011(stored), { title: full.title, message: full.message, color: full.color, layout: layouts[template], theme: 'light', typeScale: template === 'bold' ? 'bold' : 'balanced' });
@@ -83,7 +84,7 @@ test('the published page asks no other server for anything and is found by the p
     const html = renderMaintenancePage({ ...full, template, mode: 'auto' }, { font: 'data:font/woff2;base64,AAAA', logo: 'data:image/png;base64,AAAA' });
     assert.ok(Buffer.from(html).subarray(0, 1024).includes('content="dbm-maintenance-v1"'));
     assert.deepEqual([...html.matchAll(/https?:\/\/[^"'\s<]+/g)].map(match => match[0]), ['https://status.example.com/', 'https://github.com/DahanItamar/DockNest']);
-    assert.deepEqual([...html.matchAll(/url\('([^']+)'\)/g)].map(match => match[1]), ['data:font/woff2;base64,AAAA']);
+    assert.deepEqual([...html.matchAll(/url\('([^']+)'\)/g)].map(match => match[1]), ['letter', 'terminal'].includes(template) ? [] : ['data:font/woff2;base64,AAAA']);
     assert.ok(!/@import|<link|<iframe|srcset/.test(html));
   });
 });
@@ -143,7 +144,7 @@ test('Light and Dark write one color set, Match device writes both', () => {
   assert.match(css('auto'), /:root\{color-scheme:light;[^}]+\}@media\(prefers-color-scheme:dark\)\{:root\{color-scheme:dark;/);
 });
 
-test('the plate behind the logo: automatic in dark and on Bold, or as chosen', () => {
+test('the plate behind the logo: automatic in dark and on Poster, or as chosen', () => {
   const plate = design => between(renderMaintenancePage({ ...full, ...design }), '--plate:', '}');
   assert.equal(plate({}), 'transparent;--plate-space:0');
   assert.equal(plate({ mode: 'dark' }), '#FFFFFF;--plate-space:8px'); assert.equal(plate({ template: 'bold' }), '#FFFFFF;--plate-space:8px');
@@ -189,7 +190,7 @@ test('the longest message is laid out quickly, whatever is repeated in it', () =
 test('Hebrew pages use the approved words, and each line keeps its own direction', () => {
   everyTheme(template => {
     const html = renderMaintenancePage({ ...full, template, title: 'נחזור בקרוב', message: 'אנחנו משדרגים.\nWe are upgrading.\n16:00' });
-    for (const text of ['האתר בתחזוקה', 'ניסיון חוזר', 'הדף בודק באופן אוטומטי אם האתר חזר לפעול.', 'תודה על הסבלנות.', 'דוא״ל', 'טלפון', 'עדכוני סטטוס', 'Powered by DockNest']) assert.ok(html.includes(text), template + ' ' + text);
+    for (const text of [...(template === 'minimal' ? [] : ['האתר בתחזוקה', 'תודה על הסבלנות.']), 'ניסיון חוזר', 'הדף בודק באופן אוטומטי אם האתר חזר לפעול.', 'דוא״ל', 'טלפון', 'עדכוני סטטוס', 'Powered by DockNest']) assert.ok(html.includes(text), template + ' ' + text);
     for (const text of ['Try again', 'Maintenance in progress', 'Thank you', '>Email<', '>Phone<']) assert.ok(!html.includes(text), template + ' ' + text);
     assert.ok(html.includes('<h1 dir="rtl">נחזור בקרוב</h1>') && html.includes('<span dir="rtl">אנחנו משדרגים.</span><span dir="ltr" lang="en">We are upgrading.</span><span dir="rtl">16:00</span>'));
     assert.ok(html.includes('<span class="name" dir="ltr" lang="en">Harbor Lane Bakery</span>'));
@@ -224,8 +225,116 @@ test('only the chosen theme and no old text is in the page', () => {
   assert.ok(Buffer.byteLength(longest) < 24_000, String(Buffer.byteLength(longest)));
 });
 
-const GOLDEN = { split: '683d767499883a04', centered: 'c786323f2ccfbde2', minimal: '3b9d6788c3d51b8f', business: '6944384bfcb0b0c4', bold: '01a4f7789c661663' };
+const GOLDEN = { business: '6944384bfcb0b0c4', bold: '01a4f7789c661663', centered: 'eddcdbe055020996', letter: 'f05d1cc351fd00d1', status: 'a27f0d162e872280', terminal: '20a4fec9931a0476', split: '683d767499883a04', minimal: 'fb61253871a2a7a3' };
 test('a change of the page is deliberate: every published page then shows as an old design', () => {
   const hash = template => createHash('sha256').update(renderMaintenancePage({ ...full, template, mode: 'auto' })).digest('hex').slice(0, 16);
   assert.deepEqual(Object.fromEntries(MAINTENANCE_THEMES.map(template => [template, hash(template)])), GOLDEN);
+});
+
+const PICTURE = 'b'.repeat(64), lookWith = (changes = {}) => ({ ...startingLook('split'), ...changes });
+const photo = (shade, strength = SHADE_STRENGTH[shade].min) => ({ type: 'picture', focus: 'center', shade, strength });
+const gradient = (from, to, direction = 'down') => ({ type: 'gradient', from, to, direction });
+const own = (look, design = {}, options = {}) => renderMaintenancePage({ ...full, ...design }, { look, ...(look.background.type === 'picture' ? { picture: PICTURE } : {}), ...options });
+
+test('the gallery names all eight designs once', () => {
+  assert.deepEqual(MAINTENANCE_GALLERY.map(theme => theme.name), ['Notice', 'Poster', 'Door sign', 'Letter', 'Status board', 'Terminal', 'Split', 'Quiet']);
+  assert.deepEqual(MAINTENANCE_THEMES, MAINTENANCE_GALLERY.map(theme => theme.id)); assert.equal(new Set(MAINTENANCE_THEMES).size, 8);
+});
+
+test('no page shows a progress bar or a time to be back', () => {
+  for (const html of [...MAINTENANCE_THEMES.map(template => renderMaintenancePage({ ...full, template }, { until: '2026-12-23T18:00:00.000Z' })), own(lookWith(), {}, { until: '2026-12-23T18:00:00.000Z' })]) assert.ok(!/progress"|<progress|Expected back|2026|18:00/i.test(html));
+});
+
+test('a look of your own is a strict list of choices, and anything else is refused as a whole', () => {
+  everyTheme(theme => { assert.equal(lookProblem(startingLook(theme)), null, theme); assert.deepEqual(maintenanceLook(startingLook(theme)), startingLook(theme)); });
+  const wrong = [
+    [null, 'look'], [[], 'look'], ['x', 'look'], [{ ...lookWith(), css: 'x' }, 'look'], [lookWith({ layout: 'center}' }), 'layout'], [lookWith({ corners: undefined }), 'corners'], [lookWith({ font: ['modern'] }), 'font'], [lookWith({ size: 'constructor' }), 'size'],
+    ...[null, [], {}, { type: 'plain', color: '#000000' }, { type: '__proto__' }, { type: ['plain'] }, { type: 'color', color: 'red' }, { type: 'color', color: '#000000;}' }, { type: 'color', color: ['#000000'] }, { type: 'gradient', from: '#000000', to: '#FFFFFF', direction: '45deg' }, { type: 'gradient', from: '#000000', to: 'url(x)', direction: 'down' },
+      { ...photo('dark'), url: 'https://pictures.example.com/a.png' }, photo('dark', 54), photo('dark', 86), photo('light', 49), photo('dark', 60.5), photo('dark', '60'), { ...photo('dark'), focus: 'x' }].map(background => [lookWith({ background }), 'background']),
+    ...[null, [], lookWith().blocks.slice(1), [...lookWith().blocks, { id: 'title', shown: true }], lookWith().blocks.map(block => ({ ...block, id: 'title' })), lookWith().blocks.map(block => ({ ...block, html: 'x' })), lookWith().blocks.map(block => ({ ...block, shown: 1 })), ...['title', 'message'].map(id => lookWith().blocks.map(block => ({ ...block, shown: block.id !== id })))].map(blocks => [lookWith({ blocks }), 'blocks']),
+  ];
+  for (const [look, field] of wrong) { assert.equal(lookProblem(look), field, JSON.stringify(look)); assert.equal(maintenanceLook(look), null); assert.equal(renderMaintenancePage(full, { look }), renderMaintenancePage(full), 'the built-in design is used instead'); }
+  assert.equal(maintenanceLook(lookWith({ background: { type: 'color', color: '#abcdef' } })).background.color, '#ABCDEF');
+});
+
+test('blocks appear in the chosen order, a hidden one is not in the page, and Powered by always is', () => {
+  const marks = { logo: 'class="brand"', status: 'class="state"', title: '<h1 ', message: 'class="message"', art: 'class="picture"', button: 'class="action"', contact: 'class="contact"', closing: 'class="closing"' };
+  const order = html => Object.entries(marks).map(([id, mark]) => [html.indexOf(mark), id]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]).map(([, id]) => id);
+  for (const layout of ['center', 'side', 'bottom']) for (const blocks of [MAINTENANCE_BLOCKS, MAINTENANCE_BLOCKS.toReversed()]) assert.deepEqual(order(own(lookWith({ layout, blocks: blocks.map(id => ({ id, shown: true })) }))), [...blocks]);
+  for (const hidden of ['logo', 'status', 'art', 'button', 'contact', 'closing']) for (const layout of LOOK_CHOICES.layout) {
+    const html = own(lookWith({ layout, blocks: MAINTENANCE_BLOCKS.map(id => ({ id, shown: id !== hidden })) }));
+    assert.ok(!between(html, '<body', '</body>').includes(marks[hidden]), hidden + ' ' + layout); assert.equal(html.match(/Powered by DockNest/g).length, 1); assert.ok(html.indexOf('Powered by') > html.indexOf('</main>'));
+  }
+});
+
+test('hostile text, pictures and addresses cannot leave their place in a look of your own', () => {
+  const attack = '</style><script>x()</script>\'"><img src=x onerror=x()>', clean = tagsOf(own(lookWith({ background: photo('dark') }), { title: 'a', message: 'a', businessName: 'a' }));
+  assert.equal(tagsOf(own(lookWith({ background: photo('dark') }), { title: attack, message: attack, businessName: attack })), clean);
+  const urls = options => [...own(lookWith({ background: photo('dark') }), {}, options).matchAll(/url\('([^']*)'\)/g)].map(match => match[1]);
+  assert.deepEqual(urls({}), ['/fonts/Roboto-Latin.woff2', '/api/maintenance/logos/' + PICTURE]);
+  assert.deepEqual(urls({ pictureData: 'data:image/jpeg;base64,AAAA' }).at(-1), 'data:image/jpeg;base64,AAAA');
+  for (const bad of ["x') ;background:url('https://bad.example.com/", '../state', PICTURE + 'c', ['a']]) assert.deepEqual(urls({ picture: bad }), ['/fonts/Roboto-Latin.woff2'], String(bad));
+  for (const bad of ['https://bad.example.com/a.png', 'data:image/svg+xml;base64,AAAA', "data:image/png;base64,AAAA');x:url('y", 'data:text/html;base64,AAAA']) assert.deepEqual(urls({ pictureData: bad }), ['/fonts/Roboto-Latin.woff2'], bad);
+  assert.deepEqual([...renderMaintenancePage(full, { look: lookWith(), picture: PICTURE }).matchAll(/logos\/(\w+)/g)].map(match => match[1]), [LOGO], 'a picture is drawn only for a picture background');
+});
+
+const blend = (over, under, share) => '#' + [1, 3, 5].map(at => hex(Math.round(parseInt(under.slice(at, at + 2), 16) * (1 - share) + parseInt(over.slice(at, at + 2), 16) * share))).join('');
+const variables = text => Object.fromEntries([...text.matchAll(/--([a-z-]+):([^;}]+)/g)].map(match => [match[1], match[2]]));
+function backsOf(css, page) {
+  const stops = /-gradient\([^#]*?(#[0-9A-F]{6}),(#[0-9A-F]{6})\)/.exec(css), shade = /rgba\((\d+),\d+,\d+,([\d.]+)\)/.exec(css);
+  if (stops) return Array.from({ length: 33 }, (_, at) => blend(stops[2], stops[1], at / 32));
+  if (shade) return ['#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#808080', '#FFFF00'].map(color => blend(shade[1] === '0' ? '#000000' : '#FFFFFF', color, Number(shade[2])));
+  return [page];
+}
+test('text stays readable on every background, card, scheme and color, also over a picture', () => {
+  const few = ['#000000', '#FFFFFF', '#808080', '#767676', '#FFFF00', '#FF0000', '#00FF00', '#0000FF', '#5E35B1', '#0F766E', '#EEF2F6', '#111927'];
+  const backgrounds = [{ type: 'plain' }, { type: 'color', color: 'accent' }, ...few.map(color => ({ type: 'color', color })), ...few.flatMap((from, at) => few.slice(at + 1).filter((_to, next) => next % 3 === 0).map(to => gradient(from, to))), gradient('#FF0000', '#00FF00', 'center'), ...['dark', 'light'].flatMap(shade => [photo(shade), photo(shade, 85)])];
+  let checked = 0;
+  for (const background of backgrounds) for (const card of LOOK_CHOICES.card) for (const color of few) {
+    const css = between(own(lookWith({ background, card }), { color, mode: 'auto' }), '<style>', '</style>');
+    for (const [scheme, part] of [['light', css.slice(0, css.indexOf('@media(prefers-color-scheme'))], ['dark', css.slice(css.indexOf('@media(prefers-color-scheme'))]]) {
+      const page = variables(between(part, ':root{color-scheme', '}')), box = variables(between(part, '.box{', '}')), backs = backsOf(css, page.page), label = JSON.stringify([background, card, color, scheme]);
+      const inside = box.surface === 'transparent' ? backs : box.surface.length === 7 ? [box.surface] : backs.map(back => blend(box.surface.slice(0, 7), back, parseInt(box.surface.slice(7), 16) / 255));
+      for (const [set, on] of [[page, backs], [box, inside]]) for (const back of on) for (const text of [set.text, set.muted, set.title, set.detail]) if (contrastRatio(text, back) < 4.5) assert.fail(`${label} ${text} on ${back}`);
+      assert.ok(contrastRatio(box['button-text'], box.button) >= 4.5, label + ' button'); checked++;
+    }
+  }
+  assert.equal(checked, backgrounds.length * 3 * few.length * 2);
+});
+
+test('a gradient is made darker or lighter only when its text needs it, and the editor can say so', () => {
+  assert.deepEqual(readableGradient('#111927', '#0F766E'), { text: '#FFFFFF', shade: 0, from: '#111927', to: '#0F766E' });
+  assert.ok(readableGradient('#000000', '#FFFFFF').shade > 0); assert.ok(own(lookWith({ background: gradient('#111927', '#0F766E') })).includes('linear-gradient(180deg,#111927,#0F766E)'));
+});
+
+test('the design file: what goes out comes back, and nothing about the business is in it', () => {
+  const look = lookWith({ background: photo('light', 70) }), picture = { type: 'image/webp', data: 'AAAA' };
+  const text = writeDesignFile({ ...full, name: 'Summer', base: 'split', look, id: 'x', usedBy: 'x' }, { ...picture, sha256: PICTURE });
+  assert.deepEqual(readDesignFile(text), { name: 'Summer', base: 'split', look, picture }); assert.deepEqual(readDesignFile('\ufeff' + text).name, 'Summer');
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['format', 'version', 'name', 'kind', 'base', 'look', 'picture']);
+  for (const secret of ['Harbor', 'hello@', '555', 'status.example', LOGO, PICTURE, full.title, full.message, full.color]) assert.ok(!text.includes(secret), secret);
+  assert.equal(readDesignFile(writeDesignFile({ name: 'Plain', base: 'letter', look: startingLook('letter') })).picture, null);
+});
+
+test('a design file that is not exactly right is refused with one plain sentence', () => {
+  const good = JSON.parse(writeDesignFile({ name: 'Summer', base: 'split', look: lookWith({ background: photo('dark') }) }, { type: 'image/png', data: 'AAAA' }));
+  const reason = file => { try { readDesignFile(typeof file === 'string' ? file : JSON.stringify(file)); return null; } catch (error) { assert.equal(error.message, DESIGN_FILE_MESSAGES[error.reason]); return error.reason; } };
+  assert.equal(reason(good), null);
+  for (const other of ['', 'x', 'null', '[]', '<svg/>', {}, { ...good, format: 'x' }]) assert.equal(reason(other), 'other', JSON.stringify(other));
+  for (const version of [2, 99]) assert.equal(reason({ ...good, version }), 'newer');
+  assert.equal(reason(JSON.stringify(good).padEnd(CUSTOM_LIMITS.fileBytes + 1)), 'large'); assert.equal(reason(JSON.stringify(good).padEnd(CUSTOM_LIMITS.fileBytes)), null);
+  const damaged = [{ version: 0 }, { version: '1' }, { extra: 1 }, { title: 'x' }, { kind: 'html' }, { base: 'x' }, { base: '__proto__' }, { name: '' }, { name: 5 }, { name: 'x'.repeat(61) }, { look: { ...good.look, css: 'x' } }, { picture: null }, { picture: { ...good.picture, name: 'x' } }, { picture: { type: 'image/svg+xml', data: 'AAAA' } }, { picture: { type: 'image/png', data: 'https://x' } }, { picture: { type: 'image/png', data: 'AAA' } }, { picture: { type: 'image/png', data: ['AAAA'] } }, { look: lookWith() }];
+  for (const change of damaged) assert.equal(reason({ ...good, ...change }), 'damaged', JSON.stringify(change));
+});
+
+test('a new name is free, in the limit and never cuts a letter in two', () => {
+  assert.equal(freeName('Summer', []), 'Summer'); assert.equal(freeName('summer', ['Summer', 'SUMMER (2)']), 'summer (3)'); assert.equal(freeName(' \u202e ', []), 'My design');
+  const long = freeName('x'.repeat(80), ['x'.repeat(60)]); assert.equal(long, 'x'.repeat(56) + ' (2)'); assert.equal(freeName('x'.repeat(59) + '🥖', []), 'x'.repeat(59));
+});
+
+const GOLDEN_LOOKS = { business: '50447a8051682c20', bold: '9ccd7d1f8aaa0bda', centered: 'fc47af83334735e5', letter: '38504f9e1481a901', status: '11f2a062f942e9a4', terminal: 'e535787c57a7496c', split: '0b4422499220afdd', minimal: 'a746edbb637e3e3b', gradient: '18f9ba5d69ade446', picture: 'd1eeae7b52169a3c' };
+test('a change of the look of your own designs is deliberate too', () => {
+  const looks = { ...Object.fromEntries(MAINTENANCE_THEMES.map(theme => [theme, startingLook(theme)])), gradient: lookWith({ background: gradient('#FF0000', '#00FF00', 'center'), card: 'clear' }), picture: lookWith({ background: photo('light'), layout: 'bottom', button: 'outline' }) };
+  assert.deepEqual(Object.fromEntries(Object.entries(looks).map(([name, look]) => [name, createHash('sha256').update(own(look, { mode: 'auto' })).digest('hex').slice(0, 16)])), GOLDEN_LOOKS);
+  assert.ok(Object.values(looks).every(look => Buffer.byteLength(own(look, { mode: 'auto' })) < 12_000));
 });

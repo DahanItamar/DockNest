@@ -4,10 +4,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrate, migrations, compatFloor, schemaVersion } from '../src/migrations.js';
+import { migrate, migrations, compatFloor } from '../src/migrations.js';
 
 const quiet = () => {}, at = '2026-12-23T00:00:00.000Z', sha = 'a'.repeat(64);
-const ours = migrations.find(migration => migration.name === 'maintenance-designs'), older = migrations.filter(migration => migration.version < ours.version);
+const ours = migrations.find(migration => migration.name === 'maintenance-designs'), upTo = version => migrations.filter(migration => migration.version <= version), older = upTo(ours.version - 1), only = upTo(ours.version);
 const schema = db => db.prepare('SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name').all().map(row => ({ ...row }));
 async function withDatabase(work) {
   const directory = await mkdtemp(join(tmpdir(), 'docknest-maintenance-designs-')); let db;
@@ -24,8 +24,8 @@ test('migration 41 only adds the two tables, keeps the saved design, runs twice,
   migrate(db, { file, list: older, log: quiet });
   const saved = JSON.stringify({ title: 'Our own words', message: 'Soon', color: '#123456', layout: 'editorial', theme: 'light', typeScale: 'bold' });
   db.prepare("INSERT INTO settings VALUES('maintenance',?)").run(saved);
-  const before = schema(db), result = migrate(db, { file, log: quiet });
-  assert.deepEqual([result.from, result.to], [older.at(-1).version, schemaVersion]);
+  const before = schema(db), result = migrate(db, { file, list: only, log: quiet });
+  assert.deepEqual([result.from, result.to], [older.at(-1).version, ours.version]);
   ours.up(db);
   assert.deepEqual(schema(db).map(row => row.name).filter(name => !before.some(row => row.name === name)), ['maintenance_designs', 'maintenance_designs_logo', 'maintenance_logos']);
   for (const row of before) assert.deepEqual(schema(db).find(item => item.name === row.name), row, `${row.name} keeps its definition`);
