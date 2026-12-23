@@ -12,19 +12,29 @@ export function generateHostKey(){
 }
 export async function startSftpFixture(){
  const host={private:generateHostKey()},password=randomBytes(32).toString('base64url');
- const files=new Map(),directories=new Set(['/']),clients=new Set(),events=[];
+ const files=new Map(),directories=new Set(['/']),clients=new Set(),channels=new Set(),opened=new Set(),events=[];
+ let counter=0;
+ const stalled=new Set(),cutAt=new Set(),cut=()=>{for(const client of clients)client._sock.destroy();};
  const volume={blockSize:4096,blocks:0,free:0,available:0};
- const faults={writes:false,fsync:false,rename:false,remove:false,corruptReads:false};
- const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false,mkdir:new Set(),lstat:new Set(),open:new Set()},features={posixRename:false};
+ const faults={signIn:false,start:false,delayMs:0,writes:false,fsync:false,rename:false,remove:false,corruptReads:false};
+ const denied={remove:false,setstat:false,reopen:false,rename:false,posixRename:false,mkdir:new Set(),lstat:new Set(),open:new Set()},features={posixRename:false,keys:false};
  const modes=new Map(),links=new Map();
  const refusal=flag=>typeof flag==='number'?flag:constants.STATUS_CODE.PERMISSION_DENIED;
  const attrs=file=>({mode:directories.has(file)?0o40700:0o100600,uid:1000,gid:1000,size:files.get(file)?.length||0,atime:1,mtime:1});
  const server=new Server({hostKeys:[host.private]},client=>{
   clients.add(client);client.on('error',()=>{}).on('close',()=>clients.delete(client));
-  client.on('authentication',context=>context.username==='fixture'&&context.method==='password'&&context.password===password?context.accept():context.reject());
+  client.on('authentication',context=>faults.signIn?client.end():context.username==='fixture'&&(context.method==='password'&&context.password===password||features.keys&&context.method==='publickey')?context.accept():context.reject());
   client.on('ready',()=>client.on('session',accept=>{
    const session=accept();session.on('sftp',accept=>{
-    const stream=accept(),handles=new Map();let counter=0;
+    if(faults.start)return;
+    const stream=accept(),handles=new Map(),answer=stream.emit.bind(stream);let slow=0;
+    channels.add(stream);stream.on('close',()=>channels.delete(stream));
+    stream.emit=(name,...args)=>{
+     if(cutAt.has(name)){cut();return true;}
+     if(stalled.has(name))return true;
+     if(faults.delayMs&&name==='READ'){slow=Math.max(slow,Date.now())+faults.delayMs;setTimeout(()=>answer(name,...args),slow-Date.now());return true;}
+     return answer(name,...args);
+    };
     const protocol=stream._protocol,send=protocol.channelData;
     protocol.channelData=function(channel,packet){
      if(channel===stream.outgoing.id&&packet.length===9&&packet[4]===2){
@@ -46,7 +56,7 @@ export async function startSftpFixture(){
      if(flags&constants.OPEN_MODE.CREAT){if(denied.open.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.PERMISSION_DENIED);if(files.has(file)&&(flags&constants.OPEN_MODE.EXCL))return status(request,constants.STATUS_CODE.FAILURE);if(!directories.has(path.posix.dirname(file)))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);files.set(file,Buffer.alloc(0));modes.set(file,attrsIn?.mode??null);}
      else if(denied.reopen&&files.has(file)&&(flags&constants.OPEN_MODE.WRITE))return status(request,refusal(denied.reopen));
      if(!files.has(file))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);
-     const handle=Buffer.alloc(4);handle.writeUInt32BE(counter++);handles.set(handle.readUInt32BE(),file);stream.handle(request,handle);
+     const handle=Buffer.alloc(4);handle.writeUInt32BE(counter++);handles.set(handle.readUInt32BE(),file);opened.add(handle.readUInt32BE());stream.handle(request,handle);
     });
     stream.on('WRITE',(request,handle,offset,bytes)=>{
      const file=fileFor(handle);if(!file||faults.writes)return status(request,constants.STATUS_CODE.FAILURE);
@@ -61,7 +71,7 @@ export async function startSftpFixture(){
     stream.on('FSETSTAT',request=>status(request,denied.setstat?constants.STATUS_CODE.PERMISSION_DENIED:constants.STATUS_CODE.OK));
     stream.on('SETSTAT',(request,file,attributes)=>{if(denied.setstat)return status(request,refusal(denied.setstat));if(!known(file))return status(request,constants.STATUS_CODE.NO_SUCH_FILE);if(typeof attributes?.mode==='number')modes.set(file,attributes.mode);status(request);});
     stream.on('RMDIR',(request,file)=>{if(denied.remove)return status(request,constants.STATUS_CODE.PERMISSION_DENIED);if(!directories.has(file)||[...files.keys(),...directories].some(entry=>entry.startsWith(file+'/')))return status(request,constants.STATUS_CODE.FAILURE);directories.delete(file);status(request);});
-    stream.on('CLOSE',(request,handle)=>{handles.delete(handle.readUInt32BE());status(request);});
+    stream.on('CLOSE',(request,handle)=>{opened.delete(handle.readUInt32BE());handles.delete(handle.readUInt32BE());status(request);});
     stream.on('EXTENDED',(request,name,data)=>{
      if(name==='statvfs@openssh.com'&&volume.blocks>0){
       const reply=Buffer.alloc(9+11*8);reply.writeUInt32BE(reply.length-4);reply[4]=201;reply.writeUInt32BE(request,5);
@@ -86,5 +96,5 @@ export async function startSftpFixture(){
   }));
  });
  server.listen(0,'127.0.0.1');await new Promise((resolve,reject)=>server.once('listening',resolve).once('error',reject));
- return {files,faults,denied,links,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
+ return {files,directories,stalled,cutAt,cut,channels,opened,faults,denied,links,features,modes,events,volume,options:{host:'127.0.0.1',port:server.address().port,username:'fixture',password,hostKey:createHash('sha256').update(utils.parseKey(host.private).getPublicSSH()).digest('hex')},async close(){for(const client of clients)client.end();await new Promise(resolve=>server.close(resolve));}};
 }

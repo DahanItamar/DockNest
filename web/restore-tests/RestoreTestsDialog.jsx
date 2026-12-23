@@ -52,7 +52,7 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
  const time=timeLimit(form.time),memory=memoryLimit(form.memory),cpu=cpuLimit(form.cpu,cores);
  const active=!!card?.active,copyTargets=Array.isArray(card?.copyTargets)?card.copyTargets:[];
  const engineProblem=testServerProblem(site,target);
- const reason=whyNoRun({serverId:form.serverId,liveServer:live,allowLive:form.allow})||(active?'A test is already running.':'')||(engineProblem?engineProblem.split('. ')[0].replace(/^This server/,target.name)+'.':'');
+ const reason=whyNoRun({serverId:form.serverId,liveServer:live,allowLive:form.allow})||(active?card.active.waiting||'A test is already running.':'')||(engineProblem?engineProblem.split('. ')[0].replace(/^This server/,target.name)+'.':'');
  const shown=(state,result)=>(tried||(state.pick==='custom'&&state.custom.trim()))?result.error:'';
  const set=patch=>{setForm(previous=>({...previous,...patch}));setStarted(false);setError('')};
  const invalid=!!(time.error||memory.error||cpu.error);
@@ -84,6 +84,7 @@ export function RestoreTestsDialog({linked=[],onOpenApp,client,site,servers,isAd
 
  return <form className="modal-body site-wizard rt-form" onSubmit={save} noValidate>
   <RecoveryCard card={card}/>
+  {!active&&card?.last?.result==='couldnt_run'&&card.last.reason&&<AlertPanel variant="warning" title="Restore test couldn’t run">{card.last.reason}</AlertPanel>}
   {!isAdmin&&<p className="t-caption">Only an administrator can change these settings.</p>}
    {site.config?.runtime&&!isRootful(site.config.runtime)&&<div className="rt-engine"><span>Engine</span><RuntimeBadge runtime={site.config.runtime}/></div>}
    {engineProblem&&<AlertPanel variant="warning" title={`${target.name} cannot test ${site.name}`}>{engineProblem}</AlertPanel>}

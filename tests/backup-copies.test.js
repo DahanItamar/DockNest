@@ -394,7 +394,7 @@ test('API: site storage, copies in /api/state and history, retry, restore source
   db.prepare('INSERT INTO backup_main_removed VALUES(?,?,?)').run(backupId, db.prepare('SELECT path FROM backups WHERE id=?').get(backupId).path, stamp());
   assert.equal((await admin('GET', `/storage-targets/${bucket}/usage`)).body.onlyPackageBackups, 1);
   response = await admin('POST', `/storage-targets/${bucket}/copies/delete`, { includePinned: true });
-  assert.equal(response.status, 409); assert.equal(response.body.code, 'last_packages'); assert.equal(response.body.lastPackages, 1);
+  assert.equal(response.status, 409); assert.equal(response.body.code, 'last_packages'); assert.deepEqual([response.body.lastPackages, response.body.unrestorableBackups], [1, 0]);
   db.prepare('DELETE FROM backup_main_removed WHERE backup_id=?').run(backupId);
   response = await admin('POST', `/storage-targets/${bucket}/copies/delete`, {});
   assert.equal(response.status, 409); assert.equal(response.body.code, 'pinned_copies');

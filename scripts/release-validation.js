@@ -20,7 +20,7 @@ const {DatabaseSync}=require('node:sqlite'),{createHash}=require('node:crypto');
 const sha=t=>createHash('sha256').update(t).digest('hex');
 const spec=JSON.parse(process.argv[1]||'{}'),file=process.argv[2]||'/data/state.sqlite',only=Object.keys(spec).length>0;
 const skip=new Set(['sessions','rate_limits','login_challenges','challenges','enrollment_challenges']);
-const volatile={users:['totp_last_counter']},keys=['worker_heartbeat','deployment_hold','artifact_reconciliation','schema_compat_floor'];
+const volatile={users:['totp_last_counter']},keys=['worker_heartbeat','deployment_hold','artifact_reconciliation','verification_repair','schema_compat_floor'];
 const db=new DatabaseSync(file,{readOnly:true}),out={};
 for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()){
  if(skip.has(name)||(only&&!spec[name]))continue;

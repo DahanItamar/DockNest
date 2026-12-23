@@ -405,7 +405,7 @@ test('scrub of an increment verifies its whole chain and marks the damaged packa
   const original = await readFile(chain[0].path), damaged = Buffer.from(original); damaged[30] ^= 1; await writeFile(chain[0].path, damaged);
   const job = await scrub();
   assert.equal(job.status, 'failed'); assert.match(job.error, new RegExp(`depends on backup ${chain[0].id}`));
-  assert.deepEqual(db.prepare('SELECT id,verified FROM backups WHERE id IN (?,?,?) ORDER BY captured_at').all(...chain.map(b => b.id)).map(row => row.verified), [0, 1, 0]);
+  assert.deepEqual(db.prepare('SELECT id,verified FROM backups WHERE id IN (?,?,?) ORDER BY captured_at').all(...chain.map(b => b.id)).map(row => row.verified), [0, 0, 0], 'every backup that builds on the damaged one is marked');
   assert.equal(JSON.parse(job.details).chainBroken, true, 'a broken chain is marked for the Backup failed alert');
   await writeFile(chain[0].path, original);
 });

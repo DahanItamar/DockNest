@@ -382,8 +382,8 @@ try {
 
   {
     const { context, page, calls } = await open(wide, 'light', { onApi: ({ path, method, body, route }) => {
-      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 7 * GB, mainForSites: [], copyForSites: [], onlyPackageBackups: 2 } });
-      if (path === '/storage-targets/t2/copies/delete' && method === 'POST') return body?.includeLastPackages ? route.fulfill({ status: 202, json: { deleting: 3 } }) : route.fulfill({ status: 409, json: { error: 'x', code: 'last_packages', onlyPackageBackups: 2 } });
+      if (path === '/storage-targets/t2' && method === 'DELETE') return route.fulfill({ status: 409, json: { error: 'In use.', code: 'destination_in_use', copies: 3, copyBackups: 3, bytes: 7 * GB, mainForSites: [], copyForSites: [], onlyPackageBackups: 5, unrestorableBackups: 3 } });
+      if (path === '/storage-targets/t2/copies/delete' && method === 'POST') return body?.includeLastPackages ? route.fulfill({ status: 202, json: { deleting: 3 } }) : route.fulfill({ status: 409, json: { error: 'x', code: 'last_packages', lastPackages: 4, unrestorableBackups: 3 } });
     } });
     await go(page, wide, 'Storage');
     await page.getByRole('button', { name: 'More actions for ' + TARGETS[1].name, exact: true }).click();
@@ -392,9 +392,12 @@ try {
     const inUse = page.getByRole('alert').filter({ hasText: 'still in use' });
     await inUse.waitFor();
     assert.match(await inUse.innerText(), /2 backups exist only here and will be lost/);
+    assert.match(await inUse.innerText(), /3 backups can no longer be restored without the copies here/);
     await inUse.getByRole('button', { name: 'Delete copies' }).click();
     const lost = page.getByRole('alert').filter({ hasText: 'Backups would be lost' });
     await lost.waitFor();
+    assert.match(await lost.innerText(), /1 backup exists only here and will be lost\.\s+3 backups can no longer be restored without the copies here\.\s+This cannot be undone\./);
+    await shot(page, 'copies-last-packages');
     assert.equal(calls.filter(c => c.path.endsWith('/copies/delete')).length, 1, 'nothing is lost without the second confirmation');
     await lost.getByRole('button', { name: 'Delete anyway' }).click();
     await page.waitForFunction(() => document.body.textContent.includes('Deleting 3 copies'));

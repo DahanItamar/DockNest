@@ -212,7 +212,6 @@ export const CATALOGUE=Object.freeze([
  "Public probe failed; maintenance retained",
  "Publication journal does not match capture",
  "Published file checksum mismatch",
- "Published package size changed",
  "RESTART_FAILED: inspect remote watchdog and recovery.json",
  "RESTART_FAILED: watchdog remains armed, maintenance retained",
  "Reconciliation blocks migration",
