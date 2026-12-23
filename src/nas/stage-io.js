@@ -53,7 +53,7 @@ export async function helperDownload(server, remotePath, output, onProgress = nu
   } finally { client.end(); }
 }
 
-export async function helperUpload(server, input, remotePath, deps = real) {
+async function sendInput(server, input, remotePath, deps) {
   const request = requestFor(server, 'stage-write', remotePath), options = await deps.withRuntime(server, request, {}), prepared = prepareHelper(server, request, options);
   const client = await deps.connect(server).catch(error => { void auditSudo(server, prepared, 'failed'); throw error; });
   try {
@@ -82,5 +82,8 @@ export async function helperUpload(server, input, remotePath, deps = real) {
       })().catch(fail);
     }));
   } finally { client.end(); }
+}
+export async function helperUpload(server, input, remotePath, deps = real) {
+  try { return await sendInput(server, input, remotePath, deps); } catch (error) { input.destroy(); throw error; }
 }
 export const helperUploadFile = (server, localPath, remotePath) => helperUpload(server, createReadStream(localPath), remotePath);

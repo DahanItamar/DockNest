@@ -170,10 +170,34 @@ test('helper refusals and unreachable servers are reported plainly and audited',
   assert.deepEqual(audits(server).map(row => row.detail.result), ['refused']);
 });
 
+test('a clean whose connection is lost says items may be gone, a server that cannot be reached does not', async () => {
+  const server = serverRow('cut off'); scanReply = preview();
+  const clean = async error => {
+    const scan = await json(await admin(`/servers/${server}/cleanup/scan`));
+    fault = error;
+    try { return await json(await admin(`/servers/${server}/cleanup`, { token: scan.body.token, items: [{ kind: 'images', id: scan.body.items[1].id }] })); }
+    finally { fault = null; }
+  };
+  const lost = await clean(Object.assign(new Error('Remote helper failed'), { remoteReported: false, exitCode: null }));
+  assert.deepEqual(lost, { status: 502, body: { error: 'DockNest did not get the result of the cleanup on cut off. Some items may already have been removed. Scan again to see what is left.', code: 'CLEANUP_UNCONFIRMED' } });
+  const away = await clean(Object.assign(new Error('connect ECONNREFUSED 203.0.113.9:22'), { code: 'ECONNREFUSED', level: 'client-socket' }));
+  assert.deepEqual([away.status, away.body.code], [502, 'SERVER_UNREACHABLE']);
+  assert.deepEqual(audits(server).map(row => row.detail), [
+    { result: 'failed', reason: 'DockNest did not get the result of the cleanup. Some items may already have been removed.', requested: 1 },
+    { result: 'failed', requested: 1, removed: 0, bytes: 0 },
+  ]);
+  assert.equal(cleanupHeld(server), false, 'the hold ends');
+});
+
 test('protection that cannot be sent whole blocks the scan', async () => {
   const server = serverRow('odd'); siteRow(server, 'odd', { containers: ['bad name with spaces'] });
   const scan = await json(await admin(`/servers/${server}/cleanup/scan`));
   assert.equal(scan.status, 409); assert.equal(scan.body.code, 'PROTECTION_UNAVAILABLE');
+  const later = serverRow('odd later'); scanReply = preview();
+  const { body } = await json(await admin(`/servers/${later}/cleanup/scan`)); siteRow(later, 'odd later', { containers: ['bad name with spaces'] });
+  const before = calls.length, clean = await json(await admin(`/servers/${later}/cleanup`, { token: body.token, items: [{ kind: 'images', id: body.items[1].id }] }));
+  assert.deepEqual([clean.status, clean.body.code, calls.length], [409, 'PROTECTION_UNAVAILABLE', before], 'refused with its own reason, nothing was sent');
+  assert.deepEqual(audits(later).map(row => row.detail), [{ result: 'refused', reason: clean.body.error, requested: 1 }]);
 });
 
 test('a scheduled backup cannot be claimed while a clean runs, and runs right after it', async () => {

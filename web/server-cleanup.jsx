@@ -9,6 +9,7 @@ import './server-cleanup.css';
 
 export const KINDS=[['containers','Stopped containers'],['images','Dangling images'],['volumes','Unused volumes'],['buildCache','Build cache']];
 export const REASONS={site:'Used by an app',oldCopy:'Kept old copy',move:'App move',restoreTest:'Restore test',restoreCopy:'Restore copy',backup:'Backup running',docknest:'DockNest',inUse:'In use',runningStack:'Running stack',named:'Named volume',tooNew:'Under an hour old',gone:'Already gone',unknown:'Unknown',changed:'Changed since scan',docker:'Docker refused',buildCache:'Prune failed',timeLimit:'Time limit reached'};
+const UNSURE='DockNest did not get the result of the cleanup. Some items may already have been removed. Scan again to see what is left.';
 const size=bytes=>Number.isFinite(bytes)?formatBytes(bytes):'Unknown';
 const kindLabel=kind=>(KINDS.find(([key])=>key===kind)||[kind,kind])[1];
 const sum=items=>items.reduce((total,item)=>total+(item.bytes||0),0);
@@ -37,13 +38,13 @@ function ItemTable({kind,items}){
 }
 
 export function ServerCleanup({api,servers,onSessionExpired}){
- const [serverId,setServerId]=useState(servers[0]?.id||''),[scan,setScan]=useState(null),[phase,setPhase]=useState('idle'),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[result,setResult]=useState(null),[excluded,setExcluded]=useState([]);
+ const [serverId,setServerId]=useState(servers[0]?.id||''),[scan,setScan]=useState(null),[phase,setPhase]=useState('idle'),[error,setError]=useState(''),[unsure,setUnsure]=useState(false),[confirm,setConfirm]=useState(false),[result,setResult]=useState(null),[excluded,setExcluded]=useState([]);
  const server=servers.find(item=>item.id===serverId)||servers[0];
  useEffect(()=>{if(!servers.some(item=>item.id===serverId))setServerId(servers[0]?.id||'');},[servers]);
  const fail=failure=>{if(failure.status===401){onSessionExpired?.();return true;}setError(failure.message||'The request did not go through.');return false;};
  async function runScan(){
   if(!server||phase==='scanning')return;
-  setPhase('scanning');setError('');setResult(null);setScan(null);setExcluded([]);
+  setPhase('scanning');setError('');setUnsure(false);setResult(null);setScan(null);setExcluded([]);
   try{setScan(await api('/servers/'+server.id+'/cleanup/scan',{}));setPhase('preview');}
   catch(failure){fail(failure);setPhase('idle');}
  }
@@ -51,7 +52,12 @@ export function ServerCleanup({api,servers,onSessionExpired}){
  async function runClean(){
   setPhase('cleaning');setError('');
   try{const outcome=await api('/servers/'+server.id+'/cleanup',{token:scan.token,items:chosen.map(({kind,id})=>({kind,id}))});setResult(outcome);setScan(null);setConfirm(false);setPhase('done');}
-  catch(failure){setConfirm(false);if(!fail(failure))setPhase(failure.code==='PREVIEW_EXPIRED'?'idle':'preview');if(failure.code==='PREVIEW_EXPIRED')setScan(null);}
+  catch(failure){
+   const lost=failure.code==='CLEANUP_UNCONFIRMED'||!failure.code&&!(failure.status<500),over=lost||failure.code==='PREVIEW_EXPIRED';
+   setConfirm(false);setUnsure(lost);
+   if(!fail(lost&&!failure.code?new Error(UNSURE):failure))setPhase(over?'idle':'preview');
+   if(over)setScan(null);
+  }
  }
  const groups=scan?KINDS.map(([kind,label])=>({kind,label,items:scan.items.filter(item=>item.kind===kind)})).filter(group=>group.items.length):[];
  const toggle=kind=>setExcluded(list=>list.includes(kind)?list.filter(item=>item!==kind):[...list,kind]);
@@ -65,7 +71,7 @@ export function ServerCleanup({api,servers,onSessionExpired}){
     <button type="button" className="primary" disabled={phase==='scanning'||phase==='cleaning'} onClick={runScan}>{phase==='scanning'?'Scanning…':'Scan'}</button>
    </div>}
    {phase==='scanning'&&<p className="t-caption sc-loading" role="status">Reading Docker on {server?.name}…</p>}
-   {error&&<AlertPanel variant="error" title="Cleanup did not run" action={<div className="sc-actions"><button type="button" onClick={runScan}>Scan again</button></div>}>{error}</AlertPanel>}
+   {error&&<AlertPanel variant={unsure?'warning':'error'} title={unsure?'Cleanup result unknown':'Cleanup did not run'} action={<div className="sc-actions"><button type="button" onClick={runScan}>Scan again</button></div>}>{error}</AlertPanel>}
    {result&&<div className="sc-result"><AlertPanel variant={result.failed?'warning':'info'} title="Cleanup finished">{resultLine(result)}</AlertPanel>
     {notes.length>0&&<section className="sc-notes" aria-labelledby="sc-notes-title"><h3 className="t-section" id="sc-notes-title">Items not removed</h3><DataTable headers={['Name','Type','Reason']} columns={[null,'28%','28%']}>{notes.map(row=><tr key={row.kind+row.id}><td title={row.name}>{row.name}</td><td>{kindLabel(row.kind)}</td><td>{REASONS[row.reason]||'Kept'}</td></tr>)}</DataTable></section>}
    </div>}

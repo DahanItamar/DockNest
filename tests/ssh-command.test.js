@@ -1,6 +1,8 @@
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -20,12 +22,12 @@ const { cleanServer, scanServer } = await import('../src/server-cleanup.js');
 const { executeHealJob } = await import('../src/self-heal/engine.js');
 const { ServerStream } = await import('../src/self-heal/streams.js');
 const { connect, remote, remoteCaptureStream } = await import('../src/ssh.js');
-const { helperDownload, helperUpload } = await import('../src/nas/stage-io.js');
+const { helperDownload, helperUpload, helperUploadFile } = await import('../src/nas/stage-io.js');
 const { sshRunner } = await import('../src/nas/service.js');
-const { execWithInput } = await import('../src/nas/runtime-image.js');
-const { commandTimes } = await import('../src/ssh-command.js');
+const { ensureRuntimeImage, execWithInput } = await import('../src/nas/runtime-image.js');
+const { commandTimes, startCommand } = await import('../src/ssh-command.js');
 
-const hostKey = generateHostKey(), clients = new Set(), seen = [], script = { modes: [], answers: {}, delayMs: 0 };
+const hostKey = generateHostKey(), clients = new Set(), seen = [], started = [], script = { modes: [], answers: {}, delayMs: 0 };
 const box = new ssh2.Server({ hostKeys: [hostKey] }, client => {
   clients.add(client); client.on('error', () => {}).on('close', () => clients.delete(client));
   client.on('authentication', context => context.method === 'publickey' ? context.accept() : context.reject());
@@ -33,6 +35,7 @@ const box = new ssh2.Server({ hostKeys: [hostKey] }, client => {
     const mode = script.modes.shift() ?? 'answer';
     if (mode === 'no channel') return;
     accept().on('exec', start => {
+      started.push(mode);
       if (mode === 'silent') return;
       const stream = start();
       if (mode === 'lost') { setTimeout(() => client._sock.destroy(), 20); return; }
@@ -47,7 +50,7 @@ const box = new ssh2.Server({ hostKeys: [hostKey] }, client => {
 box.listen(0, '127.0.0.1'); await new Promise(done => box.once('listening', done));
 const server = { host: '127.0.0.1', port: box.address().port, username: 'root', host_key: createHash('sha256').update(ssh2.utils.parseKey(hostKey).getPublicSSH()).digest('hex'), private_key: seal(generateHostKey()) };
 after(async () => { for (const client of clients) client._sock.destroy(); await new Promise(done => box.close(done)); db.close(); await rm(root, { recursive: true, force: true }); });
-beforeEach(() => { Object.assign(script, { modes: [], answers: {}, delayMs: 0 }); seen.length = 0; commandTimes.startMs = 200; });
+beforeEach(() => { Object.assign(script, { modes: [], answers: {}, delayMs: 0 }); seen.length = 0; started.length = 0; commandTimes.startMs = 200; });
 
 const WAITING = Symbol('still waiting');
 const within = (work, ms = 4000) => { let timer; return Promise.race([work, new Promise(done => { timer = setTimeout(done, ms, WAITING); })]).finally(() => clearTimeout(timer)); };
@@ -69,6 +72,57 @@ for (const [name, call] of Object.entries(calls)) for (const mode of ['silent', 
   assert.deepEqual(known(error), nothing);
   if (['a NAS command', 'loading the helper image'].includes(name)) return;
   script.modes = ['lost']; const lost = await failure(call()); assert.ok(lost instanceof Error); assert.deepEqual(known(lost), nothing, 'the same as a lost connection');
+});
+
+test('a connection whose command does not start is really closed, also when the caller ends it at once', async () => {
+  for (const mode of ['silent', 'no channel']) {
+    script.modes = [mode];
+    const client = await connect(server), socket = client._sock;
+    const closed = await within(new Promise(done => startCommand(client, 'true', () => { client.end(); done(socket.destroyed); })));
+    assert.equal(closed, true, mode);
+  }
+});
+
+test('a step that is stopped while the server does not start the command ends at once and closes the connection', async () => {
+  commandTimes.startMs = 60_000;
+  for (const mode of ['silent', 'no channel']) {
+    script.modes = [mode];
+    const stop = new AbortController(); setTimeout(() => stop.abort(), 300);
+    const error = await failure(remote(server, { operation: 'move-test' }, undefined, undefined, { signal: stop.signal }));
+    assert.notEqual(error, WAITING, mode); assert.equal(error.aborted, true); assert.equal(error.message, 'DockNest stopped waiting for this step.');
+    for (let round = 0; clients.size && round < 100; round++) await new Promise(done => setTimeout(done, 10));
+    assert.equal(clients.size, 0, 'the connection is closed');
+  }
+});
+
+test('a step that was already stopped sends no command', async () => {
+  const error = await failure(remote(server, { operation: 'move-test' }, undefined, undefined, { signal: AbortSignal.abort() }));
+  assert.equal(error.aborted, true); assert.deepEqual(started, []);
+});
+
+test('a command that started can still be stopped', async () => {
+  script.delayMs = 60_000;
+  const stop = new AbortController(); setTimeout(() => stop.abort(), 300);
+  const error = await failure(remote(server, { operation: 'move-test' }, undefined, undefined, { signal: stop.signal, keepStdinOpen: true }));
+  assert.equal(error.aborted, true); assert.deepEqual(started, ['answer']);
+});
+
+const NOT_STARTED = /^The server did not answer when DockNest started a command/;
+test('preparing the helper image on a server that does not start a command gives the real reason and closes the image file', async () => {
+  const layers = ['sha256:' + 'c'.repeat(64)], held = 'sha256:' + 'd'.repeat(64), tarPath = join(root, 'runtime.tar'); await writeFile(tarPath, 'image');
+  const pinned = { layers, ids: [held], tarPath, tarSha256: createHash('sha256').update('image').digest('hex') }, opened = [];
+  const original = fs.createReadStream;
+  fs.createReadStream = (...args) => { const stream = original(...args); opened.push(stream); return stream; }; syncBuiltinESMExports();
+  try {
+    script.modes = ['silent'];
+    assert.match((await failure(onClient(client => ensureRuntimeImage({ client, run: sshRunner(client), ...pinned }))())).message, NOT_STARTED);
+    script.modes = ['silent'];
+    assert.match((await failure(onClient(client => ensureRuntimeImage({ client, run: async () => ({ code: 1, stdout: '' }), ...pinned }))())).message, NOT_STARTED);
+    assert.ok(opened.length); assert.ok(opened.every(stream => stream.destroyed), 'the image file is closed');
+    opened.length = 0; script.modes = ['silent'];
+    assert.match((await failure(helperUploadFile({ ...server, username: 'admin', capabilities: JSON.stringify({ nas: { kind: 'truenas' }, helperRuntime: 'host' }) }, tarPath, '/x'))).message, NOT_STARTED);
+    assert.deepEqual(opened.map(stream => stream.destroyed), [true], 'the uploaded file is closed');
+  } finally { fs.createReadStream = original; syncBuiltinESMExports(); }
 });
 
 test('a command that has started may run longer than the limit for the start', async () => {
