@@ -3,10 +3,10 @@ import {Layers,Link} from '../icons.jsx';
 import {inChain,isIncremental,kindLabel,dependentsLine} from './model.js';
 import './incremental.css';
 
-export function ChainLine({backup,backups,date,onChain}){
+export function ChainLine({backup,date,onChain}){
  if(!inChain(backup))return null;
- const parent=backup.parentId?backups.find(item=>item.id===backup.parentId):null,incremental=isIncremental(backup);
- const text=incremental?(parent?'Depends on '+date(parent.capturedAt||parent.createdAt):'Depends on a missing backup'):dependentsLine(backup);
+ const incremental=isIncremental(backup);
+ const text=incremental?(backup.parentCapturedAt?'Depends on '+date(backup.parentCapturedAt):'Depends on a missing backup'):dependentsLine(backup);
  return <div className="inc-line" aria-label={'Chain of backup '+backup.id}>
   <span className={'status inc-kind '+(incremental?'status-running':'status-success')}>{incremental?<Link className="status-icon" size={16} stroke={2} aria-hidden="true"/>:<Layers className="status-icon" size={16} stroke={2} aria-hidden="true"/>}{kindLabel(backup)}</span>
   {text&&<span className="inc-text" title={text}>{text}</span>}

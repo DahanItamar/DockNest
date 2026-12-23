@@ -4,7 +4,7 @@ import { targetIdOfPath } from './site-storage.js';
 const HIDDEN_TYPES = "('self-heal','domain-check','restore-test')";
 const later = (left, right) => (!right || (left && left.key > right.key) ? left : right);
 
-const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey
+const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,json_extract(j.details,'$.downtimeSeconds') AS downtimeSeconds
   FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)
   JOIN jobs j ON j.id=b.job_id LEFT JOIN backup_main_removed m ON m.backup_id=b.id`).all().map(row => [row.siteId, row]));
 
@@ -43,7 +43,7 @@ export function appBackupStates() {
     const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {};
     return {
       siteId,
-      lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path) } : null,
+      lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path), downtimeSeconds: last.downtimeSeconds } : null,
       hasCheckedBackup: checked.has(siteId),
       failedBackupJob: backup ? { id: backup.id, status: backup.status, createdAt: backup.at } : null,
       attentionJob: any ? job.get(any.id) : null,

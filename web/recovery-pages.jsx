@@ -70,23 +70,32 @@ export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilte
  })}</div>}</Paginated>;
 }
 
-export function Backups({backups,allBackups,busy,name,date,bytes,Badge,Empty,onClearFilter,onPin,onRestore,onDetails,onRetryCopy,retrying,onChain,query}){
- if(!allBackups.length)return <section className="panel"><Empty icon={BackupIcon} title="No recovery points yet">Run a backup from Apps &amp; Schedules. A recovery point appears only after the job is verified.</Empty></section>;
- if(!backups.length)return <section className="panel"><Empty icon={BackupIcon} title="No matching recovery points" action={<button onClick={onClearFilter}>Clear filter</button>}>Try another recovery point, timestamp or app identifier.</Empty></section>;
- const groups=new Map();
- for(const backup of backups){const group=groups.get(backup.siteId)||[];group.push(backup);groups.set(backup.siteId,group);}
- return <Paginated rows={[...groups]} label="Backup apps" fitViewport stableHeight resetKey={query}>{visible=><section className="backup-library" aria-label="Recovery points by app">{visible.map(([siteId,rows])=>{
-  const history=[...rows].sort((a,b)=>new Date(b.capturedAt||b.createdAt)-new Date(a.capturedAt||a.createdAt));
-  return <details className="backup-group" key={siteId}>
-   <summary><span className="backup-site-name"><BrandIcon name="sites" size={28}/><span><b>{name(siteId)}</b><small>Recovery history</small></span></span><span className="backup-group-count"><b>{history.length} recovery {history.length===1?'point':'points'}</b><small>{bytes(history.reduce((sum,b)=>sum+(b.size||b.sizeBytes||0),0))} stored</small></span><span className="backup-latest"><small>Latest capture</small><b>{date(history[0].capturedAt||history[0].createdAt)}</b></span><ChevronDown size={20}/></summary>
-   <div className="backup-group-content"><Paginated rows={history} label={"Recovery points for "+name(siteId)} pageSize={3} stableHeight resetKey={query}>{points=>points.map(backup=><div className="recovery-row" key={backup.id}>
+export const NoMatches=({Empty,onClearFilter})=><section className="panel"><Empty icon={BackupIcon} title="No matching recovery points" action={<button onClick={onClearFilter}>Clear filter</button>}>Try another recovery point, timestamp or app name.</Empty></section>;
+export function BackupGroup({siteId,listed,total,size,latest,name,date,bytes,onToggle,children}){
+ return <details className="backup-group" onToggle={onToggle}>
+   <summary><span className="backup-site-name"><BrandIcon name="sites" size={28}/><span><b>{name(siteId)}</b><small>Recovery history</small></span></span><span className="backup-group-count"><b>{listed<total?listed.toLocaleString()+' of ':''}{total.toLocaleString()} recovery {total===1?'point':'points'}</b><small>{bytes(size)} stored</small></span><span className="backup-latest"><small>Latest capture</small><b>{date(latest)}</b></span><ChevronDown size={20}/></summary>
+   <div className="backup-group-content">{children}</div>
+  </details>;
+}
+export function RecoveryRow({backup,busy,date,bytes,Badge,onPin,onRestore,onDetails,onRetryCopy,retrying,onChain}){
+ return <div className="recovery-row">
     <RowOpen className="recovery-point" icon={BackupRowIcon} label={`Backup details ${backup.id}`} onClick={()=>onDetails(backup)}><b>{date(backup.capturedAt||backup.createdAt)}</b><code>{backup.id}</code></RowOpen>
     <div className="recovery-status">{(s=>[<Badge key="badge" value={s.badge}/>,<small key="level" title={s.title}>{s.line}{backup.pinned?', pinned':''}</small>])(recoveryStatus(backup))}</div>
     <div className="recovery-size"><b>{bytes(backup.size||backup.sizeBytes)}</b><small>{backup.downtimeMs!=null?(backup.downtimeMs/1000).toFixed(1)+' s offline':'Downtime not reported'}</small></div>
     <RecoveryActions backup={backup} busy={busy} onPin={onPin} onRestore={onRestore}/>
-    <ChainLine backup={backup} backups={allBackups} date={date} onChain={onChain}/>
+    <ChainLine backup={backup} date={date} onChain={onChain}/>
     <CopyLines backup={backup} busy={busy} retrying={retrying} onRetry={onRetryCopy}/>
-   </div>)}</Paginated></div>
-  </details>;
+   </div>;
+}
+export function Backups({backups,allBackups,name,Empty,onClearFilter,query,row}){
+ if(!allBackups.length)return <section className="panel"><Empty icon={BackupIcon} title="No recovery points yet">Run a backup from Apps &amp; Schedules. A recovery point appears only after the job is verified.</Empty></section>;
+ if(!backups.length)return <NoMatches Empty={Empty} onClearFilter={onClearFilter}/>;
+ const groups=new Map();
+ for(const backup of backups){const group=groups.get(backup.siteId)||[];group.push(backup);groups.set(backup.siteId,group);}
+ return <Paginated rows={[...groups]} label="Backup apps" fitViewport stableHeight resetKey={query}>{visible=><section className="backup-library" aria-label="Recovery points by app">{visible.map(([siteId,rows])=>{
+  const history=[...rows].sort((a,b)=>new Date(b.capturedAt||b.createdAt)-new Date(a.capturedAt||a.createdAt));
+  return <BackupGroup key={siteId} siteId={siteId} total={history.length} size={history.reduce((sum,b)=>sum+(b.size||b.sizeBytes||0),0)} latest={history[0].capturedAt||history[0].createdAt} name={name} date={row.date} bytes={row.bytes}>
+   <Paginated rows={history} label={"Recovery points for "+name(siteId)} pageSize={3} stableHeight resetKey={query}>{points=>points.map(backup=><RecoveryRow key={backup.id} backup={backup} {...row}/>)}</Paginated>
+  </BackupGroup>;
  })}</section>}</Paginated>;
 }

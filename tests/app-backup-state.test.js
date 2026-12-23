@@ -52,10 +52,10 @@ bulk(() => { for (let index = 0; index < 1100; index++) addBackup(busy, 100 + in
 test('one busy app does not push the last backup or the failed backup of a quiet app out of the app state', async () => {
   const body = await state();
   assert.equal(body.backups.length, 1000);
-  assert.equal(body.jobs.length, 500);
+  assert.equal(body.jobs.length, 502);
   assert.equal(body.backups.some(backup => backup.siteId === quiet), false);
-  assert.equal(body.jobs.some(job => job.siteId === failing), false);
-  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas' }, hasCheckedBackup: true, failedBackupJob: null, attentionJob: null });
+  assert.deepEqual(body.jobs.slice(500).map(job => job.siteId), [locked, failing]);
+  assert.deepEqual(body.backupStates[quiet], { lastBackup: { id: quietBackup, capturedAt: at(10), size: 777, targetId: 'nas', downtimeSeconds: null }, hasCheckedBackup: true, failedBackupJob: null, attentionJob: null });
   assert.equal(body.backupStates[failing].lastBackup.id, failingBackup);
   assert.deepEqual(body.backupStates[failing].failedBackupJob, { id: failedJob, status: 'failed', createdAt: at(30) });
   assert.equal(body.backupStates[failing].attentionJob.siteId, failing);
