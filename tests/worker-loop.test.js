@@ -162,3 +162,13 @@ test('a space limit flagged by a finished backup is enforced before the next cla
  assert.ok(calls.indexOf('enforce')>calls.indexOf('done:a'));assert.ok(calls.indexOf('claim:c')>calls.indexOf('enforce'));
  stopping=true;gates.c.resolve();await loop;
 });
+test('repair of cleared verifications runs last, after storage check items, and never after a drain signal',async()=>{
+ let rounds=0,stopping=false;const {calls,steps}=loopSteps(()=>!stopping&&rounds<3,async()=>{});
+ const jobs=[{id:'backup'}],items=[{id:'item'}],cleared=[{id:'one'},{id:'two'}];
+ steps.claimJob=()=>jobs.shift()??null;steps.executeJob=async()=>calls.push('run');
+ steps.claimStorageCheck=()=>items.shift()??null;steps.executeStorageCheck=async()=>calls.push('check');
+ steps.claimRepair=()=>cleared.shift()??null;steps.executeRepair=async backup=>{calls.push('repair:'+backup.id);if(backup.id==='two')stopping=true;};
+ steps.idle=async()=>{rounds++;calls.push('idle');};
+ await runWorkerLoop(steps);
+ assert.deepEqual(calls.filter(call=>!['maintain','tick','claimSelf'].includes(call)),['run','check','repair:one','repair:two']);
+});

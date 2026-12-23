@@ -33,6 +33,20 @@ build on it are also no longer counted as verified.
 A file counts as missing only when the same check found at least one other backup on that destination, so an empty or
 unmounted folder is never reported as lost backups.
 
+### When storage was away
+
+Without reading the packages, DockNest also looks every few minutes whether each backup is still there with the right
+size. This works with the storage check off.
+
+- Storage that cannot be reached changes nothing. Backups stay verified, and the look is repeated later.
+- A backup stops being verified only when its file has a different size, or when it is missing while another backup on
+  the same storage is found.
+- Releases up to 3.0.11 also marked good backups as not verified while their storage was away. DockNest finds these and
+  reads each one in full, one at a time, when no job is waiting. A backup that passes is verified again and the audit
+  log shows "Backup verified again". A backup that does not match is recorded as failed and is not read again by this
+  repair. If the storage is still away, DockNest tries again after 15 minutes, then less often, at least once a day.
+  Cloud providers may charge for this one read. **Check now** does the same work at once.
+
 The Storage page shows a red banner and a **Damaged backups** list while a damaged or missing backup is still kept.
 For a copy, **Retry copy** makes the copy again from a good main package; the old copy is only replaced after the main
 package passes its own check. For a main package, **Back up again** starts a new backup of that app; the damaged backup

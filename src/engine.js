@@ -115,6 +115,7 @@ export function enqueueScrub(backupId,actor='administrator'){
  db.exec('BEGIN IMMEDIATE');
  try{requireNoDeploymentHold();if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');if(busy(backup.site_id))throw new Error('App already has active work');const job=id();db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'scrub','queued','queued',?,?)").run(job,backup.site_id,now(),JSON.stringify({backupId}));audit(actor,'backup.scrub.enqueue',backupId,{job});db.exec('COMMIT');return {id:job};}catch(error){db.exec('ROLLBACK');throw error;}
 }
+export const failInterruptedScrubs=()=>db.prepare("UPDATE jobs SET status='failed',stage='failed',error='DockNest stopped during this integrity check. Nothing was changed. Run it again, or select Check now on the Storage page.',finished_at=? WHERE type='scrub' AND status IN ('running','recovery_required')").run(now()).changes;
 async function executeScrub(job){
  const {backupId}=JSON.parse(job.details);const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
  let members=null,damaged=null,chainError=null,invisible=null;const brokenDependents=[];let dependentError=null;

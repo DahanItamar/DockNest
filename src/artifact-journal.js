@@ -1,6 +1,8 @@
 import { db,transaction,audit } from './db.js';
 import path from 'node:path';
-import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile,parseRemote } from './storage.js';
+import { statFile,renameFile,removeFile,syncFile,keptByStorage,KEPT_UNTIL_RETEST,targetOptions,isRemoteFile,parseRemote,managedRootReachable } from './storage.js';
+import { notVisibleOnProvider } from './storage/rclone-errors.js';
+import { hiddenByClientChange } from './storage/rclone-state.js';
 import { COPY_DAMAGED_ERROR } from './migrations.js';
 import { recordVerification } from './recovery-evidence.js';
 import { deploymentHeld } from './deployment-hold.js';
@@ -458,18 +460,46 @@ export function settleAfterCopyRemoval(copy){
   dropBackupRow(copy.backup_id);audit('worker','backup.removed',copy.backup_id,{lastCopyOn:copy.target_id});return 'removed';
  });
 }
-export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompleted=async()=>{}}={}){
- const result={published:0,deleted:0,pending:0};
- if(checkCompleted){
-  for(const operation of db.prepare("SELECT a.* FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed'").all()){
-   const file=mainRemoved(operation.backup_id)?packagePath({id:operation.backup_id,path:operation.published}):operation.published;
-   try{if((await statFile(file)).size!==operation.size)throw new Error('Published package size changed');}
-   catch{
-    transaction(()=>{db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(operation.backup_id);recordVerification(operation.backup_id,'integrity',{status:'failed',method:'startup published package existence and size check unavailable or failed'},operation.job_id);});
-    result.pending++;audit('worker','publication.completed_package_review_required',operation.backup_id,{});
-   }
+export const PACKAGE_CHECK_METHOD='startup published package existence and size check unavailable or failed';
+const publishedFile=operation=>mainRemoved(operation.backup_id)?packagePath({id:operation.backup_id,path:operation.published}):operation.published;
+const storagePlace=file=>(isRemoteFile(file)?file.slice(0,file.indexOf(':')):'local')+':'+targetIdOfPath(file);
+async function destinationReachable(file){
+ if(!isRemoteFile(file))return true;
+ try{await managedRootReachable(targetOptions(targetIdOfPath(file)));return true;}catch{return false;}
+}
+async function provenMissing(file,witness){
+ if(!witness)return false;
+ try{return !await fileExists(file)&&await fileExists(witness);}catch{return false;}
+}
+function clearVerified(operation,file){
+ transaction(()=>{
+  const open=db.prepare('SELECT 1 FROM backups WHERE id=? AND verified=1 AND id NOT IN (SELECT backup_id FROM retention_operations) AND id NOT IN (SELECT backup_id FROM storage_limit_operations)').get(operation.backup_id);
+  if(!open||publishedFile(operation)!==file)return;
+  db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(operation.backup_id);
+  recordVerification(operation.backup_id,'integrity',{status:'failed',method:PACKAGE_CHECK_METHOD},operation.job_id);
+  audit('worker','publication.completed_package_review_required',operation.backup_id,{});
+ });
+}
+async function checkCompletedPackages(){
+ const witnesses=new Map(),unreachable=new Set(),absent=[];let pending=0;
+ for(const operation of db.prepare("SELECT a.*,b.verified,b.created_at AS backup_created_at FROM artifact_operations a JOIN backups b ON b.id=a.backup_id WHERE a.state='completed'").all()){
+  const file=publishedFile(operation),place=storagePlace(file);
+  if(unreachable.has(place)){pending++;continue;}
+  try{
+   const {size}=await statFile(file);witnesses.set(place,file);
+   if(size!==operation.size){pending++;clearVerified(operation,file);}
+  }catch(error){
+   pending++;
+   if(!missing(error)){if(!await destinationReachable(file))unreachable.add(place);}
+   else if(operation.verified&&!(notVisibleOnProvider(error)&&hiddenByClientChange(file,operation.backup_created_at)))absent.push({operation,file,place});
   }
  }
+ for(const {operation,file,place} of absent)if(!unreachable.has(place)&&await provenMissing(file,witnesses.get(place)))clearVerified(operation,file);
+ return pending;
+}
+export async function reconcileArtifacts(verify,{checkCompleted=false,onJobCompleted=async()=>{}}={}){
+ const result={published:0,deleted:0,pending:0};
+ if(checkCompleted)result.pending+=await checkCompletedPackages();
  for(const operation of db.prepare("SELECT * FROM artifact_operations WHERE state IN ('prepared','authenticated')").all()){
   try{
    if(operation.state==='prepared'){

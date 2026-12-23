@@ -1,5 +1,5 @@
 export const MAINTENANCE_OVERDUE_MS=3600000;
-export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,maxJobs=()=>1}){
+export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,claimRepair,executeRepair,maxJobs=()=>1}){
  const lanes=new Set();let failure=null;
  const start=work=>{const lane=(async()=>work())().catch(error=>{failure??={error};}).finally(()=>lanes.delete(lane));lanes.add(lane);};
  const claimLane=()=>{
@@ -29,7 +29,9 @@ export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true
    const copy=active()?claimCopy?.():null;
    if(copy){await executeCopy(copy);continue;}
    const check=active()?claimStorageCheck?.():null;
-   if(check)await executeStorageCheck(check);else await idle();
+   if(check){await executeStorageCheck(check);continue;}
+   const repair=active()?claimRepair?.():null;
+   if(repair)await executeRepair(repair);else await idle();
   }
  }finally{await Promise.all(lanes);}
  if(failure)throw failure.error;

@@ -16,6 +16,7 @@ const { recordVerification, backupVerification } = await import('../src/recovery
 const installs = await import('../src/installs.js');
 const rt = await import('../src/restore-tests/engine.js');
 const views = await import('../src/restore-tests/views.js');
+const scheduler = await import('../src/restore-tests/scheduler.js');
 const { validateLimits, LIMIT_PRESETS, LIMIT_DEFAULTS, cpuProblem } = await import('../src/restore-tests/limits.js');
 
 let now = Date.parse('2026-11-01T10:00:00.000Z');
@@ -298,6 +299,86 @@ test('restore test jobs go after every other queued job, and a test waits for a 
   assert.equal(done.result, 'passed');
   db.prepare("UPDATE restore_tests SET cancel_requested=1 WHERE id=?").run(testId);
   await drive(testId);
+});
+
+const HOUR = 3600_000;
+const testJobs = testId => db.prepare("SELECT status,stage FROM jobs WHERE type='restore-test' AND json_extract(details,'$.testId')=?").all(testId).map(item => ({ ...item }));
+const policyOn = (siteId, nextRun) => db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention,next_run) VALUES(?,1,'0 * * * *','UTC',7,?) ON CONFLICT(site_id) DO UPDATE SET next_run=excluded.next_run").run(siteId, new Date(nextRun).toISOString());
+const reviewJob = (siteId, type = 'backup', details = {}) => { const jobId = randomUUID(); db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,?,'recovery_required','recovery_required',?,?)").run(jobId, siteId, type, at(), JSON.stringify(details)); return jobId; };
+const waitingFor = siteId => views.cardFor(siteId).active?.waiting;
+const pass = (hours, onTick) => { for (const until = now + hours * HOUR; now < until; now += 5 * 60_000) { onTick?.(); rt.tickRestoreTests(); } };
+
+test('a test does not wait for the schedule of an app that cannot run, and a backup released meanwhile waits for the test', async () => {
+  const f = fixture('blocked-app'), blocked = siteRow(f.testServer, 'in-review'), review = reviewJob(blocked);
+  policyOn(blocked, now - 5 * HOUR);
+  const testId = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id;
+  rt.tickRestoreTests();
+  assert.deepEqual(testJobs(testId), [{ status: 'test_queued', stage: 'check_space' }]);
+  await drive(testId, { until: test => test.step === 'check_health' });
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(review);
+  const backup = enqueueBackup(blocked, 'qa');
+  let ran = false;
+  const done = await drive(testId, { onRound: (_test, job) => { if (job?.id === backup.id) ran = true; } });
+  assert.equal(done.result, 'passed'); assert.equal(ran, false, 'the backup never runs during the test');
+  assert.equal(claimJob().id, backup.id); db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(backup.id);
+  db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(blocked);
+});
+
+test('a test that never fits between backups says why it waits, ends after 24 hours and does not stop later scheduled tests', async () => {
+  const f = fixture('hourly'), busy = siteRow(f.testServer, 'hourly-app'), nextHour = () => policyOn(busy, (Math.floor(now / HOUR) + 1) * HOUR);
+  db.prepare("INSERT INTO restore_test_settings(site_id,enabled,cadence,server_id,time_limit_minutes,next_due_at,updated_at,updated_by) VALUES(?,1,'daily',?,60,?,?,'a')").run(f.siteId, f.testServer, at(), at());
+  nextHour();
+  assert.equal(scheduler.tickRestoreTestSchedule(), 1);
+  const testId = views.cardFor(f.siteId).active.id;
+  pass(23, nextHour);
+  assert.equal(row(testId).result, null); assert.deepEqual(testJobs(testId), []);
+  assert.equal(waitingFor(f.siteId), 'Waiting for a backup that is due on the test server.');
+  assert.equal(views.summaryFor().sites[f.siteId].active.waiting, waitingFor(f.siteId));
+  assert.equal(scheduler.tickRestoreTestSchedule(), 0);
+  pass(1.5, nextHour);
+  const ended = row(testId);
+  assert.equal(ended.result, 'couldnt_run'); assert.equal(ended.cleanup, 'done'); assert.equal(ended.started_at, null);
+  assert.equal(ended.reason, 'The test could not start within 24 hours. A backup on the test server is always due before a 60-minute test would finish. Lower the time limit in Advanced settings or choose another test server.');
+  assert.deepEqual(testJobs(testId), [], 'nothing reached the test server');
+  assert.equal(scheduler.tickRestoreTestSchedule(), 1, 'the next scheduled test is created');
+  const next = views.cardFor(f.siteId).active.id;
+  assert.notEqual(next, testId);
+  db.prepare('UPDATE policies SET enabled=0 WHERE site_id=?').run(busy);
+  assert.equal((await drive(next)).result, 'passed');
+  assert.equal(rt.loadSteps(next).some(step => /Waiting/.test(step.detail ?? '')), false);
+  db.prepare('DELETE FROM restore_test_settings WHERE site_id=?').run(f.siteId);
+});
+
+test('a queued test held by a recovery review ends too, and its job is withdrawn', () => {
+  const f = fixture('review'), other = siteRow(serverRow('review-other'), 'restored-here'), review = reviewJob(other, 'restore', { targetServerId: f.testServer });
+  const testId = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id;
+  pass(23);
+  assert.equal(claimJob() ?? null, null);
+  assert.equal(waitingFor(f.siteId), 'Waiting for a recovery review of another job on the test server.');
+  pass(1.5);
+  assert.equal(row(testId).result, 'couldnt_run');
+  assert.equal(row(testId).reason, 'The test could not start within 24 hours. Another job on the test server needs a recovery review. Finish it on the Jobs page.');
+  assert.deepEqual(testJobs(testId), [{ status: 'completed', stage: 'cancelled' }]);
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(review);
+});
+
+test('time spent in line behind other tests does not count, and a claimed test is never ended', () => {
+  const f = fixture('line'), second = siteRow(f.live, 'line-2'); backupRow(second);
+  const first = rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id;
+  now += 1000;
+  const next = rt.createRestoreTest({ siteId: second, serverId: f.testServer, actor: 'a' }).id;
+  db.prepare("UPDATE restore_tests SET started_at=?,deadline_at=?,step='check_health',progress=? WHERE id=?").run(at(), new Date(now + 90 * HOUR).toISOString(), JSON.stringify({ nextPollAt: now + 90 * HOUR }), first);
+  pass(30);
+  assert.equal(row(next).result, null);
+  assert.equal(waitingFor(second), 'Waiting for another restore test on the test server.');
+  rt.cancelRestoreTest(first, 'a'); rt.tickRestoreTests(); rt.tickRestoreTests();
+  assert.deepEqual(testJobs(next), [{ status: 'test_queued', stage: 'check_space' }]);
+  db.prepare("UPDATE jobs SET status='test_running' WHERE type='restore-test' AND json_extract(details,'$.testId')=?").run(next);
+  pass(30);
+  assert.equal(row(next).result, null);
+  db.prepare("UPDATE jobs SET status='completed' WHERE type='restore-test' AND json_extract(details,'$.testId')=?").run(next);
+  rt.cancelRestoreTest(next, 'a'); rt.tickRestoreTests();
+  assert.equal(row(next).result, 'cancelled');
 });
 
 test('one unfinished test per site and one started test per test server; a second server test waits in line', async () => {

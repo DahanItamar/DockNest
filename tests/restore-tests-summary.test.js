@@ -69,7 +69,7 @@ test('the summary returns the last result and any active test for every visible 
   assert.deepEqual(Object.keys(body.sites[passed.siteId].last).sort(), ['failedStep', 'finishedAt', 'id', 'reason', 'recovery', 'restoreSeconds', 'result', 'serverName']);
   assert.deepEqual(body.sites[failed.siteId], { last: { id: failedTest, result: 'failed', finishedAt: iso(35), restoreSeconds: 84, recovery: null, failedStep: 'check_health', reason: 'The database did not start in 30 minutes.', serverName: 'Spare box' }, active: null });
   assert.equal(body.sites[running.siteId].last.id, earlier);
-  assert.deepEqual(body.sites[running.siteId].active, { id: active, state: 'running', step: 'restore_copy' });
+  assert.deepEqual(body.sites[running.siteId].active, { id: active, state: 'running', step: 'restore_copy', waiting: null });
   assert.equal((await (await admin()).json()).sites[running.siteId].active.id, active);
 });
 

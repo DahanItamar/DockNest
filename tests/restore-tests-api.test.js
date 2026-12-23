@@ -165,7 +165,7 @@ test('Run test: operators may run; one unfinished test per site; busy sites and 
   const again = await json(await operator('POST', `/sites/${siteId}/restore-tests`, {}));
   assert.equal(again.status, 409); assert.equal(again.body.code, 'TEST_ACTIVE');
   const card = (await json(await operator('GET', `/sites/${siteId}/restore-tests`))).body;
-  assert.deepEqual(card.active, { id: started.body.id, state: 'queued', step: 'check_space' });
+  assert.deepEqual(card.active, { id: started.body.id, state: 'queued', step: 'check_space', waiting: null });
   const job = (await json(await operator('GET', '/jobs/' + started.body.jobId))).body;
   assert.equal(job.type, 'restore-test'); assert.equal(job.status, 'test_queued'); assert.equal(job.details.testId, started.body.id);
   const finished = await drive(started.body.id);

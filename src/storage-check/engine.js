@@ -140,7 +140,7 @@ function eligible(item) {
 const hidden = (item, error) => notVisibleOnProvider(error) && hiddenByClientChange(item.path, item.backup_created_at);
 const notFound = error => error?.code === 'ENOENT' || error?.code === 2;
 export const readFailure = (item, error) => hidden(item, error) ? 'skipped' : notFound(error) ? 'missing' : 'unreachable';
-async function outcome(item, signal) {
+export async function outcome(item, signal) {
   if (!eligible(item)) return 'skipped';
   try { await managedRootReachable(targetOptions(item.target_id)); } catch { return 'root'; }
   let attrs;
@@ -154,7 +154,7 @@ async function outcome(item, signal) {
     return DAMAGED_ERROR.test(String(error?.message)) ? 'damaged' : 'unreachable';
   }
 }
-function chainSound(backupId) {
+export function chainSound(backupId) {
   try { return verifyChainLinks(loadChain(backupId)).every(member => member.id === backupId || member.verified === 1); } catch { return false; }
 }
 const itemKey = item => [item.run_id, item.backup_id, item.target_id];

@@ -60,6 +60,12 @@ the feature was not claimed as validated at first. It was validated in 2.13.1 on
   it is now plus one cadence period.
 - The worker's tick queues a due test only when the app has no queued or running backup, no unfinished move, no
   unfinished test and no deployment hold. Otherwise it waits for the next tick.
+- A created test starts only when no backup on the test server is due within its time limit. Apps that cannot be backed
+  up now (a job needs a recovery review, a move or a Safe Edit is open) do not count. Until it starts, `active.waiting`
+  holds the reason.
+- A test that cannot start ends as `couldnt_run` with the reason, and its queued job is withdrawn: after 24 hours when
+  something on the test server blocks it, or after 7 days when it only waits behind other tests or jobs. It never
+  starts over a due backup. The next scheduled test is created as usual.
 - After queueing, `next_due_at` advances by the cadence (1, 7 or 30 days) until it is in the future. A long outage does
   not cause a burst of catch-up tests.
 - "Run test now": administrators and operators (as safe as a manual restore), at most one unfinished test per app and
@@ -345,7 +351,7 @@ All routes need a session; changes need CSRF. Settings: administrator only. Read
     "probe": null, "nextDueAt": null, "skipReason": null },
   "last": { "id": "uuid", "result": "passed | failed | couldnt_run | cancelled", "finishedAt": "ISO",
     "restoreSeconds": 84, "internet": false, "failedStep": null, "reason": null, "serverName": "test-srv" },
-  "active": { "id": "uuid", "state": "queued | running | cleaning", "step": "copy_backup" },
+  "active": { "id": "uuid", "state": "queued | running | cleaning", "step": "copy_backup", "waiting": "sentence or null" },
   "items": [ { "id": "uuid", "backupId": "uuid", "backupCapturedAt": "ISO", "trigger": "schedule | manual",
     "result": "passed", "finishedAt": "ISO", "restoreSeconds": 84 } ],
   "next": "cursor or null"
