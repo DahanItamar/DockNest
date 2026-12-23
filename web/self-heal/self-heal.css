@@ -20,8 +20,8 @@
 .empty-state.sh-empty{padding:20px 24px;min-height:0}
 .sh-rows{padding:0 16px}
 .sh-row{min-height:var(--row-height);box-sizing:border-box;align-items:center}
-.sh-rows .sh-row dt{color:var(--text-primary);font-size:var(--fs-body)}
-.sh-rows .sh-row dd{display:flex;align-items:center;justify-content:flex-end;gap:4px}
+.sh-rows .sh-row dt{flex:1 1 auto;min-width:0;color:var(--text-primary);font-size:var(--fs-body)}
+.sh-rows .sh-row dd{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:4px}
 
 @media(max-width:599px){
  .sh-limit-control{flex:none}
@@ -30,6 +30,7 @@
 }
 
 .sh-watched{margin:-8px 0 0;color:var(--text-secondary)}
-.sh-reason{display:block;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted);font-weight:400}
+.sh-history .data-table td{padding-block:8px}
+.sh-reason{display:block;white-space:normal;overflow-wrap:anywhere;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--text-muted);font-weight:400}
 .sh-more{display:flex;justify-content:flex-start;margin-top:12px}
 .map-root .sh-more button{width:auto;white-space:nowrap}

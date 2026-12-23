@@ -24,7 +24,7 @@ export async function verifiedTar({ tarPath = HELPER_RUNTIME_TAR, tarSha256 = HE
 export function execWithInput(client, argv, input, { timeoutMs = LOAD_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
     startCommand(client, argvToCommand(argv), (error, stream) => {
-      if (error) return reject(error);
+      if (error) { input.destroy(); return reject(error); }
       let done = false;
       const finish = (fn, value) => { if (!done) { done = true; clearTimeout(timer); fn(value); } };
       const timer = setTimeout(() => { try { stream.close(); } catch {  } finish(reject, new RuntimeImageRefused('Loading the helper runtime image timed out.')); }, timeoutMs);
@@ -38,7 +38,7 @@ export function execWithInput(client, argv, input, { timeoutMs = LOAD_TIMEOUT_MS
 
 const ID_LINE = /^sha256:[a-f0-9]{64}$/;
 async function heldImage(run, lead, tag) {
-  const out = await run([...lead, 'docker', 'image', 'inspect', '--format', '{{.Id}}|{{json .RootFS.Layers}}', tag]).catch(() => ({ code: 1, stdout: '' }));
+  const out = await run([...lead, 'docker', 'image', 'inspect', '--format', '{{.Id}}|{{json .RootFS.Layers}}', tag]);
   if (out.code !== 0) return null;
   const [id, layers] = String(out.stdout).trim().split('|');
   try { return ID_LINE.test(id) ? { id, layers: JSON.parse(layers) } : null; } catch { return null; }
@@ -61,10 +61,10 @@ export async function ensureRuntimeImage({ client, run, identity = 'root', layer
 }
 
 export async function removeOldRuntimes(run, lead, imageId) {
-  const listed = await run([...lead, 'docker', 'image', 'ls', '--no-trunc', '--filter', `label=${HELPER_RUNTIME_LABEL}`, '--format', '{{.ID}}']).catch(() => null);
-  if (!listed || listed.code !== 0) return 0;
+  const listed = await run([...lead, 'docker', 'image', 'ls', '--no-trunc', '--filter', `label=${HELPER_RUNTIME_LABEL}`, '--format', '{{.ID}}']);
+  if (listed.code !== 0) return 0;
   const old = [...new Set(String(listed.stdout).split('\n').map(line => line.trim()).filter(line => ID_LINE.test(line) && line !== imageId))].slice(0, 10);
   let removed = 0;
-  for (const id of old) { const out = await run([...lead, 'docker', 'image', 'rm', id]).catch(() => null); if (out?.code === 0) removed++; }
+  for (const id of old) { const out = await run([...lead, 'docker', 'image', 'rm', id]); if (out.code === 0) removed++; }
   return removed;
 }

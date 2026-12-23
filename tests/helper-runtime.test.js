@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { pinText, imageIdFromTar, layersFromTar, manifestDigestFromTar } from '../scripts/pin-helper-runtime.js';
 import { ensureRuntimeImage, verifiedTar, removeOldRuntimes, RuntimeImageRefused } from '../src/nas/runtime-image.js';
-import { computeRuntimeMounts, requestPaths } from '../src/nas/runtime-prepare.js';
+import { computeRuntimeMounts, prepareRuntime, requestPaths } from '../src/nas/runtime-prepare.js';
+import { nothingSent } from '../src/lost-connection.js';
 import { prepareHelper } from '../src/nas/run.js';
 import { helperArgv } from '../src/nas/command.js';
 import { MountRefused } from '../src/nas/mounts.js';
@@ -104,6 +105,29 @@ test('fail closed: wrong layers after load, failed load, unpinned build, damaged
   assert.ok(!server.calls.some(call => call[0] === 'exec'), 'a tar that fails the checksum is never sent');
   await assert.rejects(verifiedTar({ tarPath: join(directory, 'missing.tar'), tarSha256 }), /missing/);
   await assert.rejects(verifiedTar({ tarPath: tarFile, tarSha256: null }), /no pinned/);
+});
+
+test('a lost connection is reported as it is, never as a missing image, folder or container', async () => {
+  const lost = new Error('the connection is gone'), dead = async () => { throw lost; }, same = error => error === lost;
+  const server = fakeServer();
+  await assert.rejects(ensureRuntimeImage({ ...server, run: dead, ...pinnedArgs }), same);
+  assert.ok(!server.calls.some(call => call[0] === 'exec'), 'nothing is loaded over a lost connection');
+  await assert.rejects(removeOldRuntimes(dead, [], runId), same);
+  const paths = { stagingRoot: '/mnt/tank/.docknest', composeFiles: [], configFiles: [] };
+  for (const request of [{ operation: 'discover' }, { operation: 'capture', config: { ...paths, containers: ['app-web-1'] } }, { operation: 'capture', config: { ...paths, containers: [] } }])
+    await assert.rejects(computeRuntimeMounts({ server: nasServer, request, run: dead, identity: 'sudo', nasKind: 'truenas' }), same);
+  const later = async argv => { if (argv.includes('realpath')) throw lost; return { code: 0, stdout: '' }; };
+  await assert.rejects(computeRuntimeMounts({ server: nasServer, request: { operation: 'discover' }, run: later, identity: 'sudo', nasKind: 'truenas' }), same);
+});
+
+test('preparing the runtime: a failure means the command itself was not sent, and a stopped step ends as stopped', async () => {
+  const closed = [], client = { destroy: () => closed.push('destroy'), end: () => closed.push('end') }, timedOut = Object.assign(new Error('no start'), { remoteReported: false, exitCode: null });
+  const failed = await prepareRuntime(nasServer, { operation: 'test' }, {}, { connect: async () => client, makeRunner: () => { throw timedOut; } }).catch(error => error);
+  assert.equal(failed, timedOut); assert.equal(nothingSent(failed), true); assert.deepEqual(closed, ['end']);
+  closed.length = 0;
+  const stop = new AbortController();
+  const stopped = await prepareRuntime(nasServer, { operation: 'test' }, { signal: stop.signal }, { connect: async () => client, makeRunner: () => { stop.abort(); throw timedOut; } }).catch(error => error);
+  assert.equal(stopped.aborted, true); assert.deepEqual(closed, ['destroy', 'end']);
 });
 
 test('old runtime removal only touches labelled image IDs other than the current one', async () => {
