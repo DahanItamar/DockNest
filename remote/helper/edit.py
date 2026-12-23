@@ -206,15 +206,26 @@ def edit_root():
     EDITS_ROOT.mkdir(parents=True,exist_ok=True,mode=0o700)
     if os.name=='posix':private_staging_base(EDITS_ROOT)
     return EDITS_ROOT
+def edit_read_model_key(path):
+    try:fd=os.open(path,os.O_RDONLY|NOFOLLOW|EDIT_BINARY)
+    except FileNotFoundError:return None
+    with os.fdopen(fd,'rb') as source:return source.read()
 def edit_model_key():
-    path=edit_root()/'.model-key'
-    try:
-        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW|EDIT_BINARY,0o600)
-        with os.fdopen(fd,'wb') as output:output.write(os.urandom(32));output.flush();os.fsync(output.fileno())
-    except FileExistsError:pass
-    fd=os.open(path,os.O_RDONLY|NOFOLLOW|EDIT_BINARY)
-    with os.fdopen(fd,'rb') as source:key=source.read()
-    if len(key)!=32:edit_refuse('FAILED')
+    path=edit_root()/'.model-key';key=edit_read_model_key(path)
+    if key is not None and len(key)==32:return key
+    with open(path.with_name('.model-key.lock'),'a') as lock:
+        try:import fcntl
+        except ImportError:pass
+        else:fcntl.flock(lock,fcntl.LOCK_EX)
+        key=edit_read_model_key(path)
+        if key is not None and len(key)<32:path.unlink()
+        if key is None or len(key)<32:
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW|EDIT_BINARY,0o600)
+            try:
+                with os.fdopen(fd,'wb') as output:output.write(os.urandom(32));output.flush();os.fsync(output.fileno())
+            except BaseException:path.unlink(missing_ok=True);raise
+            key=edit_read_model_key(path)
+    if key is None or len(key)!=32:edit_refuse('FAILED')
     return key
 def edit_keyed(key,data):
     import hmac

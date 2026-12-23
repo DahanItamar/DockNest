@@ -4,6 +4,13 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Boot recovery: an install that was interrupted or ran out of disk space no longer blocks every later install on that server, and a failed install keeps the previous copy.
+- Safe Edit: a key file cut short by a crash or a full disk on the server no longer makes every later edit on that server fail.
+- Boot recovery is no longer shown as installed on the new server after a move. It counts only on the server it was installed on, and switching the move back shows it again. When DockNest cannot prove which server an earlier install was made on, it reports the install as unproven and outdated until you install it again.
+- `scripts/upgrade.sh`: when an earlier upgrade stopped halfway and left its lock behind, the message now says so, shows how to check that no upgrade is running, and names the folders to remove.
+
 ## [3.0.11] - 2026-12-22
 
 ### Added

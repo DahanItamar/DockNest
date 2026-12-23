@@ -1017,6 +1017,46 @@ class RealSandbox(unittest.TestCase):
         spec['hide'].append(self.tmp+'/link')
         self.assertFalse(self.view(spec)['other'])
 
+class ModelKey(EditCase):
+    def setUp(self):
+        super().setUp();helper.EDITS_ROOT.mkdir(parents=True);self.key=helper.EDITS_ROOT/'.model-key'
+    def names(self):return sorted(path.name for path in helper.EDITS_ROOT.iterdir() if path.name!='.model-key.lock')
+    def test_a_key_file_cut_short_by_a_crash_is_replaced_once_and_then_kept(self):
+        for half in (b'',b'short'):
+            self.key.write_bytes(half)
+            key=helper.edit_model_key()
+            self.assertEqual(len(key),32);self.assertEqual(helper.edit_model_key(),key);self.assertEqual(self.names(),['.model-key'])
+    def test_a_key_that_cannot_be_saved_leaves_nothing_behind(self):
+        with patch('helper.os.fsync',side_effect=OSError(28,'No space left on device')),self.assertRaises(OSError):helper.edit_model_key()
+        self.assertEqual(self.names(),[]);self.assertEqual(len(helper.edit_model_key()),32)
+    def test_the_key_needs_no_hard_links(self):
+        with patch('helper.os.link',side_effect=OSError(1,'Operation not permitted')):key=helper.edit_model_key()
+        self.assertEqual(self.key.read_bytes(),key);self.assertEqual(len(key),32)
+    def test_a_key_another_edit_saved_while_this_one_waited_is_kept(self):
+        import types
+        saved=lambda handle,mode:self.key.write_bytes(b'k'*32)
+        for before in (None,b'',b'short'):
+            self.key.unlink(missing_ok=True)
+            if before is not None:self.key.write_bytes(before)
+            with patch.dict(sys.modules,{'fcntl':types.SimpleNamespace(LOCK_EX=2,flock=saved)}):self.assertEqual(helper.edit_model_key(),b'k'*32)
+            self.assertEqual(self.key.read_bytes(),b'k'*32)
+    def test_a_file_that_is_not_a_cut_short_key_is_refused_and_kept(self):
+        self.key.write_bytes(b'x'*33)
+        with self.assertRaises(helper.EditRefused):helper.edit_model_key()
+        self.assertEqual(self.key.read_bytes(),b'x'*33)
+    @unittest.skipUnless(os.name=='posix','Needs fork and flock')
+    def test_edits_that_start_together_all_get_the_same_key(self):
+        import multiprocessing
+        context=multiprocessing.get_context('fork')
+        def edit(barrier,keys):barrier.wait();keys.put(helper.edit_model_key())
+        for round in range(60):
+            self.key.unlink(missing_ok=True)
+            if round%2:self.key.write_bytes(b'short')
+            barrier,keys=context.Barrier(6),context.Queue();runs=[context.Process(target=edit,args=(barrier,keys)) for _ in range(6)]
+            for run in runs:run.start()
+            found={keys.get(timeout=30) for _ in runs}
+            for run in runs:run.join()
+            self.assertEqual(found,{self.key.read_bytes()});self.assertEqual(self.names(),['.model-key'])
 class Declared(unittest.TestCase):
     def test_block_yaml(self):
         text=('# head\nname: shop\nservices:\n  web:\n    image: x\n    command: |\n      a: b\n  # note\n  "db": {image: y}\n'

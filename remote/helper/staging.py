@@ -1,8 +1,16 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    VERSION, atomic_json, emit, private_staging_base, run)
+    NOFOLLOW, VERSION, atomic_json, emit, private_staging_base, run)
 # </build:header>
+def install_recovery_file(path,content):
+    for leftover in path.parent.glob(path.name+'.new*'):leftover.unlink(missing_ok=True)
+    temporary=path.with_name(path.name+'.new-'+str(uuid.uuid4()))
+    try:
+        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,0o600)
+        with os.fdopen(fd,'wb') as output:output.write(content);output.flush();os.fsync(output.fileno())
+        os.replace(temporary,path)
+    finally:temporary.unlink(missing_ok=True)
 def install_boot_recovery(req):
     if os.geteuid()!=0:raise ValueError('Boot recovery installation requires root')
     base=pathlib.Path(req['config'].get('stagingRoot','/var/lib/docknest'))
@@ -16,10 +24,7 @@ def install_boot_recovery(req):
     for name,key_name in [('helper.py','helper'),('boot_recovery.py','bootHelper')]:
         content=__import__('base64').b64decode(req[key_name],validate=True)
         if len(content)>1024*1024:raise ValueError('Recovery helper exceeds size limit')
-        temporary=library/(name+'.new')
-        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-        with os.fdopen(fd,'wb') as output:output.write(content);output.flush();os.fsync(output.fileno())
-        os.replace(temporary,library/name)
+        install_recovery_file(library/name,content)
     file=registry/'recovery-roots.json'
     roots=json.loads(file.read_text()).get('roots',[]) if file.exists() else []
     atomic_json(file,{'version':1,'roots':list(dict.fromkeys(roots+[str(base)]))})

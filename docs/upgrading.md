@@ -108,11 +108,21 @@ This needs `curl` and `cosign` on the host. If `cosign` is not installed (and th
 
 Only one `upgrade.sh` run can change the installation at a time. A run takes the folder `data/.upgrade.lock` (created atomically, holding its PID) when it starts and removes it when it ends. A second run, including one started by the host updater, stops with exit 2 and names the PID. `--dry-run` takes no lock.
 
-A lock whose process is gone is taken over automatically, using a second folder, `data/.upgrade.lock.takeover`, as a short mutex so two runs can never both own it. If the machine lost power in the middle of that takeover and later runs keep refusing, confirm that no `upgrade.sh` is running, then remove both folders:
+A lock whose process is gone is taken over automatically, using a second folder, `data/.upgrade.lock.takeover`, as a short mutex so two runs can never both own it. If a run was killed or the machine lost power in the middle of that takeover, later runs stop with exit 2 and say `An earlier upgrade stopped halfway`. They do not remove the folders by themselves, because the takeover folder does not say who made it. The same message appears when the lock folder holds no PID. If the message is `Another upgrade.sh run holds data/.upgrade.lock` but no upgrade is running, another program now has the old PID.
+
+In each case, first check that no upgrade is running:
+
+```sh
+pgrep -af '[d]ocknest-upgrade|[u]pgrade\.sh'
+```
+
+If it lists one, wait for it to finish. If it lists none, remove both folders from the DockNest folder and upgrade again:
 
 ```sh
 rm -rf data/.upgrade.lock data/.upgrade.lock.takeover
 ```
+
+If the message is `DockNest could not create data/.upgrade.lock`, there is no lock to remove: check that your user can write to the `data` folder and that the disk is not full.
 
 ### What is removed after an upgrade
 
@@ -338,7 +348,7 @@ DockNest checks for updates only after an administrator agrees (see [the Update 
 
 ## Boot recovery after upgrades
 
-Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.
+Most remote operations stream the current helper over SSH, so they update automatically. Boot recovery is the exception: installing it copies the built `helper.py` (see [remote helper](remote-helper.md)) and `remote/boot_recovery.py` onto the host, and those copies go stale after an upgrade. DockNest records the SHA-256 of the installed bundle. App state (`GET /api/state`) and `GET /api/sites/:id/boot-recovery` report `bootRecoveryOutdated: true` when the copy differs from the running release. This includes installs made before fingerprints were recorded. Boot recovery counts as installed only on the server it was installed on: after a move, `installed` is `false` until you install it on the new server, and switching the move back shows the old install again. When DockNest cannot prove which server an install was made on, for example because the app's settings were saved after an install made by 3.0.11 or older, it reports `installed: null`, `unproven: true` and `bootRecoveryOutdated: true`; install it again to settle it. Upgrades never connect to your hosts. After each upgrade, reinstall boot recovery on the affected apps (`POST /api/sites/:id/boot-recovery`, administrators only) once no work is active. The dashboard does not show this flag yet.
 
 ## Customising without conflicts
 

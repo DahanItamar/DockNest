@@ -181,6 +181,9 @@ test('probe URLs refuse metadata, link-local and private literals while operator
   assert.equal((await request('/sites/'+saved.id,{method:'PATCH',body:JSON.stringify({...payload,config:{...payload.config,healthUrl:'http://169.254.169.254/'}})})).status,400);
   assert.equal((await request('/sites/'+saved.id,{method:'PATCH',body:JSON.stringify({...payload,name:'Renamed probe fixture',config:{...payload.config,healthUrl:'http://127.0.0.1:8080/'}})})).status,200);
   assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='site.update' AND target=? ORDER BY rowid DESC").get(saved.id).detail),{});
+  const other=id();db.prepare("INSERT INTO servers(id,name,host,port,username,private_key,host_key,created_at) SELECT ?,'other-fixture','other.example.invalid',port,username,private_key,host_key,created_at FROM servers WHERE id=?").run(other,host);
+  assert.equal((await request('/sites/'+saved.id,{method:'PATCH',body:JSON.stringify({...payload,serverId:other,name:'Renamed probe fixture',config:{...payload.config,healthUrl:'http://127.0.0.1:8080/'}})})).status,200);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM audit_events WHERE action='site.update' AND target=? ORDER BY rowid DESC").get(saved.id).detail),{from:host,to:other},'a changed server is recorded');
  }finally{db.prepare("UPDATE users SET role='admin' WHERE id=?").run(user);}
 });
 test('sites saved before the probe policy keep getting backups with a probe policy warning',async()=>{
