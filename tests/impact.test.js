@@ -22,6 +22,7 @@ const { impactLimits } = await import('../src/impact/places.js');
 impactLimits.keepMs = 0;
 const { serverImpact, storageImpact } = await import('../src/impact/report.js');
 const { restoreOrder } = await import('../src/impact/order.js');
+const { setProxyRanges } = await import('../src/moves/dns.js');
 const { recordTest, startTest } = await import('../src/storage/test-result.js');
 const { recordDiscoveredLinks } = await import('../src/server-links.js');
 const { recordDockLocation, dockLocation, forgetDockLocation } = await import('../src/dock-location.js');
@@ -207,7 +208,7 @@ test('each risk turns a recoverable app into At risk', async () => {
 test('the place of each kind of storage is gone, safe or unknown', async () => {
   const sharedKey = hostKey(), lost = addServer('server-a', 'a.example.invalid', { addresses: ['10.1.0.11'], key: sharedKey }), home = addServer('server-h', '10.1.0.9'), known = addServer('server-n', 'n.example.invalid', { addresses: ['10.2.0.4', '172.18.0.4', '10.88.0.1', '192.168.16.1', '2a01:4f8:1:2::5'] });
   addServer('server-u', '10.2.0.30', { addresses: null }); assert.ok(known);
-  names = { 'n.example.invalid': ['9.9.9.9'], 'proxied.example.invalid': ['104.16.1.1'], 'routed.example.invalid': ['104.16.1.1'], 'v6.example.invalid': ['2a00:1450::5'], 'two.example.invalid': ['1.1.1.1', '2a00:1450::5'], minio: ['1.1.1.1'], 'host.docker.internal': ['172.17.0.1'],
+  names = { 'n.example.invalid': ['2a01:4f8:1:2::6'], 'proxied.example.invalid': ['2606:4700::1'], 'routed.example.invalid': ['2606:4700::1'], 'v6.example.invalid': ['2a00:1450::5'], 'two.example.invalid': ['1.1.1.1', '2a00:1450::5'], minio: ['1.1.1.1'], 'host.docker.internal': ['172.17.0.1'],
      'a.example.invalid': ['8.8.8.8'], 'files.example.invalid': ['8.8.8.8'], 'far.example.invalid': ['1.1.1.1'], 'both.example.invalid': ['10.2.0.7', '1.1.1.1'], 'mix.example.invalid': ['1.1.1.1', '10.1.0.11'] };
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ format: 1, addresses: ['10.1.0.11', '10.1.0.7'], routes: [{ proxy: 'nginx', domains: ['routed.example.invalid'] }] }), 'domain_routes:' + lost);
   provenOn(home);
@@ -227,7 +228,7 @@ test('the place of each kind of storage is gone, safe or unknown', async () => {
     lookalike: [addS3('Lookalike', 'https://notwasabisys.com'), 'unknown', 'lookup'],
     publicHost: [addDrive('Far', { backend: 'webdav', endpoint: 'https://far.example.invalid/dav' }), 'recoverable'],
     privateHost: [addDrive('Share', { backend: 'smb', host: '10.2.0.4', share: 's' }), 'recoverable'],
-    knownPublic: [addTarget('Known public', { host: '9.9.9.9' }), 'recoverable'],
+    knownPublic: [addTarget('Known public', { host: '2a01:4f8:1:2:0::6' }), 'recoverable'],
     knownSix: [addTarget('Known six', { host: '2a01:4f8:1:2:0:0:0:5' }), 'recoverable'],
     unscanned: [addTarget('Not scanned', { host: '10.2.0.30' }), 'unknown', 'scan'],
     otherPrivate: [addTarget('NAS on the network', { host: '10.2.0.60' }), 'unknown', 'network'],
@@ -465,7 +466,7 @@ test('another copy counts as separate only with proof, whichever of the two is l
     const seen = async lost => { const row = rowOf(await storageImpact(lost), siteId); return row.why ?? (row.risks.map(risk => risk.code).join() || row.result); };
     assert.deepEqual([await seen(first), await seen(second)], expected, setup.toString());
   };
-  names = { 'one.example.invalid': ['1.1.1.1'], 'two.example.invalid': ['8.8.8.8'], 'six.example.invalid': ['2a00:1450::5'], 'cf.example.invalid': ['104.16.1.1'], 'cf-two.example.invalid': ['104.16.1.1'], 'pair.example.invalid': ['9.9.9.9', '1.1.1.1'] }; folderTypes = { nfs: NFS };
+  names = { 'one.example.invalid': ['1.1.1.1'], 'two.example.invalid': ['8.8.8.8'], 'six.example.invalid': ['2a00:1450::5'], 'cf.example.invalid': ['2606:4700::1'], 'cf-two.example.invalid': ['2606:4700::1'], 'pair.example.invalid': ['8.8.8.8', '1.1.1.1'] }; folderTypes = { nfs: NFS };
   const server = (proven = true) => { const serverId = addServer('server-a', '10.1.0.1'); if (proven) provenOn(serverId); return serverId; }, minio = host => addS3('MinIO', `https://${host}`), key = hostKey();
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('10.1.0.1:9000')]; }, ['same_machine', 'same_machine']);
   await pairs(() => { server(); return [addFolder('Disk', '/srv/d'), minio('127.0.0.1:9000')]; }, ['network', 'compare']);
@@ -495,6 +496,14 @@ test('servers are one machine by a real address, never by the bridge of a contai
   const view = await serverImpact(twin);
   assert.deepEqual(new Set(view.apps.map(row => [row.name, row.serverId].join())), new Set([['app-0', pods[0]].join(), ['app-more', joined].join()]), 'each row names its own server');
   assert.ok(more);
+});
+
+test('a public address proves a place only while no proxy hides the machine behind it', async () => {
+  const lost = addServer('server-a', '10.1.0.1', { addresses: ['8.8.8.8'] }), siteId = addSite('app', lost), look = async () => { const { result, why } = rowOf(await serverImpact(lost), siteId); return [result, why]; };
+  provenOn(addServer('server-h', '10.1.0.9')); addBackup(siteId, addTarget('Far', { host: '1.1.1.1' }), 5);
+  assert.deepEqual(await look(), ['recoverable', null]);
+  setProxyRanges(['1.1.1.1/32']);
+  try { assert.deepEqual(await look(), ['unknown', 'proxy']); } finally { setProxyRanges(); }
 });
 
 test('a server whose name cannot be looked up is not compared by its public address', async () => {
