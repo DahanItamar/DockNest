@@ -47,6 +47,14 @@ test('before the test is loaded the step jobs speak for it',()=>{
  assert.equal(testSummary(groupTestJobs(jobs)[3],null).label,'Completed');
 });
 
+test('a test sent back to waiting before it started is not shown as running',()=>{
+ const waiting=groupTestJobs([step('a','T9','test_waiting',{stage:'check_space'})])[0],shown={state:'queued',label:'Waiting',stage:'Not started'};
+ assert.deepEqual(testSummary(waiting,null),shown);
+ assert.deepEqual(testSummary(waiting,{state:'queued',steps:[{step:'check_space',state:'pending',detail:'Waiting for an app move on the test server.'}]}),shown);
+ assert.equal(testSummary(waiting,{state:'queued',steps:[{step:'check_space',state:'pending',detail:null}]}).label,'Queued');
+ assert.equal(testSummary(groupTestJobs([step('a','T9','test_waiting',{stage:'check_health'})])[0],null).label,'Running');
+});
+
 test('durations read in seconds or whole minutes',()=>{
  assert.equal(minutes(41),'41 s');assert.equal(minutes(60),'1 min');assert.equal(minutes(250),'4 min');assert.equal(minutes(undefined),'0 s');
 });

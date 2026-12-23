@@ -3,7 +3,7 @@ import {AlertPanel} from '../system.jsx';
 import {useGuard} from '../map/MoveFlow.jsx';
 import {formatBytes} from '../../shared/format-bytes.js';
 import {count} from '../plural.js';
-import {usageLines,removalAdvice} from './model.js';
+import {lastPackageLines,usageLines,removalAdvice} from './model.js';
 import './copies.css';
 
 export function useDestinationRemoval(client,{onDone,onSessionExpired}){
@@ -12,7 +12,7 @@ export function useDestinationRemoval(client,{onDone,onSessionExpired}){
   if(failure.status===401){onSessionExpired?.();return}
   if(failure.status===409&&failure.code==='destination_in_use'){setRemoval(r=>({...r,phase:'in_use',usage:failure.data||{},error:''}));return}
   if(failure.status===409&&failure.code==='pinned_copies'){setRemoval(r=>({...r,phase:'pinned',error:''}));return}
-  if(failure.status===409&&failure.code==='last_packages'){setRemoval(r=>({...r,phase:'last_packages',only:failure.data?.onlyPackageBackups??r.usage?.onlyPackageBackups??0,error:''}));return}
+  if(failure.status===409&&failure.code==='last_packages'){setRemoval(r=>({...r,phase:'last_packages',usage:{...r.usage,onlyPackageBackups:failure.data.lastPackages,unrestorableBackups:failure.data.unrestorableBackups},error:''}));return}
   setRemoval(r=>({...r,error:failure.message||'The destination could not be changed.'}));
  };
  async function run(task){
@@ -40,6 +40,7 @@ export function RemovalPanel({state,target}){
  const off=busy||waiting;
  const advice=removal.usage?removalAdvice(removal.usage):null;
  const actions=(...buttons)=><div className="cp-actions">{buttons}</div>;
+ const lost=!removal.usage?.unrestorableBackups||removal.usage.onlyPackageBackups>removal.usage.unrestorableBackups;
  const cancel=<button key="cancel" type="button" disabled={off} onClick={state.cancel}>Cancel</button>;
  return <div className="cp-removal" data-phase={removal.phase}>
   {removal.phase==='confirm'&&<AlertPanel variant="warning" title={'Remove '+target.name+'?'} action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.remove}>Remove</button>)}>DockNest forgets this destination. Files already stored there stay.</AlertPanel>}
@@ -50,7 +51,7 @@ export function RemovalPanel({state,target}){
   {removal.phase==='forget'&&<AlertPanel variant="error" title="Remove the records only?" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.forget}>Remove records</button>)}>DockNest forgets the backups, copies and recovery kits it stored in this folder. The files are not touched. Backups that also have a copy on another destination stay available from that copy. The others can no longer be restored from DockNest. This cannot be undone.</AlertPanel>}
   {removal.phase==='right_disk'&&<AlertPanel variant="warning" title="Is this the right disk?" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={state.confirmFolder}>Confirm right disk</button>)}>Confirm only after checking that the right disk is mounted at this folder. DockNest then marks the folder as this destination and uses it again. Backups whose files are missing stay listed but cannot be restored. Retention removes their records when they expire. New backups are written to this folder.</AlertPanel>}
   {removal.phase==='pinned'&&<AlertPanel variant="warning" title="Some backups are pinned" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(true)}>Delete pinned too</button>)}>Pinned backups keep their copies unless you include them.</AlertPanel>}
-  {removal.phase==='last_packages'&&<AlertPanel variant="error" title="Backups would be lost" action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false,true)}>Delete anyway</button>)}>{count(removal.only,'backup')} exist only here and will be lost. This cannot be undone.</AlertPanel>}
+  {removal.phase==='last_packages'&&<AlertPanel variant="error" title={lost?'Backups would be lost':'Backups could no longer be restored'} action={actions(cancel,<button key="go" type="button" className="danger" disabled={off} onClick={()=>state.deleteCopies(false,true)}>Delete anyway</button>)}><span className="cp-usage">{lastPackageLines(removal.usage||{}).map(line=><span key={line}>{line}.</span>)}</span>This cannot be undone.</AlertPanel>}
   {removal.error&&<AlertPanel variant="error">{removal.error}</AlertPanel>}
   {state.prompt&&<div className="map-root">{state.prompt}</div>}
  </div>;

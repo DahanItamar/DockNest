@@ -16,7 +16,7 @@ const handle = fn => (req, res, next) => {
   }
 };
 
-storageCheckRoutes.get('/storage-checks', operators, handle((_req, res) => res.json(storageCheckView())));
+storageCheckRoutes.get('/storage-checks', operators, handle((req, res) => res.json(storageCheckView({ admin: req.user.role === 'admin' }))));
 storageCheckRoutes.put('/storage-checks/settings', requireAdmin, rateLimit('storage-check-settings', 30, 60_000), handle((req, res) => res.json(saveSettings(req.body, req.user.id))));
 storageCheckRoutes.post('/storage-checks/runs', operators, userRateLimit('storage-check-run', storageCheckLimit.runs, storageCheckLimit.windowMs, 'Too many storage checks started. Try again later.'), handle((req, res) => res.status(202).json(startRun('manual', req.user.id))));
 storageCheckRoutes.post('/storage-checks/runs/:id/stop', operators, handle((req, res) => res.status(202).json(stopRun(z.uuid().parse(req.params.id), req.user.id))));

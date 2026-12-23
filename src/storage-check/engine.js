@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { COPY_ERRORS } from '../artifact-journal.js';
-import { verifyEncrypted, applyIntegrityOutcome } from '../engine.js';
+import { applyIntegrityOutcome, failCopyFile, failStranded, goodPath, mainRemoved, sizeReadTwice } from '../artifact-journal.js';
+import { verifyEncrypted, DAMAGED_ERROR } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { targetIdOfPath, targetSummary } from '../site-storage.js';
-import { dependentsOf, loadChain, verifyChainLinks } from '../incremental.js';
+import { loadChain, verifyChainLinks } from '../incremental.js';
 import { notVisibleOnProvider } from '../storage/rclone-errors.js';
 import { hiddenByClientChange } from '../storage/rclone-state.js';
 import { recheckProtection } from '../storage/protection-check.js';
@@ -15,7 +15,6 @@ export const CADENCES = Object.freeze(['weekly', 'monthly']);
 export const KEEP_ITEM_RUNS = 3, KEEP_RUNS = 50;
 export const checkHooks = { pollMs: 2000, maxYields: 3, now: () => Date.now(), protection: Promise.resolve() };
 const BAD = new Set(['damaged', 'missing']);
-const DAMAGED_ERROR = /unable to authenticate|Unsupported backup format|Truncated backup/;
 const iso = ms => new Date(ms).toISOString();
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 export const activeRun = () => db.prepare("SELECT * FROM storage_check_runs WHERE state='running'").get() ?? null;
@@ -140,41 +139,37 @@ function eligible(item) {
 const hidden = (item, error) => notVisibleOnProvider(error) && hiddenByClientChange(item.path, item.backup_created_at);
 const notFound = error => error?.code === 'ENOENT' || error?.code === 2;
 export const readFailure = (item, error) => hidden(item, error) ? 'skipped' : notFound(error) ? 'missing' : 'unreachable';
-async function outcome(item, signal) {
+export async function outcome(item, signal) {
   if (!eligible(item)) return 'skipped';
   try { await managedRootReachable(targetOptions(item.target_id)); } catch { return 'root'; }
   let attrs;
   try { attrs = await statFile(item.path); }
   catch (error) { return readFailure(item, error); }
-  if (Number(attrs.size) !== item.size) return 'damaged';
-  try { return await verifyEncrypted(item.path, undefined, { signal }) === item.checksum ? 'passed' : 'damaged'; }
+  if (Number(attrs.size) !== item.size) return await sizeReadTwice(item.path, attrs.size) ? 'damaged' : 'unreachable';
+  try { return await verifyEncrypted(item.path, undefined, { signal, size: item.size }) === item.checksum ? 'passed' : 'damaged'; }
   catch (error) {
     if (signal.aborted) throw error;
     if (hidden(item, error)) return 'skipped';
     return DAMAGED_ERROR.test(String(error?.message)) ? 'damaged' : 'unreachable';
   }
 }
-function chainSound(backupId) {
-  try { return verifyChainLinks(loadChain(backupId)).every(member => member.id === backupId || member.verified === 1); } catch { return false; }
+export function chainSound(backupId) {
+  try { return verifyChainLinks(loadChain(backupId)).every(member => member.id === backupId || goodPath(member)); } catch { return false; }
 }
 const itemKey = item => [item.run_id, item.backup_id, item.target_id];
 function unrecoverable(item) {
-  const states = db.prepare('SELECT target_id,state FROM storage_check_items WHERE run_id=? AND backup_id=?').all(item.run_id, item.backup_id);
-  if (!states.every(row => BAD.has(row.state))) return;
-  const checked = states.map(row => row.target_id);
-  if (db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified' AND delete_state IS NULL AND target_id NOT IN (SELECT value FROM json_each(?))").get(item.backup_id, JSON.stringify(checked))) return;
-  const removed = Boolean(db.prepare('SELECT 1 FROM backup_main_removed WHERE backup_id=?').get(item.backup_id)), dependents = dependentsOf(item.backup_id);
-  applyIntegrityOutcome({ failed: removed ? [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] : [], dependents, origin: 'the storage check' });
-  if (dependents.length) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, code: 'chain_broken', dependents: dependents.length });
+  if (goodPath(db.prepare('SELECT * FROM backups WHERE id=?').get(item.backup_id))) return;
+  if (mainRemoved(item.backup_id)) applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: 'every stored copy is damaged or missing, found during the storage check' }] });
+  failStranded(item.backup_id, { runId: item.run_id, origin: 'the storage check' });
 }
 const presentOn = (runId, targetId) => Boolean(db.prepare("SELECT 1 FROM storage_check_items WHERE run_id=? AND target_id=? AND state IN ('passed','damaged') LIMIT 1").get(runId, targetId));
 const sameAsBefore = (item, state) => db.prepare("SELECT state FROM storage_check_items WHERE backup_id=? AND target_id=? AND role=? AND run_id<>? AND state IN ('passed','damaged','missing') ORDER BY checked_at DESC LIMIT 1").get(item.backup_id, item.target_id, item.role, item.run_id)?.state === state;
 function consequences(item, state, at) {
-  if (item.role === 'main' && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
+  if ((item.role === 'main' || mainRemoved(item.backup_id)) && state === 'passed' && chainSound(item.backup_id)) applyIntegrityOutcome({ passed: [{ id: item.backup_id, method: 'full AES-256-GCM authentication and SHA256 during the storage check' }] });
   if (!BAD.has(state)) return;
   const repeat = sameAsBefore(item, state);
   if (item.role === 'main') applyIntegrityOutcome({ failed: [{ id: item.backup_id, method: state === 'missing' ? 'the package was missing from storage during the storage check' : 'full package authentication failed during the storage check' }] });
-  else db.prepare("UPDATE backup_copies SET status='gave_up',last_error=?,next_attempt_at=NULL,alerted=1,file_owned=CASE WHEN ?='missing' THEN 0 ELSE file_owned END,damaged_file=CASE WHEN ?='damaged' THEN file_owned ELSE 0 END,updated_at=? WHERE backup_id=? AND target_id=? AND status='verified' AND delete_state IS NULL").run(COPY_ERRORS[state], state, state, iso(at), item.backup_id, item.target_id);
+  else failCopyFile(item.backup_id, item.target_id, state, at);
   if (!repeat) audit('worker', 'backup.damaged', item.backup_id, { runId: item.run_id, siteId: item.site_id, targetId: item.target_id, role: item.role, code: state });
   unrecoverable(item);
 }

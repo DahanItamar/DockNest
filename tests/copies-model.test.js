@@ -5,6 +5,7 @@ import {
   STORAGE_ERRORS,
   storageError,
   copyLines,
+  lastPackageLines,
   siteStorageSummary,
   usageLines,
   removalAdvice,
@@ -137,6 +138,13 @@ test('siteStorageSummary summarizes storage configuration and missing state', ()
       missing: true
     }
   );
+});
+
+test('the last packages are named as deleted or as no longer restorable', () => {
+  assert.deepEqual(lastPackageLines({}), []);
+  assert.deepEqual(lastPackageLines({ onlyPackageBackups: 1 }), ['1 backup exists only here and will be lost']);
+  assert.deepEqual(lastPackageLines({ onlyPackageBackups: 1, unrestorableBackups: 1 }), ['1 backup can no longer be restored without the copies here']);
+  assert.deepEqual(lastPackageLines({ onlyPackageBackups: 5, unrestorableBackups: 3 }), ['2 backups exist only here and will be lost', '3 backups can no longer be restored without the copies here']);
 });
 
 test('usageLines formats singular, plural, and empty usage details in order', () => {

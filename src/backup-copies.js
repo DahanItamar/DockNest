@@ -121,6 +121,7 @@ export async function maintainCopies(at=Date.now(),verify=null){
 const waitingFor=targetId=>db.prepare("SELECT DISTINCT delete_waiting_for AS id FROM backup_copies WHERE target_id=? AND status<>'deleted' AND delete_problem IS NOT NULL AND delete_waiting_for IS NOT NULL ORDER BY delete_waiting_for").all(targetId).map(row=>{const summary=targetSummary(row.id);return {id:row.id,name:summary?.name??'Removed destination',folder:summary?.mode==='folder'};});
 const prefixOf=targetId=>{const summary=targetSummary(targetId);return summary&&['sftp','s3','rclone','folder'].includes(summary.mode)?summary.mode+':'+targetId+':':null;};
 export function destinationUsage(targetId){
+ const last=lastPackages(targetId);
  const copies=db.prepare("SELECT COUNT(*) AS n,COUNT(DISTINCT c.backup_id) AS backups,COALESCE(SUM(b.size),0) AS bytes,COALESCE(SUM(c.delete_state IS NOT NULL),0) AS deleting,COALESCE(SUM(c.delete_problem IS NOT NULL),0) AS stuck,COALESCE(SUM(c.delete_problem='destination_unavailable'),0) AS unavailable,COALESCE(SUM(c.delete_problem IS NOT NULL AND c.delete_waiting_for IS NOT NULL),0) AS waiting,MIN(CASE WHEN c.delete_problem IS NOT NULL THEN c.delete_retry_at END) AS retry FROM backup_copies c LEFT JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted'").get(targetId);
  const site=sql=>db.prepare(sql).all(targetId).map(row=>({id:row.id,name:row.name}));
  const prefix=prefixOf(targetId);
@@ -129,22 +130,28 @@ export function destinationUsage(targetId){
  return {copies:copies.n,copyBackups:copies.backups,bytes:copies.bytes,copiesDeleting:copies.deleting,copiesNotDeleted:copies.stuck,copiesDestinationUnavailable:copies.unavailable,copiesWaitingForOther:copies.waiting,waitingFor:waitingFor(targetId),nextDeleteAttemptAt:copies.stuck&&copies.retry?new Date(copies.retry).toISOString():null,
   mainForSites:site('SELECT s.id,s.name FROM site_storage t JOIN sites s ON s.id=t.site_id WHERE t.main_target_id=? ORDER BY s.name,s.id'),
   copyForSites:site('SELECT s.id,s.name FROM site_storage_copies t JOIN sites s ON s.id=t.site_id WHERE t.target_id=? ORDER BY s.name,s.id'),
-  mainBackups:main,recoveryKits:kits,onlyPackageBackups:onlyPackageBackups(targetId),isDefault:db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get()?.value===targetId};
+  mainBackups:main,recoveryKits:kits,onlyPackageBackups:last.total,unrestorableBackups:last.total-last.deleted,isDefault:db.prepare("SELECT value FROM settings WHERE key='backup_storage_target'").get()?.value===targetId};
 }
-const onlyPackageSql="SELECT COUNT(DISTINCT c.backup_id) AS n FROM backup_copies c JOIN backup_main_removed m ON m.backup_id=c.backup_id WHERE c.target_id=? AND c.status='verified' AND NOT EXISTS(SELECT 1 FROM backup_copies o WHERE o.backup_id=c.backup_id AND o.target_id<>c.target_id AND o.status='verified' AND o.delete_state IS NULL)";
-export const onlyPackageBackups=targetId=>db.prepare(onlyPackageSql).get(targetId).n;
+const onlyPackageSql=`WITH RECURSIVE lost(id) AS (SELECT c.backup_id FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=:target AND c.status='verified' AND (b.verified=0 OR b.id IN (SELECT backup_id FROM backup_main_removed)) AND NOT EXISTS(SELECT 1 FROM backup_copies o WHERE o.backup_id=c.backup_id AND o.target_id<>:target AND o.status='verified' AND o.delete_state IS NULL)
+ UNION SELECT l.backup_id FROM backup_chain_links l JOIN lost ON l.parent_id=lost.id) SELECT COUNT(*) AS total,COALESCE(SUM(id IN (SELECT backup_id FROM backup_main_removed) AND NOT EXISTS(SELECT 1 FROM backup_copies o WHERE o.backup_id=lost.id AND o.target_id<>:target AND o.status='verified' AND o.delete_state IS NULL)),0) AS deleted FROM lost`;
+const lastPackages=targetId=>db.prepare(onlyPackageSql).get({target:targetId});
+export const onlyPackageBackups=targetId=>lastPackages(targetId).total;
+function lastPackagesWarning({total,deleted}){
+ const unrestorable=total-deleted,backups=n=>`${n} ${n===1?'backup':'backups'}`;
+ return [deleted&&`${backups(deleted)} ${deleted===1?'exists':'exist'} only on this destination. Deleting these copies deletes ${deleted===1?'it':'them'}.`,unrestorable&&`After these copies are deleted, ${backups(unrestorable)} can no longer be restored: the main file ${unrestorable===1?'it needs':'they need'} is damaged or not verified.`,'Confirm to continue.'].filter(Boolean).join(' ');
+}
 export const destinationInUse=usage=>Boolean(usage.copies||usage.mainForSites.length||usage.copyForSites.length||usage.mainBackups||usage.recoveryKits||usage.isDefault);
 export function requestDestinationCopyDeletion(targetId,{includePinned=false,includeLastPackages=false}={},actor){
  let keeps=false;try{keeps=Boolean(targetOptions(targetId).keepsFiles);}catch{ }
  if(keeps)throw Object.assign(new Error('This destination is append-only, so DockNest cannot delete the copies it holds. Expire them on the storage server, then test the destination again.'),{status:409,code:'kept_by_storage'});
  return transaction(()=>{
-  const last=onlyPackageBackups(targetId);
-  if(last&&!includeLastPackages)throw Object.assign(new Error(`${last} ${last===1?'backup exists':'backups exist'} only on this destination. Deleting these copies deletes ${last===1?'it':'them'}. Confirm to continue.`),{status:409,code:'last_packages',lastPackages:last});
+  const last=lastPackages(targetId);
+  if(last.total&&!includeLastPackages)throw Object.assign(new Error(lastPackagesWarning(last)),{status:409,code:'last_packages',lastPackages:last.total,unrestorableBackups:last.total-last.deleted});
   const pinned=db.prepare("SELECT COUNT(*) AS n FROM backup_copies c JOIN backups b ON b.id=c.backup_id WHERE c.target_id=? AND c.status<>'deleted' AND b.pinned=1").get(targetId).n;
   if(pinned&&!includePinned)throw Object.assign(new Error(`${pinned} of these copies belong to pinned backups. Confirm to delete them too.`),{status:409,code:'pinned_copies',pinned});
   const deleting=db.prepare("UPDATE backup_copies SET delete_state='pending',delete_problem=NULL,delete_retry_at=NULL,updated_at=? WHERE target_id=? AND status<>'deleted' AND (delete_state IS NULL OR delete_state='deferred' OR delete_problem IS NOT NULL)").run(now(),targetId).changes;
   const sites=db.prepare('DELETE FROM site_storage_copies WHERE target_id=?').run(targetId).changes;
-  audit(actor,'storage.copies_delete',targetId,{deleting,sitesUpdated:sites,includePinned:Boolean(includePinned),lastPackages:includeLastPackages?last:0});
+  audit(actor,'storage.copies_delete',targetId,{deleting,sitesUpdated:sites,includePinned:Boolean(includePinned),lastPackages:includeLastPackages?last.total:0});
   return {deleting};
  });
 }
