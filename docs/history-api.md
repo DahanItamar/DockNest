@@ -9,7 +9,7 @@
 * `hasCheckedBackup`: `true` when at least one backup passed its integrity check.
 * `locked`: `true` while any job of the app needs recovery. New backups of the app are refused until it is resolved, whatever newer jobs exist.
 * `failedBackupJob`: `id`, `status` (`failed` or `recovery_required`) and `createdAt` of the last finished backup job when it did not succeed, otherwise `null`.
-* `attentionJob`: the newest job of the app when its status is `failed` or `recovery_required`, in the same shape as `jobs`, otherwise `null`. Restore tests, self-heal and domain checks do not count.
+* `attentionJob`: the open `recovery_required` job of a locked app, whatever newer jobs exist. Otherwise the newest job of the app when its status is `failed`, in the same shape as `jobs`, otherwise `null`. Restore tests, self-heal and domain checks do not count.
 
 The history endpoints:
 

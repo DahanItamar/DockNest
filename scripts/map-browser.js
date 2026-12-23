@@ -882,7 +882,7 @@ async function quietAppsFlow(scheme){
  const daysAgo=days=>new Date(Date.now()-days*864e5).toISOString(),blank={lastBackup:null,lastGoodBackup:null,hasCheckedBackup:false,locked:false,failedBackupJob:null,attentionJob:null};
  const last=(days,targetId)=>({id:'old-'+days,capturedAt:daysAgo(days),size:412*1024**2,targetId});
  const appState={...state,policies:[],jobs:[],backups:[],backupStates:{'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}},'3':{...blank,lastBackup:last(4,'t1'),locked:true,failedBackupJob:{id:'job-locked',status:'recovery_required',createdAt:daysAgo(4)}}}};
- const vault=targets.targets[0];vault.lastTestFailedAt=daysAgo(3);
+ const [vault,signedOut]=targets.targets;vault.lastTestFailedAt=daysAgo(3);Object.assign(signedOut,{needsReconnect:true,lastTestFailedAt:daysAgo(3)});
  try{
   for(const width of [1280,390]){
    const {context,page}=await open({scheme,width,height:width===390?844:900,appState}),desktop=width===1280,panel=desktop?page.locator('.map-panel'):dialog(page);
@@ -895,6 +895,8 @@ async function quietAppsFlow(scheme){
    }
    assert.match(await storage('nas-backup').innerText(),/Last test failed/);
    assert.match(await (desktop?storage('nas-backup'):storage('nas-backup').getByRole('button')).getAttribute('aria-label'),/The last test failed/);
+   assert.match(await storage('offsite-s3').innerText(),/Needs sign-in/);
+   assert.match(await (desktop?storage('offsite-s3'):storage('offsite-s3').getByRole('button')).getAttribute('aria-label'),/Needs sign-in/);
    assert.equal(await page.getByText('Last test failed').count(),1,'only the storage whose last test failed says so');
    assert.match(await app('blog.example.com').innerText(),/Backed up 3 days ago/,'the last backup comes from the per-app state, not from the newest backups');
    assert.match(await app('api.example.com').innerText(),/Last backup failed/,'and so does the failed backup');
@@ -916,7 +918,7 @@ async function quietAppsFlow(scheme){
    await fits(page,'storage panel '+width);await shot(page,scheme,width+'-storage-test-failed');
    await context.close();
   }
- }finally{delete vault.lastTestFailedAt;}
+ }finally{delete vault.lastTestFailedAt;delete signedOut.lastTestFailedAt;delete signedOut.needsReconnect;}
 }
 async function layersFlow(scheme){
  resetAlerts(true);
