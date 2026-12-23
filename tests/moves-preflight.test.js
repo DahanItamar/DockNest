@@ -40,6 +40,7 @@ test('blocked moves lead with one plain sentence naming the first reason', () =>
     [f => { f.target.reachable = false; }, 'DockNest cannot connect to new-srv. Test it on the Servers page.'],
     [f => { f.target.hostKeyOk = false; }, 'DockNest cannot connect to new-srv. Test it on the Servers page.'],
     [f => { f.state.busy = true; }, 'Shop is busy with another job. Try again when it finishes.'],
+    [f => { f.state.busy = true; f.state.recovery = 'Shop needs recovery.'; }, 'Shop needs recovery.'],
     [f => { f.state.deploymentHold = true; }, 'Shop is busy with another job. Try again when it finishes.'],
     [f => { f.target.uid = 1000; }, 'DockNest must sign in to new-srv as root.'],
     [f => { f.target.stagingWritable = false; }, 'DockNest cannot save files on new-srv. Its disk may be full.'],

@@ -92,6 +92,19 @@ test('upload fails closed when the helper reports an error, a different size or 
   await assert.rejects(helperUpload(sudoServer, broken, '/var/lib/docknest/x', deps(writeClient())), /source failed/);
 });
 
+test('an upload that never starts closes its input', async () => {
+  const failed = new Error('no start'), cases = {
+    'the command does not start': deps({ end() {}, exec(_command, _options, callback) { callback(failed); } }),
+    'the server cannot be reached': { ...deps(null), connect: async () => { throw failed; } },
+    'the runtime cannot be prepared': { ...deps(null), withRuntime: async () => { throw failed; } },
+  };
+  for (const [name, parts] of Object.entries(cases)) {
+    const input = new Readable({ read() {} });
+    await assert.rejects(helperUpload(sudoServer, input, '/var/lib/docknest/x', parts), error => error === failed, name);
+    assert.equal(input.destroyed, true, name);
+  }
+});
+
 test('a root server never uses the helper stream: the SFTP code is selected for it', async () => {
   const { identityFor } = await import('../src/nas/command.js');
   for (const server of [{ username: 'root', capabilities: null }, { username: 'root', capabilities: '{"nas":{"kind":"unraid"}}' }, { username: 'deploy', capabilities: '{"uid":1000}' }])

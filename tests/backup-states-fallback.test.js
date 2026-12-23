@@ -18,6 +18,11 @@ test('a server without the per-app state gets one from the lists', () => {
   assert.deepEqual(backupStates.new, { lastBackup: null, lastGoodBackup: null, hasCheckedBackup: false, locked: false, failedBackupJob: null, attentionJob: null });
 });
 
+test('a move that needs recovery does not lock the app in the list state', () => {
+  const { backupStates } = withBackupStates({ ...state, jobs: [{ id: 'j4', siteId: 'wiki', type: 'site-move', status: 'recovery_required', createdAt: at(4) }] });
+  assert.equal(backupStates.wiki.locked, false);
+});
+
 test('the per-app state of the server is used as it is', () => {
   const served = { ...state, backupStates: { shop: { locked: false } } };
   assert.equal(withBackupStates(served), served);

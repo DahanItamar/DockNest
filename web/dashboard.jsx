@@ -10,6 +10,7 @@ import {chainDownloadUrl} from './incremental/incremental-client.js';
 import {StatusLabel,AlertPanel} from './system.jsx';
 import {describeSchedule} from './schedule.js';
 import {shortText} from '../shared/plain-text.js';
+import {RECOVERY_FIRST} from './backup-states.js';
 import './dashboard.css';
 import {Paginated} from './pagination.jsx';
 import {formatDate} from './date-format.js';
@@ -32,7 +33,7 @@ function IconButton({label,children,...props}) {
   return <button type="button" className="dash-icon" aria-label={label} title={label} {...props}>{children}</button>;
 }
 
-export function Dashboard({s,active,busy,user,name,bytes,date,open,action,navigate,Empty,tests={},onRunTest=()=>{}}) {
+export function Dashboard({s,active,busy,user,name,bytes,date,open,action,navigate,Empty,tests={},onRunTest=()=>{},recoveryOf=()=>undefined}) {
   const [period,setPeriod]=useState('week'),[metricPeriod,setMetricPeriod]=useState('month');
   const activity=bucketActivity(s,period),metricData=bucketActivity(s,metricPeriod);
   const backups=newest(s.backups),jobs=newest(s.jobs);
@@ -71,25 +72,25 @@ export function Dashboard({s,active,busy,user,name,bytes,date,open,action,naviga
             <span className="dash-summary-icon"><BrandIcon name="sites" size={20}/></span>
             <div><strong>{s.sites.length?'Your apps, in one place':s.servers.length?'Choose your first app':'Start with your first Docker host'}</strong><p>{s.sites.length?'Expand an app to browse its recovery points.':s.servers.length?'Select the containers that make up the app you want to protect.':'Connect a server, then choose the apps you want to back up.'}</p></div>
           </div>}
-          {failedTests.length>0&&<AlertPanel variant="error" title={failedTests.length===1?'Restore test failed':`${failedTests.length} restore tests failed`} action={<div className="rp-actions"><button type="button" className="primary" disabled={busy} onClick={()=>onRunTest(failedTests[0].site)}>Run again</button><button type="button" onClick={()=>failedJob?open({type:'job',item:failedJob}):navigate('Jobs')}>Open job</button></div>}>{(failedTests.length>1?failedTests[0].site.name+': ':'')+failedPlain(failedTests[0].card.last)}</AlertPanel>}
+          {failedTests.length>0&&<AlertPanel variant="error" title={failedTests.length===1?'Restore test failed':`${failedTests.length} restore tests failed`} action={<div className="rp-actions">{(review=><button type="button" className="primary" disabled={busy} onClick={review||(()=>onRunTest(failedTests[0].site))}>{review?'Review recovery':'Run again'}</button>)(recoveryOf(failedTests[0].site.id))}<button type="button" onClick={()=>failedJob?open({type:'job',item:failedJob}):navigate('Jobs')}>Open job</button></div>}>{(failedTests.length>1?failedTests[0].site.name+': ':'')+failedPlain(failedTests[0].card.last)}</AlertPanel>}
           {s.sites.length?<>
             <div className="dash-site-columns" aria-hidden="true"><span>App / server</span><span>Last test</span><span>Schedule</span><span/></div>
             <Paginated rows={s.sites} label="Dashboard apps" pageSize={5}>{visible=>visible.map(site=>{
-              const history=backups.filter(b=>b.siteId===site.id),policy=s.policies.find(p=>p.siteId===site.id);
+              const history=backups.filter(b=>b.siteId===site.id),policy=s.policies.find(p=>p.siteId===site.id),review=recoveryOf(site.id);
               return <details className="dash-site" key={site.id}>
                 <summary><span className="dash-site-identity"><span className="dash-site-icon"><BrandIcon name="sites" size={18}/></span><span><b>{site.name}</b><small><BrandIcon name="server" size={12}/>{name(site.serverId,'servers')}</small></span></span>
                   <span className="dash-site-latest"><LastTest card={tests[site.id]}/></span>
                   <span className="dash-site-schedule"><b>{!policy?'Not scheduled':policy.enabled&&policy.zoneUnknown?'Paused: time zone unknown':policy.enabled?shortSchedule(describeSchedule(policy.schedule)):'Paused'}</b></span>
                   <ChevronDown size={18} className="dash-chevron"/>
                 </summary>
-                <div className="dash-site-history"><div className="dash-history-heading"><span>Recovery history</span><span className="rt-links"><button className="dash-link" disabled={busy||!!tests[site.id]?.active} onClick={()=>onRunTest(site)}><Restore size={14}/> Run test</button><button className="dash-link" onClick={()=>navigate('Backups')}>Open library <ArrowRight size={14}/></button></span></div>
+                <div className="dash-site-history"><div className="dash-history-heading"><span>Recovery history</span><span className="rt-links">{review?<button className="dash-link" onClick={review}>Review recovery</button>:<button className="dash-link" disabled={busy||!!tests[site.id]?.active} onClick={()=>onRunTest(site)}><Restore size={14}/> Run test</button>}<button className="dash-link" onClick={()=>navigate('Backups')}>Open library <ArrowRight size={14}/></button></span></div>
                   {history.length?<Paginated rows={history} label={"Dashboard recovery points for "+site.name} pageSize={3}>{points=>points.map(backup=><div className="dash-backup" key={backup.id}>
                     <BrandIcon name="backups" size={16}/><div className="dash-backup-date"><b>{shortDate(backup.capturedAt||backup.createdAt)}</b><small className="rt-meta"><span>{bytes(backup.size||backup.sizeBytes)}{backup.pinned?' · Pinned':''} · </span>{(t=><TestLabel state={t.state}>{t.label}</TestLabel>)(backupTest(backup))}</small></div>
                     <div className="dash-backup-actions">
                       {isIncremental(backup)?<a className="dash-icon" href={chainDownloadUrl(backup.id)} aria-label={`Download chain ${backup.id}`} title="Download chain - encrypted packages and the order to restore them"><BrandIcon name="download" size={22}/></a>:<><ZipButton backupId={backup.id} className="dash-icon" label={`Download full ZIP ${backup.id}`} title="Download full ZIP"><BrandIcon name="download" size={22}/></ZipButton>
 <a className="dash-icon" href={`/api/backups/${backup.id}/download`} aria-label={`Download encrypted backup ${backup.id}`} title="Download encrypted backup"><BrandIcon name="encrypted-download" size={22}/></a></>}
                       <IconButton label={`${backup.pinned?'Unpin':'Pin'} backup ${backup.id}`} aria-pressed={!!backup.pinned} disabled={busy} onClick={()=>action(`/backups/${backup.id}/pin`,{pinned:!backup.pinned},backup.pinned?'Backup unpinned.':'Backup pinned.')}><BrandIcon name="pin" size={22}/></IconButton>
-                      <IconButton label={`Restore backup ${backup.id}`} onClick={()=>open({type:'restore',item:backup})}><BrandIcon name="restore" size={22}/></IconButton>
+                      <IconButton label={`Restore backup ${backup.id}`} disabled={!!review} title={review?RECOVERY_FIRST:`Restore backup ${backup.id}`} onClick={()=>open({type:'restore',item:backup})}><BrandIcon name="restore" size={22}/></IconButton>
                       <IconButton label={`Backup details ${backup.id}`} onClick={()=>open({type:'result',title:'Backup details',item:backup})}><BrandIcon name="details" size={22}/></IconButton>
                     </div>
                   </div>)}</Paginated>:null}{history.length?s.limited?.backups&&<p className="dash-history-empty">Only the newest recovery points of all apps are listed here. Open library has every one.</p>:<p className="dash-history-empty">{backupState(site)?.lastBackup?`The last recovery point is from ${shortDate(backupState(site).lastBackup.capturedAt)}. Only the newest recovery points of all apps are listed here.`:'No recovery points yet. Run your first backup from Apps & Schedules.'}</p>}
