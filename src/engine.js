@@ -239,8 +239,12 @@ async function sendPackage(server,item,remotePath,{signal,upload=transport.uploa
  const pass=new Transform({transform(chunk,_e,cb){cb(null,chunk);}});pass.on('error',()=>{});
  const stop=()=>pass.destroy(Object.assign(new Error('DockNest stopped this step.'),{aborted:true}));
  if(signal?.aborted)stop();else signal?.addEventListener('abort',stop,{once:true});
- const decrypting=pipeline(await openRead(source.path,{start:16,end:size-17}),decipher,pass);decrypting.catch(error=>pass.destroy(error));
- try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw error;}
+ let unread=false;
+ const unreadable=()=>{unread||=!pass.destroyed;};
+ const stored=await openRead(source.path,{start:16,end:size-17}).catch(()=>{throw new BackupUnreadError(item.member.id,true);});
+ for(const stream of [stored,decipher])stream.once('error',unreadable);
+ const decrypting=pipeline(stored,decipher,pass);decrypting.catch(error=>pass.destroy(error));
+ try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,true):error;}
  finally{signal?.removeEventListener('abort',stop);}
 }
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
@@ -407,7 +411,7 @@ export async function discardIncrementalState(siteId,{server=null}={}){
 }
 export async function uploadBackupTo(server,backupId,jobId,{prepare,signal,sourceTargetId=null}={}){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- if(!backup||!(backup.verified||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(backupId)))throw new Error('Verified backup not found');
+ if(!backup||!(backup.verified||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(backupId)))throw Object.assign(new Error('Verified backup not found'),{status:409});
  const chain=await authenticatedChain(backup,sourceTargetId,{strict:Boolean(sourceTargetId)}),last=chain.at(-1);
  if(!inChain(chain.map(item=>item.member))){
   const staging=prepare?await prepare():await transport.remote(server,{operation:'prepare-restore',job:jobId});

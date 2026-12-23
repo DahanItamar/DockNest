@@ -90,7 +90,7 @@ async function serversIdle(move, serverIds = [move.source_server_id, move.target
   return true;
 }
 const CONNECTION_ERRORS = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
-const notConnected = error => !error.remoteReported && (CONNECTION_ERRORS.has(error.code) || error.level === 'client-timeout');
+const notConnected = error => !error.remoteReported && !error.hostKeyVerified && (CONNECTION_ERRORS.has(error.code) || error.level === 'client-timeout');
 const lostServer = error => notConnected(error) || !!error.hostKeyRejected;
 const helperDidNotRun = error => !error.remoteReported && !error.aborted && error.exitCode == null && !error.status;
 const foundOldLost = (move, error) => (lostServer(error) && error.serverId === move.source_server_id ? { ...move, preflight: { ...move.preflight, oldLost: true } } : move);
@@ -105,7 +105,9 @@ const appStopped = (move, steps) => rollbackPlan(move, steps).some(item => item.
 const undoNeedsName = (move, steps) => move.state === 'recovery_required' && !wentLive(move, steps) && appStopped(move, steps) && copyMayRun(move, steps);
 const isFinished = move => ['completed', 'retention_expired'].includes(move.state);
 const removing = steps => ['pending', 'running'].includes(stepOf(steps, REMOVE_STEP)?.state);
-const backStarted = steps => !!stepOf(steps, 'sb_start_old');
+const copyRemoved = steps => stepOf(steps, 'deploy_final')?.state === 'undone';
+const backStarted = steps => !!stepOf(steps, 'sb_start_old') && !copyRemoved(steps);
+const nameUsedUp = steps => { const keep = stepOf(steps, KEEP_STEP); return keep?.attempt > 0 && !keep.resources.startAnyway && stepOf(steps, 'sb_start_old').attempt > 0; };
 const copyRuns = steps => !backStarted(steps) && stepOf(steps, 'deploy_final')?.state === 'done';
 const oldStarted = steps => stepOf(steps, 'sb_start_old')?.state === 'done';
 const canSwitchBack = (move, steps) => (isFinished(move) && !removing(steps)) || (move.state === 'waiting' && move.waiting_for === 'dns')
@@ -115,7 +117,7 @@ function withoutOldServer(move, steps) {
   if (move.state === 'rolling_back') return !wentLive(move, steps) && appStopped(move, steps) ? 'leave-stopped' : null;
   if (move.state !== 'recovery_required') return null;
   if (oldStarted(steps)) return null;
-  if (move.preflight.copyMissing || (backStarted(steps) && stepOf(steps, 'deploy_final').state === 'undone')) return 'leave-stopped';
+  if (move.preflight.copyMissing) return 'leave-stopped';
   if (backStarted(steps)) return 'keep-new';
   if (!wentLive(move, steps)) return appStopped(move, steps) ? 'leave-stopped' : null;
   return ['failed', 'running'].includes(stepOf(steps, 'finalize').state) ? 'finish' : null;
@@ -356,7 +358,7 @@ function onlyOffered(text, actions, copyRuns) {
   const choices = BUTTONS.slice(0, 3).filter(([, offered]) => offered(actions)).map(([label]) => label);
   return kept === text ? text : `${kept}${choices.length ? ` Choose ${choices.join(' or ')}.` : ''}`.trim();
 }
-const oldServerChoice = (move, steps, source) => ({ 'leave-stopped': ` If ${source} is gone for good, choose End move, app stays off.` })[withoutOldServer(move, steps)] ?? (withoutOldServer(move, steps) ? ` If ${source} is gone for good, choose Finish without the old server.` : '');
+const oldServerChoice = (move, steps, source) => ({ 'leave-stopped': ` If ${source} is gone for good, choose End move, app stays off.` })[withoutOldServer(move, steps)] ?? (withoutOldServer(move, steps) ? ` If ${source} is gone for good, choose Finish without the old server${nameUsedUp(steps) ? ' and type the app name again' : ''}.` : '');
 function statusLine(move, steps, names, actions) {
   const { site, source, target } = names, record = dnsRecord(move);
   const running = steps.find(step => step.state === 'running'), keptCopy = move.preflight.copyMissing ? '' : ` The stopped copy stays on ${target}.`;
@@ -382,17 +384,23 @@ function statusLine(move, steps, names, actions) {
 }
 const onlyRemovalLeft = (move, steps) => rollbackPlan(move, steps).every(item => item.undo === 'move-undo');
 const removalWaits = (move, steps) => move.state === 'rolling_back' && steps.some(step => step.resources.waitsForServer) && onlyRemovalLeft(move, steps);
-function copyOnTarget(move, steps) {
+const folderName = path => path.split('/').filter(Boolean).at(-1);
+function copyOnTarget(move, steps, show = folderName) {
   const deployed = ['deploy_test', 'deploy_final'].map(name => stepOf(steps, name).resources), config = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(move.site_id)?.config ?? '{}');
   const containers = deployed.flatMap(item => item.containers ?? []), paths = deployed.flatMap(item => item.paths ?? []);
   return {
     containers: [...new Set(containers.length ? containers : (config.containers ?? []).filter(name => !/^[0-9a-f]{12,64}$/.test(name)))],
-    folders: [...new Set((paths.length ? paths : [config.documentRoot ?? '']).map(path => path.split('/').filter(Boolean).at(-1)).filter(Boolean))],
+    folders: [...new Set((paths.length ? paths : [config.documentRoot ?? '']).map(show).filter(Boolean))],
   };
 }
 const nameList = ({ containers, folders }) => `${containers.length ? ` Containers: ${containers.join(', ')}.` : ''}${folders.length ? ` Folders: ${folders.join(', ')}.` : ''}`;
+const keptCopyText = (move, steps, target) => {
+  const { containers, folders } = copyOnTarget(move, steps, path => path), volumes = (move.preflight.plan.volumes ?? []).map(volume => volume.name);
+  const off = [...(containers.length ? ['the automatic restart of its containers is off'] : []), ...(move.preflight.copyMaintenance ? ['its maintenance page is on'] : [])].join(' and ');
+  return ` The copy on ${target} is stopped and kept, because it may hold the newest data.${off ? ` ${off[0].toUpperCase()}${off.slice(1)}.` : ''} DockNest does not remove it: start or remove it there by hand.${nameList({ containers, folders })}${volumes.length ? ` Volumes: ${volumes.join(', ')}.` : ''}`;
+};
 const whereItRuns = (move, { site, source }) => move.preflight.appStopped ? `${site} does not run: DockNest could not start it on ${source}. When that server is back, start the app there by hand, or restore its newest backup to another server.` : `${site} runs on ${source}.`;
-const endedText = (move, steps, names) => whereItRuns(move, names) + (move.preflight.copyStopped ? ` The copy on ${names.target} is stopped and kept, because it may hold the newest data. DockNest does not remove it: start or remove it there by hand.${nameList(copyOnTarget(move, steps))}` : move.preflight.copyLeft ? ` DockNest did not remove the copy on ${names.target}: it may still exist there and may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}` : '');
+const endedText = (move, steps, names) => whereItRuns(move, names) + (move.preflight.copyStopped ? keptCopyText(move, steps, names.target) : move.preflight.copyLeft ? ` DockNest did not remove the copy on ${names.target}: it may still exist there and may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}` : '');
 function undoWait(move, steps, names) {
   const { site, source, target } = names, changedKey = steps.some(step => step.resources.waitsForServer && step.resources.hostKeyRejected);
   if (removalWaits(move, steps)) return `${whereItRuns(move, names)} ${changedKey ? `${target} answers with a different host key, so DockNest does not connect to it and the copy there stays.` : `DockNest cannot reach ${target}; it ${move.preflight.appStopped ? 'stops' : 'removes'} the copy there as soon as that server answers.`}${copyMayRun(move, steps) ? ' Until then the copy may still be running there and may send mail or run scheduled jobs.' : ''} If ${target} is gone for good${changedKey ? ' or was installed again' : ''}, choose Finish without the new server.`;
@@ -419,7 +427,7 @@ export function moveView(moveId) {
   const actions = {
     cancel: !!decision.allowed && !move.cancel_requested, switchBack: canSwitchBack(move, steps), dnsProxied: !!steps.find(step => step.step === 'verify_dns')?.result.proxied,
     removeOldCopy: isFinished(move) && !move.preflight.oldCopyRunning && !removing(steps), disableOldCopy: isFinished(move) && !!move.preflight.oldCopyRunning, forgetOldCopy: canForgetOldCopy(move, steps), askRemoveOldCopy: move.state === 'retention_expired' && !move.preflight.oldCopyRunning,
-    resolve: draft ? [] : [...(move.state === 'recovery_required' ? [...(move.preflight.copyMissing && !backStarted(steps) ? [] : ['retry']), ...(wentLive(move, steps) || backStarted(steps) ? [] : ['undo'])] : []), ...(withoutOldServer(move, steps) ? ['finish-without-old-server'] : []), ...(removalWaits(move, steps) ? ['finish-without-new-server'] : [])],
+    resolve: draft ? [] : [...(move.state === 'recovery_required' ? [...(nameUsedUp(steps) ? [] : ['retry']), ...(wentLive(move, steps) || backStarted(steps) ? [] : ['undo'])] : []), ...(withoutOldServer(move, steps) ? ['finish-without-old-server'] : []), ...(removalWaits(move, steps) ? ['finish-without-new-server'] : [])],
     undoNeedsName: !draft && undoNeedsName(move, steps),
   };
   return {
@@ -465,7 +473,8 @@ function advance(moveId, at) {
       const extra = action.waiting_for ? { waiting_for: action.waiting_for } : {};
       if (action.to === 'recovery_required' && wentLive(move, steps)) {
         const target = server(move.target_server_id)?.name ?? 'the new server', source = server(move.source_server_id)?.name ?? 'the old server';
-        extra.error = `${move.error ?? 'A step failed after the switch.'} ${move.preflight.copyMissing ? `The app does not run now. Press Switch back to start it on ${source} again.` : backStarted(steps) ? 'Switching back stopped partway. Press Try again.' : move.state === 'rolling_back' || !copyRuns(steps) ? `The copy on ${target} may not run now. Press Try again, or Switch back to start the app on ${source}.` : `The app already runs on ${target}, so DockNest did not undo anything. Press Try again, or Switch back.`}`;
+        extra.error = `${move.error ?? 'A step failed after the switch.'} ${move.preflight.copyMissing ? `The app does not run now. Press Try again when it is back, or Switch back to start the app on ${source} again.` : backStarted(steps) ? 'Switching back stopped partway. Press Try again.' : move.state === 'rolling_back' || move.preflight.copyUnsure || !copyRuns(steps) ? `The copy on ${target} may not run now. Press Try again, or Switch back to start the app on ${source}.` : `The app already runs on ${target}, so DockNest did not undo anything. Press Try again, or Switch back.`}`;
+        if (move.state === 'rolling_back') extra.preflight = { ...move.preflight, copyUnsure: true };
       }
       transition(move, action.to, extra);
       if (action.waiting_for === 'dns') markDnsWait(moveId);
@@ -636,7 +645,7 @@ async function withLimit(context, name, seconds, work, undo) {
     if ([REMOVE_STEP, RETIRE_STEP].includes(name)) { failOldCopyStep(current, step, `${took}. Check ${where}, then try it again.`); return; }
     if (isTerminal(current.state) || current.state === 'recovery_required') return;
     if (undo) saveStep(undoFailedStep(step, { undoError: `${took}.` }, now()));
-    const steps = loadSteps(current), choices = ['Try again', ...(wentLive(current, steps) ? [] : ['Undo']), ...(canSwitchBack({ ...current, state: 'recovery_required' }, steps) ? ['Switch back'] : [])].join(' or ');
+    const steps = loadSteps(current), choices = [...(nameUsedUp(steps) ? [] : ['Try again']), ...(wentLive(current, steps) ? [] : ['Undo']), ...(canSwitchBack({ ...current, state: 'recovery_required' }, steps) ? ['Switch back'] : [])].join(' or ');
     transition(current, 'recovery_required', { error: stopped ? `${took}, so DockNest stopped it. Check ${where}, then choose ${choices}.` : `${took}. DockNest asked ${where} to stop it but cannot confirm it stopped yet; ${choices} becomes possible once it has.` });
   });
 }
@@ -689,9 +698,14 @@ async function runOwnerStep(context, step) {
       const latest = foundOldLost(loadMove(move.id), error);
       if ([REMOVE_STEP, RETIRE_STEP].includes(step.step)) { failOldCopyStep(latest, current, message); return; }
       saveStep(failStep(current, { result: { error: message } }, now()));
-      transition(latest, 'recovery_required', { error: `${step.step === KEEP_STEP ? `${context.site.name} was not started on ${context.target.name} again` : 'Switching back stopped'}: ${message} Press Try again.` });
+      transition(latest, 'recovery_required', { error: `${step.step === KEEP_STEP ? `${context.site.name} was not started on ${context.target.name} again` : 'Switching back stopped'}: ${message} ${nextTry(context, loadSteps(latest))}` });
     });
   }
+}
+function nextTry({ source, target }, steps) {
+  if (nameUsedUp(steps)) return `Press Switch back to start the app on ${source.name} again.`;
+  if (stepOf(steps, 'sb_stop_new').state === 'skipped' && !stepOf(steps, KEEP_STEP)) return `Press Try again when ${target.name} answers, or Switch back and type the app name.`;
+  return 'Press Try again.';
 }
 async function stopCopy({ move, target, signal }, attempts) {
   const journal = resources => { const live = stepOf(loadSteps(move), 'deploy_final'); saveStep({ ...live, resources: { ...live.resources, ...resources } }); };
@@ -708,8 +722,8 @@ async function stopCopy({ move, target, signal }, attempts) {
 async function keepCopyStopped({ move, target, signal }) {
   const { present } = await remote(target, { operation: 'deploy-status', moveId: move.id });
   if (!present) return {};
-  await remote(target, { operation: 'move-stop-target', moveId: move.id, withTestCopy: true }, signal);
-  return { copyLeft: true, copyStopped: true };
+  const { maintenance } = await remote(target, { operation: 'move-stop-target', moveId: move.id, withTestCopy: true }, signal);
+  return { copyLeft: true, copyStopped: true, copyMaintenance: !!maintenance };
 }
 async function runUndo(context, planned, undo) {
   const { move, site, source, target, signal } = context;
@@ -808,10 +822,10 @@ async function deploy(context, mode, backupId) {
 const deployOutcome = result => ({ resources: { mode: result.mode, containers: result.containers, running: result.running ?? [], paths: result.paths ?? [], nginx: result.nginx ?? null }, result: { ports: result.ports, mailBlocked: result.mailBlocked, method: result.method ?? null, status: 'deployed' } });
 
 async function requireCopy(move, site, target) {
-  const { deployed } = await remote(target, { operation: 'deploy-status', moveId: move.id });
-  if (deployed.includes('live')) return;
-  transaction(() => { const current = loadMove(move.id); saveMove({ ...current, preflight: { ...current.preflight, copyMissing: true } }); });
-  throw httpError(409, `The copy of ${site.name} is not on ${target.name} any more.`);
+  const { deployed, missing = [] } = await remote(target, { operation: 'deploy-status', moveId: move.id, checkContainers: true });
+  const copyMissing = !deployed.includes('live') || missing.length > 0;
+  transaction(() => { const current = loadMove(move.id); if (copyMissing || current.preflight.copyMissing || current.preflight.copyUnsure) saveMove({ ...current, preflight: { ...current.preflight, copyMissing, copyUnsure: false } }); });
+  if (copyMissing) throw httpError(409, `The copy of ${site.name} is not on ${target.name} any more.`);
 }
 const STEPS = {
   async preflight({ move, plan }) {
@@ -1087,7 +1101,9 @@ export async function resolveMove(moveId, action, actor, { confirmation } = {}) 
     if (!move) throw httpError(404, 'Move not found.');
     if (move.state !== 'recovery_required') throw httpError(409, 'This move does not need a decision.');
     if (db.prepare("SELECT 1 FROM jobs WHERE type='site-move' AND json_extract(details,'$.moveId')=? AND status IN ('move_queued','move_running')").get(moveId)) throw httpError(409, 'DockNest is still working on this move. Try again in a minute.');
+    if (copyRemoved(loadSteps(move))) removeBackSteps(moveId);
     const steps = loadSteps(move), switchingBack = backStarted(steps);
+    if (action === 'retry' && nameUsedUp(steps)) throw httpError(409, 'The app name allowed one start. Use Switch back, or Finish without the old server and type the name again.');
     const stuck = steps.filter(step => isStuck(step) && !(switchingBack && planned(move, step))), unconfirmed = action === 'undo' && undoNeedsName(move, steps);
     if (action === 'undo') {
       if (wentLive(move, steps) || switchingBack) throw httpError(409, 'The switch has happened, so this move cannot be undone. Use Switch back.');

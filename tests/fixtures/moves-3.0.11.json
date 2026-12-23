@@ -508,7 +508,9 @@
 ["recovery_required",null,0,"shop is stopped on old-srv and shows its maintenance page. docker did not answer",null,null,"{id2}","{id3}",{"moveAnyway":false,"skipRetire":true,"oldCopyRunning":true}],
 ["recovery_required",null,0,"shop is stopped on old-srv and shows its maintenance page. The server connection failed (ECONNREFUSED). DockNest tried 3 times.",null,null,"{id2}","{id3}",{"moveAnyway":false,"skipRetire":true,"oldCopyRunning":true}],
 ["recovery_required",null,0,"DockNest could not remove the copy on new-srv. docker did not answer",null,null,"{id2}","{id3}",{"moveAnyway":false,"skipRetire":true,"oldCopyRunning":true}],
-["deploy_test",1,"failed","{now}","{now}","{\"mode\":\"test\",\"containers\":[\"web\"],\"running\":[\"web\"],\"paths\":[\"/srv/shop\"],\"nginx\":null}","{\"ports\":[],\"mailBlocked\":false,\"method\":null,\"status\":\"deployed\",\"undoError\":\"docker did not answer\"}"]
+["deploy_test",1,"failed","{now}","{now}","{\"mode\":\"test\",\"containers\":[\"web\"],\"running\":[\"web\"],\"paths\":[\"/srv/shop\"],\"nginx\":null}","{\"ports\":[],\"mailBlocked\":false,\"method\":null,\"status\":\"deployed\",\"undoError\":\"docker did not answer\"}"],
+["switching_back",null,1,"DockNest could not remove the copy on new-srv. The server connection failed (ECONNREFUSED). DockNest tried 3 times. The app already runs on new-srv, so DockNest did not undo anything. Press Try again, or Switch back.","{now}",null,"{id2}","{id3}",{"moveAnyway":false}],
+{"old":{"app":true,"reach":"ok","retired":false,"unretired":false,"busy":0},"new":{"test":false,"live":null,"stopped":false,"finalized":false,"reach":"gone","busy":0,"half":false},"dns":"old","record":"192.0.2.1","stale":true,"consent":false}
 ],
 "states":{
 "manual":[
@@ -1422,7 +1424,9 @@
 [388,1,109,[3,47,25,31,54,391,328,11,12,13,394,110,88,89],[19,49],[50,51]],
 [388,1,380,[3,47,25,31,183,91,328,11,12,13,100,395,322,89],[19,49],[50,51]],
 [388,1,380,[3,47,157,31,107,91,328,11,12,13,390,110,322,89],[19,49],[50,51]],
-[388,1,109,[3,47,25,31,54,391,328,11,12,13,394,110,322,89],[19,49],[50,51]]
+[388,1,109,[3,47,25,31,54,391,328,11,12,13,394,110,322,89],[19,49],[50,51]],
+[509,1,510,[3,47,154,31,107,91,328,11,12,13,86,87,88,89],[19,49],[50,51]],
+[385,1,510,[3,47,154,31,107,91,328,11,12,13,227,87,88,89],[19,49],[50,51]]
 ],
 "none":[
 [0,398,2,[3,4,5,6,7,8,9,399,400,401,13],[],[]],

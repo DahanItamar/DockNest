@@ -98,3 +98,18 @@ test('an app server that closes the connection during sign-in ends the call', as
   box.faults.signIn = true;
   assert.equal(await outcome(connect(server)), 'failed');
 });
+
+test('a server that proved its host key and then hangs up or stays silent during sign-in is known to have answered', async () => {
+  const failure = (target, options) => connect(target, options).then(client => { client.end(); return null; }, error => error);
+  box.faults.signIn = true;
+  const hungUp = await failure(server);
+  assert.deepEqual([hungUp.code, hungUp.hostKeyVerified], ['ECONNRESET', true]);
+  box.faults.signIn = 'silent';
+  const silent = await failure(server, { readyTimeout: 300 });
+  assert.deepEqual([silent.level, silent.hostKeyVerified], ['client-timeout', true]);
+  const other = await failure({ ...server, host_key: '0'.repeat(64) });
+  assert.deepEqual([other.hostKeyRejected, !!other.hostKeyVerified], [true, false]);
+  const closed = await startSftpFixture(), port = closed.options.port; await closed.close();
+  const refused = await failure({ ...server, port });
+  assert.deepEqual([refused.code, !!refused.hostKeyVerified], ['ECONNREFUSED', false]);
+});

@@ -41,7 +41,7 @@ db.prepare = sql => prepared.get(sql) ?? prepared.set(sql, prepare(sql)).get(sql
 const OLD = '192.0.2.1', NEW = '198.51.100.2', APP = 'shop', DOMAIN = 'shop.example.com';
 const iso = () => new Date().toISOString();
 const helperError = message => Object.assign(new Error(message), { remoteReported: true });
-const LOST = { gone: () => Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }), key: () => Object.assign(new Error('Handshake failed'), { hostKeyRejected: true, level: 'handshake' }), login: () => Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' }) };
+const LOST = { gone: () => Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }), key: () => Object.assign(new Error('Handshake failed'), { hostKeyRejected: true, level: 'handshake' }), login: () => Object.assign(new Error('The connection closed'), { code: 'ECONNRESET', hostKeyVerified: true }) };
 const never = () => new Promise(() => {});
 const flush = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve)); };
 

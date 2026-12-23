@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const temporary = await mkdtemp(join(tmpdir(), 'dbm-incremental-'));
 Object.assign(process.env, { DATA_DIR: join(temporary, 'data'), BACKUP_DIR: temporary, MASTER_KEY_FILE: join(temporary, 'master.key'), BACKUP_STORAGE: 'local', NODE_ENV: 'test' });
@@ -339,6 +340,19 @@ test('restore sends the whole chain, full first, after authenticating every pack
   helper.prepared.length = 0;
   const single = await uploadBackupTo({ id: 'srv' }, plain.id, 'plain-job');
   assert.equal(helper.prepared[0].chainLength, undefined); assert.equal(single.chain, undefined);
+});
+test('a storage that fails while the package is sent is named as the storage; a failed server connection stays one', async () => {
+  site('send-fails', 'srv'); const { backup } = await run('send-fails'), content = await readFile(backup.path), send = transport.uploadStream;
+  const sending = change => uploadBackupTo({ id: 'srv' }, backup.id, 'send-job', { prepare: async () => { await change?.(); return { remotePath: '/restore/send-job/payload.tar.gz' }; } });
+  transport.uploadStream = async (_server, input) => pipeline(input, new Writable({ write(_chunk, _e, cb) { cb(); } }));
+  try {
+    for (const change of [() => rm(backup.path), () => writeFile(backup.path, content.map((byte, index) => index === 20 ? byte ^ 1 : byte))]) {
+      await assert.rejects(sending(change), { status: 409, code: 'backup_unread', message: /^DockNest could not read this backup from its storage\./ });
+      await writeFile(backup.path, content);
+    }
+    transport.uploadStream = async () => { throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); };
+    await assert.rejects(sending(), error => error.code === 'ECONNRESET' && !error.status);
+  } finally { transport.uploadStream = send; }
 });
 test('link verification: missing, reordered, swapped and tampered packages stop the restore before any upload', async () => {
   const chain = await chainOf('links', 4);

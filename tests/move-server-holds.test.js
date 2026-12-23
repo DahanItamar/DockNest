@@ -41,7 +41,7 @@ function jobRow(siteId, status, type = 'backup', { offset = 0, details = {} } = 
 const setJob = (jobId, status) => db.prepare('UPDATE jobs SET status=?,finished_at=? WHERE id=?').run(status, at(), jobId);
 const jobStatus = jobId => db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status;
 
-const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), rejected = new Set(), refusesLogin = new Set(), stalled = new Set(), copyRuns = new Set(), stoppedWithTest = new Map(), halfCopies = new Set();
+const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), rejected = new Set(), refusesLogin = new Set(), stalled = new Set(), copyRuns = new Set(), missing = new Set(), stoppedWithTest = new Map(), halfCopies = new Set();
 const NEEDS_MOVE = ['deploy-restore', 'deploy-teardown', 'move-test', 'move-resume-source', 'move-retire-source', 'move-finalize-target', 'move-certificate', 'move-stop-target', 'move-unretire-source', 'move-lock-status'];
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => { if (faults.upload) throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); return { plaintextChecksum: 'f'.repeat(64) }; };
@@ -58,9 +58,9 @@ moves.moveTransport.remote = async (server, request, options = {}) => {
   const state = deployed.get(request.moveId) ?? new Set();
   switch (request.operation) {
     case 'move-facts': return request.role === 'source'
-      ? { addresses: [server.host], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [], bindPaths: ['/srv/app'], handPlaced: [], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], running: ['cid-web'], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [] } }
+      ? { addresses: [server.host], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [], bindPaths: ['/srv/app'], handPlaced: [], names: { containers: ['web'], volumes: ['app-data'], networks: [] }, networks: [], volumes: [{ name: 'app-data', labels: {} }], running: ['cid-web'], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [] } }
       : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: false, account: false }, addresses: [server.host], probe: { existingPaths: [], conflicts: {} }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/app' }], features: { setid: true, xattr: true } } } };
-    case 'deploy-status': return { present: state.size > 0 || halfCopies.has(request.moveId), deployed: [...state], finalized: false };
+    case 'deploy-status': return { present: state.size > 0 || halfCopies.has(request.moveId), deployed: [...state], finalized: false, ...(request.checkContainers && missing.has(request.moveId) ? { missing: ['web'] } : {}) };
     case 'deploy-restore': state.add(request.mode); deployed.set(request.moveId, state); return { mode: request.mode, kind: 'docker', containers: ['web'], running: ['web'], ports: [], paths: ['/srv/app'], mailBlocked: false };
     case 'deploy-teardown': deployed.delete(request.moveId); halfCopies.delete(request.moveId); copyRuns.delete(request.moveId); return { removed: true };
     case 'move-test': return { containersHealthy: true, http: { status: 200, ok: true } };
@@ -868,7 +868,7 @@ test('the old server is gone while its app is stopped: the undo ends without it 
   assert.match(moves.moveView(moveId).statusLine, /^nohome does not run: DockNest could not start it on nohome-old\./);
   assert.equal(kind('deploy-teardown').length, 0, 'the copy may be the only one, so it is never deleted');
   assert.equal(stoppedWithTest.get(moveId), true, 'every copy of this move is stopped');
-  assert.match(moves.moveView(moveId).statusLine, /The copy on nohome-new is stopped and kept, because it may hold the newest data\. .* Containers: web\. Folders: app\.$/);
+  assert.match(moves.moveView(moveId).statusLine, /The copy on nohome-new is stopped and kept, because it may hold the newest data\. The automatic restart of its containers is off and its maintenance page is on\. DockNest does not remove it: start or remove it there by hand\. Containers: web\. Folders: \/srv\/app\. Volumes: app-data\.$/);
   assert.equal(JSON.parse(db.prepare('SELECT preflight FROM site_moves WHERE id=?').get(moveId).preflight).copyLeft, true);
   assert.equal(moveActive(source), false); assert.equal(moveActive(target), false); assert.ok(siteId);
 });
@@ -919,15 +919,29 @@ test('Cancel right after Try again removes the test copy that a timed-out step l
   assert.equal(deployed.has(moveId), false, 'the copy is removed');
 });
 
-test('a move is never Done when its copy is not on the new server; Switch back starts the old app', async () => {
-  for (const lost of [false, true]) {
-    const label = lost ? 'nocopy-lost' : 'nocopy', { moveId, siteId, source } = await world(label, []);
+test('a move is never Done when its copy is not on the new server; Try again goes on when it is back, Switch back starts the old app', async () => {
+  for (const [label, lost, back] of [['nocopy', false, false], ['nocopy-lost', true, false], ['nocopy-back', false, true]]) {
+    const { moveId, siteId, source } = await world(label, []);
     assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
-    deployed.delete(moveId); await settle(4);
+    if (back) missing.add(moveId); else deployed.delete(moveId);
+    await settle(4);
     assert.equal(stateOf(moveId), 'recovery_required');
-    assert.match(moves.moveView(moveId).statusLine, new RegExp(`^The copy of ${label} is not on ${label}-new any more\\. The app does not run now\\. Press Switch back to start it on ${label}-old again\\.`));
-    assert.deepEqual([actions(moveId).switchBack, actions(moveId).resolve], [true, []]);
+    assert.match(moves.moveView(moveId).statusLine, new RegExp(`^The copy of ${label} is not on ${label}-new any more\\. The app does not run now\\. Press Try again when it is back, or Switch back to start the app on ${label}-old again\\.`));
+    assert.deepEqual([actions(moveId).switchBack, actions(moveId).resolve], [true, ['retry']]);
     assert.equal(kind('move-finalize-target').filter(call => call.moveId === moveId).length, 0);
+    if (back) {
+      missing.delete(moveId); faults['move-finalize-target'] = 'docker did not answer';
+      await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+      delete faults['move-finalize-target'];
+      assert.doesNotMatch(moves.moveView(moveId).statusLine, /does not run now/, 'the copy is back');
+      await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+      assert.equal(stateOf(moveId), 'completed');
+      continue;
+    }
+    faults['deploy-status'] = 'docker did not answer';
+    await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+    delete faults['deploy-status'];
+    assert.match(moves.moveView(moveId).statusLine, /The app does not run now/, 'a check that fails says nothing new');
     if (lost) {
       unreachable.add(source);
       await assert.rejects(moves.switchBack(moveId, 'admin'), { status: 409 });
@@ -944,7 +958,7 @@ test('a move is never Done when its copy is not on the new server; Switch back s
 });
 
 test('an old server that answers but cannot be used is not gone: a refused login, a key that cannot be read, a dropped session', async () => {
-  const errors = [Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' }), new Error('Unsupported state or unable to authenticate data'), Object.assign(new Error('Remote helper failed'), { remoteReported: false, exitCode: null })];
+  const errors = [Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' }), new Error('Unsupported state or unable to authenticate data'), Object.assign(new Error('Remote helper failed'), { remoteReported: false, exitCode: null }), Object.assign(new Error('The server closed the connection'), { code: 'ECONNRESET', hostKeyVerified: true }), Object.assign(new Error('Timed out while waiting for handshake'), { level: 'client-timeout', hostKeyVerified: true })];
   const stuck = await finishFails('login'), done = await finishFails('login-done');
   await finishWithoutOld(done.moveId, 'login-done'); await settle(8);
   assert.equal(stateOf(done.moveId), 'completed');
@@ -970,4 +984,60 @@ test('what DockNest learns about the old server is read and saved in one transac
   db.prepare = sql => { if (/^UPDATE site_moves SET state=/.test(sql)) open.push(db.isTransaction); return prepare(sql); };
   try { await assert.rejects(moves.switchBack(moveId, 'admin'), { status: 409 }); } finally { delete db.prepare; }
   assert.deepEqual(open, [true]);
+});
+
+test('a check of the copy that fails does not say the copy is missing', async () => {
+  const { moveId } = await world('unchecked', []);
+  assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
+  faults['deploy-status'] = 'docker did not answer';
+  await settle(4); delete faults['deploy-status'];
+  assert.equal(stateOf(moveId), 'recovery_required');
+  assert.doesNotMatch(moves.moveView(moveId).statusLine, /does not run now/);
+  await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+  assert.equal(stateOf(moveId), 'completed');
+});
+
+test('a typed name that is used up is asked for again: Try again is not offered and the text names what helps', async () => {
+  const { moveId, source, target } = await switched('nameused');
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  faults['move-resume-source'] = 'docker did not answer'; await settle(4); delete faults['move-resume-source'];
+  unreachable.add(source); await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409 });
+  faults['move-start-target'] = 'docker did not answer';
+  await finishWithoutOld(moveId, 'nameused'); await settle(4);
+  assert.equal(stateOf(moveId), 'recovery_required');
+  assert.deepEqual([actions(moveId).resolve, actions(moveId).switchBack], [['finish-without-old-server'], true]);
+  assert.match(moves.moveView(moveId).statusLine, /docker did not answer Press Switch back to start the app on nameused-old again\. If nameused-old is gone for good, choose Finish without the old server and type the app name again\./);
+  assert.doesNotMatch(moves.moveView(moveId).statusLine, /Try again/);
+  await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409, message: /Use Switch back, or Finish without the old server and type the name again/ });
+  delete faults['move-start-target'];
+  await finishWithoutOld(moveId, 'nameused'); await settle(4);
+  assert.equal(kind('move-start-target').at(-1).serverId, target);
+  assert.equal(stateOf(moveId), 'waiting');
+  unreachable.clear();
+});
+
+test('a Switch back whose typed name is used up says how to go on', async () => {
+  const { moveId, target } = await switched('backused');
+  unreachable.add(target);
+  await moves.switchBack(moveId, 'admin', { confirmation: 'backused' });
+  faults['move-resume-source'] = 'docker did not answer'; await settle(4); delete faults['move-resume-source'];
+  assert.equal(stateOf(moveId), 'recovery_required');
+  assert.match(moves.moveView(moveId).statusLine, /docker did not answer Press Try again when backused-new answers, or Switch back and type the app name\./);
+  assert.deepEqual([actions(moveId).resolve, actions(moveId).switchBack], [['retry'], true]);
+  unreachable.clear();
+});
+
+test('an earlier release was undoing a move after the switch: the text says the copy runs only once that is checked', async () => {
+  const { moveId } = await world('halfundone', []);
+  assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
+  db.prepare("UPDATE site_moves SET state='rolling_back' WHERE id=?").run(moveId);
+  db.exec("UPDATE jobs SET status='failed' WHERE status='move_queued'");
+  await settle(4);
+  assert.match(moves.moveView(moveId).statusLine, /The copy on halfundone-new may not run now/);
+  for (const [fault, text] of [['deploy-status', /may not run now/], ['move-finalize-target', /already runs on halfundone-new/]]) {
+    faults[fault] = 'docker did not answer';
+    await moves.resolveMove(moveId, 'retry', 'admin'); await settle(6);
+    delete faults[fault];
+    assert.match(moves.moveView(moveId).statusLine, text);
+  }
 });

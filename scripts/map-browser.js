@@ -463,7 +463,13 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Cancel'}).click();mock.appStopped=false;mock.removalWaits=false;
  mock.appDown=false;mock.oldGone=true;mock.phase='done';
  await d.getByRole('button',{name:'Forget the old copy'}).waitFor({timeout:6000});
- await page.setViewportSize({width:390,height:844});
+ for(const width of [360,320,390]){
+  await page.setViewportSize({width,height:844});
+  await d.getByRole('button',{name:'Disable old copy'}).waitFor({timeout:6000});
+  const cut=await d.locator('.map-dialog-foot').evaluate(foot=>{const edge=foot.getBoundingClientRect();return [...foot.querySelectorAll('button')].filter(b=>{const box=b.getBoundingClientRect();return b.scrollWidth>b.clientWidth||box.left<edge.left||box.right>edge.right||box.height<44}).map(b=>b.textContent)});
+  assert.deepEqual(cut,[],`every button of the finished move fits at ${width}px`);
+  await shot(page,scheme,`${width}-8k-old-copy-runs`);
+ }
  await d.getByRole('button',{name:'Forget the old copy'}).click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
  await shot(page,scheme,'390-8k-forget');

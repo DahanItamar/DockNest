@@ -170,7 +170,9 @@
 .map-root .map-code button{white-space:nowrap}
 @media(max-width:767px){
   .map-root dialog.map-dialog{width:100vw;height:100dvh;max-width:none;max-height:none;border-radius:0}
+ .map-root .map-dialog-foot{flex-wrap:wrap}
  .map-root .map-dialog-foot button{min-width:0}
+ .map-root .map-dialog-foot:has(>button:nth-of-type(3)) button{flex-basis:max-content}
  .map-root .map-controls button,.map-root .map-inline-actions button{min-height:44px}
 }
 

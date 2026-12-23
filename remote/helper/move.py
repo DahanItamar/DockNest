@@ -884,11 +884,14 @@ def deploy_teardown(req):
     counts={kind:len(values) for kind,values in state['created'].items()}
     shutil.rmtree(d,ignore_errors=True)
     emit(result={'removed':True,'counts':counts})
+def missing_from_copy(mid,state):
+    names=(state['deployed'].get('live') or {}).get('containers') or []
+    return sorted(set(names)-set(docker('ps','-a','--format','{{.Names}}',*LIVE_COPY(mid)).decode().split())) if names else []
 def deploy_status(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'present':False,'deployed':[],'finalized':False});return
     d,state=move_state(mid)
-    emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists()})
+    emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists(),**({'missing':missing_from_copy(mid,state)} if req.get('checkContainers') else {})})
 def move_test(req):
     mid=move_id(req)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
@@ -948,7 +951,7 @@ def move_retire_source(req):
     atomic_json(record,result);emit(result=result)
 def move_finalize_target(req):
     mid=move_id(req);d,state=move_state(mid)
-    if not state['deployed'].get('live'):raise ValueError('The copy of this move is not on this server')
+    if not state['deployed'].get('live') or missing_from_copy(mid,state):raise ValueError('The copy of this move is not on this server')
     atomic_json(d/'finalized',{'at':time.time()});emit(result={'finalized':True})
 def move_certificate(req):
     mid=move_id(req);d,state=move_state(mid)
@@ -983,11 +986,10 @@ def move_start_target(req):
     mid=move_id(req);d,state=move_state(mid);live=state['deployed'].get('live')
     if not live:raise ValueError('The copy of this move is not on this server')
     records=[p for p in [d/'stopped.json',d/'stopped.pending'] if p.is_file()]
-    if not records:emit(result={'started':0});return
-    stopped=list(saved_containers(*records).values());present=set(docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split())
-    if any(c['id'] not in present for c in stopped):raise ValueError('A container of the copy is missing on this server')
-    restore_policies({'containers':stopped});was={c['name']:c['id'] for c in stopped if c.get('running')}
-    running=[was[name] for name in live.get('running') or [] if name in was]
+    ids=docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split() if records or live.get('running') else []
+    stopped=list(saved_containers(*records).values());found={c['Name'].lstrip('/'):c['Id'] for c in inspect(ids)} if ids else {}
+    if any(c['id'] not in ids for c in stopped) or any(name not in found for name in live.get('running') or []):raise ValueError('A container of the copy is missing on this server')
+    restore_policies({'containers':stopped});running=[found[name] for name in live.get('running') or []]
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)
