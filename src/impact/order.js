@@ -39,7 +39,9 @@ export function rootCauses(id, needs, causes) {
   for (const current of queue) for (const next of needs.get(current) ?? []) {
     if (seen.has(next)) continue;
     seen.add(next);
-    (causes.has(next) ? found : queue).push(next);
+    const state = causes.get(next)?.state;
+    if (state) found.push(next);
+    if (!state || state === 'unknown') queue.push(next);
   }
   return found;
 }

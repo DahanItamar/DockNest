@@ -21,13 +21,14 @@ function AppList({title,rows,serverName,ownId,context,onOpenApp}){
  })}</ul></section>;
 }
 
+const NEED={lost:()=>', which would be lost.',refused:()=>', which DockNest cannot restore.',unknown:name=><>, and DockNest does not know whether {name} can be restored.</>};
 function RestoreOrder({order,rows,admin}){
  const names=new Map(rows.map(row=>[row.siteId,row.name])),name=id=><bdi>{names.get(id)}</bdi>;
  return <section className="map-sec"><h3 className="map-group-title">Suggested restore order</h3>
   {orderNotes(order.links,admin).map(note=><p key={note} className="map-caption map-down-text">{note}</p>)}
   <ol className="map-down-steps">{order.steps.map(step=><li key={step[0]}>
    {step.length>1&&<span className="map-caption">Restore together</span>}
-   {step.map(id=><span key={id}>{name(id)}{order.needs.filter(need=>need.siteId===id).map(need=><span key={need.needsId} className="map-caption warn">Needs {name(need.needsId)}, which {need.lost?'would be lost':'DockNest cannot restore'}.</span>)}</span>)}
+   {step.map(id=><span key={id}>{name(id)}{order.needs.filter(need=>need.siteId===id).map(need=><span key={need.needsId} className="map-caption warn">Needs {name(need.needsId)}{NEED[need.state](name(need.needsId))}</span>)}</span>)}
   </li>)}</ol>
   {order.blocked.length>0&&<><p className="map-caption map-down-text">Cannot be restored</p><ul className="map-plain">{order.blocked.map(id=><li key={id}>{name(id)}</li>)}</ul></>}
  </section>;

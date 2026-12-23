@@ -676,6 +676,13 @@ test('the API puts an app at risk while its own job waits behind a restore that 
   db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','queued','queued',?)").run(jobId, waiting, ago(1));
   assert.equal(jobClaimable(jobId), true);
   assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]);
+  const testId = id(), testJob = id();
+  db.prepare("INSERT INTO restore_tests(id,site_id,backup_captured_at,server_id,trigger,limits,created_by,created_at,started_at) VALUES(?,?,?,?,'manual','{}','fixture',?,?)").run(testId, other, ago(5), lost, ago(1), ago(1));
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore-test','test_running','testing',?,?)").run(testJob, other, ago(1), JSON.stringify({ testId, targetServerId: lost }));
+  assert.equal(jobClaimable(jobId), false);
+  assert.deepEqual(await riskAt(session('admin'), url, waiting), ['recoverable', 'kept', 1]);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(testJob); db.prepare("UPDATE restore_tests SET result='passed',cleanup='done',finished_at=? WHERE id=?").run(ago(0), testId);
+  assert.equal(jobClaimable(jobId), true);
   lockApp(other, { type: 'restore', details: { targetServerId: lost } });
   assert.equal(jobClaimable(jobId), false);
   for (const role of ['admin', 'operator']) assert.deepEqual(await riskAt(session(role), url, waiting), ['atRisk', 'kept', 'waiting', 0]);
@@ -741,9 +748,10 @@ test('the API puts an app at risk when an app it needs would be lost, as the res
     const { body } = await session(role)(`/impact?kind=server&id=${lost}`);
     assert.deepEqual([web, pairA].map(siteId => rowOf(body, siteId).risks), [[{ code: 'needs_lost', name: 'store' }], [{ code: 'needs_lost', name: 'pair-b' }]]);
     assert.deepEqual(rowOf(body, front).risks, [{ code: 'needs_lost', name: 'store' }]);
-    assert.deepEqual([store, web, front, first, last, cloud, reader, pairA, pairB].map(siteId => rowOf(body, siteId).result), ['lost', 'atRisk', 'atRisk', 'recoverable', 'recoverable', 'unknown', 'recoverable', 'atRisk', 'lost']);
-    assert.deepEqual(new Set(body.order.needs.map(need => [need.siteId, need.needsId, need.lost].join())), new Set([[web, store, true].join(), [front, store, true].join(), [pairA, pairB, true].join()]));
-    assert.deepEqual([body.counts, body.apps.map(row => row.result)], [{ lost: 2, atRisk: 3, unknown: 1, recoverable: 3 }, ['lost', 'lost', 'atRisk', 'atRisk', 'atRisk', 'unknown', 'recoverable', 'recoverable', 'recoverable']]);
+    assert.deepEqual([store, web, front, first, last, cloud, reader, pairA, pairB].map(siteId => rowOf(body, siteId).result), ['lost', 'atRisk', 'atRisk', 'recoverable', 'recoverable', 'unknown', 'unknown', 'atRisk', 'lost']);
+    assert.deepEqual(rowOf(body, reader).risks, [{ code: 'needs_unknown', name: 'cloud' }]);
+    assert.deepEqual(new Set(body.order.needs.map(need => [need.siteId, need.needsId, need.state].join())), new Set([[web, store, 'lost'].join(), [front, store, 'lost'].join(), [reader, cloud, 'unknown'].join(), [pairA, pairB, 'lost'].join()]));
+    assert.deepEqual([body.counts, body.apps.map(row => row.result)], [{ lost: 2, atRisk: 3, unknown: 2, recoverable: 2 }, ['lost', 'lost', 'atRisk', 'atRisk', 'atRisk', 'unknown', 'unknown', 'recoverable', 'recoverable']]);
   }
 });
 
@@ -754,15 +762,33 @@ test('the API follows what an app needs to the app that is the real cause', asyn
   lockApp(names.get('stuck'));
   const unsure = addSite('unsure', lost); names.set('unsure', unsure); addBackup(unsure, addTarget('Shelf', { host: '10.2.0.60' }), 5); lockApp(unsure); app('near-unsure'); Object.assign(links, { unsure: [], 'near-unsure': ['unsure'] });
   app('ring-a'); app('ring-b'); app('ring-c'); Object.assign(links, { 'ring-a': ['ring-b'], 'ring-b': ['ring-c'], 'ring-c': ['ring-a', 'gone'] });
-  app('untested', undefined, { tested: null }); app('reader'); app('far reader'); Object.assign(links, { untested: [], reader: ['untested'], 'far reader': ['reader'] });
+  app('untested', undefined, { tested: null }); app('reader'); app('far-reader'); Object.assign(links, { untested: [], reader: ['untested'], 'far-reader': ['reader'] });
   recordDiscoveredLinks(lost, { containers: Object.entries(links).map(([name, targets]) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links: targets, dependsOn: [] } })) });
-  const { body } = await session('operator')(`/impact?kind=server&id=${lost}`), risks = name => rowOf(body, names.get(name)).risks, order = name => body.order.needs.filter(need => need.siteId === names.get(name)).map(need => [need.needsId, need.lost]);
+  const { body } = await session('operator')(`/impact?kind=server&id=${lost}`), risks = name => rowOf(body, names.get(name)).risks, order = name => body.order.needs.filter(need => need.siteId === names.get(name)).map(need => [need.needsId, need.state]);
   const expected = [...Object.keys(causes).flatMap(cause => ['near', 'middle', 'far'].map(level => [`${level}-${cause}`, cause])), ...['ring-a', 'ring-b', 'ring-c'].map(name => [name, 'gone'])];
-  for (const [name, cause] of expected) { assert.deepEqual(risks(name), [{ code: causes[cause], name: cause }], name); assert.deepEqual(order(name), [[names.get(cause), cause === 'gone']], name); }
+  for (const [name, cause] of expected) { assert.deepEqual(risks(name), [{ code: causes[cause], name: cause }], name); assert.deepEqual(order(name), [[names.get(cause), cause === 'gone' ? 'lost' : 'refused']], name); }
   assert.deepEqual([brief(rowOf(body, unsure)), risks('near-unsure')], [['unknown', 'place', 'locked_lost'], [{ code: 'needs_refused', name: 'unsure' }]]);
-  assert.deepEqual(['untested', 'reader', 'far reader'].map(risks), [[{ code: 'never_tested' }], [], []]);
+  assert.deepEqual(['untested', 'reader', 'far-reader'].map(risks), [[{ code: 'never_tested' }], [], []]);
   assert.equal(body.order.needs.length, expected.length + 1);
   assert.deepEqual(body.counts, { lost: 1, atRisk: 24, unknown: 1, recoverable: 2 });
+});
+
+test('the API never calls an app recoverable when an app it needs is Unknown', async () => {
+  const { lost, here, nas } = world(), sites = {}, app = (name, { target = nas, manifest, tested } = {}) => { sites[name] = addSite(name, lost, tested === undefined ? {} : { tested }); addBackup(sites[name], target, 5, { manifest }); };
+  app('unsure', { manifest: { automaticRestore: undefined } }); app('gone', { target: here }); app('fixed', { manifest: { automaticRestore: 'fixed_ip' } });
+  app('near'); app('far'); app('untested', { tested: null }); app('ring-a'); app('ring-b'); app('both-lost'); app('both-refused'); app('free'); app('behind', { manifest: { automaticRestore: undefined } }); app('through');
+  const links = { unsure: [], gone: [], fixed: [], near: ['unsure'], far: ['near'], untested: ['unsure'], 'ring-a': ['ring-b'], 'ring-b': ['ring-a', 'unsure'], 'both-lost': ['unsure', 'gone'], 'both-refused': ['unsure', 'fixed'], free: [], behind: ['gone'], through: ['behind'] };
+  recordDiscoveredLinks(lost, { containers: Object.entries(links).map(([name, targets]) => ({ name, image: name + ':1', links: { format: 1, project: null, service: null, networks: [], volumes: [], binds: [], links: targets, dependsOn: [] } })) });
+  const unsure = { code: 'needs_unknown', name: 'unsure' }, gone = { code: 'needs_lost', name: 'gone' }, fixed = { code: 'needs_refused', name: 'fixed' };
+  const expected = { near: ['unknown', [unsure]], far: ['unknown', [unsure]], untested: ['atRisk', [unsure, { code: 'never_tested' }]], 'ring-a': ['unknown', [unsure]], 'ring-b': ['unknown', [unsure]], 'both-lost': ['atRisk', [unsure, gone]], 'both-refused': ['atRisk', [unsure, fixed]], free: ['recoverable', []], behind: ['unknown', [gone]], through: ['atRisk', [{ code: 'needs_unknown', name: 'behind' }, gone]] };
+  const byName = risks => [...risks].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.code.localeCompare(b.code));
+  for (const role of ['admin', 'operator']) {
+    const { body } = await session(role)(`/impact?kind=server&id=${lost}`);
+    for (const [name, [result, risks]] of Object.entries(expected)) { const row = rowOf(body, sites[name]); assert.deepEqual([row.result, byName(row.risks)], [result, byName(risks)], name); }
+    const { needs } = body.order, stateOf = name => needs.filter(need => need.siteId === sites[name]).map(need => need.state).sort();
+    assert.deepEqual([stateOf('near'), stateOf('both-lost'), stateOf('through'), stateOf('behind'), stateOf('free')], [['unknown'], ['lost', 'unknown'], ['lost', 'unknown'], ['lost'], []]);
+    assert.deepEqual(body.counts, { lost: 1, atRisk: 5, unknown: 6, recoverable: 1 });
+  }
 });
 
 test('the API limits how often it is asked and never repeats an internal error', async () => {

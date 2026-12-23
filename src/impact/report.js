@@ -72,13 +72,17 @@ async function assessAll(apps, facts, options) {
   return found;
 }
 
+const stateOf = app => (app.result === 'lost' ? 'lost' : app.risks.some(risk => REFUSED.has(risk.code)) ? 'refused' : app.result === 'unknown' ? 'unknown' : null);
 function withNeeds(apps, links) {
-  const causes = new Map(apps.filter(app => app.result === 'lost' || app.risks.some(risk => REFUSED.has(risk.code))).map(app => [app.siteId, { name: app.name, lost: app.result === 'lost' }]));
-  const needs = apps.filter(app => app.result !== 'lost').flatMap(({ siteId }) => rootCauses(siteId, links, causes).map(needsId => ({ siteId, needsId, lost: causes.get(needsId).lost })));
-  return { needs, apps: apps.map(app => {
-    const risks = app.reason === 'kept' ? needs.filter(need => need.siteId === app.siteId).map(need => ({ code: need.lost ? 'needs_lost' : 'needs_refused', name: causes.get(need.needsId).name })) : [];
-    return risks.length ? { ...app, result: 'atRisk', risks: [...risks, ...app.risks] } : app;
-  }) };
+  const causes = new Map(apps.map(app => [app.siteId, { name: app.name, state: stateOf(app) }]).filter(([, { state }]) => state)), needs = [];
+  const found = apps.map(app => {
+    const own = app.result === 'lost' ? [] : rootCauses(app.siteId, links, causes).map(needsId => ({ siteId: app.siteId, needsId, state: causes.get(needsId).state })).filter(need => app.reason === 'kept' || need.state !== 'unknown');
+    if (!own.length) return app;
+    needs.push(...own);
+    const known = own.some(need => need.state !== 'unknown') || app.risks.length > 0;
+    return { ...app, result: app.reason === 'kept' && known ? 'atRisk' : 'unknown', risks: [...own.map(need => ({ code: 'needs_' + need.state, name: causes.get(need.needsId).name })), ...app.risks] };
+  });
+  return { needs, apps: found };
 }
 
 async function common() {

@@ -54,13 +54,13 @@ try{
    ['Ledger','Lost','Never backed up.'],
    ['customer-orders-and-invoicing-archive-for-all-branches','Lost','Every backup is on this machine.'],
    ['Shop DB','At risk','Backed up 5 hours ago. Kept on Main S3.','This app uses a fixed IP address, so DockNest cannot restore it automatically.','Restore never tested.'],
-   [hebrew,'At risk','Backed up 8 hours ago. Kept on Main S3.','Needs Ledger, which would be lost.','Needs Shop DB, which DockNest cannot restore.','The last restore test failed.','Uses redis-cache, which no app backs up.'],
+   [hebrew,'At risk','Backed up 8 hours ago. Kept on Main S3.','Needs Ledger, which would be lost.','Needs Shop DB, which DockNest cannot restore.','Needs Photos, and DockNest does not know whether Photos can be restored.','The last restore test failed.','Uses redis-cache, which no app backs up.'],
    ['Photos','Unknown','DockNest cannot tell whether Basement NAS is on this machine.',network],
    ['Shop','Recoverable','Backed up 4 hours ago. Kept on Main S3. Restore tested 3 days ago.'],
    ['Wiki','Recoverable','Backed up 2 hours ago. Kept on Main S3. Restore tested 3 days ago, not recent.']]);
   assert.deepEqual(await texts(rowsOf(panel(page),'Apps on other servers with backups here')),[['Blog','On boreas','At risk','Backed up 10 hours ago. Kept on Main S3.','Restore never tested.']]);
   await panel(page).getByText('1 app on other servers may also keep its backups on this machine. Check by hand where it keeps them.').waitFor();
-  assert.deepEqual(await panel(page).locator('.map-down-steps>li').allInnerTexts().then(list=>list.map(text=>text.split('\n').filter(Boolean))),[['Shop DB'],['Shop'],['Restore together','Wiki','Photos'],[hebrew,'Needs Ledger, which would be lost.','Needs Shop DB, which DockNest cannot restore.']]);
+  assert.deepEqual(await panel(page).locator('.map-down-steps>li').allInnerTexts().then(list=>list.map(text=>text.split('\n').filter(Boolean))),[['Shop DB'],['Shop'],['Restore together','Wiki','Photos'],[hebrew,'Needs Ledger, which would be lost.','Needs Shop DB, which DockNest cannot restore.','Needs Photos, and DockNest does not know whether Photos can be restored.']]);
   assert.equal(await panel(page).getByText('2 removed apps are not listed.').count(),1);
   await axe(page,'server '+scheme);
   await picture(page,'01b-server-lost-'+scheme);

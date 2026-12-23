@@ -42,6 +42,7 @@ const RISKS={
  other:()=>'DockNest cannot restore this backup automatically.',
  needs_lost:risk=>`Needs ${risk.name}, which would be lost.`,
  needs_refused:risk=>`Needs ${risk.name}, which DockNest cannot restore.`,
+ needs_unknown:risk=>`Needs ${risk.name}, and DockNest does not know whether ${risk.name} can be restored.`,
  never_tested:()=>'Restore never tested.',
  test_failed:()=>'The last restore test failed.',
  old:(risk,row,now)=>`This backup is ${lasted(row.backup.capturedAt,now)} old.`,
@@ -66,7 +67,7 @@ const FIXED={
 };
 
 const risksOf=(row,now)=>row.risks.map(risk=>RISKS[risk.code](risk,row,now));
-export const linesOf=(row,options={})=>row.result==='unknown'?[...reasonOf(row,options),...risksOf(row,options.now)]:reasonOf(row,options);
+export const linesOf=(row,options={})=>row.result==='unknown'&&row.reason!=='kept'?[...reasonOf(row,options),...risksOf(row,options.now)]:reasonOf(row,options);
 function reasonOf(row,{storage=false,admin=true,scanShown=false,now=Date.now()}){
  if(row.reason==='kit')return ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.','Save a new kit to storage outside this machine on the Self Backup page, then check again.'];
  if(FIXED[row.reason])return [FIXED[row.reason]];
