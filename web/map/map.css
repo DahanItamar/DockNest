@@ -283,6 +283,7 @@
 .map-root .map-lines .wire.lit,.map-root .map-lines .backup.lit{stroke:var(--accent);stroke-width:2.5}
 .map-root .map-lines .rule-g.lit .rule{stroke:var(--accent);stroke-opacity:1;stroke-width:2.5}
 .map-root .map-server.lit,.map-root .map-site.lit,.map-root .map-storage.lit,.map-root .map-alert.lit,.map-root .map-docknest.lit{border-color:var(--accent);outline:2px solid var(--accent-soft)}
+.map-root .map-canvas [data-node].found,.map-root .map-canvas [data-node]:not(.rule-hit):focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .map-root .map-ghost{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:var(--radius);background:var(--accent-soft);color:var(--accent);pointer-events:none}
 .map-root .map-val{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;width:100%;min-width:0}
 .map-root .map-val-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { buildIndex, search, slashOpens, normalize } from '../web/map/find/find-model.js';
-import { peekFor, peekedView, nodeKey } from '../web/map/peek.js';
+import { peekFor, peekedView, peekedLayer, nodeKey, openPeek, movedPeek, detailsPeek, ownChoice, changesView, needsExportView, exportPeek, peekSentences, peekLine, peekReturn } from '../web/map/peek.js';
 import { attentionList, appFacts, appProblems, storageReason, serverReason } from '../web/map/attention.js';
 import { ALL, NONE } from '../web/map/map-groups.js';
 
@@ -52,26 +52,80 @@ test('slash opens find only outside fields, dialogs and menus', () => {
   assert.equal(press({ defaultPrevented: true }), false);
   assert.equal(press({ key: 'a' }), false);
   assert.equal(press({ target: { closest: () => ({}) } }), false);
+  const field = (tag, type) => ({ closest: selector => (selector.split(',').some(part => part.startsWith(tag) && !part.includes(':not([type=' + type + '])')) ? {} : null) });
+  for (const type of ['radio', 'checkbox', 'button']) assert.equal(press({ target: field('input', type) }), true, type);
+  for (const tag of ['button', 'select']) assert.equal(press({ target: field(tag) }), true, tag);
+  for (const type of ['text', 'search', 'password', 'number']) assert.equal(press({ target: field('input', type) }), false, type);
+  assert.equal(press({ target: field('textarea') }), false);
   assert.equal(press({ target: { isContentEditable: true, closest: () => null } }), false);
   assert.equal(press({}, true), false);
 });
 
-const groups = [{ id: 'g', name: 'Media' }], siteGroup = { a: { id: 'g' } };
+const groups = [{ id: 'g', name: 'Media' }, { id: 'o', name: 'Client' }], siteGroup = { a: { id: 'g' } };
+const saved = { collapsed: ['g'], filter: 'o' }, base = { layer: 'apps', view: saved, siteGroup };
+const app = { type: 'app', id: 'a', name: 'photos' }, before = { t: { x: 1, y: 2, k: 1 }, mode: 'held', sel: { type: 'node', key: 'site:z' }, held: null };
+const show = (item, previous = null, extra = {}) => openPeek(previous, { item, change: peekFor(item, base), before, ...extra });
+
 test('showing a match changes only what hides it, and dropping it gives back the saved view', () => {
-  const view = { collapsed: ['g'], filter: NONE }, base = { layer: 'apps', view, siteGroup, groups };
-  const app = peekFor({ type: 'app', id: 'a' }, base);
-  assert.deepEqual(app, { layer: null, filter: ALL, expand: ['g'], changes: ['Opened the group Media.', 'Showing all groups.'] });
-  assert.deepEqual(peekedView(view, app), { collapsed: [], filter: ALL });
-  assert.equal(peekedView(view, null), view);
-  assert.deepEqual(view, { collapsed: ['g'], filter: NONE });
+  const peek = show(app);
+  assert.deepEqual(peekFor(app, base), { layer: null, filter: ALL, expand: ['g'] });
+  assert.deepEqual(peekSentences(peek, groups), ['Opened the group Media.', 'Showing all groups.']);
+  assert.deepEqual(peekedView(saved, peek), { collapsed: [], filter: ALL });
+  assert.equal(peekedView(saved, null), saved);
+  assert.deepEqual(saved, { collapsed: ['g'], filter: 'o' });
   assert.equal(peekFor({ type: 'storage', id: 't' }, base).layer, 'backups');
   assert.equal(peekFor({ type: 'domain', id: 'd' }, base).layer, 'domains');
   assert.equal(peekFor({ type: 'alert', id: 'n' }, base).layer, 'alerts');
   assert.equal(peekFor({ type: 'storage', id: 't' }, { ...base, layer: 'backups' }).layer, null);
-  assert.deepEqual(peekFor({ type: 'server', id: 's' }, base).changes, []);
-  assert.deepEqual(peekFor({ type: 'group', id: 'g', name: 'Media' }, base).filter, 'g');
-  assert.equal(nodeKey({ type: 'app', id: 'a' }), 'site:a');
+  assert.equal(changesView(show({ type: 'server', id: 's', name: 'server-a' })), false);
+  assert.equal(peekLine(show({ type: 'server', id: 's', name: 'server-a' }), groups), 'Showing server-a.');
+  assert.equal(peekFor({ type: 'group', id: 'g', name: 'Media' }, base).filter, 'g');
+  assert.equal(nodeKey(app), 'site:a');
   assert.equal(nodeKey({ type: 'group', id: 'g' }), null);
+});
+
+test('the temporary view keeps where it started and gives back position and selection', () => {
+  const first = show(app), second = show({ type: 'storage', id: 't', name: 'Main' }, first, { before: { t: 'later' } });
+  assert.equal(second.before, before);
+  assert.deepEqual([first.n, second.n], [1, 2]);
+  assert.deepEqual(peekReturn(first), { sel: before.sel, position: { t: before.t, mode: 'held' } });
+  assert.equal(peekReturn(first, { panned: true }).position, null);
+  assert.equal(peekReturn(movedPeek(first)).position, null);
+  assert.equal(show(app, movedPeek(first)).moved, true);
+  assert.equal(show(app, first, { panned: true }).moved, true);
+  assert.equal(movedPeek(null), null, 'a drag without a temporary view marks nothing');
+  assert.equal(detailsPeek(first, true).details, true);
+  assert.equal(detailsPeek(null, true), null);
+});
+
+test('a choice made by hand ends that part of the temporary view and its sentence', () => {
+  const peek = show({ type: 'storage', id: 't', name: 'Main' });
+  assert.deepEqual(peekSentences(peek, groups), ['Showing the Backups layer.']);
+  assert.deepEqual(peekSentences(ownChoice(peek, 'layer'), groups), []);
+  const inside = show(app);
+  assert.deepEqual(peekSentences(ownChoice(inside, 'filter'), groups), ['Opened the group Media.']);
+  assert.deepEqual(peekSentences(ownChoice(inside, 'group', 'g'), groups), ['Showing all groups.']);
+  assert.equal(ownChoice(null, 'layer'), null);
+});
+
+test('an export keeps the visible group filter and nothing else of the temporary view', () => {
+  const match = show({ type: 'group', id: 'g', name: 'Media' }), exporting = exportPeek(match, 'svg');
+  assert.equal(needsExportView(match), true);
+  assert.deepEqual(peekedView(saved, exporting), { collapsed: ['g'], filter: 'g' });
+  const storage = show({ type: 'storage', id: 't', name: 'Main' });
+  assert.equal(peekedLayer('apps', storage), 'backups');
+  assert.equal(peekedLayer('apps', exportPeek(storage, 'png')), 'apps');
+  assert.deepEqual(peekedView(saved, exportPeek(storage, 'png')), saved);
+  assert.equal(needsExportView(null), false);
+});
+
+test('searching 300 apps and 300 domains stays far below a frame', () => {
+  const many = buildIndex({
+    apps: Array.from({ length: 300 }, (_, i) => ({ id: String(i), name: 'service-' + i, server: 'server-a' })),
+    domains: Array.from({ length: 300 }, (_, i) => ({ id: 'd' + i, name: `s${i}.example.invalid`, app: 'service-' + i })),
+  });
+  const times = ['s', 'se', 'ser', 'serv', 'service-2'].map(text => { const start = performance.now(); search(many, text); return performance.now() - start; }).sort((a, b) => a - b);
+  assert.ok(times[2] < 100, 'median search took ' + times[2] + ' ms');
 });
 
 test('the attention list uses the rules of the badges', () => {

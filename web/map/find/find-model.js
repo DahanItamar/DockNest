@@ -31,9 +31,12 @@ export function search(index,text){
   .map(x=>x.item);
 }
 
+const NOT_TEXT=['radio','checkbox','button','submit','reset','range','color','file','image'];
+const TEXT_FIELDS='input'+NOT_TEXT.map(type=>':not([type='+type+'])').join('')+',textarea,[contenteditable]:not([contenteditable=false])';
+
 export function slashOpens(event,root){
  if(event.key!=='/'||event.ctrlKey||event.metaKey||event.altKey||event.isComposing||event.defaultPrevented)return false;
  const target=event.target;
- if(target?.isContentEditable||target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false])'))return false;
+ if(target?.isContentEditable||target?.closest?.(TEXT_FIELDS))return false;
  return !root.querySelector('dialog[open],[role=menu]');
 }

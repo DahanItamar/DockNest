@@ -42,7 +42,7 @@ import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,show
 import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
 import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList} from './attention.js';
-import {peekFor,peekedView,nodeKey} from './peek.js';
+import {peekFor,openPeek,changesView,movedPeek,detailsPeek,ownChoice,needsExportView,exportPeek,peekedLayer,peekedView,peekSentences,peekLine,peekReturn,nodeKey} from './peek.js';
 import {buildIndex,slashOpens} from './find/find-model.js';
 import {FindBox,FindField,AttentionStep,AttentionButton,AttentionList} from './find/FindBox.jsx';
 
@@ -145,7 +145,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const canDomains=!!api&&(user?.role==='admin'||user?.role==='operator'),domKey=useMemo(()=>sites.map(x=>x.id+':'+domainsOf(x).join(',')).join('|'),[sites]);
  const dom=useDomains(api,canDomains,domKey);
  const [layerPref,setLayerPref]=useState(()=>loadLayer(user?.id)),[forcedApps,setForcedApps]=useState(false);
- const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),baseLayer=forcedApps?'apps':effectiveLayer(layerPref,layers),layer=peek?.layer||baseLayer,showCov=layer==='backups';
+ const layers=availableLayers({backups:!!api,domains:canDomains&&dom.view?.domains?.length>0,alerts:alertsOn}),baseLayer=forcedApps?'apps':effectiveLayer(layerPref,layers),layer=peekedLayer(baseLayer,peek),showCov=layer==='backups';
  const connected=servers.filter(server=>server.status==='connected').map(server=>server.id),coverage=useCoverage(api,connected,showCov,onSessionExpired);
  const domRows=useMemo(()=>Object.fromEntries((dom.view?.domains||[]).map(r=>[r.domain,r])),[dom.view]);
  const serverIdSet=useMemo(()=>new Set(servers.map(x=>x.id)),[servers]);
@@ -206,62 +206,99 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if((panel?.kind===p.kind&&panel.id===p.id)||(p.kind==='site'&&draft?.siteId===p.id))show();else keepNote(show);
  }
  function closePanel(back=true){keepNote(()=>{setPanel(null);setGhost(null);setSel(null);if(back)setTimeout(()=>opener.current?.focus?.(),0)})}
- useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
- const peekMoved=useRef(false),spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null);
- const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null),[pendingExport,setPendingExport]=useState(null);
+ useEffect(()=>{if(!panel||narrow)return;const h=e=>{if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!document.querySelector('dialog[open]')){e.preventDefault();closePanel(true)}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h)});
+ const spot=useRef(null),tNow=useRef(t),wantFocus=useRef(null),findBox=useRef(null),findInput=useRef(null),findOpener=useRef(null);
+ const [phoneQuery,setPhoneQuery]=useState(''),[phoneList,setPhoneList]=useState(null);
  tNow.current=t;
  const userPanned=()=>!!spot.current&&spot.current.t!==tNow.current,nodeEl=key=>[...(view.current?.querySelectorAll('[data-node]')||[])].find(n=>n.dataset.node===key);
  const panelOf=item=>({kind:item.type==='app'?'site':item.type,id:item.id});
- function endFind(focus=true){
-  setFinder(null);wantFocus.current=null;
+ const stillThere=(type,id)=>{
+  if(type==='app'||type==='site')return !!byId.sites[id];
+  if(type==='server')return !!byId.servers[id];
+  if(type==='storage')return !targets||!!byId.storage[id];
+  if(type==='alert')return !canAlert||alerts.nodes.some(n=>n.id===id);
+  if(type==='domain')return !dom.view||domLayout.some(n=>n.id===id);
+  if(type==='group')return !groupData||groupList.some(g=>g.id===id&&g.siteIds.some(x=>byId.sites[x]));
+  return type==='docknest';
+ };
+ const applyNow=useRef(null);
+ function restoreView(){
+  wantFocus.current=null;
   if(peek){
-   setPeek(null);setSel(peek.before.sel);
-   if(!userPanned()&&!peekMoved.current){setT(peek.before.t);mode.current=peek.before.mode}
+   const back=peekReturn(peek,{panned:userPanned()});
+   setPeek(null);setSel(back.sel);
+   if(back.position){mode.current=back.position.mode;if(back.position.t)setT(back.position.t);else requestAnimationFrame(()=>applyNow.current?.())}
   }
-  spot.current=null;peekMoved.current=false;
+  spot.current=null;
+ }
+ function endFind({focus=true,reopen=true}={}){
+  const held=finder?.held||peek?.before.held;
+  setFinder(null);restoreView();
+  const open=panel&&stillThere(panel.kind,panel.id);
+  if(panel&&!open){setPanel(null);setGhost(null)}
+  if(reopen&&!narrow&&held&&!open){
+   if(held.panel&&stillThere(held.panel.kind,held.panel.id))setPanel(held.panel);
+   const key=held.sel?.type==='node'?held.sel.key:'',at=key.indexOf(':');
+   setSel(!key||stillThere(key.slice(0,at),key.slice(at+1))?held.sel:null);
+  }
   if(focus){const from=findOpener.current;setTimeout(()=>(from?.isConnected&&from!==document.body?from:document.querySelector('[data-find]')||view.current)?.focus?.({preventScroll:true}),0)}
  }
- function startSearch(){findOpener.current=document.activeElement;setFinder({mode:'search',query:'',shown:null})}
- function showMatch(item,toNode,then){
+ function holdPanel(then){
   keepNote(()=>{
-   const key=nodeKey(item),change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup,groups:groupList}),before={t,mode:mode.current,sel};
-   if(userPanned())peekMoved.current=true;
-   setPanel(null);setFlow(null);setAflow(null);setGhost(null);
-   setPeek(p=>({...change,key,groupId:item.type==='group'?item.id:null,n:(p?.n||0)+1,before:p?.before||before}));
-   setSel(key?{type:'node',key}:null);mode.current='user';wantFocus.current=toNode?key||'':null;
-   then(change.changes);
+   const held=peek?.details?finder?.held||peek.before.held:panel||sel?{panel,sel}:finder?.held||null;
+   if(panel){setPanel(null);setGhost(null);setSel(null)}
+   setPeek(p=>detailsPeek(p,false));
+   then(held);
   });
  }
- const pickMatch=(item,byKeyboard)=>showMatch(item,byKeyboard,changes=>setFinder(f=>({mode:'search',query:f?.query||'',shown:{...item,changes}})));
- const goStep=(list,at)=>showMatch(list[at],false,()=>setFinder({mode:'steps',list,at}));
+ function startSearch(){findOpener.current=document.activeElement;holdPanel(held=>setFinder({mode:'search',query:'',shown:null,held}))}
+ function showMatch(item,toNode,held,then){
+  const key=nodeKey(item),change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup}),panned=userPanned();
+  setPanel(null);setFlow(null);setAflow(null);setGhost(null);
+  setPeek(p=>openPeek(p,{item,change,panned,before:{t,mode:mode.current,sel,held}}));
+  setSel(key?{type:'node',key}:null);mode.current='user';wantFocus.current=toNode?key||'':null;
+  then();
+ }
+ const pickMatch=(item,byKeyboard)=>holdPanel(held=>showMatch(item,byKeyboard,held,()=>setFinder(f=>({mode:'search',query:f?.query||'',shown:item,held}))));
+ const goStep=(list,at)=>holdPanel(held=>showMatch(list[at],false,held,()=>setFinder({mode:'steps',list,at,held})));
+ const typeFind=query=>{
+  if(finder.shown&&query!==finder.query)restoreView();
+  setFinder(f=>({...f,query,shown:query===f.query?f.shown:null}));
+ };
  function openDetails(item){
   const el=nodeEl(nodeKey(item))||view.current;
-  keepNote(()=>{setFinder(null);setPeek(p=>p&&{...p,details:true});openPanel(panelOf(item),el)});
+  keepNote(()=>{setFinder(null);setPeek(p=>detailsPeek(p,true));openPanel(panelOf(item),el)});
  }
  function phonePick(item){
   if(item.type!=='group'){openPanel(panelOf(item),findInput.current);return}
-  const hidden=gvSaved.filter!==ALL&&gvSaved.filter!==item.id;
+  const change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
   setPhoneQuery('');setPhoneList(null);
-  setPeek(hidden?{layer:null,filter:item.id,expand:[],changes:['Showing only the group '+item.name+'.'],before:{t,mode:mode.current,sel}}:null);
+  setPeek(p=>{const next=openPeek(p,{item,change,before:{t:null,mode:'home',sel,held:null}});return changesView(next)?next:null});
   setTimeout(()=>{const head=document.querySelector(`[data-group="${CSS.escape(item.id)}"] button`);head?.scrollIntoView({block:'center'});head?.focus({preventScroll:true})},0);
  }
  useEffect(()=>{
   const h=e=>{
    if(!(servers.length||sites.length)||!slashOpens(e,document))return;
    e.preventDefault();
-   if(findInput.current)findInput.current.focus();else startSearch();
+   if(narrow)findInput.current?.focus();
+   else if(finder?.mode==='search')holdPanel(held=>{setFinder(f=>({...f,held}));findInput.current?.focus()});
+   else startSearch();
   };
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
- useEffect(()=>{if(!pendingExport||peek||anim.current)return;setPendingExport(null);exportMap(pendingExport)},[pendingExport,peek,tick]);
- const toggleGroup=id=>{const shut=gv.collapsed.includes(id);setGview(v=>v.collapsed.includes(id)===shut?toggleCollapsed(v,id):v);setPeek(p=>p&&{...p,expand:p.expand.filter(x=>x!==id)});setSel(null)};
- const pickFilter=filter=>{setGview(v=>({...v,filter}));setPeek(p=>p&&{...p,filter:null})};
+ useEffect(()=>{if(!peek?.exporting||anim.current)return;runExport(peek.exporting);setPeek(p=>exportPeek(p,null))},[peek,tick]);
+ const toggleGroup=id=>{const shut=gv.collapsed.includes(id);setGview(v=>v.collapsed.includes(id)===shut?toggleCollapsed(v,id):v);setPeek(p=>ownChoice(p,'group',id));setSel(null)};
+ const pickFilter=filter=>{setGview(v=>({...v,filter}));setPeek(p=>ownChoice(p,'filter'))};
  const [shFlow,setShFlow]=useState(null),shClient=useMemo(()=>createSelfHealClient(api||(()=>Promise.reject(new Error('Self-heal is not available.')))),[api]);
  const [checks,setChecks]=useState({}),[flow,setFlow]=useState(null),opener=useRef(null);
  useEffect(()=>{
   if(!peek?.details||panel||flow||aflow||gflow||shFlow)return;
-  endFind(false);setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
+  endFind({focus:false,reopen:false});setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
  },[peek,panel,flow,aflow,gflow,shFlow]);
+ useEffect(()=>{
+  if(!peek||stillThere(peek.item.type,peek.item.id))return;
+  const name=peek.item.name;endFind();setNote(name+' was removed.');
+ },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
  const changing=canMove&&!!edit,pending=edit&&edit.targetId?edit:null,unconnected=edit&&!edit.targetId?edit:null;
  const siteChecks=checks[drag?.id]||{};
  function precheck(siteId){
@@ -426,7 +463,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  function restore(from,to,word){const h=H.current;if(!h[from].length)return;h[to].push(snap());const v=h[from].pop();setPositions(v.positions);setClassic(v.classic);setKept(v.kept);setEdit(v.edit);bump(n=>n+1);setNote(word)}
  const undo=()=>restore('past','future','Undone.'),redo=()=>restore('future','past','Redone.');
  useEffect(()=>{
-  const h=e=>{if(e.key==='Escape'){if((finder||peek)&&!panel&&!e.defaultPrevented&&!document.querySelector('dialog[open],[role=menu]')){e.preventDefault();endFind();return}setSel(null);setPicked([]);setGrouping(false);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
+  const h=e=>{if(e.key==='Escape'){if(e.isComposing)return;if((finder||peek)&&!panel&&!e.defaultPrevented&&!document.querySelector('dialog[open],[role=menu]')){e.preventDefault();endFind();return}setSel(null);setPicked([]);setGrouping(false);return}if(!(e.ctrlKey||e.metaKey)||e.altKey||!canMove)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')||document.querySelector('dialog[open]'))return;e.preventDefault();if(k==='y'||e.shiftKey)redo();else undo()};
   document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);
  });
  useEffect(()=>{if(picked.length)setGrouping(false)},[picked]);
@@ -459,13 +496,13 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer,groupsFailed]);
  useLayoutEffect(()=>{
-  const el=view.current;if(!el||!peek||peek.details||narrow)return;
-  if(spot.current?.n===peek.n&&(spot.current.t!==tNow.current||peekMoved.current))return;
+  const el=view.current;if(!el||!peek||peek.details||peek.exporting||narrow)return;
+  if(spot.current&&spot.current.n===peek.n&&(spot.current.t!==tNow.current||peek.moved))return;
   const node=peek.key?target.keys[peek.key]:target.frames.find(f=>f.id===peek.groupId);if(!node)return;
   const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0;
   const k=clamp(tNow.current.k,FIT_MIN,1),next={k,x:left+(el.clientWidth-left)/2-(node.x+node.w/2)*k,y:el.clientHeight/2-(node.y+node.h/2)*k};
   spot.current={n:peek.n,t:next};tNow.current=next;setT(next);
- },[peek,target,viewH]);
+ },[peek,target,viewH,narrow]);
  useEffect(()=>{
   const key=wantFocus.current;if(key===null||!peek)return;
   const el=key?nodeEl(key):view.current;if(!el)return;
@@ -474,7 +511,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  const apply=useCallback(()=>{if(gesture.current?.type==='node')return;if(mode.current==='fit')fit();else if(mode.current==='home')home()},[fit,home]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;apply();},[narrow,apply,servers.length,viewH]);
  const release=()=>{if(mode.current!=='held')return;mode.current=modeBefore.current;apply()};
- useLayoutEffect(release,[layer]);
+ applyNow.current=apply;
+ useLayoutEffect(release,[baseLayer]);
  useEffect(()=>{window.addEventListener('resize',release);return()=>window.removeEventListener('resize',release)});
  useEffect(()=>{
   const el=view.current;if(!el||typeof ResizeObserver==='undefined')return;
@@ -552,7 +590,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   pointers.current.delete(e.pointerId);
   const g=gesture.current;
   if(g?.type==='pan'&&!g.moved&&g.node&&e.type==='pointerup'){const [kind,...rest]=g.node.dataset.node.split(':'),rid=rest.join(':');if(kind==='rule'){setSel({type:'line',id:'r'+rid});if(rid.startsWith('bundle:'))openAlert(rid.slice(7),null,view.current);else{const r=alerts.rules.find(x=>x.id===rid);if(r)editRule(r,view.current)}}else openPanel({kind,id:rid},g.node);}
-  if(g?.type==='node'&&e.type==='pointerup'){if(g.moved&&dragPos){peekMoved.current=true;pushHist();setKept(({[dragPos.key]:_,...rest})=>rest);setPositions(({[dragPos.key]:_,...rest})=>{const moved=offsetOf(target.autos[dragPos.key],dragPos.x,dragPos.y);return moved?{...rest,[dragPos.key]:moved}:rest});setNote('Moved. Undo with Ctrl+Z.')}else if(!g.moved){const [kind,...rest]=g.node.dataset.node.split(':');openPanel({kind,id:rest.join(':')},g.node)}}
+  if(g?.type==='node'&&e.type==='pointerup'){if(g.moved&&dragPos){setPeek(movedPeek);pushHist();setKept(({[dragPos.key]:_,...rest})=>rest);setPositions(({[dragPos.key]:_,...rest})=>{const moved=offsetOf(target.autos[dragPos.key],dragPos.x,dragPos.y);return moved?{...rest,[dragPos.key]:moved}:rest});setNote('Moved. Undo with Ctrl+Z.')}else if(!g.moved){const [kind,...rest]=g.node.dataset.node.split(':');openPanel({kind,id:rest.join(':')},g.node)}}
   if(g?.type==='pick'&&e.type==='pointerup'&&byId.sites[g.id])togglePick(g.id);
   if(g?.type==='marquee'&&e.type==='pointerup'){
    if(g.moved&&box){const x0=Math.min(box.x0,box.x1),x1=Math.max(box.x0,box.x1),y0=Math.min(box.y0,box.y1),y1=Math.max(box.y0,box.y1);setPicked([...new Set([...picked,...[...layout.sites,...layout.unassigned].filter(r=>byId.sites[r.id]&&r.x<x1&&r.x+r.w>x0&&r.y<y1&&r.y+r.h>y0).map(r=>r.id)])])}
@@ -695,11 +733,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  if(actLine){const e=ends.find(x=>x[0]===actLine);if(e){lit.add(e[0]);litNodes.add(e[1]);litNodes.add(e[2])}}
  else if(actKey){litNodes.add(actKey);for(const [id,a,b] of ends)if(a===actKey||b===actKey){lit.add(id);litNodes.add(a);litNodes.add(b)}}
  const impactKey=sel?.type==='node'&&sel.key.startsWith('site:')&&(!hot||hot===sel.key)?sel.key:null,focused=!!impactKey&&layout.linkPaths.some(p=>'site:'+p.a===impactKey||'site:'+p.b===impactKey);
- const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>litNodes.has(k)?' lit':'';
+ const lineCls=id=>lit.size?(lit.has(id)?' lit':' dim'):'',nodeCls=k=>(litNodes.has(k)?' lit':'')+(peek?.key===k?' found':'');
  const hov=(h)=>({onPointerEnter:()=>setHot(h),onPointerLeave:()=>setHot(null)});
  const sourceList=[{kind:'docknest',id:null,name:'DockNest'},...servers.map(x=>({kind:'server',id:x.id,name:x.name})),...sites.map(x=>({kind:'site',id:x.id,name:x.name}))];
  const backupWordOf=s=>backupLine(layer,{locked:locked(s),failed:backupFailed(s),capturedAt:lastBackup(s)?.capturedAt});
- const chooseLayer=id=>keepNote(()=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);setPeek(p=>p&&{...p,layer:null});closePanel(false)});
+ const chooseLayer=id=>keepNote(()=>{setForcedApps(false);setLayerPref(id);saveLayer(user?.id,id);setPeek(p=>ownChoice(p,'layer'));closePanel(false)});
  const layerIcon={apps:IconApps,backups:IconShieldCheck,domains:IconWorld,alerts:IconBell};
  const layerControl=layers.length>1&&<div className="bd-segment map-layers" role="radiogroup" aria-label="Map layer">{LAYERS.filter(([id])=>layers.includes(id)).map(([id,name])=>{const I=layerIcon[id];return <label key={id} title={name} className={layer===id?'selected':''}><input type="radio" name="map-layer" value={id} checked={layer===id} onChange={()=>chooseLayer(id)}/><I size={16} stroke={1.75} aria-hidden="true"/><span className="map-layer-name">{name}</span></label>})}</div>;
  const layerNote=layer!=='apps'&&<p className="map-layer-note map-caption"><IconInfoCircle size={16} stroke={1.75} aria-hidden="true"/><span>{layerNoteText(layer,canMove)}</span></p>;
@@ -722,8 +760,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   ...drawn.domains.map(n=>['domain:'+n.id,{name:n.id,caption:DOMAIN_WORD[nodeStatus(n.id)]}]),
   ...(drawn.docknest?[['docknest:root',{name:'DockNest',caption:'Whole installation'}]]:[]),
  ]);
- async function exportMap(kind){
-  if(peek){endFind(false);setPendingExport(kind);return}
+ function exportMap(kind){
+  if(needsExportView(peek)){setPeek(p=>exportPeek(p,kind));return}
+  runExport(kind);
+ }
+ async function runExport(kind){
   if(api&&!groupData&&gview.filter!==ALL){setNote('Nothing was exported. The saved group filter cannot be applied until groups are loaded.');return}
   try{
    const drawn=exportLayout();
@@ -734,7 +775,8 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    download(blob,name);setNote('Map saved as '+name+'.');
   }catch{setNote('The map could not be saved. Try again.')}
  }
- const moreMenu=<OverflowMenu label="More map actions" note={filtered?'Export saves only '+(gv.filter===NONE?'the apps that are not in a group':'the '+groupById(gv.filter)?.name+' group')+' and what those apps use. Names and links only.':'Export saves the map as you see it. Names and links only.'} items={[...(canMove?[{label:'Tidy up',icon:IconLayoutGrid,onSelect:tidy}]:[]),{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
+ const exportWhat=filtered?'only '+(gv.filter===NONE?'the apps that are not in a group':'the '+groupById(gv.filter)?.name+' group')+' and what those apps use':gvSaved.filter===ALL?'the map as you see it':'all groups, as shown now';
+ const moreMenu=<OverflowMenu label="More map actions" note={'Export saves '+exportWhat+'. Names and links only.'} items={[...(canMove?[{label:'Tidy up',icon:IconLayoutGrid,onSelect:tidy}]:[]),{label:'Export as PNG',icon:IconPhoto,onSelect:()=>exportMap('png')},{label:'Export as SVG',icon:IconVectorTriangle,onSelect:()=>exportMap('svg')}]}/>;
  const alertsList=alertsOn&&<AlertsList nodes={alerts.nodes} rules={alerts.rules} providers={alerts.providers} sourceName={sourceName} onOpen={(n,el)=>openPanel({kind:'alert',id:n.id},el)} onEditRule={editRule} onDelete={requestDelete} onAdd={el=>addNode(el)} onDocknest={el=>pickChannel({kind:'docknest',id:null,name:'DockNest'},el)}/>;
  const groupBar=<GroupUndo undone={gundo} onUndo={undoRemoveGroup} onDismiss={()=>setGundo(null)}/>;
  const undoBar=undone&&<div className="map-undo" role="status"><span>{undone.name} is deleted.</span><button type="button" onClick={undoDelete}>Undo</button></div>;
@@ -747,8 +789,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  if(narrow)return <div className="map-root">{strip}{layerControl&&<div className="map-toolbar">{layerControl}</div>}{layerNote}{groupsMessage}<div className="map-find-phone" role="search">
   <FindField index={searchIndex} query={phoneQuery} onQuery={setPhoneQuery} onPick={phonePick} note={phoneQuery?domainNote:''} clearable inputRef={findInput}/>
   {!phoneQuery&&!changing&&(attention.length>0||phoneList)&&<AttentionButton total={attention.length} aria-expanded={!!phoneList} onClick={()=>setPhoneList(v=>v?null:attention)}/>}
-  {!phoneQuery&&phoneList&&<AttentionList items={phoneList.map(x=>({...x,reasons:reasonsOf(x).length?reasonsOf(x):['No longer needs attention.']}))} onOpen={(item,el)=>openPanel(panelOf(item),el)}/>}
-  {!phoneQuery&&peek&&!peek.details&&<div className="map-find-shownline"><span role="status" dir="auto">{peek.changes.join(' ')}</span><button type="button" onClick={()=>endFind()}>Done</button></div>}
+  {!phoneQuery&&phoneList&&<AttentionList items={phoneList.map(x=>({...x,reasons:!stillThere(x.type,x.id)?['Removed.']:reasonsOf(x).length?reasonsOf(x):['No longer needs attention.']}))} onOpen={(item,el)=>stillThere(item.type,item.id)?openPanel(panelOf(item),el):setNote(item.name+' was removed.')}/>}
+  {!phoneQuery&&peek&&!peek.details&&<div className="map-find-shownline"><span role="status" dir="auto">{peekLine(peek,groupList)}</span><button type="button" onClick={()=>endFind()}>Done</button></div>}
+  <div className="map-live" role="status" aria-live="polite">{note}</div>
  </div>{!phoneQuery&&!phoneList&&<MapList visible={visibleApps} siteGroup={siteGroup} groupList={groupList} gfilter={gv.filter} collapsedGroups={gv.collapsed} onToggleGroup={toggleGroup} onFilter={pickFilter} layer={layer} backupOf={backupWordOf} cov={showCov?coverage.byServer:null} servers={servers} nameOf={nameOf} groups={groups} storage={layer==='backups'?storage:[]} canMove={canMove} canAdd={canMove||alertsOn} undo={<>{undoBar}{groupBar}</>} onMoveTo={moveTo} onDetails={(p,el)=>openPanel(p,el)} onAddSite={(id,el)=>openPanel({kind:'add-server',id},el)} onAdd={el=>openPanel({kind:'add'},el)} alertsList={layer==='alerts'?alertsList:null} domainsOf={layer==='domains'&&canDomains&&dom.view?appDomainRows:undefined} statusOf={statusOf} looseDomains={layer==='domains'?looseRows:[]} onDomain={(r,el)=>openPanel({kind:'domain',id:r.domain},el)}/>}{panelBody()}{dialogs}</div>;
 
  const M=METRICS,item=(r)=>({left:r.x,top:r.y,width:r.w,height:r.h});
@@ -794,8 +837,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   {groupsMessage}
   {strip}
   <div className="map-stage">
-  {finder?.mode==='search'&&<FindBox boxRef={findBox} inputRef={findInput} index={searchIndex} query={finder.query} shown={finder.shown} note={domainNote} onQuery={query=>setFinder(f=>({...f,query,shown:query===f.query?f.shown:null}))} onPick={pickMatch} onDetails={()=>openDetails(finder.shown)} onClose={()=>endFind()}/>}
-  {finder?.mode==='steps'&&<AttentionStep boxRef={findBox} item={finder.list[finder.at]} at={finder.at} total={finder.list.length} reasons={reasonsOf(finder.list[finder.at])} changes={peek?.changes||[]} onStep={at=>goStep(finder.list,at)} onDetails={()=>openDetails(finder.list[finder.at])} onDone={()=>endFind()}/>}
+  {finder?.mode==='search'&&<FindBox boxRef={findBox} inputRef={findInput} index={searchIndex} query={finder.query} shown={finder.shown} changes={peekSentences(peek,groupList)} note={domainNote} onQuery={typeFind} onPick={pickMatch} onDetails={()=>openDetails(finder.shown)} onClose={()=>endFind()}/>}
+  {finder?.mode==='steps'&&<AttentionStep boxRef={findBox} item={finder.list[finder.at]} at={finder.at} total={finder.list.length} reasons={reasonsOf(finder.list[finder.at])} changes={peekSentences(peek,groupList)} onStep={at=>goStep(finder.list,at)} onDetails={()=>openDetails(finder.list[finder.at])} onDone={()=>endFind()}/>}
+  {!finder&&peek&&!peek.details&&<div ref={findBox} className="map-find" role="group" aria-label="Temporary view"><p className="map-caption" role="status" dir="auto">{peekLine(peek,groupList)}</p><div className="map-find-actions"><button type="button" className="primary" onClick={()=>endFind()}>Done</button></div></div>}
   <div ref={view} className="map-viewport" style={viewH?{height:viewH}:undefined} tabIndex={0} role="group" aria-label="Map. Use arrow keys to move, plus and minus to zoom, 0 to fit to screen." onKeyDown={key} onDragOver={e=>{if(dragItem.current)e.preventDefault()}} onDrop={drop} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
    <div className={'map-canvas'+(focused?' impact':'')} style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.k})`}}>
     <svg className="map-lines" width={layout.width} height={layout.height} style={{left:layout.x0,top:layout.y0}} viewBox={`${layout.x0} ${layout.y0} ${layout.width} ${layout.height}`}>

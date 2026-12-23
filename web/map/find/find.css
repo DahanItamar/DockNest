@@ -22,6 +22,7 @@
 .map-root .map-find-phone button{min-height:44px}
 .map-root .map-find-phone .map-search .icon-button{min-width:44px;margin-right:calc(-1 * var(--dn-space-3))}
 .map-root .map-find-phone .map-find-list li[role=option]{min-height:44px}
+.map-root .map-find-phone>.map-live:empty{position:absolute}
 .map-root .map-find-shownline{display:flex;align-items:center;justify-content:space-between;gap:var(--dn-space-2)}
 .map-root .map-tb-attention{display:inline-flex;align-items:center;gap:var(--dn-space-2)}
 .map-root .map-tb-attention>svg{color:var(--warning)}
