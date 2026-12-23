@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import {
   MOVE_STATES, TERMINAL_STATES, TRANSITIONS, STEP_NAMES, canTransition, assertTransition, isActive, planSteps, initialSteps,
   beginStep, completeStep, failStep, skipStep, undoneStep, undoFailedStep, retryStep, retryUndo, journalSafe, cancelDecision,
-  rollbackPlan, recoverStep, nextAction, answerGate, applyTransition, MoveStateError,
+  rollbackPlan, recoverStep, nextAction, answerGate, applyTransition, wentLive, MoveStateError,
 } from '../src/moves/state.js';
 import { siteMovesSchema } from '../src/migrations.js';
 
@@ -115,6 +115,15 @@ test('a full manual move walks every step through the gates to completed', () =>
   assert.deepEqual(seen, ['transition:running', 'run:preflight', 'run:backup', 'run:deploy_test', 'run:test', 'transition:waiting', 'wait:await_switch', 'run:final_sync', 'run:deploy_final', 'run:switch_dns', 'transition:waiting', 'wait:verify_dns', 'run:certificate', 'run:finalize', 'transition:completed']);
 });
 
+test('an app without a domain counts as switched once its copy is live, not from the start', () => {
+  const noDomain = (done, extra) => steps(manual, done, { switch_dns: { state: 'skipped' }, verify_dns: { state: 'skipped' }, certificate: { state: 'skipped' }, ...extra });
+  const copied = ['preflight', 'backup', 'deploy_test', 'test', 'await_switch', 'final_sync'];
+  assert.equal(cancelDecision(move(), noDomain(['preflight'])).allowed, true);
+  assert.deepEqual(nextAction(move(), noDomain(copied, { deploy_final: { state: 'failed', attempt: 1 } })), { type: 'transition', to: 'rolling_back' });
+  assert.equal(cancelDecision(move(), noDomain([...copied, 'deploy_final'])).allowed, false);
+  assert.deepEqual(nextAction(move(), noDomain([...copied, 'deploy_final'], { finalize: { state: 'failed', attempt: 1 } })), { type: 'transition', to: 'recovery_required' });
+});
+
 test('answering a gate completes exactly that gate and nothing else', () => {
   const list = steps(manual, ['preflight', 'backup', 'deploy_test', 'test']), waiting = move({ state: 'waiting', waiting_for: 'owner-switch' });
   const { move: resumed, step } = answerGate(waiting, list, 'owner-switch', now, { pressedBy: 'admin' });
@@ -140,18 +149,19 @@ test('cancel is allowed only before the switch, and undoes what was changed', ()
   assert.deepEqual(nextAction(move({ cancel_requested: 1, options: cloudflare }), steps(cloudflare, ['preflight', 'backup', 'deploy_test', 'test', 'final_sync', 'deploy_final', 'switch_dns'])), { type: 'transition', to: 'waiting', waiting_for: 'dns' }, 'after the switch a late cancel request is ignored');
 });
 
-test('rollback undoes in reverse order, resumes after a crash and ends in cancelled or rolled_back', () => {
+test('rollback starts the old app first, then undoes in reverse order, resumes after a crash and ends in cancelled or rolled_back', () => {
   const list = steps(cloudflare, ['preflight', 'backup', 'deploy_test', 'test', 'final_sync'], { deploy_final: { state: 'failed', attempt: 1, resources: { containers: ['web'] } } });
   const failing = move({ options: cloudflare });
   assert.deepEqual(nextAction(failing, list), { type: 'transition', to: 'rolling_back' });
   const rolling = applyTransition(failing, 'rolling_back', now);
-  assert.deepEqual(rollbackPlan(rolling, list).map(item => [item.step, item.undo]), [['deploy_final', 'move-undo'], ['final_sync', 'resume-source'], ['deploy_test', 'move-undo']]);
-  const partly = list.map(step => step.step === 'deploy_final' ? undoneStep(step, {}, now) : step);
-  assert.deepEqual(nextAction(rolling, partly), { type: 'undo', step: 'final_sync', undo: 'resume-source', resources: { created: 'final_sync' } });
-  const all = partly.map(step => ['final_sync', 'deploy_test'].includes(step.step) ? undoneStep(step, {}, now) : step);
+  assert.deepEqual(rollbackPlan(rolling, list).map(item => [item.step, item.undo]), [['final_sync', 'resume-source'], ['deploy_final', 'move-undo'], ['deploy_test', 'move-undo']]);
+  assert.deepEqual(nextAction(rolling, list), { type: 'undo', step: 'final_sync', undo: 'resume-source', resources: { created: 'final_sync' } });
+  const partly = list.map(step => step.step === 'final_sync' ? undoneStep(step, {}, now) : step);
+  assert.equal(nextAction(rolling, partly).step, 'deploy_final');
+  const all = partly.map(step => ['deploy_final', 'deploy_test'].includes(step.step) ? undoneStep(step, {}, now) : step);
   assert.deepEqual(nextAction(rolling, all), { type: 'transition', to: 'rolled_back' });
   assert.deepEqual(nextAction({ ...rolling, cancel_requested: 1 }, all), { type: 'transition', to: 'cancelled' });
-  const stuck = partly.map(step => step.step === 'final_sync' ? undoFailedStep(step, { error: 'The old site is stopped. Press Resume old site.' }, now) : step);
+  const stuck = list.map(step => step.step === 'final_sync' ? undoFailedStep(step, { error: 'The old site is stopped. Press Resume old site.' }, now) : step);
   assert.deepEqual(nextAction(rolling, stuck), { type: 'transition', to: 'recovery_required' });
   const retry = stuck.map(step => step.state === 'undo_failed' ? retryUndo(step) : step);
   assert.equal(nextAction(rolling, retry).step, 'final_sync');
@@ -190,4 +200,18 @@ test('owner-driven and terminal states never act on their own', () => {
 test('the state module has no I/O imports', async () => {
   const source = await readFile(new URL('../src/moves/state.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /^import /m);
+});
+
+test('a move without a domain has gone live once its copy runs; it is never rolled back after that', () => {
+  const step = (name, state, attempt = 1) => ({ step: name, state, attempt, resources: {}, result: {} });
+  const steps = (live, finalize) => [step('final_sync', 'done'), step('deploy_final', live), step('switch_dns', 'skipped', 0), step('verify_dns', 'skipped', 0), step('certificate', 'skipped', 0), step('finalize', finalize, finalize === 'pending' ? 0 : 1)];
+  assert.equal(wentLive({}, steps('failed', 'pending')), false);
+  assert.equal(wentLive({}, steps('done', 'pending')), true);
+  assert.equal(wentLive({}, steps('undo_failed', 'failed')), true, 'an Undo that 3.0.11 tried after the finish failed');
+  assert.equal(wentLive({ switched_at: '2026-12-01T00:00:00.000Z' }, []), true);
+  assert.equal(wentLive({ switched_at: '2026-12-01T00:00:00.000Z' }, steps('undone', 'failed')), false, 'a copy that was removed is not live');
+  assert.equal(wentLive({}, steps('undone', 'failed')), false);
+  const rolling = { state: 'rolling_back', options: { dnsMode: 'manual' } };
+  assert.deepEqual(nextAction(rolling, steps('done', 'failed')), { type: 'transition', to: 'recovery_required' });
+  assert.equal(nextAction(rolling, steps('failed', 'pending')).undo, 'resume-source');
 });

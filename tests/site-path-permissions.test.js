@@ -108,6 +108,36 @@ test('an operator may save paths that discovery reports for the server, and noth
   } finally { role('admin'); await new Promise(resolve => ssh.close(resolve)); }
 });
 
+test('settings saved while a slow path check runs are refused when the app changed, got work or started to move meanwhile', async () => {
+  const { transport } = await import('../src/engine.js'), original = transport.remote, at = new Date().toISOString();
+  const discovery = { staticSites: [], containers: [{ name: 'slow-app', backupConfiguration: { composeFiles: ['/opt/slow/compose.yaml'], configFiles: ['/opt/slow/.env'], directory: '/opt/slow' } }] };
+  const created = await call('/sites', 'POST', { serverId: host, name: 'Slow check', config: { containers: ['slow-app'] } });
+  assert.equal(created.status, 201);
+  const site = await created.json(), row = () => ({ ...db.prepare('SELECT * FROM sites WHERE id=?').get(site.id) });
+  const during = {
+    'a queued backup': [() => db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES('slow-job',?,'backup','queued','queued',?)").run(site.id, at), () => db.prepare("DELETE FROM jobs WHERE id='slow-job'").run()],
+    'a move': [() => db.prepare("INSERT INTO site_moves(id,site_id,source_server_id,target_server_id,state,options,preflight,preflight_hash,actor,created_at,updated_at) VALUES('slow-move',?,?,?,'running','{}','{}','x','admin',?,?)").run(site.id, host, other, at, at), () => db.prepare("DELETE FROM site_moves WHERE id='slow-move'").run()],
+    'a removal': [() => db.prepare('INSERT INTO site_archives(site_id,archived_at) VALUES(?,?)').run(site.id, at), () => db.prepare('DELETE FROM site_archives WHERE site_id=?').run(site.id)],
+    'another save': [() => db.prepare("UPDATE sites SET config=json_set(config,'$.healthUrl','http://127.0.0.1:8080/ready') WHERE id=?").run(site.id), () => {}],
+    'a finished move': [() => db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(other, site.id), () => db.prepare('UPDATE sites SET server_id=? WHERE id=?').run(host, site.id)],
+  };
+  const save = () => call('/sites/' + site.id, 'PATCH', { serverId: host, name: 'Slow check', config: { containers: ['slow-app'], composeFiles: ['/opt/slow/compose.yaml'] } });
+  role('operator');
+  try {
+    for (const [what, [happen, revert]] of Object.entries(during)) {
+      let changed = null;
+      transport.remote = async (_server, request) => { assert.equal(request.operation, 'discover'); happen(); changed = row(); return discovery; };
+      const response = await save();
+      assert.equal(response.status, 409, what);
+      assert.match((await response.json()).error, /^[A-Z][^{}]+\.$/);
+      assert.deepEqual(row(), changed, `${what}: nothing was written`);
+      revert();
+    }
+    transport.remote = async () => discovery;
+    assert.equal((await save()).status, 200, 'an undisturbed save still works');
+  } finally { transport.remote = original; role('admin'); }
+});
+
 test('staging roots in system folders and paths starting with // are refused for everyone', async () => {
   for (const stagingRoot of ['/root/docknest', '/etc/docknest', '/usr/bin/x', '/home/a/.ssh/x']) assert.equal((await call('/sites', 'POST', { ...docker, config: { ...docker.config, stagingRoot } })).status, 400, stagingRoot);
   assert.equal((await call('/sites', 'POST', { ...docker, config: { ...docker.config, configFiles: ['//etc/shadow'] } })).status, 400);

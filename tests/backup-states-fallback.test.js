@@ -11,7 +11,7 @@ const state = {
 
 test('a server without the per-app state gets one from the lists', () => {
   const { backupStates } = withBackupStates(state);
-  assert.deepEqual(backupStates.shop, { lastBackup: { id: 'b2', capturedAt: at(2), size: 5, targetId: 'nas', integrity: 'not-tested', downtimeSeconds: null }, lastGoodBackup: { id: 'b1', capturedAt: at(1) }, hasCheckedBackup: true, locked: true, failedBackupJob: { id: 'j2', status: 'recovery_required', createdAt: at(3) }, attentionJob: null });
+  assert.deepEqual(backupStates.shop, { lastBackup: { id: 'b2', capturedAt: at(2), size: 5, targetId: 'nas', integrity: 'not-tested', downtimeSeconds: null }, lastGoodBackup: { id: 'b1', capturedAt: at(1) }, hasCheckedBackup: true, locked: true, failedBackupJob: { id: 'j2', status: 'recovery_required', createdAt: at(3) }, attentionJob: state.jobs[1] });
   assert.equal(backupStates.wiki.hasCheckedBackup, false);
   assert.equal(backupStates.wiki.lastBackup.integrity, 'failed');
   assert.equal(backupStates.wiki.attentionJob.id, 'j1');

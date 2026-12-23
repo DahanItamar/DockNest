@@ -25,6 +25,7 @@ import {KeysSection,Padlock,keyState} from '../keys/keys.jsx';
 import {LaunchFlow,LaunchOffer,RemoveLaunchDialog,OpenLaunch,offerOpen} from './LaunchFlow.jsx';
 import {RecoveryLine,RecoveryBar,MayBeLow} from '../recovery/parts.jsx';
 import {StorageGlyph} from '../storage-drives/StorageGlyph.jsx';
+import {NeedsSignIn} from '../storage-drives/DriveCard.jsx';
 import {labelOf} from '../storage-drives/drive-model.js';
 import {ProtectionBadge,protectionLabel} from '../storage-protection/MapShield.jsx';
 import {SidePanel,AddToMap,AddToServer,DiscoverFooter,useDiscovery,Defs} from './Panels.jsx';
@@ -59,7 +60,7 @@ function serverFacts(server,sites){
 }
 const siteFacts=site=>Array.isArray(site.config?.containers)?count(site.config.containers.length,'container'):'Docker app';
 const SiteIcon=({site,size})=>{const I=!site.config?.containers?.length&&site.config?.documentRoot?IconAppWindow:IconBox;return <I size={size} stroke={1.5} aria-hidden="true"/>};
-const TEST_FAILED=<StatusLabel state="failed">Last test failed</StatusLabel>,testWord=t=>t.lastTestFailedAt?'The last test failed. ':'';
+const TEST_FAILED=<StatusLabel state="failed">Last test failed</StatusLabel>,storageMark=t=>t.needsReconnect?<NeedsSignIn/>:t.lastTestFailedAt?TEST_FAILED:null,storageWord=t=>t.needsReconnect?'Needs sign-in. ':t.lastTestFailedAt?'The last test failed. ':'';
 function storageFacts(t){
  const cap=Number(t.capacity_bytes||t.capacityBytes||0),used=Number(t.trackedBytes||0);
  if(t.kind!=='s3'&&cap>0)return {text:`${bytes(Math.max(0,cap-used))||'0 B'} free of ${bytes(cap)}`,pct:clamp(used/cap,0,1)};
@@ -102,7 +103,7 @@ function MapList({visible,siteGroup,groupList,gfilter,collapsedGroups,onToggleGr
  })}
  {storage.length>0&&<section className="map-list-group" aria-labelledby="map-list-storage">
   <div className="map-list-head"><IconDatabaseExport size={20} stroke={1.75} aria-hidden="true"/><div><h2 id="map-list-storage">Backup storage</h2></div></div>
-  <div className="map-list-store">{storage.map(t=>{const f=storageFacts(t);return <div key={t.id}><RowOpen label={'Details for '+t.name+', '+f.text+(t.lastTestFailedAt?'. '+testWord(t).trim():'')} onClick={e=>onDetails({kind:'storage',id:t.id},e.currentTarget)}><span className="map-name">{t.name}</span>{' '}<span className="map-caption">{f.text}</span></RowOpen>{t.lastTestFailedAt&&TEST_FAILED}{f.pct!==null&&<div className="map-meter" role="meter" aria-label={t.name+' used'} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(f.pct*100)}><span style={{width:Math.round(f.pct*100)+'%'}}/></div>}</div>})}</div>
+  <div className="map-list-store">{storage.map(t=>{const f=storageFacts(t);return <div key={t.id}><RowOpen label={'Details for '+t.name+', '+f.text+(storageWord(t)&&'. '+storageWord(t).trim())} onClick={e=>onDetails({kind:'storage',id:t.id},e.currentTarget)}><span className="map-name">{t.name}</span>{' '}<span className="map-caption">{f.text}</span></RowOpen>{storageMark(t)}{f.pct!==null&&<div className="map-meter" role="meter" aria-label={t.name+' used'} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(f.pct*100)}><span style={{width:Math.round(f.pct*100)+'%'}}/></div>}</div>})}</div>
  </section>}
  {looseDomains.filter(r=>r.nowhere).length>0&&<section className="map-list-group" aria-labelledby="map-list-loose"><div className="map-list-head"><IconWorldOff size={20} stroke={1.75} aria-hidden="true"/><div><h2 id="map-list-loose">Domains that point nowhere</h2></div></div><DomainRows list={looseDomains.filter(r=>r.nowhere)} statusOf={statusOf} onOpen={onDomain} title="Not reaching one of your servers"/></section>}
  {looseDomains.filter(r=>!r.nowhere).length>0&&<section className="map-list-group" aria-labelledby="map-list-other"><div className="map-list-head"><IconWorld size={20} stroke={1.75} aria-hidden="true"/><div><h2 id="map-list-other">Other domains</h2></div></div><DomainRows list={looseDomains.filter(r=>!r.nowhere)} statusOf={statusOf} onOpen={onDomain} title="Not part of one of your apps"/></section>}
@@ -773,11 +774,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
       {mine.map(renderSite)}
      </div>})}
     {layout.unassigned.length>0&&<div role="group" aria-label="Not on a server" className="map-group">{layout.unassigned.map(renderSite)}</div>}
-    {layout.storage.map(r=>{const tg=byId.storage[r.id],f=storageFacts(tg);return <div key={r.id} {...hov('storage:'+r.id)} data-node={'storage:'+r.id} tabIndex={0} role="group" aria-label={`Backup storage ${tg.name}. ${f.text}. ${testWord(tg)}Delete protection: ${protectionLabel(tg.protection)}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'storage',id:r.id})} className={'map-storage'+nodeCls('storage:'+r.id)} style={item(r)}>
+    {layout.storage.map(r=>{const tg=byId.storage[r.id],f=storageFacts(tg);return <div key={r.id} {...hov('storage:'+r.id)} data-node={'storage:'+r.id} tabIndex={0} role="group" aria-label={`Backup storage ${tg.name}. ${f.text}. ${storageWord(tg)}Delete protection: ${protectionLabel(tg.protection)}. Press Enter for details.`} onKeyDown={e=>enter(e,{kind:'storage',id:r.id})} className={'map-storage'+nodeCls('storage:'+r.id)} style={item(r)}>
      <StorageGlyph target={tg} size={44}/>
      <ProtectionBadge protection={tg.protection}/>
      {f.pct!==null&&<div className="map-meter" role="meter" aria-label={tg.name+' used'} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(f.pct*100)}><span style={{width:Math.round(f.pct*100)+'%'}}/></div>}
-     <span className="map-label"><b className="map-name" title={tg.name}>{tg.name}</b><span className="map-caption">{f.text}</span>{tg.lastTestFailedAt&&TEST_FAILED}</span></div>})}
+     <span className="map-label"><b className="map-name" title={tg.name}>{tg.name}</b><span className="map-caption">{f.text}</span>{storageMark(tg)}</span></div>})}
    </div>
    {clipped&&<div className="map-fade" aria-hidden="true"/>}
    <div className="map-controls" onPointerDown={e=>e.stopPropagation()}>

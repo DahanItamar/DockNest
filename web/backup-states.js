@@ -7,14 +7,14 @@ const integrityOf=backup=>levelEvidence(backup,'integrity').status;
 export function backupStatesFromLists({sites=[],backups=[],jobs=[]}){
  return Object.fromEntries(sites.map(site=>{
   const own=newestFirst(backups.filter(backup=>backup.siteId===site.id),'capturedAt'),appJobs=newestFirst(jobs.filter(job=>job.siteId===site.id&&job.type!=='restore-test'),'createdAt');
-  const last=own[0],good=own.find(backup=>integrityOf(backup)==='passed'),job=failed(appJobs.find(item=>item.type==='backup'&&!['queued','running'].includes(item.status)));
+  const last=own[0],good=own.find(backup=>integrityOf(backup)==='passed'),lock=appJobs.find(item=>item.status==='recovery_required'),job=failed(appJobs.find(item=>item.type==='backup'&&!['queued','running'].includes(item.status)));
   return [site.id,{
    lastBackup:last?{id:last.id,capturedAt:last.capturedAt||last.createdAt,size:last.size,targetId:last.mainTarget?.id||null,integrity:integrityOf(last),downtimeSeconds:last.manifest?.downtimeSeconds??null}:null,
    lastGoodBackup:good?{id:good.id,capturedAt:good.capturedAt||good.createdAt}:null,
    hasCheckedBackup:!!good,
-   locked:appJobs.some(item=>item.status==='recovery_required'),
+   locked:!!lock,
    failedBackupJob:job?{id:job.id,status:job.status,createdAt:job.createdAt}:null,
-   attentionJob:failed(appJobs[0]),
+   attentionJob:lock||failed(appJobs[0]),
   }];
  }));
 }

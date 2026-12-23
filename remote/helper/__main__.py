@@ -29,7 +29,7 @@ from .staging import (
     cleanup_staging, install_boot_recovery, list_staging, nas_staging_facts)
 from .move import (
     MOVES_ROOT, deploy_restore, deploy_status, deploy_teardown, move_certificate, move_facts,
-    move_finalize_target, move_id, move_remove_old, move_resume_source, move_retire_source, move_stop_target,
+    move_finalize_target, move_id, move_remove_old, move_resume_source, move_retire_source, move_start_target, move_stop_target,
     move_test, move_unretire_source)
 from .install import (
     install_package, install_status)
@@ -49,7 +49,7 @@ from .launch import (
 LOCKED_TEST_OPS={'restore-test-prepare','restore-test-run','restore-test-teardown'}
 CLEANUP_SHARED_OPS={'capture','capture-stream','prepare-restore','restore','restore-test-prepare','restore-test-run','edit-prepare','edit-apply','edit-rollback','self-heal-restart','launch-fetch','launch-build','launch-start','launch-teardown'}
 WATCHED_LAUNCH_OPS={'launch-fetch','launch-build','launch-start','launch-teardown'}
-LOCKED_MOVE_OPS={'deploy-restore','deploy-teardown','move-test','move-resume-source','move-retire-source','move-finalize-target','move-certificate','move-stop-target','move-unretire-source','move-remove-old'}
+LOCKED_MOVE_OPS={'deploy-restore','deploy-teardown','move-test','move-resume-source','move-retire-source','move-finalize-target','move-certificate','move-stop-target','move-start-target','move-unretire-source','move-remove-old'}
 def move_lock(mid,wait=False):
     import fcntl
     d=MOVES_ROOT/mid;MOVES_ROOT.mkdir(parents=True,exist_ok=True,mode=0o700);d.mkdir(exist_ok=True,mode=0o700)
@@ -94,7 +94,7 @@ def discover_keys(req,containers):
     return {'keyScans':scans}
 def main(req):
     global EVENT_STREAM,CAPTURE_DIAGNOSTICS,MOVE_LOCK,MOVE_ID,SNAPSHOT_FILTER,CLEANUP_SHARED,RUNTIME
-    if req.get('operation') in CLEANUP_SHARED_OPS or req.get('operation') in LOCKED_MOVE_OPS:
+    if req.get('operation') in CLEANUP_SHARED_OPS or req.get('operation') in LOCKED_MOVE_OPS-{'move-stop-target'}:
         try:CLEANUP_SHARED=cleanup_shared()
         except ValueError:
             if str(req.get('operation','')).startswith('edit-'):return edit_cleanup_busy(req)
@@ -176,6 +176,7 @@ def main(req):
     elif op=='move-finalize-target':move_finalize_target(req)
     elif op=='move-certificate':move_certificate(req)
     elif op=='move-stop-target':move_stop_target(req)
+    elif op=='move-start-target':move_start_target(req)
     elif op=='move-unretire-source':move_unretire_source(req)
     elif op=='move-remove-old':move_remove_old(req)
     elif op=='restore-test-check':restore_test_check(req)
