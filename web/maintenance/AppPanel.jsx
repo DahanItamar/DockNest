@@ -6,7 +6,7 @@ import {DEVICES,Segment} from './Segment.jsx';
 import {LIMITS,alertCovered} from './model.js';
 
 const MENU=Object.freeze({'Turn on':Wrench,'Turn off':Wrench,'Change time limit':Clock,'Publish to this app':RefreshCw,'Check now':InfoCircle});
-export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onDesign,onDismiss,failure,openAnyway}){
+export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onDesign,onDismiss,failure}){
  const {app,row,name,domain,siteId}=entry;
  const [device,setDevice]=useState('desktop'),[confirm,setConfirm]=useState(null),[limit,setLimit]=useState(''),[publishFirst,setPublishFirst]=useState(true),[alerts,setAlerts]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[asking,setAsking]=useState(false);
  const select=useRef(null),main=useRef(null),opened=useRef(false);
@@ -37,7 +37,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
  const setup=app.status==='not_set_up',statik=app.status==='not_needed',bare=setup||statik;
  const menu=row.more.map(text=>({label:text,icon:MENU[text],onSelect:run[text]}));
  const designButton=!statik&&<button type="button" className="mt-design-link" onClick={()=>onDesign(siteId)}><Palette size={16} aria-hidden="true"/>Design</button>;
- const anywayButton=row.offFailed&&openAnyway&&<button type="button" className="mt-main" onClick={()=>setAsking(true)}>Open anyway</button>;
+ const anywayButton=row.offFailed&&app.canOpenAnyway&&<button type="button" className="mt-main" onClick={()=>setAsking(true)}>Open anyway</button>;
  const mainButton=row.button&&<button ref={main} type="button" className="mt-main primary" disabled={row.button.disabled||busy} onClick={run[row.button.action]}>{row.button.disabled&&<Loader size={16} className="mt-spin" aria-hidden="true"/>}{row.button.text}</button>;
  return <section className="mt-view" aria-label={name}>
   <header>
@@ -72,6 +72,6 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
     </div>
    </>}
   </footer>
-  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again.</AlertPanel><div className="modal-foot"><button type="button" autoFocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await openAnyway(siteId);setAsking(false)})}>Open anyway</button></div></div></Modal>}
+  {asking&&<Modal title={'Open '+name+' anyway?'} onClose={()=>setAsking(false)}><div className="modal-body mt-dialog"><AlertPanel variant="warning" title="Visitors may see an error">The app did not pass its check. DockNest removes the maintenance page without checking again.</AlertPanel><div className="modal-foot"><button type="button" autoFocus onClick={()=>setAsking(false)}>Cancel</button><button type="button" className="danger" disabled={busy} onClick={()=>act(async()=>{await feed.turn(siteId,{enabled:false,openAnyway:true});setAsking(false)})}>Open anyway</button></div></div></Modal>}
  </section>;
 }

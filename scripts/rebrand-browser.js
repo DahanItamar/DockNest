@@ -46,9 +46,7 @@ try{
  let pin;await page.route('**/api/backups/acme-latest/pin',r=>{pin=r.request().postDataJSON();return r.fulfill({json:{ok:true}});});
  await page.getByRole('button',{name:'More actions for backup acme-latest'}).click();await page.getByRole('menuitem',{name:'Unpin backup acme-latest',exact:true}).click();await page.getByRole('status').filter({hasText:'Backup unpinned.'}).waitFor();assert.deepEqual(pin,{pinned:false});
  await page.getByRole('button',{name:'Restore backup acme-latest',exact:true}).click();await page.getByRole('dialog').getByLabel('Target server').waitFor();await page.getByRole('button',{name:'Close dialog'}).click();
- await navigate('Maintenance');let saved;
- await page.route('**/api/maintenance',r=>{assert.equal(r.request().method(),'PATCH');saved=r.request().postDataJSON();return r.fulfill({json:saved});});
- await page.getByLabel('Page title',{exact:true}).fill('Scheduled update');await page.getByRole('button',{name:'Save design',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance design saved.'}).waitFor();assert.equal(saved.title,'Scheduled update');assert.equal(saved.color.toLowerCase(),'#5e35b1');
+ await navigate('Maintenance');await page.getByRole('tab',{name:'Apps',exact:true}).waitFor();
  role='operator';await page.reload();await navigate('Apps & Schedules');await page.getByRole('button',{name:/^More actions for /}).first().click();assert.equal(await page.getByRole('menuitem',{name:'Remove app'}).count(),0);await page.keyboard.press('Escape');assert.equal(await page.getByRole('button',{name:'Back up now',exact:true}).count(),4);assert.equal(await page.getByRole('navigation').getByRole('button',{name:'Access',exact:true}).count(),0);assert.equal(await page.getByRole('navigation').getByRole('button',{name:'Storage',exact:true}).count(),0);
  const authPage=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
  authPage.on('pageerror',error=>problems.push(error.message));

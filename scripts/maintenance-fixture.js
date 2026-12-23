@@ -46,7 +46,7 @@ export async function mount(page, data, { role = 'admin', handle } = {}) {
     if (answer) return route.fulfill(answer);
     if (path === '/auth/status') return route.fulfill({ json: { authenticated: true, csrfToken: 'fixture', user: { id: 'u', name: 'Admin', role } } });
     if (path === '/state') return route.fulfill({ json: { servers: [{ id: 'host', name: 'Production' }], sites: data.sites, jobs: data.jobs, backups: [], audit: [], policies: [], storage: { used: 0, total: 1e12 }, maintenance: {} } });
-    if (path === '/maintenance/apps') return route.fulfill({ json: { apps: data.apps } });
+    if (path === '/maintenance/apps') return route.fulfill({ json: { apps: data.apps.map(item => ({ ...item, canSetUp: role === 'admin' && item.status !== 'not_needed' })) } });
     if (path === '/maintenance/designs') return route.fulfill({ json: data.designs });
     if (path === '/maintenance/custom') return route.fulfill({ json: { designs: data.custom, limit: 50 } });
     if (path === '/clients') return route.fulfill({ json: { clients: data.clients } });

@@ -32,7 +32,7 @@ export function AppList({entries,current,onPick}){
     <h3 aria-hidden="true">{group.title}<span>{group.total}</span></h3>
     {group.list.map(entry=>{const [tone,Icon]=mark(entry.row);return <button type="button" role="option" aria-selected={entry.siteId===current} tabIndex={entry.siteId===tabbable?0:-1} key={entry.siteId} onClick={()=>onPick(entry.siteId)}>
      <span className={'mt-dot mt-'+tone} aria-hidden="true"><Icon size={16}/></span>
-     <span className="mt-option-text"><b><bdi>{entry.name}</bdi></b><small>{group.key==='ready'||group.key==='none'?<bdi dir="ltr">{entry.domain}</bdi>:entry.row.label.text}</small></span>
+     <span className="mt-option-text"><b dir="auto">{entry.name}</b><small>{group.key==='ready'||group.key==='none'?<bdi dir="ltr">{entry.domain}</bdi>:entry.row.label.text}</small></span>
      <ChevronRight size={16} aria-hidden="true"/></button>})}
     {group.total>group.list.length&&<button type="button" className="link-action mt-showmore" onClick={()=>setMore(before=>({...before,[group.key]:(before[group.key]??0)+PAGE}))}>Show {PAGE} more</button>}
    </div>)}</div>

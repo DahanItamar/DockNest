@@ -51,7 +51,7 @@
 .mt-options h3{display:flex;justify-content:space-between;padding:var(--dn-space-3) var(--dn-space-2) var(--dn-space-1);font-size:var(--fs-caption);color:var(--text-muted)}
 .rebrand-page .mt .mt-options button[role=option]{display:flex;align-items:center;justify-content:flex-start;gap:var(--dn-space-3);width:100%;height:auto;padding:var(--dn-space-2);border:1px solid transparent;background:transparent;text-align:start;white-space:normal}
 .rebrand-page .mt .mt-options button[aria-selected=true]{background:var(--accent-soft);border-color:var(--accent)}
-.mt-option-text{display:flex;flex-direction:column;flex:1;min-width:0;text-align:left}
+.mt-option-text{display:flex;flex-direction:column;flex:1;min-width:0;text-align:start}
 .mt-option-text b,.mt-option-text small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:400}
 .mt-option-text b{font-weight:600;color:var(--text-primary)}
 .mt-options button>svg{flex:none;color:var(--text-muted)}
@@ -191,3 +191,6 @@
  .mt-head>div:last-child:not(:first-child){width:100%;flex-wrap:wrap}
 }
 .mt-browser.phone .mt-address i{display:none}
+.mt-option-text b,.mt-card-foot b,.mt-results bdi{text-align:start}
+@media(max-width:768px){.rebrand-page .mt .mt-main{height:var(--dn-control-h-touch)}}
+@media(min-width:700px) and (max-width:1023px){.mt-filters{justify-content:space-between;gap:0}.rebrand-page .mt .mt-filters button{padding:0 var(--dn-space-1)}}

@@ -1,0 +1,253 @@
+import {chromium} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import assert from 'node:assert/strict';
+import {app,fixture,mount} from './maintenance-fixture.js';
+import {MAINTENANCE_THEMES} from '../shared/maintenance-design.js';
+import {MAINTENANCE_BLOCKS,startingLook,writeDesignFile} from '../shared/maintenance-look.js';
+
+const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
+const browser=await chromium.launch({channel:'chrome',headless:true});
+const errors=[];
+async function open(width,height,data=fixture(),options={}){
+ const page=await (await browser.newContext({viewport:{width,height},reducedMotion:'reduce'})).newPage();
+ page.on('pageerror',error=>errors.push(error.message));
+ const calls=await mount(page,data,options);
+ await page.goto(base);
+ const menu=page.getByRole('button',{name:'Open navigation',exact:true});
+ await page.getByRole('navigation').first().waitFor({state:'attached'});
+ if(await menu.isVisible())await menu.click();
+ await page.getByRole('navigation').getByRole('button',{name:'Maintenance',exact:true}).click();
+ await page.getByRole('tab',{name:'Apps',exact:true}).waitFor();
+ return {page,calls,data};
+}
+const main=page=>page.locator('.mt-bar-buttons .mt-main.primary');
+const pick=(page,name)=>page.getByRole('option',{name:new RegExp('^'+name)}).click();
+const tab=(page,name)=>page.getByRole('tab',{name,exact:true}).click();
+const accessible=async(page,label)=>assert.deepEqual((await new AxeBuilder({page}).exclude('iframe').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.map(found=>found.id+' '+found.nodes[0].target),[],label);
+const fitsWidth=async(page,label)=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No sideways scroll: '+label);
+const settled=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(done,100)))));
+async function wholePage(page,title,label){
+ const frame=page.locator('iframe[title="'+title+'"]');
+ await frame.waitFor();
+ await page.frameLocator('iframe[title="'+title+'"]').locator('.powered').waitFor();
+ let seen;
+ for(let attempt=0;attempt<20;attempt++){
+  await settled(page);
+  seen=await frame.evaluate(element=>{
+   const inner=element.contentDocument,box=element.closest('.mt-page'),outer=box.getBoundingClientRect(),own=element.getBoundingClientRect(),glass=element.closest('.mt-browser').getBoundingClientRect();
+   return {content:inner.documentElement.scrollHeight,view:element.contentWindow.innerHeight,wide:inner.documentElement.scrollWidth-element.contentWindow.innerWidth,last:inner.querySelector('.powered').getBoundingClientRect().bottom,scrolls:box.classList.contains('scrolls'),cut:own.bottom-outer.bottom,side:own.right-outer.right,spill:outer.bottom-glass.bottom,reach:box.scrollHeight-box.clientHeight,hidden:own.height-outer.height};
+  });
+  if(seen.content<=seen.view+1&&(seen.scrolls||seen.cut<=1))break;
+ }
+ assert.ok(seen.content<=seen.view+1,'The frame is as tall as the page: '+label+' '+JSON.stringify(seen));
+ assert.ok(seen.last<=seen.view+1&&seen.wide<=0,'The last line is on the page: '+label+' '+JSON.stringify(seen));
+ assert.ok(seen.side<=1&&seen.spill<=1,'The preview stays in its frame: '+label+' '+JSON.stringify(seen));
+ if(seen.scrolls)assert.ok(seen.reach>=seen.hidden-2,'A tall page scrolls to its end: '+label+' '+JSON.stringify(seen));
+ else assert.ok(seen.cut<=1,'Nothing is cut off: '+label+' '+JSON.stringify(seen));
+}
+function states(){
+ const data=fixture();
+ const job={id:'j2',action:'on'};
+ const more=[
+  app('broken','Setup broke','not_set_up',{setupError:'failed'}),
+  app('stuck','Stuck','on',{onSince:new Date().toISOString(),holder:'manual',endError:'unhealthy',endTries:3}),
+  app('slow','Turning','ready',{request:'on',requestedAt:new Date().toISOString(),job}),
+  app('queue','Queued','ready',{request:'on',requestedAt:new Date().toISOString(),waiting:'backup'}),
+  app('making','Setting up','not_set_up',{job:{id:'j3',action:'setup'}}),
+ ];
+ data.apps.push(...more);
+ data.sites.push(...more.map(item=>({id:item.siteId,name:item.name,serverId:'host',config:{domains:[item.siteId+'.example.com']}})));
+ data.jobs.push({id:'j2',siteId:'slow',type:'maintenance',status:'running',createdAt:new Date().toISOString()});
+ return data;
+}
+async function everyButton(width,height){
+ const {page,data}=await open(width,height,states(),{handle:({path})=>path.startsWith('/jobs/')?{json:{status:'running'}}:null});
+ const sizes=[];
+ for(const item of data.apps){
+  await page.locator('.mt-options [role=option]').filter({hasText:item.name}).first().click();
+  if(await main(page).count()){
+   const box=await main(page).boundingBox(),bar=await page.locator('.mt-bar-buttons').boundingBox();
+   sizes.push({name:item.name,text:await main(page).innerText(),width:Math.round(box.width),height:Math.round(box.height),full:Math.abs(box.width-bar.width)<=1,busy:await main(page).isDisabled()});
+  }
+  await fitsWidth(page,item.name+' '+width);
+  if(width<700)await page.getByRole('button',{name:'Apps',exact:true}).click();
+ }
+ assert.ok(sizes.length>=8&&sizes.some(size=>size.busy),'Buttons and busy buttons were measured: '+JSON.stringify(sizes));
+ for(const size of sizes){
+  assert.equal(size.height,width<=768?44:40,JSON.stringify(size));
+  if(width<700)assert.equal(size.full,true,JSON.stringify(size));else assert.equal(size.width,112,JSON.stringify(size));
+ }
+ await page.context().close();
+}
+async function filters(){
+ for(const width of [700,768,1023]){
+  const {page}=await open(width,900);
+  const seen=await page.locator('.mt-filters').evaluate(box=>({tops:[...box.children].map(button=>Math.round(button.getBoundingClientRect().top)),spill:box.scrollWidth-box.clientWidth}));
+  assert.equal(new Set(seen.tops).size,1,'The filters stay on one line: '+width);assert.ok(seen.spill<=0,'The filters fit: '+width+' '+seen.spill);
+  await page.context().close();
+ }
+}
+async function previews(width,height){
+ const long={title:'We are moving the whole shop, the kitchen and the booking system to a new home this weekend and will be back on Monday',message:'Orders placed before noon are safe and ship today. '.repeat(20).slice(0,1000),businessName:'Harbor Lane Bakery and Family Coffee House of the Old Northern Fishing Port'};
+ const hebrew={language:'he',title:'נחזור בקרוב',message:'האתר נמצא כרגע בתחזוקה. אפשר לנסות שוב בעוד זמן קצר. '.repeat(6),businessName:'מאפיית הנמל'};
+ const blocks=MAINTENANCE_BLOCKS.map(id=>({id,shown:true}));
+ const cases=[];
+ for(const theme of MAINTENANCE_THEMES)for(const [name,text]of Object.entries({plain:{},long,hebrew}))cases.push({label:theme+' '+name,design:{template:theme,custom:null,...text},look:null});
+ for(const layout of ['center','side','columns','bottom'])cases.push({label:'own '+layout,design:{...long},look:{...startingLook('centered'),layout,size:'large',blocks}});
+ for(const item of cases){
+  const data=fixture();
+  Object.assign(data.designs.shared,item.design);
+  if(item.look)data.custom[0].look=item.look;
+  const {page}=await open(width,height,data);
+  await pick(page,'Booking');
+  await wholePage(page,'What visitors see on Booking',item.label+' '+width);
+  if(width>=700){await page.getByRole('radio',{name:'Phone'}).check({force:true});await wholePage(page,'What visitors see on Booking',item.label+' phone '+width)}
+  await page.context().close();
+ }
+}
+async function turnOnAndPublish(){
+ const {page,calls}=await open(1280,900,fixture(),{handle:({method,path})=>method==='POST'&&path.endsWith('/maintenance')?{json:{id:'j9'}}:path.startsWith('/jobs/')?{json:{status:'running'}}:null});
+ await pick(page,'Booking');
+ await main(page).click();
+ assert.equal(await page.locator('.mt-confirm select').inputValue(),'');
+ assert.equal(await page.getByText('DockNest checks the app first.').count(),0);
+ await page.locator('.mt-confirm select').selectOption('30');
+ await page.getByText('DockNest checks the app first.').waitFor();
+ await page.locator('.mt-confirm select').selectOption('');
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(calls.some(call=>call.path==='/sites/booking/maintenance'),false,'Cancel sends nothing');
+ await main(page).click();await main(page).click();
+ await page.waitForFunction(()=>!document.querySelector('.mt-confirm'));
+ assert.deepEqual(calls.find(call=>call.path==='/sites/booking/maintenance').body,{enabled:true});
+ assert.equal(await page.getByRole('button',{name:'Open anyway'}).count(),0);
+ await page.getByRole('button',{name:'Publish to all apps',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Publish',exact:true}).click();
+ await page.getByRole('dialog').getByRole('list',{name:'Result for each app'}).waitFor();
+ assert.equal(calls.filter(call=>call.path==='/maintenance/publish').length,1);
+ await accessible(page,'publish dialog');
+ await page.context().close();
+}
+async function ways(){
+ const data=fixture();
+ Object.assign(data.apps.find(item=>item.siteId==='shop'),{canOpenAnyway:true});
+ for(const role of ['admin','operator']){
+  const {page,calls}=await open(390,844,data,{role,handle:({method,path})=>method==='POST'&&path==='/sites/shop/maintenance'?{json:{id:'j8'}}:path.startsWith('/jobs/')?{json:{status:'running'}}:null});
+  await pick(page,'Shop');
+  assert.deepEqual(await page.locator('.mt-bar-buttons button').evaluateAll(list=>list.slice(0,2).map(button=>button.textContent)),['Turn off','Open anyway'],'Turn off comes first on a phone');
+  await page.getByRole('button',{name:'Open anyway',exact:true}).click();
+  assert.equal(calls.some(call=>call.path==='/sites/shop/maintenance'),false,'Open anyway asks first');
+  await page.getByRole('dialog').getByRole('button',{name:'Open anyway'}).click();
+  await page.getByRole('dialog').waitFor({state:'detached'});
+  assert.deepEqual(calls.find(call=>call.path==='/sites/shop/maintenance').body,{enabled:false,openAnyway:true});
+  await page.context().close();
+ }
+}
+async function removeUnreachable(){
+ const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='DELETE'&&path==='/sites/shop'?body?.maintenancePageMayStay?{json:{id:'shop',removed:true}}:{status:409,json:{error:'Turn maintenance off first.',code:'maintenance_on',serverUnreachable:true}}:null});
+ await page.getByRole('navigation').getByRole('button',{name:'Apps & Schedules',exact:true}).click();
+ await page.getByRole('button',{name:'More actions for Shop',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Remove app'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('button',{name:'Remove app'}).click();
+ await dialog.getByText('The server cannot be reached').waitFor();
+ await dialog.getByText('shop.example.com').waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'Remove app'}).isDisabled(),true);
+ await accessible(page,'remove an app on a server that cannot be reached');
+ await dialog.getByLabel('I understand the page may still be there').check();
+ await dialog.getByRole('button',{name:'Remove app'}).click();
+ await dialog.waitFor({state:'detached'});
+ assert.deepEqual(calls.filter(call=>call.method==='DELETE').map(call=>call.body),[null,{maintenancePageMayStay:true}]);
+ await page.context().close();
+}
+async function operator(){
+ const {page}=await open(1280,900,fixture(),{role:'operator'});
+ await pick(page,'Wiki');
+ await page.getByText('An administrator can set it up.').first().waitFor();
+ assert.equal(await page.getByRole('button',{name:'Set up',exact:true}).count(),0);
+ await page.context().close();
+}
+async function designs(){
+ const data=fixture();
+ data.custom.push({...data.custom[0],id:'22222222-2222-4333-8444-555555555555',name:'Broken one',look:null,usedBy:{scopes:[],apps:[]}});
+ for(let at=0;at<48;at++)data.custom.push({...data.custom[0],id:'33333333-2222-4333-8444-'+String(at).padStart(12,'0'),name:'Spare '+at,usedBy:{scopes:[],apps:[]}});
+ let conflict=true;
+ const {page,calls}=await open(1280,900,data,{handle:({method,path,body,data})=>{
+  if(method==='PUT'&&path.startsWith('/maintenance/custom/')&&conflict){conflict=false;return {status:409,json:{error:'This design was changed by someone else.',code:'DESIGN_CHANGED'}}}
+  if(method==='POST'&&path==='/maintenance/custom')return {json:{design:{...data.custom[0],...body,id:'44444444-2222-4333-8444-555555555555',revision:1,usedBy:{scopes:[],apps:[]}}}};
+  return null;
+ }});
+ await tab(page,'Designs');
+ await page.getByText('This design cannot be read. Start it again or delete it.').waitFor();
+ assert.equal(await page.getByRole('button',{name:'Use for: Broken one'}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'New design'}).isDisabled(),true,'No more than 50 designs');
+ await page.waitForSelector('iframe');await settled(page);
+ const frames=await page.locator('iframe').evaluateAll(list=>list.map(frame=>frame.getAttribute('sandbox')));
+ assert.ok(frames.length>0&&frames.length<30,'Only visible previews are drawn: '+frames.length);
+ assert.ok(frames.every(value=>value==='allow-same-origin'),'Previews run no scripts');
+ await page.getByRole('button',{name:'More for Evening counter',exact:true}).click();
+ await page.getByText("A downloaded file holds the design's name and its background picture, but no texts, logo or contact details.").waitFor();
+ await page.getByRole('menuitem',{name:'Edit'}).click();
+ await tab(page,'Blocks');
+ await page.getByText('Hiding the button also hides the line about checking automatically.').waitFor();
+ await page.getByLabel('Design name').fill('Night counter');
+ await page.getByRole('navigation').getByRole('button',{name:'Jobs',exact:true}).click();
+ await page.getByRole('button',{name:'Keep editing'}).click();
+ assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter');
+ await accessible(page,'editor');
+ await page.getByRole('button',{name:'Save design'}).click();
+ await page.getByText('This design was changed by someone else').waitFor();
+ assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter','A conflict keeps the changes');
+ assert.equal(calls.find(call=>call.method==='PUT').body.revision,1);
+ data.custom.splice(2);
+ await page.getByRole('button',{name:'Save a copy'}).click();
+ await page.getByText('This design was changed by someone else').waitFor({state:'detached'});
+ assert.equal(calls.filter(call=>call.method==='POST'&&call.path==='/maintenance/custom').length,1);
+ await page.getByRole('button',{name:'Designs',exact:true}).click();
+ await page.getByRole('button',{name:'Import',exact:true}).click();
+ const file=writeDesignFile({name:'Evening counter',base:'letter',look:startingLook('letter')});
+ await page.locator('dialog input[type=file]').setInputFiles({name:'design.json',mimeType:'application/json',buffer:Buffer.from(typeof file==='string'?file:JSON.stringify(file))});
+ assert.equal(await page.getByRole('dialog').getByLabel('Name').inputValue(),'Evening counter (2)');
+ await page.getByRole('button',{name:'Add to My designs'}).click();
+ await page.getByRole('dialog').waitFor({state:'detached'});
+ assert.equal(calls.filter(call=>call.method==='POST'&&call.path==='/maintenance/custom').length,2);
+ await page.context().close();
+}
+async function textAndBrand(){
+ const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='PUT'&&path==='/maintenance/designs/shared'?{json:{design:body}}:null});
+ await tab(page,'Text and brand');
+ await page.getByLabel('Title',{exact:true}).fill('Back at noon');
+ await page.frameLocator('iframe[title="Text and brand preview"]').getByRole('heading',{name:'Back at noon'}).waitFor();
+ await accessible(page,'text and brand');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText(/^Saved\./).waitFor();
+ assert.equal(calls.find(call=>call.method==='PUT').body.title,'Back at noon');
+ await page.context().close();
+}
+async function layouts(){
+ for(const [width,height]of [[1440,900],[1024,768],[768,1024],[390,844],[320,640]])for(const theme of ['light','dark']){
+  const {page}=await open(width,height);
+  if(await page.locator('html').getAttribute('data-theme')!==theme)await page.getByRole('button',{name:'Switch to '+theme+' theme'}).click();
+  for(const name of ['Apps','Designs','Text and brand']){
+   await tab(page,name);await settled(page);await fitsWidth(page,[name,width,theme].join(' '));
+   if(width===1440||width===390)await accessible(page,[name,width,theme].join(' '));
+  }
+  await page.context().close();
+ }
+}
+try{
+ await everyButton(1280,900);
+ await everyButton(390,844);
+ await everyButton(768,1024);
+ await filters();
+ await previews(1280,900);
+ await previews(390,844);
+ await turnOnAndPublish();
+ await operator();
+ await ways();
+ await removeUnreachable();
+ await designs();
+ await textAndBrand();
+ await layouts();
+ assert.deepEqual(errors,[]);
+ console.log('Maintenance page passed: main button size in every state, whole-page previews for every theme, turn on, publish, operator, designs, conflict, import, text and brand, five widths in light and dark.');
+}finally{await browser.close()}

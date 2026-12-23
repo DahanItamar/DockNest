@@ -16,7 +16,7 @@ function saveFile(name,text){
 function Card({name,note,view,onOpen,openLabel,onUse,menu,menuNote}){
  return <li>
   <button type="button" className="mt-shot" aria-label={openLabel} onClick={onOpen}><Thumbnail view={view} title={name}/></button>
-  <div className="mt-card-foot"><span><b><bdi>{name}</bdi></b><small>{note}</small></span>{onUse&&<button type="button" className="mt-main" aria-label={'Use '+name+' for'} onClick={onUse}>Use for...</button>}<OverflowMenu floating label={'More for '+name} items={menu} note={menuNote}/></div>
+  <div className="mt-card-foot"><span><b dir="auto">{name}</b><small>{note}</small></span>{onUse&&<button type="button" className="mt-main" aria-label={'Use for: '+name} onClick={onUse}>Use for...</button>}<OverflowMenu floating label={'More for '+name} items={menu} note={menuNote}/></div>
  </li>;
 }
 export function Gallery({data,client,Modal,appId,domain,onEdit,onChanged}){

@@ -75,8 +75,8 @@ function statusOf(app,{canAct,now,jobKind}){
 export function rowOf(app,{canAct=true,settingUp=false,asked=false,failure=null,jobKind=null,now=Date.now()}={}){
  const on=isOn(app),row=statusOf(app,{canAct,now,jobKind});
  const busy=text=>{row.label={state:'queued',text};row.button=canAct?{action:null,text,disabled:true}:null};
- row.offFailed=app.status==='on'&&failure?.action==='off'&&!app.job;
- if(row.offFailed){row.label={state:'failed',text:'Still on'};row.notes=[{text:'Could not turn off. '+failure.error}]}
+ row.offFailed=!app.job&&(Boolean(app.canOpenAnyway)||app.status==='on'&&failure?.action==='off');
+ if(row.offFailed){row.label={state:'failed',text:'Still on'};row.notes=[{text:failure?.action==='off'?'Could not turn off. '+failure.error:'Could not turn off.'}]}
  if(app.oldDesign&&app.publishError&&!app.request)row.notes.push({text:publishFailure(app.publishError)});
  if(settingUp)busy('Setting up');
  else if(app.job&&!(app.job.action==='end'&&app.waiting)){
