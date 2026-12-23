@@ -9,6 +9,7 @@ import { cleanupHeld, takeCleanupHold, releaseCleanupHold } from './cleanup-hold
 import { installActive } from './installs.js';
 import { launchHeld, launchActive } from './launches/hold.js';
 import { laneHeld } from './lane-holds.js';
+import { nothingSent } from './lost-connection.js';
 
 export const serverCleanupRoutes = express.Router();
 let testMinAgeSeconds = null;
@@ -114,6 +115,11 @@ export async function cleanServer(serverId, body, actor) {
     let result;
     try { result = await transport.remote(server, { ...testFields(), operation: 'cleanup-apply', watchStdin: true, protect: protectionFor(server.id), items: chosen.map(({ kind, id, fingerprint }) => ({ kind, id, fingerprint })) }, () => {}, () => {}, { keepStdinOpen: true }); }
     catch (error) {
+      if (error.status) { audit(actor, 'server.cleanup', server.id, { result: 'refused', reason: error.message, requested: chosen.length }); throw error; }
+      if (!error.remoteReported && !nothingSent(error)) {
+        audit(actor, 'server.cleanup', server.id, { result: 'failed', reason: 'DockNest did not get the result of the cleanup. Some items may already have been removed.', requested: chosen.length });
+        throw httpError(502, `DockNest did not get the result of the cleanup on ${server.name}. Some items may already have been removed. Scan again to see what is left.`, 'CLEANUP_UNCONFIRMED');
+      }
       audit(actor, 'server.cleanup', server.id, { result: error.remoteReported ? 'refused' : 'failed', requested: chosen.length, removed: 0, bytes: 0 });
       if (error.remoteReported) throw httpError(409, error.message, 'CLEANUP_REFUSED');
       throw unreachable(error, server);

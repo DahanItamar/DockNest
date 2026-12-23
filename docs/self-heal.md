@@ -111,6 +111,9 @@ Next free number at merge time (currently 14, after Safe Edit). New objects only
 ## Failure paths
 
 - Restart command fails: `restart_failed` with the exit code only; counts toward the limit; alert as `restarted`.
+- Connection lost after the restart was sent: `restart_failed` with the reason `unconfirmed`, shown as "Result unknown";
+  counts toward the gap and the limit; tried again only while the event stream is connected, and the helper re-reads the
+  health first. `skipped` with `unreachable` means that nothing was sent.
 - Container still unhealthy after restart: Docker sends `unhealthy` again after its own retries; next restart if
   under the limit and past the gap.
 - Stream cannot start (`docker events` refused, old Docker): the setting shows "Not watching: {reason}", no restarts.

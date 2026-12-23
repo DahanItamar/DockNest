@@ -452,7 +452,7 @@ try{
   const mock=createMock(),backups=[{id:'bk1',siteId:ids.photos,capturedAt:new Date().toISOString(),size:1024}];
   const {context,page}=await openMap(browser,mock,{role:'operator',height:1300,errors,offOrigin,backups,storage:{targets:[]}});
   await page.locator('.map-site').first().waitFor();
-  const open=async id=>{await page.locator(`.map-site[data-site="${id}"]`).focus();await page.keyboard.press('Enter');return page.locator('.map-panel')};
+  const open=async id=>{const card=page.locator(`.map-site[data-site="${id}"]`),name=await card.locator('.map-name').innerText(),own=page.locator('.map-panel',{has:page.getByRole('heading',{name,exact:true})});await card.focus();await page.keyboard.press('Enter');await own.waitFor();return own};
   let panel=await open(ids.photos);
   const value=async()=>panel.locator('.map-defs > div',{hasText:'Backup storage'}).locator('dd').textContent();
   assert.equal(await value(),'Not shown here');

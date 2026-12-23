@@ -128,6 +128,7 @@ test('a site moves end to end: fresh backup, loopback test, final copy, DNS wait
   assert.ok(finalJob, 'the final copy keeps the source stopped behind its maintenance page');
   assert.ok(db.prepare("SELECT 1 FROM jobs WHERE type='backup' AND json_extract(details,'$.moveId')=? AND json_extract(details,'$.keepStopped')=0").get(draft.id), 'the move takes its own fresh backup instead of reusing an older one');
   assert.equal(calls.filter(call => call.operation === 'deploy-teardown').length, 1, 'the rehearsal is removed before the live deploy');
+  assert.ok(calls.filter(call => call.operation === 'deploy-status').every(call => call.options.signal), 'a question to the server ends with the time limit of its step');
   assert.ok((await (await admin('/moves')).json()).moves.some(move => move.id === draft.id));
 });
 
@@ -320,6 +321,7 @@ test('switch back within the 7 days: the new copy stops, the old copy starts, th
   calls.length = 0; await drive(20);
   assert.equal(engineState(moveId), 'switched_back');
   assert.deepEqual(calls.filter(call => call.operation.startsWith('move-')).map(call => [call.server, call.operation]), [['old-srv', 'move-lock-status'], ['new-srv', 'move-stop-target'], ['old-srv', 'move-unretire-source']]);
+  assert.ok(calls.find(call => call.operation === 'move-lock-status').options.signal, 'the check of the old server ends with the time limit of its step');
   assert.ok(!calls.some(call => ['deploy-teardown', 'move-remove-old'].includes(call.operation)), 'switching back deletes nothing');
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, oldServer);
   const back = await (await admin('/moves/' + moveId)).json();
@@ -365,7 +367,7 @@ test('the old copy is never removed by itself; removal needs the site name and k
   assert.equal(engineState(other.moveId), 'cleaned');
 });
 
-test('a server step past its time limit stops waiting and asks the owner; Try again resumes it', async () => {
+test('a server step past its time limit stops waiting, also when the server does not answer the check, and asks the owner; Try again resumes it', async () => {
   const siteId = siteRow('slow'); backupRow(siteId);
   const draft = await preview(siteId); assert.equal((await start(draft)).status, 202);
   const original = moves.moveTransport.remote;
@@ -387,7 +389,22 @@ test('a server step past its time limit stops waiting and asks the owner; Try ag
   const busy = await post(admin, `/moves/${draft.id}/resolve`, { action: 'retry' });
   faults.lockBusy = false;
   assert.equal(busy.status, 409, 'no Try again while the server still runs the step');
+  assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'retry' })).status, 200);
+  const stopping = moves.moveTransport.remote, sent = { test: 0, check: 0, held: false };
+  let release;
+  const released = new Promise(done => { release = done; }), timer = setTimeout(() => { sent.held = true; release(); }, 4000);
+  moves.moveTransport.remote = (server, request, options) => {
+    if (request.operation === 'move-test') { sent.test++; return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('lost'), { code: 'ECONNRESET' })))); }
+    if (request.operation !== 'move-lock-status') return stopping(server, request, options);
+    sent.check++;
+    return new Promise((_, reject) => { const stop = () => reject(Object.assign(new Error('stopped'), { aborted: true })); options.signal?.addEventListener('abort', stop); released.then(stop); });
+  };
+  moves.moveLimits.scale = 0.0005;
+  try { await drive(30); } finally { clearTimeout(timer); moves.moveLimits.scale = 1; moves.moveTransport.remote = stopping; }
   hang = false;
+  assert.deepEqual(sent, { test: 1, check: 1, held: false }, 'a silent check ends by itself, and a stopped step is not sent again');
+  assert.equal(engineState(draft.id), 'recovery_required');
+  assert.match((await (await admin('/moves/' + draft.id)).json()).statusLine, /cannot confirm it stopped yet/, 'an unanswered check never counts as stopped');
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'retry' })).status, 200);
   await drive(); moves.moveTransport.remote = original;
   assert.equal(engineState(draft.id), 'completed');

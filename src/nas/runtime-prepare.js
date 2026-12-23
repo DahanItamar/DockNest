@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { identityFor, sudoPrefix } from './command.js';
 import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from './mounts.js';
 import { ensureRuntimeImage } from './runtime-image.js';
+import { stoppedWaiting } from '../ssh-command.js';
 
 const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
@@ -20,7 +21,7 @@ export function requestPaths(server, request, facts) {
 async function bindSources(run, lead, names) {
   const sources = [];
   for (let i = 0; i < names.length; i += 20) {
-    const out = await run([...lead, 'docker', 'inspect', '--format', '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{"\\n"}}{{end}}{{end}}', ...names.slice(i, i + 20)]).catch(() => ({ code: 1, stdout: '' }));
+    const out = await run([...lead, 'docker', 'inspect', '--format', '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{"\\n"}}{{end}}{{end}}', ...names.slice(i, i + 20)]);
     if (out.code !== 0) throw new MountRefused('The app\'s folders could not be read from Docker.');
     sources.push(...String(out.stdout).split('\n').map(line => line.trim()).filter(Boolean));
   }
@@ -31,15 +32,15 @@ async function containerNames(run, lead, request) {
   if (request?.operation === 'maintenance-sync') return [];
   if (configured) return configured.filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 100);
   if (!LOOKING.has(request?.operation)) return [];
-  const out = await run([...lead, 'docker', 'ps', '-aq', '--no-trunc']).catch(() => ({ code: 1, stdout: '' }));
+  const out = await run([...lead, 'docker', 'ps', '-aq', '--no-trunc']);
   return out.code === 0 ? String(out.stdout).split('\n').map(line => line.trim()).filter(line => /^[a-f0-9]{64}$/.test(line)).slice(0, 200) : [];
 }
 
 async function resolvedMount(run, lead, path, { nasKind, create }) {
-  let out = await run([...lead, 'realpath', '-e', '--', path]).catch(() => ({ code: 1, stdout: '' }));
+  let out = await run([...lead, 'realpath', '-e', '--', path]);
   if (out.code !== 0 && create) {
-    await run([...lead, 'mkdir', '-p', '-m', '700', '--', path]).catch(() => null);
-    out = await run([...lead, 'realpath', '-e', '--', path]).catch(() => ({ code: 1, stdout: '' }));
+    await run([...lead, 'mkdir', '-p', '-m', '700', '--', path]);
+    out = await run([...lead, 'realpath', '-e', '--', path]);
   }
   if (out.code !== 0) throw new MountRefused('A folder the helper runtime needs does not exist on the server.');
   const resolved = checkMountPath(String(out.stdout).trim(), { nasKind });
@@ -55,7 +56,7 @@ export async function computeRuntimeMounts({ server, request, run, identity, nas
   const looking = LOOKING.has(request?.operation);
   const allowed = [];
   for (const path of wanted) {
-    try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking) throw error; }
+    try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking || !(error instanceof MountRefused)) throw error; }
   }
   return computeMounts(allowed, { nasKind });
 }
@@ -63,7 +64,8 @@ export async function computeRuntimeMounts({ server, request, run, identity, nas
 export async function prepareRuntime(server, request, options = {}, { connect, makeRunner }) {
   const { runtime, identity, nasKind } = identityFor(server);
   if (runtime !== 'container') return options;
-  const client = await connect(server);
+  const client = await connect(server), stop = () => client.destroy();
+  options.signal?.addEventListener('abort', stop, { once: true });
   try {
     const run = makeRunner(client);
     const key = server.id ?? null;
@@ -75,6 +77,7 @@ export async function prepareRuntime(server, request, options = {}, { connect, m
     const withImage = { ...options, runtimeImageId: known.runId };
     if (Array.isArray(options.runtimeMounts)) return withImage;
     return { ...withImage, runtimeMounts: await computeRuntimeMounts({ server, request, run, identity, nasKind }) };
-  } finally { client.end(); }
+  } catch (error) { throw options.signal?.aborted ? stoppedWaiting() : Object.assign(error, { beforeCommand: true });
+  } finally { options.signal?.removeEventListener('abort', stop); client.end(); }
 }
 export const forgetRuntime = serverId => ready.delete(serverId);

@@ -109,6 +109,31 @@ await page.setViewportSize({width:390,height:844});
 assert.equal(await page.locator('.recovery-status small').evaluateAll(lines=>lines.every(line=>line.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(line).lineHeight||'18')+1)),true,'Row status line stays within two lines on phones');
 await page.setViewportSize({width:1440,height:1100});
 await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();
+const lock={id:'job-lock',siteId:'store',type:'backup',status:'recovery_required',stage:'recovery_required',createdAt:time(3),error:'The app did not answer after the backup.'},lockedState={...state,jobs:[{id:'job-move',siteId:'store',type:'site-move',status:'move_queued',createdAt:time(0)},lock,...state.jobs.filter(job=>!['failed','recovery_required'].includes(job.status)&&job.siteId!=='store')]};
+await page.route('**/api/state',r=>r.fulfill({json:lockedState}));
+for(const width of [1440,390]){
+ await page.setViewportSize({width,height:width===390?844:1100});
+ await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
+ const alert=page.locator('.dash-sites .alert-panel',{hasText:lock.error});
+ await alert.waitFor({timeout:8000});
+ assert.match(await alert.innerText(),/1 app needs attention/);
+ await alert.getByRole('button',{name:'Review recovery'}).click();
+ await page.getByRole('dialog').getByText(lock.error).waitFor();
+ await page.getByRole('button',{name:'Close dialog'}).click();
+ const go=async name=>{if(width===390)await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('navigation').getByRole('button',{name,exact:true}).click();};
+ await go('Apps & Schedules');
+ const cards=page.locator('.site-card'),card=cards.filter({hasText:'Studio Store'});
+ await card.getByText('Needs recovery',{exact:true}).waitFor();
+ assert.equal(await card.getByText('Enabled',{exact:true}).count()+await card.getByRole('button',{name:'Back up now'}).count(),0,'a locked app is not shown as ready for a backup');
+ assert.ok(await cards.getByRole('button',{name:'Back up now'}).count()>0,'other apps can still be backed up');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
+ if(process.env.SHOTS_DIR){await card.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.SHOTS_DIR}/apps-locked-${width}.png`,animations:'disabled'});}
+ await card.getByRole('button',{name:'Review recovery'}).click();
+ await page.getByRole('dialog').getByText(lock.error).waitFor();
+ await page.getByRole('button',{name:'Close dialog'}).click();
+ await go('Dashboard');
+}
+await page.setViewportSize({width:1440,height:1100});
 await page.route('**/api/state',r=>r.fulfill({json:{...state,servers:[],sites:[],policies:[],jobs:[],backups:[]}}));
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.getByRole('button',{name:'Connect a server',exact:true}).waitFor();

@@ -14,6 +14,7 @@ import {
   notWatching,
   windowLabel,
   timeOf,
+  resultOf,
 } from '../web/self-heal/model.js';
 
 import {
@@ -51,6 +52,12 @@ test('rows filters out unhealthy and unknown events and handles invalid input', 
   assert.deepEqual(rows(null), []);
   assert.deepEqual(rows({ items: null }), []);
   assert.deepEqual(rows({ items: 'not-an-array' }), []);
+});
+
+test('a restart whose result is not known is not shown as a failed one', () => {
+  assert.deepEqual(resultOf({ kind: 'restart_failed', reasonCode: 'unconfirmed' }), { state: 'needs-review', label: 'Result unknown' });
+  assert.equal(resultOf({ kind: 'restart_failed', reasonCode: 'exit_1' }).label, 'Restart failed');
+  assert.equal(resultOf({ kind: 'skipped', reasonCode: 'unreachable' }).label, 'Skipped');
 });
 
 test('saveError covers API errors, custom messages and fallback', () => {
