@@ -482,6 +482,7 @@ export async function packageGone(file,error){
  try{for(const other of others)if(await fileExists(other))return true;}catch{return false;}
  return !others.length;
 }
+export const sizeReadTwice=async(file,size)=>(await statFile(file).catch(()=>null))?.size===size;
 const SIZE_METHOD='the stored package has another size than the backup that was saved';
 export function applyIntegrityOutcome({passed=[],failed=[],dependents=[],origin='',jobId=null}){
  for(const {id:backupId,method} of passed){recordVerification(backupId,'integrity',{status:'passed',method},jobId);db.prepare('UPDATE backups SET verified=1 WHERE id=?').run(backupId);}
@@ -538,7 +539,7 @@ async function checkCompletedPackages(){
   if(unreachable.has(place)||file===operation.published&&mainRemoved(operation.backup_id)){pending++;continue;}
   try{
    const {size}=await statFile(file);witnesses.set(place,file);
-   if(size!==operation.size){pending++;if((await statFile(file).catch(()=>null))?.size===size)failResized(operation,file,runId);}
+   if(size!==operation.size){pending++;if(await sizeReadTwice(file,size))failResized(operation,file,runId);}
   }catch(error){
    pending++;
    if(missing(error)&&!(notVisibleOnProvider(error)&&hiddenByClientChange(file,operation.backup_created_at)))absent.push({operation,file,place});

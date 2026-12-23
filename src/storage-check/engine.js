@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { db, id, audit, transaction } from '../db.js';
 import { statFile, managedRootReachable, targetOptions } from '../storage.js';
-import { applyIntegrityOutcome, failCopyFile, failStranded, goodPath, mainRemoved } from '../artifact-journal.js';
+import { applyIntegrityOutcome, failCopyFile, failStranded, goodPath, mainRemoved, sizeReadTwice } from '../artifact-journal.js';
 import { verifyEncrypted, DAMAGED_ERROR } from '../engine.js';
 import { claimableJobExists } from '../job-claim.js';
 import { deploymentHeld } from '../deployment-hold.js';
@@ -145,7 +145,7 @@ export async function outcome(item, signal) {
   let attrs;
   try { attrs = await statFile(item.path); }
   catch (error) { return readFailure(item, error); }
-  if (Number(attrs.size) !== item.size) return 'damaged';
+  if (Number(attrs.size) !== item.size) return await sizeReadTwice(item.path, attrs.size) ? 'damaged' : 'unreachable';
   try { return await verifyEncrypted(item.path, undefined, { signal }) === item.checksum ? 'passed' : 'damaged'; }
   catch (error) {
     if (signal.aborted) throw error;

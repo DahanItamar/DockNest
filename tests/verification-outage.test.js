@@ -765,18 +765,39 @@ test('Check now: a base already known as damaged, its storage away now, and its 
   forget(app);
 });
 
-test('one wrong size reading proves nothing; the same wrong size twice is damage', async () => {
-  const { disk, id } = await folderTarget('sizes'), app = site(id), backupId = await publish(app), real = folderReads.stat;
-  const cycleWith = async sizes => {
-    folderReads.stat = async value => {
-      const attrs = await real(value);
-      if (value !== diskFile(disk, backupId) || !sizes.length) return attrs;
-      const size = sizes.shift();
-      if (size === 'error') throw Object.assign(new Error('i/o error'), { code: 'EIO' });
-      return new Proxy(attrs, { get: (target, key) => key === 'size' ? size ?? target.size : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
-    };
-    try { return (await cycle()).pending; } finally { folderReads.stat = real; }
+async function readingSizes(file, sizes, work) {
+  const real = folderReads.stat;
+  folderReads.stat = async value => {
+    const attrs = await real(value);
+    if (value !== file || !sizes.length) return attrs;
+    const size = sizes.shift();
+    if (size === 'error') throw Object.assign(new Error('i/o error'), { code: 'EIO' });
+    return new Proxy(attrs, { get: (target, key) => key === 'size' ? size : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
   };
+  try { return await work(); } finally { folderReads.stat = real; }
+}
+test('Check now: one wrong size reading proves nothing, for a main file and for a copy; the same wrong size twice is damage', async () => {
+  const main = await folderTarget('check-sizes'), away = await folderTarget('check-sizes-copy'), app = site(main.id), backupId = await publish(app);
+  await copyTo(backupId, away.id);
+  const files = { main: diskFile(main.disk, backupId), copy: diskFile(away.disk, backupId) };
+  const checked = role => db.prepare('SELECT state FROM storage_check_items WHERE backup_id=? AND role=? ORDER BY rowid DESC LIMIT 1').get(backupId, role).state;
+  const state = () => [verified([backupId])[0], copyState(backupId, away.id).status, failures(backupId), damage(backupId)];
+  for (const role of ['main', 'copy']) for (const [name, sizes] of [['right the second time', [0]], ['two different sizes', [0, 100]], ['no second reading', [0, 'error']]]) {
+    await readingSizes(files[role], sizes, checkNow);
+    assert.deepEqual([checked(role), state()], ['unreachable', [1, 'verified', 0, []]], role + ': ' + name);
+  }
+  await checkNow();
+  assert.deepEqual([checked('main'), checked('copy')], ['passed', 'passed']);
+  await readingSizes(files.copy, [100, 100], checkNow);
+  assert.deepEqual([checked('copy'), state()], ['damaged', [1, 'gave_up', 0, ['damaged copy']]]);
+  await readingSizes(files.main, [100, 100], checkNow);
+  assert.deepEqual([checked('main'), state()], ['damaged', [0, 'gave_up', 1, ['damaged copy', 'damaged main']]]);
+  forget(app);
+});
+
+test('one wrong size reading proves nothing; the same wrong size twice is damage', async () => {
+  const { disk, id } = await folderTarget('sizes'), app = site(id), backupId = await publish(app);
+  const cycleWith = async sizes => (await readingSizes(diskFile(disk, backupId), sizes, cycle)).pending;
   for (const [name, sizes] of [['right the second time', [0]], ['two different sizes', [0, 100]], ['no second reading', [0, 'error']]]) {
     assert.equal(await cycleWith(sizes), 1, name);
     assert.deepEqual([verified([backupId]), failures(backupId), damage(backupId)], [[1], 0, []], name);
