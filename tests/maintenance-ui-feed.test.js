@@ -13,7 +13,7 @@ function harness({ canAct = true, apps = [app()] } = {}) {
     return typeof value === 'function' ? value(...args) : value;
   };
   const client = {
-    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', () => world.designs ?? { shared: {}, own: [], apps: [{ id: 'a', source: 'shared', clientId: null, clientsDiffer: false }] }), clients: call('clients', []), custom: call('custom', { designs: [] }), job: call('job', id => world.jobs[id]),
+    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', () => world.designs ?? { shared: {}, own: [], apps: [{ id: 'a', source: 'shared', clientId: null, clientsDiffer: false }] }), clients: call('clients', () => world.clients ?? []), custom: call('custom', () => ({ designs: world.custom ?? [] })), job: call('job', id => world.jobs[id]),
     check: call('check', {}), publish: call('publish', {}), turn: call('turn', { id: 'job-1' }), save: call('save', (_key, design) => ({ design })), remove: call('remove', {}), addCustom: call('addCustom', design => ({ ...design, id: 'new', revision: 1 })), changeCustom: call('changeCustom', (id, design) => ({ ...design, id, revision: 2 })), addHtml: call('addHtml', design => ({ design: { ...design, id: 'page', kind: 'html', revision: 1 } })), changeHtml: call('changeHtml', (id, design) => ({ design: { ...design, id, kind: 'html', revision: 2 } })), removeCustom: call('removeCustom', {}), limit: call('limit', {}), setUp: call('setUp', {}),
   };
   const feed = createMaintenanceFeed(client, { canAct, onSessionExpired: () => { world.expired++; }, schedule: run => { const timer = { run }; world.timers.push(timer); return () => { world.timers = world.timers.filter(item => item !== timer); }; } });
@@ -113,6 +113,22 @@ test('what was saved stays, whatever the next load of the designs does', async (
   assert.deepEqual(now().custom.map(item => [item.id, item.name, item.revision]), [['new', 'Renamed', 2], ['page', 'Other page', 2]]);
   await feed.client.removeCustom('new'); await feed.reload();
   assert.deepEqual([now().custom.map(item => item.id), now().designs.shared.custom, now().designs.shared.template, now().designsError], [['page'], null, 'status', 'No answer.']);
+});
+
+test('a design says which apps use it after a change, also when the designs do not load again', async () => {
+  const { world, feed } = harness(), mine = { template: 'status', custom: 'mine' }, plain = { template: 'centered', custom: null };
+  const uses = () => feed.snapshot().custom[0].usedBy;
+  world.designs = { shared: plain, own: [], apps: ['a', 'b', 'c'].map(id => ({ id, source: 'shared', clientId: null, clientsDiffer: false })) };
+  world.custom = [{ id: 'mine', name: 'Mine', base: 'status', usedBy: { scopes: [], apps: [] } }];
+  world.clients = [{ id: 'k', name: 'Client', apps: ['b'] }];
+  await feed.start();
+  world.fail = ['designs', 500];
+  await feed.client.save('app/a', mine); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'app', id: 'a' }], apps: ['a'] });
+  await feed.client.save('client/k', mine); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'app', id: 'a' }, { scope: 'client', id: 'k' }], apps: ['a', 'b'] });
+  await feed.client.save('shared', mine); await feed.client.save('app/a', plain); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'shared', id: null }, { scope: 'client', id: 'k' }], apps: ['b', 'c'] });
 });
 
 test('a load that started before a save does not bring the old design back', async () => {

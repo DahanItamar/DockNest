@@ -47,12 +47,15 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
  function keep(change){
   loads++;
   const {designs,custom}={...state,...change(state)};
+  const scopes=[{scope:'shared',id:null,design:designs.shared},...designs.own],shownBy=new Map();
   const apps=designs.apps.map(app=>{
-   if(designs.own.some(item=>item.scope==='app'&&item.id===app.id))return {...app,source:'app',clientId:null,clientsDiffer:false};
-   const {source,client:owner,clientsDiffer}=inheritedDesign(app.id,{...designs,clients:state.clients});
+   const mine=designs.own.find(item=>item.scope==='app'&&item.id===app.id);
+   const {design,source,client:owner,clientsDiffer}=mine?{design:mine.design,source:'app',clientsDiffer:false}:inheritedDesign(app.id,{...designs,clients:state.clients});
+   shownBy.set(app.id,design.custom);
    return {...app,source,clientId:owner?.id??null,clientsDiffer};
   });
-  set({designs:{...designs,apps},custom});
+  const usedBy=customId=>({scopes:scopes.filter(item=>item.design.custom===customId).map(({scope,id})=>({scope,id})),apps:apps.filter(app=>shownBy.get(app.id)===customId).map(app=>app.id)});
+  set({designs:{...designs,apps},custom:custom.map(item=>({...item,usedBy:usedBy(item.id)}))});
  }
  const others=(designs,key)=>designs.own.filter(item=>item.scope+'/'+item.id!==key);
  const keepCustom=design=>keep(({custom})=>({custom:custom.some(item=>item.id===design.id)?custom.map(item=>item.id===design.id?design:item):[...custom,design]}));
