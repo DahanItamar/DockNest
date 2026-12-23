@@ -202,6 +202,26 @@ test('one failed tick during a copy is tried again; an error that repeats ends t
  const apart=await run(tick=>tick%2===1);assert.equal(apart.error,null,'failures with good ticks in between do not add up');
  const always=await run(()=>true);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
 });
+test('with a free lane one failed tick is tried again; three in a row end the loop after the running job',async()=>{
+ const run=async failing=>{
+  let stopping=false,ticks=0,finished=false;const {steps,gates}=laneSteps({jobs:[{id:'a'}],active:()=>!stopping});
+  steps.tick=()=>{if(gates.a&&!finished&&failing(++ticks))throw new Error('database is locked');};
+  const executeJob=steps.executeJob;steps.executeJob=async job=>{await executeJob(job);finished=true;stopping=true;};
+  const loop=runWorkerLoop(steps).then(()=>null,error=>error.message);
+  await until(()=>ticks>=3);await new Promise(r=>setTimeout(r,20));gates.a.resolve();
+  return {error:await loop,ticks,finished};
+ };
+ const once=await run(tick=>tick===1);assert.deepEqual([once.error,once.finished],[null,true]);
+ const apart=await run(tick=>tick%2===1);assert.equal(apart.error,null,'good ticks in between start the count again');
+ const always=await run(()=>true);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
+});
+test('without running work a failed tick is tried again too, and three in a row end the loop',async()=>{
+ let rounds=0,ticks=0;const {steps}=loopSteps(()=>rounds<5,async()=>{});steps.idle=async()=>{rounds++;};
+ steps.tick=()=>{if(++ticks===1)throw new Error('database is locked');};
+ await runWorkerLoop(steps);assert.equal(ticks,5);
+ rounds=0;ticks=0;steps.tick=()=>{ticks++;throw new Error('database is locked');};
+ await assert.rejects(runWorkerLoop(steps),/database is locked/);assert.equal(ticks,3);
+});
 test('the schedule keeps ticking while a job, a Self Backup or a kit check runs, also with one job at a time',async()=>{
  for(const kind of ['Job','SelfBackup','KitCheck']){
   let stopping=false,ran=false,ticks=0;const {steps}=loopSteps(()=>!stopping,async()=>{});steps.tickMs=5;steps.tick=()=>{if(ran)ticks++;};

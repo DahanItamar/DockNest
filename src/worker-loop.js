@@ -1,15 +1,14 @@
 export const MAINTENANCE_OVERDUE_MS=3600000;
 const FAILED_TICKS=3;
 export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true,tick,selfBackupDue=()=>false,claimSelfBackup,executeSelfBackup,claimKitCheck,executeKitCheck,claimJob,executeJob,idle,claimInstall,executeInstall,claimLaunch,executeLaunch,claimCopy,executeCopy,claimStorageCheck,executeStorageCheck,claimRepair,executeRepair,maxJobs=()=>1,tickMs=3000}){
- const lanes=new Set();let failure=null;
+ const lanes=new Set();let failure=null,failed=0;
  const start=work=>{const lane=(async()=>work())().catch(error=>{failure??={error};}).finally(()=>lanes.delete(lane));lanes.add(lane);};
+ const tryTick=()=>{
+  try{if(active())tick();failed=0;}
+  catch(error){if(++failed>=FAILED_TICKS)failure={error};else console.error('The schedule could not be checked; it is tried again.');}
+ };
  const ticking=async work=>{
-  let failed=0;
-  const timer=setInterval(()=>{
-   if(failure)return;
-   try{if(active())tick();failed=0;}
-   catch(error){if(++failed>=FAILED_TICKS)failure={error};else console.error('The schedule could not be checked while other work runs; it is tried again.');}
-  },tickMs);
+  const timer=setInterval(()=>{if(!failure)tryTick();},tickMs);
   try{await work();}finally{clearInterval(timer);}
  };
  const claimLane=()=>{
@@ -24,8 +23,8 @@ export async function runWorkerLoop({active,maintain,maintenanceOverdue=()=>true
   while(active()&&!failure){
    if(lanes.size&&(maintenanceOverdue()||selfBackupDue())){await ticking(()=>Promise.all(lanes));continue;}
    if(!lanes.size){await maintain();if(!active())break;}
-   tick();
-   if(!active())break;
+   tryTick();
+   if(failure||!active())break;
    if(!lanes.size){
     const managerJob=claimSelfBackup();
     if(managerJob){await ticking(()=>executeSelfBackup(managerJob));continue;}
