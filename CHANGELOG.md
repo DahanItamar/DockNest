@@ -16,6 +16,19 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Incremental backups stay Verified, and can be restored, when a backup they build on is damaged but has a good copy on another storage. Before, an integrity check marked them Unverified for good. The space limit no longer removes that copy.
 - A backup file with a different size than expected now raises the Backup damaged alert, also on S3 and cloud drives.
 - Restore tests no longer wait for ever. A test shows what it waits for, does not start while an app on the test server is moved or changed by a Safe Edit, and ends as Couldn't run with the reason after 24 hours, or after 7 days behind other tests or jobs, or for changing reasons.
+- A Map export with a group filter on holds only that group's apps and what they use. It names no other app, group, server or alert channel, and leaves out the storage totals and server free space, which cover everything. Before, the file showed every app, group and server.
+- DockNest asks before a changed app note or an unsaved Map move is dropped: when you close or switch panels, leave the Map, sign out or reload. A note you are typing stays when the window is resized or the app list refreshes. If the app is removed meanwhile, the question shows your text so you can copy it. When your session ends, DockNest cannot ask.
+- Operators no longer see "Backup storage: Not backed up yet" for an app that has backups. The Map says the storage is not shown.
+- On a large Map the first server is in view when the Map opens and after Fit to screen, and the view no longer jumps after you drag a card. A card placed very far away can be outside the view, so that the first server stays in it.
+- A Map group removed in another tab or by another user now disappears on Refresh, and Rename or Remove say it was already removed.
+- When Map groups cannot be loaded, the Map says so and offers Try again. Until they load, groups cannot be changed and a filtered export is not made.
+- On a phone, pressing Escape several times no longer leaves an app that cannot be opened.
+- After you confirm a backup disk, the message appears only when the storage card has been updated.
+- An API token whose apps were removed now says so.
+- Lines in an exported Map reach the app cards, and alert nodes show their own icon instead of a trash can.
+- Long right-to-left names in an exported Map are shortened on the correct side.
+- API tokens shows one error with Try again when the list cannot be loaded, and expiry dates are no longer followed by a stray "…".
+- The captions of the Storage summary cards are shown in full.
 - Boot recovery: an install that was interrupted or ran out of disk space no longer blocks every later install on that server, and a failed install keeps the previous copy.
 - Safe Edit: a key file cut short by a crash or a full disk on the server no longer makes every later edit on that server fail.
 - Boot recovery is no longer shown as installed on the new server after a move. It counts only on the server it was installed on, and switching the move back shows it again. When DockNest cannot prove which server an earlier install was made on, it reports the install as unproven and outdated until you install it again.

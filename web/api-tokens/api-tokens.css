@@ -7,6 +7,9 @@
 .at-state{display:inline-flex;align-items:center;gap:var(--dn-space-1)}
 .at-warning{color:var(--dn-warning-text);font-weight:var(--dn-weight-medium)}
 .at-muted{color:var(--text-muted)}
+.at-state.at-muted{display:flex;white-space:normal}.at-state.at-muted svg{flex:none}
+.at-state.at-gone{display:flex;align-items:flex-start;margin-top:var(--dn-space-1);white-space:normal}
+.at-gone svg{flex:none}
 .at-expiry{display:flex;flex-direction:column;gap:2px}
 .at-expiry small{color:var(--text-muted);font-size:var(--fs-caption)}
 .at-dead td b{color:var(--text-secondary)}
