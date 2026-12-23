@@ -63,6 +63,9 @@ import { serverCleanupRoutes } from './server-cleanup.js';
 import { restoreDecisionRoutes } from './restore-decisions.js';
 import { coverageRoutes } from './server-coverage.js';
 import { domainRoutes } from './domains/routes.js';
+import { forgetRouting } from './domains/facts.js';
+import { impactRoutes } from './impact/routes.js';
+import { forgetDockLocation } from './dock-location.js';
 import { chainViews, linkOf, incrementalSettings, applyIncrementalSettings } from './incremental.js';
 import { hardeningView } from './hardening.js';
 import { keysSafeRoutes } from './keys-safe/routes.js';
@@ -139,6 +142,7 @@ app.use('/api', restoreDecisionRoutes);
 app.use('/api', coverageRoutes);
 app.use('/api', keysSafeRoutes);
 app.use('/api', domainRoutes);
+app.use('/api', impactRoutes);
 app.use('/api/settings/cloudflare-dns', cloudflareRoutes);
 app.use('/api/updates', updateRoutes({ release, service: updates }));
 const now = () => new Date().toISOString();
@@ -271,6 +275,7 @@ app.patch('/api/servers/:id', requireAdmin, (req, res) => {
   if (fingerprint(data.hostKey) !== previous.host_key && !data.hostKeyConfirmation) return res.status(409).json({ error: 'SSH host key changed. Verify the new fingerprint independently and explicitly confirm the change.' });
   db.prepare("UPDATE servers SET name=?,note=?,host=?,port=?,username=?,private_key=?,host_key=?,status='unchecked',capabilities=NULL WHERE id=?").run(data.name, data.note??previous.note, data.host, data.port, data.username, data.privateKey ? seal(data.privateKey) : previous.private_key, fingerprint(data.hostKey), previous.id);
   forgetRuntime(previous.id);
+  if (data.host !== previous.host || fingerprint(data.hostKey) !== previous.host_key) { forgetRouting(previous.id); forgetDockLocation(previous.id); }
   audit(req.user.id, 'server.update', previous.id); res.json(safeServer(getServer(previous.id)));
 });
 app.post('/api/servers/:id/install', requireAdmin, requireRecentAuth, rateLimit('server-install', 10, 10 * 60_000), async (req, res) => {

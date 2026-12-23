@@ -23,10 +23,10 @@ function keyStatus(row, latest, proofs) {
   return missing('older');
 }
 
-export function keysView(siteId) {
+const newestVerified = siteId => db.prepare('SELECT id,captured_at,manifest FROM backups WHERE site_id=? AND verified=1 ORDER BY captured_at DESC,id DESC LIMIT 1').get(siteId) ?? null;
+export function keysView(siteId, latest = newestVerified(siteId)) {
   const rows = db.prepare('SELECT * FROM app_keys WHERE site_id=? ORDER BY rule_id,location').all(siteId);
   const items = db.prepare('SELECT item,fingerprint,known_good,known_good_source,known_good_at,first_seen_changed_at FROM config_fingerprints WHERE site_id=? ORDER BY item').all(siteId);
-  const latest = db.prepare('SELECT id,captured_at,manifest FROM backups WHERE site_id=? AND verified=1 ORDER BY captured_at DESC,id DESC LIMIT 1').get(siteId) ?? null;
   let proofs = new Map();
   try { proofs = new Map((JSON.parse(latest?.manifest ?? '{}').keys ?? []).map(proof => [`${proof.rule}@${proof.location}`, proof])); } catch {  }
   const tested = id => (id ? db.prepare('SELECT finished_at FROM restore_tests WHERE id=?').get(id)?.finished_at ?? null : null);

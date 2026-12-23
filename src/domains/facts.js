@@ -58,6 +58,7 @@ export function storeRouting(serverId, facts) {
   const value = text.length <= FACTS_BYTES ? text : JSON.stringify({ ...facts, routes: facts.routes.slice(0, 50), containers: facts.containers.slice(0, 50), incomplete: true });
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(KEY(serverId), value);
 }
+export const forgetRouting = serverId => db.prepare('DELETE FROM settings WHERE key=?').run(KEY(serverId));
 export function routingOf(serverId) {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(KEY(serverId));
   try { return row ? JSON.parse(row.value) : null; } catch { return null; }
