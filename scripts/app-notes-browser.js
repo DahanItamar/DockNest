@@ -348,6 +348,42 @@ try{
   }
   await context.close();
  }
+ for(const [width,state] of [[1280,'idle'],[390,'idle'],[1280,'succeeded'],[1280,'rolled_back']]){
+  const narrow=width<900,mock=createMock(),{context,page}=await openMap(browser,mock,{width,height:900,touch:narrow,errors,offOrigin});
+  let progress={active:true,state:'running',phase:'preflight',to:'9.9.9',events:[],updatedAt:new Date().toISOString()};
+  await page.route('**/api/updates/progress',route=>route.fulfill({json:progress}));
+  if(state==='rolled_back')await page.route('**/api/updates',route=>route.fulfill({json:{state:'ready',offer:{update:true}}}));
+  await page.locator(narrow?'.map-list':'.map-site').first().waitFor();
+  await openApp(page,'wiki',narrow);await page.getByRole('button',{name:'Add note'}).click();
+  const field=page.locator('.map-note-edit textarea'),text='Typed before the update started.',ask=page.getByRole('dialog',{name:'Discard the note changes?'});
+  await field.fill(text);
+  await page.evaluate(()=>dispatchEvent(new Event('docknest:locked')));
+  await page.getByRole('heading',{name:/^Updating DockNest/}).waitFor();
+  assert.equal(await field.isVisible(),false);
+  await page.locator('.progress-view summary').click({timeout:3000});
+  await noOverflow(page,'update lock '+width);
+  await picture(page,`update-lock-${state}-${width}.png`);
+  progress={...progress,active:false,state,events:[]};
+  if(state==='succeeded'){
+   await page.getByRole('heading',{name:/^DockNest is running/}).waitFor({timeout:9000});
+   await page.getByText('You have changes that are not saved.').waitFor();
+   const asked=[];page.on('dialog',d=>{asked.push(d.type());d.dismiss()});
+   await page.getByRole('button',{name:'Reload DockNest'}).click();await page.waitForTimeout(300);
+   assert.deepEqual(asked,['beforeunload'],'reload asks while the note is unsaved');
+   await picture(page,'update-lock-unsaved.png');
+   await page.getByRole('button',{name:'Back to DockNest'}).click();
+  }
+  if(state==='rolled_back'){
+   await page.getByRole('button',{name:'Retry update'}).click({timeout:9000});
+   await ask.waitFor({timeout:4000});await ask.getByRole('button',{name:'Keep editing'}).click();
+  }
+  await field.waitFor({timeout:9000}).catch(()=>assert.fail('the update lock drops the note: '+width+' '+state));
+  assert.equal(await field.inputValue(),text,'the note survives an update lock: '+width+' '+state);
+  await page.getByRole('button',{name:'Save note'}).click();
+  await page.locator('.map-note-text').waitFor();
+  assert.equal(mock.notes[ids.wiki].text,text);
+  await context.close();
+ }
  assert.deepEqual(errors,[],'page errors');
  assert.deepEqual(offOrigin,[],'requests that left the origin');
  console.log('App notes browser checks passed.');

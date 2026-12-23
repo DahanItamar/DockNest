@@ -81,6 +81,48 @@ async function filters(){
   assert.equal(new Set(seen.tops).size,1,'The filters stay on one line: '+width);assert.ok(seen.spill<=0,'The filters fit: '+width+' '+seen.spill);
   await page.context().close();
  }
+ const data=fixture();
+ for(let at=0;at<190;at++){const id='many'+at;data.apps.push(app(id,'App '+at,'not_set_up'));data.sites.push({id,name:'App '+at,serverId:'host',config:{domains:[id+'.example.com']}})}
+ for(const width of [390,700,768,1280]){
+  const {page}=await open(width,900,data);
+  const over=await page.locator('.mt-filters').evaluate(box=>Math.max(...[...box.children].map(button=>button.getBoundingClientRect().right))-box.getBoundingClientRect().right);
+  assert.ok(over<=0.5,'Large counts stay inside the list: '+width+' '+over);
+  await page.context().close();
+ }
+}
+async function designsFail(){
+ for(const [path,width] of [['/maintenance/custom',1280],['/maintenance/designs',1280],['/clients',390]]){
+  let fails=2;
+  const {page,calls}=await open(width,900,fixture(),{handle:asked=>asked.method==='GET'&&asked.path===path&&fails-->0?{status:500,json:{error:'The server could not complete the request.'}}:null});
+  const failed=page.getByRole('alert').filter({hasText:'The designs could not be loaded'}),again=failed.getByRole('button',{name:'Try again',exact:true});
+  await pick(page,'Booking');
+  await again.waitFor();
+  assert.equal(await failed.count(),1,'The preview says why it is empty: '+path);
+  await fitsWidth(page,'designs failed '+width);
+  if(width<700)await page.getByRole('button',{name:'Apps',exact:true}).click();
+  for(const name of ['Text and brand','Designs']){await tab(page,name);await again.waitFor();assert.equal(await page.getByText('Loading designs').count(),0,name+' does not load for ever')}
+  await accessible(page,'designs failed');
+  await again.click();await page.waitForFunction(()=>!document.querySelector('.empty-state.is-loading'));await again.waitFor();
+  await again.click();await page.getByRole('heading',{name:'My designs'}).waitFor();
+  assert.equal(await failed.count(),0);
+  await tab(page,'Text and brand');await page.getByLabel('Title',{exact:true}).waitFor();
+  await tab(page,'Apps');if(width<700)await pick(page,'Booking');
+  await page.locator('iframe[title="What visitors see on Booking"]').waitFor();
+  assert.deepEqual(calls,[]);
+  await page.context().close();
+ }
+}
+async function alertLine(){
+ for(const role of ['admin','operator']){
+  let asked=0;
+  const {page}=await open(1280,900,fixture(),{role,handle:({path})=>{if(path!=='/alerts')return null;asked++;return role==='admin'?null:{status:403,json:{error:'Administrator access required.'}}}});
+  const problems=[];page.on('console',message=>{if(message.type()==='error')problems.push(message.text())});
+  await pick(page,'Booking');await main(page).click();await page.locator('.mt-confirm select').selectOption('30');
+  await page.getByText('DockNest checks the app first.').waitFor();await settled(page);
+  assert.equal(await page.getByText('No alert line sends this yet.').count(),role==='admin'?1:0);
+  assert.deepEqual([asked,problems],[role==='admin'?1:0,[]],'An operator does not ask for the alerts');
+  await page.context().close();
+ }
 }
 async function previews(width,height){
  const long={title:'We are moving the whole shop, the kitchen and the booking system to a new home this weekend and will be back on Monday',message:'Orders placed before noon are safe and ship today. '.repeat(20).slice(0,1000),businessName:'Harbor Lane Bakery and Family Coffee House of the Old Northern Fishing Port'};
@@ -238,6 +280,12 @@ async function designs(){
  await page.getByText('This design cannot be read. Start it again or delete it.').waitFor();
  assert.equal(await page.getByRole('button',{name:'Use for: Broken one'}).count(),0);
  assert.equal(await page.getByRole('button',{name:'New design'}).isDisabled(),true,'No more than 50 designs');
+ const theme=page.getByRole('button',{name:'Preview Quiet',exact:true});
+ await theme.click();
+ const full=page.getByRole('dialog',{name:'Quiet'});
+ await full.getByText('You have 50 designs. Delete one first, then you can customize this theme.').waitFor();
+ assert.equal(await page.locator('.mt-editor').count(),0,'The editor does not open at the limit');
+ await page.keyboard.press('Escape');await full.waitFor({state:'detached'});
  await page.waitForSelector('iframe');await settled(page);
  const frames=await page.locator('iframe').evaluateAll(list=>list.map(frame=>frame.getAttribute('sandbox')));
  assert.ok(frames.length>0&&frames.length<30,'Only visible previews are drawn: '+frames.length);
@@ -391,6 +439,8 @@ try{
  await everyButton(390,844);
  await everyButton(768,1024);
  await filters();
+ await designsFail();
+ await alertLine();
  await previews(1280,900);
  await previews(390,844);
  await turnOnAndPublish();

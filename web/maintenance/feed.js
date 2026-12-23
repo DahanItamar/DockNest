@@ -2,7 +2,7 @@ import {checksDue,isOpen,publishRun} from './model.js';
 
 export const POLL_MS=2000;
 export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(run,ms)=>{const timer=setTimeout(run,ms);return()=>clearTimeout(timer)}}){
- let state={apps:null,designs:null,clients:[],custom:[],error:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,runFrom=0,checked=false,stopped=false;
+ let state={apps:null,designs:null,clients:[],custom:[],error:'',designsError:'',failures:[],run:null,confirmed:false},cancel=null,turn=0,applied=0,wanted=0,runFrom=0,checked=false,stopped=false;
  const listeners=new Set(),jobs=new Map();
  const set=change=>{state={...state,...change};for(const listener of listeners)listener()};
  const expired=error=>{if(error.status!==401)return false;onSessionExpired();return true};
@@ -36,13 +36,14 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   }
   plan();
  }
- async function refreshDesigns(){
+ async function reloadDesigns(){
+  set({designsError:''});
   try{
    const [designs,clients,{designs:custom}]=await Promise.all([client.designs(),client.clients(),client.custom()]);
    if(!stopped)set({designs,clients,custom});
-  }catch(error){if(!stopped&&!expired(error))set({error:error.message})}
+  }catch(error){if(!stopped&&!expired(error))set({designsError:error.message})}
  }
- const reload=()=>Promise.all([refresh(),refreshDesigns()]);
+ const reload=()=>Promise.all([refresh(),reloadDesigns()]);
  async function act(request){
   let result;
   try{result=await request()}catch(error){expired(error);await refresh();throw error}
@@ -54,7 +55,7 @@ export function createMaintenanceFeed(client,{canAct,onSessionExpired,schedule=(
   subscribe:listener=>{listeners.add(listener);return()=>listeners.delete(listener)},
   start:()=>{stopped=false;return reload()},
   stop:()=>{stopped=true;cancel?.();cancel=null},
-  refresh,reload,
+  refresh,reload,reloadDesigns,
   check:async siteIds=>{await act(()=>client.check(siteIds));await refresh()},
   turn:async(siteId,body)=>{
    const {id}=await act(()=>client.turn(siteId,body));

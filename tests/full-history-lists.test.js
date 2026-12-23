@@ -80,6 +80,16 @@ test('a search looks through every backup by app name, app id, backup id and tim
   const first = await get(`/backups?siteId=${quiet}&search=quiet&limit=59`), second = await get(`/backups?siteId=${quiet}&search=quiet&limit=59&cursor=${first.nextCursor}`);
   assert.deepEqual(second.items.map(item => item.id), [quietBackups[0]]);
 });
+test('a search finds a date the way the page shows it, in the time zone of the browser', async () => {
+  const count = async (search, zone = '') => (await get('/backups?limit=200&search=' + encodeURIComponent(search) + zone)).items.length;
+  assert.equal(await count('quiet 01/01/2026'), 60);
+  assert.equal(await count('quiet 01/2026'), 60);
+  assert.equal(await count('quiet 31/12/2025'), 0);
+  assert.equal(await count('quiet 31/12/2025', '&timeZone=America%2FNew_York'), 60);
+  assert.equal(await count('quiet 2026-01-01', '&timeZone=America%2FNew_York'), 60);
+  assert.equal(await count('quiet 01/01/2026', '&timeZone=Not%2FAZone'), 60);
+  assert.equal((await request('/backups?search=a&timeZone=' + 'a'.repeat(65))).status, 400);
+});
 test('a search takes eight different words and refuses more instead of answering wrongly', async () => {
   const eight = 'quiet café 2026 01 2026-01 t00 00: 01-01';
   assert.equal((await get('/backups?search=' + encodeURIComponent(eight + ' QUIET'))).items.length > 0, true);

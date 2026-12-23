@@ -85,6 +85,19 @@ test('a refused action keeps its error and an ended session signs out', async ()
   assert.equal(world.expired, 1);
 });
 
+test('designs that could not be loaded keep their own error until they are loaded', async () => {
+  const { world, feed, count } = harness();
+  world.fail = ['custom', 500];
+  await feed.start(); await feed.refresh();
+  assert.deepEqual([feed.snapshot().designs, feed.snapshot().designsError, feed.snapshot().error, feed.snapshot().apps.length], [null, 'No answer.', '', 1]);
+  world.fail = null;
+  await feed.reloadDesigns();
+  assert.deepEqual([feed.snapshot().designsError, feed.snapshot().designs.own, count('custom')], ['', [], 2]);
+  world.fail = ['clients', 401];
+  await feed.reloadDesigns();
+  assert.deepEqual([feed.snapshot().designsError, world.expired], ['', 1]);
+});
+
 test('the client sends the routes the server has', async () => {
   const calls = [], client = createMaintenanceClient(async (...args) => { calls.push(args); return {}; });
   await client.publish(); await client.check(['a']); await client.turn('a', { enabled: true }); await client.limit('a', null); await client.save('client/c', { title: 'x' }); await client.remove('app/a');
