@@ -1017,6 +1017,22 @@ class RealSandbox(unittest.TestCase):
         spec['hide'].append(self.tmp+'/link')
         self.assertFalse(self.view(spec)['other'])
 
+class ModelKey(EditCase):
+    def names(self):return sorted(path.name for path in helper.EDITS_ROOT.iterdir())
+    def test_a_key_file_cut_short_by_a_crash_is_replaced_once_and_then_kept(self):
+        helper.EDITS_ROOT.mkdir(parents=True)
+        for half in (b'',b'short'):
+            (helper.EDITS_ROOT/'.model-key').write_bytes(half)
+            key=helper.edit_model_key()
+            self.assertEqual(len(key),32);self.assertEqual(helper.edit_model_key(),key);self.assertEqual(self.names(),['.model-key'])
+    def test_a_key_that_cannot_be_saved_leaves_nothing_behind(self):
+        with patch('helper.os.fsync',side_effect=OSError(28,'No space left on device')),self.assertRaises(OSError):helper.edit_model_key()
+        self.assertEqual(self.names(),[]);self.assertEqual(len(helper.edit_model_key()),32)
+    def test_the_first_of_two_runs_that_create_the_key_together_decides_it(self):
+        link=os.link
+        def late(source,target):link_target=pathlib.Path(target);link_target.write_bytes(b'k'*32);link(source,target)
+        with patch('helper.os.link',side_effect=late):self.assertEqual(helper.edit_model_key(),b'k'*32)
+        self.assertEqual(self.names(),['.model-key'])
 class Declared(unittest.TestCase):
     def test_block_yaml(self):
         text=('# head\nname: shop\nservices:\n  web:\n    image: x\n    command: |\n      a: b\n  # note\n  "db": {image: y}\n'

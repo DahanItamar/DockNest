@@ -14,6 +14,8 @@ from .restore import (
     DEFAULT_CAPABILITIES)
 from .runspec import (
     EXTRA_HOST, RESTART_POLICIES)
+from .staging import (
+    is_regular)
 from .move import (
     COMPOSE_MOUNT_KEYS, COMPOSE_SERVICE_KEYS, COMPOSE_SERVICE_NETWORK_KEYS, COMPOSE_TOP_KEYS, PROTECTED_PATHS,
     compose_network_problem, compose_volume_problem, listening_ports)
@@ -208,10 +210,12 @@ def edit_root():
     return EDITS_ROOT
 def edit_model_key():
     path=edit_root()/'.model-key'
-    try:
-        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW|EDIT_BINARY,0o600)
-        with os.fdopen(fd,'wb') as output:output.write(os.urandom(32));output.flush();os.fsync(output.fileno())
-    except FileExistsError:pass
+    if is_regular(path) and os.lstat(path).st_size!=32:path.unlink(missing_ok=True)
+    if not os.path.lexists(path):
+        temporary=path.with_name('.model-key.new-'+uuid.uuid4().hex)
+        try:edit_private_write(temporary,os.urandom(32));os.link(temporary,path)
+        except FileExistsError:pass
+        finally:temporary.unlink(missing_ok=True)
     fd=os.open(path,os.O_RDONLY|NOFOLLOW|EDIT_BINARY)
     with os.fdopen(fd,'rb') as source:key=source.read()
     if len(key)!=32:edit_refuse('FAILED')
