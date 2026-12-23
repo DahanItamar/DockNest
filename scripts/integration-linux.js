@@ -146,18 +146,19 @@ try {
   await run('exec',hosts[0],'nginx','-t','-c','/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'nginx','-c','/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'touch',cfg.maintenance.directory+'/ready');
-  await remote(servers[0],{operation:'maintenance',config:cfg,enabled:true});
+  const switchPage=async(config,enabled)=>{const answer=await remote(servers[0],{operation:'maintenance',siteKey:siteId,config,enabled});assert.deepEqual([answer.code,answer.on],[null,enabled]);};
+  await switchPage(cfg,true);
   const headers=await run('exec',hosts[0],'curl','-si','http://127.0.0.1:8082/');
   assert.match(headers,/503 Service Temporarily Unavailable/);assert.match(headers,/Retry-After: 30/i);assert.match(headers,/Cache-Control: no-store/i);assert.match(headers,/dbm-maintenance-v1/);
   for(const [method,path] of [['GET','/api/action'],['POST','/submit'],['GET','/__backup_status']]){
     const response=await run('exec',hosts[0],'curl','-si','-X',method,'http://127.0.0.1:8082'+path);
     assert.match(response,/503 Service Temporarily Unavailable/);assert.match(response,/application\/json/);assert.doesNotMatch(response,/<script>/);
   }
-  await remote(servers[0],{operation:'maintenance',config:cfg,enabled:false});
+  await switchPage(cfg,false);
   const originCfg={...cfg,maintenance:{...cfg.maintenance,publicUrl:'http://example.invalid:8082/',probeOrigin:true}};
   assert.equal((await remote(servers[0],{operation:'readiness',config:originCfg})).ready,true);
-  await remote(servers[0],{operation:'maintenance',config:originCfg,enabled:true});
-  await remote(servers[0],{operation:'maintenance',config:originCfg,enabled:false});
+  await switchPage(originCfg,true);
+  await switchPage(originCfg,false);
   record('Read-only readiness and a local-origin hostname probe verify maintenance activation and recovery without external DNS');
   record('Real independent Nginx maintenance serves HTML 503/Retry-After/no-store for GET, JSON 503 for APIs and POST, and clears only after direct and public health checks');
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, 'QA fixture', JSON.stringify(cfg), new Date().toISOString());
