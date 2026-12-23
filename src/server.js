@@ -16,7 +16,7 @@ import { runbookRoutes } from './runbook/routes.js';
 import { mapGroupRoutes, groupFlags } from './map-groups.js';
 import { appNoteRoutes, noteFlags } from './app-notes.js';
 import { clientRoutes } from './reports/routes.js';
-import { maintenanceRoutes, LOGO_UPLOAD_PATH } from './maintenance/routes.js';
+import { maintenanceRoutes, OWN_BODY_PATH } from './maintenance/routes.js';
 import { sharedDesign } from './maintenance/designs.js';
 import { noteInventoryChange, runbookSummary } from './runbook/state.js';
 import { moveRoutes, cloudflareRoutes } from './moves/routes.js';
@@ -92,7 +92,7 @@ app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], 
 const jsonBody = express.json({ limit: '128kb' });
 const tokenGuards = createTokenGuards();
 app.use('/api', apiTokenGate(tokenGuards));
-app.use((req, res, next) => (REVIEW_PATH.test(req.path) || AUTOMATION_PATH.test(req.path) || LOGO_UPLOAD_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
+app.use((req, res, next) => (REVIEW_PATH.test(req.path) || AUTOMATION_PATH.test(req.path) || OWN_BODY_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (!req.apiToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !trustedOrigins.has(req.headers.origin)) return res.status(403).json({ error: 'Request origin does not match APP_ORIGIN. Open the configured application address.' });

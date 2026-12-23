@@ -1,12 +1,13 @@
 import express from 'express';
 import { z } from 'zod';
-import { userRateLimit } from '../auth.js';
+import { requireAdmin, userRateLimit } from '../auth.js';
+import { HTML_MESSAGES } from '../../shared/maintenance-html.js';
 import { MAINTENANCE_LIMITS, normalizeMaintenance } from '../../shared/maintenance-design.js';
 import { LOGO_LIMITS, LOGO_MESSAGES, PICTURE_MESSAGES } from './logo.js';
-import { addCustom, changeCustom, getCustom, listCustom, parseCustomChange, parseNewCustom, removeCustom } from './custom.js';
+import { addCustom, addHtml, changeCustom, changeHtml, checkHtml, getCustom, listCustom, parseCustomChange, parseHtmlChange, parseNewCustom, parseNewHtml, removeCustom } from './custom.js';
 import { addLogo, addPicture, listDesigns, parseDesign, removeDesign, saveDesign, saveLegacyDesign, storedLogo } from './designs.js';
 
-export const LOGO_UPLOAD_PATH = /^\/api\/maintenance\/(?:logos|pictures)\/?$/i;
+export const OWN_BODY_PATH = /^\/api\/maintenance\/(?:logos\/?|pictures\/?|html(?:\/.*)?)$/i;
 export const maintenanceRoutes = express.Router();
 const SLOW_DOWN = 'Too many changes in a short time. Wait a minute and try again.';
 const designLimit = userRateLimit('maintenance-design', 60, 60_000, SLOW_DOWN), logoLimit = userRateLimit('maintenance-logo', 20, 60_000, SLOW_DOWN);
@@ -34,8 +35,19 @@ for (const scope of ['client', 'app']) {
 maintenanceRoutes.get('/custom', (_req, res) => res.json(listCustom()));
 maintenanceRoutes.get('/custom/:id', guard((req, res) => res.json({ design: getCustom(req.params.id) })));
 maintenanceRoutes.post('/custom', customLimit, guard((req, res) => res.status(201).json({ design: addCustom(parseNewCustom(req.body), req.user.id) })));
-maintenanceRoutes.put('/custom/:id', designLimit, guard((req, res) => res.json({ design: changeCustom(req.params.id, parseCustomChange(req.body), req.user.id) })));
+maintenanceRoutes.put('/custom/:id', designLimit, guard((req, res) => res.json({ design: changeCustom(req.params.id, parseCustomChange(req.params.id, req.body), req.user.id) })));
 maintenanceRoutes.delete('/custom/:id', customLimit, guard((req, res) => res.json(removeCustom(req.params.id, req.user.id))));
+
+const readPage = express.json({ limit: 1_500_000 });
+const pageBody = (req, res, next) => readPage(req, res, error => {
+  if (!error) return next();
+  const reason = error.type === 'entity.too.large' ? 'large' : 'other';
+  res.status(reason === 'large' ? 413 : 400).json({ error: HTML_MESSAGES[reason] });
+});
+maintenanceRoutes.use('/html', requireAdmin, customLimit, pageBody);
+maintenanceRoutes.post('/html/check', guard((req, res) => res.json(checkHtml(req.body))));
+maintenanceRoutes.post('/html', guard((req, res) => res.status(201).json(addHtml(parseNewHtml(req.body), req.user.id))));
+maintenanceRoutes.put('/html/:id', guard((req, res) => res.json(changeHtml(req.params.id, parseHtmlChange(req.body), req.user.id))));
 
 const readLogo = express.raw({ type: () => true, limit: LOGO_LIMITS.bytes, inflate: false });
 const pictureBody = messages => (req, res, next) => readLogo(req, res, error => {
