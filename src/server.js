@@ -1,4 +1,4 @@
-import {maintenanceDefaults,normalizeMaintenance} from '../shared/maintenance-design.js';
+import {normalizeMaintenance} from '../shared/maintenance-design.js';
 import express from 'express';
 import helmet from 'helmet';
 import { z, ZodError } from 'zod';
@@ -16,6 +16,8 @@ import { runbookRoutes } from './runbook/routes.js';
 import { mapGroupRoutes, groupFlags } from './map-groups.js';
 import { appNoteRoutes, noteFlags } from './app-notes.js';
 import { clientRoutes } from './reports/routes.js';
+import { maintenanceRoutes, LOGO_UPLOAD_PATH } from './maintenance/routes.js';
+import { sharedDesign } from './maintenance/designs.js';
 import { noteInventoryChange, runbookSummary } from './runbook/state.js';
 import { moveRoutes, cloudflareRoutes } from './moves/routes.js';
 import { deployKeyRoutes } from './launches/deploy-keys.js';
@@ -88,7 +90,7 @@ app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], 
 const jsonBody = express.json({ limit: '128kb' });
 const tokenGuards = createTokenGuards();
 app.use('/api', apiTokenGate(tokenGuards));
-app.use((req, res, next) => (REVIEW_PATH.test(req.path) || AUTOMATION_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
+app.use((req, res, next) => (REVIEW_PATH.test(req.path) || AUTOMATION_PATH.test(req.path) || LOGO_UPLOAD_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (!req.apiToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !trustedOrigins.has(req.headers.origin)) return res.status(403).json({ error: 'Request origin does not match APP_ORIGIN. Open the configured application address.' });
@@ -119,6 +121,7 @@ app.use('/api/runbook', runbookRoutes);
 app.use('/api/map-groups', mapGroupRoutes);
 app.use('/api', appNoteRoutes);
 app.use('/api/clients', clientRoutes);
+app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/moves', moveRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api', notificationRoutes);
@@ -212,11 +215,10 @@ app.get('/api/state', async (req, res) => {
   const storage = await storageCapacityView({maxAgeMs:30000}), recoveries = recoveryBySite();
   const auditRows = db.prepare('SELECT * FROM audit_events ORDER BY created_at DESC,id DESC LIMIT 250').all().map(view);
   const noted = noteFlags(), grouped = groupFlags();
-  const settings = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const heartbeat = db.prepare("SELECT value FROM settings WHERE key='worker_heartbeat'").get();
   const worker = heartbeat ? JSON.parse(heartbeat.value) : { running: false, lastSeen: null };
   worker.online = worker.running && Date.now() - Date.parse(worker.lastSeen) < 60000;
-  res.json({ servers: db.prepare('SELECT * FROM servers ORDER BY created_at').all().map(safeServer).map(view).map(server => ({ ...server, appLinks: serverLinksView(server.id) })), archivedSites: db.prepare('SELECT id,name,server_id FROM sites WHERE id IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view), sites: db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view).map(site => { const bootRecovery = bootRecoveryStatus(site.id); return { ...site, hasNote: noted.has(site.id), reviewDue: noted.get(site.id)?.reviewDue === true, group: grouped.get(site.id) ?? null, launch: launchOfSite(site.id), bootRecovery, bootRecoveryOutdated: bootRecovery.outdated, storage: siteStorageSummary(site.id), recovery: recoverySummary(recoveries.get(site.id)), hardening: hardeningView(site.id), keys: keysView(site.id), ...(site.config?.kind !== 'static' ? { incremental: (({ enabled, interval }) => ({ enabled, interval }))(incrementalSettings(site.id)) } : {}) }; }), policies: db.prepare('SELECT * FROM policies').all().map(view).map(policy => ({ ...policy, zoneUnknown: !scheduleZone(policy.timezone) })), jobs: db.prepare("SELECT * FROM jobs WHERE type NOT IN ('self-heal','domain-check') ORDER BY created_at DESC,id DESC LIMIT 500").all().map(view), backups: ((tested, copies, chains) => backups.map(({ path: _path, ...backup }) => ({ ...view(backup, verifications), restoreTest: tested.get(backup.id) ?? notTested, ...copies.get(backup.id), ...chains.get(backup.id) })))(backupTestStates(backups.map(backup => backup.id)), backupCopyViews(backups), chainViews(backups)), restores: db.prepare('SELECT * FROM restores ORDER BY created_at DESC,id DESC LIMIT 500').all().map(view), audit: auditRows, actors: actorNames(auditRows), worker, storage, maintenance: settings ? normalizeMaintenance(JSON.parse(settings.value)) : maintenanceDefaults, alertsAccess: canManageAlerts(req.user), databaseEngines: engineCapabilities(), ...(req.user.role === 'admin' ? { notifications: notificationSummary(req.user.id), update: { available: cachedOffer(db, release) }, runbook: runbookSummary(), storageCheck: storageCheckPulse() } : {}) });
+  res.json({ servers: db.prepare('SELECT * FROM servers ORDER BY created_at').all().map(safeServer).map(view).map(server => ({ ...server, appLinks: serverLinksView(server.id) })), archivedSites: db.prepare('SELECT id,name,server_id FROM sites WHERE id IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view), sites: db.prepare('SELECT * FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives) ORDER BY created_at').all().map(view).map(site => { const bootRecovery = bootRecoveryStatus(site.id); return { ...site, hasNote: noted.has(site.id), reviewDue: noted.get(site.id)?.reviewDue === true, group: grouped.get(site.id) ?? null, launch: launchOfSite(site.id), bootRecovery, bootRecoveryOutdated: bootRecovery.outdated, storage: siteStorageSummary(site.id), recovery: recoverySummary(recoveries.get(site.id)), hardening: hardeningView(site.id), keys: keysView(site.id), ...(site.config?.kind !== 'static' ? { incremental: (({ enabled, interval }) => ({ enabled, interval }))(incrementalSettings(site.id)) } : {}) }; }), policies: db.prepare('SELECT * FROM policies').all().map(view).map(policy => ({ ...policy, zoneUnknown: !scheduleZone(policy.timezone) })), jobs: db.prepare("SELECT * FROM jobs WHERE type NOT IN ('self-heal','domain-check') ORDER BY created_at DESC,id DESC LIMIT 500").all().map(view), backups: ((tested, copies, chains) => backups.map(({ path: _path, ...backup }) => ({ ...view(backup, verifications), restoreTest: tested.get(backup.id) ?? notTested, ...copies.get(backup.id), ...chains.get(backup.id) })))(backupTestStates(backups.map(backup => backup.id)), backupCopyViews(backups), chainViews(backups)), restores: db.prepare('SELECT * FROM restores ORDER BY created_at DESC,id DESC LIMIT 500').all().map(view), audit: auditRows, actors: actorNames(auditRows), worker, storage, maintenance: normalizeMaintenance(sharedDesign()), alertsAccess: canManageAlerts(req.user), databaseEngines: engineCapabilities(), ...(req.user.role === 'admin' ? { notifications: notificationSummary(req.user.id), update: { available: cachedOffer(db, release) }, runbook: runbookSummary(), storageCheck: storageCheckPulse() } : {}) });
 });
 const historyCursor = z.string().max(512).transform((value, context) => { try { const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')); return z.tuple([z.string().min(1).max(64), z.string().min(1).max(128)]).parse(decoded); } catch { context.addIssue({ code: 'custom', message: 'Invalid pagination cursor.' }); return z.NEVER; } });
 const historyQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), cursor: historyCursor.optional() });
@@ -303,7 +305,6 @@ app.get('/api/servers/:id/project-files', requireAdmin, async (req,res)=>{
 });
 app.get('/api/servers/:id/describe-containers', async (req, res) => res.json(await describeContainers(getServer(req.params.id), containerNames(req.query.containers))));
 function normalizedSite(data, siteId) {
-  const settings = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const maintenance = data.config.maintenance || { required: data.config.maintenanceRequired, directory: `${data.config.stagingRoot}/maintenance/${siteId}`, publicUrl: data.config.domains[0] ? 'https://' + data.config.domains[0] : '', healthUrl: data.config.healthUrl };
   if(data.config.maintenanceProbeOrigin!==undefined)maintenance.probeOrigin=data.config.maintenanceProbeOrigin;
   if(data.config.maintenancePublicUrl!==undefined)maintenance.publicUrl=data.config.maintenancePublicUrl;
@@ -311,7 +312,7 @@ function normalizedSite(data, siteId) {
   for (const value of [maintenance.healthUrl, maintenance.publicUrl]) {
     if (value && !probeUrlAllowed(value)) throw Object.assign(new Error(probeUrlMessage), { status: 400 });
   }
-  return { ...data.config, ...(data.config.kind==='static'?{maintenanceRequired:false}:{}),maintenance, maintenancePage: settings ? normalizeMaintenance(JSON.parse(settings.value)) : maintenanceDefaults };
+  return { ...data.config, ...(data.config.kind==='static'?{maintenanceRequired:false}:{}),maintenance };
 }
 const defaultStagingRoot = '/var/lib/docknest';
 export function sitePathChanges(saved, next, siteId) {
@@ -547,11 +548,6 @@ app.post('/api/backups/:id/restore', async (req, res) => {
   const sourceTargetId = data.sourceTargetId || (typeof data.plan.sourceTargetId === 'string' ? data.plan.sourceTargetId : null);
   const plan = await planRestore(backup.id, { serverId: data.plan.serverId, mode: data.plan.mode, mappings: data.plan.mappings, sourceTargetId, runtime: runtimeSchema.optional().parse(data.plan.runtime) }).catch(sourceRefusal);
   res.status(202).json(await enqueueRestore(backup.id, plan, req.user.id));
-});
-app.patch('/api/maintenance', (req, res) => {
-  const data = z.object({ title: z.string().min(1).max(150), message: z.string().min(1).max(1000), color: z.string().regex(/^#[a-fA-F0-9]{6}$/), layout:z.enum(['studio','editorial','compact']).default('studio'), theme:z.literal('light').default('light'), typeScale:z.enum(['balanced','bold']).default('balanced') }).parse(req.body);
-  db.prepare("INSERT INTO settings VALUES ('maintenance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(data));
-  audit(req.user.id, 'maintenance.design'); res.json(data);
 });
 app.post('/api/sites/:id/maintenance', async (req, res) => { const data = z.object({ enabled: z.boolean() }).parse(req.body); res.json(await setMaintenance(req.params.id, data.enabled)); });
 app.post('/api/sites/:id/maintenance/deploy', async (req, res) => res.json(await deployMaintenance(req.params.id)));

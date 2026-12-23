@@ -1,7 +1,8 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
 import {Monitor,Smartphone,Type,Palette,RotateCcw,Save,Columns2,AlignCenter,PanelTop} from './icons.jsx';
 import {BrandIcon} from './brand.jsx';
-import {maintenancePresets,normalizeMaintenance,renderMaintenancePage} from '../shared/maintenance-design.js';
+import {maintenancePresets,normalizeMaintenance} from '../shared/maintenance-design.js';
+import {renderMaintenancePage} from '../shared/maintenance-page.js';
 import {StatusLabel} from './system.jsx';
 import './maintenance.css';
 

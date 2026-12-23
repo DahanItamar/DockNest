@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { storageCapacity } from '../storage.js';
-import { transport, siteInfo, enqueueBackup, uploadBackupTo, maintenanceHtml, jobRunners, discardIncrementalState, editingSite } from '../engine.js';
+import { transport, siteInfo, enqueueBackup, uploadBackupTo, jobRunners, discardIncrementalState, editingSite } from '../engine.js';
+import { maintenancePage } from '../maintenance/page.js';
 import { incrementalSettings, chainSize } from '../incremental.js';
 import { installActive } from '../installs.js';
 import { launchActive, launchHeld } from '../launches/hold.js';
@@ -585,12 +586,12 @@ async function recover(context, step) {
 
 const mappedPort = (plan, port) => plan.portMap.find(entry => entry.from === port)?.to ?? port;
 export const targetMaintenanceDirectory = site => `/var/lib/docknest/maintenance/${site.id}`;
-async function fallbackHtml() { try { return await maintenanceHtml(); } catch { return (await readFile(new URL('../../remote/maintenance.html', import.meta.url))).toString('base64'); } }
+const siteHtml = async siteId => (await maintenancePage(siteId).catch(() => readFile(new URL('../../remote/maintenance.html', import.meta.url)))).toString('base64');
 async function deploy(context, mode, backupId) {
   const { move, job, site, target, plan, signal } = context;
   const request = { operation: 'deploy-restore', moveId: move.id, job: job.id, mode, portMap: plan.portMap, networks: plan.networks, volumes: plan.volumes ?? [], handPlaced: plan.handPlaced ?? [], ...(plan.compose ? { compose: plan.compose } : {}),
     ...(move.options.envRewrite.length && plan.recordValue ? { envRewrite: { keys: move.options.envRewrite, from: plan.oldAddresses, to: plan.recordValue } } : {}),
-    ...(mode === 'live' && plan.domains.length ? { nginx: { siteId: site.id, domains: plan.domains, upstreamPort: plan.web ? mappedPort(plan, plan.web) : null, maintenanceDirectory: plan.maintenanceDirectory ?? targetMaintenanceDirectory(site), stagingRoot: site.config.stagingRoot || '/var/lib/docknest', maintenanceHtml: await fallbackHtml(), path: plan.healthPath } } : {}) };
+    ...(mode === 'live' && plan.domains.length ? { nginx: { siteId: site.id, domains: plan.domains, upstreamPort: plan.web ? mappedPort(plan, plan.web) : null, maintenanceDirectory: plan.maintenanceDirectory ?? targetMaintenanceDirectory(site), stagingRoot: site.config.stagingRoot || '/var/lib/docknest', maintenanceHtml: await siteHtml(site.id), path: plan.healthPath } } : {}) };
   if (mode === 'live' && plan.kind !== 'static' && plan.domains.length && !plan.web) throw new Error('DockNest could not find which port serves the website, so it cannot route the domain on the new server.');
   const status = await remote(target, { operation: 'deploy-status', moveId: move.id });
   if (status.deployed.includes(mode)) return remote(target, request, signal);

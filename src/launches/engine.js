@@ -10,7 +10,6 @@ import { classify } from '../alerts/addresses.js';
 import { moveActive, installActive, installInfo, INSTALL_PACKAGES } from '../installs.js';
 import { cleanupHeld } from '../cleanup-hold.js';
 import { coverageConflict } from '../site-coverage.js';
-import { maintenanceDefaults, normalizeMaintenance } from '../../shared/maintenance-design.js';
 import { firstDueAt } from '../restore-tests/settings.js';
 import { LAUNCH_STEPS } from '../migrations.js';
 import { launchActive } from './hold.js';
@@ -461,14 +460,12 @@ export function siteConfig(launch, steps, siteId) {
   const services = fetch.services ?? [];
   const containers = (start.containerNames?.length ? start.containerNames : services.map(service => `${launch.slug}-${service.name}-1`)).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)).slice(0, 30);
   const composeFiles = (start.composeFiles?.length ? start.composeFiles : [`${folder}/app/${launch.compose_path ?? 'compose.yaml'}`]).filter(path => typeof path === 'string' && path.startsWith(folder + '/') && !path.split('/').includes('..')).slice(0, 20);
-  const maintenanceRow = db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();
   const stagingRoot = '/var/lib/docknest';
   return {
     kind: 'docker', containers, stagingRoot, deliveryMode: 'staged', exclusiveSourcesConfirmed: true, stopTimeout: 60, shutdownProfile: 'generic', cleanShutdownConfirmed: true, unresolvedDependencies: [], services: [],
     configFiles: [`${folder}/.env`], mountExclusions: [], mountExclusionsConfirmed: false, restoreReferences: [], temporaryMemoryFolders: [], composeFiles,
     externalReferencesConfirmed: true, maintenanceRequired: true, domains: [launch.domain], ...siteUrls(launch.domain, certificateState(steps)),
     maintenance: { required: true, directory: `${stagingRoot}/maintenance/${siteId}`, publicUrl: siteUrls(launch.domain, certificateState(steps)).publicUrl, healthUrl: '', probeOrigin: true, readableFlag: false },
-    maintenancePage: maintenanceRow ? normalizeMaintenance(JSON.parse(maintenanceRow.value)) : maintenanceDefaults,
     launch: { id: launch.id, folder },
   };
 }

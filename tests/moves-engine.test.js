@@ -15,6 +15,8 @@ const { db } = await import('../src/db.js');
 const { digest } = await import('../src/crypto.js');
 const { claimJob, executeJob } = await import('../src/engine.js');
 const moves = await import('../src/moves/engine.js');
+const { saveDesign } = await import('../src/maintenance/designs.js');
+const { maintenanceDefaults } = await import('../shared/maintenance-design.js');
 const { dnsResolver, setProxyRanges } = await import('../src/moves/dns.js');
 setProxyRanges(['192.0.2.0/24']);
 const listener = await listenAllowed(app);
@@ -462,12 +464,14 @@ test('DNS wait: a Cloudflare proxy is explained and confirmed by the owner, Canc
 
 test('finishing without an unreachable old server warns, and Disable old copy stops it later; the page uses DockNest\'s own folder', async () => {
   const siteId = siteRow('deadsource'); backupRow(siteId);
+  saveDesign({ scope: 'app', target: siteId }, { ...maintenanceDefaults, title: 'The page of this app' }, 'fixture');
   const draft = await preview(siteId); assert.equal((await start(draft)).status, 202);
   faults['move-retire-source'] = 'connection refused';
   calls.length = 0; await drive(40);
   assert.equal(engineState(draft.id), 'recovery_required');
   const live = calls.find(call => call.operation === 'deploy-restore' && call.mode === 'live');
   assert.equal(live.request.nginx.maintenanceDirectory, `/var/lib/docknest/maintenance/${siteId}`, 'never an existing web root');
+  assert.match(Buffer.from(live.request.nginx.maintenanceHtml, 'base64').toString(), /<h1 dir="ltr">The page of this app<\/h1>/, 'the new server gets the page of this app');
   let view = await (await admin('/moves/' + draft.id)).json();
   assert.ok(view.actions.resolve.includes('finish-without-old-server'));
   assert.equal((await post(admin, `/moves/${draft.id}/resolve`, { action: 'finish-without-old-server', confirmation: 'wrong' })).status, 409);

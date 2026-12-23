@@ -1,4 +1,4 @@
-import {renderMaintenancePage} from '../shared/maintenance-design.js';
+import {maintenancePage} from './maintenance/page.js';
 import { db, parse, id, audit, transaction } from './db.js';
 import { bindNasGate, identityFor } from './nas/command.js';
 import { nasEnabled } from './nas/gate.js';
@@ -281,8 +281,7 @@ export async function enqueueRestore(backupId,plan,actor='administrator'){
  return {id:jobId,restoreId};
 }
 export async function setMaintenance(siteId,enabled){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not use Docker maintenance controls.'),{status:400});const result=await remote(server,{operation:'maintenance',config:site.config,enabled});audit('administrator','maintenance.set',siteId,{enabled});return result;}
-export async function maintenanceHtml(){const row=db.prepare("SELECT value FROM settings WHERE key='maintenance'").get();const settings=row?JSON.parse(row.value):{};const font=await readFile(new URL('../dist/fonts/Roboto-Latin.woff2',import.meta.url));return Buffer.from(renderMaintenancePage(settings,{font:'data:font/woff2;base64,'+font.toString('base64')})).toString('base64');}
-export async function deployMaintenance(siteId){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not need a maintenance proxy.'),{status:400});return remote(server,{operation:'deploy-maintenance',config:site.config,html:await maintenanceHtml()});}
+export async function deployMaintenance(siteId){requireNotMoving(siteId);const {site,server}=siteInfo(siteId);if(site.config.kind==='static')throw Object.assign(new Error('Static backups keep the website online and do not need a maintenance proxy.'),{status:400});return transport.remote(server,{operation:'deploy-maintenance',config:site.config,html:(await maintenancePage(siteId)).toString('base64')});}
 export async function setupMaintenance(siteId,actor){await deployMaintenance(siteId);const {site,server}=siteInfo(siteId);const result=await remote(server,{operation:'setup-maintenance',siteId,config:site.config});audit(actor,'maintenance.setup',siteId,{files:result?.files?.length||0,alreadySetUp:!!result?.alreadySetUp});return result;}
 export async function encryptStream(input,output,secret=key()){
  const header=Buffer.concat([Buffer.from('DBM1'),randomBytes(12)]);
