@@ -15,7 +15,7 @@ from .backup import (
 from .net import (
     PROBE_LIMIT, health, probe_url, skip_refused_probes)
 from .maintenance import (
-    maintenance)
+    maintenance, maintenance_holder)
 from .discovery import (
     engine_rootless, nginx_sites, rootless_users)
 from .runtime import (
@@ -969,7 +969,7 @@ def move_stop_target(req):
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
-        flag.touch(mode=0o644)
+        if not flag.exists():flag.touch(mode=0o644)
     ids=docker('ps','-aq',*LIVE_COPY(mid)[:2 if req.get('withTestCopy') else 4]).decode().split()
     cs=inspect(ids) if ids else []
     if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
@@ -990,7 +990,9 @@ def move_start_target(req):
     running=[was[name] for name in live.get('running') or [] if name in was]
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
-    if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)
+    if n:
+        page=move_path(n['maintenanceDirectory'],own=True)
+        if maintenance_holder(page) not in ('manual','unknown'):(page/'enabled').unlink(missing_ok=True)
     for p in records:p.unlink()
     emit(result={'started':len(running)})
 def move_unretire_source(req):

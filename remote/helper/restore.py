@@ -15,7 +15,7 @@ from .incremental import (
 from .net import (
     ProbePolicyError, health, probe_url, public_probe, skip_refused_probes, unhealthy_reason)
 from .maintenance import (
-    maintenance)
+    maintenance, maintenance_holder)
 from .discovery import (
     temporary_mounts, tmpfs_argument)
 from .staging import (
@@ -75,7 +75,7 @@ def verify_recovery(req):
         reason=unhealthy_reason(running,probe_url(cfg,'health'),cfg.get('domains',()))
         raise ValueError('Application health has not recovered' if reason is None else 'Application health has not recovered: '+reason)
     m=cfg.get('maintenance',{})
-    if m.get('required'):
+    if m.get('required') and maintenance_holder(m['directory'])!='manual':
         if (pathlib.Path(m['directory'])/'enabled').exists():raise ValueError('Maintenance remains enabled. Turn it off with Disable & check health on the Maintenance page, then try again.')
         if 'public' not in cfg['_skippedProbes']:
             if not m.get('publicUrl'):raise ValueError('Public health probe required')

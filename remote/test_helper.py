@@ -1135,12 +1135,13 @@ class ProbePolicyUpgradeTests(unittest.TestCase):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d)/'ready').touch()
-            with patch('helper.emit'):
-                with self.assertRaisesRegex(ValueError,r"^Probe URL policy: .*public maintenance URL before enabling maintenance\."):main({'operation':'maintenance','enabled':True,'config':self.legacy(d)})
+            with patch('helper.emit') as emitted,patch('helper.heal_lock',return_value=True):
+                main({'operation':'maintenance','enabled':True,'siteKey':'shop','config':self.legacy(d)})
+                self.assertEqual((emitted.call_args.kwargs['result']['code'],emitted.call_args.kwargs['result']['on']),('probe_policy',False))
                 self.assertFalse((pathlib.Path(d)/'enabled').exists())
                 (pathlib.Path(d)/'enabled').touch();fetch=Mock()
                 with patch('helper.inspect',return_value=[{'State':{'Running':True}}]),patch('helper.sync_maintenance_flag'),patch('helper.fetch',fetch):
-                    main({'operation':'maintenance','enabled':False,'config':self.legacy(d)})
+                    main({'operation':'maintenance','enabled':False,'siteKey':'shop','config':self.legacy(d)})
                 fetch.assert_not_called();self.assertFalse((pathlib.Path(d)/'enabled').exists())
     def test_mid_job_policy_refusal_falls_back_to_container_health(self):
         with tempfile.TemporaryDirectory() as d:
