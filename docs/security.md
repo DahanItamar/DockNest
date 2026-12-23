@@ -123,13 +123,13 @@ Only administrators can import an HTML page or replace one. Operators can use, r
 - **Pictures** must be embedded PNG, JPEG or WebP, at most 10. They go through the same check as background pictures; others are removed.
 - **DockNest's own parts.** The check that the app is back and the notice "Powered by DockNest" are added by DockNest. The imported page is kept in its own area and cannot cover or hide the notice.
 - **Storage and preview.** Only the cleaned page is stored, never the original, and it is cleaned again each time it is read. If the stored page was changed or damaged, visitors get the design it started from. The preview runs no script and has no DockNest session. The answer lists what was removed by kind and number, without quoting it. The audit log holds the size, the SHA-256 and these numbers, never the page.
-- **Limits.** 600 KB for the file, checked before its HTML is read, 240 KB after cleaning, 2,000 elements and 30 levels.
+- **Limits.** 600 KB and 20,000 `<` characters for the file, checked before its HTML is read; 240 KB, 2,000 elements and 30 levels after cleaning. The finished page is measured at import with room for the largest logo and the longest texts, so a page that was accepted can always be published.
 
 What this does not do:
 
 - **It cannot judge the words.** An imported page can still mislead visitors with its text, its look or a link they click. Import only pages you trust.
 - **The policy is only inside the page.** DockNest does not set it as a header in your proxy. It does not stop a redirect or a clicked link; for redirects the cleaning is the only protection.
-- **Reading a file has no time limit,** because a browser cannot interrupt it. The size limits keep it short.
+- **Reading a file has no time limit,** because a browser cannot interrupt it. A file made to be slow can hold up the administrator's own browser tab for a few seconds; the limit on `<` characters stops longer ones. It does not hold up DockNest.
 - **Contrast is not corrected** as it is for designs made in the editor.
 - The protection is tested in Chrome only, not in Firefox or Safari.
 
