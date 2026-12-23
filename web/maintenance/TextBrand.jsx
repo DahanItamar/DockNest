@@ -12,7 +12,7 @@ const ACCENTS=[['Violet','#5E35B1'],['Blue','#1D4ED8'],['Teal','#0F766E'],['Red'
 export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,onPublish}){
  const {designs,clients,custom,apps}=data,targets=apps.filter(app=>app.status!=='not_needed');
  const [who,setWho]=useState('all'),[clientId,setClientId]=useState(clients[0]?.id??''),[siteId,setSiteId]=useState(targets[0]?.siteId??'');
- const [state,dispatch]=useReducer(draftReducer,emptyDraft),[device,setDevice]=useState(narrow?'phone':'desktop'),[savedKey,setSavedKey]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [state,dispatch]=useReducer(draftReducer,emptyDraft),[device,setDevice]=useState('desktop'),[savedKey,setSavedKey]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const scope=who==='all'?'shared':who,target=who==='client'?clientId:who==='app'?siteId:null,key=designKey(scope,target),stored=savedDesign(designs,key);
  const inherited=who==='app'?inheritedDesign(siteId,{...designs,clients}).design:designs.shared;
  const {design:edited,dirty}=viewDraft(state,key,stored),design=edited??inherited,locked=!edited;

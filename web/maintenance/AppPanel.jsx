@@ -36,6 +36,9 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
  const submit=()=>act(()=>confirm==='limit'?feed.limit(siteId,minutes):feed.turn(siteId,{enabled:true,...(minutes?{limitMinutes:minutes}:{}),...(app.oldDesign&&publishFirst?{publishFirst:true}:{})}));
  const setup=app.status==='not_set_up',statik=app.status==='not_needed',bare=setup||statik;
  const menu=row.more.map(text=>({label:text,icon:MENU[text],onSelect:run[text]}));
+ const designButton=!statik&&<button type="button" className="mt-design-link" onClick={()=>onDesign(siteId)}><Palette size={16} aria-hidden="true"/>Design</button>;
+ const anywayButton=row.offFailed&&openAnyway&&<button type="button" className="mt-main" onClick={()=>setAsking(true)}>Open anyway</button>;
+ const mainButton=row.button&&<button ref={main} type="button" className="mt-main primary" disabled={row.button.disabled||busy} onClick={run[row.button.action]}>{row.button.disabled&&<Loader size={16} className="mt-spin" aria-hidden="true"/>}{row.button.text}</button>;
  return <section className="mt-view" aria-label={name}>
   <header>
    {onBack&&<button type="button" className="mt-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>Apps</button>}
@@ -47,7 +50,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
    {failure?.action==='on'&&!app.job&&<AlertPanel title={name+' was not turned on'} onDismiss={onDismiss}>{failure.error}</AlertPanel>}
    {bare?<div className="mt-open-body"><span className="mt-dot big" aria-hidden="true">{statik?<Minus size={32}/>:<Wrench size={32}/>}</span><b>{statik?'Static sites have no maintenance page':app.setupError?'The setup did not finish':'DockNest sets this app up once'}</b>
      <p>{statik?'Visitors get the files directly.':app.setupError?row.notes[0]?.text:admin?'It changes the server’s nginx settings, tests them, and undoes the change if the test fails.':'An administrator can set it up.'}</p></div>
-    :<Visitor bounded={!onBack} view={view} device={onBack?'phone':device} domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'} title={'What visitors see on '+name}/>}
+    :<Visitor bounded={!onBack} view={view} device={device} domain={domain} flag={confirm==='on'?'Preview':row.flag} live={!confirm&&row.group==='on'} title={'What visitors see on '+name}/>}
    {app.status==='unknown'&&<p className="mt-glass-note">This is the current design. It may not be on the server.</p>}
   </div>
   <footer className="mt-bar">
@@ -64,9 +67,7 @@ export function AppPanel({entry,view,admin,serverId,feed,client,Modal,onBack,onD
      {!bare&&row.group!=='on'&&view&&<small>Design: <bdi>{view.name}</bdi></small>}
     </div>
     <div className="mt-bar-buttons">
-     {!statik&&<button type="button" className="mt-design-link" onClick={()=>onDesign(siteId)}><Palette size={16} aria-hidden="true"/>Design</button>}
-     {row.offFailed&&openAnyway&&<button type="button" className="mt-main" onClick={()=>setAsking(true)}>Open anyway</button>}
-     {row.button&&<button ref={main} type="button" className="mt-main primary" disabled={row.button.disabled||busy} onClick={run[row.button.action]}>{row.button.disabled&&<Loader size={16} className="mt-spin" aria-hidden="true"/>}{row.button.text}</button>}
+     {onBack?<>{mainButton}{anywayButton}{designButton}</>:<>{designButton}{anywayButton}{mainButton}</>}
      {menu.length>0&&<OverflowMenu floating label={'More for '+name} items={menu}/>}
     </div>
    </>}

@@ -1,5 +1,5 @@
 import React,{useEffect,useReducer,useState} from 'react';
-import {ChevronLeft,Restore,Save,RefreshCw,PanelTop,Photo,Box,VectorTriangle,Type,Layers,Wrench} from '../icons.jsx';
+import {ChevronLeft,Restore,Save,RefreshCw,PanelTop,Photo,Box,Type,Layers,Corner,HandClick,Sun,Moon} from '../icons.jsx';
 import {AlertPanel,StatusLabel} from '../system.jsx';
 import {CUSTOM_LIMITS} from '../../shared/maintenance-look.js';
 import {plural} from './model.js';
@@ -9,7 +9,7 @@ import {Visitor} from './preview.jsx';
 import {DEVICES,Segment} from './Segment.jsx';
 import {EditorControls} from './EditorControls.jsx';
 
-const GROUPS=[['layout','Layout',PanelTop],['background','Background',Photo],['card','Card',Box],['corners','Corners',VectorTriangle],['text','Text',Type],['blocks','Blocks',Layers],['button','Button',Wrench]];
+const GROUPS=[['layout','Layout',PanelTop],['background','Background',Photo],['card','Card',Box],['corners','Corners',Corner],['text','Text',Type],['blocks','Blocks',Layers],['button','Button',HandClick]];
 export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,onSaved,onPublish}){
  const [stored,setStored]=useState(start),[state,dispatch]=useReducer(draftReducer,emptyDraft);
  const [group,setGroup]=useState('background'),[device,setDevice]=useState(narrow?'phone':'desktop'),[scheme,setScheme]=useState('light'),[language,setLanguage]=useState('en');
@@ -61,7 +61,7 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
   <div className="mt-editor">
    <section className="panel mt-controls"><div className="mt-rail" role="tablist" aria-orientation={narrow?'horizontal':'vertical'} aria-label="Design settings" onKeyDown={move}>{GROUPS.map(([id,title,Icon])=><button type="button" role="tab" key={id} aria-selected={group===id} tabIndex={group===id?0:-1} onClick={()=>setGroup(id)}><Icon size={20} aria-hidden="true"/>{title}</button>)}</div>
     <div className="mt-fields" role="tabpanel" aria-label={current[1]}><h3>{current[1]}</h3><EditorControls group={group} edit={edit} accent={shared.color} client={client} onLook={look} onPicture={picture=>change({picture})}/></div></section>
-   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/><Segment label="Light or dark" value={scheme} options={[['light','Light'],['dark','Dark']]} onChange={setScheme}/><Segment label="Preview language" value={language} options={[['en','English'],['he','Hebrew']]} onChange={setLanguage}/></div>
+   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/><Segment label="Light or dark" value={scheme} options={[['light','Light',Sun],['dark','Dark',Moon]]} onChange={setScheme}/><Segment label="Preview language" value={language} options={[['en','English'],['he','Hebrew']]} onChange={setLanguage}/></div>
     <Visitor view={shown} device={device} domain={domainOf(stored.apps)} flag="Preview" title="Design preview"/></section>
   </div>
  </>;

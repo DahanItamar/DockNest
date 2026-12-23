@@ -16,7 +16,7 @@ function saveFile(name,text){
 function Card({name,note,view,onOpen,openLabel,onUse,menu,menuNote}){
  return <li>
   <button type="button" className="mt-shot" aria-label={openLabel} onClick={onOpen}><Thumbnail view={view} title={name}/></button>
-  <div className="mt-card-foot"><span><b><bdi>{name}</bdi></b><small>{note}</small></span><button type="button" className="mt-main" aria-label={'Use '+name+' for'} onClick={onUse}>Use for...</button><OverflowMenu floating label={'More for '+name} items={menu} note={menuNote}/></div>
+  <div className="mt-card-foot"><span><b><bdi>{name}</bdi></b><small>{note}</small></span>{onUse&&<button type="button" className="mt-main" aria-label={'Use '+name+' for'} onClick={onUse}>Use for...</button>}<OverflowMenu floating label={'More for '+name} items={menu} note={menuNote}/></div>
  </li>;
 }
 export function Gallery({data,client,Modal,appId,domain,onEdit,onChanged}){
@@ -39,7 +39,7 @@ export function Gallery({data,client,Modal,appId,domain,onEdit,onChanged}){
   {full&&<AlertPanel variant="info" title={`You have ${CUSTOM_LIMITS.designs} designs`}>Delete one first.</AlertPanel>}
   {error&&<AlertPanel onDismiss={()=>setError('')}>{error}</AlertPanel>}
   <h3 className="mt-group">My designs{custom.length>0&&<span>{custom.length}</span>}</h3>
-  {custom.length?<ul className="mt-gallery">{custom.map(item=><Card key={item.id} name={item.name} note={!item.look?'This design cannot be read. Start it again or delete it.':item.usedBy.apps.length?`Used by ${plural(item.usedBy.apps.length,'app','apps')}`:'Not used yet'} view={viewOfCustom(shared,item)} openLabel={'Edit '+item.name} onOpen={()=>onEdit(editOfCustom(item))} onUse={()=>setDialog({type:'use',choice:{name:item.name,template:item.base,custom:item.id}})} menu={mine(item)} menuNote={item.look?FILE_NOTE:undefined}/>)}</ul>
+  {custom.length?<ul className="mt-gallery">{custom.map(item=><Card key={item.id} name={item.name} note={!item.look?'This design cannot be read. Start it again or delete it.':item.usedBy.apps.length?`Used by ${plural(item.usedBy.apps.length,'app','apps')}`:'Not used yet'} view={viewOfCustom(shared,item)} openLabel={'Edit '+item.name} onOpen={()=>onEdit(editOfCustom(item))} onUse={item.look?()=>setDialog({type:'use',choice:{name:item.name,template:item.base,custom:item.id}}):undefined} menu={mine(item)} menuNote={item.look?FILE_NOTE:undefined}/>)}</ul>
    :<section className="panel mt-empty"><span className="mt-dot" aria-hidden="true"><Palette size={16}/></span><div><b>No designs of your own yet</b><small>Copy a DockNest theme below, start empty, or import a file.</small></div></section>}
   <h3 className="mt-group">DockNest themes</h3>
   <ul className="mt-gallery">{MAINTENANCE_GALLERY.map(theme=>{const view=viewOfTheme(shared,theme.id),customize=()=>onEdit(editOfTheme(theme.id,custom));return <Card key={theme.id} name={theme.name} note={theme.note} view={view} openLabel={'Customize '+theme.name} onOpen={customize} onUse={()=>setDialog({type:'use',choice:{name:theme.name,template:theme.id,custom:null}})} menu={[{label:'Preview',icon:Eye,onSelect:()=>setDialog({type:'preview',name:theme.name,view})},{label:'Customize',icon:Pencil,disabled:full,onSelect:customize}]}/>})}</ul>

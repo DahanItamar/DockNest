@@ -100,7 +100,6 @@
  .rebrand-page .mt .mt-main,.rebrand-page .mt .mt-publish{width:100%}
  .rebrand-page dialog .mt-dialog .modal-foot button{flex:1}
  .mt-bar-buttons{width:100%;flex-wrap:wrap;margin:0}
- .mt-bar-buttons>.mt-main.primary{order:-1}
  .rebrand-page .mt .mt-design-link{flex:1;justify-content:center}
  .mt-confirm .mt-field{width:100%}
  .mt-summary-side{width:100%}
@@ -191,3 +190,4 @@
  .rebrand-page .mt .mt-name{flex:1 1 100%}
  .mt-head>div:last-child:not(:first-child){width:100%;flex-wrap:wrap}
 }
+.mt-browser.phone .mt-address i{display:none}
