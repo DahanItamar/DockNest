@@ -1,7 +1,7 @@
 import { formatRecoveryTime } from '../../shared/recovery-time.js';
 import { cleanBlock } from '../../shared/plain-text.js';
 import { REFUSAL_TEXT } from '../../shared/restore-refusals.js';
-import { PLACEHOLDERS, engineOf, installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
+import { engineOf, mountCommand, installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
 
 export const INCLUDE_DEFAULTS = Object.freeze({ addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true });
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -72,13 +72,13 @@ function storageLogin(storage) {
 }
 
 const EXTERNAL_ROOT = '/var/lib/docker-backup-manager/external-restore';
-function outsideSteps({ outside }, include, otherwise) {
+function outsideSteps({ backup: { outside }, folder }, include, otherwise) {
   if (!outside) return { connect: [`DockNest cannot read which storage this backup leaves out, so it may refuse the restore.${otherwise('If it does')}`], choose: CHOOSE_RESTORE };
   if (!outside.required.length) return { connect: [], choose: CHOOSE_RESTORE };
-  const places = outside.required.map((capturedPath, index) => ({ capturedPath, source: `${EXTERNAL_ROOT}/${index + 1}` }));
+  const places = outside.required.map((capturedPath, index) => ({ capturedPath, source: `${EXTERNAL_ROOT}/${folder}/${index + 1}` }));
   const typed = JSON.stringify({ externalReadOnly: places }, null, 1);
   return {
-    connect: places.map(({ capturedPath, source }) => step(`As root on the server you restore to, mount the content of ${capturedPath} read-only at ${source}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there.`, `mkdir -p ${source}\nmount -o ro '${PLACEHOLDERS.folderDevice}' ${source}`, include)),
+    connect: places.map(({ capturedPath, source }) => step(`As root on the server you restore to, mount the content of ${capturedPath} read-only at ${source}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there. Add the mount to /etc/fstab too, so that it is there after a restart.`, mountCommand(source), include)),
     choose: [
       { ...step('Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.', typed, include), ...(include.commands ? { wrap: true } : {}) },
       `Type the app name and choose Confirm restore.${otherwise('If DockNest still refuses')}`,
@@ -92,7 +92,7 @@ function restoreSteps(app, byHand, include) {
   const { backup } = app, otherwise = condition => (byHand ? ` ${condition}, use ${byHand}.` : '');
   const open = ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, ...(app.locked ? [`Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.${otherwise('If it does not')}`] : [])];
   if (!backup) return [...(app.locked ? open : []), ...(app.unusable ? ['None of its backups can be used now: each one is missing, damaged or not verified.', 'If the app still runs, make a new backup.', 'If it does not, run the storage check on the Storage page, then open this guide again.'] : ['Make a backup first: there is none yet.'])];
-  const { connect, choose } = outsideSteps(backup, include, otherwise);
+  const { connect, choose } = outsideSteps(app, include, otherwise);
   return [
     ...open,
     ...connect,

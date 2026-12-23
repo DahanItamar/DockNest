@@ -44,12 +44,12 @@ no backup can be used, the guide says so.
 
 **Storage a backup leaves out.** Folders that you left out of the backup are named before the step that starts the app:
 the ones marked as needed for a restore must be put back first, the others are listed for your information. To restore
-with DockNest, mount each needed folder read-only under `/var/lib/docker-backup-manager/external-restore/` on the server
-you restore to and name it in **Port and directory mappings (JSON)** of the Restore dialog; the guide prints the exact
+with DockNest, mount each needed folder read-only under `/var/lib/docker-backup-manager/external-restore/`, in a folder of
+its own for each app, on the server you restore to (add the mount to `/etc/fstab`, so that it is there after a restart) and name it in **Port and directory mappings (JSON)** of the Restore dialog; the guide prints the exact
 text. When DockNest cannot read the list, the guide says so.
 
 **Settings files and Compose.** The commands read from the backup itself where each settings file belongs and which
-Compose files started the app, not from the settings of today. When the backup does not prove which Compose files to use, the command starts
+Compose files and project name started the app, not from the settings of today. When the backup does not prove which Compose files or project to use, the command starts
 nothing and prints what it found.
 
 **Podman and rootless apps.** An app that runs in Podman gets podman commands. A rootless app is brought back as root, and
