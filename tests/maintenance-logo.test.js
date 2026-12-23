@@ -83,6 +83,7 @@ test('the size limits are exact', () => {
 });
 
 test('a file with another type under a picture name is refused', () => {
+  for (const value of [undefined, {}, 'text', ['a'], { length: 5 }]) refused(value, 'type', 'not a file');
   for (const [name, body] of Object.entries({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>evil()</script></svg>', html: '<!doctype html><script>evil()</script>', gif: 'GIF89a' + '\0'.repeat(40), pdf: '%PDF-1.7 fixture', bmp: 'BM' + '\0'.repeat(60), empty: '', short: '\x89PNG', riff: 'RIFF\x10\0\0\0WAVEfmt ', ico: '\0\0\x01\0' })) refused(Buffer.from(body, 'latin1'), 'type', name);
 });
 

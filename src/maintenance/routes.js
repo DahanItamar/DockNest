@@ -34,10 +34,7 @@ maintenanceRoutes.post('/logos', logoLimit, (req, res, next) => readLogo(req, re
   if (!error) return next();
   if (error.type === 'entity.too.large') return res.status(413).json({ error: LOGO_MESSAGES.bytes });
   res.status(400).json({ error: LOGO_MESSAGES.type });
-}), guard((req, res) => {
-  if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: LOGO_MESSAGES.type });
-  res.status(201).json(addLogo(req.body, req.user.id));
-}));
+}), guard((req, res) => res.status(201).json(addLogo(req.body, req.user.id))));
 maintenanceRoutes.get('/logos/:sha256', (req, res) => {
   const logo = /^[0-9a-f]{64}$/.test(req.params.sha256) ? storedLogo(req.params.sha256) : null;
   if (!logo) return res.status(404).json({ error: 'Logo not found.' });

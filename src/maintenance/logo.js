@@ -184,7 +184,9 @@ function cleanerFor(input) {
   return refuse('type');
 }
 export function cleanLogo(input) {
-  need(input.length <= LOGO_LIMITS.bytes, 'bytes');
-  const logo = cleanerFor(input)(input);
+  need(Buffer.isBuffer(input), 'type');
+  const file = Buffer.from(input);
+  need(file.length <= LOGO_LIMITS.bytes, 'bytes');
+  const logo = cleanerFor(file)(file);
   return { ...logo, sha256: createHash('sha256').update(logo.bytes).digest('hex') };
 }
