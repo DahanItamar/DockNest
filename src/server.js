@@ -395,7 +395,7 @@ app.patch('/api/sites/:id', async (req, res) => {
   const conflict = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
   if (conflict) return res.status(409).json(conflict);
   db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
-  audit(req.user.id, 'site.update', site.id, probeTargetsChanged.length ? { probeTargetsChanged } : {}); res.json(getSite(site.id));
+  audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
 });
 app.post('/api/sites/:id/policy', (req, res) => {
   const site = getSite(req.params.id);
