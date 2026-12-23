@@ -64,11 +64,14 @@ export async function migrateStorage(){
   await verify(entry,entry.source);
   if(!await fileExists(entry.destination)){
    if(await fileExists(temporary))try{await removeFile(temporary);}catch(error){if(!keptByStorage(error))throw error;}
-   if(isLeftover(temporary))temporary=entry.destination+'.'+randomUUID().slice(0,8)+'.migration-partial';
+   const fresh=isLeftover(temporary);let created=false;
+   if(fresh)temporary=entry.destination+'.'+randomUUID().slice(0,8)+'.migration-partial';
    await makeDirectory(entry.destination.slice(0,entry.destination.lastIndexOf('/')));
    const input=await openRead(entry.source);let output;
-   try{output=await openWrite(temporary);await pipeline(input,output);}finally{input.destroy();output?.destroy();}
-   await syncFile(temporary);await verify(entry,temporary);await renameFile(temporary,entry.destination);
+   try{
+    try{output=await openWrite(temporary);output.once('open',()=>{created=true;});await pipeline(input,output);}finally{input.destroy();output?.destroy();}
+    await syncFile(temporary);await verify(entry,temporary);await renameFile(temporary,entry.destination);
+   }catch(error){if(fresh&&created)await removeFile(temporary).catch(()=>{});throw error;}
   }
   await syncFile(entry.destination);await verify(entry,entry.destination);
  }

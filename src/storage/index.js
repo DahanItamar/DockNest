@@ -135,9 +135,13 @@ function notePublished(targetId,published){
 export async function storedHash(file){const hash=createHash('sha256');for await(const chunk of await openRead(file))hash.update(chunk);return hash.digest('hex');}
 export async function publishVerified(file,published,sha256){
  const temporary=isLeftover(published+'.partial')?published+'.'+randomUUID().slice(0,8)+'.partial':published+'.partial';
- await pipeline(createReadStream(file),await openWrite(temporary));await syncFile(temporary);
- if(await storedHash(temporary)!==sha256)throw new Error('Uploaded file checksum mismatch');
- await renameFile(temporary,published);
+ let created=false;
+ try{
+  const output=await openWrite(temporary);output.once('open',()=>{created=true;});
+  await pipeline(createReadStream(file),output);await syncFile(temporary);
+  if(await storedHash(temporary)!==sha256)throw new Error('Uploaded file checksum mismatch');
+  await renameFile(temporary,published);
+ }catch(error){if(created)await removeFile(temporary).catch(()=>{});throw error;}
  if(await storedHash(published)!==sha256)throw new Error('Published file checksum mismatch');
 }
 const mainOnly=' AND id NOT IN (SELECT backup_id FROM backup_main_removed)';

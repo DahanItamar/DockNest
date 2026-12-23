@@ -68,6 +68,18 @@ test('an interrupted migration into an append-only destination resumes beside th
   assert.ok(leftovers(target).some(item=>item.path==='sftp:storage:'+partial),'it is listed as a leftover');
  }finally{recordWriteMode(target,'normal','test');}
 });
+test('a migration that fails under a fresh name removes its own file, or lists it when the storage keeps it, and shows the first error',async()=>{
+ const {recordLeftovers,forgetLeftovers,leftovers,recordWriteMode}=await import('../src/storage/write-mode.js');
+ archive('fresh');const entry=migrationPlan()[0],listed=entry.destination+'.migration-partial',path=file=>file.slice('sftp:storage:'.length),partials=()=>[...fixture.files.keys()].filter(file=>file.startsWith(path(entry.destination)));
+ recordLeftovers(target,[listed]);fixture.faults.rename=true;
+ try{
+  await assert.rejects(migrateStorage(),/Failure/);assert.deepEqual(partials(),[]);
+  recordWriteMode(target,'append-only','test');
+  await assert.rejects(migrateStorage(),/Failure/);assert.equal(partials().length,1);
+  assert.ok(leftovers(target).some(item=>path(item.path)===partials()[0]));
+ }finally{fixture.faults.rename=false;recordWriteMode(target,'normal','test');}
+ try{assert.equal((await migrateStorage()).migrated,1);}finally{forgetLeftovers(leftovers(target).map(item=>item.path));}
+});
 test('a migration never writes to a partial name that the storage test still has to delete',async()=>{
  const {recordLeftovers,forgetLeftovers}=await import('../src/storage/write-mode.js');
  archive('listed');const partial=migrationPlan()[0].destination+'.migration-partial';
