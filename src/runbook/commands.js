@@ -65,9 +65,10 @@ const OWNER = pythonFunction('owner', [
 const composeIn = (from, engine) => pythonFunction('compose', [
   'import json, os, sys',
   `value = json.load(open("${from}/manifest.json"))`,
-  'saved, used, found = value["configurationFiles"], [], []',
+  'saved, used, found, projects = value["configurationFiles"], [], [], set()',
   'for item in value["containers"]:',
   '    labels = item["Config"].get("Labels") or {}',
+  '    projects.add(labels.get("com.docker.compose.project") or "none")',
   '    folder = labels.get("com.docker.compose.project.working_dir") or "/"',
   '    names = labels.get("com.docker.compose.project.config_files") or ""',
   '    for name in names.split(","):',
@@ -84,10 +85,19 @@ const composeIn = (from, engine) => pythonFunction('compose', [
   '          "Put back what is missing, then run compose up with those files.",',
   '          sep="\\n", file=sys.stderr)',
   '    sys.exit(1)',
+  'if len(projects) != 1 or "none" in projects:',
+  '    print("This backup does not prove which Compose project the app belongs to.",',
+  '          "Recorded: " + ", ".join(sorted(projects)),',
+  '          "Its volumes and networks carry the project name.",',
+  '          "Run compose up with -p and the right name.",',
+  '          sep="\\n", file=sys.stderr)',
+  '    sys.exit(1)',
+  'project = projects.pop()',
   'os.chdir(os.path.dirname(found[0]))',
   'files = [part for file in found for part in ("-f", file)]',
-  `os.execvp("${engine}", ["${engine}", "compose", *files, *sys.argv[1:]])`,
+  `os.execvp("${engine}", ["${engine}", "compose", "-p", project, *files, *sys.argv[1:]])`,
 ]);
+export const mountCommand = folder => [command('mkdir', '-p', folder), command('mount', '-o', 'ro', PLACEHOLDERS.folderDevice, folder)].join('\n');
 export const engineOf = ({ runtime }) => (runtime?.engine === 'podman' ? { command: 'podman', name: 'Podman' } : { command: 'docker', name: 'Docker' });
 
 export function revealer({ addresses = false, logins = false } = {}) {
@@ -169,7 +179,7 @@ const rcloneInstall = () => ({
 export function reach(storage, reveal) {
   if (storage.mode === 'sftp') return trusted(storage, reveal);
   if (storage.mode === 'folder') return [
-    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server. Mount it read-only, so the folder DockNest used is at ${folderMount(storage)} and nothing on it can change. Replace ${PLACEHOLDERS.folderDevice} with the disk or share. If that folder is inside the disk, mount the disk somewhere else, then bind that folder to ${folderMount(storage)} with mount --bind -o ro. For a network share, add its type: -t nfs for an NFS share (server:/folder), or -t cifs for an SMB share (//server/share) with -o ro,username=${PLACEHOLDERS.storageUser}, and it asks for the password.`, command: [command('mkdir', '-p', folderMount(storage)), command('mount', '-o', 'ro', PLACEHOLDERS.folderDevice, folderMount(storage))].join('\n') },
+    { text: `Connect the disk or network share behind the local folder ${storage.name} to this server. Mount it read-only, so the folder DockNest used is at ${folderMount(storage)} and nothing on it can change. Replace ${PLACEHOLDERS.folderDevice} with the disk or share. If that folder is inside the disk, mount the disk somewhere else, then bind that folder to ${folderMount(storage)} with mount --bind -o ro. For a network share, add its type: -t nfs for an NFS share (server:/folder), or -t cifs for an SMB share (//server/share) with -o ro,username=${PLACEHOLDERS.storageUser}, and it asks for the password.`, command: mountCommand(folderMount(storage)) },
     { text: `Check that it is the right disk. This lists the backup folder of ${storage.name}.`, command: storageCheckCommand(storage, reveal) },
   ];
   if (storage.mode === 'rclone') return [
@@ -261,7 +271,11 @@ export function restoreCommands({ app, backup, storages, reveal }) {
 }
 
 const owners = (kind, own, first) => `${kind} ${own} becomes 0, ${kind} ${first} becomes 1, ${kind} ${first + 1} becomes 2 and so on`;
-const ownerSteps = backup => (backup.runtime?.rootless ? [{ text: `This app ran in rootless ${engineOf(backup).name}, and these steps run it as root. Change the owner of every file in the data folders and volumes above before you start the app: ${owners('user', backup.idMap.uid, backup.idMap.subuid[0])}; ${owners('group', backup.idMap.gid, backup.idMap.subgid[0])}.` }] : []);
+const ownerSteps = ({ runtime, idMap }) => {
+  if (!runtime?.rootless) return [];
+  const [uid, gid, firstUser, firstGroup] = [idMap?.uid, idMap?.gid, idMap?.subuid?.[0], idMap?.subgid?.[0]], known = [uid, gid, firstUser, firstGroup].every(Number.isInteger);
+  return [{ text: `This app ran in rootless ${engineOf({ runtime }).name}, and these steps run it as root. ${known ? `Change the owner of every file in the data folders and volumes above before you start the app: ${owners('user', uid, firstUser)}; ${owners('group', gid, firstGroup)}.` : 'This backup does not record the owner numbers, so this guide cannot say how to change them. Do not start the app before the owners of the files in the data folders and volumes above are corrected.'}` }];
+};
 const settingsStep = (app, from) => ({
   text: `${app.composeFiles?.length ? 'Put the Compose files back.' : `Put the ${app.kind === 'static' ? 'nginx settings' : 'settings files'} back, if this backup holds any.`} Each one goes where the backup recorded it. Files already there are kept.`,
   command: [
@@ -286,8 +300,8 @@ function startStep(app, backup, from) {
   const tags = backup.containers.map(container => container.image), unique = image => tags.filter(tag => tag === image).length === 1;
   if (app.composeFiles?.length) {
     const image = (container, index) => (unique(container.image) ? field('snapshotImages', index) : field('containers', index, 'Image'));
-    const tagging = backup.chain ? [] : [fieldIn(from), ...backup.containers.map((container, index) => command(engine.command, 'tag', join(image(container, index)), container.image))];
-    return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}`, command: [...tagging, composeIn(from, engine.command), command('compose', 'up', '-d')].join('\n') };
+    const tagging = backup.containers.flatMap((container, index) => (/@|^(sha256:)?[a-f0-9]{64}$/.test(container.image) ? [] : [command(engine.command, 'tag', join(image(container, index)), container.image, raw('&&'))]));
+    return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}${backup.chain ? placing(backup, from, engine) : ''} If a Compose file sets pull_policy: always, remove that setting first, so that the saved image is used.`, command: [fieldIn(from), composeIn(from, engine.command), ...tagging, command('compose', 'up', '-d')].join('\n') };
   }
   const creates = backup.containers.map((container, index) => [engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
     ...container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
@@ -297,13 +311,13 @@ function startStep(app, backup, from) {
 }
 
 const creatable = ({ name, image, mounts }) => Boolean(name && image) && mounts.every(mount => mount.type === 'tmpfs' || (restorable(mount) && mount.destination));
+const placing = ({ containers }, from, engine) => (containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '');
 function chainStart({ containers }, from, engine, creates, starts) {
   if (!containers.length || !containers.every(creatable)) return { text: `This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in ${from}/manifest.json, and follow ${from}/restore-guide.md.` };
   const volumes = containers.flatMap((container, index) => container.mounts.flatMap((mount, position) => (mount.type === 'volume' ? [[engine.command, 'volume', 'inspect', join(field('containers', index, 'Mounts', position, 'Name')), raw('>'), '/dev/null']] : [])));
-  const place = containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '';
   return {
-    text: `Create the container from its saved snapshot and start it.${place} Its environment values are in the snapshot, and under Config, Env in ${from}/manifest.json. Keep that file private. Ports and networks are set as the expert guide in the package says.`,
-    command: [fieldIn(from), command(...[...volumes, ...creates, ...starts].flatMap((words, index) => (index ? [raw('&&'), ...words] : words)), raw('||'), 'echo', 'The app was not started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container.')].join('\n'),
+    text: `Create the container from its saved snapshot and start it.${placing({ containers }, from, engine)} Its environment values are in the snapshot, and under Config, Env in ${from}/manifest.json. Keep that file private. Ports and networks are set as the expert guide in the package says.`,
+    command: [fieldIn(from), command(...[...volumes, ...creates, ...starts].flatMap((words, index) => (index ? [raw('&&'), ...words] : words)), raw('||'), 'echo', `The app was not fully started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container. If this step created a container, stop it and remove it with ${engine.command} rm before you run the step again. Remove only that container, never its volumes.`)].join('\n'),
   };
 }
 
@@ -319,7 +333,7 @@ export const CHECKED_ENGINES = Object.freeze([...Object.keys(ENGINE_CHECKS), 'sq
 export function checkCommands({ app }) {
   const lines = [], engine = engineOf(app).command;
   if (app.kind === 'static') lines.push(command('nginx', '-t'));
-  else if (app.composeFiles?.length) lines.push(command('cd', path.posix.dirname(app.composeFiles[0]), raw('&&'), engine, 'compose', composeArgs(app.composeFiles), 'ps'));
+  else if (app.composeFiles?.length) lines.push('project="$(', command(engine, 'container', 'inspect', '-f', '{{index .Config.Labels "com.docker.compose.project"}}', app.containers, raw('|'), 'sort', '-u'), ')"', command('test', '-n', raw('"$project"'), raw('&&'), 'cd', path.posix.dirname(app.composeFiles[0]), raw('&&'), engine, 'compose', '-p', raw('"$project"'), composeArgs(app.composeFiles), 'ps'));
   else for (const container of app.containers ?? []) lines.push(command(engine, 'ps', '--filter', `name=^${container}$`));
   for (const service of app.services ?? []) {
     if (ENGINE_CHECKS[service.engine]) lines.push(ENGINE_CHECKS[service.engine](engine, service.container));

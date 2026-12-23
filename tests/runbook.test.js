@@ -23,6 +23,7 @@ const { splitEmergencyKit } = await import('../src/emergency/keys.js');
 const { noteInventoryChange } = await import('../src/runbook/state.js');
 const { loadInventory } = await import('../src/runbook/inventory.js');
 const { buildGuide, restoreOrder } = await import('../src/runbook/guide.js');
+const { guidePdf } = await import('../src/runbook/render.js');
 const { guideCopies, COPY_OPTIONS } = await import('../src/runbook/copy.js');
 
 const fixture = await startSftpFixture(), target = id(), now = () => new Date().toISOString();
@@ -308,7 +309,7 @@ test('a chain uses the good file of each of its packages', async () => {
 test('storage the backup leaves out is named before the app is started', async () => {
   const siteId = site('Outside', { kind: 'docker', containers: ['outside'], domains: [] }), made = backup(siteId, [{ name: '/outside', image: 'app:1', mounts: [{ type: 'bind', destination: '/data' }] }], '2026-11-18T03:00:00.000Z');
   const manifest = JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(made.backupId).manifest), save = value => db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, ...value }), made.backupId);
-  const required = { source: '/srv/outside', path: '/srv/outside/media', reason: 'Kept on the NAS', requiredForRestore: true }, cache = { source: '/srv/outside', path: '/srv/outside/cache', reason: 'Can be made again' };
+  const place = appId => `/var/lib/docker-backup-manager/external-restore/${appId.slice(0, 8)}/1`, required = { source: '/srv/outside', path: '/srv/outside/media', reason: 'Kept on the NAS', requiredForRestore: true }, cache = { source: '/srv/outside', path: '/srv/outside/cache', reason: 'Can be made again' };
   save({ excludedPaths: [required, cache] });
   let page = await pageOf(siteId), texts = page.restore.independent.map(item => item.text);
   assert.deepEqual(texts.slice(-3), [
@@ -317,12 +318,34 @@ test('storage the backup leaves out is named before the app is started', async (
     'Create the container from its saved snapshot and start it. Ports and networks are set as the expert guide in the package says.',
   ]);
   assert.deepEqual(page.restore.steps.slice(2, 6), [
-    { text: 'As root on the server you restore to, mount the content of /srv/outside/media read-only at /var/lib/docker-backup-manager/external-restore/1. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there.', command: "mkdir -p /var/lib/docker-backup-manager/external-restore/1\nmount -o ro '<disk-or-share>' /var/lib/docker-backup-manager/external-restore/1" },
+    { text: `As root on the server you restore to, mount the content of /srv/outside/media read-only at ${place(siteId)}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there. Add the mount to /etc/fstab too, with the option nofail, so that it is there after a restart. Without nofail, a wrong line can stop the server from booting.`, command: page.restore.steps[2].command },
     'Open Backups and choose the newest backup.',
     { text: 'Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.', command: page.restore.steps[4].command, wrap: true },
     'Type the app name and choose Confirm restore. If DockNest still refuses, use the steps without DockNest below.',
   ]);
-  assert.deepEqual(JSON.parse(page.restore.steps[4].command), { externalReadOnly: [{ capturedPath: '/srv/outside/media', source: '/var/lib/docker-backup-manager/external-restore/1' }] });
+  assert.deepEqual(JSON.parse(page.restore.steps[4].command), { externalReadOnly: [{ capturedPath: '/srv/outside/media', source: place(siteId) }] });
+  assert.equal(page.restore.steps[2].command.replaceAll("'\\\n'", '').replaceAll(' \\\n  ', ' ').replaceAll("'", ''), `mkdir -p ${place(siteId)}\nmount -o ro <disk-or-share> ${place(siteId)}`);
+  const twin = site('Outside', { kind: 'docker', containers: ['twin'], domains: [] }), odd = site('../חנות של "דנה" $(x)', { kind: 'docker', containers: ['odd'], domains: [] });
+  for (const other of [twin, odd]) db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, excludedPaths: [required] }), backup(other, [{ name: '/other', image: 'app:1', mounts: [] }], '2026-11-18T03:00:00.000Z').backupId);
+  const sources = await Promise.all([siteId, twin, odd].map(async appId => JSON.parse((await pageOf(appId)).restore.steps[4].command).externalReadOnly[0].source));
+  assert.equal(sources[1], place(twin));
+  assert.equal(new Set(sources).size, 3, 'two apps never share a folder');
+  for (const source of sources) assert.match(source, /^\/var\/lib\/docker-backup-manager\/external-restore\/[a-zA-Z0-9_-]+\/1$/);
+  retire(twin); retire(odd);
+  const inventory = loadInventory(), own = inventory.apps.find(item => item.id === siteId), near = { ...own, id: siteId.slice(0, 12) + 'x'.repeat(24) };
+  const close = buildGuide({ ...inventory, apps: [...inventory.apps, near] }, { appIds: [siteId, near.id], version: '3.0.0' }).apps.map(item => JSON.parse(item.restore.steps[4].command).externalReadOnly[0].source.split('/').at(-2));
+  assert.deepEqual(close, [siteId.slice(0, 13), near.id.slice(0, 13)], 'two apps whose ids start alike get longer folders');
+  const mapping = async paths => {
+    save({ excludedPaths: paths.map(path => ({ ...required, path })) });
+    const lines = readLines(guidePdf(loadInventory(), { appIds: [siteId] })).map(line => line.text.trim()), from = lines.findIndex((line, index) => line === '{' && lines[index + 1].startsWith('"externalReadOnly"')), to = lines.indexOf('}', lines.indexOf(']', from));
+    return { lines: lines.slice(from, to + 1), text: (await pageOf(siteId)).restore.steps.find(item => item.wrap).text };
+  };
+  const long = ['/srv/docker/volumes/family-photos/library/originals-2019-to-2026/raw', '/srv/docker/volumes/family-photos/library/thumbnails'], whole = await mapping(long);
+  assert.deepEqual(JSON.parse(whole.lines.join('\n')), { externalReadOnly: long.map((capturedPath, index) => ({ capturedPath, source: place(siteId).replace(/1$/, index + 1) })) }, 'the text of the PDF can be pasted');
+  assert.doesNotMatch(whole.text, /join/);
+  const wider = await mapping(['/srv/' + 'long-folder-name/'.repeat(12) + 'media']);
+  assert.match(wider.text, /If the PDF shows a path on more than one line, join it again without spaces\.$/);
+  save({ excludedPaths: [required, cache] });
   assert.match(await readFile(new URL('../remote/helper/restore.py', import.meta.url), 'utf8'), /^EXTERNAL_RESTORE_ROOT=pathlib\.Path\('\/var\/lib\/docker-backup-manager\/external-restore'\)$/m);
   assert.ok((await pageOf(siteId, { include: { commands: false } })).restore.steps.every(item => !item.command));
   assert.ok(readText((await pdf({ apps: [siteId] })).bytes).includes('Do not start the app before they are there.'));
