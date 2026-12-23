@@ -176,6 +176,101 @@ try{
  }
 
  {
+  const collapsed=page=>page.locator('.map-gcollapsed').count(),canvas=page=>page.locator('.map-canvas').evaluate(e=>e.style.transform);
+  const layerIs=(page,name)=>page.getByRole('radio',{name}).isChecked(),done=page=>page.getByRole('button',{name:'Done',exact:true});
+  const box=page=>page.getByRole('combobox',{name:'Find on the map'});
+  const find=async(page,text)=>{await page.keyboard.press('/');await box(page).fill(text);await page.keyboard.press('Enter');await page.waitForTimeout(200)};
+  const leave=async page=>{await panel(page).getByRole('button',{name:'Close'}).click();await panel(page).waitFor({state:'detached'});await page.waitForTimeout(200)};
+  const pick=(page,name)=>rowsOf(panel(page),'Apps').filter({has:page.getByText(name,{exact:true})}).getByRole('button').click();
+  const gone=async page=>{await page.getByRole('button',{name:/refresh/i}).first().click();await page.waitForFunction(()=>[...document.querySelectorAll('.map-live')].some(e=>e.textContent==='atlas was removed.'))};
+  const together=async(name,run)=>{
+   const fleetNow=[...servers],apps=sites(),{context,page}=await open(route=>reply(route.request().url().includes('kind=storage')?views.storage:route.request().url().endsWith('id=b')?views.serverB:views.server)(route),{servers:fleetNow,sites:apps});
+   await page.getByRole('button',{name:'Group menu for Media'}).click();await page.getByRole('menuitem',{name:'Collapse group'}).click();await page.locator('.map-gcollapsed').waitFor();await page.waitForTimeout(200);
+   const stored=()=>page.evaluate(()=>JSON.stringify(Object.entries(localStorage).sort())),kept=await stored(),at=await canvas(page);
+   const drop=()=>{fleetNow.splice(0,1);apps.splice(0,apps.length,...apps.filter(app=>app.serverId!=='a'))};
+   try{await run({page,drop,same:async()=>{assert.equal(await collapsed(page),1,'the group is closed again');assert.equal(await layerIs(page,'Apps'),true,'the layer is back');assert.equal(await canvas(page),at,'the position is back');assert.equal(await stored(),kept,'nothing is saved')}})}
+   catch(error){error.message=name+': '+error.message;throw error}
+   await context.close();
+  };
+
+  await together('a row opens an app in a closed group',async({page,same})=>{
+   await down(page);await pick(page,'Photos');await title(page,'Photos');await page.waitForTimeout(200);
+   assert.equal(await collapsed(page),0,'the group is open while you look');
+   const app=await node(page,'site:'+ids.photos).boundingBox(),side=await panel(page).boundingBox(),area=await page.locator('.map-viewport').boundingBox();
+   assert.ok(app.x>=area.x&&app.x+app.width<=side.x&&app.y>=area.y&&app.y+app.height<=area.y+area.height,'the app is in view beside the panel');
+   await leave(page);await same();
+   assert.equal(await page.evaluate(()=>document.activeElement!==document.body),true,'the focus is not lost');
+  });
+  await together('a row opens a domain on another layer',async({page,same})=>{
+   await down(page);await panel(page).getByRole('button',{name:/shop\.example\.invalid/}).click();await title(page,'shop.example.invalid');
+   assert.equal(await layerIs(page,'Domains'),true);assert.equal(await node(page,'domain:shop.example.invalid').count(),1);
+   await page.keyboard.press('Escape');await panel(page).waitFor({state:'detached'});await page.waitForTimeout(200);await same();
+  });
+  await together('a row that is already in view changes nothing',async({page,same})=>{
+   await down(page);await pick(page,'Ledger');await title(page,'Ledger');await same();await leave(page);await same();
+  });
+  await together('a row outside the group filter',async({page})=>{
+   const filter=page.locator('.map-gfilter select');
+   await filter.selectOption('g-client');await down(page);await pick(page,'Ledger');await title(page,'Ledger');
+   assert.equal(await filter.inputValue(),'all');assert.equal(await node(page,'site:'+ids.ledger).count(),1);
+   await leave(page);assert.equal(await filter.inputValue(),'g-client');
+  });
+  await together('find from an opened row, then Done',async({page,same})=>{
+   await down(page);await pick(page,'Photos');await title(page,'Photos');
+   await find(page,'ledger');assert.equal(await panel(page).count(),0);
+   await done(page).click();await title(page,'If atlas goes down');await same();
+   assert.equal(await page.locator('.map-server.lit',{hasText:'atlas'}).count(),1);
+  });
+  await together('find from the view, then Done or Escape',async({page,same})=>{
+   for(const end of [()=>done(page).click(),()=>page.keyboard.press('Escape')]){
+    await down(page);await find(page,'photos');assert.equal(await panel(page).count(),0);assert.equal(await collapsed(page),0);
+    await end();await title(page,'If atlas goes down');await same();await leave(page);await same();
+   }
+  });
+  await together('the view during a temporary view, Done first',async({page,same})=>{
+   await find(page,'photos');await down(page);await title(page,'If atlas goes down');assert.equal(await collapsed(page),0);
+   await done(page).click();await page.waitForTimeout(200);await title(page,'If atlas goes down');await same();
+   assert.equal(await box(page).count(),0);await leave(page);await same();
+  });
+  await together('the view during a temporary view, Close first',async({page,same})=>{
+   await find(page,'photos');await down(page);await title(page,'If atlas goes down');
+   await leave(page);assert.equal(await collapsed(page),0,'the temporary view stays');
+   await done(page).click();await page.waitForTimeout(200);await same();assert.equal(await panel(page).count(),0);
+  });
+  await together('a row during a temporary view',async({page,same})=>{
+   await find(page,'photos');await down(page);await pick(page,'Ledger');await title(page,'Ledger');
+   assert.equal(await box(page).count(),0,'one thing at a time');assert.equal(await page.locator('.map-site.found',{hasText:'Ledger'}).count(),1);
+   await leave(page);await same();
+  });
+  await together('a found storage, its details, the view and its server',async({page,same})=>{
+   await find(page,'main s3');assert.equal(await layerIs(page,'Backups'),true);
+   await page.getByRole('button',{name:'Open details'}).click();await link(panel(page)).click();await title(page,'If Main S3 goes down');
+   assert.equal(await layerIs(page,'Backups'),true,'the layer stays while you look');
+   await panel(page).getByRole('button',{name:'See what losing that server means'}).click();await title(page,'If boreas goes down');
+   await leave(page);await same();
+  });
+  await together('the server is removed while its view is open',async({page,drop})=>{
+   await down(page);await title(page,'If atlas goes down');drop();await gone(page);
+   assert.equal(await panel(page).count(),0);
+   assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.map-root,header')),true,'the focus is not lost');
+   await down(page,'server:b');await title(page,'If boreas goes down');
+  });
+  await together('the server is removed during a temporary view',async({page,drop})=>{
+   await find(page,'blog');await down(page);await title(page,'If atlas goes down');drop();await gone(page);
+   assert.equal(await panel(page).count(),0);await done(page).click();await box(page).waitFor({state:'detached'});assert.equal(await panel(page).count(),0);
+  });
+  await together('a found server is removed while its view is open',async({page,drop})=>{
+   await find(page,'atlas');await page.getByRole('button',{name:'Open details'}).click();await link(panel(page)).click();await title(page,'If atlas goes down');
+   drop();await gone(page);assert.equal(await panel(page).count(),0);assert.equal(await done(page).count(),0);
+  });
+  await together('a server is removed after find closed its view',async({page,drop})=>{
+   await down(page);await title(page,'If atlas goes down');await find(page,'blog');drop();
+   await page.getByRole('button',{name:/refresh/i}).first().click();await node(page,'server:a').waitFor({state:'detached'});
+   await done(page).click();await page.waitForTimeout(200);assert.equal(await panel(page).count(),0,'a removed server does not come back');
+  });
+ }
+
+ {
   const {context,page}=await open(reply(views.operator),{role:'operator'});
   await down(page);
   await panel(page).getByText('This depends on the recovery kit. Ask an administrator.').first().waitFor();

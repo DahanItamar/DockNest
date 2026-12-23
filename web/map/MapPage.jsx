@@ -222,6 +222,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(type==='group')return !groupData||groupList.some(g=>g.id===id&&g.siteIds.some(x=>byId.sites[x]));
   return type==='docknest';
  };
+ const panelThere=p=>stillThere(p.scope||p.kind,p.id);
  const applyNow=useRef(null);
  function restoreView(){
   wantFocus.current=null;
@@ -235,10 +236,10 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
  function endFind({focus=true,reopen=true}={}){
   const held=finder?.held||peek?.before.held;
   setFinder(null);restoreView();
-  const open=panel&&stillThere(panel.kind,panel.id);
+  const open=panel&&panelThere(panel);
   if(panel&&!open){setPanel(null);setGhost(null)}
   if(reopen&&!narrow&&held&&!open){
-   if(held.panel&&stillThere(held.panel.kind,held.panel.id))setPanel(held.panel);
+   if(held.panel&&panelThere(held.panel))setPanel(held.panel);
    const key=held.sel?.type==='node'?held.sel.key:'',at=key.indexOf(':');
    setSel(!key||stillThere(key.slice(0,at),key.slice(at+1))?held.sel:null);
   }
@@ -270,6 +271,16 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   const el=nodeEl(nodeKey(item))||view.current;
   keepNote(()=>{setFinder(null);setPeek(p=>detailsPeek(p,true));openPanel(panelOf(item),el)});
  }
+ function openRow(item,panelId=item.id){
+  const next={...panelOf(item),id:panelId},change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
+  if(narrow||!stillThere(item.type,item.id)||(!peek&&!changesView(change))){openPanel(next,opener.current);return}
+  keepNote(()=>{
+   setFinder(null);
+   setPeek(p=>detailsPeek(openPeek(p,{item,change,panned:userPanned(),before:{t,mode:mode.current,sel:null,held:{panel,sel}}}),true));
+   mode.current='user';openPanel(next,opener.current);
+  });
+ }
+ const openDomainRow=name=>openRow({type:'domain',id:domLayout.find(n=>n.id===name||n.aliases.includes(name))?.id||name,name},name);
  function phonePick(item){
   if(item.type!=='group'){openPanel(panelOf(item),findInput.current);return}
   const change=peekFor(item,{layer:baseLayer,view:gvSaved,siteGroup});
@@ -300,6 +311,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(!peek||stillThere(peek.item.type,peek.item.id))return;
   const name=peek.item.name;endFind();setNote(name+' was removed.');
  },[peek,byId,targets,canAlert,alerts.nodes,dom.view,domLayout,groupData,groupList]);
+ useEffect(()=>{
+  if(panel?.kind!=='down'||panelThere(panel))return;
+  setPanel(p=>p===panel?null:p);setNote(panel.name+' was removed.');
+  setTimeout(()=>{if(document.activeElement===document.body)view.current?.focus()},0);
+ },[panel,byId,targets]);
  const changing=canMove&&!!edit,pending=edit&&edit.targetId?edit:null,unconnected=edit&&!edit.targetId?edit:null;
  const siteChecks=checks[drag?.id]||{};
  function precheck(siteId){
@@ -497,11 +513,11 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   useEffect(()=>{if(!note)return;const id=setTimeout(()=>setNote(''),6000);return()=>clearTimeout(id)},[note]);
  useLayoutEffect(()=>{if(narrow||!servers.length)return;size();window.addEventListener('resize',size);return()=>window.removeEventListener('resize',size)},[narrow,size,servers.length,note,!!strip,!!edit,layer,groupsFailed]);
  useLayoutEffect(()=>{
-  const el=view.current;if(!el||!peek||peek.details||peek.exporting||narrow)return;
+  const el=view.current;if(!el||!peek||(peek.details&&spot.current?.n===peek.n)||peek.exporting||narrow)return;
   if(spot.current&&spot.current.n===peek.n&&(spot.current.t!==tNow.current||peek.moved))return;
   const node=peek.key?target.keys[peek.key]:target.frames.find(f=>f.id===peek.groupId);if(!node)return;
-  const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0;
-  const k=clamp(tNow.current.k,FIT_MIN,1),next={k,x:left+(el.clientWidth-left)/2-(node.x+node.w/2)*k,y:el.clientHeight/2-(node.y+node.h/2)*k};
+  const box=findBox.current,beside=box?box.offsetLeft+box.offsetWidth+16:0,left=el.clientWidth-beside>=200?beside:0,right=peek.details?document.querySelector('.map-panel')?.offsetLeft??el.clientWidth:el.clientWidth;
+  const k=clamp(tNow.current.k,FIT_MIN,1),next={k,x:left+(right-left)/2-(node.x+node.w/2)*k,y:el.clientHeight/2-(node.y+node.h/2)*k};
   spot.current={n:peek.n,t:next};tNow.current=next;setT(next);
  },[peek,target,viewH,narrow]);
  useEffect(()=>{
@@ -696,7 +712,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const sv=byId.servers[panel.id],c=sv.capabilities||{},mine=sites.filter(x=>x.serverId===sv.id).length,free=bytes(c.freeBytes);
    const nginx=c.nginx===undefined?undefined:(c.nginx?.installed??!!c.nginx),certbot=c.certbot===undefined?undefined:(c.certbot?.installed??!!c.certbot);
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={sv.name} icon={<IconServer size={20} stroke={1.5} aria-hidden="true"/>} sub={<>{serverStatus(sv)}{c.nas?.kind&&<NasLabel kind={c.nas.kind}/>}</>} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenServer?.(sv)}>Open server</button>}>
-    {canDomains&&<DownEntry onOpen={()=>openPanel({kind:'down',scope:'server',id:sv.id},opener.current)}/>}
+    {canDomains&&<DownEntry onOpen={()=>openPanel({kind:'down',scope:'server',id:sv.id,name:sv.name},opener.current)}/>}
     {canMove&&c.nas?.kind&&<NasReadiness api={api} server={sv} onSessionExpired={onSessionExpired}/>}
     <section className="map-sec"><h3 className="map-group-title">Details</h3><Defs rows={[['Address',<Val text={sv.host} label="address"/>],['SSH','Port '+sv.port+', user '+sv.username],sv.hostKey&&['Host key',<Val text={sv.hostKey} label="host key">{String(sv.hostKey).replace(/^SHA256:/,'').slice(0,16)+'…'}</Val>],(c.os||c.osName)&&['System',c.os||c.osName],c.architecture&&['Architecture',c.architecture],!c.nas&&['Docker',c.dockerVersion||c.docker||'Not checked yet'],tool('Compose','compose',c.composeVersion===null?false:c.composeVersion,sv),tool('nginx','nginx',nginx,sv),tool('Certbot','certbot',certbot,sv),(free||c.totalBytes)&&['Disk',free?free+' free'+(c.totalBytes?' of '+bytes(c.totalBytes):''):bytes(c.totalBytes)+' total'],['Apps',String(mine)]]}/></section>
     {canMove&&running.id===sv.id&&running.list.length>0&&<section><h3 className="map-group-title">Launches</h3><ul className="map-rows">{running.list.map(x=><LaunchRow key={x.id} item={x} onOpen={e=>{opener.current=e.currentTarget;setPanel(null);setFlow({kind:'launch-open',serverId:sv.id,launchId:x.id})}}/>)}</ul></section>}
@@ -708,7 +724,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='down'){
    const storageLost=panel.scope==='storage',node=storageLost?byId.storage[panel.id]:byId.servers[panel.id];
    if(!node)return null;
-   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} sites={sites} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={id=>openPanel({kind:'site',id},opener.current)} onDomain={r=>openPanel({kind:'domain',id:r.domain},opener.current)} onServer={id=>openPanel({kind:'down',scope:'server',id},opener.current)} onClose={close}/>;
+   return <DownPanel key={panel.scope+':'+panel.id} scope={{kind:panel.scope,id:panel.id}} name={node.name} api={api} admin={canMove} narrow={narrow} sites={sites} servers={servers} domains={storageLost?[]:(dom.view?.domains||[]).filter(r=>r.serverId===panel.id)} statusOf={statusOf} unsaved={!!pending} onOpenApp={id=>openRow({type:'app',id,name:byId.sites[id].name})} onDomain={r=>openDomainRow(r.domain)} onServer={id=>openPanel({kind:'down',scope:'server',id,name:byId.servers[id].name},opener.current)} onClose={close}/>;
   }
   if(panel.kind==='docknest'&&alertsOn){
    const src={kind:'docknest',id:null,name:'DockNest'};
@@ -729,7 +745,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    const t=byId.storage[panel.id],f=storageFacts(t),here=sites.filter(x=>backupOf[x.id]===t.id),lastUp=here.map(lastBackup).filter(b=>b?.capturedAt).sort((a,b)=>String(b.capturedAt).localeCompare(String(a.capturedAt)))[0];
    return <SidePanel narrow={narrow} labelId="map-panel-title" title={t.name} onClose={close} footer={<button type="button" className="primary" onClick={()=>onOpenStorage?.(t)}>Open storage</button>}>
     <Defs rows={[['Type',t.kind==='s3'?'S3-compatible storage':t.kind==='rclone'?labelOf(t.backend):t.kind==='local'?'Local folder':'SFTP server'],['Space',f.text],['Status',storageMark(t)&&!t.needsReconnect?storageMark(t):storageReason(t)||(t.status==='connected'?'Connected':'Not checked yet')],!t.needsReconnect&&t.lastTestFailedAt&&['Test failed',when(t.lastTestFailedAt)],['Delete protection',protectionLabel(t.protection)],['Apps using it',String(here.length)],lastUp&&['Last upload',when(lastUp.capturedAt)]]}/>
-    <DownEntry onOpen={()=>openPanel({kind:'down',scope:'storage',id:t.id},opener.current)}/>
+    <DownEntry onOpen={()=>openPanel({kind:'down',scope:'storage',id:t.id,name:t.name},opener.current)}/>
     <section><h3 className="map-group-title">Backed up here</h3>{here.length?<ul className="map-plain">{here.map(x=><li key={x.id}>{x.name}</li>)}</ul>:<p className="map-caption">No apps back up here yet.</p>}</section>
    </SidePanel>;
   }
