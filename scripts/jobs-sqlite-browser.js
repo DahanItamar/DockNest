@@ -1,6 +1,7 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
+import {withBackupStates} from './backup-states-fixture.js';
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 const shots='data/jobs-sqlite-verification';await mkdir(shots,{recursive:true});
 const iso=(minutesAgo)=>new Date(Date.now()-minutesAgo*60000).toISOString();
@@ -34,7 +35,7 @@ try{
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role:'admin'},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+3600000}}));
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
  await page.route('**/api/updates/progress',r=>r.fulfill({json:{}}));
- await page.route('**/api/state',r=>r.fulfill({json:state}));
+ await page.route('**/api/state',r=>r.fulfill({json:withBackupStates(state)}));
  await page.route('**/api/servers/host/discover',r=>r.fulfill({json:{containers:names.map(name=>({name,image:name,state:'running'})),staticSites:[]}}));
  await page.route('**/api/connections',r=>r.fulfill({json:{connections:[],settings:{allowPrivateNetwork:false,operatorsManage:true,certificateDays:14},legacyChanged:false,limits:{connections:60,nodes:40,lines:200},role:'admin'}}));
  await page.route('**/api/connections/providers',r=>r.fulfill({json:{providers:[]}}));

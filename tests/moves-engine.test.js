@@ -581,6 +581,16 @@ test('a release without moves never claims or recovers move jobs (rollback safet
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE type='site-move' AND status IN ('queued','running')").get().n, 0);
 });
 
+test('the move check of an app that needs recovery asks for the review, and only a running job counts as busy', async () => {
+  const siteId = siteRow('locked-app'), job = randomUUID();
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at) VALUES(?,?,'backup','recovery_required','recovery_required',?)").run(job, siteId, at());
+  const name = db.prepare('SELECT name FROM sites WHERE id=?').get(siteId).name, locked = await preview(siteId);
+  assert.deepEqual([locked.verdict, locked.blockers[0]], ['blocked', `${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`]);
+  db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(job);
+  assert.equal((await preview(siteId)).blockers[0], `${name} is busy with another job. Try again when it finishes.`);
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(job);
+});
+
 test('a site-move job keeps both of its servers busy', () => {
   const siteId = siteRow('exclusive'), other = randomUUID();
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(other, newServer, 'other', '{}', at());
