@@ -15,6 +15,7 @@
 - Backups at the same time (Backup defaults, 1 to 4, default 1): backups on different servers run side by side. Each server runs one job at a time, so a backup, restore, move, restore test step, domain check or install on a server waits for the job already running there. A self-heal restart holds only its own app, as before. Stopping DockNest waits for every running backup. Self Backup, backup copies, the storage check and space limits run only when no backup runs, and DockNest's own maintenance waits for running jobs to finish. The Jobs page shows how many jobs run and wait, and under each waiting job the job it waits for.
 - Incremental backups (off by default, per app or for every new app in Backup defaults): a full backup, then increments that hold only the files that changed in your mounts. Every restore point still restores to a complete copy. Images are saved as before, so the saving comes from mount data. After a backup that contains folder renames, the next backup is full. See [incremental backups](incremental-backups.md).
 - Optional maintenance page, designed in a visual editor, while an app is paused. For apps behind nginx on the server, DockNest sets it up, tests it on your domain and undoes it if anything fails.
+- Maintenance you turn on yourself stays on through backups, moves and Safe Edit, and can end after a time limit (through the API for now) once the app is healthy. See [site setup](site-setup.md#turn-maintenance-on-yourself).
 
 ## Operation
 - Jobs page with transfer progress, a step timeline and plain-language error explanations.

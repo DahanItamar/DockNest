@@ -44,7 +44,7 @@ try{
  await page.getByRole('tab',{name:'Content'}).click();await page.getByRole('button',{name:'Studio pause',exact:false}).click();
  await page.getByRole('button',{name:'Save design',exact:true}).click();
  let deploy=0;await page.route('**/api/sites/site/maintenance/deploy',r=>{deploy++;assert.deepEqual(r.request().postDataJSON(),{});return r.fulfill({json:{ok:true}})});
- await page.getByRole('button',{name:'Deploy page',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance deployment requested.'}).waitFor();assert.equal(deploy,1);
+ await page.getByRole('button',{name:'Deploy page',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance page published.'}).waitFor();assert.equal(deploy,1);
  let enabled;await page.route('**/api/sites/site/maintenance',r=>{enabled=r.request().postDataJSON();return r.fulfill({json:{ok:true}})});
  await page.getByRole('button',{name:'Enable',exact:true}).click();assert.equal(enabled,undefined,'Enable still needs confirmation');
  await page.getByRole('button',{name:'Confirm change',exact:true}).click();await page.getByRole('status').filter({hasText:'Maintenance change requested.'}).waitFor();assert.deepEqual(enabled,{enabled:true});
