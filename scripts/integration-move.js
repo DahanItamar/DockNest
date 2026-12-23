@@ -99,7 +99,7 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'move-app'), 'true');
   record('A moved site backs up on its new server and keeps running');
 
-  moves.switchBack(preview.id, 'qa');
+  await moves.switchBack(preview.id, 'qa');
   await drive(preview.id, state => ['switched_back', 'recovery_required'].includes(state));
   assert.equal(moves.moveView(preview.id).engineState, 'switched_back', moves.moveView(preview.id).statusLine);
   assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}', 'move-app'), 'true unless-stopped');
@@ -144,6 +144,30 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Running}}', 'move-cancel'), 'true');
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(sites['move-cancel']).server_id, servers[0].id);
   record('Cancelling a move before the switch removes the copy, its volume and labels on the new server; the old site never stopped');
+
+  const failing = await moves.previewMove({ siteId: sites['move-cancel'], targetServerId: servers[1].id, options: {} }, 'qa');
+  assert.equal(failing.ok, true, failing.sentence);
+  const remoteStep = moves.moveTransport.remote, undoSteps = [];
+  moves.moveTransport.remote = async (server, request, options) => {
+    const result = await remoteStep(server, request, options);
+    if (request.moveId === failing.id && ['move-stop-target', 'move-resume-source', 'deploy-teardown'].includes(request.operation)) undoSteps.push(request.operation);
+    if (request.moveId === failing.id && request.operation === 'deploy-restore' && request.mode === 'live') {
+      assert.equal(await run('exec', target, 'docker', 'inspect', '--format', '{{.State.Running}}', 'move-cancel'), 'true', 'the live copy runs before it is undone');
+      undoSteps.length = 0;
+      throw Object.assign(new Error('Simulated failure after the start.'), { remoteReported: true });
+    }
+    return result;
+  };
+  try {
+    await moves.startMove(failing.id, { preflightHash: failing.preflightHash }, 'qa');
+    await drive(failing.id, state => ['completed', 'waiting', 'rolled_back', 'failed', 'recovery_required', 'cancelled'].includes(state));
+  } finally { moves.moveTransport.remote = remoteStep; }
+  assert.equal(moves.moveView(failing.id).engineState, 'rolled_back', moves.moveView(failing.id).statusLine);
+  assert.deepEqual(undoSteps.slice(0, 3), ['move-stop-target', 'move-resume-source', 'deploy-teardown']);
+  await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'move-cancel')) === 'healthy', 'The old app did not start again');
+  assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.HostConfig.RestartPolicy.Name}}', 'move-cancel'), 'unless-stopped');
+  assert.equal(await run('exec', target, 'sh', '-c', 'docker ps -aq --filter name=move-cancel; docker volume ls -q --filter name=move-cancel-data'), '');
+  record('A move that fails after its live copy started stops that copy, starts the old app again and then removes the copy');
 
   const hardenedImage = await buildHardenedImage(run, source, 'docknest-fixture:local');
   await run('exec', source, 'docker', 'run', '-d', '--name', 'move-hardened', '--restart', 'unless-stopped', '-p', '127.0.0.1:8098:8080', ...HARDENED_FLAGS, '-v', 'move-hardened-data:/site', hardenedImage);

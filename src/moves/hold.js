@@ -1,3 +1,11 @@
-const HOLDING = `site_moves hm JOIN site_move_steps hf ON hf.move_id=hm.id AND hf.step='final_sync' JOIN jobs hj ON hj.id=json_extract(hf.resources,'$.jobId') AND hj.started_at IS NOT NULL WHERE hm.state IN ('running','rolling_back') AND EXISTS(SELECT 1 FROM site_move_steps hl WHERE hl.move_id=hm.id AND hl.step IN ('deploy_final','switch_dns') AND hl.state NOT IN ('done','skipped')) AND NOT EXISTS(SELECT 1 FROM jobs hr WHERE hr.site_id=hm.site_id AND hr.status='recovery_required')`;
-export const MOVE_HELD = serverExprs => `EXISTS(SELECT 1 FROM ${HOLDING} AND (hm.target_server_id IN (${serverExprs}) OR hf.state<>'undone' AND hm.source_server_id IN (${serverExprs})))`;
-export const MOVE_HOLDS = moveExpr => `EXISTS(SELECT 1 FROM ${HOLDING} AND hm.id=${moveExpr})`;
+const DECISION_HOURS = 6;
+const step = (name, where) => `EXISTS(SELECT 1 FROM site_move_steps hs WHERE hs.move_id=hm.id AND hs.step='${name}' AND ${where})`;
+const GOING_LIVE = `(EXISTS(SELECT 1 FROM site_move_steps hf JOIN jobs hj ON hj.id=json_extract(hf.resources,'$.jobId') WHERE hf.move_id=hm.id AND hf.step='final_sync' AND hf.state<>'undone' AND hj.started_at IS NOT NULL) AND (${step('deploy_final', "hs.state<>'done'")} OR ${step('switch_dns', "hs.state NOT IN ('done','skipped')")}))`;
+const SWITCHING_BACK = `(${step('sb_stop_new', "hs.state IN ('running','done')")} AND ${step('sb_start_old', "hs.state<>'done'")})`;
+const RUNS_NOWHERE = `CASE WHEN ${step('sb_stop_new', '1')} THEN ${SWITCHING_BACK} ELSE ${GOING_LIVE} END`;
+const RECOVERY = `EXISTS(SELECT 1 FROM jobs hr WHERE hr.site_id=hm.site_id AND hr.status='recovery_required' AND COALESCE(json_extract(hr.details,'$.targetServerId'),hm.source_server_id) IN (hm.source_server_id,hm.target_server_id))`;
+const HOLDS = `hm.state IN ('running','rolling_back','switching_back') AND ${RUNS_NOWHERE} AND NOT ${RECOVERY}`;
+const HOLDS_OLD = `hm.state='recovery_required' AND hm.updated_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-${DECISION_HOURS} hours') AND ${RUNS_NOWHERE} AND NOT ${RECOVERY}`;
+export const MOVE_HELD = serverExprs => `(EXISTS(SELECT 1 FROM site_moves hm WHERE (hm.source_server_id IN (${serverExprs}) OR hm.target_server_id IN (${serverExprs})) AND ${HOLDS}) OR EXISTS(SELECT 1 FROM site_moves hm WHERE hm.source_server_id IN (${serverExprs}) AND ${HOLDS_OLD}))`;
+export const MOVE_HOLDS = moveExpr => `EXISTS(SELECT 1 FROM site_moves hm WHERE hm.id=${moveExpr} AND ${HOLDS})`;
+export const MOVE_HOLDS_OLD = moveExpr => `EXISTS(SELECT 1 FROM site_moves hm WHERE hm.id=${moveExpr} AND ${HOLDS_OLD})`;

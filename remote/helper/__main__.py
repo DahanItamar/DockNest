@@ -94,7 +94,7 @@ def discover_keys(req,containers):
     return {'keyScans':scans}
 def main(req):
     global EVENT_STREAM,CAPTURE_DIAGNOSTICS,MOVE_LOCK,MOVE_ID,SNAPSHOT_FILTER,CLEANUP_SHARED,RUNTIME
-    if req.get('operation') in CLEANUP_SHARED_OPS or req.get('operation') in LOCKED_MOVE_OPS:
+    if req.get('operation') in CLEANUP_SHARED_OPS or req.get('operation') in LOCKED_MOVE_OPS-{'move-stop-target'}:
         try:CLEANUP_SHARED=cleanup_shared()
         except ValueError:
             if str(req.get('operation','')).startswith('edit-'):return edit_cleanup_busy(req)

@@ -107,6 +107,7 @@ export function journalSafe(value, path = 'journal') {
 const indexOf = (steps, name) => steps.findIndex(step => step.step === name);
 const stateOf = (steps, name) => steps[indexOf(steps, name)]?.state;
 export const switchStarted = steps => (stateOf(steps, SWITCH_STEP) === 'skipped' ? stateOf(steps, 'deploy_final') === 'done' : ![undefined, 'pending'].includes(stateOf(steps, SWITCH_STEP)));
+export const wentLive = (move, steps) => !!move.switched_at || (stateOf(steps, SWITCH_STEP) === 'skipped' && (stateOf(steps, 'deploy_final') === 'done' || steps.some(step => step.step === 'finalize' && step.attempt > 0)));
 
 export function cancelDecision(move, steps) {
   if (move.state === 'draft') return { allowed: true, next: 'cancelled', label: 'Cancel' };
@@ -147,7 +148,7 @@ export function nextAction(move, steps, { now = new Date().toISOString() } = {})
   if (move.state === 'retention_expired' || move.state === 'switching_back') return { type: 'none' };
   const running = steps.find(step => step.state === 'running');
   if (move.state === 'rolling_back') {
-    if (steps.some(step => step.step === SWITCH_STEP && step.state === 'done')) return { type: 'transition', to: 'recovery_required' };
+    if (wentLive(move, steps) || stateOf(steps, SWITCH_STEP) === 'done') return { type: 'transition', to: 'recovery_required' };
     if (running) return { type: 'recover', step: running.step };
     if (steps.some(step => step.state === 'undo_failed')) return { type: 'transition', to: 'recovery_required' };
     const [first] = rollbackPlan(move, steps);

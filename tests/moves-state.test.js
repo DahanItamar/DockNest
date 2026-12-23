@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import {
   MOVE_STATES, TERMINAL_STATES, TRANSITIONS, STEP_NAMES, canTransition, assertTransition, isActive, planSteps, initialSteps,
   beginStep, completeStep, failStep, skipStep, undoneStep, undoFailedStep, retryStep, retryUndo, journalSafe, cancelDecision,
-  rollbackPlan, recoverStep, nextAction, answerGate, applyTransition, MoveStateError,
+  rollbackPlan, recoverStep, nextAction, answerGate, applyTransition, wentLive, MoveStateError,
 } from '../src/moves/state.js';
 import { siteMovesSchema } from '../src/migrations.js';
 
@@ -200,4 +200,16 @@ test('owner-driven and terminal states never act on their own', () => {
 test('the state module has no I/O imports', async () => {
   const source = await readFile(new URL('../src/moves/state.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /^import /m);
+});
+
+test('a move without a domain has gone live once its copy runs; it is never rolled back after that', () => {
+  const step = (name, state, attempt = 1) => ({ step: name, state, attempt, resources: {}, result: {} });
+  const steps = (live, finalize) => [step('final_sync', 'done'), step('deploy_final', live), step('switch_dns', 'skipped', 0), step('verify_dns', 'skipped', 0), step('certificate', 'skipped', 0), step('finalize', finalize, finalize === 'pending' ? 0 : 1)];
+  assert.equal(wentLive({}, steps('failed', 'pending')), false);
+  assert.equal(wentLive({}, steps('done', 'pending')), true);
+  assert.equal(wentLive({}, steps('undo_failed', 'failed')), true, 'an Undo that 3.0.11 tried after the finish failed');
+  assert.equal(wentLive({ switched_at: '2026-12-01T00:00:00.000Z' }, []), true);
+  const rolling = { state: 'rolling_back', options: { dnsMode: 'manual' } };
+  assert.deepEqual(nextAction(rolling, steps('done', 'failed')), { type: 'transition', to: 'recovery_required' });
+  assert.equal(nextAction(rolling, steps('failed', 'pending')).undo, 'resume-source');
 });

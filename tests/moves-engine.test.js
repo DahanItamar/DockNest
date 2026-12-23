@@ -299,7 +299,7 @@ test('switch back within the 7 days: the new copy stops, the old copy starts, th
   assert.equal((await started.json()).state, 'switching_back');
   calls.length = 0; await drive(20);
   assert.equal(engineState(moveId), 'switched_back');
-  assert.deepEqual(calls.filter(call => call.operation.startsWith('move-')).map(call => [call.server, call.operation]), [['new-srv', 'move-stop-target'], ['old-srv', 'move-unretire-source']]);
+  assert.deepEqual(calls.filter(call => call.operation.startsWith('move-')).map(call => [call.server, call.operation]), [['old-srv', 'move-lock-status'], ['new-srv', 'move-stop-target'], ['old-srv', 'move-unretire-source']]);
   assert.ok(!calls.some(call => ['deploy-teardown', 'move-remove-old'].includes(call.operation)), 'switching back deletes nothing');
   assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, oldServer);
   const back = await (await admin('/moves/' + moveId)).json();

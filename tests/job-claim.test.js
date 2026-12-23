@@ -11,7 +11,7 @@ await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'))
 await mkdir(process.env.BACKUP_DIR, { recursive: true });
 const { db } = await import('../src/db.js');
 const { claimJob } = await import('../src/engine.js');
-const { claimInstall } = await import('../src/installs.js');
+const { claimInstall, serverBusy } = await import('../src/installs.js');
 const { claimLaunch } = await import('../src/launches/claim.js');
 const { runWorkerLoop } = await import('../src/worker-loop.js');
 const { parallelJobs, saveParallelJobs } = await import('../src/parallel-jobs.js');
@@ -69,6 +69,27 @@ test('a running install occupies its server for site jobs, and a running test st
     assert.equal(claimInstall(), undefined, `${status} holds the server for an install`);
     assert.equal(claimLaunch(), null, `${status} holds the server for a launch step`);
   }
+});
+
+test('a queued install or launch waits while a changed app is being checked, also between two checks', () => {
+  reset();
+  const server = serverRow('checked'), siteId = siteRow(server, 'checked'), editId = randomUUID();
+  const poll = job(siteId, 'edit_queued', 'site-edit', { editId });
+  db.prepare("INSERT INTO site_edits(id,site_id,server_id,state,changes,progress,time_limit_seconds,data_rollback,created_by,created_at) VALUES(?,?,?,'checking','{}',?,300,0,'admin',?)").run(editId, siteId, server, JSON.stringify({ applyStarted: true }), at());
+  assert.equal(serverBusy(server), true, 'a new install is refused while the change is unfinished');
+  const waiting = install(server); launch(server);
+  for (const status of ['edit_queued', 'edit_waiting']) {
+    db.prepare('UPDATE jobs SET status=? WHERE id=?').run(status, poll);
+    assert.equal(claimInstall(), undefined, `${status}: no install starts`);
+    assert.equal(claimLaunch(), null, `${status}: no launch step starts`);
+  }
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(poll);
+  db.prepare("UPDATE site_edits SET result='applied',state='done',finished_at=? WHERE id=?").run(at(), editId);
+  assert.equal(claimInstall()?.id, waiting);
+  reset();
+  assert.equal(serverBusy(server), false);
+  launch(server);
+  assert.equal(claimLaunch()?.serverId, server);
 });
 
 test('a restart holds only its own app, as in 3.0.10: another app on the same server still backs up', () => {

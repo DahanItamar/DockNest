@@ -908,18 +908,27 @@ def move_test(req):
         result['http']={'port':int(http['port']),'status':status,'ok':status is not None and status<400 and b'dbm-maintenance-v1' not in body}
         if not result['http']['ok']:raise ValueError('The copy did not answer for %s (HTTP %s).'%(http['host'],status if status is not None else 'no response'))
     emit(result=result)
+def restore_policies(retired):
+    for c in retired.get('containers',[]):
+        policy=c.get('restartPolicy') if c.get('restartPolicy') in ['no','always','unless-stopped','on-failure'] else 'no'
+        docker('update','--restart='+policy,c['id'])
 def move_resume_source(req):
-    cfg=req['config'];running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
+    d=MOVES_ROOT/move_id(req);cfg=req['config'];running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
     if cfg.get('kind')=='static':emit(result={'resumed':True,'static':True});return
     cfg.setdefault('maintenance',{})
     skip_refused_probes(cfg)
     plan=backup_plan(cfg)
+    records=[p for p in [d/'retired.json',d/'retired.pending'] if p.is_file()]
+    if records:
+        present=set(docker('ps','-aq','--no-trunc').decode().split())
+        restore_policies({'containers':[c for c in json.loads(records[0].read_text()).get('containers',[]) if c['id'] in present]})
     if running:restart_services([cid for cid in plan['restartOrder'] if cid in running],plan['services'])
     cfg['_runningContainers']=running
     until=time.time()+120
     while running and time.time()<until and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):time.sleep(2)
     if running and not health(running,probe_url(cfg,'health'),cfg.get('domains',()),fallback=True):raise ValueError('The old app did not become healthy; its maintenance page stays on.')
     if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
+    for p in records:p.unlink()
     emit(result={'resumed':True,'running':len(running)})
 def move_retire_source(req):
     mid=move_id(req);cfg=req['config']
@@ -927,9 +936,10 @@ def move_retire_source(req):
     if record.is_file():emit(result=json.loads(record.read_text()));return
     if cfg.get('kind')=='static':result={'containers':[],'static':True}
     else:
-        cs=inspect(cfg.get('containers',[]))
-        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
-        atomic_json(record.with_suffix('.pending'),result)
+        cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending')
+        before={c['id']:c['restartPolicy'] for c in json.loads(pending.read_text())['containers']} if pending.is_file() else {}
+        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
+        atomic_json(pending,result)
         for c in cs:
             if c['State'].get('Running'):docker('stop','--time',str(int(cfg.get('stopTimeout',60))),c['Id'])
             docker('update','--restart=no',c['Id'])
@@ -971,10 +981,7 @@ def move_unretire_source(req):
     if not record.is_file():
         if done.is_file():emit(result=json.loads(done.read_text()));return
         raise ValueError('DockNest has no record of the stopped old copy for this move')
-    retired=json.loads(record.read_text())
-    for c in retired.get('containers',[]):
-        policy=c.get('restartPolicy') if c.get('restartPolicy') in ['no','always','unless-stopped','on-failure'] else 'no'
-        docker('update','--restart='+policy,c['id'])
+    retired=json.loads(record.read_text());restore_policies(retired)
     running=[c for c in req.get('running') or [] if isinstance(c,str) and SAFE_NAME.fullmatch(c)]
     if cfg.get('kind')!='static' and running:
         cfg.setdefault('maintenance',{});skip_refused_probes(cfg);plan=backup_plan(cfg)
