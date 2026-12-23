@@ -6,24 +6,24 @@ import { cleanLogo } from './logo.js';
 export const LOGO_STORAGE_BYTES = 5 * 1024 * 1024;
 export const LOGO_KEEP_MS = 24 * 3_600_000;
 const fail = (status, message, fields) => Object.assign(new Error(message), { status, ...(fields ? { fields } : {}) });
-const choice = field => z.enum(MAINTENANCE_CHOICES[field]);
+const choice = (field, sentence) => z.enum(MAINTENANCE_CHOICES[field], sentence);
 const written = (clean, max, min = 0) => {
   const sentence = `Use ${min ? min + ' to' : 'at most'} ${max} characters.`;
-  return z.string().max(max * 4, sentence).transform(clean).refine(text => text.length >= min && text.length <= max, sentence);
+  return z.string(sentence).max(max * 4, sentence).transform(clean).refine(text => text.length >= min && text.length <= max, sentence);
 };
-const contact = (read, sentence) => z.string().max(1000).transform((value, context) => {
+const contact = (read, sentence) => z.string(sentence).max(1000, sentence).transform((value, context) => {
   const result = read(value);
   if (result !== null) return result;
   context.addIssue({ code: 'custom', message: sentence });
   return z.NEVER;
 });
-export const designSchema = z.object({
+const designSchema = z.object({
   title: written(maintenanceLine, MAINTENANCE_LIMITS.title, 1),
   message: written(maintenanceBlock, MAINTENANCE_LIMITS.message, 1).refine(text => text.split('\n').length <= MAINTENANCE_LIMITS.lines, `Use at most ${MAINTENANCE_LIMITS.lines} lines.`),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Choose a color.').transform(color => color.toUpperCase()),
-  template: choice('template'), mode: choice('mode'), typeScale: choice('typeScale'), language: choice('language'),
+  color: z.string('Choose a color.').regex(/^#[0-9a-fA-F]{6}$/, 'Choose a color.').transform(color => color.toUpperCase()),
+  template: choice('template', 'Choose a theme.'), mode: choice('mode', 'Choose Light, Dark or Match device.'), typeScale: choice('typeScale', 'Choose a heading style.'), language: choice('language', 'Choose a language.'),
   businessName: written(maintenanceLine, MAINTENANCE_LIMITS.businessName),
-  logo: z.string().regex(/^[0-9a-f]{64}$/, 'Add the logo again.').nullable(), logoPlate: choice('logoPlate'),
+  logo: z.string('Add the logo again.').regex(/^[0-9a-f]{64}$/, 'Add the logo again.').nullable(), logoPlate: choice('logoPlate', 'Choose a background for the logo.'),
   email: contact(maintenanceEmail, 'Enter an email address, like info@example.com.'),
   phone: contact(maintenancePhone, 'Enter a phone number with 3 to 15 digits.'),
   statusUrl: contact(maintenanceStatusUrl, 'Enter a public address that starts with https://.'),

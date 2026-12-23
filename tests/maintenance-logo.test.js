@@ -82,6 +82,34 @@ test('the size limits are exact', () => {
   refused(padded(102_401), 'bytes', 'one byte too many');
 });
 
+test('a picture that grows over the limit while it is cleaned is refused with the size sentence', () => {
+  const short = Buffer.concat([fixtures.jpeg.subarray(0, 2), Buffer.from([0xff, 0xe0, 0, 7]), Buffer.from('JFIF\0'), fixtures.jpeg.subarray(2 + 2 + fixtures.jpeg.readUInt16BE(4))]);
+  const table = short.subarray(short.indexOf(Buffer.from([0xff, 0xdb]))), part = table.subarray(0, 2 + table.readUInt16BE(2)), at = short.length - 2;
+  const filled = size => { const scan = short.lastIndexOf(Buffer.from([0xff, 0xda])), extra = size - short.length; return Buffer.concat([short.subarray(0, at), Buffer.alloc(extra, 0x11), short.subarray(at)]).subarray(0, scan + size); };
+  assert.ok(part.length > 4); assert.equal(filled(102_400).length, 102_400);
+  refused(filled(102_400), 'bytes', 'the rebuilt header makes it larger'); assert.ok(cleanLogo(filled(102_300)).bytes.length <= 102_400);
+});
+
+test('PNG picture data must be exactly one compressed picture', () => {
+  const file = (data, options) => Buffer.concat([START, header(16, 16, options), ...(options?.color === 3 ? [chunk('PLTE', Buffer.alloc(6))] : []), chunk('IDAT', data), chunk('IEND')]), raw = pixels(16, 16);
+  assert.equal(cleanLogo(file(deflateSync(raw))).width, 16);
+  refused(file(Buffer.from('FIXTURE-SECRET')), 'damaged', 'not compressed data');
+  refused(file(Buffer.concat([deflateSync(raw), Buffer.from('FIXTURE-SECRET')])), 'damaged', 'text after the picture');
+  refused(file(Buffer.concat([deflateSync(raw), deflateSync(raw)])), 'damaged', 'a second picture');
+  refused(file(deflateSync(Buffer.concat([raw, Buffer.from('FIXTURE-SECRET')]))), 'damaged', 'more rows than the header says'); refused(file(deflateSync(raw.subarray(1))), 'damaged', 'a byte too few');
+  refused(file(deflateSync(raw).subarray(0, -2)), 'damaged', 'cut short');
+  const started = Date.now(); refused(file(deflateSync(Buffer.alloc(50 * 1024 * 1024))), 'damaged', '50 MB from a small file'); assert.ok(Date.now() - started < 5000);
+  for (const [options, size] of [[{ depth: 1, color: 0 }, 16 * 3], [{ depth: 16, color: 6 }, 16 * 129], [{ depth: 1, color: 3 }, 16 * 3], [{ depth: 8, color: 4 }, 16 * 33], [{ depth: 8, color: 2, interlace: 1 }, 2 * 7 + 2 * 7 + 2 * 13 + 4 * 13 + 4 * 25 + 8 * 25 + 8 * 49]]) { assert.equal(cleanLogo(file(deflateSync(Buffer.alloc(size)), options)).width, 16, JSON.stringify(options)); refused(file(deflateSync(Buffer.alloc(size + 1)), options), 'damaged', JSON.stringify(options)); }
+});
+
+test('WebP transparency that is not compressed has exactly one byte for each pixel', () => {
+  const lossy = cleanLogo(fixtures.webpAlpha).bytes, start = lossy.indexOf('ALPH'), next = start + 8 + lossy.readUInt32LE(start + 4) + (lossy.readUInt32LE(start + 4) % 2), { width, height } = cleanLogo(fixtures.webpAlpha);
+  const file = alpha => { const head = Buffer.alloc(8); head.write('ALPH'); head.writeUInt32LE(alpha.length, 4); const bytes = Buffer.concat([lossy.subarray(0, start), head, alpha, Buffer.alloc(alpha.length % 2), lossy.subarray(next)]); bytes.writeUInt32LE(bytes.length - 8, 4); return bytes; };
+  assert.equal(cleanLogo(file(Buffer.alloc(1 + width * height))).width, width);
+  refused(file(Buffer.concat([Buffer.alloc(1 + width * height), Buffer.from('FIXTURE-SECRET')])), 'damaged', 'text after the transparency'); refused(file(Buffer.alloc(width * height)), 'damaged', 'a byte too few');
+  refused(file(Buffer.concat([Buffer.from([2]), Buffer.alloc(width * height)])), 'damaged', 'an unknown compression');
+});
+
 test('a file with another type under a picture name is refused', () => {
   for (const value of [undefined, {}, 'text', ['a'], { length: 5 }]) refused(value, 'type', 'not a file');
   for (const [name, body] of Object.entries({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>evil()</script></svg>', html: '<!doctype html><script>evil()</script>', gif: 'GIF89a' + '\0'.repeat(40), pdf: '%PDF-1.7 fixture', bmp: 'BM' + '\0'.repeat(60), empty: '', short: '\x89PNG', riff: 'RIFF\x10\0\0\0WAVEfmt ', ico: '\0\0\x01\0' })) refused(Buffer.from(body, 'latin1'), 'type', name);

@@ -47,11 +47,15 @@ const client = (name, ...sites) => { const clientId = randomUUID(); db.prepare('
 const design = (businessName, extra = {}) => ({ ...maintenanceDefaults, businessName, ...extra });
 const audits = action => db.prepare('SELECT actor,target,detail FROM audit_events WHERE action=? ORDER BY created_at,rowid').all(action).map(row => ({ ...row, detail: JSON.parse(row.detail) }));
 const chunk = (type, data = Buffer.alloc(0)) => { const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc32(body) >>> 0, body.length + 4); return out; };
-function png(size = 0, side = 64) {
-  const header = Buffer.alloc(13); header.writeUInt32BE(side, 0); header.writeUInt32BE(side, 4); header[8] = 8; header[9] = 2;
-  const rows = Buffer.concat(Array.from({ length: side }, () => Buffer.concat([Buffer.from([0]), randomBytes(side * 3)]))), make = image => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), ...image, chunk('IEND')]);
-  const plain = make([chunk('IDAT', deflateSync(rows, { level: 0 }))]);
-  return size ? make([chunk('IDAT', deflateSync(rows, { level: 0 })), chunk('IDAT', Buffer.alloc(size - plain.length - 12))]) : plain;
+const adler = bytes => { let one = 1, two = 0; for (const byte of bytes) { one = (one + byte) % 65521; two = (two + one) % 65521; } const out = Buffer.alloc(4); out.writeUInt16BE(two); out.writeUInt16BE(one, 2); return out; };
+const stored = (rows, last) => { const head = Buffer.from([last ? 1 : 0, 0, 0, 0, 0]); head.writeUInt16LE(rows.length, 1); head.writeUInt16LE(65535 - rows.length, 3); return Buffer.concat([head, rows]); };
+function png(size = 0) {
+  const width = 64, height = size ? 510 : 64, header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), randomBytes(width * 3)])));
+  const make = (empty, parts) => { const picture = []; for (let at = 0; at < rows.length; at += 60_000) picture.push(stored(rows.subarray(at, at + 60_000), at + 60_000 >= rows.length)); return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', Buffer.concat([Buffer.from([0x78, 0x01]), ...Array(empty).fill(stored(Buffer.alloc(0), false)), ...picture, adler(rows)])), ...Array(parts).fill(chunk('IDAT')), chunk('IEND')]); };
+  if (!size) return make(0, 0);
+  const missing = size - make(0, 0).length, parts = [0, 1, 2, 3, 4].find(count => (missing - count * 12) % 5 === 0);
+  return make((missing - parts * 12) / 5, parts);
 }
 const shownFor = async siteId => { const html = (await maintenancePage(siteId)).toString(); return html.match(/<span class="name"[^>]*>(.*?)<\/span>/)?.[1] ?? null; };
 
@@ -160,6 +164,33 @@ test('one complete design is needed, and each wrong field is named without repea
   const longest = await put({ ...maintenanceDefaults, title: 'x'.repeat(150), message: 'x'.repeat(1000), businessName: 'x'.repeat(80), color: '#abcdef' }); assert.equal(longest.status, 200); assert.equal(longest.body.design.color, '#ABCDEF');
 });
 
+test('every refused field has a fixed sentence, never the text of the validator', async () => {
+  const sentences = { title: ['Use 1 to 150 characters.'], message: ['Use 1 to 1000 characters.', 'Use at most 20 lines.'], color: ['Choose a color.'], template: ['Choose a theme.'], mode: ['Choose Light, Dark or Match device.'], typeScale: ['Choose a heading style.'], language: ['Choose a language.'], businessName: ['Use at most 80 characters.'], logo: ['Add the logo again.'], logoPlate: ['Choose a background for the logo.'], email: ['Enter an email address, like info@example.com.'], phone: ['Enter a phone number with 3 to 15 digits.'], statusUrl: ['Enter a public address that starts with https://.'] };
+  assert.deepEqual(Object.keys(sentences), Object.keys(maintenanceDefaults));
+  for (const [field, allowed] of Object.entries(sentences)) for (const value of [undefined, 5, true, [], {}, { toString: 'x' }, 'x'.repeat(5000), ...(field === 'logo' ? [] : [null])]) {
+    db.exec('DELETE FROM rate_limits'); const answer = await admin('PUT', '/maintenance/designs/shared', { ...maintenanceDefaults, [field]: value });
+    assert.equal(answer.status, 400); assert.deepEqual(Object.keys(answer.body.fields), [field]); assert.ok(allowed.includes(answer.body.error), `${field}: ${answer.body.error}`); assert.equal(answer.body.fields[field], answer.body.error);
+  }
+  for (const body of [{ ...maintenanceDefaults, extra: 1 }, [], 5]) assert.ok(['Send one complete design.', ...Object.values(sentences).flat()].includes((await admin('PUT', '/maintenance/designs/shared', body)).body.error) || typeof body === 'number');
+});
+
+test('a damaged shared design never blocks the app', async () => {
+  for (const value of ['["x"]', '5', 'null', '{"title":["x"],"color":["#123456"],"layout":{"toString":"x"},"v2":{"logo":["' + 'a'.repeat(64) + '"],"email":{"toString":"x"}}}', JSON.stringify({ v2: { color: '#123456', businessName: { toString: 1 }, statusUrl: ['https://status.example.com'] } })]) {
+    db.prepare("INSERT INTO settings VALUES('maintenance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(value);
+    const state = await admin('GET', '/state'); assert.equal(state.status, 200, value); assert.equal(state.body.maintenance.title, maintenanceDefaults.title); assert.equal(state.body.maintenance.color, maintenanceDefaults.color);
+    assert.deepEqual((await admin('GET', '/maintenance/designs')).body.shared, maintenanceDefaults); assert.ok((await maintenancePage(shop)).includes('dbm-maintenance-v1'));
+  }
+});
+
+test('an error of the database never reaches the user as it is', async t => {
+  t.mock.method(console, 'error', () => {});
+  db.exec("CREATE TRIGGER fixture_logo BEFORE INSERT ON maintenance_logos BEGIN SELECT RAISE(ABORT,'fixture internal text'); END; CREATE TRIGGER fixture_design BEFORE INSERT ON maintenance_designs BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: fixture'); END");
+  try {
+    for (const answer of [await admin('POST', '/maintenance/logos', png()), await admin('PUT', `/maintenance/designs/app/${shop}`, design('x'))]) assert.deepEqual([answer.status, answer.body], [500, { error: 'DockNest could not use its database. Try again. If it happens again, check the free disk space.' }]);
+  } finally { db.exec('DROP TRIGGER fixture_logo; DROP TRIGGER fixture_design'); }
+  assert.equal((await admin('POST', '/maintenance/logos', png())).status, 201);
+});
+
 test('the audit names the fields that changed and never their values', async () => {
   const secret = { businessName: 'Harbor Lane', email: 'person@example.com', phone: '+1 555 0100', statusUrl: 'https://status.example.com/private-path', title: 'Private words' };
   assert.equal((await operator('PUT', `/maintenance/designs/app/${shop}`, { ...maintenanceDefaults, ...secret })).status, 200);
@@ -248,6 +279,10 @@ test('with nothing saved an app gets the new default page, and Hebrew defaults m
   assert.deepEqual(designFor(shop), { design: maintenanceDefaults, source: 'shared', clientId: null, clientsDiffer: false });
   assert.deepEqual(await maintenancePage(shop), await readFile(new URL('../remote/maintenance.html', import.meta.url)), 'the page in the helper folder is the same default');
   saveDesign({ scope: 'shared' }, { ...maintenanceDefaults, ...maintenanceDefaultText.he }, admin.id); assert.ok((await maintenancePage(shop)).includes('<html lang="he" dir="rtl">'));
+});
+
+test('the ready-made page keeps its exact bytes in every checkout', async () => {
+  assert.match(await readFile(new URL('../.gitattributes', import.meta.url), 'utf8'), /^remote\/maintenance\.html text eol=lf\r?$/m); assert.ok(!(await readFile(new URL('../remote/maintenance.html', import.meta.url))).includes('\r'));
 });
 
 test('a self backup keeps designs and logos', async () => {

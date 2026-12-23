@@ -558,6 +558,10 @@ if (existsSync(dist)) { app.use(express.static(dist, { index: false })); app.get
 app.use((error, req, res, _next) => {
   if (res.headersSent) return res.end();
   if (error instanceof ZodError) return res.status(400).json({ error: error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ') });
+  if (error.code === 'ERR_SQLITE_ERROR') {
+    console.error('DATABASE_ERROR', error.errcode);
+    return res.status(500).json({ error: 'DockNest could not use its database. Try again. If it happens again, check the free disk space.' });
+  }
   const message = error.expose === false ? 'Operation failed. Inspect the job status and source health.' : error.message;
   const status = error.s3Code !== undefined || error.s3Status !== undefined ? ([400, 502, 504].includes(error.status) ? error.status : 502) : error.status || (error instanceof SyntaxError ? 400 : 422);
   res.status(status).json({ error: message || 'Operation failed.', ...reportErrorFields(error), ...(error.publicCode ? { code: error.publicCode } : {}) });

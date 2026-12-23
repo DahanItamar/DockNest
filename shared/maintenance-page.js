@@ -11,8 +11,11 @@ const LABELS = Object.freeze({
   he: { state: 'האתר בתחזוקה', retry: 'ניסיון חוזר', checks: 'הדף בודק באופן אוטומטי אם האתר חזר לפעול.', thanks: 'תודה על הסבלנות.', contact: 'יצירת קשר', email: 'דוא״ל', phone: 'טלפון', status: 'עדכוני סטטוס', logo: 'לוגו' },
 });
 const RTL_LETTER = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+const ADDRESS = String.raw`(?:https?:\/\/|www\.)\S*[\p{L}\p{N}\/]|(?<![\w.+~]|\w-)(?:\w[\w.+-]*@[\w-]+(?:\.[\w-]+)+|(?:[\w.~][\w.~-]*)?(?:\/[\w.~-]+)+\/?|\w[\w-]*(?:\.[\w-]+)+(?:[\/?#][!-~]*[\w\/])?)`;
+const PHONE = String.raw`(?<![\w:])(?:\+\d|\(\+?\d|0\d)[\d ().-]{5,}\d(?![\w:])`;
+const ADDRESSES = new RegExp(ADDRESS, 'giu'), OWN_ORDER = new RegExp(`(${ADDRESS}|${PHONE})`, 'giu');
 export function writingOf(text) {
-  const letters = text.match(/\p{L}/gu) ?? [], share = pattern => letters.filter(letter => pattern.test(letter)).length / letters.length;
+  const letters = text.replace(ADDRESSES, ' ').match(/\p{L}/gu) ?? [], share = pattern => letters.filter(letter => pattern.test(letter)).length / letters.length;
   if (!letters.length) return null;
   if (share(/\p{Script=Hebrew}/u) >= 0.3) return { lang: 'he', dir: 'rtl' };
   return share(RTL_LETTER) >= 0.3 ? { lang: '', dir: 'rtl' } : { lang: 'en', dir: 'ltr' };
@@ -98,19 +101,21 @@ function statusText(address) {
   const url = new URL(address), full = url.host + url.pathname.replace(/\/$/, '');
   return full.length <= 48 ? full : url.host;
 }
-const RELOAD = "<script>setInterval(async()=>{try{const response=await fetch(location.href,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502){if(location.hash)location.reload();else location.replace(location.href)}}catch{}},15000)</script>";
+const RELOAD = "<script>const here=location.href;function openAgain(){if(location.hash)history.replaceState(null,'','?'+Date.now());location.replace(here);setTimeout(()=>history.replaceState(null,'',here),100)}setInterval(async()=>{try{const response=await fetch(here,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502)openAgain()}catch{}},15000+Math.random()*5000)</script>";
 
+const inOwnOrder = text => text.split(OWN_ORDER).map((part, at) => (at % 2 ? `<bdi dir="ltr">${escape(part)}</bdi>` : escape(part))).join('');
 export function renderMaintenancePage(value, { font = FONT_PATH, logo, interactive = true } = {}) {
   const design = maintenanceDesign(value), { labels, dir } = pageWriting(design), words = LABELS[labels];
   const fontUrl = FONT.test(font) ? font : FONT_PATH, logoUrl = design.logo ? logo ?? LOGO_PATH + design.logo : '';
   const own = text => { const writing = writingOf(text) ?? { lang: labels, dir }; return `dir="${writing.dir}"${writing.lang === labels ? '' : ` lang="${writing.lang}"`}`; };
+  const written = text => ((writingOf(text)?.dir ?? dir) === 'rtl' ? inOwnOrder(text) : escape(text));
   const fixed = labels === 'en' && dir === 'rtl' ? ' dir="ltr"' : '';
   const picture = LOGO.test(logoUrl) ? `<span class="logo"><img src="${logoUrl}" alt="${design.businessName ? '' : words.logo}"></span>` : '';
   const name = design.businessName ? `<span class="name" ${own(design.businessName)}>${escape(design.businessName)}</span>` : '';
   const brand = picture || name ? `<div class="brand">${picture}${name}</div>` : '';
   const state = `<p class="state"${fixed}>${words.state}</p>`;
-  const lines = design.message.split('\n').map(line => `<span ${own(line)}>${escape(line) || '&nbsp;'}</span>`).join('');
-  const copy = `<h1 ${own(design.title)}>${escape(design.title)}</h1><div class="message${design.message.length > 240 ? ' long' : ''}">${lines}</div><div class="action"><button class="retry" type="button"${interactive ? ' onclick="location.reload()"' : ' disabled'}>${words.retry}</button><p class="checks"${fixed}>${words.checks}</p></div>`;
+  const lines = design.message.split('\n').map(line => `<span ${own(line)}>${written(line) || '&nbsp;'}</span>`).join('');
+  const copy = `<h1 ${own(design.title)}>${written(design.title)}</h1><div class="message${design.message.length > 240 ? ' long' : ''}">${lines}</div><div class="action"><button class="retry" type="button"${interactive ? ' onclick="openAgain()"' : ' disabled'}>${words.retry}</button><p class="checks"${fixed}>${words.checks}</p></div>`;
   const ways = [
     design.email && ['email', `<a href="mailto:${escape(design.email)}" dir="ltr">${escape(design.email)}</a>`],
     design.phone && ['phone', `<a href="tel:${phoneTarget(design.phone)}" dir="ltr">${escape(design.phone)}</a>`],

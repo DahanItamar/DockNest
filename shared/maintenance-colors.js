@@ -5,13 +5,13 @@ const mix = (from, to, share) => '#' + channels(from).map((value, at) => Math.ro
 const LIGHT = Object.freeze({ page: '#EEF2F6', card: '#FFFFFF', text: '#364152', muted: '#4B5565', line: '#D5DBE5' });
 const DARK = Object.freeze({ page: '#111927', card: '#1D2735', text: '#F8FAFC', muted: '#C5CEE0', line: '#364152' });
 
-export const MIN_CONTRAST = 4.5;
+const MIN_CONTRAST = 4.5;
 export function contrastRatio(one, other) {
   const [high, low] = [luminance(one), luminance(other)].sort((a, b) => b - a);
   return (high + 0.05) / (low + 0.05);
 }
-export const textOn = background => (contrastRatio('#FFFFFF', background) >= contrastRatio('#000000', background) ? '#FFFFFF' : '#000000');
-export function readableOn(color, towards, backgrounds) {
+const textOn = background => (contrastRatio('#FFFFFF', background) >= contrastRatio('#000000', background) ? '#FFFFFF' : '#000000');
+function readableOn(color, towards, backgrounds) {
   for (let step = 0; step < 20; step++) {
     const candidate = mix(color, towards, step / 20);
     if (backgrounds.every(background => contrastRatio(candidate, background) >= MIN_CONTRAST)) return candidate;

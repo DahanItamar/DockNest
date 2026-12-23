@@ -108,10 +108,26 @@ try{
   const requests=[];visitor.on('request',request=>requests.push(request.url()));
   answers.length=0;answers.block=true;await visitor.clock.install();await visitor.goto('about:blank');await visitor.goto(address);
   await visitor.getByText('Harbor Lane Bakery').waitFor();assert.equal(await visitor.locator('.logo img').evaluate(image=>image.naturalWidth),0,'A website rule that blocks the logo leaves the name');
-  await visitor.clock.runFor(15000);await visitor.waitForTimeout(200);assert.equal(await visitor.getByRole('heading',{name:maintenanceDefaults.title}).count(),1,'The page stays while the app is down');
-  await visitor.clock.runFor(15000);await visitor.getByRole('heading',{name:'The shop is open'}).waitFor();assert.equal(visitor.url(),address,'The visitor stays at the same address');
+  await visitor.clock.runFor(20000);await visitor.waitForTimeout(200);assert.equal(await visitor.getByRole('heading',{name:maintenanceDefaults.title}).count(),1,'The page stays while the app is down');
+  await visitor.clock.runFor(20000);await visitor.getByRole('heading',{name:'The shop is open'}).waitFor();assert.equal(visitor.url(),address,'The visitor stays at the same address');
   assert.deepEqual(answers.filter(method=>!['GET','HEAD'].includes(method)),[]);assert.ok(requests.filter(url=>!url.startsWith('data:')&&url!=='about:blank').every(url=>url.startsWith('http://127.0.0.1:')),'The page asks no other server');
  }finally{await new Promise(done=>{site.close(done);site.closeAllConnections()})}
+ for(const hash of ['','#x'])for(const way of ['check','button'])for(const answer of [200,204]){
+  const seen=[],label=['form',hash,way,answer].join(' ');let down=true;
+  const shop=createServer((request,response)=>{
+   if(request.url==='/form')return response.setHeader('content-type','text/html').end(`<form method="post" action="/pay${hash}"><button>Pay</button></form>`);
+   if(request.url!=='/pay')return response.writeHead(404).end();
+   seen.push(request.method);response.writeHead(down?503:answer,{'content-type':'text/html','cache-control':'no-store'});response.end(request.method==='HEAD'||(!down&&answer===204)?'':down?renderMaintenancePage(maintenanceDefaults):'<h1>The shop is open</h1>');
+  });
+  await new Promise(done=>shop.listen(0,'127.0.0.1',done));
+  const tab=await (await browser.newContext()).newPage(),base='http://127.0.0.1:'+shop.address().port;
+  try{
+   await tab.addInitScript(()=>{window.setInterval=work=>{window.checkNow=work}});await tab.goto(base+'/form');await tab.getByRole('button',{name:'Pay'}).click();await tab.getByRole('heading',{name:maintenanceDefaults.title}).waitFor();assert.deepEqual(seen,['POST'],label);
+   down=false;if(way==='button')await tab.getByRole('button',{name:'Try again'}).click();else await tab.evaluate(()=>{setTimeout(window.checkNow,0)});
+   if(answer===200)await tab.getByRole('heading',{name:'The shop is open'}).waitFor();else{for(let wait=0;wait<50&&!seen.includes('GET')&&seen.filter(method=>method==='POST').length<2;wait++)await tab.waitForTimeout(100);await tab.waitForTimeout(300)}
+   assert.equal(seen.includes('HEAD'),way==='check',label);assert.deepEqual(seen.filter(method=>method!=='HEAD'),['POST','GET'],'A form is never sent twice: '+label);assert.equal(tab.url(),base+'/pay'+hash,'The visitor is at the right address: '+label);
+  }finally{await tab.context().close();shop.closeAllConnections();await new Promise(done=>shop.close(done))}
+ }
  assert.deepEqual(errors,[]);
- console.log('Maintenance studio passed: real desktop/phone canvas, live copy, draft preservation, reset, persisted layout/theme/type, five visitor themes in light and dark, English and Hebrew at four widths, unusual texts, unchanged logo pixels, automatic reload, existing deployment and confirmation requests.');
+ console.log('Maintenance studio passed: real desktop/phone canvas, live copy, draft preservation, reset, persisted layout/theme/type, five visitor themes in light and dark, English and Hebrew at four widths, unusual texts, unchanged logo pixels, automatic reload, forms never sent twice, existing deployment and confirmation requests.');
 }finally{await browser.close()}

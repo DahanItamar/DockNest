@@ -22,6 +22,14 @@ test('an old saved design keeps its text, color and heading style and gets the c
   assert.deepEqual(maintenanceDesign({ template: 'x', mode: 'x', color: 'red;}', logo: '../x', logoPlate: 'x', language: 'x', email: 'x', phone: 'x', statusUrl: 'http://x', layout: '__proto__' }), maintenanceDefaults);
 });
 
+test('a damaged saved design falls back to the default, whatever type sits in a field', () => {
+  const fields = [...Object.keys(maintenanceDefaults), 'layout', 'theme', 'v2'];
+  for (const value of [[], ['#123456'], [LOGO], ['studio'], {}, { toString: 'x', valueOf: 1 }, 5, true, null, '\u0000']) {
+    assert.deepEqual(maintenanceDesign(value), maintenanceDefaults, JSON.stringify(value));
+    for (const field of fields) { assert.deepEqual(maintenanceDesign({ [field]: value }), maintenanceDefaults, field + ' ' + JSON.stringify(value)); assert.deepEqual(maintenanceDesign({ v2: { [field]: value } }), maintenanceDefaults, 'v2 ' + field); }
+  }
+});
+
 test('version 3.0.11 can still read the shared design, and a save there is read back with the newer text', () => {
   const release3011 = value => ({ title: typeof value.title === 'string' && value.title.trim() ? value.title.slice(0, 150) : 'default', message: typeof value.message === 'string' && value.message.trim() ? value.message.slice(0, 1000) : 'default', color: /^#[0-9a-f]{6}$/i.test(value.color || '') ? value.color : 'default', layout: ['studio', 'editorial', 'compact'].includes(value.layout) ? value.layout : 'default', theme: 'light', typeScale: ['balanced', 'bold'].includes(value.typeScale) ? value.typeScale : 'default' });
   const layouts = { split: 'studio', centered: 'editorial', minimal: 'compact', business: 'compact', bold: 'compact' };
@@ -54,7 +62,7 @@ test('hostile text in any field of any theme stays text', () => {
       const checked = field === 'template' ? tagsOf(renderMaintenancePage({ ...full, language: 'en' })) : clean;
       if (['title', 'message', 'businessName', 'color', 'mode', 'typeScale', 'language', 'logoPlate', 'template'].includes(field) && !(field === 'businessName' && !maintenanceDesign({ businessName: attack }).businessName)) assert.equal(tagsOf(html), checked, label);
       assert.equal(html.match(/<script>/g).length, 1, label); assert.equal(html.match(/<style>/g).length, 1, label); assert.equal(html.match(/<title>/g).length, 1, label);
-      assert.ok(!/<[^>]*\son(?!click="location\.reload\(\)")[a-z]+=/i.test(html.replace(/="[^"]*"/g, value => (value === '="location.reload()"' ? value : '=""')).replace(/ onclick="location\.reload\(\)"/, '')), label);
+      assert.ok(!/<[^>]*\son(?!click="openAgain\(\)")[a-z]+=/i.test(html.replace(/="[^"]*"/g, value => (value === '="openAgain()"' ? value : '=""')).replace(/ onclick="openAgain\(\)"/, '')), label);
       assert.ok(!/[\u202a-\u202e\u2066-\u2069\u200b\0\x1b]/.test(html), label);
       for (const address of html.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(address[1], /^(?:mailto:hello@example\.com|tel:\+15550100|https:\/\/status\.example\.com\/|https:\/\/github\.com\/DahanItamar\/DockNest|\/api\/maintenance\/logos\/a{64})$/, label);
       assert.ok(!html.includes('evil.example/x)') || field === 'title' || field === 'message' || field === 'businessName', label);
@@ -80,18 +88,31 @@ test('the published page asks no other server for anything and is found by the p
   });
 });
 
-test('the page looks for the app itself and never sends a form again', async () => {
-  const code = between(renderMaintenancePage(full), '<script>', '</script>'), seen = [];
-  const run = async (answer, hash = '') => {
-    let check, delay; const location = { href: 'https://shop.example.com/cart' + hash, hash, reload: () => seen.push('reload'), replace: address => seen.push('replace ' + address) };
-    new Function('setInterval', 'fetch', 'location', 'AbortSignal', code)((work, ms) => { check = work; delay = ms; }, async (address, options) => { seen.push([address, options.method, options.cache, options.redirect]); if (answer instanceof Error) throw answer; return { status: answer }; }, location, { timeout: ms => { assert.equal(ms, 4000); return null; } });
-    assert.equal(delay, 15000); seen.length = 0; await check(); return seen.slice(1);
-  };
-  for (const status of [200, 0, 301, 401, 404, 405, 500, 501]) assert.deepEqual(await run(status), ['replace https://shop.example.com/cart'], String(status));
-  for (const waiting of [502, 503, 504, 522, new Error('offline')]) assert.deepEqual(await run(waiting), [], String(waiting));
-  assert.deepEqual(await run(200, '#/orders'), ['reload'], 'an address with a # needs a real reload');
-  await run(503); assert.deepEqual(seen, [['https://shop.example.com/cart', 'HEAD', 'no-store', 'manual']]);
+function openPage(hash = '', random = 0) {
+  const code = between(renderMaintenancePage(full), '<script>', '</script>'), page = { sent: [], answer: 503, address: 'https://shop.example.com/cart?step=2' + hash };
+  const location = { get href() { return page.address; }, get hash() { return new URL(page.address).hash; }, reload: () => page.sent.push('reload'), replace: to => page.sent.push(to.includes('#') && to.split('#')[0] === page.address.split('#')[0] ? 'only a jump' : 'GET ' + to) };
+  const history = { replaceState: (_state, _title, to) => { page.address = new URL(to, page.address).href; } };
+  const fetch = async (address, options) => { page.sent.push([address, options.method, options.cache, options.redirect]); if (page.answer instanceof Error) throw page.answer; return { status: page.answer }; };
+  page.click = new Function('setInterval', 'setTimeout', 'fetch', 'location', 'history', 'AbortSignal', 'Math', code + ';return typeof openAgain === "function" ? openAgain : () => location.reload()')((work, ms) => { page.check = work; page.delay = ms; }, work => { page.later = work; }, fetch, location, history, { timeout: ms => { assert.equal(ms, 4000); return null; } }, { random: () => random });
+  return page;
+}
+test('the page looks for the app itself at the address the visitor opened', async () => {
+  for (const hash of ['', '#/orders']) for (const [answer, opens] of [...[200, 0, 301, 401, 404, 405, 500, 501].map(status => [status, true]), ...[502, 503, 504, 522, new Error('offline')].map(status => [status, false])]) {
+    const page = openPage(hash), address = page.address; page.answer = answer; await page.check();
+    assert.deepEqual(page.sent, [[address, 'HEAD', 'no-store', 'manual'], ...(opens ? ['GET ' + address] : [])], `${answer} ${hash}`);
+    page.later?.(); assert.equal(page.address, address, 'a stopped load leaves the visitor at the right address');
+  }
   const preview = renderMaintenancePage(full, { interactive: false }); assert.ok(!preview.includes('<script') && !preview.includes('onclick') && preview.includes(' disabled'));
+});
+test('neither the check nor Try again sends a form a second time', async () => {
+  for (const hash of ['', '#x']) {
+    const page = openPage(hash), address = page.address; page.answer = 200; await page.check(); page.later?.(); page.click();
+    assert.deepEqual(page.sent.slice(1), ['GET ' + address, 'GET ' + address], 'an ordinary request, never a reload: ' + hash);
+  }
+  assert.ok(renderMaintenancePage(full).includes('type="button" onclick="openAgain()"') && !renderMaintenancePage(full).includes('.reload('));
+});
+test('open pages do not all check in the same second', () => {
+  assert.deepEqual([0, 0.5, 1].map(random => openPage('', random).delay), [15000, 17500, 20000]);
 });
 
 const steps = [0, 51, 102, 153, 204, 255], hex = value => value.toString(16).padStart(2, '0').toUpperCase();
@@ -133,6 +154,22 @@ test('the language follows the words: Hebrew from 30% Hebrew letters, other righ
   });
 });
 
+test('web and email addresses, file names and phone numbers do not decide the direction', () => {
+  const start = design => renderMaintenancePage({ ...maintenanceDefaults, ...design }).match(/<html lang="(.*?)" dir="(.*?)">/).slice(1).join(' ');
+  assert.equal(start({ title: 'נחזור בקרוב', message: 'עדכונים: https://status.harborlane.example.com/incidents' }), 'he rtl');
+  for (const text of ['שאלות? hello@example.com', 'עדכון: www.harborlane.example.com/news', 'עדכון: status.harborlane.example.com', 'קובץ: docker-compose.production.yml', 'קובץ: /var/www/harborlane/configuration', 'חייגו +1 555 0100', 'שאלות? 03-555-0100']) assert.deepEqual(writingOf(text), { lang: 'he', dir: 'rtl' }, text);
+  assert.deepEqual(writingOf('Updates: https://example.com/עדכונים-שוטפים-כאן'), { lang: 'en', dir: 'ltr' });
+  assert.deepEqual(writingOf('Questions? hello@example.com'), { lang: 'en', dir: 'ltr' });
+  for (const text of ['hello@example.com', 'https://status.example.com/', '+1 555 0100']) assert.equal(writingOf(text), null, text);
+  assert.equal(start({ title: 'Back soon', message: 'https://status.example.com/' }), 'en ltr');
+});
+test('an address or phone number inside a Hebrew line reads in its own order', () => {
+  const lines = message => between(renderMaintenancePage({ ...maintenanceDefaults, title: 'נחזור בקרוב', message }), '<div class="message">', '</div>');
+  assert.equal(lines('שאלות? hello@example.com\nhttps://status.example.com/?a=1&b=2.\nחייגו +1 555 0100 או *2700'), '<span dir="rtl">שאלות? <bdi dir="ltr">hello@example.com</bdi></span><span dir="rtl"><bdi dir="ltr">https://status.example.com/?a=1&amp;b=2</bdi>.</span><span dir="rtl">חייגו <bdi dir="ltr">+1 555 0100</bdi> או *2700</span>');
+  assert.equal(lines('הכתובת החדשה ב-harborlane.example.com.'), '<span dir="rtl">הכתובת החדשה ב-<bdi dir="ltr">harborlane.example.com</bdi>.</span>');
+  assert.equal(lines('פתוח 16:00 - 18:00'), '<span dir="rtl">פתוח 16:00 - 18:00</span>');
+});
+
 test('Hebrew pages use the approved words, and each line keeps its own direction', () => {
   everyTheme(template => {
     const html = renderMaintenancePage({ ...full, template, title: 'נחזור בקרוב', message: 'אנחנו משדרגים.\nWe are upgrading.\n16:00' });
@@ -171,7 +208,7 @@ test('only the chosen theme and no old text is in the page', () => {
   assert.ok(Buffer.byteLength(longest) < 24_000, String(Buffer.byteLength(longest)));
 });
 
-const GOLDEN = { split: 'de4e25a8f7d964c8', centered: 'a9f5a84ffd94d17b', minimal: '80105607faf82811', business: 'ceb9f2948b7c3a61', bold: '780f6f1d8565aff9' };
+const GOLDEN = { split: '6d1ac7906713ea48', centered: '68382cf9739f42f2', minimal: 'b2e52d8d300af429', business: 'c7f6c229c3a3a957', bold: 'a342c16d405dea72' };
 test('a change of the page is deliberate: every published page then shows as an old design', () => {
   const hash = template => createHash('sha256').update(renderMaintenancePage({ ...full, template, mode: 'auto' })).digest('hex').slice(0, 16);
   assert.deepEqual(Object.fromEntries(MAINTENANCE_THEMES.map(template => [template, hash(template)])), GOLDEN);

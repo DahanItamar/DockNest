@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { crc32 } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 
 export const LOGO_LIMITS = Object.freeze({ bytes: 102_400, side: { min: 16, max: 1200 }, scans: 20 });
 export const LOGO_MESSAGES = Object.freeze({
@@ -32,9 +32,15 @@ function isSideways(tiff) {
 
 const PNG_START = Buffer.from('89504e470d0a1a0a', 'hex');
 const PNG_DEPTHS = Object.freeze({ 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] });
+const PNG_CHANNELS = Object.freeze({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 });
+const WHOLE = [[0, 0, 1, 1]], ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+function isWholePicture({ width, height, depth, color, interlaced }, data) {
+  const expected = (interlaced ? ADAM7 : WHOLE).reduce((sum, [left, top, across, down]) => sum + Math.ceil((height - top) / down) * (1 + Math.ceil(Math.ceil((width - left) / across) * depth * PNG_CHANNELS[color] / 8)), 0);
+  try { const { buffer, engine } = inflateSync(data, { maxOutputLength: expected, info: true }); return buffer.length === expected && engine.bytesWritten === data.length; } catch { return false; }
+}
 function cleanPng(input) {
-  const kept = [PNG_START];
-  let at = 8, header = null, colors = 0, transparent = false, data = 'before', dataBytes = 0;
+  const kept = [PNG_START], picture = [];
+  let at = 8, header = null, colors = 0, transparent = false, data = 'before';
   for (;;) {
     need(at + 12 <= input.length);
     const size = input.readUInt32BE(at), type = input.toString('latin1', at + 4, at + 8), end = at + 12 + size;
@@ -45,7 +51,7 @@ function cleanPng(input) {
       need(crc32(input.subarray(at + 4, end - 4)) === input.readUInt32BE(end - 4));
       if (type === 'IHDR') {
         need(!header && size === 13);
-        header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], color: body[9] };
+        header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], color: body[9], interlaced: body[12] === 1 };
         checkSides(header.width, header.height);
         need(PNG_DEPTHS[header.color]?.includes(header.depth) && body[10] === 0 && body[11] === 0 && body[12] <= 1);
       } else if (type === 'PLTE') {
@@ -57,8 +63,8 @@ function cleanPng(input) {
         transparent = true;
       } else if (type === 'IDAT') {
         need(data !== 'after' && (header.color !== 3 || colors));
-        data = 'inside'; dataBytes += size;
-      } else need(type === 'IEND' && size === 0 && dataBytes > 0);
+        data = 'inside'; picture.push(body);
+      } else need(type === 'IEND' && size === 0 && isWholePicture(header, Buffer.concat(picture)));
       kept.push(chunk);
       if (type === 'IEND') return { type: 'image/png', width: header.width, height: header.height, bytes: Buffer.concat(kept) };
     }
@@ -165,6 +171,7 @@ function cleanWebp(input) {
   }
   need(picture);
   checkSides(picture.width, picture.height);
+  if (alpha) need((alpha[0] & 3) === 1 || ((alpha[0] & 3) === 0 && alpha.length === 1 + picture.width * picture.height));
   need(!canvas || (canvas.width === picture.width && canvas.height === picture.height));
   const chunks = [webpChunk(picture.type, picture.body)];
   if (alpha && picture.type === 'VP8 ') {
@@ -188,5 +195,6 @@ export function cleanLogo(input) {
   const file = Buffer.from(input);
   need(file.length <= LOGO_LIMITS.bytes, 'bytes');
   const logo = cleanerFor(file)(file);
+  need(logo.bytes.length <= LOGO_LIMITS.bytes, 'bytes');
   return { ...logo, sha256: createHash('sha256').update(logo.bytes).digest('hex') };
 }

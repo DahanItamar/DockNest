@@ -38,18 +38,20 @@ export function maintenanceStatusUrl(value) {
   return url.href.length <= MAINTENANCE_LIMITS.statusUrl ? url.href : null;
 }
 
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const onlyText = value => (typeof value === 'string' ? value : '');
 export function maintenanceDesign(value) {
-  const source = value && typeof value === 'object' ? value : {}, d = maintenanceDefaults;
-  const given = { template: Object.hasOwn(LAYOUT_THEMES, source.layout) ? LAYOUT_THEMES[source.layout] : undefined, ...source, ...source.v2 };
+  const source = isObject(value) ? value : {}, d = maintenanceDefaults;
+  const given = { template: Object.hasOwn(LAYOUT_THEMES, onlyText(source.layout)) ? LAYOUT_THEMES[source.layout] : undefined, ...source, ...(isObject(source.v2) ? source.v2 : {}) };
   const text = (field, clean, max) => (typeof source[field] === 'string' && cut(clean(source[field]), max)) || d[field];
   const choice = field => (MAINTENANCE_CHOICES[field].includes(given[field]) ? given[field] : d[field]);
   return {
     title: text('title', maintenanceLine, MAINTENANCE_LIMITS.title), message: text('message', maintenanceBlock, MAINTENANCE_LIMITS.message),
-    color: /^#[0-9a-f]{6}$/i.test(source.color) ? source.color.toUpperCase() : d.color,
+    color: /^#[0-9a-f]{6}$/i.test(onlyText(source.color)) ? source.color.toUpperCase() : d.color,
     template: choice('template'), mode: choice('mode'), typeScale: choice('typeScale'), language: choice('language'),
-    businessName: cut(maintenanceLine(given.businessName), MAINTENANCE_LIMITS.businessName),
-    logo: /^[0-9a-f]{64}$/.test(given.logo) ? given.logo : null, logoPlate: choice('logoPlate'),
-    email: maintenanceEmail(given.email) ?? '', phone: maintenancePhone(given.phone) ?? '', statusUrl: maintenanceStatusUrl(given.statusUrl) ?? '',
+    businessName: cut(maintenanceLine(onlyText(given.businessName)), MAINTENANCE_LIMITS.businessName),
+    logo: /^[0-9a-f]{64}$/.test(onlyText(given.logo)) ? given.logo : null, logoPlate: choice('logoPlate'),
+    email: maintenanceEmail(onlyText(given.email)) ?? '', phone: maintenancePhone(onlyText(given.phone)) ?? '', statusUrl: maintenanceStatusUrl(onlyText(given.statusUrl)) ?? '',
   };
 }
 export function normalizeMaintenance(value) {
