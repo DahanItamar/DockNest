@@ -22,9 +22,12 @@ export function backupFilters(query) {
   if (siteId) { filters.push('site_id=?'); values.push(siteId); }
   if (chainId) { filters.push('id IN (SELECT backup_id FROM backup_chain_links WHERE chain_id=?)'); values.push(chainId); }
   if (search) {
-    const named = db.prepare('SELECT id,name FROM sites').all().filter(site => site.name.toLowerCase().includes(search)).map(site => site.id);
-    filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)))');
-    values.push(search, search, search, JSON.stringify(named));
+    const sites = db.prepare('SELECT id,name FROM sites').all();
+    for (const word of new Set(search.split(/\s+/))) {
+      const named = sites.filter(site => site.name.toLowerCase().includes(word)).map(site => site.id);
+      filters.push('(instr(lower(id),?) OR instr(lower(site_id),?) OR instr(lower(captured_at),?) OR site_id IN (SELECT value FROM json_each(?)))');
+      values.push(word, word, word, JSON.stringify(named));
+    }
   }
   return { filters, values };
 }

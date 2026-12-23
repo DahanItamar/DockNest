@@ -78,7 +78,7 @@ function ScheduleDialog({api,settings,onClose,onSaved,onSessionExpired}){
  </dialog>;
 }
 
-function DamagedTable({items,count,busy,onBackup,onRetry}){
+function DamagedTable({items,count,busy,recoveryOf,onBackup,onRetry}){
  return <section className="card sc-damaged" id="sc-damaged" tabIndex={-1} aria-labelledby="sc-damaged-title"><div className="card-body"><h2 className="card-title" id="sc-damaged-title">Damaged backups</h2>
   <DataTable headers={['Backup','Taken','Storage','Result','Size','Action']} columns={[null,'17%','18%','22%','10%','15%']} numeric={[4]}>{items.map(item=><tr key={item.backupId+item.targetId}>
    <td><b title={item.siteName}>{item.siteName}</b><small>{item.serverName}</small></td>
@@ -86,13 +86,13 @@ function DamagedTable({items,count,busy,onBackup,onRetry}){
    <td><span title={item.targetName}>{item.targetName}</span><small>{item.role==='copy'?'Copy':'Main backup'}</small></td>
    <td><StatusLabel state="failed">{item.state==='missing'?'Missing':'Damaged'}</StatusLabel><small>{item.state==='missing'?'The file is gone from the storage.':'It no longer matches its fingerprint.'}{item.role==='copy'?'':' It stays until a new backup replaces it and retention removes it.'}</small></td>
    <td className="num">{formatBytes(item.size)}</td>
-   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry copy: '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up again: '+item.siteName} onClick={()=>onBackup(item)}>Back up again</button>}</td>
+   <td>{item.role==='copy'?<button type="button" aria-disabled={busy||undefined} aria-label={'Retry copy: '+item.siteName+' to '+item.targetName} onClick={()=>onRetry(item)}>Retry copy</button>:recoveryOf(item.siteId)?<button type="button" aria-label={'Review recovery: '+item.siteName} onClick={recoveryOf(item.siteId)}>Review recovery</button>:<button type="button" aria-disabled={busy||undefined} aria-label={'Back up again: '+item.siteName} onClick={()=>onBackup(item)}>Back up again</button>}</td>
   </tr>)}</DataTable>
   {count>items.length&&<p className="t-caption">Showing the newest {items.length.toLocaleString()} of {count.toLocaleString()}.</p>}
  </div></section>;
 }
 
-export function StorageCheck({api,check,onCheck,onSessionExpired}){
+export function StorageCheck({api,check,onCheck,onSessionExpired,recoveryOf}){
  const {view,error,reload}=check,[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[failure,setFailure]=useState('');
  async function act(fn,message){
   if(busy)return;setBusy(true);setFailure('');setNotice('');
@@ -122,7 +122,7 @@ export function StorageCheck({api,check,onCheck,onSessionExpired}){
   </div>
   <div className="card-footer storage-card-actions"><button type="button" className="link-action" aria-disabled={busy||undefined} onClick={()=>{if(!busy)setEditing(true);}}>Schedule check</button>{active?<button type="button" aria-disabled={busy||undefined} onClick={()=>act(()=>api('/storage-checks/runs/'+active.id+'/stop',{}),'Storage check stopped.')}>Stop check</button>:<button type="button" aria-disabled={busy||!estimate.items||undefined} onClick={()=>{if(estimate.items)act(()=>api('/storage-checks/runs',{}),'Storage check started.');}}>Check now</button>}</div>
   </section>
-  {count>0&&<DamagedTable items={problems.items} count={count} busy={busy} onBackup={item=>act(()=>api('/sites/'+item.siteId+'/backup',{}),'Backup queued for '+item.siteName+'.')} onRetry={item=>act(()=>api('/backups/'+encodeURIComponent(item.backupId)+'/copies/'+encodeURIComponent(item.targetId)+'/retry',{}),'Copy of '+item.siteName+' to '+item.targetName+' queued again.')}/>}
+  {count>0&&<DamagedTable recoveryOf={recoveryOf} items={problems.items} count={count} busy={busy} onBackup={item=>act(()=>api('/sites/'+item.siteId+'/backup',{}),'Backup queued for '+item.siteName+'.')} onRetry={item=>act(()=>api('/backups/'+encodeURIComponent(item.backupId)+'/copies/'+encodeURIComponent(item.targetId)+'/retry',{}),'Copy of '+item.siteName+' to '+item.targetName+' queued again.')}/>}
   {editing&&<ScheduleDialog api={api} settings={settings} onSessionExpired={onSessionExpired} onClose={()=>setEditing(false)} onSaved={async message=>{setEditing(false);setNotice(message);await reload();}}/>}
  </>;
 }

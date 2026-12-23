@@ -908,7 +908,9 @@ async function quietAppsFlow(scheme){
     const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
     for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);
     await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();
-    for(const name of ['Move to…','Edit']){const action=panel.getByRole('button',{name,exact:true});assert.equal(await action.isDisabled(),true,name+' is refused by the server for a locked app');assert.equal(await action.getAttribute('title'),'Review the recovery first.');}
+    await panel.getByText('Review the recovery first. Until then, this app cannot be moved or changed.').waitFor();
+    for(const name of ['Move to…','Edit'])assert.equal(await panel.getByRole('button',{name,exact:true}).count(),0,name+' is refused by the server for a locked app');
+    await panel.getByRole('button',{name:'Review recovery',exact:true}).waitFor();
     await shot(page,scheme,'locked-panel');await page.keyboard.press('Escape');
     assert.doesNotMatch(await app(long).getAttribute('aria-label'),/Delete to disconnect/);assert.match(await app('blog.example.com').getAttribute('aria-label'),/Delete to disconnect/);
     await app(long).focus();await page.keyboard.press('Delete');await page.getByText(/ needs recovery\. Review the recovery first\.$/).waitFor();
@@ -917,7 +919,7 @@ async function quietAppsFlow(scheme){
     await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');
    }else{
     await app(long).getByRole('button',{name:/^More actions for /}).click();
-    const move=page.getByRole('menuitem',{name:'Move to…'});assert.equal(await move.isDisabled(),true);assert.equal(await move.getAttribute('title'),'Review the recovery first.');
+    await page.getByRole('menuitem',{name:'Review recovery'}).waitFor();assert.equal(await page.getByRole('menuitem',{name:'Move to…'}).count(),0);
     await shot(page,scheme,'390-locked-menu');await page.keyboard.press('Escape');
     await page.getByRole('button',{name:/^Details for nas-backup/}).click();
    }

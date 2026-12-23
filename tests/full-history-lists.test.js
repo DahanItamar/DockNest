@@ -74,6 +74,9 @@ test('a search looks through every backup by app name, app id, backup id and tim
   assert.deepEqual(await ids('2026-01-01T00:05'), [full]);
   assert.deepEqual(await ids('%'), []);
   assert.deepEqual(await ids('nothing like this'), []);
+  assert.deepEqual(await ids('café  2026-01-01T00:1'), quietBackups.slice(0, 10).reverse(), 'each word is matched on its own, in any order');
+  assert.deepEqual(await ids('2026-01-01T00:1 quiet'), quietBackups.slice(0, 10).reverse());
+  assert.deepEqual(await ids('quiet busy'), [], 'every word has to match');
   const first = await get(`/backups?siteId=${quiet}&search=quiet&limit=59`), second = await get(`/backups?siteId=${quiet}&search=quiet&limit=59&cursor=${first.nextCursor}`);
   assert.deepEqual(second.items.map(item => item.id), [quietBackups[0]]);
 });
