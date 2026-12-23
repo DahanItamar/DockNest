@@ -264,7 +264,8 @@ Collapsed by default and pre-filled; most moves need no changes here.
   `deploy-restore` (test or live; journals every folder, volume, network, container, image, firewall rule and nginx
   file on the target before creating it; refuses anything that already exists), `deploy-teardown` (removes only what
   the journal lists and the `docknest.move=<id>` label confirms; refused once the move finished), `deploy-status`,
-  `move-test`, `move-stop-target` (stops only containers labelled with this move and `docknest.move.mode=live`; the one
+  `move-test`, `move-stop-target` (stops only containers labelled with this move and `docknest.move.mode=live`, or every container of
+  this move with `withTestCopy`, used when a move ends with the app off; the one
   locked move operation that does not wait for a server cleanup, because it removes nothing), `move-start-target` (starts
   that stopped copy again with its recorded restart settings and turns its maintenance page off), `move-resume-source` (also
   gives back the restart settings an unfinished `move-retire-source` turned off), `move-retire-source`,
@@ -357,9 +358,13 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Once a move has entered `rolling_back` (`undoing` in its stored facts), Try again only continues the undo. The final
   backup is used for a live copy only while the old app was not started again after it.
 - `tests/move-model.js` explores every step, undo and switch back against two simulated servers that keep the truth about
-  what runs, with up to two faults (errors, lost connections, time limits, worker restarts, lost servers) followed by every
-  action the API offers. The `tests/move-model-*.test.js` files run parts of it side by side and print the shortest
-  failing path. Change a move rule only together with it.
+  what runs, with up to two faults (errors, lost connections, time limits, worker restarts, lost servers, refused logins,
+  half-made copies) followed by every action the API offers. After the end it asks both servers whether the app runs where
+  the move says. The `tests/move-model-*.test.js` files run parts of it side by side and print the shortest failing path;
+  `SECOND_FAULT`, which is part of their names, says what the second fault leaves out. The `upgrade` files start from
+  `tests/fixtures/moves-3.0.11.json`, unfinished moves saved by the real 3.0.11 engine. Change a move rule only together
+  with it.
+- The helper refuses `move-finalize-target` when it has no record of a live copy of that move.
 - Only bridge networks move. After Switch back the stopped new copy stays on the new server; remove it by hand
   (`docker rm` of the containers labelled `docknest.move=<move id>`) before moving the app there again.
 - Cloudflare (`src/moves/cloudflare.js`): the token is checked with read calls only (token verify, zone list, a DNS
@@ -430,7 +435,7 @@ it answers 409 `PREFLIGHT_CHANGED` with the fresh preview in `preview`. Long dow
   "state": "draft | queued | running | waiting_switch | waiting_dns | cancelling | rolling_back | needs_attention | done | switching_back | switched_back | cleaned | rolled_back | cancelled | failed",
   "dnsMode": "manual | cloudflare", "mailBlocked": true,
   "actions": { "cancel": true, "switchBack": false, "dnsProxied": false, "disableOldCopy": false, "forgetOldCopy": false, "removeOldCopy": false, "askRemoveOldCopy": false, "resolve": ["retry", "undo", "finish-without-old-server"], "undoNeedsName": false },
-  "removalWaits": false, "copyOnTarget": null, "withoutOldServer": "finish | leave-stopped | keep-new | null", "oldCopy": null, "oldCopyForgotten": false,
+  "removalWaits": false, "copyOnTarget": null, "withoutOldServer": "finish | leave-stopped | keep-new | null", "appStopped": false, "oldCopy": null, "oldCopyForgotten": false,
   "engineState": "the state.js state, for diagnostics",
   "waitingFor": "owner-switch | dns | null",
   "statusLine": "One plain sentence for the progress screen.",
