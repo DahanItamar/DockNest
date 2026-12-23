@@ -260,16 +260,41 @@ test('fuzz: any names, paths and images give lines that fit the box, parse in a 
 });
 
 const python = ['python3', 'python'].find(name => spawnSync(name, ['-c', 'exit()']).status === 0);
-const recorded = async (t, manifest, archives = 0) => {
+const recorded = async (t, manifest, archives = 0, place = 'package') => {
   const folder = await mkdtemp(join(tmpdir(), 'docknest-guide-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
-  await mkdir(join(folder, 'package'));
-  await writeFile(join(folder, 'package/manifest.json'), JSON.stringify(manifest));
+  await mkdir(join(folder, place), { recursive: true });
+  await writeFile(join(folder, place, 'manifest.json'), JSON.stringify(manifest));
   for (let index = 0; index < archives; index++) await writeFile(join(folder, `package/config-${index}.tar`), '');
   return folder;
 };
 const inPackage = (folder, script, stubs) => spawnSync('sh', ['-c', `python3() { ${python} "$@"; }\n${stubs}\n${script}`], { cwd: folder, encoding: 'utf8' });
 const needsPython = { skip: (!shell || !python) && 'needs a POSIX shell and Python' };
+
+test('an incremental chain creates a container without Compose from its own manifest, and starts nothing when something is missing', needsPython, async t => {
+  const app = { ...compose, kind: 'container', composeFiles: [], configFiles: [] }, location = composeBackup.location;
+  const chained = (mounts, extra = {}) => ({ ...backup([{ name: 'dana-app', image: 'ghost:5', mounts }]), chain: [location, location], ...extra });
+  const mounts = [{ type: 'bind', destination: '/content' }, { type: 'volume', destination: '/data' }], steps = restoreCommands({ app, backup: chained(mounts), storages: [sftp], reveal: hidden }), step = steps.at(-1);
+  for (const line of step.command.split('\n')) assert.ok(commandFits(line), line);
+  assert.match(step.text, /a folder goes to its Source, and the content of a volume goes into a Docker volume with its Name\. Its environment values are in the snapshot, and under Config, Env in files\/packages\/unpacked\/manifest\.json\. Keep that file private\./);
+  const manifest = { snapshotImages: ['sha256:abc'], containers: [{ Config: { Env: ['TOKEN=fake-value'] }, Mounts: [{ Source: '/srv/my app' }, { Name: 'dana-data' }] }] };
+  const run = async (value, engine = 'docker', present = 'dana-data', command = step.command) => {
+    const folder = await recorded(t, value, 0, 'files/packages/unpacked');
+    return inPackage(folder, command, `${engine}() { echo "$*" >&2; case "$1" in volume) [ "$3" = "${present}" ] ;; create) for last; do :; done; [ -n "$last" ] ;; esac; }`);
+  };
+  const create = 'create --name dana-app --restart unless-stopped --mount type=bind,src=/srv/my app,dst=/content --mount type=volume,src=dana-data,dst=/data sha256:abc', good = await run(manifest);
+  assert.deepEqual([good.stdout, good.stderr.trim().split(/\r?\n/)], ['', ['volume inspect dana-data', create, 'start dana-app']]);
+  assert.ok(!(good.stderr + JSON.stringify(steps)).includes('fake-value'));
+  for (const refused of [await run(manifest, 'docker', 'another'), await run({ ...manifest, snapshotImages: [] })]) {
+    assert.equal(refused.stdout.trim(), 'The app was not started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container.');
+    assert.doesNotMatch(refused.stderr, /^start /m);
+  }
+  for (const short of [chained([{ destination: '/data' }]), chained([], { containers: [] }), chained([], { containers: [{ name: '', image: 'ghost:5', mounts: [] }] })]) assert.deepEqual(restoreCommands({ app, backup: short, storages: [sftp], reveal: hidden }).at(-1), { text: 'This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in files/packages/unpacked/manifest.json, and follow files/packages/unpacked/restore-guide.md.' });
+  const rootless = restoreCommands({ app, backup: chained(mounts, { runtime: { engine: 'podman', rootless: true }, idMap: { uid: 1001, gid: 1002, subuid: [100000, 65536], subgid: [200000, 65536] } }), storages: [sftp], reveal: hidden });
+  assert.ok(rootless.some(item => item.text.startsWith('This app ran in rootless Podman, and these steps run it as root.')));
+  assert.doesNotMatch(rootless.at(-1).command, /docker/);
+  assert.deepEqual((await run(manifest, 'podman', 'dana-data', rootless.at(-1).command)).stderr.trim().split(/\r?\n/), ['volume inspect dana-data', create, 'start dana-app']);
+});
 
 test('settings files go where the backup recorded them, not where the app keeps them today', needsPython, async t => {
   const files = ['/srv/old/compose.yaml', '/srv/old/env/.env', ...Array.from({ length: 9 }, (_, index) => `/etc/app/part ${index}.conf`)];
