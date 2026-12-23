@@ -38,6 +38,7 @@ const box = new ssh2.Server({ hostKeys: [hostKey] }, client => {
       started.push(mode);
       if (mode === 'silent') return;
       const stream = start();
+      if (mode === 'running') return;
       if (mode === 'lost') { setTimeout(() => client._sock.destroy(), 20); return; }
       let text = ''; stream.on('data', chunk => {
         text += chunk; const line = text.split('\n')[1]; if (!line || !text.endsWith('\n')) return;
@@ -101,10 +102,16 @@ test('a step that was already stopped sends no command', async () => {
 });
 
 test('a command that started can still be stopped', async () => {
-  script.delayMs = 60_000;
+  script.modes = ['running'];
   const stop = new AbortController(); setTimeout(() => stop.abort(), 300);
   const error = await failure(remote(server, { operation: 'move-test' }, undefined, undefined, { signal: stop.signal, keepStdinOpen: true }));
-  assert.equal(error.aborted, true); assert.deepEqual(started, ['answer']);
+  assert.equal(error.aborted, true); assert.deepEqual(started, ['running']);
+});
+
+test('a NAS command whose connection is lost while it runs is an error, not a failed command', async () => {
+  script.modes = ['lost'];
+  const error = await failure(calls['a NAS command']());
+  assert.equal(error?.message, 'The connection to the server was lost before the command finished.');
 });
 
 const NOT_STARTED = /^The server did not answer when DockNest started a command/;

@@ -71,7 +71,7 @@ async function allowed(operation,refused=EXPLICITLY_REFUSED){try{await operation
 async function writeProbe(sftp,file){
  let handle;
  try{handle=await call(sftp,'open',file,'wx',0o400);}catch(error){if(error.code===3)throw Object.assign(new Error(WRITE_REFUSED),{status:400});throw error;}
- try{await call(sftp,'write',handle,PROBE,0,PROBE.length,0);try{await call(sftp,'ext_openssh_fsync',handle);}catch{throw new Error('Storage requires working fsync@openssh.com support for durable backup files');}}
+ try{await call(sftp,'write',handle,PROBE,0,PROBE.length,0);try{await call(sftp,'ext_openssh_fsync',handle);}catch(error){if(error.code==='ECONNRESET')throw error;throw new Error('Storage requires working fsync@openssh.com support for durable backup files');}}
  finally{await call(sftp,'close',handle);}
 }
 async function probeMatches(sftp,file){
@@ -151,7 +151,7 @@ export function syncFile(options,value){
  });
 }
 export const renameFile=(options,from,to)=>withSession(options,async sftp=>call(sftp,'rename',await ownedRemote(sftp,options,from),to));
-export const removeFile=(options,value)=>withSession(options,async sftp=>call(sftp,'unlink',await ownedRemote(sftp,options,value)));
+export const removeFile=(options,value,slowLimit)=>withSession(options,async sftp=>call(sftp,'unlink',await ownedRemote(sftp,options,value)),slowLimit);
 export function removeDirectory(options,value){
  return withSession(options,async sftp=>{
   const canonical=await call(sftp,'realpath',value),root=(await call(sftp,'realpath',options.root)).replace(/\/$/,'');

@@ -228,6 +228,8 @@ test('worker restart: an interrupted restart is failed, counts, and is not retri
   heal.recoverInterruptedHeals();
   assert.deepEqual(jobsOf(f.siteId), ['failed/failed']);
   assert.match(history(f.siteId).at(-1), /restart_failed:interrupted$/);
+  assert.equal(db.prepare("SELECT error FROM jobs WHERE site_id=? AND type='self-heal'").get(f.siteId).error, 'DockNest stopped during the restart, so the result is unknown.');
+  assert.deepEqual(db.prepare("SELECT action,detail FROM audit_events WHERE target=? AND actor='self-heal'").all(f.siteId).map(row => ({ action: row.action, detail: JSON.parse(row.detail) })), [{ action: 'self_heal.unconfirmed', detail: { container: 'shop-web-1', job: job.id, reason: 'interrupted' } }]);
   assert.ok(!claimJob(), 'nothing is retried');
   now += 120_000; heal.tickSelfHeal();
   assert.ok(!claimJob(), 'not even after the gap: an interrupted restart may have happened; the next event decides');
@@ -324,6 +326,40 @@ test('a restart whose result was lost counts like one that ran: the gap and the 
   assert.equal(history(f.siteId).at(-1), 'shop-web-1:limit_reached:limit');
   healthy(f);
   assert.equal(history(f.siteId).at(-1), 'shop-web-1:recovered');
+});
+
+const auditsOf = siteId => db.prepare("SELECT action,detail FROM audit_events WHERE target=? AND actor='self-heal' ORDER BY created_at,rowid").all(siteId).map(row => { const detail = JSON.parse(row.detail); return [row.action, detail.firstInWindow ?? detail.reason]; });
+function listen(f) {
+  db.exec("DELETE FROM alert_outbox;DELETE FROM alert_lines;DELETE FROM alert_nodes;DELETE FROM connections");
+  const credential = store.createCredential({ kind: 'telegram', name: 'Bot', config: { token: '123456789:' + 'AbCdEf_-12'.repeat(4).slice(0, 35) } }, 'test');
+  const channel = store.createChannel({ kind: 'telegram', name: 'Phone', credentialId: credential.id, config: { chatId: '-1001234567890' } }, 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'site', sourceId: f.siteId, events: ['self_heal.restarted', 'self_heal.gave_up'] }, 'test');
+  return () => db.prepare('SELECT event FROM alert_outbox ORDER BY created_at,rowid').all().map(row => row.event);
+}
+const failing = error => () => { throw Object.assign(new Error('fixture'), error); };
+test('a restart with an unknown result is in the audit log and leaves the first alert to the next known restart', async () => {
+  const f = fixture('unknown-audit'), alerts = listen(f); enable(f.siteId, { max: 10 });
+  const round = async answer => { restartAnswer = answer; unhealthy(f); heal.tickSelfHeal(); await work(); now += 61_000; };
+  await round(failing({ remoteReported: false, exitCode: null }));
+  assert.deepEqual(auditsOf(f.siteId), [['self_heal.unconfirmed', 'unconfirmed']]); assert.deepEqual(alerts(), []);
+  await round(failing({ code: 'ECONNREFUSED', level: 'client-socket' }));
+  await round(() => ({ outcome: 'restarted' }));
+  healthy(f); await round(() => ({ outcome: 'restarted' }));
+  assert.deepEqual(auditsOf(f.siteId), [['self_heal.unconfirmed', 'unconfirmed'], ['self_heal.restarted', true], ['self_heal.restarted', false]]);
+  assert.deepEqual(alerts(), ['self_heal.restarted'], 'one alert for the window');
+});
+
+test('an error the server reports proves that nothing was restarted: it says so, waits for the gap and counts toward the limit', async () => {
+  const f = fixture('reported'), alerts = listen(f); enable(f.siteId, { max: 2, window: 10 });
+  const asked = () => restarts.filter(r => r.siteKey === f.siteId).length;
+  restartAnswer = failing({ remoteReported: true, exitCode: 1 });
+  unhealthy(f); heal.tickSelfHeal(); await work();
+  assert.equal(history(f.siteId).at(-1), 'shop-web-1:skipped:not_started');
+  assert.equal(db.prepare("SELECT error FROM jobs WHERE site_id=? AND type='self-heal'").get(f.siteId).error, 'The server reported an error before the restart, so nothing was restarted.');
+  now += 30_000; heal.tickSelfHeal(); await work(); assert.equal(asked(), 1);
+  now += 31_000; heal.tickSelfHeal(); await work(); assert.equal(asked(), 2);
+  now += 61_000; heal.tickSelfHeal(); await work(); assert.equal(asked(), 2);
+  assert.deepEqual(auditsOf(f.siteId), [['self_heal.gave_up', 'limit']]); assert.deepEqual(alerts(), ['self_heal.gave_up']);
 });
 
 test('an unreachable server is retried only while its stream is connected, so a down server raises no limit or gave_up', async () => {

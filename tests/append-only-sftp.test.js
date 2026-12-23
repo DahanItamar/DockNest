@@ -23,6 +23,8 @@ const storage = await import('../src/storage.js');
 const writeModes = await import('../src/storage/write-mode.js');
 const selfBackup = await import('../src/self-backup.js');
 const report = await import('../src/storage-report.js');
+const { testSaved } = await import('../src/storage-targets.js');
+const { sftpTimes } = await import('../src/sftp-session.js');
 const { backupFilename, backupRoot } = await import('../src/backup-layout.js');
 const fixture = await startSftpFixture();
 const listener = await listenAllowed(app);
@@ -394,6 +396,25 @@ test('a brand-new destination that is append-only is not warned about older file
   assert.equal(tested.body.writeMode, 'append-only'); assert.equal(tested.body.olderFilesWritable, undefined);
   assert.equal((await api('GET', '/storage-targets')).body.targets.find(target => target.id === targetId).unprotectedBefore, null);
   normal();
+});
+
+test('a connection test that cleans up older test files does not wait an hour for a storage that stops answering, and the next test finishes the clean-up', async () => {
+  const { targetId } = sftpTarget('Slow clean-up'), normalTimes = { ...sftpTimes };
+  appendOnly();
+  for (let round = 0; round < 2; round++) await testSaved(targetId, 'test');
+  assert.equal(writeModes.leftovers(targetId).length, 4);
+  normal(); Object.assign(sftpTimes, { answerMs: 300, slowMs: 60_000 });
+  for (const item of writeModes.leftovers(targetId)) fixture.kept.add(remoteOf(item.path));
+  const work = testSaved(targetId, 'test'); let timer;
+  try {
+    const result = await Promise.race([work, new Promise(done => { timer = setTimeout(done, 5000, 'still waiting'); })]);
+    if (result === 'still waiting') { fixture.kept.clear(); fixture.cut(); await work; }
+    assert.equal(result.writeMode, 'normal');
+    assert.equal(fixture.events.filter(event => event.operation === 'unanswered').length, 1, 'the other files wait for the next test');
+    assert.equal(writeModes.leftovers(targetId).length, 4);
+    fixture.kept.clear(); await testSaved(targetId, 'test');
+    assert.equal(writeModes.leftovers(targetId).length, 0);
+  } finally { clearTimeout(timer); fixture.kept.clear(); Object.assign(sftpTimes, normalTimes); }
 });
 
 test('leftovers past the named limit are still counted', () => {
