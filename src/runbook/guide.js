@@ -1,6 +1,7 @@
 import { formatRecoveryTime } from '../../shared/recovery-time.js';
 import { cleanBlock } from '../../shared/plain-text.js';
 import { REFUSAL_TEXT } from '../../shared/restore-refusals.js';
+import { commandFits } from './pdf.js';
 import { engineOf, mountCommand, installCommands, restoreCommands, checkCommands, storageCheckCommand, trusted, revealer } from './commands.js';
 
 export const INCLUDE_DEFAULTS = Object.freeze({ addresses: false, logins: false, commands: true, tests: true, schedules: true, notes: true, appNotes: true });
@@ -72,15 +73,21 @@ function storageLogin(storage) {
 }
 
 const EXTERNAL_ROOT = '/var/lib/docker-backup-manager/external-restore';
-function outsideSteps({ backup: { outside }, folder }, include, otherwise) {
+const mappingText = places => JSON.stringify({ externalReadOnly: places }, null, 1).split('\n').map(line => line.trim()).map(line => (commandFits(line) ? line : line.replace('": "', '":\n"'))).join('\n');
+function shortIds(apps) {
+  let length = 8;
+  while (new Set(apps.map(app => app.id.slice(0, length))).size < new Set(apps.map(app => app.id)).size) length++;
+  return new Map(apps.map(app => [app.id, app.id.slice(0, length)]));
+}
+function outsideSteps({ outside }, folder, include, otherwise) {
   if (!outside) return { connect: [`DockNest cannot read which storage this backup leaves out, so it may refuse the restore.${otherwise('If it does')}`], choose: CHOOSE_RESTORE };
   if (!outside.required.length) return { connect: [], choose: CHOOSE_RESTORE };
   const places = outside.required.map((capturedPath, index) => ({ capturedPath, source: `${EXTERNAL_ROOT}/${folder}/${index + 1}` }));
-  const typed = JSON.stringify({ externalReadOnly: places }, null, 1);
+  const typed = mappingText(places), split = include.commands && !typed.split('\n').every(commandFits);
   return {
-    connect: places.map(({ capturedPath, source }) => step(`As root on the server you restore to, mount the content of ${capturedPath} read-only at ${source}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there. Add the mount to /etc/fstab too, so that it is there after a restart.`, mountCommand(source), include)),
+    connect: places.map(({ capturedPath, source }) => step(`As root on the server you restore to, mount the content of ${capturedPath} read-only at ${source}. This backup does not hold it, and DockNest refuses the restore without it. If the content is already on that server, use mount --bind -o ro with its folder there. Add the mount to /etc/fstab too, with the option nofail, so that it is there after a restart. Without nofail, a wrong line can stop the server from booting.`, mountCommand(source), include)),
     choose: [
-      { ...step('Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.', typed, include), ...(include.commands ? { wrap: true } : {}) },
+      { ...step(`Choose Restore and the server. Replace {} in Port and directory mappings (JSON) with this, then choose Prepare restore plan.${split ? ' If the PDF shows a path on more than one line, join it again without spaces.' : ''}`, typed, include), ...(include.commands ? { wrap: true } : {}) },
       `Type the app name and choose Confirm restore.${otherwise('If DockNest still refuses')}`,
     ],
   };
@@ -88,11 +95,11 @@ function outsideSteps({ backup: { outside }, folder }, include, otherwise) {
 const CHOOSE_RESTORE = ['Choose Restore, choose the server and confirm.'];
 const refusedSteps = (backup, byHand, version) => [REFUSAL_TEXT[backup.refused], byHand ? `Use ${byHand}.` : `Under Backups, download this backup from its menu, then follow the expert guide: ${docsLink(version, 'independent-recovery.md')}`];
 
-function restoreSteps(app, byHand, include) {
+function restoreSteps(app, folder, byHand, include) {
   const { backup } = app, otherwise = condition => (byHand ? ` ${condition}, use ${byHand}.` : '');
   const open = ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, ...(app.locked ? [`Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer.${otherwise('If it does not')}`] : [])];
   if (!backup) return [...(app.locked ? open : []), ...(app.unusable ? ['None of its backups can be used now: each one is missing, damaged or not verified.', 'If the app still runs, make a new backup.', 'If it does not, run the storage check on the Storage page, then open this guide again.'] : ['Make a backup first: there is none yet.'])];
-  const { connect, choose } = outsideSteps(app, include, otherwise);
+  const { connect, choose } = outsideSteps(backup, folder, include, otherwise);
   return [
     ...open,
     ...connect,
@@ -101,7 +108,7 @@ function restoreSteps(app, byHand, include) {
   ];
 }
 
-function appPage(app, inventory, { include, version, reveal }) {
+function appPage(app, inventory, { include, version, reveal, folders }) {
   const server = inventory.servers.find(item => item.id === app.serverId), backup = app.backup;
   const independent = Boolean(backup?.location) && !backup.chainBroken && [backup.location, ...(backup.chain ?? [])].every(location => inventory.storage.some(item => item.id === location.targetId));
   const byHand = independent && (include.commands ? 'the steps without DockNest below' : 'the expert guide below'), only = backup?.refused ? 'this guide has no commands for it' : 'only DockNest can restore it';
@@ -119,7 +126,7 @@ function appPage(app, inventory, { include, version, reveal }) {
     works: { steps: app.runtime?.rootless ? [...works, `Its containers run in rootless ${engineOf(app).name}. Run the check as the user that runs them, or as root after a restore with the steps without DockNest.`] : works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
     down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.'],
     restore: {
-      steps: backup?.refused ? refusedSteps(backup, byHand, version) : restoreSteps(app, byHand, include),
+      steps: backup?.refused ? refusedSteps(backup, byHand, version) : restoreSteps(app, folders.get(app.id), byHand, include),
       ...(backup && !independent ? { note: backup.chainBroken ? `This backup needs earlier backups of its chain that are not on a storage destination listed in this guide, so ${only}.` : `This backup is not on a storage destination listed in this guide, so ${only}.` } : {}),
       ...(independent && include.commands ? { independent: restoreCommands({ app, backup, storages: inventory.storage, reveal }) } : {}),
       expertGuide: docsLink(version, 'independent-recovery.md'),
@@ -128,7 +135,7 @@ function appPage(app, inventory, { include, version, reveal }) {
 }
 
 export function buildGuide(inventory, { appIds, include: chosen = {}, version, madeAt = new Date().toISOString() }) {
-  const include = { ...INCLUDE_DEFAULTS, ...chosen }, reveal = revealer(include), selected = new Set(appIds ?? inventory.apps.map(app => app.id));
+  const include = { ...INCLUDE_DEFAULTS, ...chosen }, reveal = revealer(include), folders = shortIds(inventory.apps), selected = new Set(appIds ?? inventory.apps.map(app => app.id));
   const apps = inventory.apps.filter(app => selected.has(app.id)), mainStorage = inventory.storage.find(item => item.id === inventory.defaultTarget) ?? inventory.storage[0] ?? null;
   const kitStorage = inventory.storage.find(item => item.id === inventory.selfBackup.kit?.location?.targetId) ?? null;
   const serverName = serverId => inventory.servers.find(server => server.id === serverId)?.name ?? 'an unknown server';
@@ -162,7 +169,7 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
       })),
       kit: kitText(inventory.emergency),
     },
-    apps: apps.map(app => appPage(app, inventory, { include, version, reveal })),
+    apps: apps.map(app => appPage(app, inventory, { include, version, reveal, folders })),
   };
 }
 

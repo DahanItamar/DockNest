@@ -301,7 +301,7 @@ function startStep(app, backup, from) {
   if (app.composeFiles?.length) {
     const image = (container, index) => (unique(container.image) ? field('snapshotImages', index) : field('containers', index, 'Image'));
     const tagging = backup.containers.flatMap((container, index) => (/@|^(sha256:)?[a-f0-9]{64}$/.test(container.image) ? [] : [command(engine.command, 'tag', join(image(container, index)), container.image, raw('&&'))]));
-    return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}`, command: [fieldIn(from), composeIn(from, engine.command), ...tagging, command('compose', 'up', '-d')].join('\n') };
+    return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}${backup.chain ? placing(backup, from, engine) : ''} If a Compose file sets pull_policy: always, remove that setting first, so that the saved image is used.`, command: [fieldIn(from), composeIn(from, engine.command), ...tagging, command('compose', 'up', '-d')].join('\n') };
   }
   const creates = backup.containers.map((container, index) => [engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
     ...container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
@@ -311,12 +311,12 @@ function startStep(app, backup, from) {
 }
 
 const creatable = ({ name, image, mounts }) => Boolean(name && image) && mounts.every(mount => mount.type === 'tmpfs' || (restorable(mount) && mount.destination));
+const placing = ({ containers }, from, engine) => (containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '');
 function chainStart({ containers }, from, engine, creates, starts) {
   if (!containers.length || !containers.every(creatable)) return { text: `This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in ${from}/manifest.json, and follow ${from}/restore-guide.md.` };
   const volumes = containers.flatMap((container, index) => container.mounts.flatMap((mount, position) => (mount.type === 'volume' ? [[engine.command, 'volume', 'inspect', join(field('containers', index, 'Mounts', position, 'Name')), raw('>'), '/dev/null']] : [])));
-  const place = containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '';
   return {
-    text: `Create the container from its saved snapshot and start it.${place} Its environment values are in the snapshot, and under Config, Env in ${from}/manifest.json. Keep that file private. Ports and networks are set as the expert guide in the package says.`,
+    text: `Create the container from its saved snapshot and start it.${placing({ containers }, from, engine)} Its environment values are in the snapshot, and under Config, Env in ${from}/manifest.json. Keep that file private. Ports and networks are set as the expert guide in the package says.`,
     command: [fieldIn(from), command(...[...volumes, ...creates, ...starts].flatMap((words, index) => (index ? [raw('&&'), ...words] : words)), raw('||'), 'echo', `The app was not fully started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container. If this step created a container, stop it and remove it with ${engine.command} rm before you run the step again. Remove only that container, never its volumes.`)].join('\n'),
   };
 }
