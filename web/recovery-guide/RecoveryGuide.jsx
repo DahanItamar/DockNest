@@ -47,7 +47,7 @@ function AppPage({app}){
    {app.restore.independent&&<><h3 className="rb-sub rg-gap">Without DockNest</h3><p>For someone who knows Linux. <a href={app.restore.expertGuide} target="_blank" rel="noreferrer">Read the full expert guide.</a></p><Steps items={app.restore.independent.map(item=>item.text?item:{text:String(item)})}/></>}</section>
   <section><h2>Last restore test</h2><p><StatusLabel state={verified?'success':'needs-review'}>{verified?'Verified':'Not verified'}</StatusLabel></p><p>{app.statusText}</p>
    {app.lastTest&&<p>{app.lastTest}</p>}
-   {!verified&&<p>No restore test has passed on the newest backup of {app.name}, so these steps are written from its settings and have not been tried.</p>}
+   {!verified&&app.lastBackup&&<p>No restore test has passed on this backup of {app.name}, so these steps are written from its settings and have not been tried.</p>}
    {app.lastBackup&&<p>Last good backup: {app.lastBackup}.</p>}{app.schedule&&<p>{app.schedule}</p>}{app.keys&&<p>{app.keys}</p>}
    {app.keyGaps?.length>0&&<ul className="rg-list">{app.keyGaps.map(g=><li key={g}>Known gap: {g}</li>)}</ul>}</section>
  </>;
@@ -64,7 +64,7 @@ export function RecoveryGuide({api,onSessionExpired}){
  if(!data.made)return <div className="rb"><section className="card"><div className="card-body rg-empty"><IconBook2 size={32} stroke={1.5} aria-hidden="true"/><h2 className="card-title">No Recovery Guide yet</h2><p className="t-body">DockNest writes it from your servers, apps, backups and restore tests. Make it once so you can tell when it goes out of date.</p></div><div className="card-footer"><button type="button" className="primary" onClick={()=>setOpen(true)} disabled={!guide.apps.length}>Make the Recovery Guide</button></div></section>{dialog}</div>;
  return <div className="rb">
   {data.outdated&&<AlertPanel variant="warning" title="This Recovery Guide is out of date" action={<div><button type="button" className="primary" onClick={()=>setOpen(true)}>Make it again</button></div>}>{data.changes.length?data.changes.map(c=>c.label).join(' '):'Something it was made from changed after it was made.'}</AlertPanel>}
-  {!data.outdated&&untested.length>0&&<AlertPanel variant="warning" title="Some steps are not verified"><ul className="rb-warnlist">{untested.map(a=><li key={a.id}>{a.name}: {a.status==='none'?'it has no backup yet.':a.status==='unusable'?'none of its backups can be used now.':'no restore test has passed on its newest backup yet.'} Its steps are not verified.</li>)}</ul></AlertPanel>}
+  {!data.outdated&&untested.length>0&&<AlertPanel variant="warning" title="Some steps are not verified"><ul className="rb-warnlist">{untested.map(a=><li key={a.id}>{a.name}: {a.status==='none'?'it has no backup yet.':a.status==='unusable'?'none of its backups can be used now.':'no restore test has passed on the backup in this guide yet.'} Its steps are not verified.</li>)}</ul></AlertPanel>}
   {error&&<AlertPanel variant="error">{error}</AlertPanel>}
   <div className="rb-tabs" role="group" aria-label="Recovery Guide pages">{[['Fleet overview','Fleet overview'],...guide.apps.map(a=>[a.id,a.name])].map(([id,label])=><button type="button" key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</div>
   <article className="rb-paper" aria-label="Recovery Guide">

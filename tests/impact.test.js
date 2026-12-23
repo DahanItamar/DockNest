@@ -711,10 +711,11 @@ test('the API judges what the surviving backup leaves out or cannot restore', as
     [app('external', [nas, { excludedPaths: needed }]), ['atRisk', 'kept', 'external_storage']], [app('planned', [nas, { backupPlan: { coverage: { excludedPaths: needed } } }]), ['atRisk', 'kept', 'external_storage']],
     [app('optional', [nas, { excludedPaths: optional }]), ['recoverable', 'kept']], [app('newest is gone', [here, { excludedPaths: needed }], [nas, {}]), ['recoverable', 'kept']], [app('older leaves out', [here, {}], [nas, { excludedPaths: needed }]), ['atRisk', 'kept', 'external_storage']],
     [app('podman group', [nas, { runtime: podman, containers: [{}, {}] }]), ['atRisk', 'kept', 'unsupported']], [app('podman app', [nas, { runtime: podman, containers: [{}] }]), ['recoverable', 'kept']], [app('docker group', [nas, { containers: [{}, {}] }]), ['recoverable', 'kept']],
+    [app('unreadable text', [nas, { excludedPaths: '/data' }]), ['atRisk', 'kept', 'external_storage']], [app('unreadable entry', [nas, { excludedPaths: [null] }]), ['atRisk', 'kept', 'external_storage']],
   ];
   const { body } = await admin(url);
   assert.deepEqual(cases.map(([siteId]) => brief(rowOf(body, siteId))), cases.map(([, expected]) => expected));
-  assert.deepEqual(body.counts, { lost: 0, atRisk: 4, unknown: 0, recoverable: 4 });
+  assert.deepEqual(body.counts, { lost: 0, atRisk: 6, unknown: 0, recoverable: 4 });
 });
 
 test('the API judges a backup by what the server recorded about restoring it', async () => {

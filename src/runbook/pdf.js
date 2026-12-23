@@ -159,7 +159,7 @@ class Layout {
     items.forEach((item, index) => {
       const entry = typeof item === 'string' ? { text: item } : item, label = `${index + 1}.`, base = paragraphLevel(entry.text), style = STYLES.body;
       const lines = this.wrap(entry.text, style, WIDTH - indent);
-      const need = lines.length * style.lead + (entry.command ? this.commandLines(entry.command, base ? 0 : indent).length * STYLES.mono.lead + 2 * BOX.pad + 12 : 0);
+      const need = lines.length * style.lead + (entry.command ? this.commandLines(entry.command, base ? 0 : indent, entry.wrap).length * STYLES.mono.lead + 2 * BOX.pad + 12 : 0);
       if (need <= 160) this.ensure(need);
       lines.forEach((line, row) => {
         this.ensure(style.lead); this.y -= style.lead;
@@ -167,7 +167,7 @@ class Layout {
         this.line(line, style, { x: base ? PAGE.margin : PAGE.margin + indent, width: WIDTH - indent, align: base ? 'right' : 'left', base });
       });
       this.y -= 4;
-      if (entry.command) this.command(entry.command, base ? 0 : indent);
+      if (entry.command) this.command(entry.command, base ? 0 : indent, { wrap: entry.wrap });
     });
     this.y -= STYLES.body.after;
   }

@@ -7,7 +7,9 @@ import { emergencyStatus } from '../emergency/keys.js';
 import { activeEmergencyKey, emergencyKits } from '../emergency/kits.js';
 import { appsWithLoginNotes, openLoginNotes } from './login-notes.js';
 import { serverLinksView } from '../server-links.js';
-import { keysView } from '../keys-safe/padlock.js';
+import { keysInBackup, keysView, MISSING_TEXT } from '../keys-safe/padlock.js';
+import { RESTORE_REFUSALS } from '../restore-outcome.js';
+import { neverRestores } from '../runtime.js';
 import { recoveryBySite } from '../restore-tests/views.js';
 import { loadChain, verifyChainLinks, ChainError } from '../incremental.js';
 import { goodPath, verifiedCopies } from '../artifact-journal.js';
@@ -54,19 +56,41 @@ function newestUsable(siteId) {
   const ids = db.prepare('SELECT id FROM backups WHERE site_id=? ORDER BY captured_at DESC,rowid DESC').all(siteId).map(row => row.id);
   for (const [skipped, backupId] of ids.entries()) {
     const files = usableFiles(backupId);
-    if (files) return { backup: { ...describeBackup(backupId, files), newest: skipped === 0 }, unusable: false };
+    if (files) return { backup: { ...describeBackup(backupId, files), ...backupKeys(siteId, backupId), newest: skipped === 0 }, unusable: false };
   }
   return { backup: null, unusable: ids.length > 0 };
+}
+
+function backupKeys(siteId, backupId) {
+  const keys = keysInBackup(siteId, loadChain(backupId).map(member => ({ id: member.id, capturedAt: member.captured_at }))), name = key => (key.app ? `${key.name} (${key.app})` : key.name), counted = (...states) => keys.filter(key => states.includes(key.status)).length;
+  return {
+    keys: { inBackup: counted('in-backup', 'verified'), verified: counted('verified'), total: keys.length },
+    keyGaps: [
+      ...keys.filter(key => key.status === 'missing').map(key => `the key ${name(key)} is not in this backup. ${key.reasonCode === 'older' ? 'This backup did not prove it.' : MISSING_TEXT[key.reasonCode]}`),
+      ...keys.filter(key => key.status === 'changed').map(key => `the key ${name(key)} changed or was first seen after this backup. Make a new backup.`),
+    ],
+  };
+}
+
+function outsideOf(manifest) {
+  const excluded = excludedFrom(manifest);
+  if (!Array.isArray(excluded) || !excluded.every(item => typeof item?.path === 'string' && ['undefined', 'boolean'].includes(typeof item.requiredForRestore))) return null;
+  return { required: excluded.filter(item => item.requiredForRestore).map(item => item.path), other: excluded.filter(item => !item.requiredForRestore).map(item => item.path) };
+}
+
+function refusalOf(manifest, chainLength) {
+  if (neverRestores(manifest.runtime, { containers: manifest.containers?.length ?? 0, chainLength })) return 'unsupported';
+  return RESTORE_REFUSALS.has(manifest.automaticRestore) ? manifest.automaticRestore : null;
 }
 
 function describeBackup(backupId, files) {
   const row = db.prepare('SELECT id,captured_at,manifest FROM backups WHERE id=?').get(backupId);
   const manifest = json(row.manifest, {}), evidence = Object.values(backupVerification(row.id)).find(item => item.method === TEST_METHOD && item.status === 'passed');
-  const location = files.at(-1), chained = files.length > 1, whole = files.every(Boolean), leftOut = excludedFrom(manifest);
+  const location = files.at(-1), chained = files.length > 1, whole = files.every(Boolean);
   return {
     id: row.id, capturedAt: row.captured_at, location, fileName: location ? location.path.split('/').at(-1) : null,
     chain: chained && whole ? files : null, chainBroken: chained && !whole,
-    outside: { required: leftOut.filter(item => item.requiredForRestore).map(item => item.path), other: leftOut.filter(item => !item.requiredForRestore).map(item => item.path) },
+    outside: outsideOf(manifest), refused: refusalOf(manifest, files.length), runtime: manifest.runtime ?? null, idMap: manifest.idMap ?? null,
     containers: (manifest.containers ?? []).map(container => ({ name: String(container.name ?? '').replace(/^\//, ''), image: container.image, mounts: (container.mounts ?? []).map(mount => ({ type: mount.type, destination: mount.destination })) })),
     dumps: dumpedContainers(manifest),
     verified: evidence ? { at: evidence.checkedAt, source: evidence.sourceRole === 'copy' ? 'copy' : 'main' } : null,
@@ -76,15 +100,7 @@ function describeBackup(backupId, files) {
 const appLinks = servers => servers.flatMap(server => serverLinksView(server.id).links ?? []);
 
 function appKeys(siteId) {
-  const view = keysView(siteId), name = key => (key.app ? `${key.name} (${key.app})` : key.name);
-  return {
-    keys: { inBackup: view.keys.filter(key => key.status === 'in-backup' || key.status === 'verified').length, verified: view.keys.filter(key => key.status === 'verified').length, total: view.keys.length },
-    keyGaps: [
-      ...view.keys.filter(key => key.status === 'missing').map(key => `the key ${name(key)} is not in the newest backup. ${key.reason}`),
-      ...view.keys.filter(key => key.status === 'changed').map(key => `the key ${name(key)} changed after the newest backup. Make a new backup.`),
-      ...(view.changed.length ? ['its Compose, env or settings files changed since they were marked known-good. Check them before you restore.'] : []),
-    ],
-  };
+  return { keyGaps: keysView(siteId).changed.length ? ['its Compose, env or settings files changed since they were marked known-good. Check them before you restore.'] : [] };
 }
 
 export function loadInventory({ logins = false, digestOnly = false } = {}) {
@@ -102,6 +118,7 @@ export function loadInventory({ logins = false, digestOnly = false } = {}) {
       folder: backupLayout(serverById.get(site.server_id), site)[1],
       domains: config.domains ?? [], containers: config.containers ?? [], composeFiles: config.composeFiles ?? [], configFiles: config.configFiles ?? [], documentRoot: config.documentRoot ?? null,
       services: (config.services ?? []).map(service => ({ container: service.container, engine: service.engine, sqliteFiles: service.sqliteFiles ?? [] })),
+      runtime: config.runtime ?? null,
       mainTargetId: db.prepare('SELECT main_target_id FROM site_storage WHERE site_id=?').get(site.id)?.main_target_id ?? defaultTarget,
       copyTargetIds: db.prepare('SELECT target_id FROM site_storage_copies WHERE site_id=? ORDER BY target_id').all(site.id).map(row => row.target_id),
       schedule: policy ? { enabled: Boolean(policy.enabled), schedule: policy.schedule, timezone: policy.timezone } : null,

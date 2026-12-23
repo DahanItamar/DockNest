@@ -259,7 +259,7 @@ async function sendPackage(server,item,remotePath,{signal,upload=transport.uploa
  finally{signal?.removeEventListener('abort',stop);}
 }
 export const excludedFrom=manifest=>manifest?.excludedPaths||manifest?.backupPlan?.coverage?.excludedPaths||[];
-export const needsExternalStorage=manifest=>excludedFrom(manifest).some(item=>item?.requiredForRestore);
+export const needsExternalStorage=manifest=>{const excluded=excludedFrom(manifest);return !Array.isArray(excluded)||excluded.some(item=>!item||item.requiredForRestore);};
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
  if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
  const backup=parse(db.prepare('SELECT * FROM backups WHERE id=?').get(backupId));

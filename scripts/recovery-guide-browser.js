@@ -88,7 +88,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
 
  page=await open(theme,width,{kind:'partial'});
  await page.getByText('Some steps are not verified',{exact:true}).waitFor();
- await page.getByText('Ledger: no restore test has passed on its newest backup yet. Its steps are not verified.').waitFor();
+ await page.getByText('Ledger: no restore test has passed on the backup in this guide yet. Its steps are not verified.').waitFor();
  await page.getByText('No restore test yet',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Ledger',exact:true}).click();
  await page.getByText('Not verified',{exact:true}).waitFor();
