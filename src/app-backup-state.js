@@ -2,14 +2,32 @@ import { db } from './db.js';
 import { targetIdOfPath } from './site-storage.js';
 
 const HIDDEN_TYPES = "('self-heal','domain-check','restore-test')";
+const INTEGRITY = "CASE WHEN COALESCE(v.status,'not-tested')='not-tested' THEN CASE b.verified WHEN 1 THEN 'passed' ELSE 'not-tested' END ELSE v.status END";
 const later = (left, right) => (!right || (left && left.key > right.key) ? left : right);
 
-const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,json_extract(j.details,'$.downtimeSeconds') AS downtimeSeconds
+const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,${INTEGRITY} AS integrity,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,json_extract(j.details,'$.downtimeSeconds') AS downtimeSeconds
   FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)
-  JOIN jobs j ON j.id=b.job_id LEFT JOIN backup_main_removed m ON m.backup_id=b.id`).all().map(row => [row.siteId, row]));
+  JOIN jobs j ON j.id=b.job_id LEFT JOIN backup_main_removed m ON m.backup_id=b.id LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity'`).all().map(row => [row.siteId, row]));
 
-const checkedSites = () => new Set(db.prepare(`SELECT s.id FROM sites s WHERE EXISTS(SELECT 1 FROM backups b LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity'
-  WHERE b.site_id=s.id AND (v.status='passed' OR (COALESCE(v.status,'not-tested')='not-tested' AND b.verified=1)))`).all().map(row => row.id));
+const good = new Map();
+let seen = { id: 0 };
+
+function goodBackups(backups) {
+  const newest = db.prepare('SELECT id,backup_id AS backupId,checked_at AS checkedAt FROM backup_verification_history ORDER BY id DESC LIMIT 1').get() ?? { id: 0 };
+  if (seen.id && !db.prepare('SELECT 1 FROM backup_verification_history WHERE id=? AND backup_id=? AND checked_at=?').get(seen.id, seen.backupId, seen.checkedAt)) good.clear();
+  if (good.size) for (const { siteId } of db.prepare('SELECT DISTINCT b.site_id AS siteId FROM backup_verification_history h JOIN backups b ON b.id=h.backup_id WHERE h.id>?').all(seen.id)) good.delete(siteId);
+  seen = newest;
+  const kept = new Set(db.prepare('SELECT id FROM backups WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...good.values()].map(entry => entry.backup?.id).filter(Boolean))).map(row => row.id));
+  const find = db.prepare(`SELECT b.id,b.captured_at AS capturedAt FROM backups b LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity' WHERE b.site_id=? AND ${INTEGRITY}='passed' ORDER BY b.created_at DESC,b.rowid DESC LIMIT 1`);
+  for (const siteId of good.keys()) if (!backups.has(siteId)) good.delete(siteId);
+  for (const [siteId, last] of backups) {
+    const entry = good.get(siteId);
+    if (!entry || entry.newest !== last.id || (entry.backup && !kept.has(entry.backup.id))) good.set(siteId, { newest: last.id, backup: find.get(siteId) ?? null });
+  }
+  return good;
+}
+
+const lockedSites = () => new Set(db.prepare("SELECT DISTINCT site_id FROM jobs WHERE status='recovery_required'").all().map(row => row.site_id));
 
 function newestFailures() {
   const found = new Map();
@@ -24,7 +42,7 @@ function openFailures(backups) {
   const failures = newestFailures(), open = new Map();
   for (const [siteId, { backup, any }] of failures) {
     const doneKey = backups.get(siteId)?.jobKey ?? '';
-    if (any.key > doneKey) open.set(siteId, { backup: backup?.key > doneKey ? backup : null, any });
+    if (any.key >= doneKey) open.set(siteId, { backup: backup?.key >= doneKey ? backup : null, any });
   }
   if (!open.size) return open;
   const since = [...open.values()].map(({ backup, any }) => (backup ?? any).at).sort()[0];
@@ -38,13 +56,15 @@ function openFailures(backups) {
 }
 
 export function appBackupStates() {
-  const backups = newestBackups(), checked = checkedSites(), failures = openFailures(backups), job = db.prepare('SELECT * FROM jobs WHERE id=?');
+  const backups = newestBackups(), checked = goodBackups(backups), locked = lockedSites(), failures = openFailures(backups), job = db.prepare('SELECT * FROM jobs WHERE id=?');
   return db.prepare('SELECT id FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives)').all().map(({ id: siteId }) => {
-    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {};
+    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {}, lastGoodBackup = checked.get(siteId)?.backup ?? null;
     return {
       siteId,
-      lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path), downtimeSeconds: last.downtimeSeconds } : null,
-      hasCheckedBackup: checked.has(siteId),
+      lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path), integrity: last.integrity, downtimeSeconds: last.downtimeSeconds } : null,
+      lastGoodBackup,
+      hasCheckedBackup: Boolean(lastGoodBackup),
+      locked: locked.has(siteId),
       failedBackupJob: backup ? { id: backup.id, status: backup.status, createdAt: backup.at } : null,
       attentionJob: any ? job.get(any.id) : null,
     };

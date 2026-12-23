@@ -770,24 +770,33 @@ async function layoutFlow(scheme){
   const b1=await p2.locator('.map-site[data-site="s2"]').boundingBox(),s1=await p2.locator('.map-server').first().boundingBox();assert.ok(Math.abs((b1.x-b0.x)-(s1.x-s0.x))<1,'the whole map panned, the node did not move on its own');await c2.close();}
 }
 async function quietAppsFlow(scheme){
- const daysAgo=days=>new Date(Date.now()-days*864e5).toISOString(),blank={lastBackup:null,hasCheckedBackup:false,failedBackupJob:null,attentionJob:null};
+ const daysAgo=days=>new Date(Date.now()-days*864e5).toISOString(),blank={lastBackup:null,lastGoodBackup:null,hasCheckedBackup:false,locked:false,failedBackupJob:null,attentionJob:null};
  const last=(days,targetId)=>({id:'old-'+days,capturedAt:daysAgo(days),size:412*1024**2,targetId});
- const appState={...state,policies:[],jobs:[],backups:[],backupStates:{'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}}}};
+ const appState={...state,policies:[],jobs:[],backups:[],backupStates:{'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}},'3':{...blank,lastBackup:last(4,'t1'),locked:true,failedBackupJob:{id:'job-locked',status:'recovery_required',createdAt:daysAgo(4)}}}};
  const vault=targets.targets[0];vault.lastTestFailedAt=daysAgo(3);
  try{
   for(const width of [1280,390]){
    const {context,page}=await open({scheme,width,height:width===390?844:900,appState}),desktop=width===1280,panel=desktop?page.locator('.map-panel'):dialog(page);
-   await page.locator(desktop?'.map-site':'.map-list').first().waitFor();await pick(page,'Backups');
-   const app=name=>desktop?page.locator('.map-site',{hasText:name}):page.locator('.map-list li',{hasText:name});
+   await page.locator(desktop?'.map-site':'.map-list').first().waitFor();
+   const app=name=>desktop?page.locator('.map-site',{hasText:name}):page.locator('.map-list li',{hasText:name}),storage=name=>desktop?page.locator('.map-storage',{hasText:name}):page.locator('.map-list-store>div',{hasText:name});
+   for(const layer of ['Apps','Backups']){
+    await pick(page,layer);
+    assert.match(await app(long).innerText(),/Needs recovery/,layer+': an app that waits for a recovery check needs attention');
+    if(desktop){assert.equal(await app(long).locator('.map-badge.warn').count(),1);assert.match(await app(long).getAttribute('aria-label'),/Needs recovery/);}
+   }
+   assert.match(await storage('nas-backup').innerText(),/Last test failed/);
+   assert.match(await (desktop?storage('nas-backup'):storage('nas-backup').getByRole('button')).getAttribute('aria-label'),/The last test failed/);
+   assert.equal(await page.getByText('Last test failed').count(),1,'only the storage whose last test failed says so');
    assert.match(await app('blog.example.com').innerText(),/Backed up 3 days ago/,'the last backup comes from the per-app state, not from the newest backups');
    assert.match(await app('api.example.com').innerText(),/Last backup failed/,'and so does the failed backup');
    assert.match(await app('wiki.example.com').innerText(),/Not backed up yet/);
    await shot(page,scheme,width+'-quiet-apps');
    if(desktop){
-    assert.equal(await page.locator('.map-lines path.backup').count(),2,'both apps are drawn to the storage that holds their last backup');
+    assert.equal(await page.locator('.map-lines path.backup').count(),3,'the apps are drawn to the storage that holds their last backup');
     await openMore(page);
     const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
-    for(const words of ['Backed up 3 days ago','Last backup failed'])assert.ok(svgText.includes(words),'the export says '+words);
+    for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);
+    await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();await page.keyboard.press('Escape');
     await page.locator('[data-node="storage:t1"]').focus();await page.keyboard.press('Enter');
    }else await page.getByRole('button',{name:/^Details for nas-backup/}).click();
    const value=name=>panel.locator('.map-defs>div').filter({has:page.locator('dt',{hasText:new RegExp('^'+name+'$')})}).locator('dd');

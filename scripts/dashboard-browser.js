@@ -1,7 +1,6 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-import {withBackupStates} from './backup-states-fixture.js';
 const browser=await chromium.launch({channel:'chrome',headless:true});
 const page=await browser.newPage({viewport:{width:1440,height:1100}});
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -11,7 +10,7 @@ const LONG_ERROR='The storage server refused the upload because the bucket polic
 state.jobs.find(job=>job.id==='job-journal').error=LONG_ERROR;
 state.policies.push({siteId:'staging',enabled:true,schedule:'0 5 * * *',timezone:'Mars/Olympus_Mons',zoneUnknown:true});
 await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{name:'Administrator',role:'admin'},serverTime:now,idleExpiresAt:now+1800000,absoluteExpiresAt:now+28800000}}));
-await page.route('**/api/state',r=>r.fulfill({json:withBackupStates(state)}));
+await page.route('**/api/state',r=>r.fulfill({json:state}));
 await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
 await page.route('**/api/jobs/job-store',r=>r.fulfill({json:{job:state.jobs[1],events:[]}}));
 await page.addInitScript(()=>localStorage.setItem('docknest-theme','light'));
@@ -74,12 +73,12 @@ await page.route('**/api/state',r=>r.fulfill({status:503,json:{error:'Fixture re
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.getByRole('alert').filter({hasText:'Fixture refresh unavailable.'}).waitFor();
 assert.equal(await page.locator('.dash-site').count(),4,'A failed refresh retains previous state');
-await page.route('**/api/state',r=>r.fulfill({json:withBackupStates(state)}));
+await page.route('**/api/state',r=>r.fulfill({json:state}));
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.getByRole('alert').filter({hasText:'Fixture refresh unavailable.'}).waitFor({state:'hidden'});
 const passed={status:'passed',checkedAt:time(1)},untested={status:'not-tested'},levels=(isolatedRestore,application=untested)=>({integrity:passed,consistency:untested,isolatedRestore,application});
 const evidenceState={...state,jobs:[],backups:[{id:'tested',siteId:'DemoShop',createdAt:time(2),verified:true,size:1024**3,verification:levels(passed)},{id:'helper-failed',siteId:'store',createdAt:time(3),verified:true,size:1024**3,verification:levels({status:'failed',method:'helper health check',checkedAt:time(1)})},{id:'attempt',siteId:'journal',createdAt:time(4),verified:true,size:1024**3,verification:levels({status:'failed',method:'isolated recovery attempt did not complete',checkedAt:time(1)},{status:'failed',method:'isolated recovery attempt did not complete',checkedAt:time(1)})}]};
-await page.route('**/api/state',r=>r.fulfill({json:withBackupStates(evidenceState)}));
+await page.route('**/api/state',r=>r.fulfill({json:evidenceState}));
 await page.getByRole('button',{name:'Refresh dashboard',exact:true}).click();
 await page.locator('.dash-site-latest .status').first().waitFor();
 assert.deepEqual((await page.locator('.dash-site-latest').allTextContents()).map(x=>x.trim()),['Not tested','Not tested','Not tested','Not tested']);

@@ -12,7 +12,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - On a large Map the first server is in view when the Map opens and after Fit to screen, and the view no longer jumps after you drag a card. A card placed very far away can be outside the view, so that the first server stays in it.
 - A Map group removed in another tab or by another user now disappears on Refresh, and Rename or Remove say it was already removed.
 - On installs with many backups, the Map and the Dashboard no longer show an app as not backed up, or lose its failed backup warning, because newer backups or jobs of other apps filled the list. The Dashboard also says when the last recovery point of an app is older than the ones it lists.
-- When a storage test fails, the Storage page and the Map now say that the last test failed and when, until a test passes. Backups to that destination still run as before.
+- The Map shows "Needs recovery" on an app that has a job waiting for a recovery check, on the card, in the phone list and in the details. Before, the app looked healthy while its new backups were refused.
+- When a storage test fails, the Storage page and the Map now say that the last test failed and when, until a newer test passes or you sign in to the drive again. Backups to that destination still run as before.
 - Backups lists every recovery point again. On installs with more than 1,000 backups, apps whose backups were all older were missing, so they could not be found or restored there. The filter now also finds apps by name, and a list that is not complete says so.
 - Jobs keeps old jobs that are not finished or still need attention in the list, however many newer jobs there are.
 - An incremental backup no longer says "Depends on a missing backup" when the backup it depends on exists but is an old one, and its chain is shown in full.

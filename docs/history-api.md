@@ -4,8 +4,10 @@
 
 `GET /api/state` also has `backupStates`, an object with one entry per app id. Unlike the lists, it covers the whole history, so use it for the state of an app:
 
-* `lastBackup`: `id`, `capturedAt`, `size`, `targetId` and `downtimeSeconds` of the newest backup, or `null`.
+* `lastBackup`: `id`, `capturedAt`, `size`, `targetId`, `downtimeSeconds` and `integrity` (`passed`, `failed`, `partial`, `declared` or `not-tested`) of the newest backup, or `null`.
+* `lastGoodBackup`: `id` and `capturedAt` of the newest backup that passed its integrity check, or `null`.
 * `hasCheckedBackup`: `true` when at least one backup passed its integrity check.
+* `locked`: `true` while any job of the app needs recovery. New backups of the app are refused until it is resolved, whatever newer jobs exist.
 * `failedBackupJob`: `id`, `status` (`failed` or `recovery_required`) and `createdAt` of the last finished backup job when it did not succeed, otherwise `null`.
 * `attentionJob`: the newest job of the app when its status is `failed` or `recovery_required`, in the same shape as `jobs`, otherwise `null`. Restore tests, self-heal and domain checks do not count.
 
