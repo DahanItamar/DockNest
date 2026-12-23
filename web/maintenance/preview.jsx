@@ -49,19 +49,9 @@ function useHtml(view){
  return renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined,html:own}).replace(' disabled>','>');
 }
 function Frame({view,title,screen,box,bounded,children}){
- const html=useHtml(view),[measured,setMeasured]=useState(0),frame=useRef(null);
- const fit=fitPage({screen,page:measured,width:box.width,height:bounded?box.height:0});
- const measure=()=>{
-  const page=frame.current?.contentDocument;
-  if(!page?.body)return;
-  frame.current.style.height=screen.height+'px';
-  const tall=page.documentElement.scrollHeight;
-  frame.current.style.height=fit.full+'px';
-  setMeasured(tall);
- };
- useEffect(()=>{measure()},[screen]);
- const frameElement=html&&<iframe ref={frame} tabIndex={-1} title={title} sandbox="allow-same-origin" srcDoc={html} onLoad={measure} style={{width:screen.width,height:fit.full,transform:`scale(${fit.scale})`}}/>;
- return children(<span className={'mt-page'+(fit.scrolls?' scrolls':'')} style={{width:screen.width*fit.scale,height:fit.shown*fit.scale}} {...(fit.scrolls?{tabIndex:0,role:'group','aria-label':title+', scrolls'}:{})}><span style={{height:fit.full*fit.scale}}>{frameElement}</span></span>,screen.width*fit.scale);
+ const html=useHtml(view),scale=fitPage({screen,width:box.width,height:bounded?box.height:0});
+ const frame=html&&<iframe tabIndex={screen===SCREENS.card?-1:0} title={title} sandbox="" srcDoc={html} style={{width:screen.width,height:screen.height,transform:`scale(${scale})`}}/>;
+ return children(<span className="mt-page" style={{width:screen.width*scale,height:screen.height*scale}}>{frame}</span>,screen.width*scale);
 }
 function Stage({bounded,view,title,screen,className,children}){
  const [ref,box]=useBox();

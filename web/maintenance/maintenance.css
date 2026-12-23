@@ -12,10 +12,9 @@
 .mt-stage.bounded{position:relative;flex:1;min-height:12rem}
 .mt-stage.bounded>*{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
 .mt-stage.card{aspect-ratio:11/7;min-height:0;flex:none;width:100%;background:var(--surface-muted)}
-.mt-page{display:block;overflow:hidden;direction:ltr}
-.mt-page.scrolls{overflow-y:auto;overflow-x:hidden}
-.mt-page>span{display:block;position:relative;overflow:hidden}
-.mt-page iframe{position:absolute;top:0;left:0;border:0;transform-origin:top left;pointer-events:none}
+.mt-page{display:block;position:relative;overflow:hidden;direction:ltr}
+.mt-page iframe{position:absolute;top:0;left:0;border:0;transform-origin:top left}
+.mt-shot .mt-page iframe{pointer-events:none}
 .mt-browser{border:1px solid var(--border-subtle);border-radius:var(--radius);overflow:hidden;background:var(--surface);min-width:0}
 .mt-browser.live{border:2px solid var(--accent)}
 .mt-address{display:flex;align-items:center;gap:var(--dn-space-1);padding:var(--dn-space-2) var(--dn-space-3);border-bottom:1px solid var(--border-subtle);background:var(--surface-muted);direction:ltr}

@@ -14,7 +14,7 @@ function useAction(onClose){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const run=async request=>{
   setBusy(true);setError('');
-  try{await request();onClose()}catch(problem){setError(problem.message);setBusy(false)}
+  try{await request();onClose()}catch(problem){setError(problem.data?.fields?.page??problem.message);setBusy(false)}
  };
  return {busy,error,run};
 }

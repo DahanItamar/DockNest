@@ -20,30 +20,24 @@ async function open(width,height,data=fixture(),options={}){
  await page.getByRole('tab',{name:'Apps',exact:true}).waitFor();
  return {page,calls,data};
 }
+const emptySandbox=async(page,label)=>{await page.locator('iframe').first().waitFor();const values=await page.locator('iframe').evaluateAll(list=>list.map(frame=>frame.getAttribute('sandbox')));assert.ok(values.every(value=>value===''),'Every preview has an empty sandbox: '+label+' '+JSON.stringify(values))};
 const main=page=>page.locator('.mt-bar-buttons .mt-main.primary');
 const pick=(page,name)=>page.getByRole('option',{name:new RegExp('^'+name)}).click();
 const tab=(page,name)=>page.getByRole('tab',{name,exact:true}).click();
 const accessible=async(page,label)=>assert.deepEqual((await new AxeBuilder({page}).exclude('iframe').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.map(found=>found.id+' '+found.nodes[0].target),[],label);
 const fitsWidth=async(page,label)=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No sideways scroll: '+label);
 const settled=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(done,100)))));
-async function wholePage(page,title,label){
+async function wholePage(page,title,label,fits){
  const frame=page.locator('iframe[title="'+title+'"]');
  await frame.waitFor();
  await page.frameLocator('iframe[title="'+title+'"]').locator('.powered').waitFor();
- let seen;
- for(let attempt=0;attempt<20;attempt++){
-  await settled(page);
-  seen=await frame.evaluate(element=>{
-   const inner=element.contentDocument,box=element.closest('.mt-page'),outer=box.getBoundingClientRect(),own=element.getBoundingClientRect(),glass=element.closest('.mt-browser').getBoundingClientRect();
-   return {content:inner.documentElement.scrollHeight,view:element.contentWindow.innerHeight,wide:inner.documentElement.scrollWidth-element.contentWindow.innerWidth,last:inner.querySelector('.powered').getBoundingClientRect().bottom,scrolls:box.classList.contains('scrolls'),cut:own.bottom-outer.bottom,side:own.right-outer.right,spill:outer.bottom-glass.bottom,reach:box.scrollHeight-box.clientHeight,hidden:own.height-outer.height};
-  });
-  if(seen.content<=seen.view+1&&(seen.scrolls||seen.cut<=1))break;
- }
- assert.ok(seen.content<=seen.view+1,'The frame is as tall as the page: '+label+' '+JSON.stringify(seen));
- assert.ok(seen.last<=seen.view+1&&seen.wide<=0,'The last line is on the page: '+label+' '+JSON.stringify(seen));
- assert.ok(seen.side<=1&&seen.spill<=1,'The preview stays in its frame: '+label+' '+JSON.stringify(seen));
- if(seen.scrolls)assert.ok(seen.reach>=seen.hidden-2,'A tall page scrolls to its end: '+label+' '+JSON.stringify(seen));
- else assert.ok(seen.cut<=1,'Nothing is cut off: '+label+' '+JSON.stringify(seen));
+ await settled(page);
+ assert.equal(await frame.getAttribute('sandbox'),'','The preview sandbox allows nothing: '+label);
+ const outer=await frame.evaluate(element=>{const own=element.getBoundingClientRect(),box=element.closest('.mt-page').getBoundingClientRect(),glass=element.closest('.mt-browser').getBoundingClientRect();return {cut:own.bottom-box.bottom,side:own.right-box.right,spill:box.bottom-glass.bottom}});
+ assert.ok(outer.cut<=1&&outer.side<=1&&outer.spill<=1,'The whole screen is in its frame: '+label+' '+JSON.stringify(outer));
+ const inner=await (await (await frame.elementHandle()).contentFrame()).evaluate(()=>{const root=document.scrollingElement;root.scrollTop=root.scrollHeight;const end={content:root.scrollHeight,view:innerHeight,wide:root.scrollWidth-innerWidth,last:document.querySelector('.powered').getBoundingClientRect().bottom};root.scrollTop=0;return end});
+ assert.ok(inner.last<=inner.view+1&&inner.wide<=0,'The last line can be reached: '+label+' '+JSON.stringify(inner));
+ if(fits)assert.ok(inner.content<=inner.view+1,'An ordinary page shows without scrolling: '+label+' '+JSON.stringify(inner));
 }
 function states(){
  const data=fixture();
@@ -100,8 +94,8 @@ async function previews(width,height){
   if(item.look)data.custom[0].look=item.look;
   const {page}=await open(width,height,data);
   await pick(page,'Booking');
-  await wholePage(page,'What visitors see on Booking',item.label+' '+width);
-  if(width>=700){await page.getByRole('radio',{name:'Phone'}).check({force:true});await wholePage(page,'What visitors see on Booking',item.label+' phone '+width)}
+  await wholePage(page,'What visitors see on Booking',item.label+' '+width,item.label.endsWith(' plain'));
+  if(width>=700){await page.getByRole('radio',{name:'Phone'}).check({force:true});await wholePage(page,'What visitors see on Booking',item.label+' phone '+width,false)}
   await page.context().close();
  }
 }
@@ -183,7 +177,7 @@ async function designs(){
  await page.waitForSelector('iframe');await settled(page);
  const frames=await page.locator('iframe').evaluateAll(list=>list.map(frame=>frame.getAttribute('sandbox')));
  assert.ok(frames.length>0&&frames.length<30,'Only visible previews are drawn: '+frames.length);
- assert.ok(frames.every(value=>value==='allow-same-origin'),'Previews run no scripts');
+ assert.ok(frames.every(value=>value===''),'Every preview has an empty sandbox');
  await page.getByRole('button',{name:'More for Evening counter',exact:true}).click();
  await page.getByText("A downloaded file holds the design's name and its background picture, but no texts, logo or contact details.").waitFor();
  await page.getByRole('menuitem',{name:'Edit'}).click();
@@ -194,6 +188,7 @@ async function designs(){
  await page.getByRole('button',{name:'Keep editing'}).click();
  assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter');
  await accessible(page,'editor');
+ await emptySandbox(page,'editor');
  await page.getByRole('button',{name:'Save design'}).click();
  await page.getByText('This design was changed by someone else').waitFor();
  assert.equal(await page.getByLabel('Design name').inputValue(),'Night counter','A conflict keeps the changes');
@@ -232,7 +227,7 @@ async function htmlImport(){
  await dialog.getByText('This page has its own text.').waitFor();
  assert.equal(await dialog.getByLabel('Name').inputValue(),'Winter page');
  await page.frameLocator('dialog iframe').getByRole('heading',{name:'Winter break'}).waitFor();
- assert.equal(await dialog.locator('iframe').getAttribute('sandbox'),'allow-same-origin');
+ assert.equal(await dialog.locator('iframe').getAttribute('sandbox'),'');
  await accessible(page,'html import');
  await dialog.getByRole('button',{name:'Add to My designs'}).click();
  await dialog.waitFor({state:'detached'});
@@ -262,8 +257,9 @@ async function textAndBrand(){
  const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='PUT'&&path==='/maintenance/designs/shared'?{json:{design:body}}:null});
  await tab(page,'Text and brand');
  await page.getByLabel('Title',{exact:true}).fill('Back at noon');
- await page.frameLocator('iframe[title="Text and brand preview"]').getByRole('heading',{name:'Back at noon'}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('iframe[title="Text and brand preview"]')?.srcdoc.includes('>Back at noon</h1>'));
  await accessible(page,'text and brand');
+ await emptySandbox(page,'text and brand');
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByText(/^Saved\./).waitFor();
  assert.equal(calls.find(call=>call.method==='PUT').body.title,'Back at noon');
