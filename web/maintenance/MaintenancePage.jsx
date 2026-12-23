@@ -73,7 +73,7 @@ export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onS
  </>;
  const waiting=data?null:state.error?<AlertPanel action={<button type="button" onClick={()=>feed.reload()}>Try again</button>}>{state.error}</AlertPanel>:<EmptyState tone="loading" title="Loading designs"/>;
  let panel=body;
- if(tab==='designs')panel=waiting??<Gallery data={data} client={client} Modal={Modal} appId={designFor} domain={domainOf([])} onEdit={setEditing} onChanged={feed.reload}/>;
+ if(tab==='designs')panel=waiting??<Gallery data={data} client={client} Modal={Modal} admin={admin} appId={designFor} domain={domainOf([])} onEdit={setEditing} onChanged={feed.reload}/>;
  if(tab==='text')panel=waiting??<TextBrand data={data} client={client} narrow={narrow} domainOf={domainOf} onDirty={onDirty} leave={leave} onChanged={feed.reload} onPublish={publish}/>;
  return <div className="mt">
   {editing&&data?<Editor key={editing.id??editing.name} start={editing} shared={data.designs.shared} list={custom} client={client} domainOf={domainOf} narrow={narrow} onDirty={onDirty} onBack={()=>open('designs')} onSaved={feed.reload} onPublish={publish}/>:<>

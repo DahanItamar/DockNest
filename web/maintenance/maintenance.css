@@ -73,7 +73,7 @@
 .mt-confirm .mt-field{width:15rem;max-width:100%}
 .mt-wide-line{width:100%}
 .rebrand-page .mt .mt-check{margin:0;width:100%}
-.mt-spin{animation:mt-spin 1s linear infinite}@keyframes mt-spin{to{transform:rotate(360deg)}}
+.mt-spin{animation:dn-spin 1s linear infinite}
 @media(prefers-reduced-motion:reduce){.mt-spin{animation:none}}
 
 .mt-state-panel{padding:var(--edge)}
@@ -194,3 +194,5 @@
 .mt-option-text b,.mt-card-foot b,.mt-results bdi{text-align:start}
 @media(max-width:768px){.rebrand-page .mt .mt-main{height:var(--dn-control-h-touch)}}
 @media(min-width:700px) and (max-width:1023px){.mt-filters{justify-content:space-between;gap:0}.rebrand-page .mt .mt-filters button{padding:0 var(--dn-space-1)}}
+.mt-removed{margin:var(--dn-space-2) 0 0;padding-inline-start:var(--dn-space-6)}
+@media(min-width:700px){.rebrand-page dialog .mt-dialog:has(>.mt-stage){display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-content:start;align-items:start}.mt-dialog:has(>.mt-stage)>*{grid-column:2}.mt-dialog:has(>.mt-stage)>.mt-stage{grid-column:1;grid-row:1/span 8;aspect-ratio:11/7}.rebrand-page dialog .mt-dialog:has(>.mt-stage)>.modal-foot{grid-column:1/-1}.rebrand-page dialog .mt-dialog:has(>.mt-stage)>label.mt-drop{min-height:var(--control-height)}}

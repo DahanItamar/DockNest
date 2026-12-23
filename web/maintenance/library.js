@@ -3,7 +3,9 @@ import {freeName,startingLook,writeDesignFile} from '../../shared/maintenance-lo
 
 export const themeName=id=>MAINTENANCE_GALLERY.find(theme=>theme.id===id)?.name??'';
 export const viewOfTheme=(shared,id)=>({design:{...shared,template:id,custom:null},look:null,picture:null});
-export const viewOfCustom=(shared,item)=>({design:{...shared,template:item.base,custom:null},look:item.look,picture:item.picture});
+export const viewOfCustom=(shared,item)=>({design:{...shared,template:item.base,custom:null},look:item.look,picture:item.picture,...htmlOf(item)});
+export const htmlOf=item=>item?.kind==='html'?{htmlId:item.id,revision:item.revision}:{};
+export const usable=item=>Boolean(item.look)||item.kind==='html';
 export const inHebrew=design=>({...design,...maintenanceDefaultText.he,language:'he'});
 const taken=list=>list.map(item=>item.name);
 export const editOfCustom=item=>({id:item.id,revision:item.revision,base:item.base,name:item.name,look:item.look??startingLook(item.base),broken:!item.look,picture:item.look?item.picture:null,apps:item.usedBy.apps});
@@ -23,7 +25,7 @@ export async function designFile(item,fetcher=fetch){
  }
  return writeDesignFile(item,picture);
 }
-export const fileName=name=>(name.replace(/[^\p{L}\p{N} _-]+/gu,'').trim()||'design')+'.json';
+export const fileName=(name,type='json')=>(name.replace(/[^\p{L}\p{N} _-]+/gu,'').trim()||'design')+'.'+type;
 export async function addImported(client,design,list){
  let picture=null;
  if(design.picture){

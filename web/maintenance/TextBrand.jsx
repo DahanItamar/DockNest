@@ -5,6 +5,7 @@ import {MAINTENANCE_LIMITS,maintenanceDefaultText} from '../../shared/maintenanc
 import {designReach,inheritedDesign,plural} from './model.js';
 import {designKey,draftReducer,emptyDraft,languageChange,savedDesign,viewDraft} from './draft.js';
 import {LOGO_BYTES} from './limits.js';
+import {htmlOf,usable} from './library.js';
 import {Visitor} from './preview.jsx';
 import {DEVICES,Segment} from './Segment.jsx';
 
@@ -35,7 +36,7 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
  const older=designReach(scope,target,apps,designs,clients).older;
  const problem=name=>state.errors[name]&&<span className="field-error" role="alert">{state.errors[name]}</span>;
  const field=(label,name,props)=><label className="field"><span>{label}</span><input dir="auto" disabled={locked} value={design[name]} aria-invalid={state.errors[name]?true:undefined} onChange={event=>change({[name]:event.target.value})} {...props}/>{problem(name)}</label>;
- const look=design.custom?custom.find(item=>item.id===design.custom&&item.look):null;
+ const look=design.custom?custom.find(item=>item.id===design.custom&&usable(item)):null;
  return <><section className="mt-head"><div><h2>Text and brand</h2><p>What the page says. Set it once for all apps, or for one client or app.</p></div>
    <Segment label="Text and brand for" value={who} options={[['all','All apps'],...(clients.length?[['client','One client']]:[]),...(targets.length?[['app','One app']]:[])]} onChange={next=>select(()=>setWho(next))}/></section>
   {who!=='all'&&<section className="panel mt-scope"><label className="field"><span>{who==='client'?'Client':'App'}</span><select value={target} onChange={event=>{const next=event.target.value;select(()=>who==='client'?setClientId(next):setSiteId(next))}}>{who==='client'?clients.map(item=><option key={item.id} value={item.id}>{item.name}</option>):targets.map(app=><option key={app.siteId} value={app.siteId}>{app.name}</option>)}</select></label>
@@ -55,6 +56,6 @@ export function TextBrand({data,client,narrow,domainOf,onDirty,leave,onChanged,o
     <button type="submit" className="primary mt-big" disabled={busy||locked||(Boolean(stored)&&!dirty)}><Save size={16} aria-hidden="true"/>Save</button>
     {savedKey===key&&!dirty&&<div className="mt-after" role="status"><p>{older.length?`Saved. ${plural(older.length,'app still shows','apps still show')} the old page.`:'Saved.'}</p>{older.length>0&&<button type="button" className="mt-big" onClick={()=>attempt(()=>onPublish(older))}><RefreshCw size={16} aria-hidden="true"/>Publish to {plural(older.length,'app','apps')}</button>}</div>}
    </form>
-   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/></div><Visitor view={{design,look:look?.look??null,picture:look?.picture??null}} device={device} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/></section>
+   <section className="mt-canvas" aria-label="Preview"><div className="mt-devices"><Segment label="Screen size" value={device} options={DEVICES} onChange={setDevice}/></div><Visitor view={{design,look:look?.look??null,picture:look?.picture??null,...htmlOf(look)}} device={device} domain={domainOf(who==='app'?[siteId]:targets.map(app=>app.siteId))} flag="Preview" title="Text and brand preview"/></section>
   </div></>;
 }

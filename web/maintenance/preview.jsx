@@ -17,6 +17,20 @@ function useAsset(path){
  useEffect(()=>{let live=true;setValue(path?undefined:null);if(path)dataUrl(path).then(result=>{if(live)setValue(result)});return()=>{live=false}},[path]);
  return path?value:null;
 }
+const pages=new Map();
+function pageOf(designId,revision){
+ const key=designId+':'+revision;
+ if(!pages.has(key))pages.set(key,fetch('/api/maintenance/custom/'+encodeURIComponent(designId),{credentials:'same-origin'}).then(async response=>{
+  if(!response.ok)throw new Error('Design not found.');
+  return (await response.json()).design.page??null;
+ }).catch(()=>{pages.delete(key);return null}));
+ return pages.get(key);
+}
+function usePage(designId,revision){
+ const [value,setValue]=useState(undefined);
+ useEffect(()=>{let live=true;setValue(undefined);if(designId)pageOf(designId,revision).then(result=>{if(live)setValue(result)});return()=>{live=false}},[designId,revision]);
+ return designId?value:null;
+}
 function useBox(){
  const ref=useRef(null),[box,setBox]=useState({width:0,height:0,visible:false});
  useEffect(()=>{
@@ -28,10 +42,11 @@ function useBox(){
  return [ref,box];
 }
 function useHtml(view){
- const {design,look,picture,pictureData=null}=view;
+ const {design,look,picture,pictureData=null,htmlId=null,revision=null,page=null}=view;
+ const saved=usePage(page?null:htmlId,revision),own=page??saved;
  const font=useAsset(FONT),logo=useAsset(design.logo?PICTURES+design.logo:null),stored=useAsset(picture?PICTURES+picture:null),background=pictureData??stored;
- if(font===undefined||logo===undefined||stored===undefined)return null;
- return renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined}).replace(' disabled>','>');
+ if(font===undefined||logo===undefined||stored===undefined||own===undefined)return null;
+ return renderMaintenancePage({...design,logo:logo?design.logo:null},{interactive:false,font:font??undefined,logo:logo??undefined,look,picture:background?picture??'0'.repeat(64):null,pictureData:background??undefined,html:own}).replace(' disabled>','>');
 }
 function Frame({view,title,screen,box,bounded,children}){
  const html=useHtml(view),[measured,setMeasured]=useState(0),frame=useRef(null);

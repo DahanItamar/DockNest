@@ -212,6 +212,52 @@ async function designs(){
  assert.equal(calls.filter(call=>call.method==='POST'&&call.path==='/maintenance/custom').length,2);
  await page.context().close();
 }
+async function htmlImport(){
+ const data=fixture(),page_={lang:'en',dir:'',class:'',id:'',style:'',css:'',body:[['h1',{},['Winter break']],['p',{},['{{contact}}']]]};
+ const {page,calls}=await open(1280,900,data,{handle:({method,path,body})=>{
+  if(path==='/maintenance/html/check')return {json:{page:page_,removed:{scripts:2,forms:1},placeholders:[]}};
+  if(method==='POST'&&path==='/maintenance/html')return {json:{design:{...data.custom[0],id:'55555555-2222-4333-8444-555555555555',kind:'html',name:body.name,look:null,usedBy:undefined},removed:{}}};
+  return null;
+ }});
+ await tab(page,'Designs');
+ await page.getByRole('button',{name:'Import',exact:true}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('radio',{name:/Your own HTML page/}).check({force:true});
+ await dialog.locator('input[type=file]').setInputFiles({name:'huge.html',mimeType:'text/html',buffer:Buffer.alloc(600*1024+1,'a')});
+ await dialog.getByText('This file is too large. An HTML file has at most 600 KB.').waitFor();
+ assert.equal(calls.length,calls.filter(call=>call.path!=='/maintenance/html/check').length,'A large file is not sent');
+ await dialog.locator('input[type=file]').setInputFiles({name:'Winter page.html',mimeType:'text/html',buffer:Buffer.from('<!doctype html><body><h1>Winter break</h1><script>x()</script><p>{{contact}}</p>')});
+ await dialog.getByText('2 scripts').waitFor();
+ await dialog.getByText('1 form').waitFor();
+ await dialog.getByText('This page has its own text.').waitFor();
+ assert.equal(await dialog.getByLabel('Name').inputValue(),'Winter page');
+ await page.frameLocator('dialog iframe').getByRole('heading',{name:'Winter break'}).waitFor();
+ assert.equal(await dialog.locator('iframe').getAttribute('sandbox'),'allow-same-origin');
+ await accessible(page,'html import');
+ await dialog.getByRole('button',{name:'Add to My designs'}).click();
+ await dialog.waitFor({state:'detached'});
+ assert.equal(calls.find(call=>call.method==='POST'&&call.path==='/maintenance/html').body.page.body[0][0],'body');
+ await page.context().close();
+}
+async function htmlDesign(){
+ const data=fixture(),own={lang:'en',dir:'',class:'',id:'',style:'',css:'',body:[['h1',{},['Winter break']]]};
+ data.custom.push({...data.custom[0],id:'66666666-2222-4333-8444-555555555555',name:'Winter',kind:'html',look:null,usedBy:{scopes:[],apps:[]}});
+ for(const role of ['admin','operator']){
+  const {page,calls}=await open(1280,900,data,{role,handle:({method,path})=>path.startsWith('/maintenance/custom/6666')&&method!=='DELETE'?{json:{design:{...data.custom[1],page:own}}}:null});
+  await tab(page,'Designs');
+  await page.getByText('Your HTML page · Not used yet').waitFor();
+  await page.frameLocator('iframe[title="Winter"]').getByRole('heading',{name:'Winter break'}).waitFor();
+  await page.getByRole('button',{name:'More for Winter',exact:true}).click();
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(),['Preview','Rename',...(role==='admin'?['Replace file']:[]),'Download','Delete']);
+  await page.getByRole('menuitem',{name:'Rename'}).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Winter two');
+  await page.getByRole('dialog').getByRole('button',{name:'Rename'}).click();
+  await page.getByRole('dialog').waitFor({state:'detached'});
+  assert.deepEqual(calls.find(call=>call.method==='PUT').body,{name:'Winter two',revision:1});
+  if(role==='operator'){await page.getByRole('button',{name:'Import',exact:true}).click();assert.equal(await page.getByRole('radio',{name:/Your own HTML page/}).count(),0,'Operators import design files only')}
+  await page.context().close();
+ }
+}
 async function textAndBrand(){
  const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body})=>method==='PUT'&&path==='/maintenance/designs/shared'?{json:{design:body}}:null});
  await tab(page,'Text and brand');
@@ -246,8 +292,10 @@ try{
  await ways();
  await removeUnreachable();
  await designs();
+ await htmlImport();
+ await htmlDesign();
  await textAndBrand();
  await layouts();
  assert.deepEqual(errors,[]);
- console.log('Maintenance page passed: main button size in every state, whole-page previews for every theme, turn on, publish, operator, designs, conflict, import, text and brand, five widths in light and dark.');
+ console.log('Maintenance page passed: main button size in every state, whole-page previews for every theme, turn on, publish, operator, designs, conflict, import, HTML import, text and brand, five widths in light and dark.');
 }finally{await browser.close()}
