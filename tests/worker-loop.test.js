@@ -204,7 +204,7 @@ test('one failed tick during a copy is tried again; an error that repeats ends t
 });
 test('with a free lane one failed tick is tried again; three in a row end the loop after the running job',async()=>{
  const run=async failing=>{
-  let stopping=false,ticks=0,finished=false;const {steps,gates}=laneSteps({jobs:[{id:'a'}],active:()=>!stopping});
+  let stopping=false,ticks=0,finished=false;const {steps,gates}=laneSteps({jobs:[{id:'a'}],active:()=>!stopping});steps.tickMs=5;
   steps.tick=()=>{if(gates.a&&!finished&&failing(++ticks))throw new Error('database is locked');};
   const executeJob=steps.executeJob;steps.executeJob=async job=>{await executeJob(job);finished=true;stopping=true;};
   const loop=runWorkerLoop(steps).then(()=>null,error=>error.message);
@@ -215,12 +215,37 @@ test('with a free lane one failed tick is tried again; three in a row end the lo
  const apart=await run(tick=>tick%2===1);assert.equal(apart.error,null,'good ticks in between start the count again');
  const always=await run(()=>true);assert.deepEqual([always.error,always.ticks,always.finished],['database is locked',3,true]);
 });
-test('without running work a failed tick is tried again too, and three in a row end the loop',async()=>{
- let rounds=0,ticks=0;const {steps}=loopSteps(()=>rounds<5,async()=>{});steps.idle=async()=>{rounds++;};
+test('a lease renewal that fails once, at any point of the loop, claims nothing until the lease is renewed again',async()=>{
+ for(let failing=1;failing<=30;failing++){
+  let rounds=0,renewals=0,sure=true,early=[];const work={Job:['job'],SelfBackup:['kit'],KitCheck:['check'],Copy:['copy'],StorageCheck:['item'],Repair:['repair'],Install:['install'],Launch:['launch']};
+  const {steps}=loopSteps(()=>{if(++renewals===failing){sure=false;throw new Error('database is locked');}sure=true;return rounds<3;},async()=>{if(!sure)early.push('maintain');});steps.tickMs=2;
+  steps.tick=()=>{if(!sure)early.push('tick');};
+  for(const kind of Object.keys(work)){steps['claim'+kind]=()=>{if(!sure)early.push(kind);return work[kind].shift()??null;};steps['execute'+kind]=async()=>{};}
+  steps.idle=async()=>{rounds++;};
+  await runWorkerLoop(steps);
+  assert.deepEqual([early,Object.values(work).flat()],[[],[]],'failed renewal '+failing);
+ }
+});
+test('three failed lease renewals in a row end the loop, a tick interval apart, and the running job finishes first',async()=>{
+ const at=[];const {calls,steps}=loopSteps(()=>{at.push(performance.now());throw new Error('database is locked');},async()=>{});steps.tickMs=40;
+ await assert.rejects(runWorkerLoop(steps),/database is locked/);
+ assert.deepEqual([at.length,calls],[3,[]]);assert.ok(at[1]-at[0]>30&&at[2]-at[1]>30,'the tries are spread out');
+ let locked=false,tries=0,finished=false;const lane=laneSteps({jobs:[{id:'a'},{id:'b'}],active:()=>{if(locked){tries++;throw new Error('database is locked');}return true;}});lane.steps.tickMs=5;
+ const executeJob=lane.steps.executeJob;lane.steps.executeJob=async job=>{locked=true;await executeJob(job);finished=true;};
+ const loop=runWorkerLoop(lane.steps).then(()=>null,error=>error.message);
+ await until(()=>tries>=3);await new Promise(r=>setTimeout(r,30));lane.gates.a.resolve();
+ assert.deepEqual([await loop,tries,finished,lane.gates.b],['database is locked',3,true,undefined]);
+});
+test('a lost lease still ends the loop at once and without an error',async()=>{
+ let renewals=0;const {calls,steps}=loopSteps(()=>{if(++renewals===1)throw new Error('database is locked');return false;},async()=>{});steps.tickMs=2;
+ await runWorkerLoop(steps);assert.deepEqual([renewals,calls],[2,[]]);
+});
+test('without running work a failed tick is tried again too, a tick interval later, and three in a row end the loop',async()=>{
+ let rounds=0,ticks=0;const {steps}=loopSteps(()=>rounds<5,async()=>{}),at=[];steps.idle=async()=>{rounds++;};steps.tickMs=40;
  steps.tick=()=>{if(++ticks===1)throw new Error('database is locked');};
- await runWorkerLoop(steps);assert.equal(ticks,5);
- rounds=0;ticks=0;steps.tick=()=>{ticks++;throw new Error('database is locked');};
- await assert.rejects(runWorkerLoop(steps),/database is locked/);assert.equal(ticks,3);
+ await runWorkerLoop(steps);assert.equal(ticks,6);
+ rounds=0;steps.tick=()=>{at.push(performance.now());throw new Error('database is locked');};
+ await assert.rejects(runWorkerLoop(steps),/database is locked/);assert.equal(at.length,3);assert.ok(at[1]-at[0]>30&&at[2]-at[1]>30,'the tries are spread out');
 });
 test('the schedule keeps ticking while a job, a Self Backup or a kit check runs, also with one job at a time',async()=>{
  for(const kind of ['Job','SelfBackup','KitCheck']){

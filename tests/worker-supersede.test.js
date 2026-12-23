@@ -51,6 +51,19 @@ test('worker start releases scrubs stuck in recovery review, and only scrubs',as
  assert.deepEqual([status('stuck-backup').status,status('running-restore').status],['recovery_required','recovery_required']);
  db.prepare("UPDATE jobs SET status='failed' WHERE id IN ('stuck-backup','running-restore',?)").run(other.id);
 });
+test('a database lock of a few seconds does not end the worker, not from its loop and not from its lease timer',async()=>{
+ const lease=()=>db.prepare("SELECT renewed_at FROM worker_lease WHERE name='worker'").get()?.renewed_at,wait=ms=>new Promise(done=>setTimeout(done,ms));
+ db.exec('DELETE FROM worker_lease');
+ const worker=spawn(process.execPath,['--no-addons','src/worker.js'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:process.env,stdio:'ignore',windowsHide:true});
+ try{
+  for(let round=0;round<300&&!lease();round++)await wait(50);
+  await wait(11_000);db.exec('BEGIN IMMEDIATE');
+  try{await wait(14_000);}finally{db.exec('COMMIT');}
+  const locked=lease();
+  for(let round=0;round<200&&worker.exitCode===null&&lease()===locked;round++)await wait(50);
+  assert.equal(worker.exitCode,null,'the worker still runs');assert.notEqual(lease(),locked,'and renews its lease again');
+ }finally{const closed=new Promise(done=>worker.exitCode===null?worker.once('close',done):done());worker.kill();await closed;}
+});
 test('a superseded restore records no verification evidence and leaves the restore for recovery review',async()=>{
  db.prepare("INSERT INTO restores(id,backup_id,server_id,mode,plan,status,created_at) VALUES('restore-z','backup-z','server-x','new-copy','{}','queued',?)").run(at);
  const job={id:'job-restore',site_id:'site-z',type:'restore',status:'running',details:JSON.stringify({restoreId:'restore-z',backupId:'backup-z'})};

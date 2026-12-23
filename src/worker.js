@@ -59,7 +59,7 @@ healRunner.active=()=>!stopping&&!lost;
 function heartbeat(running=true){db.prepare("INSERT INTO settings VALUES ('worker_heartbeat',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({running,lastSeen:new Date().toISOString()}));}
 function renew(){if(lost)return false;if(renewLease(db,holder))return true;lost=stopping=true;console.error('Worker lease lost to another process; no further jobs will be claimed.');try{haltSelfHeal();stopStreams();}catch{ }return false;}
 heartbeat();
-const heartbeatTimer=setInterval(()=>{if(renew()){heartbeat();if(!stopping)try{syncStreams();tickSelfHeal();tickClientReports();}catch{ }}},LEASE_TTL_MS/4);
+const heartbeatTimer=setInterval(()=>{try{if(!renew())return;heartbeat();}catch{console.error('The worker lease could not be renewed; it is tried again.');return;}if(!stopping)try{syncStreams();tickSelfHeal();tickClientReports();}catch{ }},LEASE_TTL_MS/4);
 let signals=0;
 for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>{if(++signals>1){console.error(`${event} received again; exiting without draining. The lease expires in ${LEASE_TTL_MS/1000}s and interrupted jobs become recovery_required on next start.`);process.exit(1);}stopping=true;console.log(`${event} received; draining: no new jobs will be claimed, waiting for the running jobs to finish.`);});
 try{
