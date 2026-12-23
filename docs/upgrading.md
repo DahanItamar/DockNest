@@ -415,11 +415,11 @@ Applies to an install on 2.16.x (the oldest upgrade `minUpgradeFrom` allows is s
 
 ## Maintenance designs in 3.0.12
 
-- Migration 41 (compatible) only adds two tables, for designs of a client or an app and for logos. The shared design stays where it was.
-- A saved design keeps its title, message and color, and gets the closest new theme: Studio becomes Split, Editorial becomes Centered, Compact becomes Minimal. Pages stay light.
+- Migrations 41 and 42 (compatible) only add three tables: for designs of a client or an app, for logos and pictures, and for designs of your own. The shared design stays where it was.
+- A saved design keeps its title, message and color, and gets the closest new theme: Studio becomes Split, Editorial becomes Door sign, Compact becomes Quiet. Pages stay light.
 - Pages already on your servers keep working and do not change by themselves. Press **Deploy page** in Maintenance to send the new one.
 
-**Going back to 3.0.11.** It opens the same database and still shows your title, message, color and the closest old layout. It ignores logos, contact details and designs of single apps or clients. If you save the design in 3.0.11, the shared logo, contact details and theme are gone after you upgrade again; designs of apps and clients stay.
+**Going back to 3.0.11.** It opens the same database and still shows your title, message, color and the closest old layout. It ignores logos, contact details, designs of your own and designs of single apps or clients. If you save the design in 3.0.11, the shared logo, contact details and choice of design are gone after you upgrade again; your own designs and the designs of apps and clients stay.
 
 ## Stability contract
 

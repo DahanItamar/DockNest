@@ -8,6 +8,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - Maintenance can end by itself: give it a time limit (5 minutes to 24 hours, through the API for now) when you turn it on. DockNest opens the app only when it is healthy. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
 - DockNest can put the maintenance page on all apps with one request, shows the result per app and can repeat only the ones that failed (through the API for now).
+- Eight designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split and Quiet.
+- Designs of your own for the maintenance page, up to 50: choose layout, card, corners, font, sizes, button and background (a color, a gradient or a picture), and put the parts in your order. The text stays easy to read on every color and picture. Changing a design shows every app that uses it as having an old design until you publish again. Deleting one returns its apps to the design it started from.
 - New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 
 ### Changed
