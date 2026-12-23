@@ -91,3 +91,26 @@ test('file names carry the date',()=>{
  assert.equal(fileName('png',new Date('2026-12-20T10:00:00Z')),'docknest-map-2026-12-20.png');
  assert.equal(fileName('svg',new Date('2026-01-02T00:00:00Z')),'docknest-map-2026-01-02.svg');
 });
+
+test('every line that arrives at a card is drawn up to the card',()=>{
+ for(const layer of ['apps','backups','domains','alerts']){
+  const layout=layoutMap(servers,sites,layerInputs(layer,everything)),scene=mapScene(layout,labels(layout));
+  for(const line of scene.lines){
+   const [x,y]=line.d.match(/-?[\d.]+/g).slice(-2).map(Number);
+   const short=scene.nodes.filter(n=>Math.abs(n.x-x-14)<1&&y>=n.y&&y<=n.y+n.h);
+   assert.deepEqual(short.map(n=>n.key),[],layer+': a '+line.kind+' line stops before the card');
+  }
+ }
+});
+
+test('shortened right-to-left and mixed names keep the ellipsis on the reading end',()=>{
+ const layout=layoutMap([{id:'s1',name:'x'}],[],{}),name=text=>mapScene(layout,{'server:s1':{name:text,caption:''}}).nodes[0].name;
+ const hebrew='מערכת גיבוי של חנות ההזמנות הראשית ושל כל הסניפים',mixed='Shop '+hebrew,hebrewFirst='חנות Shop Europe orders and invoices 2026';
+ for(const long of [hebrew,mixed,hebrewFirst]){
+  const out=name(long);
+  assert.ok(out.startsWith('\u2068')&&out.endsWith('…\u2069'),'the name and its ellipsis follow the direction of the name: '+JSON.stringify(out));
+  assert.equal([...out].length,30);
+ }
+ assert.equal(name('חנות'),'\u2068חנות\u2069');
+ assert.equal(name('plain-name'),'plain-name');
+});

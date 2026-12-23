@@ -1,9 +1,34 @@
 export const MAX_SIDE=8192;
 const LABEL_MAX=28;
 const NAME_Y=18,CAPTION_Y=36,PAD=24;
-const clip=text=>{const value=String(text??'');return value.length>LABEL_MAX?value.slice(0,LABEL_MAX-1)+'…':value};
+const RTL=/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const clip=text=>{const value=String(text??''),cut=value.length>LABEL_MAX?value.slice(0,LABEL_MAX-1)+'…':value;return RTL.test(cut)?'\u2068'+cut+'\u2069':cut};
 export const esc=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const num=value=>Math.round(value*100)/100;
+
+const BOUNDS_PAD=40,ARROW_GAP=14;
+
+export function exportScope({layout,apps,storageIds,domainIds,rules,group}){
+ const sites=layout.sites.filter(n=>apps.has(n.id)),unassigned=layout.unassigned.filter(n=>apps.has(n.id));
+ const serverIds=new Set([...sites.map(n=>n.serverId),...layout.domainPaths.filter(p=>domainIds.has(p.id)).map(p=>p.serverId)]);
+ const uses=r=>r.sourceKind==='docknest'||(r.sourceKind==='server'?serverIds.has(r.sourceId):apps.has(r.sourceId));
+ const used=rules.filter(uses),alertIds=new Set(used.map(r=>r.channelId));
+ const servers=layout.servers.filter(n=>serverIds.has(n.id)),storage=layout.storage.filter(n=>storageIds.has(n.id)),alerts=layout.alerts.filter(n=>alertIds.has(n.id)),domains=layout.domains.filter(n=>domainIds.has(n.id));
+ const paths=layout.paths.filter(p=>apps.has(p.id)&&serverIds.has(p.serverId));
+ const backupPaths=layout.backupPaths.filter(p=>apps.has(p.id)&&storageIds.has(p.storageId));
+ const linkPaths=layout.linkPaths.filter(p=>apps.has(p.a)&&apps.has(p.b));
+ const domainPaths=layout.domainPaths.filter(p=>domainIds.has(p.id)&&(p.stub||(p.parentId?domainIds.has(p.parentId):serverIds.has(p.serverId))));
+ const rulePaths=layout.rulePaths.filter(p=>alertIds.has(p.channelId)&&(p.bundle||uses(p)));
+ const docknest=layout.docknest&&(used.some(r=>r.sourceKind==='docknest')||rulePaths.some(p=>p.bundle))?layout.docknest:null;
+ const frames=(layout.frames||[]).filter(f=>f.id===group);
+ const nowhere=layout.nowhere.filter(h=>h.ids.some(id=>domainIds.has(id)));
+ const boxes=[...[...servers,...sites,...unassigned,...storage,...alerts,...domains,...(docknest?[docknest]:[])].flatMap(n=>[n,n.block].filter(Boolean)),...frames,...nowhere.map(h=>({x:h.x,y:h.y,w:h.w,h:28}))];
+ const points=[...paths,...backupPaths,...linkPaths,...domainPaths,...rulePaths].flatMap(p=>p.points||[]);
+ const xs=[...boxes.flatMap(b=>[b.x,b.x+b.w]),...points.map(q=>q[0])],ys=[...boxes.flatMap(b=>[b.y,b.y+b.h]),...points.map(q=>q[1])];
+ const x0=xs.length?Math.min(...xs)-BOUNDS_PAD:0,y0=ys.length?Math.min(...ys)-BOUNDS_PAD:0;
+ const width=xs.length?Math.max(...xs)+BOUNDS_PAD-x0:0,height=ys.length?Math.max(...ys)+BOUNDS_PAD-y0:0;
+ return {...layout,servers,sites,unassigned,storage,alerts,domains,docknest,paths,backupPaths,linkPaths,domainPaths,rulePaths,frames,nowhere,x0,y0,width,height};
+}
 
 export function mapScene(layout,labels={}){
  const nodes=[];
@@ -18,12 +43,17 @@ export function mapScene(layout,labels={}){
  for(const node of layout.alerts)add('alert','alert:'+node.id,node);
  for(const node of layout.domains)add('domain','domain:'+node.id,node);
  if(layout.docknest)add('docknest','docknest:root',layout.docknest);
+ const entries=[...layout.servers,...layout.sites,...layout.unassigned,...layout.storage,...layout.alerts].map(node=>node.in).filter(Boolean);
+ const reach=path=>{
+  const end=path.points?.at(-1),to=end&&entries.find(q=>Math.abs(q.x-end[0]-ARROW_GAP)<0.5&&Math.abs(q.y-end[1])<0.5);
+  return to?path.d+' L'+to.x+' '+to.y:path.d;
+ };
  const lines=[
-  ...layout.paths.map(path=>({kind:'wire',d:path.d})),
-  ...layout.backupPaths.map(path=>({kind:'backup',d:path.d})),
+  ...layout.paths.map(path=>({kind:'wire',d:reach(path)})),
+  ...layout.backupPaths.map(path=>({kind:'backup',d:reach(path)})),
   ...layout.linkPaths.map(path=>({kind:'link',d:path.d})),
-  ...layout.domainPaths.map(path=>({kind:path.stub?'stub':'domain',d:path.d})),
-  ...layout.rulePaths.map(path=>({kind:'rule',d:path.d})),
+  ...layout.domainPaths.map(path=>({kind:path.stub?'stub':'domain',d:reach(path)})),
+  ...layout.rulePaths.map(path=>({kind:'rule',d:reach(path)})),
  ];
  const frames=(layout.frames||[]).map(f=>({x:f.x,y:f.y,w:f.w,h:f.h,name:clip(f.name),caption:f.count+(f.count===1?' app':' apps')}));
  const titles=layout.nowhere.map(head=>({text:clip(head.title),x:head.x+head.w/2,y:head.y+14}));
