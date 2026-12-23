@@ -10,7 +10,7 @@ Object.assign(process.env, { DATA_DIR: directory, BACKUP_DIR: join(directory, 'b
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
 await mkdir(process.env.BACKUP_DIR, { recursive: true });
 const { db } = await import('../src/db.js');
-const { claimJob, executeJob, enqueueBackup, enqueueScrub } = await import('../src/engine.js');
+const { claimJob, executeJob, enqueueBackup, enqueueScrub, BackupUnreadError } = await import('../src/engine.js');
 const { deletionBlocked } = await import('../src/artifact-journal.js');
 const { recordVerification, backupVerification } = await import('../src/recovery-evidence.js');
 const installs = await import('../src/installs.js');
@@ -190,6 +190,9 @@ test('a failed authentication is backup-side; a lost connection is not; reasons 
   const lost = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id);
   assert.equal(lost.result, 'couldnt_run'); assert.equal(lost.reason, 'The backup could not be copied to the test server.'); assert.equal(lost.cleanup, 'done', 'clean-up ran after prepare');
   assert.ok(ops(lost.id).includes('restore-test-teardown'));
+  answers.upload = async ({ prepare }) => { await prepare(); throw new BackupUnreadError(f.backupId, true); };
+  const unread = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id);
+  assert.deepEqual([unread.result, unread.reason], ['couldnt_run', 'The backup could not be copied to the test server.']);
   answers.upload = undefined;
   answers['restore-test-run:restore'] = () => ({ outcome: 'failed', reason: 'Bad file /var/lib/docker-backup-manager/restore/x/unpacked/mount-0-0.tar from postgres://admin:hunter2@db:5432/app', checks: [] });
   const scrubbed = await drive(rt.createRestoreTest({ siteId: f.siteId, serverId: f.testServer, actor: 'a' }).id);

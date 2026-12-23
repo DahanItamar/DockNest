@@ -10,13 +10,13 @@ import { pipeline } from 'node:stream/promises';
 import { helperSource } from './helper-bundle.js';
 import { prepareHelper, auditSudo } from './nas/run.js';
 import { identityFor } from './nas/command.js';
-export function connect(server,{keepaliveInterval=10000,keepaliveCountMax=10}={}) {
+export function connect(server,{keepaliveInterval=10000,keepaliveCountMax=10,readyTimeout=15000}={}) {
   return new Promise((resolve,reject)=>{
-    const client=new Client();let hostKeyRejected=false;
-    client.on('error',error=>reject(hostKeyRejected&&error&&typeof error==='object'?Object.assign(error,{hostKeyRejected}):error)).once('ready',()=>resolve(client)).once('close',()=>reject(Object.assign(new Error('The server closed the connection before sign-in finished'),{code:'ECONNRESET'})));
+    const client=new Client(),hostKey={};
+    client.on('error',error=>reject(error&&typeof error==='object'?Object.assign(error,hostKey):error)).once('ready',()=>resolve(client)).once('close',()=>reject(Object.assign(new Error('The server closed the connection before sign-in finished'),{code:'ECONNRESET',...hostKey})));
     if (!/^[a-f0-9]{64}$/i.test(server.host_key||'')) return reject(new Error('A verified SHA256 SSH host-key fingerprint is required'));
     client.connect({host:server.host,port:server.port||22,username:server.username,
-      privateKey:open(server.private_key),hostHash:'sha256',hostVerifier:hash=>{const ok=hash.toLowerCase()===server.host_key.toLowerCase();hostKeyRejected=!ok;return ok;},readyTimeout:15000,keepaliveInterval,keepaliveCountMax});
+      privateKey:open(server.private_key),hostHash:'sha256',hostVerifier:hash=>{const ok=hash.toLowerCase()===server.host_key.toLowerCase();hostKey[ok?'hostKeyVerified':'hostKeyRejected']=true;return ok;},readyTimeout,keepaliveInterval,keepaliveCountMax});
   });
 }
 export async function withRuntime(server,request,options){

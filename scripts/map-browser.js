@@ -106,6 +106,7 @@ function moveState(){
  const p=mock.phase;
  return {id:'m',state:p,steps:[...stepsFor(p),...(mock.retiring?[{step:'retire_old',label:'Disable old copy',state:'running'}]:[])],progress:{running:40,waiting_switch:60,switching:70,waiting_dns:90,done:100,cancelling:20,cancelled:20,rolling_back:30,rolled_back:0,needs_attention:50}[p]??0,
   statusLine:{running:'Copying to the new server.',waiting_switch:'The new copy works. Ready when you are.',cancelling:'Cancelling and cleaning up.',rolling_back:mock.removalWaits?'shop.example.com runs on office-box. DockNest cannot reach media-box; it removes the copy there as soon as that server answers. If media-box is gone for good, choose Finish without the new server.':'Switching back to the old server.',rolled_back:mock.copyLeft?'shop.example.com runs on office-box. DockNest did not remove the copy on media-box: it may still exist there and may start again when that server returns. Remove it there by hand. Containers: shop-web, shop-db. Folders: shop.':'Your app is back on the old server.',done:mock.oldGone?'Done. shop.example.com now runs on media-box. Warning: office-box could not be reached, so the old copy there was not stopped and may start again. When office-box is back, press Disable old copy. If office-box is gone for good, choose Forget the old copy.':'',cleaned:'Done. shop.example.com runs on media-box. DockNest did not stop or remove the old copy on office-box: it may start again when that server returns. Remove it there by hand. Containers: shop-web, shop-db. Folders: shop.',needs_attention:mock.copyUnsure?'shop.example.com is stopped on office-box. DockNest could not confirm that the copy on media-box is stopped, so it did not start shop.example.com by itself. Press Try again when media-box answers, or choose Undo to start shop.example.com on office-box now. Other jobs on office-box wait for your choice, for up to 6 hours.':'The old server did not answer. Check it, then open the move again.'}[p]||'',
+  stopReason:mock.copyUnsure?'DockNest cannot confirm that container web on this server belongs to this app, so it does not touch it.':null,
   sourceName:'office-box',targetName:'media-box',actions:{cancel:p==='running'||p==='waiting_switch',switchBack:p==='done'&&!mock.askRemove,removeOldCopy:p==='done',askRemoveOldCopy:p==='done'&&mock.askRemove,forgetOldCopy:p==='done'&&!!mock.oldGone,resolve:p==='needs_attention'?mock.appDown?['retry','undo','finish-without-old-server']:(mock.afterSwitch?['retry',...(mock.oldGone?['finish-without-old-server']:[])]:['retry','undo']):p==='rolling_back'&&mock.removalWaits?['finish-without-new-server']:[],undoNeedsName:p==='needs_attention'&&!!mock.copyUnsure,...(mock.afterSwitch?{switchBack:true}:{}),disableOldCopy:p==='done'&&!!mock.oldGone},copyOnTarget:p==='rolling_back'&&mock.removalWaits?{containers:['shop-web','shop-db'],folders:['shop']}:null,removalWaits:p==='rolling_back'&&!!mock.removalWaits,appStopped:!!mock.appStopped,withoutOldServer:p==='needs_attention'?(mock.appDown?'leave-stopped':mock.oldGone?'finish':null):null,oldCopy:p==='done'&&mock.oldGone?{containers:['shop-web','shop-db'],folders:['shop']}:null,oldCopyForgotten:!!mock.forgotten,cancelLabel:p==='cancelling'?'Cancelling...':'Cancel',error:p==='needs_attention'?'The old server did not answer. Check it, then open the move again.':null,
   dns:mock.withDns?{type:'A',name:'shop.example.com',value:'203.0.113.7'}:null};
 }
@@ -191,6 +192,10 @@ const pickMore=async(page,name)=>{await openMore(page);await page.getByRole('men
 async function reverify(page){const d=page.getByRole('dialog');await d.getByLabel('Password').fill('pw');await d.getByLabel('Authenticator code').fill('123456');await d.getByRole('button',{name:'Verify and continue'}).click();await d.getByRole('group',{name:'Please confirm it is you'}).waitFor({state:'detached'});}
 async function trapped(page){
  for(let i=0;i<8;i++){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('dialog')),true,'focus trapped');}
+}
+async function resize(page,width,height){
+ await page.setViewportSize({width,height});
+ await page.waitForFunction(w=>innerWidth===w&&!!document.querySelector('.map-list')===matchMedia('(max-width:767px)').matches,width);
 }
 async function moveFlow(page,scheme){
  Object.assign(mock,{previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',blockA:false,changeOnce:false,dnsWrong:false,needNginx:false,jobStatus:'running',installs:[]});
@@ -373,6 +378,8 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Undo'}).click();
  await d.getByRole('heading',{name:'Start shop.example.com on office-box again?'}).waitFor();
  await d.getByText('may still be running on media-box',{exact:false}).waitFor();
+ await d.getByText('A copy you created again there by hand is not removed',{exact:false}).waitFor();
+ await d.getByText('cannot confirm that container web on this server',{exact:false}).waitFor();
  const undo=d.getByRole('button',{name:'Undo'});
  assert.equal(await undo.isDisabled(),true,'the app name is required');
  await d.getByLabel('Type the app name to confirm').fill('shop');assert.equal(await undo.isDisabled(),true);
@@ -389,10 +396,10 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Switch back'}).waitFor({timeout:6000});
  assert.equal(await d.getByRole('button',{name:'Undo'}).count(),0,'no Undo after the switch');
  await shot(page,scheme,'1440-8d-old-gone');
- await page.setViewportSize({width:390,height:844});
+ await resize(page,390,844);
  assert.equal(await d.evaluate(node=>[...node.querySelectorAll('button')].every(button=>{const box=button.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&button.scrollWidth<=button.clientWidth+1})),true,'every button fits on a phone');
  await shot(page,scheme,'390-8d-old-gone');
- await page.setViewportSize({width:1440,height:1500});
+ await resize(page,1440,1500);
  await d.getByRole('button',{name:'Finish without the old server'}).click();
  await d.getByRole('heading',{name:'Finish without office-box?'}).waitFor();
  await d.getByText('The old copy on office-box is not stopped and may start again when that server returns.',{exact:false}).waitFor();
@@ -456,7 +463,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await stayOff.isEnabled(),true);
  assert.equal(await stayOff.evaluate(node=>{const text=document.createRange();text.selectNodeContents(node);return node.getBoundingClientRect().width-text.getBoundingClientRect().width>=24}),true,'the button is wide enough for its text');
  await shot(page,scheme,'1440-8j-finish-app-down');
- await page.setViewportSize({width:390,height:844});await page.locator('.map-list').waitFor({state:'attached'});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
+ await resize(page,390,844);await shot(page,scheme,'390-8j-finish-app-down');await resize(page,1440,1500);
  await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
  mock.appDown=false;mock.appStopped=true;mock.removalWaits=true;mock.phase='rolling_back';
  await d.getByRole('button',{name:'Finish without the new server'}).click({timeout:6000});
@@ -464,11 +471,17 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Cancel'}).click();mock.appStopped=false;mock.removalWaits=false;
  mock.appDown=false;mock.oldGone=true;mock.phase='done';
  await d.getByRole('button',{name:'Forget the old copy'}).waitFor({timeout:6000});
- await page.setViewportSize({width:390,height:844});
+ for(const width of [360,320,390]){
+  await resize(page,width,844);
+  await d.getByRole('button',{name:'Disable old copy'}).waitFor();
+  const cut=await d.locator('.map-dialog-foot').evaluate(foot=>{const edge=foot.getBoundingClientRect();return [...foot.querySelectorAll('button')].filter(b=>{const box=b.getBoundingClientRect();return b.scrollWidth>b.clientWidth||box.left<edge.left||box.right>edge.right||box.height<44}).map(b=>b.textContent)});
+  assert.deepEqual(cut,[],`every button of the finished move fits at ${width}px`);
+  await shot(page,scheme,`${width}-8k-old-copy-runs`);
+ }
  await d.getByRole('button',{name:'Forget the old copy'}).click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
  await shot(page,scheme,'390-8k-forget');
- await page.setViewportSize({width:1440,height:1500});
+ await resize(page,1440,1500);
  await d.getByRole('button',{name:'Forget the old copy'}).click();
  await d.getByRole('heading',{name:'Forget the old copy?'}).waitFor();
  await d.getByText('shop-web, shop-db').waitFor();

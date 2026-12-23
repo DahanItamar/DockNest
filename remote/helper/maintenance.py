@@ -1,7 +1,7 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, emit, private_staging_base, run, sync_maintenance_flag)
+    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, drop_flag_mark, emit, private_staging_base, run, sync_maintenance_flag)
 from .paths import (
     lexical, maintenance_directory_problem, maintenance_link_escape, warn, within)
 from .net import (
@@ -35,6 +35,7 @@ def maintenance(cfg,enabled):
         finally:os.close(fd)
     if enabled:
         was_enabled=(directory/'enabled').exists()
+        drop_flag_mark(directory)
         enable_flag()
         try:
             if 'public' not in cfg.get('_skippedProbes',()):

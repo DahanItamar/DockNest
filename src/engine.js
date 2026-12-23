@@ -237,14 +237,18 @@ function chainPaths(staging,length){
  if(!Array.isArray(paths)||paths.length!==length||paths.some(path=>typeof path!=='string'||!path.startsWith('/')))throw new Error('The server did not prepare room for every backup in the chain. Update the server helper and try again.');
  return paths;
 }
-async function sendPackage(server,item,remotePath,{signal,upload=transport.uploadStream}={}){
+async function sendPackage(server,item,remotePath,{signal,upload=transport.uploadStream,own=true}={}){
  const {size,header,tag,source}=item;
  const decipher=createDecipheriv('aes-256-gcm',key(),header.subarray(4));decipher.setAAD(header);decipher.setAuthTag(tag);
  const pass=new Transform({transform(chunk,_e,cb){cb(null,chunk);}});pass.on('error',()=>{});
  const stop=()=>pass.destroy(Object.assign(new Error('DockNest stopped this step.'),{aborted:true}));
  if(signal?.aborted)stop();else signal?.addEventListener('abort',stop,{once:true});
- const decrypting=pipeline(await openRead(source.path,{start:16,end:size-17}),decipher,pass);decrypting.catch(error=>pass.destroy(error));
- try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw error;}
+ let unread=false;
+ const unreadable=()=>{unread||=!pass.destroyed;};
+ const stored=await openRead(source.path,{start:16,end:size-17}).catch(()=>{throw new BackupUnreadError(item.member.id,own);});
+ for(const stream of [stored,decipher])stream.once('error',unreadable);
+ const decrypting=pipeline(stored,decipher,pass);decrypting.catch(error=>pass.destroy(error));
+ try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,own):error;}
  finally{signal?.removeEventListener('abort',stop);}
 }
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
@@ -411,7 +415,7 @@ export async function discardIncrementalState(siteId,{server=null}={}){
 }
 export async function uploadBackupTo(server,backupId,jobId,{prepare,signal,sourceTargetId=null}={}){
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
- if(!backup||!(backup.verified||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(backupId)))throw new Error('Verified backup not found');
+ if(!backup||!(backup.verified||db.prepare("SELECT 1 FROM backup_copies WHERE backup_id=? AND status='verified'").get(backupId)))throw Object.assign(new Error('Verified backup not found'),{status:409});
  const chain=await authenticatedChain(backup,sourceTargetId,{strict:Boolean(sourceTargetId)}),last=chain.at(-1);
  if(!inChain(chain.map(item=>item.member))){
   const staging=prepare?await prepare():await transport.remote(server,{operation:'prepare-restore',job:jobId});
@@ -420,7 +424,7 @@ export async function uploadBackupTo(server,backupId,jobId,{prepare,signal,sourc
  }
  const staging=prepare?await prepare({chainLength:chain.length}):await transport.remote(server,{operation:'prepare-restore',job:jobId,chainLength:chain.length});
  const paths=chainPaths(staging,chain.length);
- for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{signal});
+ for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{signal,own:item===last});
  return {plaintextChecksum:last.plaintextChecksum,chain:chainDescriptor(chain),source:publicSource(last.source)};
 }
 async function executeRestoreJob(job){
@@ -449,7 +453,7 @@ async function executeRestoreJob(job){
    const staging=await transport.remote(server,{operation:'prepare-restore',job:job.id,chainLength:chain.length});
    const paths=chainPaths(staging,chain.length);
    stage(job.id,'transferring');
-   for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{upload:transport.uploadStream});
+   for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{upload:transport.uploadStream,own:item===chain.at(-1)});
    stage(job.id,'restoring');result=await transport.remote(server,{...restoreRequest,chain:chainDescriptor(chain)});
   }
   if(identityFor(server).nasKind==='unraid'){
@@ -501,6 +505,7 @@ export function trustedCaptureTime(reported,startedMs,nowMs=Date.now(),skewMs=10
  return Number.isFinite(ms)&&ms>=startedMs-skewMs&&ms<=nowMs+skewMs?{ms,adjusted:false}:{ms:nowMs,adjusted:true};
 }
 export const jobRunners={};
+export const captureHooks={};
 export async function executeJob(job){
  if(jobRunners[job.type])return jobRunners[job.type](job);
  if(job.type==='scrub')return executeScrub(job);
@@ -526,6 +531,7 @@ export async function executeJob(job){
   const onStage=value=>{remoteStage=value;stage(job.id,value);};
   const onDiagnostic=value=>recordBackupDiagnostic(job.id,value);
   const onProgress=value=>recordTransferProgress(job.id,value);
+  if(jobDetails.keepStopped)await captureHooks.beforeStop(jobDetails);
   if(direct){
    published=storageJoin(directory,backupFilename(backupId,new Date()));temporary=published+'.partial';artifactTemporary=temporary;
    preparePublication({backupId,jobId:job.id,siteId:site.id,temporary,published,manifest:{complete:false,deliveryMode:'direct'},capturedAt:now()});

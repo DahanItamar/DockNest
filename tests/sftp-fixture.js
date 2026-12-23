@@ -23,7 +23,7 @@ export async function startSftpFixture(){
  const attrs=file=>({mode:directories.has(file)?0o40700:0o100600,uid:1000,gid:1000,size:files.get(file)?.length||0,atime:1,mtime:1});
  const server=new Server({hostKeys:[host.private]},client=>{
   clients.add(client);client.on('error',()=>{}).on('close',()=>clients.delete(client));
-  client.on('authentication',context=>faults.signIn?client.end():context.username==='fixture'&&(context.method==='password'&&context.password===password||features.keys&&context.method==='publickey')?context.accept():context.reject());
+  client.on('authentication',context=>faults.signIn==='silent'?null:faults.signIn?client.end():context.username==='fixture'&&(context.method==='password'&&context.password===password||features.keys&&context.method==='publickey')?context.accept():context.reject());
   client.on('ready',()=>client.on('session',accept=>{
    const session=accept();session.on('sftp',accept=>{
     if(faults.start)return;
