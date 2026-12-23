@@ -1,4 +1,5 @@
 import { connect } from '../ssh.js';
+import { startCommand } from '../ssh-command.js';
 import { argvToCommand } from './command.js';
 import { capabilityFacts, checkNas } from './readiness.js';
 import { db } from '../db.js';
@@ -8,7 +9,7 @@ bindNasGate(kind => nasEnabled(kind, db));
 
 export function sshRunner(client, { timeoutMs = 15000, maxBytes = 1024 * 1024 } = {}) {
   return argv => new Promise((resolve, reject) => {
-    client.exec(argvToCommand(argv), { pty: false }, (error, stream) => {
+    startCommand(client, argvToCommand(argv), (error, stream) => {
       if (error) return reject(error);
       let stdout = '', done = false;
       const finish = result => { if (!done) { done = true; clearTimeout(timer); resolve(result); } };

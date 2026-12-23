@@ -14,4 +14,6 @@ Canceling closes the dialog without saving its private key. If you already insta
 
 The platform selector covers Linux hosts supported by the Python/Linux backup helper. Windows Docker hosts require another adapter. This is independent of the operating system running the dashboard or your browser.
 
+When a server accepts the sign-in but does not start a command within two minutes, DockNest closes the connection. It does not know whether the command ran, so it treats the step like one that lost its connection. A command that has started is not limited by this.
+
 Automated checks cover generated key consistency, public-only installation commands, authorization, and both browser wizard paths with isolated fixtures. A live Ubuntu host still needs a real connection test and the backup/restore acceptance checks before production use.

@@ -13,7 +13,7 @@ Object.assign(process.env, { DATA_DIR: join(root, 'data'), MASTER_KEY_FILE: join
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
 const { seal } = await import('../src/crypto.js');
 const sftp = await import('../src/storage/sftp.js');
-const { sftpTimes } = await import('../src/sftp-session.js');
+const { openSftp, sftpTimes } = await import('../src/sftp-session.js');
 const { connect, download, upload, uploadStream } = await import('../src/ssh.js');
 
 const box = await startSftpFixture(), options = { ...box.options, root: '/store' }, FILE = '/store/app/one.enc', content = randomBytes(3 * 1024 * 1024);
@@ -22,9 +22,9 @@ const local = join(root, 'local.bin'); await writeFile(local, randomBytes(200_00
 box.features.keys = true;
 after(async () => { box.cut(); await box.close(); await rm(root, { recursive: true, force: true }); });
 beforeEach(() => {
-  box.stalled.clear(); box.cutAt.clear(); box.files.clear(); box.opened.clear(); Object.assign(box.faults, { signIn: false, start: false, delayMs: 0 });
+  box.stalled.clear(); box.cutAt.clear(); box.late.clear(); box.files.clear(); box.opened.clear(); Object.assign(box.faults, { signIn: false, start: false, delayMs: 0 });
   for (const folder of ['/store', '/store/app', '/store/empty']) box.directories.add(folder);
-  box.files.set(FILE, content); sftpTimes.answerMs = 300;
+  box.files.set(FILE, content); Object.assign(sftpTimes, { answerMs: 300, slowMs: 300 });
 });
 
 const outcome = (work, ms = 5000) => { let timer; return Promise.race([work.then(() => 'answered', error => error instanceof Error ? 'failed' : 'odd'), new Promise(done => { timer = setTimeout(done, ms, 'still waiting'); })]).finally(() => clearTimeout(timer)); };
@@ -84,6 +84,35 @@ test('a slow server that keeps answering is not cut off', async () => {
   sftpTimes.answerMs = 1500; box.faults.delayMs = 25;
   const started = Date.now(); assert.equal(await outcome(read(), 20_000), 'answered');
   assert.ok(Date.now() - started > sftpTimes.answerMs, 'the whole read takes longer than the limit for one answer');
+});
+
+for (const [name, operation, work] of [
+  ['a flush', 'EXTENDED', () => sftp.syncFile(options, FILE)], ['a rename', 'RENAME', () => sftp.renameFile(options, FILE, '/store/app/two.enc')],
+  ['a delete', 'REMOVE', () => sftp.removeFile(options, FILE)], ['deleting a folder', 'RMDIR', () => sftp.removeDirectory(options, '/store/empty')],
+]) test(`${name} may take longer than every other request, and still not for ever`, async () => {
+  sftpTimes.slowMs = 1500; box.late.set(operation, 800);
+  assert.equal(await outcome(work()), 'answered');
+  box.files.set(FILE, content); box.directories.add('/store/empty'); box.late.clear(); box.stalled.add(operation);
+  const started = Date.now(); assert.equal(await outcome(work()), 'failed');
+  assert.ok(Date.now() - started > 1200);
+});
+
+test('a long flush does not extend the limit of another request that is stuck on the same connection', async () => {
+  sftpTimes.slowMs = 60_000; box.late.set('EXTENDED', 200); box.stalled.add('STAT');
+  const client = await connect(server), channel = await openSftp(client), ask = (name, ...args) => new Promise((done, fail) => channel[name](...args, (error, value) => (error ? fail(error) : done(value))));
+  try {
+    const handle = await ask('open', FILE, 'r'), started = Date.now(), stuck = outcome(ask('stat', FILE));
+    assert.equal(await outcome(ask('ext_openssh_fsync', handle)), 'answered');
+    box.late.clear(); box.stalled.add('EXTENDED');
+    const flushing = outcome(ask('ext_openssh_fsync', handle));
+    assert.deepEqual([await stuck, await flushing], ['failed', 'failed']);
+    assert.ok(Date.now() - started < 450, 'neither the flush that ended nor the one that runs moved the limit');
+  } finally { client.end(); }
+});
+
+test('the real limits are five minutes, and an hour for a flush, a rename and a delete', async () => {
+  const { sftpTimes: fresh } = await import('../src/sftp-session.js?limits');
+  assert.deepEqual(fresh, { answerMs: 300_000, slowMs: 3_600_000 });
 });
 
 test('every file a healthy server opened is closed again, also after a stopped read', async () => {
