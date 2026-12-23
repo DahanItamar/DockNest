@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { HELPER_RUNTIME_LABEL, HELPER_RUNTIME_LAYERS, HELPER_RUNTIME_TAG, HELPER_RUNTIME_TAR, HELPER_RUNTIME_TAR_SHA256, isLayerList, isTarSha256, pinnedRuntimeIds } from '../../shared/helper-runtime.js';
+import { startCommand } from '../ssh-command.js';
 import { argvToCommand, sudoPrefix } from './command.js';
 
 export class RuntimeImageRefused extends Error { constructor(message) { super(message); this.name = 'RuntimeImageRefused'; } }
@@ -22,7 +23,7 @@ export async function verifiedTar({ tarPath = HELPER_RUNTIME_TAR, tarSha256 = HE
 
 export function execWithInput(client, argv, input, { timeoutMs = LOAD_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
-    client.exec(argvToCommand(argv), { pty: false }, (error, stream) => {
+    startCommand(client, argvToCommand(argv), (error, stream) => {
       if (error) return reject(error);
       let done = false;
       const finish = (fn, value) => { if (!done) { done = true; clearTimeout(timer); fn(value); } };

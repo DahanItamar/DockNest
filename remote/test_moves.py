@@ -286,7 +286,84 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             calls,result=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
             self.assertEqual(result['containers'][0]['restartPolicy'],'always');self.assertIn(['update','--restart=no','n1'],calls)
             self.assertFalse(any(call[0]=='rm' for call in calls),'switch back never deletes the new copy')
-            again,_=self.run_op(helper.move_stop_target,{'moveId':MOVE},[],temporary);self.assertEqual(again,[])
+            inspected[0].update(State={'Running':False},HostConfig={'RestartPolicy':{'Name':'no'}})
+            again,repeated=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
+            self.assertFalse(any(call[0] in ['stop','update'] for call in again));self.assertEqual(repeated,result)
+    def test_a_copy_that_runs_again_after_a_recorded_stop_is_stopped_again_with_its_first_policies(self):
+        for op,config,name in [(helper.move_stop_target,{},'stopped.json'),(helper.move_stop_target,{},'stopped.pending'),(helper.move_retire_source,{'containers':['web']},'retired.json')]:
+            with self.subTest(name),tempfile.TemporaryDirectory() as temporary:
+                d=pathlib.Path(temporary)/MOVE;d.mkdir()
+                (d/name).write_text(json.dumps({'containers':[{'id':'n1','name':'web','restartPolicy':'always','running':True}]}))
+                now=[{'Id':'n1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
+                calls,result=self.run_op(op,{'moveId':MOVE,'config':config},[(['ps'],b'n1'),(['inspect'],json.dumps(now).encode())],temporary)
+                self.assertTrue(any(call[0]=='stop' and call[-1]=='n1' for call in calls));self.assertEqual(result['containers'][0]['restartPolicy'],'always')
+    def test_stop_target_stops_the_test_copy_only_when_it_is_asked_to(self):
+        for asked in [False,True]:
+            with self.subTest(asked),tempfile.TemporaryDirectory() as temporary:
+                (pathlib.Path(temporary)/MOVE).mkdir()
+                now=[{'Id':'t1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
+                listed=lambda args:b'' if any('docknest.move.mode' in part for part in args) else b't1'
+                calls,_=self.run_op(helper.move_stop_target,{'moveId':MOVE,'withTestCopy':asked},[(['ps'],listed),(['inspect'],json.dumps(now).encode())],temporary)
+                self.assertEqual(any(call[0]=='stop' and call[-1]=='t1' for call in calls),asked)
+                self.assertTrue(all(any('docknest.move='+MOVE in part for part in call) for call in calls if call[0]=='ps'),'only containers of this move are selected')
+    def test_a_move_is_finalized_only_while_its_live_copy_is_recorded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            d=pathlib.Path(temporary)/MOVE
+            with self.assertRaises(ValueError):self.run_op(helper.move_finalize_target,{'moveId':MOVE},[],temporary)
+            self.assertFalse(d.exists())
+            d.mkdir();(d/'resources.json').write_text(json.dumps({'deployed':{'test':{}}}))
+            with self.assertRaises(ValueError):self.run_op(helper.move_finalize_target,{'moveId':MOVE},[],temporary)
+            self.assertFalse((d/'finalized').exists())
+            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'running':['web']}}}))
+            _,result=self.run_op(helper.move_finalize_target,{'moveId':MOVE},[],temporary)
+            self.assertEqual(result,{'finalized':True});self.assertTrue((d/'finalized').exists())
+    def test_start_target_starts_the_stopped_copy_with_its_policies_and_turns_the_maintenance_page_off(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base=pathlib.Path(temporary);d=base/MOVE;d.mkdir();page=base/'page';page.mkdir();(page/'enabled').touch()
+            with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[],temporary)
+            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'running':['db','web']}}}))
+            calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},[],temporary);self.assertEqual((calls,result),([],{'started':0}))
+            (d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
+            stopped=[{'id':'n1','name':'web','restartPolicy':'always','running':True},{'id':'n2','name':'db','restartPolicy':'unless-stopped','running':True},{'id':'n3','name':'once','restartPolicy':'no','running':False}]
+            (d/'stopped.json').write_text(json.dumps({'containers':stopped}))
+            with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)),patch('helper.restart_services') as start:
+                with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1')],temporary)
+                start.assert_not_called();self.assertTrue((page/'enabled').exists())
+                calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1\nn2\nn3')],temporary)
+                start.assert_called_once_with(['n2','n1'])
+            self.assertEqual([c for c in calls if c[0]=='update'],[['update','--restart=always','n1'],['update','--restart=unless-stopped','n2'],['update','--restart=no','n3']])
+            self.assertEqual(result,{'started':2});self.assertFalse((page/'enabled').exists());self.assertFalse((d/'stopped.json').exists())
+    def test_resume_source_restores_the_restart_policies_of_a_half_finished_retire(self):
+        for name in ['retired.json','retired.pending']:
+            with self.subTest(name),tempfile.TemporaryDirectory() as temporary:
+                d=pathlib.Path(temporary)/MOVE;d.mkdir()
+                (d/name).write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'unless-stopped'},{'id':'o2','name':'db','restartPolicy':'--privileged'},{'id':'gone','name':'old','restartPolicy':'always'}]}))
+                with patch('helper.backup_plan',return_value={'restartOrder':[],'services':[]}):
+                    calls,result=self.run_op(helper.move_resume_source,{'moveId':MOVE,'config':{'containers':['web','db']},'running':[]},[(['ps'],b'o1\no2')],temporary)
+                self.assertEqual([c for c in calls if c[0]=='update'],[['update','--restart=unless-stopped','o1'],['update','--restart=no','o2']]);self.assertTrue(result['resumed'])
+                self.assertFalse((d/name).exists(),'a later retire records the policies again')
+    def test_a_repeated_retire_keeps_the_first_recorded_policies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            d=pathlib.Path(temporary)/MOVE;d.mkdir()
+            (d/'retired.pending').write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'always'}]}))
+            now=[{'Id':'o1','Name':'/web','State':{'Running':False},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
+            _,result=self.run_op(helper.move_retire_source,{'moveId':MOVE,'config':{'containers':['web']}},[(['inspect'],json.dumps(now).encode())],temporary)
+            self.assertEqual(result['containers'][0]['restartPolicy'],'always')
+    def test_resume_source_changes_no_policy_when_nothing_was_retired(self):
+        with tempfile.TemporaryDirectory() as temporary,patch('helper.backup_plan',return_value={'restartOrder':[],'services':[]}):
+            calls,_=self.run_op(helper.move_resume_source,{'moveId':MOVE,'config':{'containers':['web']},'running':[]},[],temporary)
+            self.assertEqual(calls,[])
+    def test_stopping_the_copy_does_not_wait_for_a_server_cleanup(self):
+        def busy(*_):raise ValueError('A server cleanup is running on this server. Try again when it finishes.')
+        with patch('helper.cleanup_shared',side_effect=busy),patch('helper.move_lock',return_value=object()),patch('helper.request_runtime',return_value=None),patch('helper.refuse_foreign_runtime'),patch('helper.move_stop_target') as stop,patch('helper.deploy_teardown') as teardown:
+            helper.main({'operation':'move-stop-target','moveId':MOVE});stop.assert_called_once()
+            with self.assertRaises(ValueError):helper.main({'operation':'deploy-teardown','moveId':MOVE})
+            teardown.assert_not_called()
+    def test_stop_target_selects_only_live_containers_of_this_move(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            (pathlib.Path(temporary)/MOVE).mkdir()
+            calls,result=self.run_op(helper.move_stop_target,{'moveId':MOVE},[],temporary)
+            self.assertEqual(calls,[['ps','-aq','--filter','label=docknest.move='+MOVE,'--filter','label=docknest.move.mode=live']]);self.assertEqual(result['containers'],[])
     def test_remove_old_copy_keeps_data_unless_asked_and_refuses_a_running_copy(self):
         with tempfile.TemporaryDirectory() as temporary:
             d=pathlib.Path(temporary)/MOVE;d.mkdir()

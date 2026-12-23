@@ -393,9 +393,18 @@ app.patch('/api/sites/:id', async (req, res) => {
   if (refusal) return res.status(403).json(refusal);
   const probeFields = { healthUrl: [saved?.healthUrl, next.healthUrl], maintenanceHealthUrl: [saved?.maintenance?.healthUrl, next.maintenance.healthUrl], maintenancePublicUrl: [saved?.maintenance?.publicUrl, next.maintenance.publicUrl], probeOrigin: [Boolean(saved?.maintenance?.probeOrigin), Boolean(next.maintenance.probeOrigin)], domains: [JSON.stringify(saved?.domains || []), JSON.stringify(next.domains)] };
   const probeTargetsChanged = Object.keys(probeFields).filter(name => (probeFields[name][0] ?? '') !== (probeFields[name][1] ?? ''));
-  const conflict = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
+  const conflict = transaction(() => {
+    requireNotMoving(site.id);
+    const current = getSite(site.id);
+    if (current.name !== site.name || current.server_id !== site.server_id || JSON.stringify(current.config) !== JSON.stringify(site.config)) return { error: 'This app was changed while your changes were being checked. Reload the page and try again.' };
+    if (db.prepare('SELECT 1 FROM site_archives WHERE site_id=?').get(site.id)) return { error: 'This app was removed from active apps.' };
+    if (db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND status IN ('queued','running','recovery_required')").get(site.id)) return { error: 'Resolve the active job before changing capture settings.' };
+    const overlap = coverageConflict(data.serverId, next, { exceptSiteId: site.id, keep: site.server_id === data.serverId ? saved : null });
+    if (overlap) return overlap;
+    db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
+    return null;
+  });
   if (conflict) return res.status(409).json(conflict);
-  db.prepare('UPDATE sites SET name=?,server_id=?,config=? WHERE id=?').run(data.name, data.serverId, JSON.stringify(next), site.id);
   audit(req.user.id, 'site.update', site.id, { ...(probeTargetsChanged.length ? { probeTargetsChanged } : {}), ...(data.serverId !== site.server_id ? { from: site.server_id, to: data.serverId } : {}) }); res.json(getSite(site.id));
 });
 app.post('/api/sites/:id/policy', (req, res) => {

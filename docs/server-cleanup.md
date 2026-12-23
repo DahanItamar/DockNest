@@ -55,7 +55,7 @@ When it is unclear who owns something, it stays.
 - Nothing starts while a clean runs. DockNest puts a hold on the server for the length of the clean: backups, restores,
   restore tests, move steps, Safe Edit steps, self-heal restarts and installs queued meanwhile wait and start right
   after it, they never fail. A hold left by a crash expires after 45 minutes. On the server, every backup, restore,
-  restore test and move step, and Safe Edit's prepare, apply and rollback and the self-heal restart, share a lock that
+  restore test and move step (except stopping the copy of a failed move, which removes nothing), and Safe Edit's prepare, apply and rollback and the self-heal restart, share a lock that
   the clean takes exclusively, so the two can never overlap even if the hold were missed. A Safe Edit step that meets a
   running clean answers "busy" and is tried again (a rollback is never left stuck); a self-heal restart is recorded as
   "A server cleanup was running" and tried again after its 60 seconds.
