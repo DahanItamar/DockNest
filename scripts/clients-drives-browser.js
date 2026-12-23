@@ -5,14 +5,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 
 const shots = process.env.SHOTS_DIR;
 if (shots) await mkdir(shots, { recursive: true });
 const port = await allowedPort();
 const directory = await mkdtemp(join(tmpdir(), 'docknest-ui1-')), fakeDir = join(directory, 'fake');
 await mkdir(fakeDir); await copyFile(new URL('../tests/fake-rclone.js', import.meta.url), join(fakeDir, 'rclone.js'));
-Object.assign(process.env, { DATA_DIR: directory, MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: `http://127.0.0.1:${port}`, DOCKNEST_RCLONE_BIN: join(fakeDir, 'rclone.js') });
+Object.assign(process.env, { DOCKNEST_TEST_AUTH_PORT: String(randomInt(20000, 30000)), DATA_DIR: directory, MASTER_KEY_FILE: join(directory, 'master.key'), SETUP_TOKEN_FILE: join(directory, 'setup.token'), NODE_ENV: 'test', BACKUP_STORAGE: 'unconfigured', SECURE_COOKIES: 'false', APP_ORIGIN: `http://127.0.0.1:${port}`, DOCKNEST_RCLONE_BIN: join(fakeDir, 'rclone.js') });
 await writeFile(process.env.MASTER_KEY_FILE, randomBytes(32).toString('base64'));
 const { app } = await import('../src/server.js'), { db, id } = await import('../src/db.js'), { digest, seal } = await import('../src/crypto.js');
 const oauth = await import('../src/storage/rclone-oauth.js');
@@ -206,6 +206,12 @@ try {
     await viewer.context.close();
   }
 
+  const signInLink = async dialog => {
+    const link = dialog.getByRole('link', { name: 'Open the sign-in link' }), problem = dialog.locator('.dr-oauth .alert-panel');
+    await link.or(problem).first().waitFor();
+    assert.deepEqual(await problem.allInnerTexts(), [], 'the sign-in starts without an error');
+    return link;
+  };
   const pickProvider = async (page, name) => { await page.locator('.storage-dialog .cx-combo').click(); await page.getByRole('option', { name }).click(); };
   for (const [width, scheme] of matrix) {
     const { context, page } = await open(adminToken, { width, height: width === 390 ? 844 : 800, scheme });
@@ -223,8 +229,7 @@ try {
     await shot(page, 'D1-storage-picker', scheme, width);
     await page.getByRole('option', { name: /Google Drive/ }).click();
     const dialog = page.locator('.storage-dialog');
-    const link = dialog.getByRole('link', { name: 'Open the sign-in link' });
-    await link.waitFor();
+    const link = await signInLink(dialog);
     assert.match(await link.getAttribute('href'), /^https:\/\/accounts\.google\.com\//);
     assert.equal(await dialog.getByLabel('Destination name').inputValue(), 'Google Drive');
     const state = new URL(await link.getAttribute('href')).searchParams.get('state');
@@ -250,7 +255,7 @@ try {
     await writeFile(join(fakeDir, 'control.json'), JSON.stringify({ authLocation: 'https://www.dropbox.com/oauth2/authorize?client=fixture' }));
     await pickProvider(page, 'Dropbox');
     const dialog = page.locator('.storage-dialog');
-    await dialog.getByRole('link', { name: 'Open the sign-in link' }).waitFor().catch(async e => { if (shots) await page.screenshot({ path: join(shots, 'debug.png') }); throw e; });
+    await signInLink(dialog);
     await dialog.getByRole('button', { name: 'Use a token from rclone instead' }).click();
     await dialog.getByText('rclone authorize "dropbox"').waitFor();
     await dialog.getByLabel('Paste the token').fill('{"access_token":"x"');
