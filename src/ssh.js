@@ -5,6 +5,7 @@ import { open } from './crypto.js';
 import { sftpWriteStream } from './sftp-streams.js';
 import { sftpReadStream } from './sftp-read-stream.js';
 import { openSftp } from './sftp-session.js';
+import { startCommand } from './ssh-command.js';
 import { pipeline } from 'node:stream/promises';
 import { helperSource } from './helper-bundle.js';
 import { prepareHelper, auditSudo } from './nas/run.js';
@@ -32,7 +33,7 @@ export async function remote(server, request, onStage=()=>{}, onDiagnostic=()=>{
   const encoded=Buffer.from(source).toString('base64');
   const command=prepared.command;
   return await new Promise((resolve,reject)=>{
-   client.exec(command,{pty:false},(err,stream)=>{
+   startCommand(client,command,(err,stream)=>{
     if(err){void auditSudo(server,prepared,'failed');return reject(err);}
     if(options.signal){const abort=()=>{reject(Object.assign(new Error('DockNest stopped waiting for this step.'),{aborted:true}));try{stream.close();}catch{}};if(options.signal.aborted){abort();return;}options.signal.addEventListener('abort',abort,{once:true});}
     let buffer='',result,remoteError,remoteCode;
@@ -70,7 +71,7 @@ export async function remoteCaptureStream(server,request,output,onStage=()=>{},o
  try {
   const encoded=helperSource().toString('base64');
   const command=prepared.command;
-  return await new Promise((resolve,reject)=>client.exec(command,{pty:false},(error,stream)=>{
+  return await new Promise((resolve,reject)=>startCommand(client,command,(error,stream)=>{
    if(error){void auditSudo(server,prepared,'failed');return reject(error);}
    let buffer='',result,remoteError,transportError;
    stream.stderr.on('data',chunk=>{
