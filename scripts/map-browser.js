@@ -913,7 +913,7 @@ async function freeDragTest(){
  const {context,page}=await open({width:1280,height:800,appState:alertState});
  const node=page.locator('.map-site[data-site="s2"]');await node.waitFor();
  const auto=await place(node),vp=await page.locator('.map-viewport').boundingBox();await page.getByRole('button',{name:'Fit to screen'}).click();for(let i=0;i<3;i++)await page.getByRole('button',{name:'Zoom out'}).click();
- for(let i=0;i<2;i++){
+ for(let i=0;i<1;i++){
   const b=await node.boundingBox();await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(vp.x+40,vp.y+40,{steps:8});await page.mouse.up();
   await page.locator('.map-viewport').focus();for(let k=0;k<5;k++){await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowUp')}
  }

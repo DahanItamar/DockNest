@@ -216,6 +216,92 @@ try{
   await page.locator('.jobs-page').waitFor();
   await context.close();
  }
+ {
+  const mock=createMock(),targets={activeTargetId:'t1',targets:[{id:'t1',name:'disk-one',kind:'local',status:'connected'}]};
+  const {context,page}=await openMap(browser,mock,{height:1100,errors,offOrigin,storage:targets,alerts:true});
+  await page.locator('.map-site').first().waitFor();
+  const panel=await openApp(page,'wiki',false);
+  await panel.getByRole('button',{name:/^Move to/}).click();
+  await page.getByRole('dialog').getByRole('button',{name:/server-b/}).click();
+  const save=page.getByRole('button',{name:'Save changes'});await save.waitFor();
+  const ask=page.getByRole('dialog',{name:'Leave without saving the move?'}),side=page.locator('.map-panel');
+  const stays=async what=>{
+   await ask.waitFor({timeout:4000}).catch(()=>assert.fail(what+': no question about the pending move'));
+   await ask.getByRole('button',{name:'Keep editing'}).click();
+   assert.equal(await save.count(),1,what+': the move is still pending');
+  };
+  await page.locator('[data-node="server:a"]').click();
+  await side.getByRole('button',{name:'Open server'}).click();await stays('Open server');
+  await openApp(page,'media',false);
+  await side.getByRole('button',{name:'Open app'}).click();await stays('Open app');
+  await page.locator('[data-node="storage:t1"]').count()||await page.getByRole('radio',{name:'Backups',exact:true}).check();
+  await page.locator('[data-node="storage:t1"]').click();
+  await side.getByRole('button',{name:'Open storage'}).click();await stays('Open storage');
+  await side.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'Add to the map'}).click();
+  await side.getByRole('button',{name:/^Backup storage/}).click();await stays('Add storage');
+  if(!await side.count())await page.getByRole('button',{name:'Add to the map'}).click();
+  await side.getByRole('button',{name:/^Connections/}).click();await stays('Connections');
+  await page.getByRole('button',{name:'Sign out'}).click();await stays('sign out');
+  await page.evaluate(()=>{location.hash='#/update-center'});await stays('update center link');
+  assert.equal(await page.evaluate(()=>location.hash),'');
+  const asked=[];page.on('dialog',d=>{asked.push(d.type());d.dismiss()});
+  await page.reload({timeout:1500}).catch(()=>{});
+  assert.deepEqual(asked,['beforeunload'],'reload asks while the move is pending');
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.reload();await page.locator('.berry-sidebar').waitFor();
+  assert.deepEqual(asked,['beforeunload'],'nothing unsaved, no question on reload');
+  await context.close();
+ }
+ {
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{height:1100,errors,offOrigin});
+  await page.locator('.map-site').first().waitFor();
+  const panel=await openApp(page,'wiki',false),field=page.locator('.map-note-edit textarea'),text='Restore order: database first, then web.';
+  await panel.getByRole('button',{name:'Add note'}).click();await field.fill(text);
+  const ask=page.getByRole('dialog',{name:'Discard the note changes?'});
+  const stays=async what=>{
+   await ask.waitFor({timeout:6000}).catch(()=>assert.fail(what+': no question about the note'));
+   await ask.getByRole('button',{name:'Keep editing'}).click();
+   assert.equal(await field.inputValue(),text,what+': the note is still there');
+  };
+  await page.setViewportSize({width:600,height:900});await field.waitFor({timeout:5000});
+  assert.equal(await field.inputValue(),text,'the note survives a narrow window');
+  await page.setViewportSize({width:1280,height:1100});await field.waitFor({timeout:5000});
+  assert.equal(await field.inputValue(),text,'and the way back');
+  mock.state={sites:[]};await field.waitFor({state:'detached',timeout:9000});
+  mock.state=null;await field.waitFor({timeout:9000}).catch(()=>assert.fail('the note is lost when the app is missing from one refresh'));
+  assert.equal(await field.inputValue(),text);
+  const asked=[];page.on('dialog',d=>{asked.push(d.type());d.dismiss()});
+  await page.goBack({timeout:1500}).catch(()=>{});
+  assert.deepEqual(asked,['beforeunload'],'the back button asks while the note is unsaved');
+  await field.click();
+  await page.reload({timeout:1500}).catch(()=>{});
+  assert.deepEqual(asked,['beforeunload','beforeunload'],'so does reload');
+  await page.getByRole('button',{name:'Sign out'}).click();await stays('sign out');
+  await page.evaluate(()=>{location.hash='#/update-center'});await stays('update center link');
+  mock.state={notifications:{unread:0,recent:[]}};await page.waitForTimeout(5600);
+  mock.state={notifications:{unread:6,recent:[1,2,3,4,5,6].map(i=>({id:'n'+i,severity:'error',title:'Backup failed '+i,body:'x',createdAt:new Date().toISOString(),link:null}))}};
+  await page.locator('.nc-more').click({timeout:9000});await stays('the +N more button');
+  assert.equal(mock.noteWrites.length,0);
+  await context.close();
+ }
+ for(const clean of [false,true]){
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{width:390,height:844,touch:true,errors,offOrigin});
+  await page.locator('.map-list').waitFor();
+  const field=page.locator('.map-note-edit textarea');
+  await openApp(page,'wiki',true);await page.getByRole('button',{name:'Add note'}).click();
+  if(!clean)await field.fill('Draft');
+  for(let i=0;i<6;i++){await page.keyboard.press('Escape');await page.waitForTimeout(150)}
+  assert.equal(await page.locator('dialog.map-dialog').count(),await page.locator('dialog.map-dialog[open]').count(),'no dialog is left closed but kept');
+  if(clean)await openApp(page,'photos',true);
+  else{
+   const ask=page.getByRole('dialog',{name:'Discard the note changes?'});
+   if(await ask.count())await ask.getByRole('button',{name:'Keep editing'}).click();
+   assert.equal(await field.isVisible(),true,'the panel is still open with the note');
+   assert.equal(await field.inputValue(),'Draft');
+  }
+  await context.close();
+ }
  assert.deepEqual(errors,[],'page errors');
  assert.deepEqual(offOrigin,[],'requests that left the origin');
  console.log('App notes browser checks passed.');

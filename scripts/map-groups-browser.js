@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import path from 'node:path';
-import {launch,openMap,createMock,ids,shots,baseSites} from './groups-notes-fixture.js';
+import {launch,openMap,createMock,ids,shots,baseSites,servers} from './groups-notes-fixture.js';
 
 if(shots)await mkdir(shots,{recursive:true});
 const errors=[],offOrigin=[];
@@ -323,31 +323,35 @@ try{
   for(const dir of await page.locator('.map-gname').evaluateAll(list=>list.map(e=>e.getAttribute('dir'))))assert.equal(dir,'auto','group names follow the text direction');
   await context.close();
  }
- {
-  const mock=createMock(),stamped='2026-12-01T00:00:00.000Z';
+ for(const bundled of [false,true]){
+  const mock=createMock(),stamped='2026-12-01T00:00:00.000Z',how=bundled?'bundled ':'';
   mock.groups=[{id:'g-media',name:'Media',siteIds:[ids.photos,ids.media],updatedAt:stamped},{id:'g-client',name:'Client A',siteIds:[ids.shop,ids.shopDb,ids.blog],updatedAt:stamped}];
   const keptOn={photos:'t-media',media:'t-media',shop:'t-client',blog:'t-client',wiki:'t-client'};
   const sites=baseSites().map(s=>{const key=Object.keys(ids).find(k=>ids[k]===s.id);return keptOn[key]?{...s,storage:{mainTargetId:keptOn[key]}}:s});
-  const storage={activeTargetId:'t-media',targets:[{id:'t-media',name:'disk-media',kind:'local',status:'connected'},{id:'t-client',name:'disk-clientside',kind:'local',status:'connected'}]};
-  const alerts={nodes:[{id:'c-media',name:'ops-media',provider:'ntfy'},{id:'c-client',name:'clientside-mail',provider:'ntfy'}],rules:[{id:'r1',channelId:'c-media',sourceKind:'site',sourceId:ids.photos,events:[],enabled:true},{id:'r2',channelId:'c-client',sourceKind:'site',sourceId:ids.shop,events:[],enabled:true},{id:'r3',channelId:'c-client',sourceKind:'server',sourceId:'b',events:[],enabled:true}]};
+  const storage={activeTargetId:'t-media',targets:[{id:'t-media',name:'disk-media',kind:'local',status:'connected',capacity_bytes:5*1024**4,trackedBytes:3*1024**3},{id:'t-client',name:'disk-clientside',kind:'local',status:'connected'}]};
+  const fleet=[{...servers[0],appLinks:{checkedAt:stamped,links:[{appIds:[ids.photos,ids.shop],kind:'volume',via:'uploads'}]}},servers[1]];
+  const channel=(id,name)=>({id,name,provider:'ntfy'}),rule=(id,channelId,sourceKind,sourceId)=>({id,channelId,sourceKind,sourceId,events:[],enabled:true});
+  const alerts={nodes:[channel('c-media','ops-media'),channel('c-client','clientside-mail'),channel('c-server','clientside-onserver'),channel('c-nest','clientside-ondocknest')],rules:[
+   rule('r1','c-media','site',ids.photos),rule('r2','c-client','site',ids.shop),rule('r3','c-client','server','b'),rule('r4','c-server','server','a'),rule('r5','c-nest','docknest',null),
+   ...(bundled?[rule('r6','c-client','site',ids.wiki),rule('r7','c-client','site',ids.blog),rule('r8','c-client','site',ids.shopDb),rule('r9','c-server','site',ids.shop)]:[])]};
   const domains=sites.map(s=>({domain:s.config.domains[0],siteId:s.id,serverId:s.serverId}));
-  const {context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin,sites,storage,alerts,domains});
+  const {context,page}=await openMap(browser,mock,{height:1300,errors,offOrigin,sites,servers:fleet,storage,alerts,domains});
   await page.locator('.map-gframe').first().waitFor();
   await page.getByLabel('Show group').selectOption('g-media');
-  const others=['wiki','shop','blog','server-b','Client A','disk-clientside','clientside-mail'];
+  const others=['wiki','shop','blog','server-b','Client A','disk-clientside','clientside-','Whole installation',' free',' stored','TB','tabler-icon-trash'];
   const exported=async()=>{
    await page.getByRole('button',{name:'More map actions'}).click();
    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]);
-   const raw=await (await import('node:fs/promises')).readFile(await download.path(),'utf8');
+   const raw=await readFile(await download.path(),'utf8');
    return decodeURIComponent(raw);
   };
   for(const [layer,present] of [['Apps',['photos','media']],['Backups',['photos','media','disk-media']],['Domains',['photos','media','photos.example.invalid']],['Alerts',['photos','media','ops-media']]]){
    await page.getByRole('radio',{name:layer,exact:true}).check();
    await page.locator('.map-site').first().waitFor();
    const svg=await exported();
-   for(const name of others)assert.ok(!svg.includes(name),layer+': the filtered export names '+name);
-   for(const name of [...present,'Media','server-a','2 apps'])assert.ok(svg.includes(name),layer+': the filtered export keeps '+name);
-   assert.ok(!svg.includes('5 apps'),layer+': the server counts only the exported apps');
+   for(const name of others)assert.ok(!svg.includes(name),how+layer+': the filtered export names '+name);
+   for(const name of [...present,'Media','server-a','2 apps'])assert.ok(svg.includes(name),how+layer+': the filtered export keeps '+name);
+   assert.ok(!svg.includes('5 apps'),how+layer+': the server counts only the exported apps');
   }
   await page.getByRole('button',{name:'More map actions'}).click();
   await page.locator('.overflow-menu-note',{hasText:'Export saves only the Media group'}).waitFor();
@@ -355,13 +359,51 @@ try{
   await page.getByRole('radio',{name:'Apps',exact:true}).check();
   await page.getByRole('button',{name:'Group menu for Media'}).click();await page.getByRole('menuitem',{name:'Collapse group'}).click();
   await page.locator('.map-gcollapsed').waitFor();
-  const shut=await exported();
-  for(const name of [...others,'photos'])assert.ok(!shut.includes(name),'collapsed: the filtered export names '+name);
-  assert.ok(shut.includes('2 apps, collapsed')&&shut.includes('Media'));
+  for(const layer of ['Apps','Alerts']){
+   await page.getByRole('radio',{name:layer,exact:true}).check();
+   await page.locator('.map-gcollapsed').waitFor();
+   const shut=await exported();
+   for(const name of [...others,'photos'])assert.ok(!shut.includes(name),how+'collapsed '+layer+': the filtered export names '+name);
+   assert.ok(shut.includes('2 apps, collapsed')&&shut.includes('Media'));
+   if(layer==='Alerts')assert.ok(shut.includes('ops-media'),how+'collapsed: the channel of a collapsed app stays');
+  }
+  await page.getByRole('radio',{name:'Apps',exact:true}).check();
   await page.getByLabel('Show group').selectOption('none');
   const loose=await exported();
-  for(const name of ['photos','media','shop','blog','server-b','Client A','Media'])assert.ok(!loose.includes('>'+name)&&!loose.includes(name+'.example'),'not in a group: the export names '+name);
+  for(const name of ['photos','media','shop','blog','server-b','Client A','Media'])assert.ok(!loose.includes('>'+name)&&!loose.includes(name+'.example'),how+'not in a group: the export names '+name);
   assert.ok(loose.includes('>wiki<'));
+  await context.close();
+ }
+ {
+  const mock=createMock();mock.listFails=true;
+  const {context,page}=await openMap(browser,mock,{height:1100,errors:[],offOrigin});
+  await page.evaluate(()=>localStorage.setItem('docknest-map-groups:u1',JSON.stringify({collapsed:[],filter:'g-media'})));
+  await page.reload();await page.locator('.berry-sidebar').waitFor();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
+  await page.getByRole('alert').filter({hasText:'Groups could not be loaded.'}).waitFor();
+  const add=page.getByRole('button',{name:'New group'});
+  assert.equal(await add.getAttribute('aria-disabled'),'true','New group waits for the groups');
+  await add.click({force:true});
+  await page.locator(`.map-site[data-site="${ids.photos}"]`).click({modifiers:['Shift']});
+  assert.equal(await page.getByRole('dialog').count()+await page.getByRole('button',{name:/^Group /}).count(),0);
+  await page.locator(`.map-site[data-site="${ids.photos}"]`).focus();await page.keyboard.press('Enter');
+  const field=page.locator('.map-panel .map-gfield select');
+  assert.equal(await field.isDisabled(),true);
+  assert.equal(await field.evaluate(e=>e.options[e.selectedIndex].text),'Not known');
+  await page.locator('.map-panel').getByText('Groups are not loaded, so the group cannot be shown or changed.').waitFor();
+  await picture(page,'groups-not-loaded-panel.png');
+  await page.keyboard.press('Escape');
+  let downloads=0;page.on('download',()=>downloads++);
+  await page.getByRole('button',{name:'More map actions'}).click();
+  await page.getByRole('menuitem',{name:'Export as SVG'}).click();
+  await page.locator('.map-live').getByText('Nothing was exported. The saved group filter cannot be applied until groups are loaded.').waitFor({timeout:4000});
+  await picture(page,'groups-export-refused.png');
+  assert.equal(downloads,0);
+  mock.listFails=false;
+  await page.getByRole('button',{name:'Try again'}).click();
+  await page.locator('.map-gframe').first().waitFor();
+  assert.equal(await add.getAttribute('aria-disabled'),null);
+  assert.equal(await page.getByLabel('Show group').inputValue(),'g-media','the saved filter applies');
   await context.close();
  }
  {
@@ -413,14 +455,14 @@ try{
   const open=async id=>{await page.locator(`.map-site[data-site="${id}"]`).focus();await page.keyboard.press('Enter');return page.locator('.map-panel')};
   let panel=await open(ids.photos);
   const value=async()=>panel.locator('.map-defs > div',{hasText:'Backup storage'}).locator('dd').textContent();
-  assert.equal(await value(),'Only administrators can see where');
+  assert.equal(await value(),'Not shown here');
   await picture(page,'operator-storage-panel.png');
   await page.keyboard.press('Escape');
   panel=await open(ids.wiki);
   assert.equal(await value(),'Not backed up yet');
   await page.keyboard.press('Escape');
   await page.getByRole('radio',{name:'Backups',exact:true}).check();
-  await page.getByText('Backups layer: each app shows its last backup. Only administrators can see where backups are kept.').waitFor();
+  await page.getByText('Backups layer: each app shows its last backup. Where backups are kept is not shown here.').waitFor();
   assert.equal(await page.getByText('Lines go to where the backup is kept.').count(),0);
   await context.close();
  }

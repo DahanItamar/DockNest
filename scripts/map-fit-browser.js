@@ -95,6 +95,32 @@ try{
    await context.close();
   }
  }
+ {
+  const fleet60=Array.from({length:60},(_,i)=>({id:id(i+400),name:'app-'+String(i).padStart(3,'0'),serverId:i%2?'b':'a',config:{containers:['c'],domains:[]}}));
+  const mock=createMock();mock.groups=[];
+  const {context,page}=await openMap(browser,mock,{width:1280,height:900,sites:fleet60,errors,offOrigin});
+  const server=page.locator('.map-server').first();await server.waitFor();
+  const at=async()=>{const b=await server.boundingBox();return [Math.round(b.x),Math.round(b.y)]};
+  const seen=async when=>{const view=await page.locator('.map-viewport').boundingBox(),b=await server.boundingBox();assert.ok(inside({x:b.x,y:b.y,w:b.width,h:b.height},view),`60 apps ${when}: the first server is in view (${Math.round(b.x-view.x)}, ${Math.round(b.y-view.y)})`)};
+  await seen('before the drag');
+  const before=await at(),view=await page.locator('.map-viewport').boundingBox();
+  let card=null;
+  for(const candidate of await page.locator('.map-site').all()){const b=await candidate.boundingBox();if(inside({x:b.x,y:b.y,w:b.width,h:b.height},view)){card=candidate;break}}
+  const b=await card.boundingBox();
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(-900,-2600,{steps:12});
+  assert.deepEqual(await at(),before,'the view does not move during a drag');
+  await page.mouse.up();await page.waitForTimeout(300);
+  const place=await card.evaluate(e=>[parseFloat(e.style.left),parseFloat(e.style.top)]);
+  assert.ok(place[0]<0&&place[1]<0,'the card is left of and above the origin: '+place);
+  assert.deepEqual(await at(),before,'the view is not moved after a drag');
+  await page.getByRole('button',{name:'Fit to screen'}).click();await seen('after Fit to screen');
+  await page.reload();await page.locator('.berry-sidebar').waitFor();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Map',exact:true}).click();
+  await server.waitFor();await page.waitForTimeout(300);
+  await seen('on the first view with a saved card');
+  if(shots)await page.screenshot({path:path.join(shots,'map-first-server-moved-card.png')});
+  await context.close();
+ }
 }finally{await browser.close()}
 assert.deepEqual(errors,[],'no page errors');
 assert.deepEqual(offOrigin,[],'no off-origin requests');

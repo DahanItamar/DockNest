@@ -88,6 +88,7 @@ export async function openMap(browser,mock,{role='admin',width=1280,height=900,s
   const withFlags=sites.map(s=>({...s,hasNote:!!mock.notes[s.id],reviewDue:!!mock.notes[s.id]?.reviewBy&&mock.notes[s.id].reviewBy<day(0)}));
   const state={servers:fleet,sites:withFlags,jobs:[],backups:[{id:'bk1',siteId:ids.photos,get capturedAt(){return new Date().toISOString()}}],policies:[],audit:[],storage:{used:0,total:1e12},worker:{online:true}};
   if(backups)state.backups=backups;
+  if(mock.state)Object.assign(state,mock.state);
   if(storage&&endpoint==='/api/storage-targets')return route.fulfill(role==='admin'?{json:storage}:{status:403,json:{error:'Administrator access required.'}});
   if(domains&&endpoint==='/api/domains')return route.fulfill({json:{domains,groups:{servers:{},pointsNowhere:[],unplaced:[]}}});
   if(alerts&&endpoint==='/api/alerts')return route.fulfill({json:{nodes:[],rules:[],providers:[],connections:[],...(typeof alerts==='object'?alerts:{})}});

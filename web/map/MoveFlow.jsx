@@ -15,7 +15,7 @@ export function Sheet({title,labelId,onClose,children,actions,className,fixedHea
   if(e.shiftKey&&(a===first||!ref.current.contains(a))){e.preventDefault();last.focus();}
   else if(!e.shiftKey&&(a===last||!ref.current.contains(a))){e.preventDefault();first.focus();}
  }
- return <dialog ref={ref} className={className?"map-dialog "+className:"map-dialog"} aria-labelledby={labelId} onKeyDown={trap} onCancel={e=>{e.preventDefault();onClose?.()}}>
+ return <dialog ref={ref} className={className?"map-dialog "+className:"map-dialog"} aria-labelledby={labelId} onKeyDown={trap} onCancel={e=>{e.preventDefault();if(e.cancelable)onClose?.()}} onClose={()=>{const d=ref.current;if(!d?.isConnected||d.open)return;d.showModal();onClose?.()}}>
   {fixedHead?<><div className="map-dialog-head"><h2 id={labelId} tabIndex={-1}>{title}</h2></div><div className="map-dialog-body">{children}</div></>:<div className="map-dialog-body"><h2 id={labelId} tabIndex={-1}>{title}</h2>{children}</div>}
   <div className="map-dialog-foot">{actions}</div>
  </dialog>;

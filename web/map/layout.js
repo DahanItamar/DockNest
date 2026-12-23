@@ -703,7 +703,7 @@ export const homeOffset=(l,k,w,h)=>{const mid=(view,size)=>{const free=(view-siz
 const outside=(at,size,room)=>at<0||at+size>room;
 export const serverInView=(l,t,w,h)=>{
  const b=l.servers[0]?.block;
- return !b||l.x0<0||l.y0<0||(!outside(t.x+b.x*t.k,b.w*t.k,w)&&!outside(t.y+b.y*t.k,b.h*t.k,h));
+ return !b||(!outside(t.x+b.x*t.k,b.w*t.k,w)&&!outside(t.y+b.y*t.k,b.h*t.k,h));
 };
 export const keepServerInView=(l,t,w,h)=>{
  if(serverInView(l,t,w,h))return t;
