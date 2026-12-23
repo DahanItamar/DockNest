@@ -113,7 +113,7 @@ A lock whose process is gone is taken over automatically, using a second folder,
 In each case, first check that no upgrade is running:
 
 ```sh
-pgrep -af 'docknest-upgrade|upgrade\.sh'
+pgrep -af '[d]ocknest-upgrade|[u]pgrade\.sh'
 ```
 
 If it lists one, wait for it to finish. If it lists none, remove both folders from the DockNest folder and upgrade again:
@@ -121,6 +121,8 @@ If it lists one, wait for it to finish. If it lists none, remove both folders fr
 ```sh
 rm -rf data/.upgrade.lock data/.upgrade.lock.takeover
 ```
+
+If the message is `DockNest could not create data/.upgrade.lock`, there is no lock to remove: check that your user can write to the `data` folder and that the disk is not full.
 
 ### What is removed after an upgrade
 

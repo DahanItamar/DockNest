@@ -136,7 +136,10 @@ take_lock() {
     rmdir "$mutex"
   fi
   STATUS_FILE='' # the status file belongs to the run that holds the lock
-  recover="To check for a running upgrade: pgrep -af 'docknest-upgrade|upgrade\\.sh'. If it lists one, wait for it to finish. If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data/.upgrade.lock data/.upgrade.lock.takeover"
+  if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
+    fail 2 "DockNest could not create data/.upgrade.lock. Check that this user can write to the data folder and that the disk is not full."
+  fi
+  recover="To check for a running upgrade: pgrep -af '[d]ocknest-upgrade|[u]pgrade\\.sh'. If it lists one, wait for it to finish. If it lists none, run this in the DockNest folder, then upgrade again: rm -rf data/.upgrade.lock data/.upgrade.lock.takeover"
   if [ -n "$pid" ] && pid_alive "$pid"; then
     fail 2 "Another upgrade.sh run holds data/.upgrade.lock (PID $pid). Wait for it to finish. If it never does, an earlier upgrade stopped halfway and another program now has its process ID. $recover"
   fi
