@@ -233,7 +233,7 @@ function chainPaths(staging,length){
  if(!Array.isArray(paths)||paths.length!==length||paths.some(path=>typeof path!=='string'||!path.startsWith('/')))throw new Error('The server did not prepare room for every backup in the chain. Update the server helper and try again.');
  return paths;
 }
-async function sendPackage(server,item,remotePath,{signal,upload=transport.uploadStream}={}){
+async function sendPackage(server,item,remotePath,{signal,upload=transport.uploadStream,own=true}={}){
  const {size,header,tag,source}=item;
  const decipher=createDecipheriv('aes-256-gcm',key(),header.subarray(4));decipher.setAAD(header);decipher.setAuthTag(tag);
  const pass=new Transform({transform(chunk,_e,cb){cb(null,chunk);}});pass.on('error',()=>{});
@@ -241,10 +241,10 @@ async function sendPackage(server,item,remotePath,{signal,upload=transport.uploa
  if(signal?.aborted)stop();else signal?.addEventListener('abort',stop,{once:true});
  let unread=false;
  const unreadable=()=>{unread||=!pass.destroyed;};
- const stored=await openRead(source.path,{start:16,end:size-17}).catch(()=>{throw new BackupUnreadError(item.member.id,true);});
+ const stored=await openRead(source.path,{start:16,end:size-17}).catch(()=>{throw new BackupUnreadError(item.member.id,own);});
  for(const stream of [stored,decipher])stream.once('error',unreadable);
  const decrypting=pipeline(stored,decipher,pass);decrypting.catch(error=>pass.destroy(error));
- try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,true):error;}
+ try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,own):error;}
  finally{signal?.removeEventListener('abort',stop);}
 }
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
@@ -420,7 +420,7 @@ export async function uploadBackupTo(server,backupId,jobId,{prepare,signal,sourc
  }
  const staging=prepare?await prepare({chainLength:chain.length}):await transport.remote(server,{operation:'prepare-restore',job:jobId,chainLength:chain.length});
  const paths=chainPaths(staging,chain.length);
- for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{signal});
+ for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{signal,own:item===last});
  return {plaintextChecksum:last.plaintextChecksum,chain:chainDescriptor(chain),source:publicSource(last.source)};
 }
 async function executeRestoreJob(job){
@@ -449,7 +449,7 @@ async function executeRestoreJob(job){
    const staging=await transport.remote(server,{operation:'prepare-restore',job:job.id,chainLength:chain.length});
    const paths=chainPaths(staging,chain.length);
    stage(job.id,'transferring');
-   for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{upload:transport.uploadStream});
+   for(const [index,item] of chain.entries())await sendPackage(server,item,paths[index],{upload:transport.uploadStream,own:item===chain.at(-1)});
    stage(job.id,'restoring');result=await transport.remote(server,{...restoreRequest,chain:chainDescriptor(chain)});
   }
   if(identityFor(server).nasKind==='unraid'){

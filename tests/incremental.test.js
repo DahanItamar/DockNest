@@ -352,6 +352,11 @@ test('a storage that fails while the package is sent is named as the storage; a 
     }
     transport.uploadStream = async () => { throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); };
     await assert.rejects(sending(), error => error.code === 'ECONNRESET' && !error.status);
+    const chain = await chainOf('send-chain', 2), first = await readFile(chain[0].path);
+    transport.uploadStream = async (_server, input) => pipeline(input, new Writable({ write(_chunk, _e, cb) { cb(); } }));
+    const parts = { prepare: async ({ chainLength }) => { await rm(chain[0].path); return { remotePaths: Array.from({ length: chainLength }, (_, index) => `/restore/send-job/payload-${index}.tar.gz`) }; } };
+    await assert.rejects(uploadBackupTo({ id: 'srv' }, chain[1].id, 'send-job', parts), { code: 'backup_unread', message: new RegExp(`^DockNest could not read backup ${chain[0].id}, which this backup builds on, from its storage`) });
+    await writeFile(chain[0].path, first);
   } finally { transport.uploadStream = send; }
 });
 test('link verification: missing, reordered, swapped and tampered packages stop the restore before any upload', async () => {

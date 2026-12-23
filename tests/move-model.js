@@ -57,16 +57,17 @@ function startsOld() {
 }
 function startsNew(what) {
   world.startSent = true;
-  if (world.old.app && !world.consent) violate(`${what} while the old app runs, without a typed name`);
+  if (world.old.app && !(world.consent && world.old.reach !== 'ok')) violate(`${what} while the old app runs, without a typed name`);
   world.new.live = 'up';
 }
+const UNKNOWN = step => `DockNest cannot confirm that container web on this server belongs to this app, so it does not touch it. ${step} it there by hand, then try again.`;
 function effect(operation, request, part) {
   const { old: from, new: to } = world;
   switch (operation) {
     case 'move-facts': return request.role === 'source'
       ? { addresses: [OLD], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [{ container: 'web', containerPort: 80, hostPort: 8080, hostIp: '127.0.0.1', protocol: 'tcp' }], bindPaths: ['/srv/shop'], handPlaced: [], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [], running: ['cid-web'], volumes: [], hardening: {}, unsupported: [], unreadableMounts: [], cpuLimits: [], compose: null } }
       : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: true, account: true }, addresses: [NEW], firewall: { mailBlocking: true }, os: { id: 'debian' }, packageManager: 'apt', candidates: {}, cpuCount: 4, probe: { existingPaths: [], conflicts: {}, socketProblems: [] }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/shop' }], features: { setid: true, xattr: true } } } };
-    case 'deploy-status': return { present: to.test || !!to.live, deployed: [...(to.test && !to.half ? ['test'] : []), ...(to.live && !to.half ? ['live'] : [])], finalized: to.finalized };
+    case 'deploy-status': if (request.checkContainers) to.unseen = false; return { ...(request.checkContainers ? { missing: to.lost ? ['web'] : [] } : {}), present: to.test || !!to.live, deployed: [...(to.test && !to.half ? ['test'] : []), ...(to.live && !to.half ? ['live'] : [])], finalized: to.finalized };
     case 'upload': return { plaintextChecksum: 'f'.repeat(64) };
     case 'deploy-restore:test': if (to.half) throw helperError('An earlier deploy of this move is incomplete'); if (to.live) throw helperError('a live copy exists'); to.test = true; to.half = !!part; break;
     case 'deploy-restore:live':
@@ -76,14 +77,14 @@ function effect(operation, request, part) {
       if (to.test) throw helperError('An earlier deploy of this move is incomplete');
       if (world.stale) violate('the copy went live from a final backup that is older than a restart of the old app');
       startsNew('the live copy was started'); to.stopped = false; to.half = !!part; if (part === 'error') to.live = 'down'; break;
-    case 'deploy-teardown': if (JSON.parse(row().preflight).appStopped) violate('the copy was deleted although the app runs nowhere'); if (to.finalized) throw helperError('This move finished; DockNest never removes a moved app automatically.'); to.test = false; to.live = null; to.stopped = false; to.half = false; return { removed: true };
+    case 'deploy-teardown': if (JSON.parse(row().preflight).appStopped) violate('the copy was deleted although the app runs nowhere'); if (to.finalized) throw helperError('This move finished; DockNest never removes a moved app automatically.'); if (to.again) throw helperError('Container web was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'); Object.assign(to, { again: false, lost: false, strange: false, unseen: false }); to.test = false; to.live = null; to.stopped = false; to.half = false; return { removed: true };
     case 'move-test': if (!to.test) throw helperError('Not every copied container is present on this server'); return { containersHealthy: true, http: { status: 200, ok: true } };
-    case 'move-stop-target': if (to.live) to.live = 'down'; if (to.test && request.withTestCopy) to.test = 'down'; to.stopped = true; return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
-    case 'move-start-target': if (!to.live || to.half) throw helperError('The copy of this move is not on this server'); if (to.live === 'down') startsNew('the stopped copy was started again'); to.stopped = false; return { started: 1, containers: [] };
+    case 'move-stop-target': if (to.strange && to.live === 'up') throw helperError(UNKNOWN('Stop')); if (to.live) to.live = 'down'; if (to.test && request.withTestCopy) to.test = 'down'; to.stopped = true; return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
+    case 'move-start-target': if (!to.live || to.half || to.lost) throw helperError('The copy of this move is not on this server'); if (to.strange) throw helperError(UNKNOWN('Rename or remove')); if (to.live === 'down') startsNew('the stopped copy was started again'); to.stopped = false; return { started: 1, containers: [] };
     case 'move-resume-source': startsOld(); from.retired = false; return { resumed: true, running: 1 };
     case 'move-unretire-source': if (!from.retired) { if (from.unretired) return { started: 1, containers: [] }; throw helperError('DockNest has no record of the stopped old copy for this move'); } startsOld(); from.retired = false; from.unretired = true; return { started: 1, containers: [] };
     case 'move-retire-source': from.app = false; from.retired = true; return { containers: [{ id: 'cid-web', name: 'web', restartPolicy: 'always' }] };
-    case 'move-finalize-target': if (!to.live || to.half) throw helperError('The copy of this move is not on this server'); to.finalized = true; return { finalized: true };
+    case 'move-finalize-target': if (!to.live || to.half || to.lost) throw helperError('The copy of this move is not on this server'); to.finalized = true; return { finalized: true };
     case 'move-certificate': return { status: 'issued', certName: 'docknest-x' };
     case 'move-remove-old': if (!from.retired) throw helperError('DockNest has no record of the stopped old copy for this move'); if (from.app) throw helperError('The old copy is running again, so DockNest does not remove it.'); from.removed = true; return { containers: 1, volumes: [], paths: [], dataKept: true };
     case 'cloudflare-read': return world.record;
@@ -157,7 +158,7 @@ const facts = value => Object.entries(value).filter(([key, item]) => item && !CO
 function fingerprint() {
   const move = row(), jobs = db.prepare("SELECT type,status,json_extract(details,'$.undo') AS undo,json_extract(details,'$.keepStopped') AS keep FROM jobs WHERE status NOT IN ('completed','failed') ORDER BY type").all();
   const steps = db.prepare('SELECT * FROM site_move_steps WHERE move_id=? ORDER BY step').all(ids.move).map(step => [step.step, step.state, step.attempt > 0, facts(JSON.parse(step.resources)), !!JSON.parse(step.result).waitingSince]);
-  return JSON.stringify([move.state, move.waiting_for, move.cancel_requested, !!move.switched_at, facts(JSON.parse(move.preflight)), steps, jobs, world, db.prepare('SELECT server_id FROM sites WHERE id=?').get(ids.site).server_id === ids.source]);
+  return JSON.stringify([move.state, move.waiting_for, move.cancel_requested, !!move.switched_at, facts(JSON.parse(move.preflight)), steps, jobs, world, world.new.strange || world.new.lost || world.new.again ? /(Stop|Rename or remove|Remove) it .* by hand|is not on new-srv any more/.exec(move.error)?.[0] : null, db.prepare('SELECT server_id FROM sites WHERE id=?').get(ids.site).server_id === ids.source]);
 }
 const brief = () => {
   const steps = db.prepare("SELECT step,state FROM site_move_steps WHERE move_id=? AND state NOT IN ('pending','skipped')").all(ids.move);
@@ -206,6 +207,18 @@ function faultsFor(operation, first, extra) {
   return [...before, 'error-after', 'lost-after', 'limit-after', 'crash-after', 'gone-after', ...(operation.startsWith('deploy-restore') ? ['error-half', 'limit-half', 'crash-half', 'gone-half'] : [])];
 }
 
+const OWNER_ACTS = [
+  ['runs docker compose up -d on the new server', to => to.live === 'up' && !to.again && !to.strange, to => { to.again = true; }],
+  ['loses one container of the copy', to => to.live === 'up' && !to.lost, to => { Object.assign(to, { lost: true, live: 'down', again: false, strange: false, unseen: true }); }],
+  ['makes the copy again without its Compose project', to => to.live === 'up' && !to.strange && !to.again, to => { to.strange = true; }],
+];
+const asked = (view, text) => view.statusLine.includes(text);
+const OWNER_HELPS = [
+  ['stops the container DockNest cannot confirm', (to, _from, view) => to.strange && to.live === 'up' && asked(view, 'Stop it there by hand'), to => { to.live = 'down'; }],
+  ['removes the container DockNest cannot confirm', (to, _from, view) => to.strange && asked(view, 'Rename or remove it there by hand'), to => { Object.assign(to, { strange: false, lost: true, live: 'down' }); }],
+  ['creates the copy again with docker compose', (to, from, view) => to.lost && !from.app && asked(view, 'is not on new-srv any more'), to => { Object.assign(to, { lost: false, again: true, live: 'up' }); }],
+  ['removes the recreated container', (to, _from, view) => to.again && asked(view, 'Remove it on this server by hand'), to => { Object.assign(to, { lost: true, again: false, live: 'down' }); }],
+];
 function offered(view) {
   const list = [], { actions, state } = view, name = (label, run, typed = false) => list.push({ label, run, typed });
   if (actions.cancel) name('Cancel', () => moves.cancelMove(ids.move, 'admin'));
@@ -224,7 +237,7 @@ function offered(view) {
   return list;
 }
 async function press(action) {
-  const lost = ['gone', 'key'].includes(world.old.reach);
+  const lost = ['gone', 'key'].includes(world.old.reach), given = world.consent;
   try {
     if (action.typed) world.consent = true;
     await action.run(); await flush();
@@ -232,7 +245,7 @@ async function press(action) {
     if (/without-old-server|Forget/.test(action.label) && !lost) violate(`${action.label} was accepted while the old server answers`);
     return null;
   }
-  catch (error) { if (action.typed) world.consent = false; if (error.status !== 409) throw error; return error; }
+  catch (error) { world.consent = given; if (error.status !== 409) throw error; return error; }
 }
 const PHRASES = [[/\bTry again\b/, view => view.actions.resolve.includes('retry')], [/\bUndo\b/, view => view.actions.resolve.includes('undo')], [/\bSwitch back\b/, view => view.actions.switchBack], [/Disable old copy/, view => view.actions.disableOldCopy], [/Remove old copy/, view => view.actions.removeOldCopy], [/Switch now/, view => view.state === 'waiting_switch'], [/Finish without the old server/, view => view.actions.resolve.includes('finish-without-old-server') && view.withoutOldServer !== 'leave-stopped'], [/End move, app stays off/, view => view.withoutOldServer === 'leave-stopped'], [/Finish without the new server/, view => view.actions.resolve.includes('finish-without-new-server')], [/Forget the old copy/, view => view.actions.forgetOldCopy], [/Review recovery/, () => !!db.prepare("SELECT 1 FROM jobs WHERE status='recovery_required'").get()]];
 const checkText = (text, view) => { for (const [phrase, allowed] of PHRASES) if (phrase.test(text ?? '') && !allowed(view)) violate(`the text names an action that is not offered (${phrase.source}): ${text}`); };
@@ -240,7 +253,7 @@ const checkText = (text, view) => { for (const [phrase, allowed] of PHRASES) if 
 const CLAIMS = [[/The app already runs on new-srv|\bshop (still |now )?runs on new-srv/, () => world.new.live === 'up'], [/\bshop runs on old-srv/, () => world.old.app], [/The copy on new-srv is stopped and kept/, () => world.new.live !== 'up' && world.new.test !== true]];
 function checkWhereItRuns(view) {
   const { state, statusLine } = view, up = world.new.live === 'up', said = (pattern, claim) => { if (!pattern.test(statusLine)) violate(`${claim}, and the move does not say so: ${state}`); };
-  for (const [phrase, holds] of CLAIMS) if (phrase.test(statusLine) && !holds()) violate(`the text says where the app runs, and it does not run there: ${statusLine}`);
+  for (const [phrase, holds] of CLAIMS) if (phrase.test(statusLine) && !holds() && !world.new.unseen) violate(`the text says where the app runs, and it does not run there: ${statusLine}`);
   if (['done', 'cleaned'].includes(state)) {
     if (!up) violate(`the app does not run on the new server although the move is ${state}`);
     if (world.old.app) said(/may start again/, 'the old app still runs');
@@ -361,6 +374,10 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
     }
     if (node.view.state === 'waiting_dns' && dns === 'old') { restore(node.state); world.dns = 'new'; link(node, add(node, 'the owner changes the DNS record', node.used)); }
     if (locked && reached.old === 'ok') { restore(node.state); startsOld(); delete world.startSent; db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(locked.id); link(node, add(node, 'Review recovery on the Jobs page', node.used)); }
+    for (const [acts, cost] of [[OWNER_HELPS, 0], [inject && !node.used && node.view.state !== 'done' && !JSON.parse(node.state.world).new.finalized ? OWNER_ACTS : [], 1]]) for (const [act, possible, change] of acts) {
+      restore(node.state);
+      if (possible(world.new, world.old, node.view)) { change(world.new); link(node, add(node, `the owner ${act}`, node.used + cost)); }
+    }
     for (const side of ['old', 'new']) {
       if (reached[side] !== 'ok') { restore(node.state); world[side].reach = 'ok'; add(node, `the ${side} server returns`, node.used); }
       else if (inject && node.used < faults && !operations.length) for (const reach of node.used ? ['gone', 'key'] : ['gone', 'key', 'login']) { restore(node.state); world[side].reach = reach; add(node, `the ${side} server is lost (${reach})`, node.used + 1); }

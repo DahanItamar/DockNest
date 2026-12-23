@@ -124,6 +124,29 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   sites.compose = randomUUID();
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(sites.compose, servers[0].id, 'move-compose', JSON.stringify({ ...config('move-cancel'), containers: ['movecompose-web-1'], domains: ['compose.example.invalid'], healthUrl: 'http://127.0.0.1:8097/', composeFiles: ['/srv/move-compose/compose.yaml'], externalReferencesConfirmed: true }), new Date().toISOString());
   { const queued = enqueueBackup(sites.compose, 'qa'), job = claimJob(); assert.equal(job.id, queued.id); await executeJob(job); assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'completed', db.prepare('SELECT error FROM jobs WHERE id=?').get(job.id).error); }
+  const inspectCopy = format => run('exec', target, 'docker', 'inspect', '--format', format, 'movecompose-web-1');
+  const composeUp = async (...args) => {
+    await run('exec', target, 'docker', 'tag', await inspectCopy('{{.Image}}'), 'docknest-fixture:local');
+    await run('exec', target, 'docker', 'compose', '-p', 'movecompose', '-f', '/srv/move-compose/compose.yaml', 'up', '-d', ...args);
+    await until(async () => (await inspectCopy('{{.State.Health.Status}}')) === 'healthy', 'The recreated copy is not healthy');
+    assert.equal(await inspectCopy('{{index .Config.Labels "docknest.move"}}'), '', 'docker compose up -d recreates the container without the label of the move');
+  };
+  const recreated = await moves.previewMove({ siteId: sites.compose, targetServerId: servers[1].id, options: {} }, 'qa');
+  assert.equal(recreated.ok, true, recreated.sentence);
+  dnsResolver.resolve = async () => [{ A: [recreated.advanced.dns.record.value], AAAA: [] }];
+  await moves.startMove(recreated.id, { preflightHash: recreated.preflightHash }, 'qa');
+  await drive(recreated.id, state => ['completed', 'rolled_back', 'failed', 'recovery_required', 'cancelled'].includes(state), { deploy_final: () => composeUp() });
+  assert.equal(moves.moveView(recreated.id).engineState, 'completed', moves.moveView(recreated.id).statusLine);
+  await composeUp('--force-recreate');
+  await moves.switchBack(recreated.id, 'qa');
+  await drive(recreated.id, state => ['switched_back', 'recovery_required'].includes(state));
+  assert.equal(moves.moveView(recreated.id).engineState, 'switched_back', moves.moveView(recreated.id).statusLine);
+  assert.equal(await inspectCopy('{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}'), 'false no', 'the recreated copy is stopped before the old app starts');
+  assert.equal(await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Running}}', 'movecompose-web-1'), 'true');
+  record('docker compose up -d on the new server recreates the copy without the move label: the move still finishes, and Switch back stops the recreated copy before it starts the old app');
+  await run('exec', target, 'sh', '-c', `docker compose -p movecompose -f /srv/move-compose/compose.yaml down --volumes && docker image rm docknest-fixture:local; rm -rf /srv/move-compose /var/lib/docknest/maintenance/${sites.compose} /etc/nginx/conf.d/docknest-${sites.compose}.conf && nginx -s reload`);
+  await until(async () => (await run('exec', source, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'movecompose-web-1')) === 'healthy', 'The old Compose app is not healthy');
+
   const composeMove = await moves.previewMove({ siteId: sites.compose, targetServerId: servers[1].id, options: {} }, 'qa');
   assert.equal(composeMove.ok, true, composeMove.sentence);
   assert.equal(composeMove.advanced.deployMethod, 'compose-override');

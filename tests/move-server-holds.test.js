@@ -46,7 +46,7 @@ const NEEDS_MOVE = ['deploy-restore', 'deploy-teardown', 'move-test', 'move-resu
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => { if (faults.upload) throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); return { plaintextChecksum: 'f'.repeat(64) }; };
 moves.moveTransport.remote = async (server, request, options = {}) => {
-  calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId) });
+  calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId), compose: request.compose });
   if (NEEDS_MOVE.includes(request.operation) && !request.moveId) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
   if (refusesLogin.has(server.id)) throw refusesLogin.error;
   if (rejected.has(server.id)) throw Object.assign(new Error('Handshake failed'), { hostKeyRejected: true });
@@ -1040,4 +1040,71 @@ test('an earlier release was undoing a move after the switch: the text says the 
     delete faults[fault];
     assert.match(moves.moveView(moveId).statusLine, text);
   }
+});
+
+const FOREIGN = 'DockNest cannot confirm that container web on this server belongs to this app, so it does not touch it. Stop it there by hand, then try again.';
+test('a copy whose stop cannot be confirmed never leads to a second running app: Switch back, undo and End move say why', async () => {
+  const back = await switched('foreign'), startsOld = moveId => kind('move-resume-source').filter(call => call.moveId === moveId).length;
+  const saved = JSON.parse(db.prepare('SELECT preflight FROM site_moves WHERE id=?').get(back.moveId).preflight);
+  saved.plan.compose = { project: 'shop', workingDir: '/srv/shop', files: ['/srv/shop/compose.yaml'], services: { web: 'web' } };
+  db.prepare('UPDATE site_moves SET preflight=? WHERE id=?').run(JSON.stringify(saved), back.moveId);
+  faults['move-stop-target'] = FOREIGN;
+  await moves.switchBack(back.moveId, 'admin'); await settle(6);
+  assert.deepEqual([stateOf(back.moveId), startsOld(back.moveId)], ['recovery_required', 0]);
+  assert.ok(moves.moveView(back.moveId).statusLine.includes(FOREIGN));
+  assert.deepEqual(kind('move-stop-target').at(-1).compose, { project: 'shop', workingDir: '/srv/shop' }, 'the helper is told which Compose project is the app');
+  delete faults['move-stop-target'];
+  await moves.resolveMove(back.moveId, 'retry', 'admin'); await settle(8);
+  assert.equal(stateOf(back.moveId), 'switched_back');
+
+  faults['move-stop-target'] = FOREIGN;
+  const undone = await goLiveFailed('foreign-undo'); await settle(6);
+  assert.deepEqual([stateOf(undone.moveId), startsOld(undone.moveId)], ['recovery_required', 0]);
+  assert.ok(moves.moveView(undone.moveId).statusLine.includes(FOREIGN), moves.moveView(undone.moveId).statusLine);
+  unreachable.add(undone.source); await assert.rejects(moves.resolveMove(undone.moveId, 'retry', 'admin'), { status: 409 });
+  await finishWithoutOld(undone.moveId, 'foreign-undo'); await settle(6);
+  assert.equal(stateOf(undone.moveId), 'recovery_required', 'the move does not end while a copy may run');
+  assert.ok(moves.moveView(undone.moveId).statusLine.includes(FOREIGN));
+  delete faults['move-stop-target']; unreachable.clear();
+});
+
+test('a typed name is not used up by a copy that is missing, and the move knows when the copy is back', async () => {
+  const { moveId, source, target } = await switched('keepname');
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  faults['move-resume-source'] = 'docker did not answer'; await settle(4); delete faults['move-resume-source'];
+  unreachable.add(source); await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409 });
+  missing.add(moveId);
+  await finishWithoutOld(moveId, 'keepname'); await settle(4);
+  assert.equal(stateOf(moveId), 'recovery_required');
+  assert.ok(actions(moveId).resolve.includes('retry'), 'the name was not used');
+  missing.delete(moveId);
+  await moves.resolveMove(moveId, 'retry', 'admin'); await settle(4);
+  assert.equal(kind('move-start-target').at(-1).serverId, target);
+  assert.equal(stateOf(moveId), 'waiting');
+  unreachable.clear();
+});
+
+test('a typed name that was kept starts nothing once the old server answers again', async () => {
+  const { moveId, source } = await switched('keptback');
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  faults['move-resume-source'] = 'docker did not answer'; await settle(4); delete faults['move-resume-source'];
+  unreachable.add(source); await assert.rejects(moves.resolveMove(moveId, 'retry', 'admin'), { status: 409 });
+  missing.add(moveId);
+  await finishWithoutOld(moveId, 'keptback'); await settle(4);
+  missing.delete(moveId); unreachable.delete(source); calls.length = 0;
+  await moves.resolveMove(moveId, 'retry', 'admin'); await settle(4);
+  assert.deepEqual(kind('move-start-target'), []);
+  assert.equal(stateOf(moveId), 'recovery_required');
+  assert.match(moves.moveView(moveId).statusLine, /may run on .* again/);
+  assert.deepEqual([actions(moveId).resolve.includes('retry'), actions(moveId).switchBack], [false, true]);
+});
+
+test('a copy that is back when Switch back stops it is not called missing any more', async () => {
+  const { moveId, source } = await world('backagain', []);
+  assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
+  missing.add(moveId); await settle(4); missing.delete(moveId);
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  unreachable.add(source); await settle(4);
+  assert.deepEqual([stateOf(moveId), moves.moveView(moveId).withoutOldServer], ['recovery_required', 'keep-new']);
+  unreachable.clear();
 });

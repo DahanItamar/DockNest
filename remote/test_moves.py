@@ -1,4 +1,4 @@
-import unittest, tempfile, pathlib, json, io, hashlib, os, sys, tarfile, subprocess
+import unittest, tempfile, pathlib, json, io, hashlib, os, sys, tarfile, subprocess, re
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
 import helper_path
@@ -268,7 +268,92 @@ class ComposeOverrideTests(unittest.TestCase):
     def test_unknown_service_is_refused(self):
         with self.assertRaises(ValueError):helper.compose_override({'services':{}},MOVE,'test',fixture_manifest(),[],set(),[],'')
 
+class FakeDocker:
+    def __init__(self,*containers):self.containers=list(containers);self.calls=[]
+    def state(self,name):return next((c['state'],c['policy']) for c in self.containers if c['name']==name)
+    def __call__(self,args):
+        self.calls.append(list(args));wanted=lambda c:args[-1]==c['id'] or c['id'] in args[1:]
+        if args[0]=='ps':
+            filters=[args[i+1].removeprefix('label=').split('=',1) for i,part in enumerate(args) if part=='--filter']
+            template=args[args.index('--format')+1] if '--format' in args else '{{.ID}}'
+            show=lambda c:re.sub(r'{{\.Label "([^"]+)"}}',lambda m:c['labels'].get(m[1],''),template).replace('{{.ID}}',c['id']).replace('{{.Names}}',c['name']).replace('{{.State}}',c['state'])
+            return '\n'.join(show(c) for c in self.containers if all(c['labels'].get(k)==v for k,v in filters)).encode()
+        if args[0]=='inspect':return json.dumps([{'Id':c['id'],'Name':'/'+c['name'],'State':{'Running':c['state']=='running'},'HostConfig':{'RestartPolicy':{'Name':c['policy']}}} for c in self.containers if wanted(c)]).encode()
+        for c in self.containers:
+            if wanted(c) and args[0]=='stop' and not c.get('stubborn'):c['state']='exited'
+            if wanted(c) and args[0]=='start':c['state']='running'
+            if wanted(c) and args[0]=='update':c['policy']=args[1].split('=')[1]
+        if args[0]=='rm':self.containers=[c for c in self.containers if not wanted(c)]
+        return b''
+MOVED={'docknest.move':MOVE,'docknest.move.mode':'live'}
+PROJECT={'com.docker.compose.project':'shop','com.docker.compose.project.working_dir':'/srv/shop'}
+def container(cid,name,labels,state='running',policy='always',**extra):return {'id':cid,'name':name,'labels':labels,'state':state,'policy':policy,**extra}
+
 class SwitchBackAndRemovalTests(unittest.TestCase):
+    COMPOSE={'project':'shop','workingDir':'/srv/shop'}
+    def recorded(self,temporary,running=('web',),containers=('web','setup'),compose=True):
+        d=pathlib.Path(temporary)/MOVE;d.mkdir()
+        (d/'resources.json').write_text(json.dumps({'created':{'containers':list(containers)},'deployed':{'live':{'containers':list(containers),'running':list(running)}}}))
+        if compose:(d/'compose.live.yaml').write_text('services: {}')
+        return d
+    def on(self,docker,op,temporary,**req):
+        with patch('helper.restart_services',side_effect=lambda ids,*_:[docker(['start',cid]) for cid in ids]):
+            return self.run_op(op,{'moveId':MOVE,'compose':self.COMPOSE,**req},[([],docker)],temporary)[1]
+    def test_a_copy_that_was_recreated_or_whose_finished_container_was_pruned_is_not_missing(self):
+        for title,containers in [('recreated without the label',[container('n9','web',PROJECT),container('n2','setup',MOVED,'exited')]),('exited container pruned',[container('n1','web',MOVED)])]:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary:
+                d=self.recorded(temporary);docker=FakeDocker(*containers)
+                self.assertEqual(self.on(docker,helper.deploy_status,temporary,checkContainers=True)['missing'],[])
+                self.assertEqual(self.on(docker,helper.move_finalize_target,temporary),{'finalized':True});self.assertTrue((d/'finalized').exists())
+        with tempfile.TemporaryDirectory() as temporary:
+            d=self.recorded(temporary);docker=FakeDocker(container('n2','setup',MOVED,'exited'),container('x','web-2',{}))
+            self.assertEqual(self.on(docker,helper.deploy_status,temporary,checkContainers=True)['missing'],['web'])
+            with self.assertRaisesRegex(ValueError,'not on this server'):self.on(docker,helper.move_finalize_target,temporary)
+            self.assertFalse((d/'finalized').exists())
+    def test_a_copy_recreated_by_compose_is_stopped_and_started_again(self):
+        for test in [False,True]:
+            with self.subTest(test),tempfile.TemporaryDirectory() as temporary:
+                d=self.recorded(temporary);docker=FakeDocker(container('n9','web',PROJECT,policy='unless-stopped'),container('n8','worker',PROJECT),container('n2','setup',MOVED,'exited','no'),container('x1','blog',{'com.docker.compose.project':'blog','com.docker.compose.project.working_dir':'/srv/blog'}))
+                result=self.on(docker,helper.move_stop_target,temporary,withTestCopy=test)
+                self.assertEqual([docker.state(name) for name in ['web','worker','setup','blog']],[('exited','no'),('exited','no'),('exited','no'),('running','always')])
+                self.assertEqual(sorted(c['name'] for c in result['containers']),['setup','web','worker']);self.assertTrue((d/'stopped.json').exists())
+                docker.containers[0]['id']='n10'
+                self.assertEqual(self.on(docker,helper.move_start_target,temporary),{'started':2})
+                self.assertEqual([docker.state(name) for name in ['web','worker','setup']],[('running','unless-stopped'),('running','always'),('exited','no')]);self.assertFalse((d/'stopped.json').exists())
+    def test_a_stop_is_confirmed_only_when_no_container_of_the_app_runs(self):
+        cases=[('same name, no project',container('x','web',{}),True),('same name, other project',container('x','web',{'com.docker.compose.project':'blog'}),True),('same project, other folder and name',container('x','api',{**PROJECT,'com.docker.compose.project.working_dir':'/srv/other'}),True),('no Compose copy was made here',container('x','web',PROJECT),False)]
+        for title,stranger,compose in cases:
+            with self.subTest(title),tempfile.TemporaryDirectory() as temporary:
+                base=pathlib.Path(temporary);d=self.recorded(temporary,compose=compose);page=base/'page';page.mkdir();(d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
+                docker=FakeDocker(stranger,container('n5','db',MOVED))
+                with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)),self.assertRaisesRegex(ValueError,r'cannot confirm that container \w+ on this server belongs to this app, so it does not touch it\. Stop it there by hand'):self.on(docker,helper.move_stop_target,temporary)
+                self.assertFalse([c for c in docker.calls if c[0] in ['stop','update','rm','start']]);self.assertFalse((d/'stopped.json').exists());self.assertFalse((page/'enabled').exists())
+                docker.containers[0]['state']='exited'
+                with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)):self.on(docker,helper.move_stop_target,temporary)
+                self.assertEqual(docker.state(stranger['name']),('exited','always'),'a stranger is never changed');self.assertEqual(docker.state('db'),('exited','no'))
+        with tempfile.TemporaryDirectory() as temporary:
+            d=self.recorded(temporary)
+            with self.assertRaisesRegex(ValueError,'still runs'):self.on(FakeDocker(container('n9','web',PROJECT,stubborn=True)),helper.move_stop_target,temporary)
+            self.assertFalse((d/'stopped.json').exists())
+            self.assertEqual(self.on(FakeDocker(),helper.move_stop_target,temporary)['containers'],[],'nothing of the app is left, so nothing runs')
+    def test_a_container_recreated_after_a_recorded_stop_is_stopped_too(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            self.recorded(temporary);docker=FakeDocker(container('n1','web',MOVED));self.on(docker,helper.move_stop_target,temporary)
+            docker.containers=[container('n9','web',PROJECT)];self.on(docker,helper.move_stop_target,temporary);self.assertEqual(docker.state('web'),('exited','no'))
+    def test_a_stranger_with_the_name_of_the_copy_is_never_started(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            self.recorded(temporary);docker=FakeDocker(container('x','web',{},'exited'))
+            with self.assertRaisesRegex(ValueError,'Rename or remove it there by hand'):self.on(docker,helper.move_start_target,temporary)
+            self.assertEqual(docker.state('web'),('exited','always'))
+    def test_the_removal_of_a_copy_stops_before_it_deletes_anything_when_it_was_created_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            d=self.recorded(temporary);docker=FakeDocker(container('n9','web',PROJECT),container('n2','setup',MOVED))
+            with patch('helper.unblock_mail') as unblock:
+                with self.assertRaisesRegex(ValueError,'Container web was created again outside DockNest'):self.on(docker,helper.deploy_teardown,temporary)
+                unblock.assert_not_called();self.assertEqual(len(docker.containers),2);self.assertTrue(d.exists())
+                docker.containers=[container('x','web',{}),container('n2','setup',MOVED)]
+                self.assertTrue(self.on(docker,helper.deploy_teardown,temporary)['removed'])
+            self.assertEqual([c['id'] for c in docker.containers],['x'],'a stranger with the same name stays')
     def run_op(self,op,req,docker_outputs,temporary):
         calls=[];events=io.StringIO()
         def docker(*args):
@@ -281,31 +366,25 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
         return calls,json.loads(events.getvalue().splitlines()[-1])['result']
     def test_stop_target_keeps_the_copy_and_records_policies_once(self):
         with tempfile.TemporaryDirectory() as temporary:
-            (pathlib.Path(temporary)/MOVE).mkdir()
-            inspected=[{'Id':'n1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'always'}}}]
-            calls,result=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
-            self.assertEqual(result['containers'][0]['restartPolicy'],'always');self.assertIn(['update','--restart=no','n1'],calls)
-            self.assertFalse(any(call[0]=='rm' for call in calls),'switch back never deletes the new copy')
-            inspected[0].update(State={'Running':False},HostConfig={'RestartPolicy':{'Name':'no'}})
-            again,repeated=self.run_op(helper.move_stop_target,{'moveId':MOVE},[(['ps'],b'n1'),(['inspect'],json.dumps(inspected).encode())],temporary)
-            self.assertFalse(any(call[0] in ['stop','update'] for call in again));self.assertEqual(repeated,result)
+            self.recorded(temporary);docker=FakeDocker(container('n1','web',MOVED))
+            result=self.on(docker,helper.move_stop_target,temporary)
+            self.assertEqual(result['containers'][0]['restartPolicy'],'always');self.assertEqual(docker.state('web'),('exited','no'))
+            self.assertFalse(any(call[0]=='rm' for call in docker.calls),'switch back never deletes the new copy')
+            docker.calls.clear();repeated=self.on(docker,helper.move_stop_target,temporary)
+            self.assertFalse(any(call[0] in ['stop','update'] for call in docker.calls));self.assertEqual(repeated,result)
     def test_a_copy_that_runs_again_after_a_recorded_stop_is_stopped_again_with_its_first_policies(self):
-        for op,config,name in [(helper.move_stop_target,{},'stopped.json'),(helper.move_stop_target,{},'stopped.pending'),(helper.move_retire_source,{'containers':['web']},'retired.json')]:
+        for op,config,name in [(helper.move_stop_target,{},'stopped.json'),(helper.move_stop_target,{},'stopped.pending'),(helper.move_retire_source,{'containers':['n1']},'retired.json')]:
             with self.subTest(name),tempfile.TemporaryDirectory() as temporary:
-                d=pathlib.Path(temporary)/MOVE;d.mkdir()
+                d=self.recorded(temporary);docker=FakeDocker(container('n1','web',MOVED,policy='no'))
                 (d/name).write_text(json.dumps({'containers':[{'id':'n1','name':'web','restartPolicy':'always','running':True}]}))
-                now=[{'Id':'n1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
-                calls,result=self.run_op(op,{'moveId':MOVE,'config':config},[(['ps'],b'n1'),(['inspect'],json.dumps(now).encode())],temporary)
-                self.assertTrue(any(call[0]=='stop' and call[-1]=='n1' for call in calls));self.assertEqual(result['containers'][0]['restartPolicy'],'always')
+                result=self.on(docker,op,temporary,config=config)
+                self.assertEqual(docker.state('web'),('exited','no'));self.assertEqual(result['containers'][0]['restartPolicy'],'always')
     def test_stop_target_stops_the_test_copy_only_when_it_is_asked_to(self):
         for asked in [False,True]:
             with self.subTest(asked),tempfile.TemporaryDirectory() as temporary:
-                (pathlib.Path(temporary)/MOVE).mkdir()
-                now=[{'Id':'t1','Name':'/web','State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'no'}}}]
-                listed=lambda args:b'' if any('docknest.move.mode' in part for part in args) else b't1'
-                calls,_=self.run_op(helper.move_stop_target,{'moveId':MOVE,'withTestCopy':asked},[(['ps'],listed),(['inspect'],json.dumps(now).encode())],temporary)
-                self.assertEqual(any(call[0]=='stop' and call[-1]=='t1' for call in calls),asked)
-                self.assertTrue(all(any('docknest.move='+MOVE in part for part in call) for call in calls if call[0]=='ps'),'only containers of this move are selected')
+                self.recorded(temporary);docker=FakeDocker(container('t1','web',{**PROJECT,**MOVED,'docknest.move.mode':'test'}),container('x1','blog',{'docknest.move':'0'*8,'docknest.move.mode':'live'}))
+                self.on(docker,helper.move_stop_target,temporary,withTestCopy=asked)
+                self.assertEqual((docker.state('web')[0],docker.state('blog')[0]),('exited' if asked else 'running','running'))
     def test_a_move_is_finalized_only_while_its_live_copy_is_recorded(self):
         with tempfile.TemporaryDirectory() as temporary:
             d=pathlib.Path(temporary)/MOVE
@@ -314,7 +393,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             d.mkdir();(d/'resources.json').write_text(json.dumps({'deployed':{'test':{}}}))
             with self.assertRaises(ValueError):self.run_op(helper.move_finalize_target,{'moveId':MOVE},[],temporary)
             self.assertFalse((d/'finalized').exists())
-            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'containers':['db','web'],'running':['web']}}}))
+            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'containers':['db','web'],'running':['db','web']}}}))
             with self.assertRaisesRegex(ValueError,'not on this server'):self.run_op(helper.move_finalize_target,{'moveId':MOVE},[(['ps'],b'web')],temporary)
             self.assertFalse((d/'finalized').exists())
             with self.assertRaises(OSError):self.run_op(helper.move_finalize_target,{'moveId':MOVE},[(['ps'],self.no_answer)],temporary)
@@ -327,34 +406,33 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
     def no_answer(args):raise OSError('docker did not answer')
     def test_deploy_status_names_the_recorded_containers_that_are_gone_only_when_it_is_asked_to(self):
         with tempfile.TemporaryDirectory() as temporary:
-            d=pathlib.Path(temporary)/MOVE;d.mkdir();(d/'resources.json').write_text(json.dumps({'deployed':{'live':{'containers':['web','db']}}}))
+            d=pathlib.Path(temporary)/MOVE;d.mkdir();(d/'resources.json').write_text(json.dumps({'deployed':{'live':{'containers':['web','db','setup'],'running':['web','db']}}}))
             calls,result=self.run_op(helper.deploy_status,{'moveId':MOVE},[],temporary);self.assertEqual(calls,[]);self.assertNotIn('missing',result)
             for present,missing in [(b'web\ndb',[]),(b'web',['db']),(b'',['db','web'])]:
                 calls,result=self.run_op(helper.deploy_status,{'moveId':MOVE,'checkContainers':True},[(['ps'],present)],temporary)
-                self.assertEqual((result['deployed'],result['missing']),(['live'],missing));self.assertIn('label=docknest.move='+MOVE,calls[0])
+                self.assertEqual((result['deployed'],result['missing']),(['live'],missing))
             with self.assertRaises(OSError):self.run_op(helper.deploy_status,{'moveId':MOVE,'checkContainers':True},[(['ps'],self.no_answer)],temporary)
     def test_start_target_starts_the_stopped_copy_with_its_policies_and_turns_the_maintenance_page_off(self):
         with tempfile.TemporaryDirectory() as temporary:
-            base=pathlib.Path(temporary);d=base/MOVE;d.mkdir();page=base/'page';page.mkdir();(page/'enabled').touch()
-            with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[],temporary)
-            (d/'resources.json').write_text(json.dumps({'deployed':{'live':{'running':['db','web']}}}))
-            named=lambda *names:(['inspect'],json.dumps([{'Id':i,'Name':'/'+n} for i,n in names]).encode())
-            with self.assertRaisesRegex(ValueError,'missing'):self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1'),named(('n1','web'))],temporary)
-            with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'')],temporary)
-            both=[(['ps'],b'n1\nn2'),named(('n1','web'),('n2','db'))]
-            with patch('helper.restart_services') as start:
-                calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},both,temporary);start.assert_called_once_with(['n2','n1'])
-            self.assertEqual(result,{'started':2},'a copy without a stop record is started too');self.assertFalse([c for c in calls if c[0]=='update'])
+            base=pathlib.Path(temporary);page=base/'page';page.mkdir();(page/'enabled').touch()
+            with self.assertRaises(ValueError):self.on(FakeDocker(),helper.move_start_target,temporary)
+            d=self.recorded(temporary,('db','web'),('web','db','once'))
+            for containers in [[],[container('n1','web',MOVED)]]:
+                with self.assertRaisesRegex(ValueError,'missing'):self.on(FakeDocker(*containers),helper.move_start_target,temporary)
+            docker=FakeDocker(container('n1','web',MOVED,'exited','always'),container('n2','db',MOVED,'exited','no'))
+            self.assertEqual(self.on(docker,helper.move_start_target,temporary),{'started':2},'a copy without a stop record is started too')
+            self.assertEqual([call for call in docker.calls if call[0] in ['start','update']],[['start','n2'],['start','n1']])
             (d/'nginx.json').write_text(json.dumps({'maintenanceDirectory':str(page)}))
             stopped=[{'id':'n1','name':'web','restartPolicy':'always','running':True},{'id':'n2','name':'db','restartPolicy':'unless-stopped','running':False},{'id':'n3','name':'once','restartPolicy':'no','running':False}]
             (d/'stopped.json').write_text(json.dumps({'containers':stopped}))
-            with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)),patch('helper.restart_services') as start:
-                with self.assertRaises(ValueError):self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1'),named(('n1','web'))],temporary)
-                start.assert_not_called();self.assertTrue((page/'enabled').exists())
-                calls,result=self.run_op(helper.move_start_target,{'moveId':MOVE},[(['ps'],b'n1\nn2\nn3'),named(('n1','web'),('n2','db'),('n3','once'))],temporary)
-                start.assert_called_once_with(['n2','n1'])
-            self.assertEqual([c for c in calls if c[0]=='update'],[['update','--restart=always','n1'],['update','--restart=unless-stopped','n2'],['update','--restart=no','n3']])
-            self.assertEqual(result,{'started':2});self.assertFalse((page/'enabled').exists());self.assertFalse((d/'stopped.json').exists())
+            docker=FakeDocker(*(container('n%d'%i,name,MOVED,'exited','no') for i,name in enumerate(['web','db','once'],1)))
+            with patch('helper.move_path',side_effect=lambda p,own=False:pathlib.Path(p)):
+                gone=FakeDocker(docker.containers[0])
+                with self.assertRaises(ValueError):self.on(gone,helper.move_start_target,temporary)
+                self.assertFalse([call for call in gone.calls if call[0]=='start']);self.assertTrue((page/'enabled').exists())
+                self.assertEqual(self.on(docker,helper.move_start_target,temporary),{'started':2})
+            self.assertEqual([docker.state(name) for name in ['web','db','once']],[('running','always'),('running','unless-stopped'),('exited','no')])
+            self.assertFalse((page/'enabled').exists());self.assertFalse((d/'stopped.json').exists())
     def test_resume_source_restores_the_restart_policies_of_a_half_finished_retire(self):
         for name in ['retired.json','retired.pending']:
             with self.subTest(name),tempfile.TemporaryDirectory() as temporary:
@@ -381,11 +459,6 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             helper.main({'operation':'move-stop-target','moveId':MOVE});stop.assert_called_once()
             with self.assertRaises(ValueError):helper.main({'operation':'deploy-teardown','moveId':MOVE})
             teardown.assert_not_called()
-    def test_stop_target_selects_only_live_containers_of_this_move(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            (pathlib.Path(temporary)/MOVE).mkdir()
-            calls,result=self.run_op(helper.move_stop_target,{'moveId':MOVE},[],temporary)
-            self.assertEqual(calls,[['ps','-aq','--filter','label=docknest.move='+MOVE,'--filter','label=docknest.move.mode=live']]);self.assertEqual(result['containers'],[])
     def test_remove_old_copy_keeps_data_unless_asked_and_refuses_a_running_copy(self):
         with tempfile.TemporaryDirectory() as temporary:
             d=pathlib.Path(temporary)/MOVE;d.mkdir()

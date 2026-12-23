@@ -858,6 +858,8 @@ def deploy_teardown(req):
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
     d,state=move_state(mid)
     if (d/'finalized').exists():raise ValueError('This move finished; DockNest never removes a moved app automatically.')
+    again=sorted(c['name'] for c in copy_containers(req,mid,d,state,test=True)[0] if not c['labelled'])
+    if again:raise ValueError('Container %s was created again outside DockNest, so DockNest does not remove it. Remove it on this server by hand, then try again.'%', '.join(again))
     unblock_mail(mid)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
     if ids:docker('rm','-f',*ids)
@@ -884,14 +886,27 @@ def deploy_teardown(req):
     counts={kind:len(values) for kind,values in state['created'].items()}
     shutil.rmtree(d,ignore_errors=True)
     emit(result={'removed':True,'counts':counts})
-def missing_from_copy(mid,state):
-    names=(state['deployed'].get('live') or {}).get('containers') or []
-    return sorted(set(names)-set(docker('ps','-a','--format','{{.Names}}',*LIVE_COPY(mid)).decode().split())) if names else []
+COPY_FORMAT='\t'.join(['{{.ID}}','{{.Names}}','{{.State}}',*('{{.Label "%s"}}'%label for label in ['docknest.move','docknest.move.mode','com.docker.compose.project','com.docker.compose.project.working_dir'])])
+def copy_containers(req,mid,d,state,test=False):
+    names={*state['created']['containers'],*((state['deployed'].get('live') or {}).get('containers') or [])};own=[];others=[]
+    compose=req.get('compose') or {};project=compose.get('project') if names and any((d/('compose.%s.yaml'%mode)).is_file() for mode in ['live','test']) else None
+    for line in docker('ps','-a','--no-trunc','--format',COPY_FORMAT).decode().splitlines():
+        cid,listed,status,move,mode,joined,folder=line.split('\t',6);known=sorted(names.intersection(listed.split(',')))
+        found={'id':cid,'name':(known or [listed])[0],'running':status not in ['created','exited','dead'],'labelled':move==mid};same=bool(project) and joined==project
+        if found['labelled']:own+=[found] if test or mode=='live' else []
+        elif same and (known or folder==compose.get('workingDir')):own.append(found)
+        elif same or known:others.append(found)
+    return own,others
+def refuse_unknown(containers,step='Stop'):
+    if containers:raise ValueError('DockNest cannot confirm that container %s on this server belongs to this app, so it does not touch it. %s it there by hand, then try again.'%(', '.join(sorted(c['name'] for c in containers)),step))
+def missing_from_copy(state):
+    names=(state['deployed'].get('live') or {}).get('running') or []
+    return sorted(set(names)-set(docker('ps','-a','--format','{{.Names}}').decode().replace(',',' ').split())) if names else []
 def deploy_status(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'present':False,'deployed':[],'finalized':False});return
     d,state=move_state(mid)
-    emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists(),**({'missing':missing_from_copy(mid,state)} if req.get('checkContainers') else {})})
+    emit(result={'present':any(state['created'][k] for k in ['paths','volumes','networks','containers','nginx']),'deployed':sorted(state['deployed']),'finalized':(d/'finalized').exists(),**({'missing':missing_from_copy(state)} if req.get('checkContainers') else {})})
 def move_test(req):
     mid=move_id(req)
     ids=docker('ps','-aq','--filter','label=docknest.move='+mid).decode().split()
@@ -951,7 +966,7 @@ def move_retire_source(req):
     atomic_json(record,result);emit(result=result)
 def move_finalize_target(req):
     mid=move_id(req);d,state=move_state(mid)
-    if not state['deployed'].get('live') or missing_from_copy(mid,state):raise ValueError('The copy of this move is not on this server')
+    if not state['deployed'].get('live') or missing_from_copy(state):raise ValueError('The copy of this move is not on this server')
     atomic_json(d/'finalized',{'at':time.time()});emit(result={'finalized':True})
 def move_certificate(req):
     mid=move_id(req);d,state=move_state(mid)
@@ -965,31 +980,33 @@ def move_certificate(req):
     live=pathlib.Path('/etc/letsencrypt/live')/('docknest-'+str(n['siteId']))
     write_nginx(d,state,mid,n,{'cert':str(live/'fullchain.pem'),'key':str(live/'privkey.pem')})
     emit(result={'status':'issued','certName':'docknest-'+str(n['siteId'])})
-LIVE_COPY=lambda mid:['--filter','label=docknest.move='+mid,'--filter','label=docknest.move.mode=live']
 def move_stop_target(req):
-    mid=move_id(req);d,_=move_state(mid);record=d/'stopped.json';saved=saved_containers(record,d/'stopped.pending')
+    mid=move_id(req);d,state=move_state(mid);test=bool(req.get('withTestCopy'));own,others=copy_containers(req,mid,d,state,test);refuse_unknown([c for c in others if c['running']])
+    record=d/'stopped.json';saved=saved_containers(record,d/'stopped.pending')
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
         flag.touch(mode=0o644)
-    ids=docker('ps','-aq',*LIVE_COPY(mid)[:2 if req.get('withTestCopy') else 4]).decode().split()
-    cs=inspect(ids) if ids else []
-    if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
+    cs=inspect([c['id'] for c in own]) if own else []
+    if record.is_file() and all(c['Id'] in saved and not c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
     result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
     atomic_json(d/'stopped.pending',result)
     for c in cs:
         if c['State'].get('Running'):docker('stop','--time','60',c['Id'])
         docker('update','--restart=no',c['Id'])
+    own,others=copy_containers(req,mid,d,state,test);refuse_unknown([c for c in others if c['running']])
+    if any(c['running'] for c in own):raise ValueError('The copy still runs on this server although DockNest stopped it. Try again.')
     atomic_json(record,result);emit(result=result)
 def move_start_target(req):
     mid=move_id(req);d,state=move_state(mid);live=state['deployed'].get('live')
     if not live:raise ValueError('The copy of this move is not on this server')
     records=[p for p in [d/'stopped.json',d/'stopped.pending'] if p.is_file()]
-    ids=docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split() if records or live.get('running') else []
-    stopped=list(saved_containers(*records).values());found={c['Name'].lstrip('/'):c['Id'] for c in inspect(ids)} if ids else {}
-    if any(c['id'] not in ids for c in stopped) or any(name not in found for name in live.get('running') or []):raise ValueError('A container of the copy is missing on this server')
-    restore_policies({'containers':stopped});running=[found[name] for name in live.get('running') or []]
+    wanted=live.get('running') or [];own,others=copy_containers(req,mid,d,state) if records or wanted else ([],[]);found={c['name']:c['id'] for c in own}
+    refuse_unknown([c for c in others if c['name'] in wanted],'Rename or remove')
+    if any(name not in found for name in wanted):raise ValueError('A container of the copy is missing on this server')
+    stopped=[{**c,'id':found[c['name']]} for c in saved_containers(*records).values() if c['name'] in found]
+    restore_policies({'containers':stopped});running=[found[name] for name in dict.fromkeys([*wanted,*(c['name'] for c in stopped if c.get('running'))])]
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)
