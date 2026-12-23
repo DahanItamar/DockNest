@@ -62,7 +62,7 @@ export function detectJobsAndMoves(at = new Date().toISOString()) {
 function endedDetail({ state, preflight }) {
   let left = {}; try { left = JSON.parse(preflight); } catch {  }
   if (state === 'completed') return left.oldCopyRunning ? 'old_copy_left' : state;
-  return left.appStopped ? 'not_running' : left.copyLeft ? 'copy_left' : state;
+  return left.appStopped ? (left.copyLeft ? 'not_running_copy_left' : 'not_running') : left.copyLeft ? 'copy_left' : state;
 }
 function detectRestores(since) {
   let count = 0, last = since;

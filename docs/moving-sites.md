@@ -105,14 +105,21 @@ server was installed again and shows a different host key. DockNest never accept
 on that server.
 
 **If the old server is gone while the move needs it,** choose **Finish without the old server** and type the app name. It is
-offered only after DockNest could not reach that server, and refused while it answers. What it does depends on the moment:
+offered only after DockNest could not connect to that server (refused, timed out, unreachable, reset or name not found), and
+refused while it answers. A server that answers but refuses the login, or a stored key DockNest cannot read, is not gone:
+open Servers and test the connection. The same rule holds for **Forget the old copy**. What it does depends on the moment:
 
 - Finishing failed: the move completes on the new server and leaves the old copy as it is.
-- The app is stopped and DockNest has to start it on the old server again: the move ends and the copy is removed. The app
-  then **does not run anywhere**. Restore its newest backup to another server, or start it by hand when the old server is back.
+- The app is stopped and DockNest has to start it on the old server again: the choice is called **End move, app stays off**.
+  The app then **does not run anywhere**. DockNest stops the copy on the new server and keeps it, because it may hold the
+  newest data. It does not remove that copy later: the ended move names its containers and folders, so you can start or
+  remove it there by hand. Or restore the newest backup to another server, or start the app by hand when the old server is back.
 - A Switch back stopped halfway: DockNest starts the copy on the new server again and stays there.
 
 If both servers are gone, the move waits until one of them answers.
+
+Before a move is done, DockNest asks the new server whether the copy is still there. If it is not, the move stops and says
+that the app does not run; **Switch back** starts it on the old server again.
 
 Starting the old app needs only the old server. An unrelated problem there (a restore to review, a restore test, an
 unfinished launch) does not stop it. A running job, a server cleanup, or a job of the same app on that server that needs
@@ -488,7 +495,8 @@ there. Ends the move as `cleaned` with `oldCopyForgotten: true` and deletes noth
 `{ "action": "retry" | "undo" | "finish-without-old-server" | "finish-without-new-server", "confirmation"?: "<site name>" }`
 for a move in `needs_attention`; needs a recent re-verification. `actions.resolve` lists what is allowed (no Undo after the switch;
 `finish-without-old-server` only after the old server could not be reached, with the app name; `withoutOldServer` says what
-it does, see above, and it answers 409 while that server answers). While `actions.undoNeedsName` is true the
+it does, see above: `finish`, `keep-new` or `leave-stopped`; it answers 409 while that server answers, also when it refuses
+the login). While `actions.undoNeedsName` is true the
 copy may still be running, and `undo` needs the app name too; without it the answer is 409 with
 `code: "UNDO_NEEDS_NAME"`. Answers 409 while a step of the move is still running on a server it needs, or that server
 cannot be reached. `undo` and `retry` need only the servers of the step they start with. When only the removal of the copy is left, `retry` and `undo` are

@@ -123,7 +123,7 @@ function needsUndo(move, step) {
   const definition = definitionFor(move, step.step);
   if (!definition?.undo) return false;
   if (step.state === 'done' || step.state === 'undo_failed') return true;
-  return (step.state === 'failed' || step.state === 'running') && step.attempt > 0;
+  return (['failed', 'running'].includes(step.state) || (step.state === 'pending' && definition.undo !== 'revert-dns')) && step.attempt > 0;
 }
 
 export function rollbackPlan(move, steps) {

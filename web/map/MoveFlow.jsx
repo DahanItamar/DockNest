@@ -173,17 +173,19 @@ function UndoDialog({site,to,move,onCancel,onConfirm,error,busy,prompt}){
  </Sheet>;
 }
 
+const STAY_OFF='End move, app stays off';
 function FinishWithoutDialog({site,to,move,newGone,onCancel,onConfirm,error,busy,prompt}){
  const [name,setName]=useState(''),src=move?.sourceName||'the old server',dst=move?.targetName||to.name;
- const {containers=[],folders=[]}=move?.copyOnTarget||{};
- return <Sheet title={`Finish without ${newGone?dst:src}?`} labelId="map-finish-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>Finish move</button></>}>
-  {newGone?<><p><b>{site.name}</b> runs on {src}. DockNest ends this move and stops waiting for {dst}. It deletes nothing.</p>
+ const {containers=[],folders=[]}=move?.copyOnTarget||{},staysOff=!newGone&&move?.withoutOldServer==='leave-stopped';
+ return <Sheet title={staysOff?'End the move and leave the app off?':`Finish without ${newGone?dst:src}?`} labelId="map-finish-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onConfirm(name)}>{staysOff?STAY_OFF:'Finish move'}</button></>}>
+  {newGone?<><p><b>{site.name}</b> {move?.appStopped?'does not run':`runs on ${src}`}. DockNest ends this move and stops waiting for {dst}. It deletes nothing.</p>
    <Note kind="error" icon={IconAlertTriangle}>A copy may still exist on {dst} and may start again when that server returns. DockNest will not remove it then: remove it there by hand.</Note>
    {!!containers.length&&<p>Copied containers: <b>{containers.join(', ')}</b></p>}
    {!!folders.length&&<p>Copied folders: <b>{folders.join(', ')}</b></p>}
    <p className="map-caption">Only do this when {dst} is gone for good. If it may come back, close this and DockNest removes the copy by itself.</p></>
-  :move?.withoutOldServer==='leave-stopped'?<><p>DockNest ends this move and removes the copy on {dst}. It does not start <b>{site.name}</b> on {src}.</p>
+  :staysOff?<><p>DockNest ends this move and does not start <b>{site.name}</b> on {src}.</p>
    <Note kind="error" icon={IconAlertTriangle}>{site.name} will not run anywhere after this. Restore its newest backup to another server, or start it on {src} by hand when that server is back.</Note>
+   <p>If there is a copy on {dst}, DockNest stops it and keeps it, because it may hold the newest data. DockNest does not remove it later: start or remove it there by hand.</p>
    <p className="map-caption">Only do this when {src} is gone for good. If it may come back soon, use Try again instead.</p></>
   :move?.withoutOldServer==='keep-new'?<><p>DockNest stops switching back and starts <b>{site.name}</b> on {dst} again.</p>
    <Note kind="error" icon={IconAlertTriangle}>The old copy on {src} may start again when that server returns. Both copies may then send mail or run scheduled jobs.</Note>
@@ -276,7 +278,7 @@ export function ProgressDialog({site,to,client,moveId,onClose}){
   {state==='switched_back'&&record(move.dns)}
   {errNote}{guard.prompt}
   <ol className="map-steps">{(move?.steps||[]).map(s=><li key={s.step} className={'step-'+s.state}><StepIcon status={s.state}/><span>{s.label}<span className="sr-only">, {STATUS_WORD[s.state]||s.state}</span></span></li>)}</ol>
-  {finish&&<div className="map-inline-actions link-row"><button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmFinish(finish)}>Finish without the {finish==='finish-without-new-server'?'new':'old'} server</button></div>}
+  {finish&&<div className="map-inline-actions link-row"><button className="link-action" type="button" disabled={busy} onClick={()=>setConfirmFinish(finish)}>{finish==='finish-without-new-server'?'Finish without the new server':move.withoutOldServer==='leave-stopped'?STAY_OFF:'Finish without the old server'}</button></div>}
   {!finished&&!finish&&<p className="map-caption">{cancelable?'You can cancel any time before the switch. Nothing changes for visitors.':state==='waiting_switch'?'Nothing has changed for visitors yet.':'The switch has started and cannot be cancelled.'} You can leave this page.</p>}
  </Sheet>;
 }

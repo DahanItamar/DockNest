@@ -14,7 +14,13 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - A move whose new server is gone for good no longer waits for ever and blocks new moves and installs. Finish without the new server ends it once the old app runs, asks for the app name and names the containers and folders to remove by hand if that server returns.
 - Trying a move again after its undo ran into the time limit now continues the undo. Before, it could start the new copy from an older final backup while the old app was running. The message also names the step that took too long.
 - Switch back works when the new server is gone: it asks for the app name, warns that the copy there may still run, and starts the old app. A name you type allows one start only; after a failed start DockNest asks again.
-- If the old server is lost in the middle of a move, Finish without the old server now also ends an undo that cannot start the app there, or starts the new copy again when a Switch back cannot go on. It is offered only when the old server does not answer.
+- If the old server is lost in the middle of a move, End move, app stays off ends an undo that cannot start the app there, and Finish without the old server starts the new copy again when a Switch back cannot go on. Both are offered only when the old server does not answer.
+- Ending a move with the app off never deletes the copy on the new server, because it may hold the newest data. DockNest stops it, keeps it and names its containers and folders, so you can start or remove it yourself.
+- A move of an app is no longer marked done when its copy is not on the new server any more. The move says that the app does not run and offers Switch back.
+- A server that answers but refuses the login, or a stored key that cannot be read, no longer counts as gone. DockNest asks you to test the connection instead of offering to finish without that server.
+- Cancel after Try again now also removes a test copy that a timed-out step left on the new server.
+- The warning that an old copy may start again stays until you disable or forget that copy, also after 7 days and after a stopped Switch back.
+- Moves that were already stuck before this update can be ended, and their messages name only buttons that are offered.
 - A new server that was installed again (its host key changed) no longer blocks a move for good. DockNest never accepts the new key by itself.
 - Forget the old copy: when the old server of a finished move is gone for good, an administrator can end the wait for it, so the app can be moved again. It deletes nothing and names what may be left there.
 - A move whose new server is lost while the test copy is made stops trying after 30 minutes, and Cancel ends it at once.

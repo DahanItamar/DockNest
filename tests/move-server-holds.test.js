@@ -41,33 +41,34 @@ function jobRow(siteId, status, type = 'backup', { offset = 0, details = {} } = 
 const setJob = (jobId, status) => db.prepare('UPDATE jobs SET status=?,finished_at=? WHERE id=?').run(status, at(), jobId);
 const jobStatus = jobId => db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status;
 
-const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), rejected = new Set(), stalled = new Set(), copyRuns = new Set();
+const calls = [], deployed = new Map(), faults = {}, unreachable = new Set(), rejected = new Set(), refusesLogin = new Set(), stalled = new Set(), copyRuns = new Set(), stoppedWithTest = new Map(), halfCopies = new Set();
 const NEEDS_MOVE = ['deploy-restore', 'deploy-teardown', 'move-test', 'move-resume-source', 'move-retire-source', 'move-finalize-target', 'move-certificate', 'move-stop-target', 'move-unretire-source', 'move-lock-status'];
 moves.moveTransport.wait = async () => {};
 moves.moveTransport.upload = async () => { if (faults.upload) throw Object.assign(new Error('connect'), { code: 'ECONNRESET' }); return { plaintextChecksum: 'f'.repeat(64) }; };
 moves.moveTransport.remote = async (server, request, options = {}) => {
   calls.push({ serverId: server.id, operation: request.operation, mode: request.mode, moveId: request.moveId, copyRuns: copyRuns.has(request.moveId) });
   if (NEEDS_MOVE.includes(request.operation) && !request.moveId) throw Object.assign(new Error('badly formed hexadecimal UUID string'), { remoteReported: true });
+  if (refusesLogin.has(server.id)) throw refusesLogin.error;
   if (rejected.has(server.id)) throw Object.assign(new Error('Handshake failed'), { hostKeyRejected: true });
   if (stalled.has(request.operation)) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { aborted: true })), { once: true }));
   if (unreachable.has(server.id)) throw Object.assign(new Error('connect'), { code: 'ECONNREFUSED' });
   const fault = faults[request.mode === 'live' ? 'live' : request.operation];
-  if (request.mode === 'live') copyRuns.add(request.moveId);
+  if (request.mode === 'live') { copyRuns.add(request.moveId); halfCopies.add(request.moveId); }
   if (fault) throw Object.assign(new Error(fault), { remoteReported: true });
   const state = deployed.get(request.moveId) ?? new Set();
   switch (request.operation) {
     case 'move-facts': return request.role === 'source'
       ? { addresses: [server.host], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [], bindPaths: ['/srv/app'], handPlaced: [], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], running: ['cid-web'], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [] } }
       : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: false, account: false }, addresses: [server.host], probe: { existingPaths: [], conflicts: {} }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/app' }], features: { setid: true, xattr: true } } } };
-    case 'deploy-status': return { present: state.size > 0, deployed: [...state], finalized: false };
+    case 'deploy-status': return { present: state.size > 0 || halfCopies.has(request.moveId), deployed: [...state], finalized: false };
     case 'deploy-restore': state.add(request.mode); deployed.set(request.moveId, state); return { mode: request.mode, kind: 'docker', containers: ['web'], running: ['web'], ports: [], paths: ['/srv/app'], mailBlocked: false };
-    case 'deploy-teardown': deployed.delete(request.moveId); copyRuns.delete(request.moveId); return { removed: true };
+    case 'deploy-teardown': deployed.delete(request.moveId); halfCopies.delete(request.moveId); copyRuns.delete(request.moveId); return { removed: true };
     case 'move-test': return { containersHealthy: true, http: { status: 200, ok: true } };
     case 'move-certificate': return { status: 'needs-owner', reason: 'no-certbot' };
     case 'move-finalize-target': return { finalized: true };
     case 'move-retire-source': return { containers: [] };
     case 'move-resume-source': return { resumed: true, running: 1 };
-    case 'move-stop-target': copyRuns.delete(request.moveId); return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
+    case 'move-stop-target': copyRuns.delete(request.moveId); stoppedWithTest.set(request.moveId, !!request.withTestCopy); return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
     case 'move-unretire-source': return { started: 1, containers: [] };
     case 'move-start-target': return { started: 1, containers: [] };
     case 'move-remove-old': return { containers: 1, volumes: [], paths: [], dataKept: true };
@@ -129,7 +130,7 @@ async function goLiveFailed(label, domains) {
 }
 test.beforeEach(() => {
   for (const key of Object.keys(faults)) delete faults[key];
-  unreachable.clear(); rejected.clear(); stalled.clear(); copyRuns.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
+  unreachable.clear(); rejected.clear(); refusesLogin.clear(); stalled.clear(); copyRuns.clear(); halfCopies.clear(); calls.length = 0; dnsAnswer = '192.0.2.1'; moves.moveLimits.scale = 1;
   db.exec("UPDATE jobs SET status='failed' WHERE status NOT IN ('completed','failed'); UPDATE site_moves SET state='cancelled' WHERE state NOT IN ('rolled_back','cancelled','failed','switched_back','cleaned'); DELETE FROM settings WHERE key LIKE 'cleanup_hold:%' OR key LIKE 'lane_hold:%'");
 });
 
@@ -860,10 +861,15 @@ test('the old server is gone while its app is stopped: the undo ends without it 
   const { moveId, siteId, source, target } = await goLiveFailed('nohome');
   unreachable.add(source); await settle(6);
   assert.deepEqual([stateOf(moveId), actions(moveId).resolve], ['recovery_required', ['retry', 'undo', 'finish-without-old-server']]);
-  assert.match(moves.moveView(moveId).statusLine, /If nohome-old is gone for good, choose Finish without the old server\./);
+  assert.match(moves.moveView(moveId).statusLine, /If nohome-old is gone for good, choose End move, app stays off\./);
+  calls.length = 0;
   await finishWithoutOld(moveId, 'nohome'); await settle(8);
   assert.equal(stateOf(moveId), 'rolled_back');
   assert.match(moves.moveView(moveId).statusLine, /^nohome does not run: DockNest could not start it on nohome-old\./);
+  assert.equal(kind('deploy-teardown').length, 0, 'the copy may be the only one, so it is never deleted');
+  assert.equal(stoppedWithTest.get(moveId), true, 'every copy of this move is stopped');
+  assert.match(moves.moveView(moveId).statusLine, /The copy on nohome-new is stopped and kept, because it may hold the newest data\. .* Containers: web\. Folders: app\.$/);
+  assert.equal(JSON.parse(db.prepare('SELECT preflight FROM site_moves WHERE id=?').get(moveId).preflight).copyLeft, true);
   assert.equal(moveActive(source), false); assert.equal(moveActive(target), false); assert.ok(siteId);
 });
 
@@ -881,4 +887,87 @@ test('the old server is gone in the middle of Switch back: the new copy is start
     if (domains) assert.match(moves.moveView(moveId).statusLine, /Warning: .*may start again/);
     unreachable.clear();
   }
+});
+
+test('the old copy may run again after a stopped Switch back: the finished move says so and offers Disable old copy', async () => {
+  const { moveId, source } = await finishFails('both');
+  faults['move-finalize-target'] = 'docker did not answer';
+  await finishWithoutOld(moveId, 'both'); await settle(4);
+  assert.equal(stateOf(moveId), 'recovery_required');
+  delete faults['move-finalize-target']; unreachable.clear();
+  await moves.switchBack(moveId, 'admin'); moves.tickMoves(); await executeJob(claimJob());
+  unreachable.add(source); await settle(4);
+  await finishWithoutOld(moveId, 'both'); await settle(8);
+  assert.equal(stateOf(moveId), 'completed');
+  assert.match(moves.moveView(moveId).statusLine, /Warning: both-old could not be reached, so the old copy there was not stopped and may start again/);
+  assert.equal(actions(moveId).disableOldCopy, true);
+  db.prepare("UPDATE site_moves SET state='retention_expired' WHERE id=?").run(moveId);
+  assert.match(moves.moveView(moveId).statusLine, /may start again/, 'the warning stays after 7 days');
+});
+
+test('Cancel right after Try again removes the test copy that a timed-out step left behind', async () => {
+  const { moveId } = await world('halfcopy');
+  assert.ok(await work(() => step(moveId, 'backup').state === 'done'));
+  deployed.set(moveId, new Set(['test']));
+  db.prepare("UPDATE site_move_steps SET state='running',attempt=1,started_at=? WHERE move_id=? AND step='deploy_test'").run(at(), moveId);
+  db.prepare("UPDATE site_moves SET state='recovery_required',error='limit' WHERE id=?").run(moveId);
+  db.exec("UPDATE jobs SET status='failed' WHERE status='move_queued'");
+  await moves.resolveMove(moveId, 'retry', 'admin');
+  assert.equal(step(moveId, 'deploy_test').state, 'pending');
+  moves.cancelMove(moveId, 'admin'); await settle(6);
+  assert.equal(stateOf(moveId), 'cancelled');
+  assert.equal(deployed.has(moveId), false, 'the copy is removed');
+});
+
+test('a move is never Done when its copy is not on the new server; Switch back starts the old app', async () => {
+  for (const lost of [false, true]) {
+    const label = lost ? 'nocopy-lost' : 'nocopy', { moveId, siteId, source } = await world(label, []);
+    assert.ok(await work(() => step(moveId, 'deploy_final').state === 'done'));
+    deployed.delete(moveId); await settle(4);
+    assert.equal(stateOf(moveId), 'recovery_required');
+    assert.match(moves.moveView(moveId).statusLine, new RegExp(`^The copy of ${label} is not on ${label}-new any more\\. The app does not run now\\. Press Switch back to start it on ${label}-old again\\.`));
+    assert.deepEqual([actions(moveId).switchBack, actions(moveId).resolve], [true, []]);
+    assert.equal(kind('move-finalize-target').filter(call => call.moveId === moveId).length, 0);
+    if (lost) {
+      unreachable.add(source);
+      await assert.rejects(moves.switchBack(moveId, 'admin'), { status: 409 });
+      await finishWithoutOld(moveId, label); await settle(6);
+      assert.equal(stateOf(moveId), 'rolled_back');
+      assert.match(moves.moveView(moveId).statusLine, new RegExp(`^${label} does not run`));
+    } else {
+      await moves.switchBack(moveId, 'admin'); await settle(8);
+      assert.equal(stateOf(moveId), 'switched_back');
+      assert.doesNotMatch(moves.moveView(moveId).statusLine, /stopped copy/);
+    }
+    assert.equal(db.prepare('SELECT server_id FROM sites WHERE id=?').get(siteId).server_id, source);
+  }
+});
+
+test('an old server that answers but cannot be used is not gone: a refused login, a key that cannot be read, a dropped session', async () => {
+  const errors = [Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' }), new Error('Unsupported state or unable to authenticate data'), Object.assign(new Error('Remote helper failed'), { remoteReported: false, exitCode: null })];
+  const stuck = await finishFails('login'), done = await finishFails('login-done');
+  await finishWithoutOld(done.moveId, 'login-done'); await settle(8);
+  assert.equal(stateOf(done.moveId), 'completed');
+  for (const error of errors) {
+    unreachable.clear(); refusesLogin.clear(); refusesLogin.error = error;
+    for (const { moveId, source } of [stuck, done]) { unreachable.add(source); await assert.rejects(moveId === done.moveId ? moves.switchBack(moveId, 'admin') : moves.resolveMove(moveId, 'retry', 'admin'), { status: 409 }); unreachable.clear(); refusesLogin.add(source); }
+    await assert.rejects(finishWithoutOld(stuck.moveId, 'login'), { status: 409, message: /^login-old answers, but DockNest cannot use it\. Open Servers and test the connection/ });
+    await assert.rejects(moves.forgetOldCopy(done.moveId, { confirmation: 'login-done' }, 'admin'), { status: 409, message: /^login-done-old answers, but DockNest cannot use it/ });
+    assert.deepEqual([actions(stuck.moveId).resolve, actions(done.moveId).forgetOldCopy], [['retry'], false]);
+  }
+  refusesLogin.clear();
+  for (const error of [{ code: 'ETIMEDOUT' }, { code: 'EHOSTUNREACH' }, { code: 'ECONNRESET' }, { code: 'ENOTFOUND' }, { level: 'client-timeout' }]) {
+    refusesLogin.error = Object.assign(new Error('connect'), error); refusesLogin.add(stuck.source);
+    await assert.rejects(moves.resolveMove(stuck.moveId, 'retry', 'admin'), { status: 409 });
+    assert.deepEqual(actions(stuck.moveId).resolve, ['retry', 'finish-without-old-server'], JSON.stringify(error));
+    refusesLogin.clear(); await assert.rejects(finishWithoutOld(stuck.moveId, 'login'), { status: 409, message: /answers again/ });
+  }
+});
+
+test('what DockNest learns about the old server is read and saved in one transaction', async () => {
+  const { moveId, source } = await switched('atomic'), prepare = db.prepare.bind(db), open = [];
+  unreachable.add(source);
+  db.prepare = sql => { if (/^UPDATE site_moves SET state=/.test(sql)) open.push(db.isTransaction); return prepare(sql); };
+  try { await assert.rejects(moves.switchBack(moveId, 'admin'), { status: 409 }); } finally { delete db.prepare; }
+  assert.deepEqual(open, [true]);
 });

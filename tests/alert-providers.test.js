@@ -630,10 +630,11 @@ test('template: every event has a title, a catalogue reason, the names the owner
   assert.deepEqual([events.templateFor({ ...base, type: 'backup.failed' }).site, events.templateFor({ ...base, type: 'backup.failed' }).server, events.templateFor({ ...base, type: 'backup.failed' }).time], ['shop', 'srv', '03:00 UTC']);
   assert.deepEqual([events.templateFor({ ...base, type: 'server.unreachable' }).site, events.templateFor({ ...base, type: 'update.available' }).server], ['', '']);
   assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'rolled_back' }).title, 'Move undone'); assert.equal(events.templateFor({ ...base, type: 'move.finished', detail: 'failed' }).reason, 'The app did not move to new-srv. Open DockNest to see why.');
-  assert.deepEqual(['old_copy_left', 'copy_left', 'not_running'].map(detail => { const { title, reason } = events.templateFor({ ...base, type: 'move.finished', detail }); return [title, reason]; }), [
+  assert.deepEqual(['old_copy_left', 'copy_left', 'not_running', 'not_running_copy_left'].map(detail => { const { title, reason } = events.templateFor({ ...base, type: 'move.finished', detail }); return [title, reason]; }), [
     ['Move finished, old copy left behind', 'The app now runs on new-srv. The old copy on srv was not stopped and may start again. Open DockNest for details.'],
     ['Move ended, copy left behind', 'The app runs on srv. The copy on new-srv was not removed and may still run there. Open DockNest for details.'],
-    ['Move ended, app not running', 'The app does not run: DockNest could not start it on srv. Open DockNest for details.']]);
+    ['Move ended, app not running', 'The app does not run: DockNest could not start it on srv. Open DockNest for details.'],
+    ['Move ended, app not running', 'The app does not run: DockNest could not start it on srv. The copy on new-srv was not removed. Open DockNest for details.']]);
   assert.match(events.templateFor({ ...base, type: 'move.needs_you', detail: 'dns' }).reason, /Change the DNS record to point to new-srv/);
   assert.deepEqual(['missing', 'chain_broken', 'damaged'].map(code => events.templateFor({ ...base, type: 'backup.damaged', code }).title), ['Backup missing', 'Backups damaged', 'Backup damaged']);
   assert.equal(events.templateFor({ ...base, type: 'storage.protection_lost', code: 'not-protected' }).title, 'Delete protection lost');

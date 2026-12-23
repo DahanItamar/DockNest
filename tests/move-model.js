@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -41,7 +41,7 @@ db.prepare = sql => prepared.get(sql) ?? prepared.set(sql, prepare(sql)).get(sql
 const OLD = '192.0.2.1', NEW = '198.51.100.2', APP = 'shop', DOMAIN = 'shop.example.com';
 const iso = () => new Date().toISOString();
 const helperError = message => Object.assign(new Error(message), { remoteReported: true });
-const LOST = { gone: () => Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }), key: () => Object.assign(new Error('Handshake failed'), { hostKeyRejected: true }) };
+const LOST = { gone: () => Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }), key: () => Object.assign(new Error('Handshake failed'), { hostKeyRejected: true, level: 'handshake' }), login: () => Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' }) };
 const never = () => new Promise(() => {});
 const flush = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
@@ -60,28 +60,30 @@ function startsNew(what) {
   if (world.old.app && !world.consent) violate(`${what} while the old app runs, without a typed name`);
   world.new.live = 'up';
 }
-function effect(operation, request) {
+function effect(operation, request, part) {
   const { old: from, new: to } = world;
   switch (operation) {
     case 'move-facts': return request.role === 'source'
       ? { addresses: [OLD], ownership: { engine: { mode: 'none' }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [{ container: 'web', containerPort: 80, hostPort: 8080, hostIp: '127.0.0.1', protocol: 'tcp' }], bindPaths: ['/srv/shop'], handPlaced: [], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], nginxDirectives: [], web: 8080, maintenanceReady: true, env: [], running: ['cid-web'], volumes: [], hardening: {}, unsupported: [], unreadableMounts: [], cpuLimits: [], compose: null } }
       : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: true, account: true }, addresses: [NEW], firewall: { mailBlocking: true }, os: { id: 'debian' }, packageManager: 'apt', candidates: {}, cpuCount: 4, probe: { existingPaths: [], conflicts: {}, socketProblems: [] }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/shop' }], features: { setid: true, xattr: true } } } };
-    case 'deploy-status': return { present: to.test || !!to.live, deployed: [...(to.test ? ['test'] : []), ...(to.live ? ['live'] : [])], finalized: to.finalized };
+    case 'deploy-status': return { present: to.test || !!to.live, deployed: [...(to.test && !to.half ? ['test'] : []), ...(to.live && !to.half ? ['live'] : [])], finalized: to.finalized };
     case 'upload': return { plaintextChecksum: 'f'.repeat(64) };
-    case 'deploy-restore:test': if (to.live) throw helperError('a live copy exists'); to.test = true; break;
+    case 'deploy-restore:test': if (to.half) throw helperError('An earlier deploy of this move is incomplete'); if (to.live) throw helperError('a live copy exists'); to.test = true; to.half = !!part; break;
     case 'deploy-restore:live':
+      if (to.half) throw helperError('An earlier deploy of this move is incomplete');
+      if (to.finalized) throw helperError('This move already finished on this server');
       if (to.live) break;
       if (to.test) throw helperError('An earlier deploy of this move is incomplete');
       if (world.stale) violate('the copy went live from a final backup that is older than a restart of the old app');
-      startsNew('the live copy was started'); to.stopped = false; break;
-    case 'deploy-teardown': if (to.finalized) throw helperError('This move finished; DockNest never removes a moved app automatically.'); to.test = false; to.live = null; to.stopped = false; return { removed: true };
+      startsNew('the live copy was started'); to.stopped = false; to.half = !!part; if (part === 'error') to.live = 'down'; break;
+    case 'deploy-teardown': if (JSON.parse(row().preflight).appStopped) violate('the copy was deleted although the app runs nowhere'); if (to.finalized) throw helperError('This move finished; DockNest never removes a moved app automatically.'); to.test = false; to.live = null; to.stopped = false; to.half = false; return { removed: true };
     case 'move-test': if (!to.test) throw helperError('Not every copied container is present on this server'); return { containersHealthy: true, http: { status: 200, ok: true } };
-    case 'move-stop-target': if (to.live) to.live = 'down'; to.stopped = true; return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
-    case 'move-start-target': if (!to.live) throw helperError('The copy of this move is not on this server'); if (to.live === 'down') startsNew('the stopped copy was started again'); to.stopped = false; return { started: 1, containers: [] };
+    case 'move-stop-target': if (to.live) to.live = 'down'; if (to.test && request.withTestCopy) to.test = 'down'; to.stopped = true; return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'always' }], maintenance: true };
+    case 'move-start-target': if (!to.live || to.half) throw helperError('The copy of this move is not on this server'); if (to.live === 'down') startsNew('the stopped copy was started again'); to.stopped = false; return { started: 1, containers: [] };
     case 'move-resume-source': startsOld(); from.retired = false; return { resumed: true, running: 1 };
     case 'move-unretire-source': if (!from.retired) { if (from.unretired) return { started: 1, containers: [] }; throw helperError('DockNest has no record of the stopped old copy for this move'); } startsOld(); from.retired = false; from.unretired = true; return { started: 1, containers: [] };
     case 'move-retire-source': from.app = false; from.retired = true; return { containers: [{ id: 'cid-web', name: 'web', restartPolicy: 'always' }] };
-    case 'move-finalize-target': to.finalized = true; return { finalized: true };
+    case 'move-finalize-target': if (!to.live || to.half) throw helperError('The copy of this move is not on this server'); to.finalized = true; return { finalized: true };
     case 'move-certificate': return { status: 'issued', certName: 'docknest-x' };
     case 'move-remove-old': if (!from.retired) throw helperError('DockNest has no record of the stopped old copy for this move'); if (from.app) throw helperError('The old copy is running again, so DockNest does not remove it.'); from.removed = true; return { containers: 1, volumes: [], paths: [], dataKept: true };
     case 'cloudflare-read': return world.record;
@@ -99,8 +101,8 @@ async function perform(side, operation, request, options = {}) {
   const kind = plan && plan.index === index ? plan.kind : null;
   if (START_KINDS.has(operation)) world.startSent = true;
   if (!kind) return effect(operation, request);
-  const after = kind.endsWith('-after'), name = kind.replace('-after', '');
-  if (after) effect(operation, request);
+  const after = /-(after|half)$/.test(kind), name = kind.replace(/-(after|half)$/, '');
+  if (after) effect(operation, request, kind.endsWith('-half') ? name : null);
   if (name === 'error') { if (!host) throw Object.assign(new Error('Cloudflare refused the request.'), { status: 502 }); throw helperError('docker did not answer'); }
   if (name === 'lost') { if (host) host.dropped = true; throw LOST.gone(); }
   if (name === 'gone' || name === 'key') { host.reach = name; throw LOST[name](); }
@@ -117,7 +119,7 @@ moves.moveTransport.upload = async (server, _backup, _job) => perform(server.id 
 moves.moveTransport.remote = async (server, request, options) => {
   const side = server.id === ids.source ? 'old' : 'new', host = world[side];
   if (request.operation === 'move-lock-status') {
-    if (host.reach !== 'ok' || host.dropped) throw LOST[host.reach === 'key' ? 'key' : 'gone']();
+    if (host.reach !== 'ok' || host.dropped) throw LOST[host.reach === 'ok' ? 'gone' : host.reach]();
     if (host.busy > 0) { host.busy--; return { busy: true }; }
     return { busy: false };
   }
@@ -193,13 +195,15 @@ async function runOnce(fault, minutes = 2) {
   return calls;
 }
 const isBackup = operation => operation.endsWith('backup');
-function faultsFor(operation, first) {
+function faultsFor(operation, first, extra) {
+  if (extra) return PLAIN.has(operation) || isBackup(operation) || operation.startsWith('cloudflare') ? [] : ['error', 'gone-after'];
   if (isBackup(operation)) return JOB_KINDS.filter(kind => operation === 'final-backup' || !['recovery_required', 'gone-after'].includes(kind));
   if (operation === 'cloudflare-read') return ['error', 'crash'];
   if (operation === 'cloudflare-write') return ['error', 'error-after', 'crash', 'crash-after'];
-  if (!first) return PLAIN.has(operation) ? ['error', 'gone', 'crash'] : ['error', 'limit', 'limit-after', 'crash-after', 'gone', 'gone-after'];
+  if (!first) return PLAIN.has(operation) ? ['error', 'gone', 'crash'] : ['error', 'limit', 'limit-after', 'crash-after', 'gone', 'gone-after', ...(operation.startsWith('deploy-restore') ? ['limit-half'] : [])];
   const before = ['error', 'lost', 'limit', 'crash', 'gone', 'key'];
-  return PLAIN.has(operation) ? before : [...before, 'error-after', 'lost-after', 'limit-after', 'crash-after', 'gone-after'];
+  if (PLAIN.has(operation)) return before;
+  return [...before, 'error-after', 'lost-after', 'limit-after', 'crash-after', 'gone-after', ...(operation.startsWith('deploy-restore') ? ['error-half', 'limit-half', 'crash-half', 'gone-half'] : [])];
 }
 
 function offered(view) {
@@ -220,11 +224,37 @@ function offered(view) {
   return list;
 }
 async function press(action) {
-  try { if (action.typed) world.consent = true; await action.run(); await flush(); return null; }
+  const lost = ['gone', 'key'].includes(world.old.reach);
+  try {
+    if (action.typed) world.consent = true;
+    await action.run(); await flush();
+    if (/^finish-/.test(action.label)) world.finished = true;
+    if (/without-old-server|Forget/.test(action.label) && !lost) violate(`${action.label} was accepted while the old server answers`);
+    return null;
+  }
   catch (error) { if (action.typed) world.consent = false; if (error.status !== 409) throw error; return error; }
 }
-const PHRASES = [[/\bTry again\b/, view => view.actions.resolve.includes('retry')], [/\bUndo\b/, view => view.actions.resolve.includes('undo')], [/\bSwitch back\b/, view => view.actions.switchBack], [/Disable old copy/, view => view.actions.disableOldCopy], [/Remove old copy/, view => view.actions.removeOldCopy], [/Switch now/, view => view.state === 'waiting_switch'], [/Finish without the old server/, view => view.actions.resolve.includes('finish-without-old-server')], [/Finish without the new server/, view => view.actions.resolve.includes('finish-without-new-server')], [/Forget the old copy/, view => view.actions.forgetOldCopy], [/Review recovery/, () => !!db.prepare("SELECT 1 FROM jobs WHERE status='recovery_required'").get()]];
+const PHRASES = [[/\bTry again\b/, view => view.actions.resolve.includes('retry')], [/\bUndo\b/, view => view.actions.resolve.includes('undo')], [/\bSwitch back\b/, view => view.actions.switchBack], [/Disable old copy/, view => view.actions.disableOldCopy], [/Remove old copy/, view => view.actions.removeOldCopy], [/Switch now/, view => view.state === 'waiting_switch'], [/Finish without the old server/, view => view.actions.resolve.includes('finish-without-old-server') && view.withoutOldServer !== 'leave-stopped'], [/End move, app stays off/, view => view.withoutOldServer === 'leave-stopped'], [/Finish without the new server/, view => view.actions.resolve.includes('finish-without-new-server')], [/Forget the old copy/, view => view.actions.forgetOldCopy], [/Review recovery/, () => !!db.prepare("SELECT 1 FROM jobs WHERE status='recovery_required'").get()]];
 const checkText = (text, view) => { for (const [phrase, allowed] of PHRASES) if (phrase.test(text ?? '') && !allowed(view)) violate(`the text names an action that is not offered (${phrase.source}): ${text}`); };
+
+const CLAIMS = [[/The app already runs on new-srv|\bshop (still |now )?runs on new-srv/, () => world.new.live === 'up'], [/\bshop runs on old-srv/, () => world.old.app], [/The copy on new-srv is stopped and kept/, () => world.new.live !== 'up' && world.new.test !== true]];
+function checkWhereItRuns(view) {
+  const { state, statusLine } = view, up = world.new.live === 'up', said = (pattern, claim) => { if (!pattern.test(statusLine)) violate(`${claim}, and the move does not say so: ${state}`); };
+  for (const [phrase, holds] of CLAIMS) if (phrase.test(statusLine) && !holds()) violate(`the text says where the app runs, and it does not run there: ${statusLine}`);
+  if (['done', 'cleaned'].includes(state)) {
+    if (!up) violate(`the app does not run on the new server although the move is ${state}`);
+    if (world.old.app) said(/may start again/, 'the old app still runs');
+  }
+  if (['rolled_back', 'cancelled', 'failed'].includes(state)) {
+    if (!world.old.app) said(/does not run/, 'the app runs nowhere');
+    if (world.new.test || world.new.live) said(/the copy (on|there)/i, 'a copy is left on the new server');
+  }
+  if (state === 'switched_back') {
+    if (!world.old.app) violate('the old app does not run although the move was switched back');
+    if (up) said(/may still run there/, 'the new copy still runs');
+  }
+  if (up && ['rolled_back', 'cancelled', 'failed'].includes(state)) said(/may (still )?(run|start)/, 'the copy still runs');
+}
 
 function checkEnd() {
   if (moveActive(ids.source) || moveActive(ids.target)) violate('a finished move still blocks installs');
@@ -239,7 +269,8 @@ function checkEnd() {
   }
 }
 
-export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], faults = 2, early = true, part = 0, parts = 1 }) {
+export const SECOND_FAULT = 'the second fault leaves out: a changed host key, a refused login, a lost reply, a worker restart before the effect, an error after it, and a half-made copy except at the time limit; a third fault, an error or a lost server, is tried only after a finish without a server';
+export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], faults = 2, early = true, part = 0, parts = 1, starts = [] }) {
   globalThis.Date = ModelDate; clock = RealDate.now();
   const holder = randomUUID(); acquireLease(db, holder, { ttl: 100 * 365 * 86400000 });
   if (dnsMode === 'cloudflare') await cloudflare.connect('t'.repeat(40), 'admin');
@@ -253,16 +284,29 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
   exploring = true; ids.move = draft.id; calls = [];
   await moves.startMove(draft.id, { preflightHash: draft.preflightHash }, 'admin');
 
+  const savedState = ({ plan, move, site, world: truth, steps, jobs, backups }) => {
+    const [state, waiting_for, cancel_requested, error, switched_at, retain_until, backup_id, final_backup_id, stored] = move, [server_id, config] = site;
+    const rows = JSON.parse(fresh.text), [row] = rows.site_moves, siteRow = rows.sites.find(item => item.id === ids.site), at = '{now}';
+    rows.site_moves = [{ ...row, state, waiting_for, cancel_requested, error, switched_at, retain_until, backup_id, final_backup_id, preflight: JSON.stringify({ ...stored, ...plan }), created_at: at, updated_at: at }];
+    rows.site_move_steps = steps.map(([step, attempt, state, started_at, finished_at, resources, result]) => ({ move_id: row.id, step, attempt, state, started_at, finished_at, resources, result }));
+    rows.jobs = jobs.map(([id, type, status, started_at, details]) => ({ id, site_id: ids.site, type, status, stage: status, created_at: at, started_at, finished_at: null, error: null, details }));
+    rows.backups = backups.map(([id, job_id]) => ({ id, site_id: ids.site, job_id, captured_at: at, path: join(directory, 'saved.enc'), size: 2048, checksum: 'b'.repeat(64), manifest: '{}', pinned: 0, verified: 1, created_at: at }));
+    Object.assign(siteRow, { server_id, config });
+    const known = { move: row.id, site: ids.site, source: ids.source, target: ids.target, now: iso(), later: new Date(clock + 7 * 86400000).toISOString() }, fill = new Map();
+    const text = JSON.stringify(rows).replace(/\{(\w+)\}/g, (whole, name) => known[name] ?? (/^id\d+$/.test(name) ? fill.get(name) ?? fill.set(name, randomUUID()).get(name) : whole));
+    restore({ text, moveId: row.id, world: JSON.stringify(truth), clock });
+  };
   const nodes = new Map(), problems = new Map(), started = performance.now();
   let transitions = 0;
   const report = (text, node, last) => { const known = problems.get(text); const path = [...pathOf(node), ...(last ? [last] : [])]; if (!known || known.length > path.length) problems.set(text, path); };
-  const pathOf = node => { const path = []; for (let at = node; at?.parent; at = at.parent) path.unshift(`${at.via} -> ${at.brief}`); return path; };
-  const queues = Array.from({ length: faults + 1 }, () => []), settled = new Set();
+  const pathOf = node => { const path = []; for (let at = node; at && (at.parent || starts.length); at = at.parent) path.unshift(`${at.via} -> ${at.brief}`); return path; };
+  const queues = Array.from({ length: faults + 2 }, () => []), settled = new Set();
   const add = (parent, via, used) => {
     transitions++;
     const view = moves.moveView(ids.move);
     checkText(view.statusLine, view); if (view.state === 'needs_attention' || view.state === 'done') checkText(view.error, view);
     const terminal = TERMINAL_STATES.includes(view.engineState);
+    checkWhereItRuns(view);
     if (terminal) checkEnd();
     if (violation) { report(violation, parent, `${via} -> ${brief()}`); violation = null; return null; }
     const key = fingerprint(), known = nodes.get(key);
@@ -272,16 +316,18 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
     nodes.set(key, node); queues[used].push(node);
     return node;
   };
-  const mine = node => !node.used || createHash('sha1').update(node.key).digest()[0] % parts === part;
+  const mine = node => !!starts.length || !node.used || createHash('sha1').update(node.key).digest()[0] % parts === part;
   const link = (node, child) => { if (child && child !== node) node.next.add(child); };
   const quiesce = async () => { let still = 0, last = fingerprint(); for (let round = 0; round < 40 && still < 3; round++) { await runOnce(null, still ? 31 : 2); const next = fingerprint(); still = next === last ? still + 1 : 0; last = next; } };
 
-  add(null, 'start', 0);
+  const fresh = snapshot(); if (!starts.length) add(null, 'start', 0);
+  for (const [index, start] of starts.entries()) { savedState(start); add(null, `saved state ${index}`, 0); }
+
   for (const queue of queues) for (const node of queue) {
     if (node.terminal || node.expanded) continue;
     node.expanded = true;
     restore(node.state);
-    const inject = node.used < faults && mine(node) && (early || !!db.prepare("SELECT 1 FROM site_move_steps WHERE step='final_sync' AND attempt>0").get());
+    const inject = node.used < faults + (world.finished ? 1 : 0) && mine(node) && (early || !!db.prepare("SELECT 1 FROM site_move_steps WHERE step='final_sync' AND attempt>0").get());
     const locked = db.prepare("SELECT id FROM jobs WHERE status='recovery_required'").get(), reached = { old: world.old.reach, new: world.new.reach }, dns = world.dns;
     let operations = [...await runOnce(null)];
     link(node, add(node, `run (${operations.join(', ') || 'tick'})`, node.used));
@@ -289,7 +335,7 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
       if (minutes > 31 && !['waiting_dns', 'done'].includes(node.view.state)) break;
       restore(node.state); await runOnce(null, minutes); link(node, add(node, `after ${minutes} minutes`, node.used));
     }
-    if (inject) for (const [index, operation] of operations.entries()) for (const kind of faultsFor(operation, !node.used)) {
+    if (inject) for (const [index, operation] of operations.entries()) for (const kind of faultsFor(operation, !node.used, node.used >= faults)) {
       restore(node.state); await runOnce({ index: isBackup(operation) ? 0 : index, kind });
       add(node, `${operation} ${kind}`, node.used + 1);
     }
@@ -317,7 +363,7 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
     if (locked && reached.old === 'ok') { restore(node.state); startsOld(); delete world.startSent; db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(locked.id); link(node, add(node, 'Review recovery on the Jobs page', node.used)); }
     for (const side of ['old', 'new']) {
       if (reached[side] !== 'ok') { restore(node.state); world[side].reach = 'ok'; add(node, `the ${side} server returns`, node.used); }
-      else if (inject && !operations.length) for (const reach of ['gone', 'key']) { restore(node.state); world[side].reach = reach; add(node, `the ${side} server is lost (${reach})`, node.used + 1); }
+      else if (inject && node.used < faults && !operations.length) for (const reach of node.used ? ['gone', 'key'] : ['gone', 'key', 'login']) { restore(node.state); world[side].reach = reach; add(node, `the ${side} server is lost (${reach})`, node.used + 1); }
     }
   }
   const before = new Map(), ends = [];
@@ -325,8 +371,13 @@ export async function exploreMoves({ dnsMode = 'manual', domains = [DOMAIN], fau
   const reaches = new Set(ends);
   for (const node of ends) for (const parent of before.get(node) ?? []) if (!reaches.has(parent)) { reaches.add(parent); ends.push(parent); }
   let stuck = 0;
-  for (const node of nodes.values()) if (!reaches.has(node)) { const at = JSON.parse(node.state.world); if (at.old.reach !== 'ok' && at.new.reach !== 'ok') continue; stuck++; report(`no offered action ends this state: ${node.view.engineState}, offered: ${offered(node.view).map(item => item.label).join(', ') || 'nothing'}`, node); }
+  for (const node of nodes.values()) if (!reaches.has(node)) { const at = JSON.parse(node.state.world); if ((at.old.reach !== 'ok' && at.new.reach !== 'ok') || at.old.reach === 'login' || at.new.reach === 'login') continue; stuck++; report(`no offered action ends this state: ${node.view.engineState}, offered: ${offered(node.view).map(item => item.label).join(', ') || 'nothing'}`, node); }
   exploring = false; globalThis.Date = RealDate;
   return { states: nodes.size, transitions, ended: [...nodes.values()].filter(node => node.terminal).length, stuck, seconds: (performance.now() - started) / 1000, problems: [...problems].sort((a, b) => a[1].length - b[1].length) };
+}
+export async function exploreSavedMoves(mode, options) {
+  const { plans, values, states } = JSON.parse(await readFile(new URL('./fixtures/moves-3.0.11.json', import.meta.url), 'utf8'));
+  const starts = states[mode].map(([move, site, truth, steps, jobs, backups]) => ({ plan: plans[mode], move: values[move], site: values[site], world: values[truth], steps: steps.map(at => values[at]), jobs: jobs.map(at => values[at]), backups: backups.map(at => values[at]) }));
+  return exploreMoves({ ...(mode === 'none' ? { domains: [] } : { dnsMode: mode }), faults: 0, starts, ...options });
 }
 export const describe = ({ problems, states, transitions }) => `${problems.length} problems in ${states} states and ${transitions} transitions. Shortest paths first:\n\n` + problems.slice(0, 12).map(([text, path]) => `${text}\n  ${path.join('\n  ')}`).join('\n\n');

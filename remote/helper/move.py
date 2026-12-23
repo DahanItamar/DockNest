@@ -947,7 +947,8 @@ def move_retire_source(req):
             docker('update','--restart=no',c['Id'])
     atomic_json(record,result);emit(result=result)
 def move_finalize_target(req):
-    mid=move_id(req);d,_=move_state(mid,create=True)
+    mid=move_id(req);d,state=move_state(mid)
+    if not state['deployed'].get('live'):raise ValueError('The copy of this move is not on this server')
     atomic_json(d/'finalized',{'at':time.time()});emit(result={'finalized':True})
 def move_certificate(req):
     mid=move_id(req);d,state=move_state(mid)
@@ -969,7 +970,7 @@ def move_stop_target(req):
         flag=move_path(n['maintenanceDirectory'],own=True)/'enabled'
         if flag.is_symlink():raise ValueError('Maintenance flag cannot be a symbolic link')
         flag.touch(mode=0o644)
-    ids=docker('ps','-aq',*LIVE_COPY(mid)).decode().split()
+    ids=docker('ps','-aq',*LIVE_COPY(mid)[:2 if req.get('withTestCopy') else 4]).decode().split()
     cs=inspect(ids) if ids else []
     if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
     result={'containers':[saved.get(c['Id']) or {'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':(c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no','running':bool(c['State'].get('Running'))} for c in cs],'maintenance':bool(n)}
@@ -985,8 +986,8 @@ def move_start_target(req):
     if not records:emit(result={'started':0});return
     stopped=list(saved_containers(*records).values());present=set(docker('ps','-aq','--no-trunc',*LIVE_COPY(mid)).decode().split())
     if any(c['id'] not in present for c in stopped):raise ValueError('A container of the copy is missing on this server')
-    restore_policies({'containers':stopped});was={c['name'] for c in stopped if c.get('running')}
-    running=[name for name in live.get('running') or [] if name in was]
+    restore_policies({'containers':stopped});was={c['name']:c['id'] for c in stopped if c.get('running')}
+    running=[was[name] for name in live.get('running') or [] if name in was]
     if running:restart_services(running)
     n=json.loads((d/'nginx.json').read_text()) if (d/'nginx.json').is_file() else None
     if n:(move_path(n['maintenanceDirectory'],own=True)/'enabled').unlink(missing_ok=True)

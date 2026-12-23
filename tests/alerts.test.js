@@ -276,10 +276,10 @@ test('the detector reads backups, moves, updates and disk without replaying hist
   db.prepare("UPDATE site_moves SET updated_at='2026-01-01T12:00:00.000Z' WHERE id=?").run(waiting);
   assert.equal(detect.detectJobsAndMoves('2026-01-01T13:00:00.000Z'), 0, 'a touched row in the same state does not alert again');
   db.exec('DELETE FROM alert_outbox');
-  move('completed', null, '2026-01-01T13:01:00.000Z', { oldCopyRunning: true }); move('cancelled', null, '2026-01-01T13:02:00.000Z', { copyLeft: true }); move('rolled_back', null, '2026-01-01T13:03:00.000Z', { appStopped: true, copyLeft: true });
+  move('completed', null, '2026-01-01T13:01:00.000Z', { oldCopyRunning: true }); move('cancelled', null, '2026-01-01T13:02:00.000Z', { copyLeft: true }); move('rolled_back', null, '2026-01-01T13:03:00.000Z', { appStopped: true, copyLeft: true }); move('rolled_back', null, '2026-01-01T13:03:30.000Z', { appStopped: true });
   move('cancelled', null, '2026-01-01T13:04:00.000Z'); move('switched_back', null, '2026-01-01T13:05:00.000Z', { copyLeft: false });
-  assert.equal(detect.detectJobsAndMoves('2026-01-01T13:06:00.000Z'), 3, 'a cancelled or switched back move alerts only when something is left behind');
-  assert.deepEqual(db.prepare('SELECT message FROM alert_outbox ORDER BY rowid').all().map(row => row.message), ['Move finished: shop.example.com now runs on new-srv. The old copy on web-box was not stopped and may start again.', 'Move ended: shop.example.com runs on web-box. The copy on new-srv was not removed and may still run there.', 'Move ended: shop.example.com does not run. DockNest could not start it on web-box. Open DockNest for details.']);
+  assert.equal(detect.detectJobsAndMoves('2026-01-01T13:06:00.000Z'), 4, 'a cancelled or switched back move alerts only when something is left behind');
+  assert.deepEqual(db.prepare('SELECT message FROM alert_outbox ORDER BY rowid').all().map(row => row.message), ['Move finished: shop.example.com now runs on new-srv. The old copy on web-box was not stopped and may start again.', 'Move ended: shop.example.com runs on web-box. The copy on new-srv was not removed and may still run there.', 'Move ended: shop.example.com does not run. DockNest could not start it on web-box. The copy on new-srv was not removed. Open DockNest for details.', 'Move ended: shop.example.com does not run. DockNest could not start it on web-box. Open DockNest for details.']);
   db.exec('DELETE FROM alert_outbox');
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 2 * 1024 ** 3 }), srv);
   db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify({ freeBytes: 500 * 1024 ** 3 }), target);
