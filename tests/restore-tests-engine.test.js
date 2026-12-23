@@ -25,7 +25,10 @@ const at = () => new Date(now).toISOString();
 const calls = [];
 let answers = {};
 const name = request => request.operation + (request.phase ? ':' + request.phase : '');
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const NEEDS_LIMITS = ['restore-test-check', 'restore-test-run:restore'];
 rt.testTransport.remote = async (server, request, options = {}) => {
+  if (!UUID.test(request.testId) || (NEEDS_LIMITS.includes(name(request)) && !(Number.isInteger(request.limits?.memoryMb) && request.limits.cpus >= 0.5)) || (request.operation === 'restore-test-prepare' && !Number.isFinite(request.deadline))) throw Object.assign(new Error('Invalid restore test request'), { remoteReported: true });
   calls.push({ server: server.name, request, options });
   if (options.signal?.aborted) throw Object.assign(new Error('DockNest stopped waiting for this step.'), { aborted: true });
   if (answers[name(request)]) return answers[name(request)](request, options);

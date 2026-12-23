@@ -6,6 +6,31 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Undoing a move after the old app was stopped now starts the old app again. Until now that step always failed, so the app stayed offline until someone started it by hand.
+- When starting an app on its new server fails, DockNest first stops the new copy, then starts the old app, then removes the copy. An unrelated job or problem on the new server no longer keeps the app offline. If the copy was never started, the old app starts at once.
+- If DockNest cannot confirm that the new copy is stopped, it no longer starts the old app by itself. The move needs your attention, and Undo asks for the app name, because both copies could then run at the same time and send mail or run scheduled jobs. DockNest removes the copy as soon as the new server answers.
+- An app without a domain counts as moved once its copy runs on the new server: if finishing the move then fails, you get Switch back instead of an Undo that left both copies running. The move dialog now also shows Switch back when a move needs attention after the switch.
+- Finish without the old server, which the guide already described, is now in the move dialog, with Disable old copy for when that server is back.
+- A move whose new server is gone for good no longer waits for ever and blocks new moves and installs. Finish without the new server ends it once the old app runs, asks for the app name and names the containers and folders to remove by hand if that server returns.
+- Trying a move again after its undo ran into the time limit now continues the undo. Before, it could start the new copy from an older final backup while the old app was running. The message also names the step that took too long.
+- Switch back works when the new server is gone: it asks for the app name, warns that the copy there may still run, and starts the old app. A name you type allows one start only; after a failed start DockNest asks again.
+- If the old server is lost in the middle of a move, End move, app stays off ends an undo that cannot start the app there, and Finish without the old server starts the new copy again when a Switch back cannot go on. Both are offered only when the old server does not answer.
+- Ending a move with the app off never deletes the copy on the new server, because it may hold the newest data. DockNest stops it, keeps it and names its containers and folders, so you can start or remove it yourself.
+- A move of an app is no longer marked done when its copy is not on the new server any more. The move says that the app does not run and offers Switch back.
+- A server that answers but refuses the login, or a stored key that cannot be read, no longer counts as gone. DockNest asks you to test the connection instead of offering to finish without that server.
+- Cancel after Try again now also removes a test copy that a timed-out step left on the new server.
+- The warning that an old copy may start again stays until you disable or forget that copy, also after 7 days and after a stopped Switch back.
+- Moves that were already stuck before this update can be ended, and their messages name only buttons that are offered.
+- A new server that was installed again (its host key changed) no longer blocks a move for good. DockNest never accepts the new key by itself.
+- Forget the old copy: when the old server of a finished move is gone for good, an administrator can end the wait for it, so the app can be moved again. It deletes nothing and names what may be left there.
+- A move whose new server is lost while the test copy is made stops trying after 30 minutes, and Cancel ends it at once.
+- Move alerts say when an old or new copy was left behind, or when the app does not run after a move was ended.
+- The move dialog keeps following a finished move while its old copy is being disabled or removed, and shows why that failed.
+- Switch back checks that the old server answers before it stops the new copy, and gives the old app its restart settings back even when the move had stopped halfway through turning them off.
+- While a move has the app stopped, no other app starts work on either server, so the start on the new server no longer waits for someone else's backup. The final copy stops the app only when both servers are free.
+- Time spent waiting in the queue no longer counts as time a move step takes. A move whose copy cannot start for more than 6 hours ends and withdraws that copy, and Cancel withdraws it too, so it can no longer stop the app later.
+- While a Safe Edit applies and checks a change, no other app, install or launch starts work on that server, so a change that does not come up is rolled back without waiting for another backup.
+- Saving app settings is refused with a clear message when the app got a job, started to move or was changed while DockNest was still checking the new paths.
 - A backup disk or storage that is away for a short time no longer turns good backups into Unverified. Only a file that is really missing or has a different size does, and a different size is read twice before it counts. When a storage reports another wrong size at every reading, the Storage page asks for a check. Backups an earlier release marked this way are read and verified again in quiet moments on local folders and SFTP. For S3 and cloud drives, where downloads may cost money, the Storage page shows how many need a check and offers Check now.
 - A scheduled backup no longer waits until a long copy or storage check has finished. The copy or check pauses for it, up to three times.
 - When the database is locked while DockNest checks the schedule or confirms that it is the only worker, it starts nothing new, waits a moment and tries again. Only three failures in a row restart the worker, after the running jobs have finished. Before, one failure was enough.
