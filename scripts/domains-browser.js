@@ -53,6 +53,7 @@ async function open(theme,width,scenario={}){
   if(path==='/moves'&&q.method()==='POST'){calls.push({method:'POST',path});return r.fulfill({json:{id:'mv1',siteId:SHOP,targetServerId:'s2',ok:true,verdict:'ready-with-notes',estimateSeconds:180,downtimeSeconds:30,undoDays:7,preflightHash:'h',blockers:[],
    warnings:[{id:'domains',text:'3 domains stop working until DNS points to Server 2: shop.example.invalid, www.shop.example.invalid, wiki.example.invalid.',advanced:false},{id:'domains',text:'cdn.example.invalid reaches Shop through the proxy on Server 1. The move does not change that proxy, so point it to Server 2 after the move.',advanced:false}],advanced:{ports:[],nginx:null,envKeys:[],dns:{mode:'manual',record:null,cloudflareAvailable:false},tests:{},checks:[]}}})}
   if(/^\/moves/.test(path)&&q.method()==='GET')return r.fulfill({json:{moves:[]}});
+  if(path==='/map-groups'&&q.method()==='GET')return r.fulfill({json:{groups:[],max:50}});
   return r.fallback();
  });
  await page.addInitScript(t=>localStorage.setItem('docknest-theme',t),theme);
