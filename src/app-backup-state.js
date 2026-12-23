@@ -28,7 +28,7 @@ function goodBackups(backups) {
   return good;
 }
 
-const openLocks = () => new Map(db.prepare("SELECT site_id AS siteId,id,MAX(created_at||id) AS key FROM jobs WHERE status='recovery_required' GROUP BY site_id").all().map(row => [row.siteId, row.id]));
+const openLocks = () => new Map(db.prepare("SELECT site_id AS siteId,id,MAX(created_at||id) AS key FROM jobs WHERE status='recovery_required' AND type NOT IN ('site-move','restore-test') GROUP BY site_id").all().map(row => [row.siteId, row.id]));
 
 function newestFailures() {
   const found = new Map();
