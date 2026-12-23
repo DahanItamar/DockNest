@@ -1,4 +1,5 @@
 import { maintenanceDesign } from './maintenance-design.js';
+import { cleanHtmlPage, ownHtmlPage } from './maintenance-html.js';
 import { cssVariables, maintenancePalette } from './maintenance-colors.js';
 import { maintenanceLook } from './maintenance-look.js';
 import { FONTS, LOOK_HEADINGS, blocksBody, blocksCss } from './maintenance-blocks.js';
@@ -109,11 +110,16 @@ function statusText(address) {
   return full.length <= 48 ? full : url.host;
 }
 const RELOAD = "<script>const here=location.href;let busy=0;function openAgain(){busy=performance.now()+120000;if(here.includes('#'))history.replaceState(null,'','?'+Date.now());location.replace(here);setTimeout(()=>history.replaceState(null,'',here),100)}setInterval(async()=>{try{const response=await fetch(here,{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});if(response.status<502&&performance.now()>=busy)openAgain()}catch{}},15000+Math.random()*5000)</script>";
+const POLICY = "default-src 'none'; script-src 'sha256-1/J7PbRXbhz/ZEpui9qKwHmC9QRwQUiY2d4f+jVUYIs='; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'";
+const MARKER = '<meta name="dbm-maintenance" content="dbm-maintenance-v1">';
+function readHtml(html) {
+  try { return html && cleanHtmlPage(html).page; } catch { return null; }
+}
 
 const inOwnOrder = text => text.split(OWN_ORDER).map((part, at) => (at % 2 ? `<bdi dir="ltr">${escape(part)}</bdi>` : escape(part))).join('');
 const STRING = '<svg class="string" viewBox="0 0 200 56" aria-hidden="true"><path d="M8 56 100 8l92 48" fill="none" stroke="var(--muted)" stroke-width="3"/><circle cx="100" cy="8" r="7" fill="var(--text)"/></svg>';
 const NO_ROBOTO = Object.freeze(['letter', 'terminal']);
-export function renderMaintenancePage(value, { font = FONT_PATH, logo, interactive = true, look: wantedLook = null, picture = null, pictureData } = {}) {
+export function renderMaintenancePage(value, { font = FONT_PATH, logo, interactive = true, look: wantedLook = null, picture = null, pictureData, html = null } = {}) {
   const design = maintenanceDesign(value), look = maintenanceLook(wantedLook), { labels, dir } = pageWriting(design), words = LABELS[labels];
   const fontUrl = FONT.test(font) ? font : FONT_PATH, logoUrl = design.logo ? logo ?? PICTURE_PATH + design.logo : '', pictureUrl = picture ? pictureData ?? PICTURE_PATH + picture : '';
   const own = text => { const writing = writingOf(text) ?? { lang: labels, dir }; return `dir="${writing.dir}"${writing.lang === labels ? '' : ` lang="${writing.lang}"`}`; };
@@ -134,7 +140,17 @@ export function renderMaintenancePage(value, { font = FONT_PATH, logo, interacti
     design.statusUrl && ['status', `<a href="${escape(design.statusUrl)}" dir="ltr" target="_blank" rel="noopener noreferrer">${escape(statusText(design.statusUrl))}</a>`],
   ].filter(Boolean);
   const contact = ways.length ? `<dl class="contact">${ways.map(([way, link]) => `<div><dt>${design.template === 'business' && !look ? ICONS[way] : ''}${words[way]}</dt><dd>${link}</dd></div>`).join('')}</dl>` : '';
-  const powered = '<p lang="en"><a class="powered" href="https://github.com/DahanItamar/DockNest" target="_blank" rel="noopener">Powered by DockNest</a></p>', thanks = `<p${fixed}>${words.thanks}</p>`;
+  const notice = kind => `<a class="${kind}" href="https://github.com/DahanItamar/DockNest" target="_blank" rel="noopener">Powered by DockNest</a>`, ownPage = readHtml(html);
+  if (ownPage) return ownHtmlPage(ownPage, {
+    lang: labels, dir, title: design.title, marker: MARKER, policy: POLICY, script: interactive ? RELOAD : '', notice: notice('docknest-link'),
+    fills: {
+      title: () => written(design.title), message: () => design.message.split('\n').map(written).join('<br>'), business: () => escape(design.businessName),
+      logo: () => (PICTURE_ADDRESS.test(logoUrl) ? `<img class="docknest-logo" src="${logoUrl}" alt="${design.businessName ? '' : words.logo}">` : ''),
+      contact: inLink => ways.map(([way, link]) => `${words[way]}: ${inLink ? escape(design[way === 'status' ? 'statusUrl' : way]) : link}`).join('<br>'),
+      retry: inLink => (interactive && !inLink ? `<a class="docknest-retry" href="">${words.retry}</a>` : `<span class="docknest-retry">${words.retry}</span>`),
+    },
+  });
+  const powered = `<p lang="en">${notice('powered')}</p>`, thanks = `<p${fixed}>${words.thanks}</p>`;
   const footer = (inside, closing = thanks) => `<footer>${inside}<div class="last">${closing}${powered}</div></footer>`;
   const signed = design.businessName ? `<p class="signed"><span${fixed}>${words.signed}</span><b ${own(design.businessName)}>${escape(design.businessName)}</b></p>` : '';
   const themes = {
@@ -156,7 +172,7 @@ export function renderMaintenancePage(value, { font = FONT_PATH, logo, interacti
     BASE_CSS, look ? blocksCss(design, look, PICTURE_ADDRESS.test(pictureUrl) ? pictureUrl : null) : THEME_CSS[design.template],
     body.includes(DRAWING) && DRAWING_CSS, '@media(prefers-reduced-motion:reduce){*{animation:none!important}}',
   ].filter(Boolean).join('\n');
-  return `<!doctype html><html lang="${labels}" dir="${dir}"><head><meta charset="utf-8"><meta name="dbm-maintenance" content="dbm-maintenance-v1"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(design.title)}</title>
+  return `<!doctype html><html lang="${labels}" dir="${dir}"><head><meta charset="utf-8">${MARKER}<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(design.title)}</title>
 <style>
 ${css}
 </style></head><body class="${look ? 'own' : design.template}">

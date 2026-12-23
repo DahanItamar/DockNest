@@ -13,7 +13,7 @@ export function pageParts(siteId) {
 export async function pageOf({ design, custom }) {
   const font = dataUrl('font/woff2', await readFile(new URL('../../dist/fonts/Roboto-Latin.woff2', import.meta.url)));
   const logo = pictureUrl(design.logo), pictureData = pictureUrl(custom?.picture);
-  const page = Buffer.from(renderMaintenancePage({ ...design, logo: logo && design.logo }, { font, logo, look: custom?.look, picture: pictureData && custom.picture, pictureData }));
+  const page = Buffer.from(renderMaintenancePage({ ...design, logo: logo && design.logo }, { font, logo, look: custom?.look, html: custom?.html, picture: pictureData && custom.picture, pictureData }));
   if (page.length > PAGE_BYTES) throw new Error('The maintenance page is too large. Use a smaller logo or a shorter message.');
   return page;
 }
