@@ -4,6 +4,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.12] - 2026-12-24
+
 ### Added
 
 - Maintenance can end by itself: give it a time limit (5 minutes to 24 hours) when you turn it on. DockNest opens the app only when it is healthy; a one-time container that had finished before you turned maintenance on does not count. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
