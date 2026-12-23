@@ -193,6 +193,10 @@ async function reverify(page){const d=page.getByRole('dialog');await d.getByLabe
 async function trapped(page){
  for(let i=0;i<8;i++){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('dialog')),true,'focus trapped');}
 }
+async function resize(page,width,height){
+ await page.setViewportSize({width,height});
+ await page.waitForFunction(w=>innerWidth===w&&!!document.querySelector('.map-list')===matchMedia('(max-width:767px)').matches,width);
+}
 async function moveFlow(page,scheme){
  Object.assign(mock,{previews:[],starts:[],cancels:[],continues:[],switchBacks:0,removals:[],resolves:[],tokens:[],cfSaved:false,askRemove:false,listMoves:[],needReauth:false,reauths:0,siteMoving:false,forceAnyway:false,phase:'running',blockA:false,changeOnce:false,dnsWrong:false,needNginx:false,jobStatus:'running',installs:[]});
  const save=page.getByRole('button',{name:'Save changes'});
@@ -392,10 +396,10 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Switch back'}).waitFor({timeout:6000});
  assert.equal(await d.getByRole('button',{name:'Undo'}).count(),0,'no Undo after the switch');
  await shot(page,scheme,'1440-8d-old-gone');
- await page.setViewportSize({width:390,height:844});
+ await resize(page,390,844);
  assert.equal(await d.evaluate(node=>[...node.querySelectorAll('button')].every(button=>{const box=button.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&button.scrollWidth<=button.clientWidth+1})),true,'every button fits on a phone');
  await shot(page,scheme,'390-8d-old-gone');
- await page.setViewportSize({width:1440,height:1500});
+ await resize(page,1440,1500);
  await d.getByRole('button',{name:'Finish without the old server'}).click();
  await d.getByRole('heading',{name:'Finish without office-box?'}).waitFor();
  await d.getByText('The old copy on office-box is not stopped and may start again when that server returns.',{exact:false}).waitFor();
@@ -459,7 +463,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');assert.equal(await stayOff.isEnabled(),true);
  assert.equal(await stayOff.evaluate(node=>{const text=document.createRange();text.selectNodeContents(node);return node.getBoundingClientRect().width-text.getBoundingClientRect().width>=24}),true,'the button is wide enough for its text');
  await shot(page,scheme,'1440-8j-finish-app-down');
- await page.setViewportSize({width:390,height:844});await page.locator('.map-list').waitFor({state:'attached'});await shot(page,scheme,'390-8j-finish-app-down');await page.setViewportSize({width:1440,height:1500});
+ await resize(page,390,844);await shot(page,scheme,'390-8j-finish-app-down');await resize(page,1440,1500);
  await d.getByRole('heading',{name:'shop.example.com needs your attention'}).waitFor();
  mock.appDown=false;mock.appStopped=true;mock.removalWaits=true;mock.phase='rolling_back';
  await d.getByRole('button',{name:'Finish without the new server'}).click({timeout:6000});
@@ -468,8 +472,8 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  mock.appDown=false;mock.oldGone=true;mock.phase='done';
  await d.getByRole('button',{name:'Forget the old copy'}).waitFor({timeout:6000});
  for(const width of [360,320,390]){
-  await page.setViewportSize({width,height:844});
-  await d.getByRole('button',{name:'Disable old copy'}).waitFor({timeout:6000});
+  await resize(page,width,844);
+  await d.getByRole('button',{name:'Disable old copy'}).waitFor();
   const cut=await d.locator('.map-dialog-foot').evaluate(foot=>{const edge=foot.getBoundingClientRect();return [...foot.querySelectorAll('button')].filter(b=>{const box=b.getBoundingClientRect();return b.scrollWidth>b.clientWidth||box.left<edge.left||box.right>edge.right||box.height<44}).map(b=>b.textContent)});
   assert.deepEqual(cut,[],`every button of the finished move fits at ${width}px`);
   await shot(page,scheme,`${width}-8k-old-copy-runs`);
@@ -477,7 +481,7 @@ mock.siteMoving=true;await dragSite(page,SHOP,'zeta-Srv');await save.click();
  await d.getByRole('button',{name:'Forget the old copy'}).click();
  await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
  await shot(page,scheme,'390-8k-forget');
- await page.setViewportSize({width:1440,height:1500});
+ await resize(page,1440,1500);
  await d.getByRole('button',{name:'Forget the old copy'}).click();
  await d.getByRole('heading',{name:'Forget the old copy?'}).waitFor();
  await d.getByText('shop-web, shop-db').waitFor();
