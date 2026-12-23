@@ -27,7 +27,7 @@ impactRoutes.get('/impact', operators, checkLimit, async (req, res) => {
   if (kind === 'storage' && !admin) return fail(res, 403, 'Administrator access required.', 'ADMIN_REQUIRED');
   let view;
   try { view = await (kind === 'server' ? serverImpact(id) : storageImpact(id)); }
-  catch (error) { console.error(`The check of what depends on a ${kind} failed: ${error.code ?? error.name}`); return fail(res, 500, 'This could not be checked.', 'CHECK_FAILED'); }
+  catch (error) { console.error(`The "If this goes down" check failed: ${error.code ?? error.name}`); return fail(res, 500, 'This could not be checked.', 'CHECK_FAILED'); }
   if (!view) return fail(res, 404, 'This was removed.', 'NOT_FOUND');
   res.json(admin ? view : operatorView(view));
 });

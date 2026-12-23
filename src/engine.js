@@ -18,6 +18,7 @@ import { markLimitsDirty, limitsSet } from './storage-limit.js';
 import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, adoption, failureCode } from './maintenance/state.js';
+import { restoreOutcome } from './restore-outcome.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
 import { recordDiscoveredLinks } from './server-links.js';
@@ -120,7 +121,7 @@ const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table
 export function movingSite(siteId){if(!movesTable())return null;return db.prepare("SELECT id,state FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned','completed','retention_expired')").get(siteId)||null;}
 export function requireNotMoving(siteId,actor=''){const move=movingSite(siteId);if(move&&actor!=='move:'+move.id)throw Object.assign(new Error('This app is being moved. Wait for the move to finish or cancel it first.'),{status:409,code:'SITE_MOVING'});requireNotEditing(siteId,actor);}
 const editsTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_edits'").get();
-export function editingSite(siteId){if(!editsTable())return null;return db.prepare('SELECT id,state FROM site_edits WHERE site_id=? AND result IS NULL').get(siteId)||null;}
+export function editingSite(siteId){if(!editsTable())return null;return db.prepare('SELECT id,state,server_id FROM site_edits WHERE site_id=? AND result IS NULL').get(siteId)||null;}
 export function requireNotEditing(siteId,actor=''){const edit=editingSite(siteId);if(edit&&actor!=='edit:'+edit.id)throw Object.assign(new Error('This app is being changed by a Safe Edit. Wait for it to finish first.'),{status:409,code:'SITE_EDITING',publicCode:'SITE_EDITING'});}
 const requireNoDeploymentHold=()=>requireNoHold(db);
 export function enqueueBackup(siteId,actor='scheduler',extra={},{within=null}={}){
@@ -576,6 +577,7 @@ export async function executeJob(job){
   manifest.deliveryMode=direct?'direct':'staged';
   {const recorded=manifestRuntime(result.manifest,site.config?.runtime);if(recorded.error)throw new Error(recorded.error);Object.assign(manifest,recorded);}
   manifest.consistency=result.manifest.consistency;manifest.backupPlan=plan;
+  {const automaticRestore=restoreOutcome(result.manifest.automaticRestore);if(automaticRestore)manifest.automaticRestore=automaticRestore;}
   if(result.manifest.backupScope)manifest.backupScope=result.manifest.backupScope;
   if(result.manifest.excludedPaths)manifest.excludedPaths=result.manifest.excludedPaths;
   if(result.manifest.restoreReferences)manifest.restoreReferences=result.manifest.restoreReferences;

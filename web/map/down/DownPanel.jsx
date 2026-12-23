@@ -27,7 +27,7 @@ function RestoreOrder({order,rows,admin}){
   {orderNotes(order.links,admin).map(note=><p key={note} className="map-caption map-down-text">{note}</p>)}
   <ol className="map-down-steps">{order.steps.map(step=><li key={step[0]}>
    {step.length>1&&<span className="map-caption">Restore together</span>}
-   {step.map(id=><span key={id}>{name(id)}{order.needs.filter(need=>need.siteId===id).map(need=><span key={need.lostId} className="map-caption warn">Needs {name(need.lostId)}, which would be lost.</span>)}</span>)}
+   {step.map(id=><span key={id}>{name(id)}{order.needs.filter(need=>need.siteId===id).map(need=><span key={need.needsId} className="map-caption warn">Needs {name(need.needsId)}, which {need.lost?'would be lost':'DockNest cannot restore'}.</span>)}</span>)}
   </li>)}</ol>
   {order.blocked.length>0&&<><p className="map-caption map-down-text">Cannot be restored</p><ul className="map-plain">{order.blocked.map(id=><li key={id}>{name(id)}</li>)}</ul></>}
  </section>;

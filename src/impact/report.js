@@ -5,8 +5,8 @@ import { isRemoteFile } from '../storage.js';
 import { defaultTargetId, effectiveMainTargetId } from '../site-storage.js';
 import { recoveryBySite, recoverySummary } from '../restore-tests/views.js';
 import { readPlaces, dockPlace, placeOnMachine, placeBesideStorage } from './places.js';
-import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, pacer, plainId, HIDDEN } from './survivors.js';
-import { linkFacts, restoreOrder } from './order.js';
+import { readApps, readBackups, newestSurvivor, keepsFileIn, usesStorage, agingRule, lastTest, keyMissing, refusals, REFUSED, pacer, plainId, HIDDEN } from './survivors.js';
+import { linkFacts, restoreOrder, rootCauses } from './order.js';
 
 const RESULTS = ['lost', 'atRisk', 'unknown', 'recoverable'];
 const tally = apps => Object.fromEntries(RESULTS.map(result => [result, apps.filter(app => app.result === result).length]));
@@ -52,15 +52,17 @@ async function assess(app, { backups, destinations, known, pause, kit, isOld, re
   const lists = survivor.targets.map(targetIds => { const clean = targetIds.filter(targetId => !troubles(targetId).length); return clean.length ? clean : targetIds; });
   const whole = lists[0].filter(targetId => lists.every(targetIds => targetIds.includes(targetId))), shown = whole.length ? whole : [...new Set(lists.map(([first]) => first))];
   const kept = { ...row, backup: { id: backup.id, capturedAt: backup.capturedAt, places: shown.map(targetId => ({ targetId: plainId(targetId), name: destinationOf(targetId).name })) } };
-  if (place !== 'safe') return { ...kept, result: 'unknown', reason: place === 'unknown' ? 'place' : 'unchecked', why: known.get(shown[0]).why ?? null };
-  if (kit && kit.view.state !== 'safe') return { ...kept, result: 'unknown', reason: 'kit' };
+  const { refused, unrecorded } = refusals(app, survivor, lostServers);
+  if (place !== 'safe') return { ...kept, risks: refused, result: 'unknown', reason: place === 'unknown' ? 'place' : 'unchecked', why: known.get(shown[0]).why ?? null };
+  if (kit && kit.view.state !== 'safe') return { ...kept, risks: refused, result: 'unknown', reason: 'kit' };
+  if (unrecorded) return { ...kept, result: 'unknown', reason: 'unrecorded' };
   const troubled = new Map(lists.filter(targetIds => targetIds.every(targetId => troubles(targetId).length)).flatMap(([targetId]) => troubles(targetId).map(code => (code === 'same_machine' ? [code, { code }] : [code + targetId, { code, name: destinationOf(targetId).name }]))));
   const risks = [
-    ...refusals(app, survivor, lostServers),
+    ...refused,
     test.state === 'never' && { code: 'never_tested' }, test.state === 'failed' && { code: 'test_failed' },
     isOld(app.id, backup.capturedAt) && { code: 'old' }, keyMissing(app.id, survivor.members) && { code: 'key_missing' },
     ...(unowned?.get(app.id) ?? []).map(name => ({ code: 'unowned', name })), ...troubled.values(),
-    app.moving && { code: 'moving' }, ...(kit?.risks ?? []),
+    ...(kit?.risks ?? []),
   ].filter(Boolean);
   return { ...kept, result: risks.length ? 'atRisk' : 'recoverable', reason: 'kept', risks };
 }
@@ -70,12 +72,13 @@ async function assessAll(apps, facts, options) {
   return found;
 }
 
-function withLostNeeds(apps, needs) {
-  const lost = new Map(apps.filter(app => app.result === 'lost').map(app => [app.siteId, app.name]));
-  return apps.map(app => {
-    const missing = app.reason === 'kept' ? [...(needs.get(app.siteId) ?? [])].filter(siteId => lost.has(siteId)) : [];
-    return missing.length ? { ...app, result: 'atRisk', risks: [...missing.map(siteId => ({ code: 'needs_lost', name: lost.get(siteId) })), ...app.risks] } : app;
-  });
+function withNeeds(apps, links) {
+  const causes = new Map(apps.filter(app => app.result === 'lost' || app.risks.some(risk => REFUSED.has(risk.code))).map(app => [app.siteId, { name: app.name, lost: app.result === 'lost' }]));
+  const needs = apps.filter(app => app.result !== 'lost').flatMap(({ siteId }) => rootCauses(siteId, links, causes).map(needsId => ({ siteId, needsId, lost: causes.get(needsId).lost })));
+  return { needs, apps: apps.map(app => {
+    const risks = app.reason === 'kept' ? needs.filter(need => need.siteId === app.siteId).map(need => ({ code: need.lost ? 'needs_lost' : 'needs_refused', name: causes.get(need.needsId).name })) : [];
+    return risks.length ? { ...app, result: 'atRisk', risks: [...risks, ...app.risks] } : app;
+  }) };
 }
 
 async function common() {
@@ -92,7 +95,7 @@ export async function serverImpact(serverId) {
   const dock = dockPlace(facts, machine), known = placesOf(destinations, destination => placeOnMachine(destination, machine, facts)), placeOf = targetId => known.get(targetId).place;
   const kit = dock.place === 'elsewhere' ? null : kitState(destinations, placeOf, dock.place), links = linkFacts(machine.ids, active), gone = goneIn(known);
   const here = app => app.serverIds.some(id => machine.ids.includes(id)), options = { known, kit, unowned: links.unowned, lostServers: machine.ids };
-  const own = active.filter(here), apps = withLostNeeds(await assessAll(own, facts, { ...options, lostServer: true }), links.needs), results = new Map(apps.map(app => [app.siteId, app.result]));
+  const own = active.filter(here), { needs, apps } = withNeeds(await assessAll(own, facts, { ...options, lostServer: true }), links.needs), results = new Map(apps.map(app => [app.siteId, app.result]));
   const elsewhere = active.filter(app => !here(app)), kept = new Set();
   let unsure = 0;
   for (const app of elsewhere) {
@@ -103,7 +106,7 @@ export async function serverImpact(serverId) {
   return {
     scope: { kind: 'server', id: serverId }, computedAt: new Date().toISOString(), dockNest: dock.place, dockNestWhy: dock.why ?? null, kit: kit?.view ?? null, onServerId: null, main: null, counts: tally(apps),
     apps: worstFirst(apps), others: worstFirst(others), unsureOthers: unsure, removedApps: facts.archived.filter(here).length,
-    order: own.length ? restoreOrder(own.map(app => ({ id: app.id, name: app.name, result: results.get(app.id) })), links) : null,
+    order: own.length ? { ...restoreOrder(own.map(app => ({ id: app.id, name: app.name, result: results.get(app.id) })), links), needs } : null,
   };
 }
 

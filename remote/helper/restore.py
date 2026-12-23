@@ -1,7 +1,7 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    atomic_json, complete_recovery, docker, emit, extra_capabilities, hardening_args, inspect, mount_field, run, verify_hardening)
+    RestoreRefused, atomic_json, complete_recovery, docker, emit, extra_capabilities, hardening, hardening_args, inspect, mount_field, run, verify_hardening)
 from .paths import (
     RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table)
 from .databases import (
@@ -186,23 +186,38 @@ def network_peers(containers):
         if len(found)==1:peers[i]=found[0]
     return peers
 def restore_network_plan(containers,isolated=False):
-    if not 1<=len(containers)<=30:raise ValueError('Restore requires 1 to 30 containers')
+    if not 1<=len(containers)<=30:raise RestoreRefused('container_count','Restore requires 1 to 30 containers')
     peers=network_peers(containers) if isolated else {}
     plans=[]
     for index,c in enumerate(containers):
         hc=c['HostConfig'];mode=hc.get('NetworkMode','')
-        if hc.get('Privileged') or hc.get('Devices') or extra_capabilities(hc.get('CapAdd')) or hc.get('PidMode')=='host' or hc.get('IpcMode')=='host' or mode=='host' or (mode.startswith('container:') and index not in peers):raise ValueError('Host privileges or shared namespace networking cannot be restored automatically')
+        if hc.get('Privileged') or hc.get('Devices') or extra_capabilities(hc.get('CapAdd')) or hc.get('PidMode')=='host' or hc.get('IpcMode')=='host' or mode=='host' or (mode.startswith('container:') and index not in peers):raise RestoreRefused('shared_network' if mode.startswith('container:') else 'host_access','Host privileges or shared namespace networking cannot be restored automatically')
         networks={}
         for name,n in c.get('NetworkSettings',{}).get('Networks',{}).items():
             if name=='none':continue
-            if name=='host' or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',str(name)):raise ValueError('Host privileges or shared namespace networking cannot be restored automatically')
-            if n.get('IPAMConfig') and not isolated:raise ValueError('Static IP assignments require a reviewed offline restore')
+            if name=='host' or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',str(name)):raise RestoreRefused('networks','Host privileges or shared namespace networking cannot be restored automatically')
+            if n.get('IPAMConfig') and not isolated:raise RestoreRefused('fixed_ip','Static IP assignments require a reviewed offline restore')
             aliases=list(dict.fromkeys([c['Name'].lstrip('/'),c.get('Config',{}).get('Hostname','')]+(n.get('Aliases') or [])))
-            if any(not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}',alias) for alias in aliases if alias):raise ValueError('Unsupported network alias requires offline restore')
+            if any(not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}',alias) for alias in aliases if alias):raise RestoreRefused('networks','Unsupported network alias requires offline restore')
             networks[name]=[alias for alias in aliases if alias]
         plans.append(networks if len(containers)>1 else {})
-    if len({name for networks in plans for name in networks})>30:raise ValueError('Too many restore networks')
+    if len({name for networks in plans for name in networks})>30:raise RestoreRefused('networks','Too many restore networks')
     return plans
+def refuse_missing_profile(c,security):
+    if security['apparmor'] not in (None,'unconfined','docker-default') or any(re.match('seccomp[=:]/',option) for option in c['HostConfig'].get('SecurityOpt') or []):raise RestoreRefused('profile','A new server needs the security profile of this app first')
+def automatic_restore(containers):
+    try:
+        restore_network_plan(containers);sources=set()
+        for c in containers:
+            security=hardening(c);refuse_missing_profile(c,security)
+            if rootless_hardening_problem(current_runtime(),security):return 'security'
+            for m in c['Mounts']:
+                key=(m.get('Type'),m.get('Source'))
+                if key not in sources:refuse_overlap(sources,m['Source']);sources.add(key)
+                mount_field('src',posixpath.basename(m['Source']));mount_field('dst',m['Destination'])
+    except RestoreRefused as error:return error.code
+    except Exception:return 'other'
+    return 'accepted'
 
 EXTERNAL_RESTORE_ROOT=pathlib.Path('/var/lib/docker-backup-manager/external-restore')
 
@@ -325,15 +340,17 @@ def image_archives(unpacked):
 def extract_archives(archive,destination):
     if isinstance(archive,list):return chain_extract(archive,destination)
     return safe_extract(archive,destination)
-class MountLayoutError(ValueError):
+class MountLayoutError(RestoreRefused):
     def __init__(self,kind):
-        super().__init__('Overlapping mount paths require offline restore' if kind=='overlap' else 'Mount archive must have exactly one source entry');self.kind=kind
+        super().__init__('folders','Overlapping mount paths require offline restore' if kind=='overlap' else 'Mount archive must have exactly one source entry');self.kind=kind
+def refuse_overlap(sources,source):
+    for _,existing in sources:
+        a,b=os.path.normpath(existing),os.path.normpath(source)
+        if os.path.commonpath([a,b]) in [a,b]:raise MountLayoutError('overlap')
 def extract_mount(unpacked,i,j,m,sources,root):
     key=(m.get('Type'),m.get('Source'))
     if key not in sources:
-        for _,existing in sources:
-            a,b=os.path.normpath(existing),os.path.normpath(m['Source'])
-            if os.path.commonpath([a,b]) in [a,b]:raise MountLayoutError('overlap')
+        refuse_overlap(sources,m['Source'])
         directory=root/('data-%d-%d'%(i,j))
         extract_archives(mount_archive(unpacked,i,j),directory)
         entries=list(directory.iterdir())

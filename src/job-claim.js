@@ -35,4 +35,5 @@ export const CLAIMABLE_MAINTENANCE_SQL=`SELECT j.* FROM jobs j WHERE j.status='m
  AND NOT EXISTS(SELECT 1 FROM server_installs i WHERE i.status='running' AND i.server_id=${SITE_SERVER}) AND NOT ${CLEANUP_HELD(`COALESCE(${SITE_SERVER},'')`)} ORDER BY j.created_at LIMIT 1`;
 export const claimableJobExists=()=>Boolean(db.prepare(CLAIMABLE_JOB_SQL).get());
 export const jobClaimable=jobId=>Boolean(db.prepare(`SELECT 1 FROM jobs j WHERE j.id=? AND ${READY}`).get(jobId));
+export const siteJobHeld=siteId=>Boolean(db.prepare(`SELECT 1 FROM jobs j WHERE j.site_id=? AND j.status='queued' AND ${HELD('j')}`).get(siteId));
 export const jobNeedsRecovery=jobId=>Boolean(db.prepare(`SELECT 1 FROM jobs j WHERE j.id=? AND ${OWN_RECOVERY('j')}`).get(jobId));

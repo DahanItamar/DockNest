@@ -24,10 +24,10 @@ const listed=new Map(sites().map(item=>[item.id,item]));
 export const row=(key,result,reason,{hours=4,places=[s3],risks=[],test='passed',stale=false,why=null,name,serverId='a'}={})=>({siteId:ids[key]??key,name:name??listed.get(ids[key]).name,serverId:listed.get(ids[key])?.serverId??serverId,why,result,reason,risks,backup:hours===null?null:{id:'bk',capturedAt:ago(hours),places},test:{state:test,at:test==='never'?null:ago(72)},recovery:test==='passed'?{...recovery,stale}:null});
 const answer=(kind,id,rows,extra={})=>({scope:{kind,id},computedAt:new Date().toISOString(),dockNest:'elsewhere',dockNestWhy:null,kit:null,onServerId:null,main:null,counts:Object.fromEntries(['recoverable','atRisk','lost','unknown'].map(result=>[result,rows.filter(item=>item.result===result).length])),apps:rows,others:[],unsureOthers:0,order:null,removedApps:0,...extra});
 const lost=[row('ledger','lost','never',{hours:null,test:'never'}),row('orders','lost','all_gone',{hours:null})];
-const order=(extra={})=>({steps:[[ids.shopDb],[ids.shop],[ids.wiki,ids.photos],[ids.hebrew]],blocked:[ids.orders,ids.ledger],links:'ok',needs:[{siteId:ids.hebrew,lostId:ids.ledger}],...extra});
+const order=(extra={})=>({steps:[[ids.shopDb],[ids.shop],[ids.wiki,ids.photos],[ids.hebrew]],blocked:[ids.orders,ids.ledger],links:'ok',needs:[{siteId:ids.hebrew,needsId:ids.ledger,lost:true},{siteId:ids.hebrew,needsId:ids.shopDb,lost:false}],...extra});
 const middle=[
- row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'never_tested'}]}),
- row('hebrew','atRisk','kept',{hours:8,test:'failed',risks:[{code:'needs_lost',name:'Ledger'},{code:'test_failed'},{code:'unowned',name:'redis-cache'}]}),
+ row('shopDb','atRisk','kept',{hours:5,test:'never',risks:[{code:'fixed_ip'},{code:'never_tested'}]}),
+ row('hebrew','atRisk','kept',{hours:8,test:'failed',risks:[{code:'needs_lost',name:'Ledger'},{code:'needs_refused',name:'Shop DB'},{code:'test_failed'},{code:'unowned',name:'redis-cache'}]}),
  row('photos','unknown','place',{places:[nas],why:'network'}),row('shop','recoverable','kept'),row('wiki','recoverable','kept',{hours:2,stale:true})];
 const every=(reason,places)=>['shopDb','hebrew','photos','shop','wiki'].map(key=>row(key,'unknown',reason,{places,why:reason==='place'?'scan':null}));
 

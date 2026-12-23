@@ -5,6 +5,8 @@ import { targetIdOfPath, effectiveMainTargetId, siteCopyTargets } from '../site-
 import { isRemoteFile } from '../storage.js';
 import { linkOf, verifyChainLinks } from '../incremental.js';
 import { editingSite, needsExternalStorage, recoveryJobs } from '../engine.js';
+import { siteJobHeld } from '../job-claim.js';
+import { RESTORE_REFUSALS, restoreOutcome } from '../restore-outcome.js';
 import { neverRestores } from '../runtime.js';
 import { loadSteps } from '../moves/engine.js';
 import { isMoving, wentLive } from '../moves/state.js';
@@ -151,15 +153,20 @@ export function keyMissing(siteId, members) {
   return !keys.every(holdsKey);
 }
 
-const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
+export const REFUSED = new Set(['locked_lost', 'locked', 'waiting', 'editing_lost', 'editing', 'external_storage', 'unsupported', 'moving', ...RESTORE_REFUSALS]);
+const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime','$.automaticRestore') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
 export function refusals(app, { backup, members }, lostServers) {
-  const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime] = JSON.parse(found), locks = recoveryJobs(app.id);
-  return [
+  const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime, recorded] = JSON.parse(found), locks = recoveryJobs(app.id), edit = editingSite(app.id), outcome = restoreOutcome(recorded);
+  const refused = [
     locks.length > 0 && (locks.some(lock => lostServers.includes(lock.targetServerId ?? app.serverId)) ? 'locked_lost' : 'locked'),
-    editingSite(app.id) && 'editing',
+    siteJobHeld(app.id) && 'waiting',
+    edit && (lostServers.includes(edit.server_id) ? 'editing_lost' : 'editing'),
     needsExternalStorage({ excludedPaths, backupPlan: { coverage: { excludedPaths: planned } } }) && 'external_storage',
     neverRestores(runtime, { containers: containers ?? 0, chainLength: members.length }) && 'unsupported',
+    app.moving && 'moving',
+    outcome !== 'accepted' && outcome,
   ].filter(Boolean).map(code => ({ code }));
+  return { refused, unrecorded: !outcome && !refused.length };
 }
 
 export const usesStorage = (siteId, targetIds) => targetIds.has(effectiveMainTargetId(siteId)) || siteCopyTargets(siteId).some(copy => targetIds.has(copy.target_id));
