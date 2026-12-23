@@ -5,7 +5,6 @@ import { mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { writeHelperBundle } from '../src/helper-bundle.js';
-import { maintenanceDefaultText } from '../shared/maintenance-design.js';
 import { renderMaintenancePage } from '../shared/maintenance-page.js';
 
 const exec = promisify(execFile);
@@ -143,7 +142,7 @@ try {
   await run('exec',hosts[0],'sh','-c',"printf 'static-snapshot' > "+staticRoot+"/index.html; printf 'asset-snapshot' > "+staticRoot+"/assets/logo.txt; chmod 640 "+staticRoot+"/assets/logo.txt");
   const staticConfig=join(directory,'static.conf');await writeFile(staticConfig,staticDefinition);await run('cp',staticConfig,hosts[0]+':/etc/nginx/conf.d/static.conf');
   await writeFile(proxyFile,'events {}\nhttp {\ninclude /etc/nginx/conf.d/*.conf;\n'+proxy+'\n}\n');
-  const visitorPage=Buffer.from(renderMaintenancePage({...maintenanceDefaultText.he,template:'business',mode:'auto',businessName:'מאפיית הנמל',logo:'a'.repeat(64),email:'hello@example.com',phone:'+1 555 0100',statusUrl:'https://status.example.com'},{font:'data:font/woff2;base64,'+(await readFile('public/fonts/Roboto-Latin.woff2')).toString('base64'),logo:'data:image/png;base64,'+randomBytes(102400).toString('base64')}));
+  const visitorPage=Buffer.from(renderMaintenancePage({template:'business',mode:'auto',businessName:'Harbor Lane Bakery',logo:'a'.repeat(64),email:'hello@example.com',phone:'+1 555 0100',statusUrl:'https://status.example.com'},{font:'data:font/woff2;base64,'+(await readFile('public/fonts/Roboto-Latin.woff2')).toString('base64'),logo:'data:image/png;base64,'+randomBytes(102400).toString('base64')}));
   await remote(servers[0],{operation:'deploy-maintenance',config:cfg,html:visitorPage.toString('base64')});
   await run('cp',proxyFile,hosts[0]+':/etc/nginx/nginx.conf');
   await run('exec',hosts[0],'nginx','-t','-c','/etc/nginx/nginx.conf');

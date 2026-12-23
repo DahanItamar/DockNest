@@ -21,7 +21,7 @@ const designSchema = z.object({
   title: written(maintenanceLine, MAINTENANCE_LIMITS.title, 1),
   message: written(maintenanceBlock, MAINTENANCE_LIMITS.message, 1).refine(text => text.split('\n').length <= MAINTENANCE_LIMITS.lines, `Use at most ${MAINTENANCE_LIMITS.lines} lines.`),
   color: z.string('Choose a color.').regex(/^#[0-9a-fA-F]{6}$/, 'Choose a color.').transform(color => color.toUpperCase()),
-  template: choice('template', 'Choose a theme.'), custom: z.string('Choose a design again.').regex(CUSTOM_ID, 'Choose a design again.').nullable(), mode: choice('mode', 'Choose Light, Dark or Match device.'), typeScale: choice('typeScale', 'Choose a heading style.'), language: choice('language', 'Choose a language.'),
+  template: choice('template', 'Choose a theme.'), custom: z.string('Choose a design again.').regex(CUSTOM_ID, 'Choose a design again.').nullable(), mode: choice('mode', 'Choose Light, Dark or Match device.'), typeScale: choice('typeScale', 'Choose a heading style.'),
   businessName: written(maintenanceLine, MAINTENANCE_LIMITS.businessName),
   logo: z.string('Add the logo again.').regex(/^[0-9a-f]{64}$/, 'Add the logo again.').nullable(), logoPlate: choice('logoPlate', 'Choose a background for the logo.'),
   email: contact(maintenanceEmail, 'Enter an email address, like info@example.com.'),

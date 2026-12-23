@@ -57,6 +57,7 @@ const STARTING_LOOKS = Object.freeze({
   terminal: () => start({ layout: 'side', card: 'solid', font: 'typewriter', background: { type: 'color', color: '#0D1117' } }, 'art'),
   split: () => start({ layout: 'columns', width: 'wide' }),
   minimal: () => start({ button: 'link' }, 'status', 'art', 'closing'),
+  ticket: () => start({ layout: 'columns', width: 'wide', card: 'solid', corners: 'round' }),
 });
 export const startingLook = theme => STARTING_LOOKS[theme]();
 

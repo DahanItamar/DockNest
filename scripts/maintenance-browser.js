@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {MAINTENANCE_THEMES,maintenanceDefaults,maintenanceDefaultText} from '../shared/maintenance-design.js';
+import {MAINTENANCE_THEMES,maintenanceDefaults} from '../shared/maintenance-design.js';
 import {BACKGROUND_CHOICES,LOOK_CHOICES,MAINTENANCE_BLOCKS,startingLook} from '../shared/maintenance-look.js';
 import {renderMaintenancePage} from '../shared/maintenance-page.js';
 import {cleanLogo} from '../src/maintenance/logo.js';
@@ -71,15 +71,14 @@ try{
   }
   return lines;
  });
- const texts={en:{...maintenanceDefaultText.en,businessName:'Harbor Lane Bakery'},he:{...maintenanceDefaultText.he,businessName:'מאפיית הנמל'}};
- for(const template of MAINTENANCE_THEMES)for(const mode of ['light','dark'])for(const language of ['en','he'])for(const plain of [false,true])for(const [width,height]of [[1280,800],[768,1024],[390,844],[320,640]]){
-  const label=[template,mode,language,plain?'plain':'full',width].join(' ');
-  await visitor.setViewportSize({width,height});await show({...texts[language],template,mode,...(plain?{businessName:''}:{...contact,logo:'a'.repeat(64)})});
+ const businessName='Harbor Lane Bakery';
+ for(const template of MAINTENANCE_THEMES)for(const mode of ['light','dark'])for(const plain of [false,true])for(const [width,height]of [[1280,800],[768,1024],[390,844],[320,640]]){
+  const label=[template,mode,plain?'plain':'full',width].join(' ');
+  await visitor.setViewportSize({width,height});await show({template,mode,...(plain?{}:{...contact,businessName,logo:'a'.repeat(64)})});
   await fits(label);assert.deepEqual(await loneWord(),[],'No single word on the last line: '+label);
-  const place=await visitor.evaluate(()=>{const box=name=>document.querySelector(name)?.getBoundingClientRect().toJSON();const thanks=document.querySelector('.last').getBoundingClientRect(),link=box('.powered');return {contact:box('.contact'),thanks:thanks.top,link,width:innerWidth,picture:document.querySelector('.logo img')?.naturalWidth}});
+  const place=await visitor.evaluate(()=>{const box=name=>document.querySelector(name)?.getBoundingClientRect().toJSON();const thanks=document.querySelector('.last').getBoundingClientRect();return {contact:box('.contact'),thanks:thanks.top,picture:document.querySelector('.logo img')?.naturalWidth}});
   if(width===1280||width===390)assert.deepEqual((await new AxeBuilder({page:visitor}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.map(found=>found.id+' '+found.nodes[0].target),[],label);
   if(!plain){assert.ok(place.picture>0,'The logo shows: '+label);assert.ok(place.thanks-place.contact.bottom>=8,'The last line keeps away from the contact details: '+label)}
-  if(width===1280&&language==='he'&&!['centered','minimal'].includes(template))assert.ok(place.link.left<place.width/3,'Powered by DockNest is at the far left in Hebrew: '+label);
  }
  const unusual={
   title:{title:'We are moving the whole shop, the kitchen and the booking system to a new home this weekend, and everything will be back online on Monday at nine'},
@@ -89,15 +88,15 @@ try{
   mixed:{title:'האתר Example Shop בתחזוקה',message:'אנחנו משדרגים.\nWe are upgrading. Back at 16:00.'},
   contact:{email:'a.very.long.address.for.the.whole.front.desk.team@reservations.harbor.example.com',statusUrl:'https://status.example.com/harbor-lane-bakery/incidents/2026/december/upgrade'},
  };
- for(const template of MAINTENANCE_THEMES)for(const [name,design]of Object.entries(unusual))for(const width of [1280,320]){await visitor.setViewportSize({width,height:700});await show({...contact,logo:'a'.repeat(64),...design,template});await fits([template,name,width].join(' '));if(name==='title'||name==='message')assert.deepEqual(await loneWord(),[],template+' '+name+' '+width)}
- for(const template of MAINTENANCE_THEMES)for(const [mode,width,height]of [['light',1440,900],['dark',390,844]]){await visitor.setViewportSize({width,height});await show({...texts.en,...contact,template,mode});await visitor.screenshot({path:'docs/design/maintenance-system/visitor-'+template+'-'+mode+'.png',fullPage:true})}
+ for(const template of MAINTENANCE_THEMES)for(const [name,design]of Object.entries(unusual))for(const width of [1280,320]){await visitor.setViewportSize({width,height:700});await show({...contact,logo:'a'.repeat(64),...design,template});await fits([template,name,width].join(' '));if(name==='mixed')assert.deepEqual(await visitor.evaluate(()=>[...document.querySelectorAll('h1,.message>span')].map(line=>getComputedStyle(line).direction)),['rtl','rtl','ltr'],'Typed text runs in its own direction: '+template);if(name==='title'||name==='message')assert.deepEqual(await loneWord(),[],template+' '+name+' '+width)}
+ for(const template of MAINTENANCE_THEMES)for(const [mode,width,height]of [['light',1440,900],['dark',390,844]]){await visitor.setViewportSize({width,height});await show({businessName,...contact,template,mode});await visitor.screenshot({path:'docs/design/maintenance-system/visitor-'+template+'-'+mode+'.png',fullPage:true})}
  const pictureData=await visitor.evaluate(()=>{const canvas=document.createElement('canvas'),draw=canvas.getContext('2d');canvas.width=640;canvas.height=400;for(let at=0;at<1000;at++){draw.fillStyle='hsl('+at*47%360+' 90% '+at*31%100+'%)';draw.fillRect(at%40*16,Math.floor(at/40)*16,16,16)}return canvas.toDataURL('image/jpeg',.8)});
  const backgrounds=[{type:'plain'},{type:'color',color:'accent'},{type:'color',color:'#FFFF00'},...BACKGROUND_CHOICES.direction.map(direction=>({type:'gradient',from:'#FF0000',to:'#00FF00',direction})),...BACKGROUND_CHOICES.shade.map(shade=>({type:'picture',focus:'center',shade,strength:60}))],turn=(list,at)=>list[at%list.length];
  const looks=LOOK_CHOICES.layout.flatMap((layout,row)=>LOOK_CHOICES.card.map((card,column)=>{const at=row*3+column;return {layout,card,width:turn(LOOK_CHOICES.width,at+row),corners:turn(LOOK_CHOICES.corners,at+row),font:turn(LOOK_CHOICES.font,at),size:turn(LOOK_CHOICES.size,at+column),button:turn(LOOK_CHOICES.button,at+row),background:turn(backgrounds,at),blocks:(at%2?MAINTENANCE_BLOCKS.toReversed():MAINTENANCE_BLOCKS).map(id=>({id,shown:true}))}}));
  const showLook=(look,design)=>show({...contact,logo:'a'.repeat(64),...design},{look,...(look.background.type==='picture'?{picture:'b'.repeat(64),pictureData}:{})});
- for(const look of [...looks,...MAINTENANCE_THEMES.map(startingLook)])for(const [mode,language]of [['light','en'],['dark','he']])for(const [width,height]of [[1280,800],[768,1024],[390,844],[320,640]]){
-  const label=['own look',JSON.stringify(look),mode,language,width].join(' ');
-  await visitor.setViewportSize({width,height});await showLook(look,{...texts[language],mode});await fits(label);assert.deepEqual(await loneWord(),[],'No single word on the last line: '+label);
+ for(const look of [...looks,...MAINTENANCE_THEMES.map(startingLook)])for(const mode of ['light','dark'])for(const [width,height]of [[1280,800],[768,1024],[390,844],[320,640]]){
+  const label=['own look',JSON.stringify(look),mode,width].join(' ');
+  await visitor.setViewportSize({width,height});await showLook(look,{businessName,mode});await fits(label);assert.deepEqual(await loneWord(),[],'No single word on the last line: '+label);
   if(width===1280||width===390)assert.deepEqual((await new AxeBuilder({page:visitor}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.map(found=>found.id+' '+found.nodes[0].target),[],label);
   assert.equal(await visitor.evaluate(()=>getComputedStyle(document.body).backgroundImage.includes('url(')),look.background.type==='picture',label);
   const boxes=await visitor.evaluate(()=>[...document.querySelectorAll('.copy>*,.columns>.picture,.last')].map(part=>part.getBoundingClientRect()).map(({left,top,right,bottom})=>({left,top,right,bottom})));
@@ -142,5 +141,5 @@ try{
   }finally{await tab.context().close();shop.closeAllConnections();await new Promise(done=>shop.close(done))}
  }
  assert.deepEqual(errors,[]);
- console.log('Maintenance studio passed: real desktop/phone canvas, live copy, draft preservation, reset, persisted layout/theme/type, eight visitor designs in light and dark, designs of your own on every kind of background, English and Hebrew at four widths, unusual texts, unchanged logo pixels, automatic reload, forms never sent twice, existing deployment and confirmation requests.');
+ console.log('Maintenance studio passed: real desktop/phone canvas, live copy, draft preservation, reset, persisted layout/theme/type, nine visitor designs in light and dark, designs of your own on every kind of background, four widths, unusual texts, unchanged logo pixels, automatic reload, forms never sent twice, existing deployment and confirmation requests.');
 }finally{await browser.close()}

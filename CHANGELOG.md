@@ -8,7 +8,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 - Maintenance can end by itself: give it a time limit (5 minutes to 24 hours, through the API for now) when you turn it on. DockNest opens the app only when it is healthy; a one-time container that had finished before you turned maintenance on does not count. When it is not, the page stays up, you get one alert, and DockNest tries again for about two hours. Without a limit it stays on until you turn it off.
 - DockNest can put the maintenance page on all apps with one request, shows the result per app and can repeat only the ones that failed (through the API for now).
-- Eight designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split and Quiet.
+- Nine designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split, Quiet and Ticket.
 - Designs of your own for the maintenance page, up to 50: choose layout, card, corners, font, sizes, button and background (a color, a gradient or a picture), and put the parts in your order. The text stays easy to read on every color and picture. Changing a design shows every app that uses it as having an old design until you publish again. Deleting one returns its apps to the design it started from.
 - Administrators can import an HTML page as a maintenance design. DockNest rebuilds it without scripts, forms and anything from other servers, and lists what was removed. Outside styles, web fonts and SVG drawings are lost, and the words of the page are not checked.
 - When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them (through the API for now). The history names who did it.
@@ -17,7 +17,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Changed
 
 - The maintenance page visitors see is redrawn: clearer text, colors that are always easy to read, and a layout that fits phones and long texts. A design you saved keeps your words, color and layout. Pages already on your servers stay as they are until you deploy them again.
-- When title and message are in Hebrew, the whole maintenance page is in Hebrew and runs right to left. Other right-to-left text is aligned correctly too.
+- A title, message or business name written in a right-to-left script is shown in its own direction on the maintenance page.
 
 ### Fixed
 

@@ -124,5 +124,5 @@ try {
   await reader.evaluate(html => { window.hits = []; const frame = document.createElement('iframe'); frame.setAttribute('sandbox', ''); frame.srcdoc = html; document.body.append(frame); return new Promise(done => { frame.onload = done; }); }, renderMaintenancePage(maintenanceDefaults, { html: kept, interactive: false }) + `<script>${hit}</script>`);
   assert.deepEqual(await reader.evaluate(() => [window.hits, document.querySelector('iframe').contentDocument]), [[], null], 'the preview runs nothing and cannot be reached');
   assert.deepEqual(errors, []);
-  console.log(`HTML import passed: ${attacks.length} attacks (${dangerous} work without protection), policy alone, cleaner alone and both; ${fuzzed.length} random pages keep their exact structure (seed ${seed0}); DockNest's notice cannot be covered or hidden; Hebrew, encodings, 390 px, accessibility, return to the app, sandboxed preview.`);
+  console.log(`HTML import passed: ${attacks.length} attacks (${dangerous} work without protection), policy alone, cleaner alone and both; ${fuzzed.length} random pages keep their exact structure (seed ${seed0}); DockNest's notice cannot be covered or hidden; right-to-left pages, encodings, 390 px, accessibility, return to the app, sandboxed preview.`);
 } finally { await browser.close(); site.closeAllConnections(); site.close(); }

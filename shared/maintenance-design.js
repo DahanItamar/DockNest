@@ -2,16 +2,13 @@ import { cleanLine, cleanBlock } from './plain-text.js';
 
 export const MAINTENANCE_GALLERY = Object.freeze([
   ['business', 'Notice', 'A card and a contact box'], ['bold', 'Poster', 'Huge words on your color'], ['centered', 'Door sign', 'A sign hung on the door'], ['letter', 'Letter', 'A short note from you'],
-  ['status', 'Status board', 'What is paused'], ['terminal', 'Terminal', 'For developer tools'], ['split', 'Split', 'Words beside a drawing'], ['minimal', 'Quiet', 'Only your words'],
+  ['status', 'Status board', 'What is paused'], ['terminal', 'Terminal', 'For developer tools'], ['split', 'Split', 'Words beside a drawing'], ['minimal', 'Quiet', 'Only your words'], ['ticket', 'Ticket', 'A stub to come back with'],
 ].map(([id, name, note]) => Object.freeze({ id, name, note })));
 export const MAINTENANCE_THEMES = Object.freeze(MAINTENANCE_GALLERY.map(theme => theme.id));
 export const MAINTENANCE_LIMITS = Object.freeze({ title: 150, message: 1000, lines: 20, businessName: 80, email: 254, phone: 40, statusUrl: 300 });
-export const maintenanceDefaultText = Object.freeze({
-  en: Object.freeze({ title: "We'll be back soon", message: "We're doing some maintenance. Please check back shortly." }),
-  he: Object.freeze({ title: 'נחזור בקרוב', message: 'האתר נמצא כרגע בתחזוקה. אפשר לנסות שוב בעוד זמן קצר.' }),
-});
-export const maintenanceDefaults = Object.freeze({ ...maintenanceDefaultText.en, color: '#5E35B1', template: 'split', custom: null, mode: 'light', typeScale: 'balanced', language: 'auto', businessName: '', logo: null, logoPlate: 'auto', email: '', phone: '', statusUrl: '' });
-export const MAINTENANCE_CHOICES = Object.freeze({ template: MAINTENANCE_THEMES, mode: ['light', 'dark', 'auto'], typeScale: ['balanced', 'bold'], language: ['auto', 'en', 'he'], logoPlate: ['auto', 'light', 'dark'] });
+export const maintenanceDefaultText = Object.freeze({ title: "We'll be back soon", message: "We're doing some maintenance. Please check back shortly." });
+export const maintenanceDefaults = Object.freeze({ ...maintenanceDefaultText, color: '#5E35B1', template: 'split', custom: null, mode: 'light', typeScale: 'balanced', businessName: '', logo: null, logoPlate: 'auto', email: '', phone: '', statusUrl: '' });
+export const MAINTENANCE_CHOICES = Object.freeze({ template: MAINTENANCE_THEMES, mode: ['light', 'dark', 'auto'], typeScale: ['balanced', 'bold'], logoPlate: ['auto', 'light', 'dark'] });
 const LAYOUT_THEMES = Object.freeze({ studio: 'split', editorial: 'centered', compact: 'minimal' });
 const THEME_LAYOUTS = Object.freeze({ split: 'studio', centered: 'editorial' });
 
@@ -53,7 +50,7 @@ export function maintenanceDesign(value) {
   return {
     title: text('title', maintenanceLine, MAINTENANCE_LIMITS.title), message: text('message', maintenanceBlock, MAINTENANCE_LIMITS.message),
     color: /^#[0-9a-f]{6}$/i.test(onlyText(source.color)) ? source.color.toUpperCase() : d.color,
-    template: choice('template'), custom: CUSTOM_ID.test(onlyText(given.custom)) ? given.custom : null, mode: choice('mode'), typeScale: choice('typeScale'), language: choice('language'),
+    template: choice('template'), custom: CUSTOM_ID.test(onlyText(given.custom)) ? given.custom : null, mode: choice('mode'), typeScale: choice('typeScale'),
     businessName: cut(maintenanceLine(onlyText(given.businessName)), MAINTENANCE_LIMITS.businessName),
     logo: /^[0-9a-f]{64}$/.test(onlyText(given.logo)) ? given.logo : null, logoPlate: choice('logoPlate'),
     email: maintenanceEmail(onlyText(given.email)) ?? '', phone: maintenancePhone(onlyText(given.phone)) ?? '', statusUrl: maintenanceStatusUrl(onlyText(given.statusUrl)) ?? '',
