@@ -37,4 +37,3 @@ test('the saved design is found by its place and a new own design starts unsaved
   const created = draftReducer(emptyDraft, { type: 'create', key: 'app/a', from: saved });
   assert.equal(viewDraft(created, 'app/a', null).dirty, true);
 });
-

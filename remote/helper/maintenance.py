@@ -1,7 +1,7 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, emit, inspect, private_staging_base, run, sync_maintenance_flag)
+    LAUNCH_HEADER_PATTERN, NOFOLLOW, VERSION, drop_flag_mark, emit, inspect, private_staging_base, run, sync_maintenance_flag)
 from .paths import (
     lexical, maintenance_directory_problem, maintenance_link_escape, warn, within)
 from .net import (
@@ -61,6 +61,11 @@ def required_containers(cfg):
         if any(saved.values()) and names and all(isinstance(name,str) for name in names):return names
     except Exception:pass
     return cfg['containers']
+def stopped_containers(cfg):
+    def running(name):
+        try:return inspect([name])[0]['State']['Running']
+        except Exception:return False
+    return [name for name in required_containers(cfg) if not running(name)]
 def write_maintenance_owner(directory,owner=MAINTENANCE_OWNER,since=None):
     flag=pathlib.Path(directory)/'enabled'
     fd=os.open(flag,os.O_WRONLY|NOFOLLOW|getattr(os,'O_NONBLOCK',0))
@@ -106,6 +111,7 @@ def maintenance(cfg,enabled,owner=False,anyway=False):
         finally:os.close(fd)
     if enabled:
         was_enabled=(directory/'enabled').exists();holder=maintenance_holder(directory)
+        drop_flag_mark(directory)
         if owner and holder!='manual':write_maintenance_flag(cfg,directory,MAINTENANCE_OWNER+(b'' if was_enabled else running_containers(cfg)))
         else:enable_flag()
         try:
@@ -184,10 +190,10 @@ def switch_maintenance(req):
     if not directory.is_absolute() or '..' in directory.parts:raise ValueError('Invalid maintenance directory')
     lock=maintenance_wait_lock(req.get('siteKey'))
     if lock is None:emit(result={**maintenance_state(directory),'code':'busy'});return
-    try:code=switch_maintenance_code(cfg,directory,enabled,req,due)
+    try:code=switch_maintenance_code(cfg,directory,enabled,req,due);stopped=stopped_containers(cfg) if code=='unhealthy' else []
     finally:
         if lock is not True:lock.close()
-    emit(result={**maintenance_state(directory),'code':code})
+    emit(result={**maintenance_state(directory),'code':code,**({'stopped':stopped} if stopped else {})})
 def switch_maintenance_code(cfg,directory,enabled,req,due):
     try:
         refused=skip_refused_probes(cfg)

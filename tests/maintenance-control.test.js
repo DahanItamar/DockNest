@@ -116,6 +116,17 @@ test('a job that needs attention at the limit keeps the page up until it is solv
   assert.equal(host.flag, null);
 });
 
+test('a failed Off names the containers that are not running, and nothing else the server sends', async () => {
+  const { siteId, host } = addApp({ healthy: false, stopped: ['shop-db-1'] });
+  const error = () => db.prepare("SELECT error FROM jobs WHERE site_id=? AND type='maintenance' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(siteId).error;
+  await turnOn(siteId, 30); wait(30); await settle();
+  assert.equal(error(), 'DockNest did not find container shop-db-1 running. The maintenance page stays up.');
+  for (const [stopped, text] of [[['shop-db-1', 'shop-web-1'], 'DockNest did not find containers shop-db-1, shop-web-1 running. The maintenance page stays up.'],
+    [['/etc/passwd', 7, '<b>'], 'The app did not pass its health check. The maintenance page stays up.'], ['shop-db-1', 'The app did not pass its health check. The maintenance page stays up.']]) {
+    host.stopped = stopped; control.enqueueMaintenance(siteId, { enabled: false }, 'admin'); await settle(); assert.equal(error(), text);
+  }
+});
+
 test('an end that fails keeps the page up, alerts once, retries after 1, 5, 15, 30 and 60 minutes and then waits for a person', async () => {
   const { siteId, host } = addApp({ healthy: false });
   await turnOn(siteId, 30); wait(30); await settle();

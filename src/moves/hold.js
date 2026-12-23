@@ -1,6 +1,6 @@
 const DECISION_HOURS = 6;
 const step = (name, where) => `EXISTS(SELECT 1 FROM site_move_steps hs WHERE hs.move_id=hm.id AND hs.step='${name}' AND ${where})`;
-const GOING_LIVE = `(EXISTS(SELECT 1 FROM site_move_steps hf JOIN jobs hj ON hj.id=json_extract(hf.resources,'$.jobId') WHERE hf.move_id=hm.id AND hf.step='final_sync' AND hf.state<>'undone' AND hj.started_at IS NOT NULL) AND (${step('deploy_final', "hs.state<>'done'")} OR ${step('switch_dns', "hs.state NOT IN ('done','skipped')")}))`;
+const GOING_LIVE = `(EXISTS(SELECT 1 FROM site_move_steps hf JOIN jobs hj ON hj.id=json_extract(hf.resources,'$.jobId') WHERE hf.move_id=hm.id AND hf.step='final_sync' AND hf.state<>'undone' AND NOT (hf.state='failed' AND hf.attempt=0) AND hj.started_at IS NOT NULL) AND (${step('deploy_final', "hs.state<>'done'")} OR ${step('switch_dns', "hs.state NOT IN ('done','skipped')")}))`;
 const SWITCHING_BACK = `(${step('sb_stop_new', "hs.state IN ('running','done','skipped')")} AND ${step('sb_start_old', "hs.state<>'done'")})`;
 const RUNS_NOWHERE = `CASE WHEN ${step('sb_stop_new', '1')} THEN ${SWITCHING_BACK} ELSE ${GOING_LIVE} END`;
 const RECOVERY = `EXISTS(SELECT 1 FROM jobs hr WHERE hr.site_id=hm.site_id AND hr.status='recovery_required' AND COALESCE(json_extract(hr.details,'$.targetServerId'),hm.source_server_id) IN (hm.source_server_id,hm.target_server_id))`;

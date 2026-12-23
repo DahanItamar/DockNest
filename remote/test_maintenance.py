@@ -227,6 +227,15 @@ class TurningOnAndOff(MaintenanceCase):
             with self.subTest(names=new,states=states):
                 self.assertIsNone(self.switch(True,old,{'web':True,'db':True,'old':False}))
                 self.assertEqual(self.switch(False,new,{'db':True,**states}),code);self.assertEqual(self.flag.exists(),code is not None);self.flag.unlink(missing_ok=True)
+    def test_a_failed_off_names_the_containers_that_are_not_running(self):
+        names=['web','db','migrate']
+        self.assertIsNone(self.switch(True,names,{'web':True,'db':True,'migrate':False}))
+        for states,stopped in (({'web':True,'db':False,'migrate':False},['db']),({'migrate':False},['web','db'])):
+            inspect,health=self.docker(**states)
+            with self.subTest(states),inspect,health:self.assertEqual(self.op('maintenance',config={**self.config(),'containers':names},enabled=False).get('stopped'),stopped)
+        inspect,_=self.docker(web=True,db=True,migrate=False)
+        with inspect,patch('helper.health',return_value=False):result=self.op('maintenance',config={**self.config(),'containers':names},enabled=False)
+        self.assertEqual((result['code'],'stopped' in result),('unhealthy',False),'every container runs, so the health check itself failed')
     def test_turning_on_again_keeps_the_first_list(self):
         names=['web','db'];self.assertIsNone(self.switch(True,names,{'web':True,'db':True}));before=self.flag.read_bytes()
         self.assertIsNone(self.switch(True,names,{'web':True,'db':False}));self.assertEqual(self.flag.read_bytes(),before)

@@ -52,7 +52,7 @@ export async function maintenanceFixture() {
       if (host.flag !== 'manual') return answer(siteId, 'not_manual');
       if (!request.ignoreAge && (serverNow() - host.since) / 1000 < request.dueSeconds - 1) return answer(siteId, 'not_due');
     }
-    if (host.flag && !host.healthy && !request.openAnyway) return answer(siteId, 'unhealthy');
+    if (host.flag && !host.healthy && !request.openAnyway) return { ...answer(siteId, 'unhealthy'), ...(host.stopped ? { stopped: host.stopped } : {}) };
     host.flag = null; host.since = null;
     return answer(siteId);
   }

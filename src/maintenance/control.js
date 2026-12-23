@@ -41,7 +41,12 @@ const OUTCOMES = Object.freeze({
     other: 'Maintenance could not be turned off. The maintenance page stays up.',
   },
 });
-const outcome = ({ action, openAnyway }, code) => { const texts = OUTCOMES[action === 'on' ? 'on' : 'off']; return (texts[code] ?? texts.other) + (openAnyway ? ' You can try to turn maintenance off normally again.' : ''); };
+const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+function notRunning(stopped) {
+  const names = (Array.isArray(stopped) ? stopped : []).filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 5);
+  return names.length ? `DockNest did not find ${names.length === 1 ? 'container' : 'containers'} ${names.join(', ')} running. The maintenance page stays up.` : null;
+}
+const outcome = ({ action, openAnyway }, code, stopped) => { const texts = OUTCOMES[action === 'on' ? 'on' : 'off']; return ((code === 'unhealthy' && notRunning(stopped)) || (texts[code] ?? texts.other)) + (openAnyway ? ' You can try to turn maintenance off normally again.' : ''); };
 const RUNNING = "('running','move_running','edit_running','edit_waiting','heal_running','maintenance_running')";
 const detailsOf = job => { try { return JSON.parse(job.details || '{}') ?? {}; } catch { return {}; } };
 const hasJob = (siteId, statuses) => Boolean(db.prepare(`SELECT 1 FROM jobs WHERE site_id=? AND status IN ${statuses}`).get(siteId));
@@ -160,7 +165,7 @@ export async function executeMaintenance(job) {
     if (action === 'on' && code && (busy || (lost ? !details.limitMinutes && row.is_on === 1 && row.holder === 'manual' : stateOf(siteId).is_on === 1))) undoTurningOn(row);
     if (action === 'end') return finishEnd(job, row, result, code);
     if (code) {
-      finish(job, 'failed', 'failed', outcome(details, code), code);
+      finish(job, 'failed', 'failed', outcome(details, code, result?.stopped), code);
       return;
     }
     if (published) db.prepare('UPDATE maintenance_state SET published_at=?,publish_error=NULL WHERE site_id=?').run(iso(maintenanceClock.now()), siteId);
@@ -193,7 +198,7 @@ function finishEnd(job, before, result, code) {
   }
   const reason = ['unhealthy', 'unreachable', 'public_check'].includes(code) ? code : 'other', tries = before.end_tries + 1, wait = END_TRIES_MINUTES[tries - 1];
   db.prepare('UPDATE maintenance_state SET end_tries=?,busy_tries=0,next_try_at=?,end_error=?,alerted_at=COALESCE(alerted_at,?) WHERE site_id=?').run(tries, wait ? iso(nowMs + wait * 60_000) : null, reason, iso(nowMs), siteId);
-  finish(job, 'failed', 'failed', outcome({ action: 'end' }, code), reason);
+  finish(job, 'failed', 'failed', outcome({ action: 'end' }, code, result?.stopped), reason);
   audit('worker', 'maintenance.end_failed', siteId, { code: reason, try: tries, ...(before.alerted_at ? {} : { first: true }) });
 }
 

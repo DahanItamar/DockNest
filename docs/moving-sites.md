@@ -47,7 +47,8 @@ it. It never deletes your data by itself.
   change) and moves the app record back. Data written on the new server after the switch is not copied back. DockNest
   first checks that it can reach the old server; if not, it changes nothing and the new copy keeps running. If the new
   server cannot be reached, DockNest asks for the app name first: it then starts the old app without stopping the copy,
-  which may still run there, and names what is left. One typed name allows one start; after a failed start it asks again.
+  which may still run there, and names what is left. One typed name allows one start; after a failed start it asks again, and Try again is offered only
+  where it can work without the name. A copy that is missing does not use up the name, but once the old server answers again nothing starts on it.
 - After 7 days DockNest asks **Remove old copy?**. It never removes anything by itself. Removing deletes the stopped
   old containers; their data folders and volumes stay unless you tick **Also delete the old data** (data still used by
   another container is always kept). You type the app name to confirm.
@@ -108,20 +109,41 @@ on that server.
 
 **If the old server is gone while the move needs it,** choose **Finish without the old server** and type the app name. It is
 offered only after DockNest could not connect to that server (refused, timed out, unreachable, reset or name not found), and
-refused while it answers. A server that answers but refuses the login, or a stored key DockNest cannot read, is not gone:
+refused while it answers. A server that answers but refuses the login, drops the connection or stays silent during sign-in, or
+a stored key DockNest cannot read, is not gone:
 open Servers and test the connection. The same rule holds for **Forget the old copy**. What it does depends on the moment:
 
 - Finishing failed: the move completes on the new server and leaves the old copy as it is.
 - The app is stopped and DockNest has to start it on the old server again: the choice is called **End move, app stays off**.
   The app then **does not run anywhere**. DockNest stops the copy on the new server and keeps it, because it may hold the
-  newest data. It does not remove that copy later: the ended move names its containers and folders, so you can start or
-  remove it there by hand. Or restore the newest backup to another server, or start the app by hand when the old server is back.
+  newest data. It does not remove that copy later: the ended move names its containers, volumes and the full paths of its
+  folders, and says whether its automatic restart is off and its maintenance page is on, so you can start or remove it there
+  by hand. Or restore the newest backup to another server, or start the app by hand when the old server is back.
 - A Switch back stopped halfway: DockNest starts the copy on the new server again and stays there.
 
 If both servers are gone, the move waits until one of them answers.
 
 Before a move is done, DockNest asks the new server whether the copy is still there. If it is not, the move stops and says
-that the app does not run; **Switch back** starts it on the old server again.
+that the app does not run; **Try again** goes on when the copy is back, and **Switch back** starts the app on the old server
+again. The copy counts as missing only when a container that ran in it does not exist under its name any more. A copy you started
+again with `docker compose up -d`, or a finished setup container that was cleaned up, does not count, and neither does a check
+that gets no answer.
+
+DockNest stops a copy only when it knows the containers are the app's: they carry the label of the move, or they belong to the
+app's Compose project and its folder on that server. If another container with a recorded name, of a project with the same name,
+created from the app's own Compose file, or using the copied folders or volumes runs there, DockNest does not touch it, does not
+start the old app and names the container. Another app with its own Compose file in the same folder does not matter. A copy that was created again is stopped but never removed by DockNest; remove it
+there by hand. While a container that may be such a copy, or any container that mounts data the undo would delete, exists, even a
+stopped one, undoing the move removes nothing.
+
+Going live replaces the test copy, so the same containers would stop it. The check before the move names any container that
+already uses a folder of the app on the new server, or that DockNest cannot read. DockNest repeats the check right before the
+final copy, while the app still runs: if it finds one, the app keeps running on the old server, and
+the undo removes the test copy once that container is off the data.
+
+Stopping the copy turns its maintenance page on. The next move of the app to that server turns that page off before it goes
+live, but only when the flag is exactly the one DockNest left. Any other flag is found by the check before the move, which names
+the file to delete. Static sites do not read the flag.
 
 Starting the old app needs only the old server. An unrelated problem there (a restore to review, a restore test, an
 unfinished launch) does not stop it. A running job, a server cleanup, or a job of the same app on that server that needs
@@ -134,6 +156,7 @@ DockNest refuses a move rather than risk breaking an app. It tells you the reaso
 - "Not enough space on new-srv: needs about 7 GB, has 5 GB free."
 - "new-srv needs nginx. Install it, then try again."
 - "new-srv already has a folder /srv/shop/data. DockNest never overwrites folders."
+- "Container filebrowser on new-srv uses the folder /srv/shop/data of Shop. Stop it and move it off that folder, then check again."
 
 Fix the reason, then press **Save changes** again to re-check.
 
@@ -265,9 +288,11 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Helper operations (`remote/helper/move.py`): `move-facts` (read-only; env keys with masked values only),
   `deploy-restore` (test or live; journals every folder, volume, network, container, image, firewall rule and nginx
   file on the target before creating it; refuses anything that already exists), `deploy-teardown` (removes only what
-  the journal lists and the `docknest.move=<id>` label confirms; refused once the move finished), `deploy-status`,
+  the journal lists and the `docknest.move=<id>` label confirms; refused once the move finished), `deploy-status`
+  (with `checkContainers` it also lists the containers that ran in the live copy and do not exist by name any more, and fails when Docker does not answer),
   `move-test`, `move-stop-target` (stops only containers labelled with this move and `docknest.move.mode=live`, or every container of
-  this move with `withTestCopy`, used when a move ends with the app off; the one
+  this move with `withTestCopy`, used when a move ends with the app off, and unlabelled ones of the Compose project DockNest
+  created there; refuses while a container it cannot place runs, and succeeds only when none of the app's containers runs; the one
   locked move operation that does not wait for a server cleanup, because it removes nothing), `move-start-target` (starts
   that stopped copy again with its recorded restart settings and turns its maintenance page off), `move-resume-source` (also
   gives back the restart settings an unfinished `move-retire-source` turned off), `move-retire-source`,
@@ -367,7 +392,7 @@ Collapsed by default and pre-filled; most moves need no changes here.
   `SECOND_FAULT`, which is part of their names, says what the second fault leaves out. The `upgrade` files start from
   `tests/fixtures/moves-3.0.11.json`, unfinished moves saved by the real 3.0.11 engine. Change a move rule only together
   with it.
-- The helper refuses `move-finalize-target` when it has no record of a live copy of that move.
+- The helper refuses `move-finalize-target` when it has no record of a live copy of that move, or a container that ran in that copy is gone.
 - Only bridge networks move. After Switch back the stopped new copy stays on the new server; remove it by hand
   (`docker rm` of the containers labelled `docknest.move=<move id>`) before moving the app there again.
 - Cloudflare (`src/moves/cloudflare.js`): the token is checked with read calls only (token verify, zone list, a DNS

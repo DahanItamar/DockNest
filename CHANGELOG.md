@@ -12,12 +12,12 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Nine designs for the maintenance page: Notice, Poster, Door sign, Letter, Status board, Terminal, Split, Quiet and Ticket.
 - Designs of your own for the maintenance page, up to 50: choose layout, card, corners, font, sizes, button and background (a color, a gradient or a picture), and put the parts in your order. The text stays easy to read on every color and picture. Changing a design shows every app that uses it as having an old design until you publish again. Deleting one returns its apps to the design it started from.
 - Administrators can import an HTML page as a maintenance design. DockNest rebuilds it without scripts, forms and anything from other servers, and lists what was removed. Outside styles, web fonts and SVG drawings are lost, and the words of the page are not checked.
-- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them. The history names who did it.
+- When an app cannot pass its checks, you can open it anyway after a normal try to turn maintenance off failed on them. The message names the containers that are not running. The history names who did it.
 - New alert events: Maintenance did not end, and Maintenance ended after such a problem. Existing alert lines do not get them by themselves; tick them on a line on the Map. Administrators always see them in Notifications.
 
 ### Changed
 
-- The maintenance page visitors see is redrawn: clearer text, colors that are always easy to read, and a layout that fits phones and long texts. A design you saved keeps your words, color and layout. Pages already on your servers stay as they are until you deploy them again.
+- The maintenance page visitors see is redrawn: clearer text, colors that are always easy to read, and a layout that fits phones and long texts. A design you saved keeps your words, color and layout. Pages already on your servers stay as they are until you publish them again.
 - A title, message or business name written in a right-to-left script is shown in its own direction on the maintenance page.
 
 ### Fixed
@@ -42,9 +42,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Trying a move again after its undo ran into the time limit now continues the undo. Before, it could start the new copy from an older final backup while the old app was running. The message also names the step that took too long.
 - Switch back works when the new server is gone: it asks for the app name, warns that the copy there may still run, and starts the old app. A name you type allows one start only; after a failed start DockNest asks again.
 - If the old server is lost in the middle of a move, End move, app stays off ends an undo that cannot start the app there, and Finish without the old server starts the new copy again when a Switch back cannot go on. Both are offered only when the old server does not answer.
-- Ending a move with the app off never deletes the copy on the new server, because it may hold the newest data. DockNest stops it, keeps it and names its containers and folders, so you can start or remove it yourself.
-- A move of an app is no longer marked done when its copy is not on the new server any more. The move says that the app does not run and offers Switch back.
-- A server that answers but refuses the login, or a stored key that cannot be read, no longer counts as gone. DockNest asks you to test the connection instead of offering to finish without that server.
+- Ending a move with the app off never deletes the copy on the new server, because it may hold the newest data. DockNest stops it, keeps it, names its containers, volumes and full folder paths, and says that its automatic restart is off and its maintenance page is on, so you can start or remove it yourself.
+- A move of an app is no longer marked done when its copy is not on the new server any more. The move says that the app does not run and offers Switch back, or Try again once the copy is back. A copy that you started again with `docker compose up -d`, or whose finished setup container was cleaned up, still counts as there.
+- A server that answers but refuses the login, drops the connection or stays silent during sign-in, or a stored key that cannot be read, no longer counts as gone. DockNest asks you to test the connection instead of offering to finish without that server.
+- When the backup storage fails while a move or a restore sends the backup to a server, the message names the storage instead of a failed server connection.
 - Cancel after Try again now also removes a test copy that a timed-out step left on the new server.
 - The warning that an old copy may start again stays until you disable or forget that copy, also after 7 days and after a stopped Switch back.
 - Moves that were already stuck before this update can be ended, and their messages name only buttons that are offered.
@@ -53,6 +54,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - A move whose new server is lost while the test copy is made stops trying after 30 minutes, and Cancel ends it at once.
 - Move alerts say when an old or new copy was left behind, or when the app does not run after a move was ended.
 - The move dialog keeps following a finished move while its old copy is being disabled or removed, and shows why that failed.
+- Switch back, Undo and ending a move also stop a copy that was created again with `docker compose up -d` on the new server. If DockNest cannot confirm that a container there belongs to the app, it does not touch it, does not start the old app by itself and tells you what to stop.
+- Undoing a move never removes the copied data while another container uses it, for example a copy that was created again by hand. DockNest names the container and removes nothing.
+- A container on the new server that already uses the app's folder, for example a file browser, no longer makes a move fail after the app was stopped. The check before the move names it, and DockNest checks again right before the final copy, while the app still runs.
+- An app that was switched back can be moved to the same server again. The maintenance page left on there by the Switch back made every later move fail; a page left by an older DockNest version is found by the check before the move, which names the file to delete.
 - Switch back checks that the old server answers before it stops the new copy, and gives the old app its restart settings back even when the move had stopped halfway through turning them off.
 - While a move has the app stopped, no other app starts work on either server, so the start on the new server no longer waits for someone else's backup. The final copy stops the app only when both servers are free.
 - Time spent waiting in the queue no longer counts as time a move step takes. A move whose copy cannot start for more than 6 hours ends and withdraws that copy, and Cancel withdraws it too, so it can no longer stop the app later.

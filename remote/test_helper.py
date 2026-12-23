@@ -9,7 +9,7 @@ from helper import service_order, service_contracts, shutdown_evidence, restart_
 from helper import artifact_inventory, verify_artifacts, data_checks
 from helper import recover, complete_recovery
 from helper import database_query
-from helper import create_staging_root, sync_directory, capture
+from helper import create_staging_root, sync_directory, capture, foreign_flag, mark_flag
 from helper import ProbePolicyError, probe_policy_preflight
 from boot_recovery import recover_jobs
 
@@ -893,6 +893,9 @@ class MaintenanceTests(unittest.TestCase):
             with patch('helper.public_probe',side_effect=probe),patch('helper.health',return_value=True),patch('helper.sync_maintenance_flag',side_effect=lambda directory:events.append(('sync',(directory/'enabled').exists()))):
                 maintenance(cfg,True);maintenance(cfg,False)
             self.assertEqual(events,[('probe',True),('sync',True),('probe',False),('sync',False)])
+            (base/'enabled').touch();mark_flag(base);self.assertIsNone(foreign_flag(base))
+            with patch('helper.public_probe',return_value=(503,b'dbm-maintenance-v1')),patch('helper.sync_maintenance_flag'):maintenance(cfg,True)
+            self.assertEqual(foreign_flag(base),str(base/'enabled'),'a page that is turned on again is no longer the one a move left')
     def test_site_without_maintenance_page_backs_up_with_a_warning(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d)
@@ -1091,6 +1094,23 @@ class ProbePolicyUpgradeTests(unittest.TestCase):
         helper.PROBE_POLICY_FALLBACKS.clear();self.addCleanup(helper.PROBE_POLICY_FALLBACKS.clear)
     def legacy(self,directory='/var/lib/docknest/maintenance/x'):
         return {'containers':['web'],'domains':['www.example.org'],'stagingRoot':'/var/lib/docknest','cleanShutdownConfirmed':True,'maintenance':{'required':True,'directory':directory,'publicUrl':'http://192.168.1.1/','healthUrl':'http://172.17.0.2:8080/'}}
+    def test_the_final_copy_marks_only_the_maintenance_flag_that_it_turned_on_itself(self):
+        import os,collections
+        from unittest.mock import Mock
+        for title,before,keep,marked in [('turned on by the final copy',False,True,True),('already on',True,True,False),('an ordinary backup',False,False,False)]:
+            with self.subTest(title),tempfile.TemporaryDirectory() as d:
+                base=pathlib.Path(d);page=base/'maintenance';page.mkdir();(page/'ready').touch()
+                if before:(page/'enabled').write_text('held')
+                cfg=self.legacy(str(page));cfg['stagingRoot']=str(base/'staging')
+                container={'Id':'web','Image':'image-web','State':{'Running':True},'Mounts':[],'SizeRw':0};plan={'fingerprint':'plan','services':[{'container':'web','engine':'generic'}],'restartOrder':['web']}
+                def docker(*args):return b'[]' if args[:2]==('image','inspect') else b'snapshot' if args[0]=='commit' else b''
+                def maintenance(cfg,on):(page/'enabled').touch() if on else None
+                restart=Mock();mark=Mock()
+                with patch.multiple('helper',preflight=Mock(return_value=[container]),backup_plan=Mock(return_value=plan),online_sqlite_checks=Mock(),create_staging_root=Mock(side_effect=lambda p:pathlib.Path(p).mkdir(parents=True)),docker=Mock(side_effect=docker),mount_exclusions=Mock(return_value={}),atomic_json=Mock(),prepare_database_shutdown=Mock(),shutdown_evidence=Mock(return_value=[]),revalidate_sources=Mock(),restart_services=restart,inspect=Mock(return_value=[container]),complete_recovery=Mock(),maintenance=maintenance,mark_flag=mark,health=Mock(return_value=True),artifact_inventory=Mock(return_value={}),run=Mock(),emit=Mock()),\
+                     patch('helper.shutil.disk_usage',return_value=collections.namedtuple('Usage','total used free')(1,0,1<<50)),\
+                     patch.object(pathlib.Path,'read_text',return_value='boot'),patch('helper.os.getpgrp',return_value=os.getpid(),create=True),patch('helper.os.fork',return_value=4242,create=True):
+                    capture({'config':cfg,'job':'00000000-0000-4000-8000-000000000000','planFingerprint':'plan','keepStopped':keep})
+                self.assertEqual([call.args for call in mark.call_args_list],[(page,)] if marked else []);self.assertEqual(restart.called,not keep)
     def test_capture_runs_with_refused_probes_skipped_and_never_contacts_them(self):
         import os,collections
         from unittest.mock import Mock
