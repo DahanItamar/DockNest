@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     VERSION, diagnostic, docker, emit, inspect)
 from .keys import (
-    key_context, key_scan, key_scan_operation, settled_key_scan)
+    key_context, key_scan_operation, settled_key_scan)
 from .folders import (
     list_folders, use_host_folders)
 from .backup import (
@@ -91,7 +91,7 @@ def discover_keys(req,containers):
     for app in apps[:200]:
         try:
             cfg=app['config'];selected=[by_ref[ref] for ref in cfg['containers']]
-            if selected:scans[str(app['id'])]=key_scan(context,cfg,selected)
+            if selected:scans[str(app['id'])]=settled_key_scan(context,cfg,selected)
         except Exception:continue
     return {'keyScans':scans}
 def main(req):

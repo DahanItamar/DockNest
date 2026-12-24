@@ -82,6 +82,9 @@ def quiet_folders(cfg):
     if not chosen:return []
     table=mount_table()
     return list(dict.fromkeys(form for source in chosen for form in folder_forms(source,table)))
+def network_mounts():
+    try:return [m['path'] for m in mount_table() if network_filesystem(m['filesystem'])]
+    except ValueError:return []
 def left_out(source,exclusions):
     return source in (exclusions or {}).get(source,())
 def any_left_out(exclusions):

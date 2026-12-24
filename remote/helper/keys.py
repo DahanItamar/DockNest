@@ -5,7 +5,7 @@ from .common import (
 from .paths import (
     lexical, protected_mount)
 from .folders import (
-    quiet_folders, settle_folders, whole_folders)
+    network_mounts, quiet_folders, settle_folders, whole_folders)
 # </build:header>
 KEY_RULE_ID=re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 KEY_NAME=re.compile(r'[A-Za-z_][A-Za-z0-9_.]{0,127}')
@@ -202,7 +202,7 @@ def key_hits(context,cfg,containers):
         if fingerprint is None:continue
         files.append({'path':path,'fingerprint':fingerprint})
         scan_file(path,env_format,'config' if included else 'outside')
-    for path,i,j,env_format in mount_key_files(context['rules'],containers,[path for path,_,_ in sources],whole_folders(cfg),quiet_folders(cfg)):
+    for path,i,j,env_format in mount_key_files(context['rules'],containers,[path for path,_,_ in sources],whole_folders(cfg),quiet_folders(cfg)+network_mounts()):
         scan_file(path,env_format,'mount',containers[i]['Mounts'][j]['Source'],container=i,mount=j)
     return hits,files
 

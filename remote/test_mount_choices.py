@@ -552,6 +552,26 @@ class KeyTests(unittest.TestCase):
             rules=[{'kind':'env','name':'APP_KEY'}];mounts=[{'Name':'/web','Mounts':[{'Type':'bind','Source':'/mnt/media','Destination':'/m'}]}]
             with patch('helper.protected_mount',side_effect=AssertionError):self.assertEqual(helper.mount_key_files(rules,mounts,[],{'/mnt/media':{}}),[])
 
+class DiscoveryKeyTests(Harness):
+    def scan(self,cfg,*containers):
+        request={'keys':{'fingerprintKey':'A'*43+'=','rules':[{'id':'app-key','app':'App','kind':'file','path':'app.key'}],'apps':[{'id':'one','config':cfg}]}};walked=[]
+        def walk(path,**_):
+            dirs=['nas','data'] if str(path)=='/srv/app' else [];walked.append(self.guard(path));yield str(path),dirs,[]
+            for name in dirs:walked.append(self.guard(str(path)+'/'+name));yield str(path)+'/'+name,[],[]
+        with self.server(*containers),patch('helper.os.path.isfile',side_effect=lambda p:walked.append(self.guard(p))),patch('helper.os.walk',side_effect=walk):
+            return helper.discover_keys(request,list(containers)).get('keyScans'),walked
+    def test_discovery_never_walks_a_network_folder_without_a_choice_or_a_left_out_folder(self):
+        self.mounts=table(nfs());self.stale=['/mnt/media'];web=container('web',[('/srv/app','/data'),('/mnt/media','/media'),('/srv/cache','/cache')])
+        cache=whole('/srv/cache','temporary','ext4',[('web','/cache')])
+        for cfg in (config(cache),config(cache,whole('/mnt/media')),config(cache,whole('/mnt/media',filesystem='cifs'))):
+            self.touched.clear();scans,walked=self.scan(cfg,web)
+            self.assertEqual((list(scans),self.touched),(['one'],[]));self.assertIn('/srv/app',walked);self.assertFalse([path for path in walked if helper.within(path,'/srv/cache')])
+    def test_discovery_stays_out_of_a_network_mount_inside_a_copied_folder(self):
+        self.mounts=table(nfs('/srv/app/nas'))
+        with self.server():self.assertEqual(helper.network_mounts(),['/srv/app/nas'])
+        with patch('helper.network_mounts',return_value=['/srv/app/nas']),patch('helper.mount_key_files',return_value=[]) as files:helper.key_hits({'rules':[],'secret':b''},config(),[container('web',[('/srv/app','/data')])])
+        self.assertIn('/srv/app/nas',files.call_args.args[4])
+
 class GapTests(unittest.TestCase):
     def test_external_folders_are_not_said_to_be_copied(self):
         web={**container('web',[('/mnt/media','/media'),('/srv/cache','/cache')]),'Config':{'Image':'x','Labels':{}}}
