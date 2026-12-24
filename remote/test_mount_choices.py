@@ -1,4 +1,4 @@
-import collections,contextlib,hashlib,io,json,os,pathlib,posixpath,stat,sys,tarfile,tempfile,types,unittest
+import collections,contextlib,hashlib,io,json,os,pathlib,posixpath,shutil,stat,subprocess,sys,tarfile,tempfile,types,unittest
 from unittest.mock import Mock,patch
 import helper_path
 import helper
@@ -323,13 +323,25 @@ class ManifestTests(Manifests):
             self.assertEqual((record['uid'],record['gid'],record['mode']),expected,user)
     def test_a_probe_of_storage_that_does_not_answer_is_bounded(self):
         process=Mock();process.communicate.side_effect=helper.subprocess.TimeoutExpired('stat',5)
-        with patch('helper.subprocess.Popen',return_value=process):self.assertEqual(helper.probe_folder('/mnt/media'),{'type':'timeout'})
-        process.kill.assert_called_once();process.wait.assert_not_called()
+        with patch('helper.subprocess.Popen',return_value=process) as started,patch.object(helper.os,'killpg',create=True) as group:self.assertEqual(helper.probe_folder('/mnt/media'),{'type':'timeout'})
+        self.assertEqual(group.call_args.args[0],process.pid);self.assertTrue(started.call_args.kwargs['start_new_session']);process.wait.assert_not_called()
+    def test_a_probe_asks_the_storage_and_not_the_cache_of_the_kernel(self):
+        process=Mock();process.communicate.return_value=(b'directory|0|0|755\n',None)
+        with patch('helper.subprocess.Popen',return_value=process) as started:helper.probe_folder('/mnt/media')
+        self.assertIn('--cached=never',' '.join(started.call_args.args[0]))
+    @unittest.skipUnless(shutil.which('sh') and shutil.which('stat'),'needs a shell with stat')
+    def test_a_probe_works_with_a_stat_that_cannot_skip_the_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            old=pathlib.Path(d)/'old';old.write_text('case "$*" in *--cached*)echo "unrecognized option" >&2;exit 1;;esac\necho "directory|1|2|755"\n')
+            script=helper.FRESH_STAT.replace('stat ','sh "$OLD" ')
+            for text,expected in ((script,'directory|1|2|755'),(helper.FRESH_STAT,'directory')):
+                out=subprocess.run(['sh','-c',text,'probe','%F|%u|%g|%a' if text is script else '%F',d.replace('\\','/')],env={**os.environ,'OLD':str(old).replace('\\','/')},stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.decode().strip()
+                self.assertEqual(out,expected)
     def test_a_probe_reads_the_folder_behind_a_link_and_keeps_its_group_bit(self):
         for text,expected in (('directory|33|44|2775',{'type':'folder','uid':33,'gid':44,'mode':0o2775}),('regular empty file|0|0|4755',{'type':'file','uid':0,'gid':0,'mode':0o755}),('directory|0|0|1777',{'type':'folder','uid':0,'gid':0,'mode':0o1777}),('socket|0|0|755',{'type':'other','uid':0,'gid':0,'mode':0o755}),('',None)):
             process=Mock();process.communicate.return_value=(text.encode()+b'\n',None)
             with patch('helper.subprocess.Popen',return_value=process) as started:self.assertEqual(helper.probe_folder('/srv/cache'),expected,text)
-            self.assertIn('-L',started.call_args.args[0])
+            self.assertIn('stat -L ',started.call_args.args[0][2])
         self.assertEqual(helper.folder_record({'folder':{'type':'folder','uid':1,'gid':2,'mode':0o6775}}),('folder',1,2,0o2775))
         self.assertEqual(helper.folder_record({'folder':{'type':'file','uid':1,'gid':2,'mode':0o6755}}),('file',1,2,0o755))
     def test_only_the_archive_of_a_left_out_folder_may_be_absent(self):

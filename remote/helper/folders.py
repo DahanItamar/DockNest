@@ -22,6 +22,7 @@ SQLITE_ENDINGS=('.db','.db3','.sqlite','.sqlite3')
 SQLITE_DEPTH=2
 SQLITE_ENTRIES=4000
 SQLITE_SECONDS=2
+FRESH_STAT='stat -L --cached=never -c "$1" -- "$2" 2>/dev/null || exec stat -L -c "$1" -- "$2"'
 FOLDER_MODES={'folder':0o3777,'file':0o777}
 class Undecided(dict):pass
 def use_host_folders(req):
@@ -280,12 +281,15 @@ def probe_folders(paths,seconds=PROBE_SECONDS):
     found={};started={}
     for path in dict.fromkeys(str(path) for path in paths):
         if lexical(path) in HOST_FOLDERS:found[path]=HOST_FOLDERS[lexical(path)]['probe'];continue
-        try:started[path]=subprocess.Popen(['stat','-L','-c','%F|%u|%g|%a','--',path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
+        try:started[path]=subprocess.Popen(['sh','-c',FRESH_STAT,'probe','%F|%u|%g|%a',path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'},start_new_session=True)
         except OSError:found[path]=None
     until=time.monotonic()+seconds
     for path,process in started.items():
         try:found[path]=read_probe(process.communicate(timeout=max(0.1,until-time.monotonic()))[0].decode(errors='replace').strip())
-        except subprocess.TimeoutExpired:process.kill();found[path]={'type':'timeout'}
+        except subprocess.TimeoutExpired:
+            try:os.killpg(process.pid,getattr(signal,'SIGKILL',signal.SIGTERM))
+            except ProcessLookupError:pass
+            found[path]={'type':'timeout'}
     return found
 def probe_folder(path,seconds=PROBE_SECONDS):
     return probe_folders([path],seconds)[str(path)]
