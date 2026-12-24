@@ -18,6 +18,10 @@ MEMORY_FILESYSTEMS={'tmpfs','ramfs'}
 LINK_FILESYSTEMS=LOCAL_FILESYSTEMS|MEMORY_FILESYSTEMS|{'rootfs','squashfs','f2fs','jfs','bcachefs','vfat','exfat','ntfs3'}
 TEMPORARY_NAMES={'cache','caches','.cache','tmp','temp','.tmp','transcode','transcodes','transcoding'}
 PROBE_SECONDS=5
+SQLITE_ENDINGS=('.db','.db3','.sqlite','.sqlite3')
+SQLITE_DEPTH=2
+SQLITE_ENTRIES=4000
+SQLITE_SECONDS=2
 FOLDER_MODES={'folder':0o3777,'file':0o777}
 class Undecided(dict):pass
 def network_filesystem(kind):
@@ -108,7 +112,7 @@ def folder_lock(source,cfg,containers,table,databases,exclusions=()):
     if re.search(r'[\x00-\x1f\x7f]',source):return 'The folder name has characters DockNest cannot save'
     if any(within(path,form) for filename in list(cfg.get('composeFiles') or [])+list(cfg.get('configFiles') or []) for path in folder_forms(filename,table) for form in forms):return 'Compose or configuration files, required'
     if holds_sqlite(source,forms,cfg,containers):return 'SQLite database, required'
-    if any(folders_overlap(forms,folder_forms(m['Source'],table)) for c in containers if c['Id'] in databases for m in c.get('Mounts') or [] if m.get('Source')):return 'Database data, required'
+    if any(folders_overlap(forms,folder_forms(m['Source'],table)) for c in containers if c['Id'] in databases for m in c.get('Mounts') or [] if m.get('Source')):return 'Used by a database, required'
     included=[m['Source'] for c in containers for m in c.get('Mounts') or [] if m.get('Source') and m['Source']!=source and m['Source'] not in exclusions]
     twin=next((other for other in included if set(forms)&set(folder_forms(other,table))),None)
     if twin:return 'Same folder as %s, which is included'%twin
@@ -151,7 +155,7 @@ def refuse_database_folders(cfg,containers,services):
     if not chosen or not databases:return
     table=mount_table()
     for item in chosen:
-        if any(folders_overlap(folder_forms(item['source'],table),folder_forms(m['Source'],table)) for c in containers if c['Id'] in databases for m in c['Mounts']):raise ValueError(refused_folder(item['source'],'Database data, required'))
+        if any(folders_overlap(folder_forms(item['source'],table),folder_forms(m['Source'],table)) for c in containers if c['Id'] in databases for m in c['Mounts']):raise ValueError(refused_folder(item['source'],'Used by a database, required'))
 def undecided_message(source,kind,reason=None):
     start='Network folder %s (%s)'%(source,kind) if network_filesystem(kind) else 'The folder %s (%s)'%(source,kind)
     if reason:return '%s cannot be copied from there and cannot be left out: %s. Move it to a local disk of this server.'%(start,reason)
@@ -194,9 +198,37 @@ def suggested_choice(source,kind,uncopied):
     path=lexical(source)
     if any(within(path,root) for root in ('/tmp','/var/tmp')) or posixpath.basename(path).lower() in TEMPORARY_NAMES:return 'temporary'
     return 'include'
+def sqlite_header(path):
+    try:
+        fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_BINARY',0))
+        try:return stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd,16)==b'SQLite format 3\x00'
+        finally:os.close(fd)
+    except OSError:return False
+def sqlite_budget():
+    return {'entries':SQLITE_ENTRIES,'until':time.monotonic()+SQLITE_SECONDS}
+def sqlite_inside(source,table,budget):
+    if uncopied_kind(source,table):return None
+    top=follow_links(source,table);mounted={m['path'] for m in table};waiting=[(top,0)]
+    if top.lower().endswith(SQLITE_ENDINGS) and sqlite_header(top):return top
+    while waiting:
+        folder,depth=waiting.pop(0)
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    budget['entries']-=1;place=folder.rstrip('/')+'/'+entry.name
+                    if budget['entries']<0 or time.monotonic()>budget['until']:return None
+                    if entry.is_symlink() or place in mounted:continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if depth<SQLITE_DEPTH:waiting.append((place,depth+1))
+                    elif entry.name.lower().endswith(SQLITE_ENDINGS) and sqlite_header(place):return place
+        except OSError:continue
+    return None
+def sqlite_check(folders):
+    found=[item['sqliteFile'] for item in folders or [] if item['choice'] in MOUNT_MODES and item.get('sqliteFile')]
+    return [{'name':'SQLite databases in left-out folders','ok':False,'required':False,'message':'Backups do not hold %s, because the folder is left out. If the app needs it, choose Include for that folder.'%', '.join(found)}] if found else []
 def mount_choices(cfg,containers,databases=None):
     if cfg.get('kind')=='static':return []
-    containers,_=split_runtime_sockets(containers);table=mount_table();chosen=whole_folders(cfg);result={}
+    containers,_=split_runtime_sockets(containers);table=mount_table();chosen=whole_folders(cfg);result={};budget=sqlite_budget()
     databases=database_containers(cfg,containers)|set(databases or ())
     for c in containers:
         for m in c.get('Mounts') or []:
@@ -213,6 +245,7 @@ def mount_choices(cfg,containers,databases=None):
                 'choice':item['mode'] if item else None if uncopied or options else 'include','suggestedChoice':suggestion,
                 'canInclude':not uncopied and not options,'canExclude':reason is None,'reason':reason,
                 'foldersInside':included_inside(source,containers,table,()),
+                **({'sqliteFile':found} if (found:=None if reason or uncopied else sqlite_inside(source,table,budget)) else {}),
                 'excludedInside':sorted(i['path'] for i in cfg.get('mountExclusions') or [] if i.get('source')==source and i.get('path')!=source),
                 'changed':changed,'confirm':folder_confirmation(source,containers,table)}
     return list(result.values())

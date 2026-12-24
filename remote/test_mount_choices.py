@@ -129,9 +129,9 @@ class RefusalTests(Harness):
         for db,extra in ((container('db',[('/srv/db','/var/lib/postgresql/data')],'postgres:16'),{}),(container('db',[('/srv/db','/data')],'example/store:1'),{'_engines':{'id-db':'postgres'}})):
             self.mounts=table(nfs());cfg=config(whole('/mnt/media'),containers=['id-web','id-db'],**extra)
             self.assertEqual([s['path'] for s in self.plan(cfg,web,db)['sources']],['/srv/app','/srv/db'])
-            self.refused(config(whole('/srv/db',filesystem='ext4',destinations=[('db',db['Mounts'][0]['Destination'])]),containers=['id-web','id-db'],**extra),'Database data, required',local,db)
+            self.refused(config(whole('/srv/db',filesystem='ext4',destinations=[('db',db['Mounts'][0]['Destination'])]),containers=['id-web','id-db'],**extra),'Used by a database, required',local,db)
             shared=container('web',[('/srv','/all')])
-            self.refused(config(whole('/srv',filesystem='ext4',destinations=[('web','/all')]),containers=['id-web','id-db'],**extra),'Database data, required',shared,db)
+            self.refused(config(whole('/srv',filesystem='ext4',destinations=[('web','/all')]),containers=['id-web','id-db'],**extra),'Used by a database, required',shared,db)
         child=config({'source':'/srv/app','path':'/srv/app/cache','reason':'cache'},containers=['id-web','id-db'],_engines={'id-db':'postgres'})
         with self.server(container('web',[('/srv/app','/app')]),db),self.assertRaisesRegex(ValueError,'native database adapters retain full capture'):helper.backup_plan(child)
     def test_volumes_with_driver_options_stay_refused(self):
@@ -237,18 +237,34 @@ class ReadinessTests(Harness):
         self.assertEqual([(i['choice'],i['suggestedChoice'],i['canExclude'],i['reason']) for i in result['folders']],[('include','include',True,None)])
     def test_a_database_on_a_network_folder_says_it_cannot_be_left_out(self):
         self.mounts=table(nfs('/mnt/db'));_,checks=self.ready(config(),container('web',[('/mnt/db','/var/lib/mysql')],'mariadb:11'))
-        self.assertIn('Database data, required. Move it to a local disk',checks['Network folders']['message'])
+        self.assertIn('Used by a database, required. Move it to a local disk',checks['Network folders']['message'])
     def test_other_disks_docknest_cannot_copy_are_not_called_network_folders(self):
         self.mounts=table('4 1 8:9 / /mnt/usb rw - exfat /dev/sdb1 rw');_,checks=self.ready(config(),container('web',[('/mnt/usb','/usb')]))
         self.assertNotIn('Network folders',checks);self.assertIn('/mnt/usb (exfat)',checks['Folders that need a choice']['message'])
     def test_suggestions(self):
         for path,kind,expected in (('/srv/app/cache','ext4','temporary'),('/var/tmp/x','ext4','temporary'),('/srv/app','ext4','include'),('/x','tmpfs','temporary'),('/x','fuse.rclone','external')):
             self.assertEqual(helper.suggested_choice(path,kind,kind not in helper.LOCAL_FILESYSTEMS),expected,path)
+    def test_an_undeclared_sqlite_file_in_a_left_out_folder_is_a_warning(self):
+        self.mounts=table(nfs('/srv/share'));web=container('web',[('/srv/app','/data'),('/srv/share','/share')])
+        with patch('helper.sqlite_inside',side_effect=lambda source,*_:source+'/app.db') as look:
+            _,checks=self.ready(config(whole('/srv/app','temporary','ext4',[('web','/data')]),whole('/srv/share',destinations=[('web','/share')])),web);check=checks['SQLite databases in left-out folders']
+            self.assertEqual((check['ok'],check['required']),(False,False));self.assertIn('/srv/app/app.db',check['message'])
+            self.assertEqual([call.args[0] for call in look.call_args_list],['/srv/app'],'network storage is never scanned')
+            self.assertNotIn('SQLite databases in left-out folders',self.ready(config(whole('/srv/share',destinations=[('web','/share')])),web)[1])
+    def test_the_look_for_sqlite_files_is_short_and_stays_on_the_disk(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d).resolve();top=base.as_posix();budget=lambda **extra:{**helper.sqlite_budget(),**extra};mounts=table()
+            with patch('helper.follow_links',side_effect=lambda path,_:path),patch('helper.uncopied_kind',side_effect=lambda source,_:None):
+                look=lambda mounts=mounts,**extra:helper.sqlite_inside(top,mounts,budget(**extra))
+                (base/'a'/'b'/'c').mkdir(parents=True);(base/'notes.db').write_text('not a database');(base/'a'/'b'/'c'/'deep.db').write_bytes(b'SQLite format 3\x00x');self.assertIsNone(look())
+                (base/'a'/'b'/'app.sqlite3').write_bytes(b'SQLite format 3\x00x');self.assertEqual(look(),top+'/a/b/app.sqlite3')
+                self.assertIsNone(look(entries=1));self.assertIsNone(look(until=0));self.assertIsNone(look([*mounts,{**mounts[0],'path':top+'/a'}]))
+            with patch('helper.uncopied_kind',return_value='nfs4'),patch('helper.os.scandir',side_effect=Touched):self.assertIsNone(helper.sqlite_inside('/srv/share',mounts,budget()))
     def test_the_folder_list_needs_no_saved_app(self):
         self.mounts=table(nfs());self.stale=['/mnt/media'];web=container('web',[('/srv/app','/data'),('/mnt/media','/media')]);db=container('db',[('/srv/db','/var/lib/mysql')],'mysql:8')
         with self.server(web,db),patch('helper.emit') as emit,patch('helper.configuration_paths',return_value={'composeFiles':['/srv/app/compose.yaml'],'configFiles':[]}):helper.list_folders({'containers':['web','db']})
         found={i['source']:i for i in emit.call_args.kwargs['result']['folders']}
-        self.assertEqual({k:(v['choice'],v['reason']) for k,v in found.items()},{'/srv/app':('include','Compose or configuration files, required'),'/mnt/media':(None,None),'/srv/db':('include','Database data, required')})
+        self.assertEqual({k:(v['choice'],v['reason']) for k,v in found.items()},{'/srv/app':('include','Compose or configuration files, required'),'/mnt/media':(None,None),'/srv/db':('include','Used by a database, required')})
         for names in (None,[],['-x'],['a']*31):
             with self.assertRaisesRegex(ValueError,'Name 1 to 30'):helper.list_folders({'containers':names})
 

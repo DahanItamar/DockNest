@@ -9,7 +9,7 @@ const folder=(source,container,destination,extra={})=>{const filesystem=extra.fi
 const config=folder('/opt/gallery/config','gallery-web','/config');
 const media=folder('/mnt/demo/media','gallery-web','/media',{filesystem:'nfs4',network:true,choice:null,suggestedChoice:'external',canInclude:false});
 const cache=folder('/opt/gallery/cache','gallery-web','/cache',{suggestedChoice:'temporary'});
-const data=folder('/opt/gallery/db','gallery-db','/var/lib/postgresql/data',{canExclude:false,reason:'Database data, required'});
+const data=folder('/opt/gallery/db','gallery-db','/var/lib/postgresql/data',{canExclude:false,reason:'Used by a database, required'});
 const all=[config,media,cache,data];
 const entry=(item,mode,reason)=>({source:item.source,path:item.source,reason,mode,confirmed:item.confirm});
 const child={source:config.source,path:config.source+'/thumbs',reason:'Made again by the app'};
@@ -65,7 +65,7 @@ try{
  assert.equal(await c.choice(media.source).inputValue(),'');
  assert.deepEqual(await values(c.choice(media.source)),['','external','temporary']);
  assert.equal(await c.choice(cache.source).inputValue(),'include','a suggestion is not applied by itself');
- assert.equal(await c.choice(data.source).count(),0);await c.dialog.getByText('Database data, required',{exact:true}).waitFor();
+ assert.equal(await c.choice(data.source).count(),0);await c.dialog.getByText('Used by a database, required',{exact:true}).waitFor();
  assert.doesNotMatch(c.folderRequests.at(-1),/siteId/);
  await centre(c.dialog.getByRole('heading',{name:'Folders'}));await c.shot('01-folders-suggested');
  await c.page.setViewportSize({width:390,height:844});await centre(c.choice(media.source));await c.page.screenshot({path:SHOTS+'/01-folders-suggested-390-light.png'});await centre(c.button('Use external storage'));await c.page.screenshot({path:SHOTS+'/01-folders-warning-390-light.png'});await c.page.setViewportSize({width:1280,height:900});

@@ -13,7 +13,7 @@ from .paths import (
     split_runtime_sockets, with_runtime_sockets, within)
 from .folders import (
     Undecided, answering_storage, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
-    manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_folder, uncopied_kind,
+    manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_check, sqlite_folder, uncopied_kind,
     undecided_message, whole_folders)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
@@ -552,6 +552,7 @@ def readiness(cfg):
     if cfg.get('kind')!='static':
         try:folders=mount_choices(declared,selected.get('containers') or inspect(declared['containers']),databases)
         except Exception:folders=None
+        checks+=sqlite_check(folders)
     return {'ready':all(item['ok'] or item.get('required') is False for item in checks),'checks':checks,'folders':folders,'readOnly':True,'maintenanceActivationTested':False,'certificates':certificate_facts(),'restoreGaps':restore_check(cfg,selected.get('containers')),'routing':proxy_routes()}
 def key_archive_member(hit,cfg,containers):
     if hit['source']=='config':
