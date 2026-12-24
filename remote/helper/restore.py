@@ -5,7 +5,8 @@ from .common import (
 from .paths import (
     RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table)
 from .folders import (
-    external_missing, folder_empty, folder_places, folder_record, manifest_folders, place_left_out, probe_folder)
+    external_missing, folder_empty, folder_places, folder_record, manifest_folders, place_left_out, probe_folder,
+    refuse_unattachable)
 from .databases import (
     cached_sqlite_file_proof, data_checks, file_sha256, restart_services, sqlite_file_source)
 from .backup import (
@@ -259,6 +260,7 @@ def external_restore_plan(manifest,references,metadata_only=False):
         if folder and not single:plans[-1]['empty']=folder_empty(source)
     missing=[path for path,item in folders.items() if item['mode']=='external' and path not in seen]
     if missing:raise ValueError(external_missing(missing))
+    if not metadata_only:refuse_unattachable(manifest,plans)
     if any(item.get('requiredForRestore') and item['path'] not in seen for item in excluded):raise ValueError('Required external storage is missing; prepare reviewed read-only restore references')
     identities=[{k:v for k,v in plan.items() if k not in ('destinations','empty')} for plan in plans]
     fingerprint=hashlib.sha256(json.dumps(sorted(identities,key=lambda p:p['capturedPath']),sort_keys=True,separators=(',',':')).encode()).hexdigest()

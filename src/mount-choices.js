@@ -38,8 +38,19 @@ const whole = (value, fallback, limit) => (Number.isInteger(value) && value >= 0
 export const leftOutFolders = manifest => wholeChoices(excluded(manifest)).map(item => ({
   path: item.path, mode: item.mode, filesystem: typeof item.confirmed?.filesystem === 'string' ? item.confirmed.filesystem : null, destinations: places(item),
   ...(item.mountType === 'volume' && typeof item.name === 'string' ? { volume: item.name } : {}),
-  ...(item.mode === 'temporary' ? { folder: { type: item.folder?.type === 'file' ? 'file' : 'folder', uid: whole(item.folder?.uid, 0, 2 ** 32 - 1), gid: whole(item.folder?.gid, 0, 2 ** 32 - 1), mode: whole(item.folder?.mode, 0o755, 0o1777) } } : {}),
+  ...(item.mode === 'temporary' ? { folder: { type: item.folder?.type === 'file' ? 'file' : 'folder', uid: whole(item.folder?.uid, 0, 2 ** 32 - 1), gid: whole(item.folder?.gid, 0, 2 ** 32 - 1), mode: whole(item.folder?.mode, 0o755, 0o3777) } } : {}),
 }));
+
+export function folderPlaces(exclusions, placed) {
+  const known = new Map(list(placed).map(item => [item.source, item])), changes = [];
+  const mountExclusions = list(exclusions).map(item => {
+    const place = item?.mode === 'temporary' && item.path === item.source && item.confirmed ? known.get(item.source) : null;
+    if (!place || (place.was && place.was !== item.confirmed.filesystem) || (place.placed === item.source && place.filesystem === item.confirmed.filesystem)) return item;
+    changes.push({ from: { source: item.source, filesystem: item.confirmed.filesystem }, to: { source: place.placed, filesystem: place.filesystem } });
+    return { ...item, source: place.placed, path: place.placed, confirmed: { ...item.confirmed, filesystem: place.filesystem } };
+  });
+  return { mountExclusions, changes };
+}
 
 export function restoreFolders(manifest, attached) {
   const folders = leftOutFolders(manifest), references = new Map(list(attached?.references).map(item => [item.capturedPath, item]));

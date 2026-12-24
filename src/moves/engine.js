@@ -12,6 +12,7 @@ import { launchActive, launchHeld } from '../launches/hold.js';
 import { cleanupHeld } from '../cleanup-hold.js';
 import { evaluateMove, preflightHash, describeDuration } from './preflight.js';
 import { cleanEngines } from '../runtime.js';
+import { folderPlaces } from '../mount-choices.js';
 import { coverageConflict } from '../site-coverage.js';
 import { initialSteps, planSteps, stepDefinition, nextAction, beginStep, completeStep, failStep, skipStep, undoneStep, undoFailedStep, applyTransition, answerGate, cancelDecision, recoverStep, isTerminal, switchStarted, wentLive, rollbackPlan, MoveStateError } from './state.js';
 import { confirmKnownGood } from '../keys-safe/scan.js';
@@ -856,7 +857,7 @@ async function deploy(context, mode, backupId) {
   started(true);
   return remote(target, { ...request, plaintextChecksum, ...(chain ? { chain } : {}) }, signal);
 }
-const deployOutcome = result => ({ resources: { mode: result.mode, containers: result.containers, running: result.running ?? [], paths: result.paths ?? [], nginx: result.nginx ?? null }, result: { ports: result.ports, mailBlocked: result.mailBlocked, method: result.method ?? null, status: 'deployed' } });
+const deployOutcome = result => ({ resources: { mode: result.mode, containers: result.containers, running: result.running ?? [], paths: result.paths ?? [], nginx: result.nginx ?? null, ...(result.temporaryFolders?.length ? { temporaryFolders: result.temporaryFolders } : {}) }, result: { ports: result.ports, mailBlocked: result.mailBlocked, method: result.method ?? null, status: 'deployed' } });
 
 async function copyMissing(move, target, signal) {
   const { deployed, missing = [] } = await remote(target, { operation: 'deploy-status', moveId: move.id, checkContainers: true }, signal);
@@ -866,6 +867,11 @@ async function copyMissing(move, target, signal) {
 }
 async function requireCopy(move, site, target, signal) {
   if (await copyMissing(move, target, signal)) throw httpError(409, `The copy of ${site.name} is not on ${target.name} any more.`);
+}
+function settleFolders(siteId, placed) {
+  const config = JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config), { mountExclusions, changes } = folderPlaces(config.mountExclusions, placed);
+  if (changes.length) db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...config, mountExclusions }), siteId);
+  return changes;
 }
 const STEPS = {
   async preflight({ move, plan }) {
@@ -909,8 +915,9 @@ const STEPS = {
       forgetState(site.id);
       const row = db.prepare('SELECT config FROM sites WHERE id=?').get(site.id), config = JSON.parse(row.config), previousDirectory = config.maintenance?.directory ?? null;
       if (plan.maintenanceDirectory && plan.maintenanceDirectory !== site.config.maintenance.directory) db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...config, maintenance: { ...config.maintenance, directory: plan.maintenanceDirectory } }), site.id);
+      const folders = settleFolders(site.id, stepOf(loadSteps(current), 'deploy_final')?.resources.temporaryFolders);
       const step = loadSteps(current).find(item => item.step === 'finalize');
-      saveStep(completeStep(step.state === 'running' ? step : beginStep(step, now()), { resources: { retired: retired.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })), previousMaintenanceDirectory: previousDirectory, oldServerSkipped: !!retired.skipped }, result: { status: 'done' } }, now()));
+      saveStep(completeStep(step.state === 'running' ? step : beginStep(step, now()), { resources: { retired: retired.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })), previousMaintenanceDirectory: previousDirectory, oldServerSkipped: !!retired.skipped, ...(folders.length ? { folders } : {}) }, result: { status: 'done' } }, now()));
       const retainUntil = new Date(Date.now() + RETENTION_DAYS * 86400000).toISOString();
       saveMove(applyTransition(current, 'completed', now(), { retain_until: retainUntil, error: null }));
       audit('worker', 'move.complete', site.id, { move: move.id, from: source.id, to: target.id });
@@ -954,6 +961,7 @@ const OWNER_STEPS = {
         const maintenance = { ...config.maintenance }; if (previous) maintenance.directory = previous; else delete maintenance.directory;
         db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...config, maintenance }), site.id);
       }
+      settleFolders(site.id, finalizeStep?.state === 'done' ? (finalizeStep.resources.folders ?? []).map(({ from, to }) => ({ source: to.source, was: to.filesystem, placed: from.source, filesystem: from.filesystem })) : []);
       saveStep(completeStep(step, { result: { status: 'done' } }, now()));
       saveMove(applyTransition(current, 'switched_back', now(), { error: null, preflight: { ...current.preflight, copyLeft: stepOf(loadSteps(current), 'sb_stop_new').state === 'skipped' } }));
       audit('worker', 'move.switch_back', site.id, { move: move.id, from: target.id, to: source.id });

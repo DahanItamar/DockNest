@@ -3,6 +3,8 @@ from unittest.mock import Mock,patch
 import helper_path
 import helper
 import test_incremental,test_moves,test_restore_tests
+try:import test_move_cleanup
+except ImportError:test_move_cleanup=None
 
 ROOT_LINE='1 0 8:1 / / rw - ext4 /dev/sda1 rw'
 NFS_LINE='2 1 0:50 / %s rw - nfs4 storage:/export rw'
@@ -19,7 +21,7 @@ def config(*exclusions,**extra):
 class Touched(AssertionError):pass
 
 class Harness(unittest.TestCase):
-    def setUp(self):self.touched=[];self.mounts=table();self.stale=[];self.others=[];self.volumes={};self.links={}
+    def setUp(self):self.touched=[];self.mounts=table();self.stale=[];self.others=[];self.volumes={};self.links={};self.probes={}
     def guard(self,path):
         path=str(path).replace('\\','/')
         if any(helper.within(path,root) for root in self.stale):
@@ -44,7 +46,7 @@ class Harness(unittest.TestCase):
             known={ref:c for c in [*containers,*self.others] for ref in (c['Id'],c['Name'].lstrip('/'))}
             return [known[ref] for ref in ids]
         facts=types.SimpleNamespace(st_dev=1,st_ino=2,st_mode=stat.S_IFDIR|0o755,st_uid=0,st_gid=0)
-        with patch.multiple('helper',docker=Mock(side_effect=docker),inspect=Mock(side_effect=inspect),mount_table=Mock(side_effect=lambda text=None:self.mounts),running_processes=Mock(return_value=set())),\
+        with patch.multiple('helper',docker=Mock(side_effect=docker),inspect=Mock(side_effect=inspect),mount_table=Mock(side_effect=lambda text=None:self.mounts),running_processes=Mock(return_value=set()),probe_folders=Mock(side_effect=lambda paths,*_:{str(p):self.probes.get(str(p),{'type':'folder','uid':0,'gid':0,'mode':0o755}) for p in paths})),\
              patch('helper.os.path.exists',side_effect=lambda p:bool(self.guard(p))),patch('helper.os.access',side_effect=lambda p,_:bool(self.guard(p))),\
              patch('helper.os.path.realpath',side_effect=realpath),patch('helper.os.path.abspath',side_effect=lambda p:str(p)),\
              patch('helper.os.path.islink',side_effect=lambda p:self.guard(p) in self.links),patch('helper.os.path.isdir',side_effect=lambda p:bool(self.guard(p))),\
@@ -156,6 +158,23 @@ class ChangedFolderTests(Harness):
         for mounts in (table(waiting),table(waiting,nfs())):
             self.mounts=mounts;self.plan(cfg,web)
 
+class StorageTests(Harness):
+    def test_storage_that_does_not_answer_stops_the_backup_before_the_app_is_stopped(self):
+        self.mounts=table(nfs());web=container('web',[('/srv/app','/data'),('/mnt/media','/media')])
+        for mode in ('external','temporary'):
+            for probe,text in (({'type':'timeout'},'does not answer'),(None,'cannot be opened')):
+                with self.subTest(mode=mode,probe=probe):
+                    self.probes={'/mnt/media':probe};cfg=config(whole('/mnt/media',mode))
+                    with self.server(web),patch('helper.create_staging_root',side_effect=Touched) as made,self.assertRaisesRegex(ValueError,'/mnt/media '+text):helper.capture({'config':cfg,'job':test_moves.JOB})
+                    made.assert_not_called();result,checks=self.ready(cfg,web)
+                    self.assertFalse(result['ready']);self.assertRegex(checks['Folders left out of backups']['message'],text)
+    def test_a_temporary_folder_that_was_cleaned_away_is_made_again(self):
+        web=container('web',[('/srv/app','/data'),('/srv/cache','/cache')]);self.probes={'/srv/cache':None}
+        cfg=config(whole('/srv/cache','temporary','ext4',[('web','/cache')]))
+        with self.server(web):self.assertEqual(helper.answering_storage(cfg),{'/srv/cache':None})
+        self.probes={'/srv/cache':{'type':'other'}}
+        with self.server(web),self.assertRaisesRegex(ValueError,'not a folder or a file'):helper.answering_storage(cfg)
+
 class OverlapTests(Harness):
     def exclusions(self,cfg,*containers):
         with self.server(*containers):return helper.mount_exclusions(cfg,list(containers))
@@ -169,9 +188,22 @@ class OverlapTests(Harness):
         web=container('web',[('/srv/all','/all'),('/srv/all/keep','/keep')])
         plan=self.plan(config(whole('/srv/all',filesystem='ext4',destinations=[('web','/all')])),web)
         self.assertEqual([(s['path'],s.get('excludedPaths')) for s in plan['sources']],[('/srv/all/keep',None)])
-    def test_a_link_to_a_folder_inside_a_copied_parent_is_followed(self):
-        self.links={'/srv/link':'/srv/app/media'};web=container('web',[('/srv/app','/data'),('/srv/link','/media')])
-        self.assertEqual(self.exclusions(config(whole('/srv/link',filesystem='ext4')),web)['/srv/app'],['/srv/app/media'])
+    def test_a_link_into_a_copied_folder_cannot_drop_data_that_nothing_names(self):
+        self.links={'/srv/link':'/srv/app/media'};web=container('web',[('/srv/app','/data'),('/srv/link','/media')]);link=whole('/srv/link',filesystem='ext4')
+        with self.assertRaisesRegex(ValueError,'/srv/link cannot be left out of backups: Link to /srv/app/media inside the folder /srv/app, which is included'):self.plan(config(link),web)
+        item=self.folders(config(),web)['/srv/link'];self.assertFalse(item['canExclude']);self.assertIn('Link to /srv/app/media',item['reason'])
+        _,checks=self.ready(config(link),web);self.assertIn('Link to /srv/app/media',checks['Folders left out of backups']['message'])
+        named={'source':'/srv/app','path':'/srv/app/media','reason':'Kept elsewhere'}
+        self.assertEqual(self.exclusions(config(link,named),web)['/srv/app'],['/srv/app/media'])
+    def test_a_temporary_folder_cannot_hold_an_included_one(self):
+        web=container('web',[('/srv/tmp','/t'),('/srv/tmp/keep','/keep')]);item=whole('/srv/tmp','temporary','ext4',[('web','/t')]);inner=whole('/srv/tmp/keep','temporary','ext4',[('web','/keep')])
+        with self.assertRaisesRegex(ValueError,'It holds /srv/tmp/keep, which is included'):self.plan(config(item),web)
+        _,checks=self.ready(config(item),web);self.assertIn('It holds /srv/tmp/keep',checks['Folders left out of backups']['message'])
+        self.assertEqual(self.folders(config(),web)['/srv/tmp']['foldersInside'],['/srv/tmp/keep'])
+        self.assertEqual(self.plan(config(item,inner),web)['sources'],[]);self.plan(config({**item,'mode':'external'}),web)
+    def test_a_link_loop_in_a_copied_folder_does_not_stop_the_backup(self):
+        self.links={'/srv/app/loop':'/srv/app/loop'}
+        with self.server(container('web',[('/srv/app','/data')])):self.assertEqual(helper.follow_links('/srv/app/loop',self.mounts),'/srv/app/loop')
     def test_other_containers_may_use_a_left_out_folder_but_not_a_copied_one(self):
         self.mounts=table(nfs());web=container('web',[('/srv/app','/data'),('/mnt/media','/media')]);cfg=config(whole('/mnt/media'))
         self.others=[container('player',[('/mnt/media/films','/films')])];self.plan(cfg,web)
@@ -228,18 +260,25 @@ class ManifestTests(Manifests):
     def test_records_state_the_mode_and_what_an_older_version_must_refuse(self):
         web=container('web',[('/srv/cache','/cache'),('/mnt/media','/media')])
         cfg=config(whole('/mnt/media'),whole('/srv/cache','temporary','ext4',[('web','/cache')]))
-        with patch('helper.probe_folder',side_effect=lambda path:{'type':'folder','uid':33,'gid':44,'mode':0o750}):external,temporary=helper.exclusion_records(cfg,[web])
+        with patch('helper.probe_folders',side_effect=lambda paths:{path:{'type':'folder','uid':33,'gid':44,'mode':0o750} for path in paths}):external,temporary=helper.exclusion_records(cfg,[web])
         self.assertEqual((external['mode'],external['requiredForRestore'],external['folder']),('external',True,{'type':'folder'}))
         self.assertEqual((temporary['mode'],temporary['requiredForRestore'],temporary['folder']),('temporary',False,{'type':'folder','uid':33,'gid':44,'mode':0o750}))
         self.assertNotIn('requiredForRestore',cfg['mountExclusions'][0])
         for user,expected in (('',(0,0,0o755)),('1000:100',(1000,100,0o755)),('node',(0,0,0o1777))):
             app={**web,'Config':{'Image':'x','User':user}}
-            with patch('helper.probe_folder',return_value={'type':'timeout'}):record=helper.exclusion_records(cfg,[app])[1]['folder']
+            with patch('helper.probe_folders',side_effect=lambda paths:dict.fromkeys(paths,{'type':'timeout'})):record=helper.exclusion_records(cfg,[app])[1]['folder']
             self.assertEqual((record['uid'],record['gid'],record['mode']),expected,user)
     def test_a_probe_of_storage_that_does_not_answer_is_bounded(self):
         process=Mock();process.communicate.side_effect=helper.subprocess.TimeoutExpired('stat',5)
         with patch('helper.subprocess.Popen',return_value=process):self.assertEqual(helper.probe_folder('/mnt/media'),{'type':'timeout'})
         process.kill.assert_called_once();process.wait.assert_not_called()
+    def test_a_probe_reads_the_folder_behind_a_link_and_keeps_its_group_bit(self):
+        for text,expected in (('directory|33|44|2775',{'type':'folder','uid':33,'gid':44,'mode':0o2775}),('regular empty file|0|0|4755',{'type':'file','uid':0,'gid':0,'mode':0o755}),('directory|0|0|1777',{'type':'folder','uid':0,'gid':0,'mode':0o1777}),('socket|0|0|755',{'type':'other','uid':0,'gid':0,'mode':0o755}),('',None)):
+            process=Mock();process.communicate.return_value=(text.encode()+b'\n',None)
+            with patch('helper.subprocess.Popen',return_value=process) as started:self.assertEqual(helper.probe_folder('/srv/cache'),expected,text)
+            self.assertIn('-L',started.call_args.args[0])
+        self.assertEqual(helper.folder_record({'folder':{'type':'folder','uid':1,'gid':2,'mode':0o6775}}),('folder',1,2,0o2775))
+        self.assertEqual(helper.folder_record({'folder':{'type':'file','uid':1,'gid':2,'mode':0o6755}}),('file',1,2,0o755))
     def test_only_the_archive_of_a_left_out_folder_may_be_absent(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)
@@ -294,6 +333,46 @@ class RestoreTests(Manifests):
         with tempfile.TemporaryDirectory() as d:
             app=pathlib.Path(d)/'app';app.mkdir();(app/'a').write_text('not a folder')
             with self.assertRaisesRegex(ValueError,'is a link or a file now'):helper.place_left_out(manifest,{('bind','/srv/app'):app},d)
+    def test_nested_left_out_folders_are_placed_in_any_order(self):
+        cases=((['/srv/app/tmp/x','/srv/app/tmp'],'temporary'),(['/srv/app/tmp','/srv/app/tmp/x'],'temporary'),(['/srv/app/tmp/x','/srv/app/tmp'],'external'),(['/srv/app/tmp','/srv/app/tmp/x'],'external'),(['/srv/tmp/x/y','/srv/tmp'],'temporary'),(['/srv/tmp','/srv/tmp/x/y'],'temporary'),(['/srv/tmp/x/y','/srv/tmp'],'external'))
+        for order,mode in cases:
+            with self.subTest(order=order,mode=mode),tempfile.TemporaryDirectory() as d,patch('helper.os.chown',create=True):
+                child,parent=sorted(order,key=len,reverse=True);manifest=self.manifest(whole(child,mode,'ext4'),whole(parent,'temporary','ext4'),mounts=[('/srv/app','/data'),*((s,'/d%d'%n) for n,s in enumerate(order))])
+                app=pathlib.Path(d)/'data'/'app';app.mkdir(parents=True);sources={('bind','/srv/app'):app};helper.place_left_out(manifest,sources,d)
+                place=sources[('bind',parent)];inner=place/posixpath.relpath(child,parent)
+                self.assertTrue(inner.is_dir());self.assertEqual(sources.get(('bind',child)),inner if mode=='temporary' else None);self.assertEqual(list(inner.iterdir()),[])
+                self.assertEqual(place.is_relative_to(app),parent.startswith('/srv/app/'))
+    def test_storage_attached_read_only_must_have_the_folders_mounted_inside_it(self):
+        manifest=self.manifest(whole('/mnt/media'),mounts=[('/mnt/media','/media'),('/srv/subs','/media/subs/new'),('/srv/app','/data')])
+        self.assertEqual(self.attach(manifest,('/mnt/media','1'),probe={'type':'folder'})['references'][0]['destinations'],[{'container':'id-web','destination':'/media'}])
+        with patch('helper.probe_folder') as probe:
+            probe.side_effect=lambda path:None if path.endswith('/subs/new') else {'type':'folder'}
+            with self.assertRaisesRegex(ValueError,'has no subs/new'):helper.refuse_unattachable(manifest,[{'capturedPath':'/mnt/media','source':'/x/1','destinations':[{'container':'id-web','destination':'/media'}]}])
+            self.assertEqual([call.args[0] for call in probe.call_args_list],['/x/1/subs/new'])
+    def test_a_move_refuses_a_temporary_folder_it_cannot_make_before_it_makes_anything(self):
+        for item,mounts,text in ((whole('/srv/media','temporary'),[('/srv/media','/media')],r'on other storage \(nfs4\)'),(whole('/srv/tmp','temporary','tmpfs'),[('/srv/tmp','/t')],'tmpfs'),(whole('/srv/tmp','temporary','ext4'),[('/srv/tmp/keep','/k'),('/srv/tmp','/t')],'holds a folder that is included')):
+            with self.subTest(text=text),patch('helper.docker') as docker,patch('helper.journal_resource') as journal:
+                with self.assertRaisesRegex(ValueError,text):helper.deploy_unpacked({},'m','test',None,None,None,{**self.manifest(item,mounts=mounts),'architecture':'x86_64'})
+                docker.assert_not_called();journal.assert_not_called()
+    def test_a_move_places_temporary_parents_before_what_is_inside_them(self):
+        def place(target,*_):made.append(target);return target
+        for order in (['/srv/tmp/x/y','/srv/tmp','/srv/app/tmp/x','/srv/app/tmp'],['/srv/app/tmp','/srv/tmp','/srv/tmp/x/y','/srv/app/tmp/x']):
+            made=[];folders={s:whole(s,'temporary','ext4') for s in order}
+            with patch('helper.place_tree',side_effect=lambda archive,target,*rest:place(target)),patch('helper.folder_inside',side_effect=lambda holder,parent:pathlib.PurePosixPath(holder)/parent),patch('helper.make_empty',side_effect=lambda path,item:place(pathlib.PurePath(path).as_posix())):
+                helper.place_temporary(folders,[{'Mounts':[{'Type':'bind','Source':s,'Destination':'/d'} for s in order]}],{},['/srv/app'],{},None,{},'m','live')
+            self.assertEqual(sorted(made),sorted(order));self.assertLess(made.index('/srv/tmp'),made.index('/srv/tmp/x/y'));self.assertLess(made.index('/srv/app/tmp'),made.index('/srv/app/tmp/x'))
+    def test_a_move_reports_where_temporary_folders_are_on_local_disks_of_the_new_server(self):
+        cache,share=whole('/srv/cache','temporary','ext4'),whole('/srv/share','temporary','ext4');data=volume('films','/films');films=whole(data['Source'],'temporary','ext4')
+        mounts=helper.mount_table('\n'.join(['1 0 8:1 / / rw - xfs /dev/sda1 rw',nfs('/srv/share')]))
+        cs=[{'Mounts':[{'Type':'bind','Source':s,'Destination':'/d'} for s in ('/srv/cache','/srv/share')]+[data]}]
+        with patch('helper.mount_table',return_value=mounts),patch('helper.os.readlink',side_effect=OSError),patch('helper.docker',return_value=json.dumps([{'Mountpoint':'/data/docker/volumes/films/_data'}]).encode()):
+            placed=helper.placed_folders({i['source']:i for i in (cache,share,films)},cs)
+        self.assertEqual({p['source']:(p['placed'],p['filesystem']) for p in placed},{'/srv/cache':('/srv/cache','xfs'),data['Source']:('/data/docker/volumes/films/_data','xfs')})
+    def test_a_move_check_names_temporary_folders_that_block_it(self):
+        web=container('web',[('/srv/app/media','/media'),('/srv/tmp','/t'),('/srv/tmp/keep','/k'),('/srv/cache','/cache')])
+        chosen={s:whole(s,'temporary') for s in ('/srv/app/media','/srv/tmp','/srv/cache')}
+        with patch('helper.mount_table',return_value=table(nfs('/srv/app/media'))),patch('helper.os.readlink',side_effect=OSError):facts={f['source']:f for f in helper.left_out_facts(chosen,[web])}
+        self.assertEqual(facts,{'/srv/app/media':{'source':'/srv/app/media','mode':'temporary','filesystem':'nfs4'},'/srv/tmp':{'source':'/srv/tmp','mode':'temporary','holds':['/srv/tmp/keep']},'/srv/cache':{'source':'/srv/cache','mode':'temporary'}})
     def test_a_move_refuses_external_storage_before_it_makes_anything(self):
         manifest={**self.manifest(whole('/mnt/media'),mounts=[('/mnt/media','/media')]),'architecture':'x86_64'}
         with patch('helper.docker') as docker,patch('helper.journal_resource') as journal:
@@ -303,7 +382,7 @@ class RestoreTests(Manifests):
 class CaptureTests(test_incremental.CaptureHarness):
     def choose(self,mode,source,**kwargs):
         choice=whole(source,mode,'ext4',[('app0','/data1')])
-        with patch('helper.mount_table',return_value=table()),patch('helper.folder_forms',side_effect=lambda path,_:[path]),patch('helper.probe_folder',return_value={'type':'folder','uid':5,'gid':6,'mode':0o755}):
+        with patch('helper.mount_table',return_value=table()),patch('helper.folder_forms',side_effect=lambda path,_:[path]),patch('helper.probe_folders',side_effect=lambda paths,*_:dict.fromkeys(paths,{'type':'folder','uid':5,'gid':6,'mode':0o755})):
             return self.capture(kwargs.pop('containers'),kwargs.pop('incremental',None),exclusions={source:[source]},choices=[choice],**kwargs)
     def test_a_left_out_folder_is_never_sized_or_archived_and_stays_in_the_manifest(self):
         app,media=self.sources('app','media');containers=self.containers([[app,media]])
@@ -344,6 +423,17 @@ class IsolatedCopyTests(unittest.TestCase):
             self.assertEqual(len(mounts),3);self.assertEqual([m for m in mounts if 'dst=/media' in m],['type=bind,src=/var/lib/docker-backup-manager/external-restore/1,dst=/media,readonly'])
             cache=next(m for m in mounts if 'dst=/cache' in m).split('src=')[1].split(',dst')[0]
             self.assertTrue(pathlib.Path(cache).is_relative_to(root));self.assertEqual(list(pathlib.Path(cache).iterdir()),[])
+    def test_the_copy_gets_nested_temporary_folders_in_any_order(self):
+        for order in (('/srv/cache/a/b','/srv/cache'),('/srv/cache','/srv/cache/a/b')):
+            with self.subTest(order=order),tempfile.TemporaryDirectory() as temporary:
+                root=pathlib.Path(temporary)/test_moves.JOB;root.mkdir();(root/'payload.tar.gz').write_bytes(b'payload');manifest=self.manifest();web=manifest['containers'][0]
+                web['Mounts']=[web['Mounts'][0],*({'Type':'bind','Source':s,'Destination':'/c%d'%len(s),'RW':True} for s in order)];manifest['excludedPaths']=[whole(s,'temporary','ext4') for s in order]
+                host=test_moves.FakeHost(temporary,manifest)
+                with contextlib.ExitStack() as stack:
+                    for item in [*host.patches(),patch('helper.owned_job_root',return_value=root),patch('helper.shutil.disk_usage',return_value=types.SimpleNamespace(free=10**15)),patch('helper.os.chown',create=True)]:stack.enter_context(item)
+                    helper.restore({'job':test_moves.JOB,'plaintextChecksum':hashlib.sha256(b'payload').hexdigest()})
+                create=next(c for c in host.calls if c[0]=='create');places={v.split('dst=')[1]:pathlib.Path(v.split('src=')[1].split(',dst')[0]) for flag,v in zip(create,create[1:]) if flag=='--mount' and 'dst=/c' in v}
+                self.assertEqual(places['/c14'],places['/c10']/'a'/'b');self.assertEqual(list(places['/c14'].iterdir()),[])
     def test_the_copy_is_refused_without_the_external_storage_before_anything_is_made(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=pathlib.Path(temporary)/test_moves.JOB;root.mkdir();(root/'payload.tar.gz').write_bytes(b'payload');host=test_moves.FakeHost(temporary,self.manifest('external'))
@@ -373,6 +463,13 @@ class MoveTests(unittest.TestCase):
             manifest,cache,volume=self.manifest(temporary,'temporary');host,base=self.deploy(temporary,manifest)
             self.assertEqual(list(pathlib.Path(cache).iterdir()),[]);self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode),0o750)
             self.assertEqual(list((base/'volumes'/volume['Name']/'_data').iterdir()),[]);self.assertTrue((base/'volumes'/'shop_data1'/'_data'/'entry').exists())
+    def test_nested_temporary_folders_are_made_in_any_order(self):
+        for reverse in (False,True):
+            with self.subTest(reverse=reverse),tempfile.TemporaryDirectory() as temporary:
+                manifest,cache,_=self.manifest(temporary,'temporary');web=manifest['containers'][0];folder=manifest['excludedPaths'][0]['folder'];inner=cache+'/a/b'
+                nested=[{'Type':'bind','Source':inner,'Destination':'/inner','RW':True},web['Mounts'].pop()];web['Mounts']+=reversed(nested) if reverse else nested
+                manifest['excludedPaths'].append(whole(inner,'temporary','ext4',[('web','/inner')],folder={**folder,'mode':0o2700}));self.deploy(temporary,manifest)
+                self.assertEqual(list(pathlib.Path(inner).iterdir()),[]);self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode),0o750);self.assertEqual(stat.S_IMODE(os.stat(inner).st_mode),0o2700)
     def test_external_storage_stops_the_move_before_anything_is_made(self):
         with tempfile.TemporaryDirectory() as temporary:
             manifest,cache,_=self.manifest(temporary,'external')
@@ -382,20 +479,21 @@ class MoveTests(unittest.TestCase):
 @unittest.skipUnless(os.name=='posix','Linux only: the helper syncs folders as it does on the server')
 class RestoreTestTests(unittest.TestCase):
     def test_a_restore_test_starts_temporary_folders_empty(self):
-        manifest=test_restore_tests.manifest();web=manifest['containers'][0];web['Mounts'].append({'Type':'bind','Source':'/srv/cache','Destination':'/cache','RW':True})
-        manifest['excludedPaths']=[whole('/srv/cache','temporary','ext4',[('web','/cache')],folder={'type':'folder','uid':os.getuid(),'gid':os.getgid(),'mode':0o750})]
+        manifest=test_restore_tests.manifest();web=manifest['containers'][0];web['Mounts']+=[{'Type':'bind','Source':s,'Destination':d,'RW':True} for s,d in (('/srv/cache/a/b','/inner'),('/srv/cache','/cache'))]
+        manifest['excludedPaths']=[whole(s,'temporary','ext4',[('web',d)],folder={'type':'folder','uid':os.getuid(),'gid':os.getgid(),'mode':0o750}) for s,d in (('/srv/cache/a/b','/inner'),('/srv/cache','/cache'))]
         with tempfile.TemporaryDirectory() as temporary,test_restore_tests.Sandbox(temporary,manifest) as box:
             box.prepare();result=box.restore();self.assertEqual(result['outcome'],'ok',result)
             [(_,created)]=box.docker.containers.items();mounts=[value for flag,value in zip(created['args'],created['args'][1:]) if flag=='--mount']
             cache=next(m for m in mounts if 'dst=/cache' in m).split('src=')[1].split(',dst')[0]
-            self.assertEqual(len(mounts),2);self.assertEqual(list(pathlib.Path(cache).iterdir()),[]);self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode),0o750)
+            inner=next(m for m in mounts if 'dst=/inner' in m).split('src=')[1].split(',dst')[0]
+            self.assertEqual(len(mounts),3);self.assertEqual(pathlib.Path(inner),pathlib.Path(cache)/'a'/'b');self.assertEqual([list(pathlib.Path(inner).iterdir()),[p.name for p in pathlib.Path(cache).iterdir()]],[[],['a']]);self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode),0o750)
 
 @unittest.skipUnless(os.name=='posix','Offline chain restores run on Linux')
 class OfflineRestoreTests(unittest.TestCase):
     def test_an_offline_restore_names_external_storage_and_makes_temporary_folders(self):
         folder={'type':'folder','uid':os.getuid(),'gid':os.getgid(),'mode':0o750}
-        manifest={'chain':{'id':'chain-a'},'containers':[{'Name':'/app','Mounts':[{'Type':'bind','Source':s,'Destination':d} for s,d in (('/mnt/media','/media'),('/srv/data','/data'),('/srv/cache','/cache'))]}],
-            'excludedPaths':[whole('/mnt/media'),whole('/srv/cache','temporary','ext4',folder=folder)]}
+        manifest={'chain':{'id':'chain-a'},'containers':[{'Name':'/app','Mounts':[{'Type':'bind','Source':s,'Destination':d} for s,d in (('/mnt/media','/media'),('/srv/data','/data'),('/srv/cache/a/b','/inner'),('/srv/cache','/cache'))]}],
+            'excludedPaths':[whole('/mnt/media'),whole('/srv/cache/a/b','temporary','ext4',folder=folder),whole('/srv/cache','temporary','ext4',folder=folder)]}
         def unpack(req,root,payloads):root.mkdir(parents=True);return root,manifest,True
         def extract(unpacked,i,j,m,sources,output):
             place=pathlib.Path(output)/('data-%d-%d'%(i,j))/'data';place.mkdir(parents=True);(place/'a').write_text('a');sources[(m['Type'],m['Source'])]=place;return place
@@ -403,10 +501,19 @@ class OfflineRestoreTests(unittest.TestCase):
             kit=pathlib.Path(temporary)/'kit';kit.mkdir();(kit/'01-backup-0.tar.gz').write_bytes(b'x');output=pathlib.Path(temporary)/'restored';stream=io.StringIO()
             (kit/'CHAIN.json').write_text(json.dumps({'packages':[{'file':'01-backup-0.tar.gz','backupId':'backup-0','sha256':'a'*64}]}))
             with patch('helper.unpack_chain',side_effect=unpack),patch('helper.extract_mount',side_effect=extract),patch('helper.mount_bytes',return_value=0),patch('helper.image_archives',return_value=[]),patch('helper.shutil.disk_usage',return_value=types.SimpleNamespace(free=10**15)),patch('helper.EVENT_STREAM',stream):helper.restore_chain_offline(str(kit),str(output))
-            media,data,cache=json.loads(stream.getvalue().strip().splitlines()[-1])['result']['mounts']
+            media,data,inner,cache=json.loads(stream.getvalue().strip().splitlines()[-1])['result']['mounts']
             self.assertEqual(media,{'container':'/app','type':'bind','destination':'/media','path':None,'external':'/mnt/media'})
             self.assertTrue((pathlib.Path(data['path'])/'a').exists());self.assertNotIn('external',data)
-            self.assertEqual(list(pathlib.Path(cache['path']).iterdir()),[]);self.assertEqual(stat.S_IMODE(os.stat(cache['path']).st_mode),0o750)
+            self.assertEqual(pathlib.Path(inner['path']),pathlib.Path(cache['path'])/'a'/'b');self.assertEqual([p.name for p in pathlib.Path(cache['path']).iterdir()],['a']);self.assertEqual(stat.S_IMODE(os.stat(cache['path']).st_mode),0o750)
+
+@unittest.skipUnless(test_move_cleanup,'Needs the guard for mounted and left-out data in old copies')
+class OldCopyTests(getattr(test_move_cleanup,'CleanupCase',unittest.TestCase)):
+    def test_a_folder_that_was_temporary_during_the_move_is_kept_after_the_choice_changed_to_include(self):
+        for name in ('media','.'):
+            with self.subTest(inside=name):
+                self.setUp();data=self.folder('data','app.db','media/photo.jpg');left=(data/name).as_posix();self.old_copy(data,mountExclusions=[whole(left,'temporary','ext4')])
+                result=self.run_op(helper.move_remove_old,config={'mountExclusions':[]},deleteData=True)
+                self.assertEqual((data/'media'/'photo.jpg').read_text(),'only copy');self.assertEqual((result['paths'],result['kept']),([],[data.as_posix()]))
 
 class KeyTests(unittest.TestCase):
     def test_key_scans_skip_left_out_folders(self):

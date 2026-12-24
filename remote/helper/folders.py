@@ -18,6 +18,7 @@ MEMORY_FILESYSTEMS={'tmpfs','ramfs'}
 LINK_FILESYSTEMS=LOCAL_FILESYSTEMS|MEMORY_FILESYSTEMS|{'rootfs','squashfs','f2fs','jfs','bcachefs','vfat','exfat','ntfs3'}
 TEMPORARY_NAMES={'cache','caches','.cache','tmp','temp','.tmp','transcode','transcodes','transcoding'}
 PROBE_SECONDS=5
+FOLDER_MODES={'folder':0o3777,'file':0o777}
 class Undecided(dict):pass
 def network_filesystem(kind):
     return kind in NETWORK_FILESYSTEMS or kind.startswith('fuse.') and kind not in LOCAL_FUSE
@@ -41,7 +42,7 @@ def follow_links(value,table):
         try:target=os.readlink(current)
         except (OSError,ValueError):done=current;continue
         hops+=1
-        if hops>40:raise ValueError('The folder %s goes through too many links'%value)
+        if hops>40:return lexical(value)
         if target.startswith('/'):done=''
         pending=target.replace(os.sep,'/').split('/')+pending
     return done or '/'
@@ -108,8 +109,21 @@ def folder_lock(source,cfg,containers,table,databases,exclusions=()):
     if any(within(path,form) for filename in list(cfg.get('composeFiles') or [])+list(cfg.get('configFiles') or []) for path in folder_forms(filename,table) for form in forms):return 'Compose or configuration files, required'
     if holds_sqlite(source,forms,cfg,containers):return 'SQLite database, required'
     if any(folders_overlap(forms,folder_forms(m['Source'],table)) for c in containers if c['Id'] in databases for m in c.get('Mounts') or [] if m.get('Source')):return 'Database data, required'
-    twin=next((m['Source'] for c in containers for m in c.get('Mounts') or [] if m.get('Source') and m['Source']!=source and m['Source'] not in exclusions and set(forms)&set(folder_forms(m['Source'],table))),None)
-    return 'Same folder as %s, which is included'%twin if twin else None
+    included=[m['Source'] for c in containers for m in c.get('Mounts') or [] if m.get('Source') and m['Source']!=source and m['Source'] not in exclusions]
+    twin=next((other for other in included if set(forms)&set(folder_forms(other,table))),None)
+    if twin:return 'Same folder as %s, which is included'%twin
+    linked=next((other for other in included for form in forms[1:] if within(form,lexical(other)) and not named_folder(form,source,other,cfg)),None)
+    return 'Link to %s inside the folder %s, which is included'%(forms[1],linked) if linked else None
+def named_folder(form,source,parent,cfg):
+    return any(within(form,item['path']) for item in cfg.get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('path'),str) and item['path']!=source and item.get('source') in (parent,item['path']))
+def included_inside(source,containers,table,exclusions):
+    forms=folder_forms(source,table)
+    return sorted({m['Source'] for c in containers for m in c.get('Mounts') or [] if m.get('Source') and m['Source']!=source and m['Source'] not in exclusions and any(within(inner,form) for inner in folder_forms(m['Source'],table) for form in forms)})
+def temporary_lock(source,containers,table,exclusions):
+    inside=included_inside(source,containers,table,exclusions)
+    return 'It holds %s, which is included, so it cannot start empty. Choose External storage for it, or leave out the folder inside too'%', '.join(inside) if inside else None
+def choice_lock(item,cfg,containers,table,databases,exclusions):
+    return folder_lock(item['source'],cfg,containers,table,databases,exclusions) or (temporary_lock(item['source'],containers,table,exclusions) if item['mode']=='temporary' else None)
 def refused_folder(source,reason):
     return 'The folder %s cannot be left out of backups: %s.'%(source,reason)
 def whole_exclusions(cfg,containers,result):
@@ -123,7 +137,7 @@ def whole_exclusions(cfg,containers,result):
         if item.get('requiredForRestore') not in (None,item['mode']=='external'):raise ValueError('External storage must be attached again on a restore, and temporary data starts empty')
         problem=confirmation_problem(item,containers,table)
         if problem:raise ValueError(problem)
-        reason=folder_lock(source,cfg,containers,table,databases,sources)
+        reason=choice_lock(item,cfg,containers,table,databases,sources)
         if reason:raise ValueError(refused_folder(source,reason))
         result[source]=[source]
     for parent in {m['Source'] for c in containers for m in c.get('Mounts') or [] if m.get('Source')}-sources:
@@ -151,7 +165,7 @@ def settle_folders(cfg,containers):
     for source,item in chosen.items():
         problem=confirmation_problem(item,containers,table)
         if not problem:
-            reason=folder_lock(source,cfg,containers,table,databases,chosen);problem=refused_folder(source,reason) if reason else None
+            reason=choice_lock(item,cfg,containers,table,databases,chosen);problem=refused_folder(source,reason) if reason else None
         if problem:pending.append({'source':source,'state':'changed','message':problem})
     for c in containers:
         for m in c.get('Mounts') or []:
@@ -169,6 +183,8 @@ def folder_checks(cfg,pending):
     for name,items in (('Network folders',[i for i in pending if i['state']=='undecided' and i['network']]),('Folders that need a choice',[i for i in pending if i['state']=='undecided' and not i['network']]),('Folders left out of backups',[i for i in pending if i['state']=='changed'])):
         if items:result.append({'name':name,'ok':False,'message':' '.join(i['message'] for i in items),'folders':[i['source'] for i in items]})
     if any(i['state']=='changed' for i in pending):return result
+    _,problems=left_out_storage(cfg)
+    if problems:result.append({'name':'Folders left out of backups','ok':False,'message':' '.join(problems),'folders':list(whole_folders(cfg))});return result
     waiting={i['source'] for i in pending};chosen={mode:[source for source,item in whole_folders(cfg).items() if item['mode']==mode and source not in waiting] for mode in MOUNT_MODES}
     if any(chosen.values()):result.append({'name':'Folders left out of backups','ok':True,'required':False,'message':' '.join('%s: %s.'%(MODE_WORDS[mode],', '.join(sources)) for mode,sources in chosen.items() if sources),'folders':[source for sources in chosen.values() for source in sources]})
     return result
@@ -196,6 +212,7 @@ def mount_choices(cfg,containers,databases=None):
                 'filesystem':kind,'network':network_filesystem(uncopied or kind or ''),
                 'choice':item['mode'] if item else None if uncopied or options else 'include','suggestedChoice':suggestion,
                 'canInclude':not uncopied and not options,'canExclude':reason is None,'reason':reason,
+                'foldersInside':included_inside(source,containers,table,()),
                 'excludedInside':sorted(i['path'] for i in cfg.get('mountExclusions') or [] if i.get('source')==source and i.get('path')!=source),
                 'changed':changed,'confirm':folder_confirmation(source,containers,table)}
     return list(result.values())
@@ -209,20 +226,44 @@ def list_folders(req):
         found=configuration_paths(c,managers)
         for key in ('composeFiles','configFiles'):cfg[key]=list(dict.fromkeys([*(cfg.get(key) or []),*(found.get(key) or [])]))
     emit(result={'folders':mount_choices(cfg,containers)})
+def read_probe(text):
+    match=re.fullmatch(r'([a-z -]+)\|(\d+)\|(\d+)\|([0-7]{1,5})',text)
+    if not match:return None
+    kind={'directory':'folder','regular file':'file','regular empty file':'file'}.get(match[1],'other')
+    return {'type':kind,'uid':int(match[2]),'gid':int(match[3]),'mode':int(match[4],8)&FOLDER_MODES.get(kind,0o777)}
+def probe_folders(paths,seconds=PROBE_SECONDS):
+    found={};started={}
+    for path in dict.fromkeys(str(path) for path in paths):
+        try:started[path]=subprocess.Popen(['stat','-L','-c','%F|%u|%g|%a','--',path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
+        except OSError:found[path]=None
+    until=time.monotonic()+seconds
+    for path,process in started.items():
+        try:found[path]=read_probe(process.communicate(timeout=max(0.1,until-time.monotonic()))[0].decode(errors='replace').strip())
+        except subprocess.TimeoutExpired:process.kill();found[path]={'type':'timeout'}
+    return found
 def probe_folder(path,seconds=PROBE_SECONDS):
-    try:process=subprocess.Popen(['stat','-c','%F|%u|%g|%a','--',str(path)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
-    except OSError:return None
-    try:text=process.communicate(timeout=seconds)[0].decode(errors='replace').strip()
-    except subprocess.TimeoutExpired:
-        process.kill();return {'type':'timeout'}
-    match=re.fullmatch(r'(directory|regular file|regular empty file)\|(\d+)\|(\d+)\|([0-7]{1,5})',text)
-    return {'type':'folder' if match[1]=='directory' else 'file','uid':int(match[2]),'gid':int(match[3]),'mode':int(match[4],8)&0o1777} if match else None
+    return probe_folders([path],seconds)[str(path)]
+def storage_problem(item,found,table):
+    source=item['source'];kind=(found or {}).get('type')
+    if kind=='timeout':return 'The storage at %s does not answer, so the app could not start again after a backup. Check its connection, then try again.'%source
+    if found is None and (item['mode']=='external' or network_filesystem(folder_kind(source,table) or '')):return 'The folder %s cannot be opened on this server, so the app could not start again after a backup. Check that its storage is connected, then try again.'%source
+    if kind=='other' and item['mode']=='temporary':return '%s is not a folder or a file, so it cannot be Temporary data. Choose External storage for it.'%source
+    return None
+def left_out_storage(cfg):
+    chosen=whole_folders(cfg)
+    if not chosen:return {},[]
+    table=mount_table();found=probe_folders(chosen)
+    return found,[problem for source,item in chosen.items() for problem in [storage_problem(item,found[source],table)] if problem]
+def answering_storage(cfg):
+    found,problems=left_out_storage(cfg)
+    if problems:raise ValueError(' '.join(problems))
+    return found
 def default_folder(source,containers):
     users={str((c.get('Config') or {}).get('User') or '0') for c in containers if any(m.get('Source')==source for m in c.get('Mounts') or [])}
     match=re.fullmatch(r'(\d{1,9})(?::(\d{1,9}))?',next(iter(users),'0')) if len(users)<=1 else None
     if match:return {'type':'folder','uid':int(match[1]),'gid':int(match[2] or 0),'mode':0o755}
     return {'type':'folder','uid':0,'gid':0,'mode':0o755 if users=={'root'} else 0o1777}
-def exclusion_records(cfg,containers=None):
+def exclusion_records(cfg,containers=None,probes=None):
     chosen=whole_folders(cfg)
     if not chosen:return cfg.get('mountExclusions',[])
     records=[]
@@ -232,8 +273,8 @@ def exclusion_records(cfg,containers=None):
         if containers is not None:
             mount=next(m for c in containers for m in c['Mounts'] if m['Source']==item['source']);record['mountType']=mount['Type']
             if mount['Type']=='volume':record['name']=mount['Name']
-            found=probe_folder(item['source'])
-            if found and found['type']=='timeout':found=None
+            found=(probe_folders(chosen) if probes is None else probes).get(item['source'])
+            if found and found['type'] not in FOLDER_MODES:found=None
             if item['mode']=='temporary':record['folder']=found or default_folder(item['source'],containers)
             elif found:record['folder']={'type':found['type']}
         records.append(record)
@@ -246,7 +287,8 @@ def folder_record(item):
     folder=item.get('folder') if isinstance(item.get('folder'),dict) else {}
     values=[folder.get(key,default) for key,default in (('uid',0),('gid',0),('mode',0o755))]
     if folder.get('type','folder') not in ('folder','file') or any(isinstance(v,bool) or not isinstance(v,int) or not 0<=v<2**32 for v in values):raise ValueError('The backup lists a left-out folder DockNest cannot read')
-    return folder.get('type','folder'),values[0],values[1],values[2]&0o1777
+    kind=folder.get('type','folder')
+    return kind,values[0],values[1],values[2]&FOLDER_MODES[kind]
 def plain_folder(path):
     try:return stat.S_ISDIR(os.lstat(path).st_mode)
     except FileNotFoundError:return None
@@ -269,26 +311,40 @@ def make_empty(path,item):
 def nearest_copy(source,sources):
     held=[(key,path) for key,path in sources.items() if key[1]!=source and within(lexical(source),lexical(key[1]))]
     return max(held,key=lambda item:len(item[0][1])) if held else None
+def parents_first(containers,folders):
+    return sorted(((i,j,m) for i,c in enumerate(containers) for j,m in enumerate(c['Mounts']) if m['Source'] in folders),key=lambda found:len(pathlib.PurePosixPath(lexical(found[2]['Source'])).parts))
 def place_left_out(manifest,sources,root):
     folders=manifest_folders(manifest);nested=[]
     if not folders:return nested
     kept=dict(sources)
-    for i,c in enumerate(manifest['containers']):
-        for j,m in enumerate(c['Mounts']):
-            item=folders.get(m['Source']);key=(m['Type'],m['Source'])
-            if item is None or key in sources:continue
-            holder=nearest_copy(m['Source'],kept);relative=posixpath.relpath(lexical(m['Source']),lexical(holder[0][1])) if holder else None
-            if item['mode']=='external':
-                if holder and folder_record(item)[0]=='folder':folder_inside(holder[1],relative)
-                continue
-            if holder:
-                parent=posixpath.dirname(relative);place=(folder_inside(holder[1],parent) if parent else pathlib.Path(holder[1]))/posixpath.basename(relative)
-                if not plain_folder(place.parent):raise ValueError('A left-out folder of this backup is inside a folder that is a link or a file now')
-                if os.path.lexists(place):raise ValueError('The backup holds data at the temporary folder %s'%m['Source'])
-                sources[key]=make_empty(place,item);nested.append(sources[key]);continue
+    for i,j,m in parents_first(manifest['containers'],folders):
+        item=folders[m['Source']];key=(m['Type'],m['Source'])
+        if key in sources:continue
+        holder=nearest_copy(m['Source'],kept);relative=posixpath.relpath(lexical(m['Source']),lexical(holder[0][1])) if holder else None
+        if item['mode']=='external':
+            if holder and folder_record(item)[0]=='folder':folder_inside(holder[1],relative)
+            continue
+        if holder:
+            parent=posixpath.dirname(relative);place=(folder_inside(holder[1],parent) if parent else pathlib.Path(holder[1]))/posixpath.basename(relative)
+            if not plain_folder(place.parent):raise ValueError('A left-out folder of this backup is inside a folder that is a link or a file now')
+            if os.path.lexists(place):raise ValueError('The backup holds data at the temporary folder %s'%m['Source'])
+            sources[key]=make_empty(place,item);nested.append(sources[key])
+        else:
             directory=pathlib.Path(root)/('temporary-%d-%d'%(i,j));directory.mkdir(mode=0o700)
             sources[key]=make_empty(directory/(pathlib.PurePosixPath(m['Source']).name or 'root'),item)
+        kept[key]=sources[key]
     return nested
+def refuse_unattachable(manifest,plans):
+    folders=manifest_folders(manifest)
+    for c in manifest.get('containers') or []:
+        attached={place['destination']:plan for plan in plans if plan['capturedPath'] in folders for place in plan['destinations'] if place['container']==c['Id']}
+        used=[*(m['Destination'] for m in c['Mounts']),*((c.get('HostConfig') or {}).get('Tmpfs') or {})];every=set(used)|set(attached)
+        for destination in sorted(every):
+            above=[other for other in every if other!=destination and within(destination,other)];holder=max(above,key=len) if above else None
+            if holder not in attached:continue
+            source=attached[holder]['source'];place=posixpath.join(source,posixpath.relpath(destination,holder));found=probe_folder(place)
+            if found and found['type']=='timeout':raise ValueError('The external storage at %s does not answer. Check its connection, then make the restore plan again.'%source)
+            if found is None:raise ValueError('The external storage at %s has no %s. The app mounts another folder there, and DockNest attaches the storage read-only, so it cannot make it. Create it on the storage, then make the restore plan again.'%(source,posixpath.relpath(destination,holder)))
 def external_missing(items):
     return 'External storage is not connected: %s. This backup does not hold it. Mount it read-only on the restore server under /var/lib/docker-backup-manager/external-restore, then add it to the restore plan.'%', '.join(items)
 def folder_empty(path):

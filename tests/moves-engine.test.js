@@ -65,7 +65,7 @@ moves.moveTransport.remote = async (server, request, options = {}) => {
       ? { addresses: ['203.0.113.7'], ownership: { engine: { mode: probe.sourceMode }, modes: { checked: true, scanned: 3, truncated: false, unreadable: 0, xattrChecked: true, findings: [] } }, site: { kind: 'container', domains: request.config.domains, containerCount: 1, architecture: 'x86_64', ports: [{ container: 'web', hostIp: '127.0.0.1', hostPort: 8080, containerPort: 80, protocol: 'tcp' }], bindPaths: ['/srv/shop'], handPlaced: ['/etc/cron.d/shop'], names: { containers: ['web'], volumes: [], networks: [] }, networks: [], running: ['cid-web'], nginxDirectives: ['client_max_body_size'], web: 8080, maintenanceReady: true, env: [{ key: 'API_URL', where: 'container web', kind: 'ip', masked: 'http://203.0.113.7:9000' }] } }
       : { uid: 0, architecture: 'x86_64', dockerVersion: '29.0.1', composeVersion: '2.29.1', freeBytes: 100 * 1024 ** 3, totalBytes: 200 * 1024 ** 3, stagingWritable: true, usedPorts: [22, 80, 8080], nginx: { installed: true, configOk: true, running: true, confDir: '/etc/nginx/conf.d', serverNames: [] }, webPortOwner: 'nginx', certbot: { installed: false, account: false }, addresses: ['198.51.100.9'], probe: { existingPaths: [], conflicts: {} }, ownership: { engine: { mode: 'none' }, filesystem: { mounts: [{ mount: '/', filesystem: 'ext4', readOnly: false, noexec: false, nosuid: false, rootSquash: false, sample: '/srv/shop/data' }], features: { setid: true, xattr: true } } } };
     case 'deploy-status': return { present: state.size > 0, deployed: [...state], finalized: false };
-    case 'deploy-restore': state.add(request.mode); deployed.set(request.moveId, state); return { mode: request.mode, kind: 'docker', containers: ['web'], running: ['web'], ports: [{ container: 'web', from: 8080, to: 8081, containerPort: 80, protocol: 'tcp' }], paths: ['/srv/shop'], mailBlocked: request.mode === 'test' };
+    case 'deploy-restore': state.add(request.mode); deployed.set(request.moveId, state); return { mode: request.mode, kind: 'docker', containers: ['web'], running: ['web'], ports: [{ container: 'web', from: 8080, to: 8081, containerPort: 80, protocol: 'tcp' }], paths: ['/srv/shop'], mailBlocked: request.mode === 'test', ...(request.mode === 'live' && probe.temporaryFolders ? { temporaryFolders: probe.temporaryFolders } : {}) };
     case 'deploy-teardown': deployed.delete(request.moveId); return { removed: true };
     case 'move-test': return { containersHealthy: true, http: { port: request.http.port, status: 200, ok: true } };
     case 'move-certificate': return { status: 'needs-owner', reason: 'no-certbot' };
@@ -330,6 +330,23 @@ test('switch back within the 7 days: the new copy stops, the old copy starts, th
   assert.equal(back.state, 'switched_back'); assert.deepEqual(back.dns, { type: 'A', name: 'back.example.com', value: '203.0.113.7' });
   assert.match(back.statusLine, /Change the DNS record back: A back\.example\.com -> 203\.0\.113\.7/);
   assert.equal((await post(admin, `/moves/${moveId}/switch-back`)).status, 409);
+});
+
+test('a move confirms its temporary folders on the disk of the new server, and a switch back restores the old confirmation', async () => {
+  const volume = '/var/lib/docker/volumes/films/_data', item = (source, filesystem, mode = 'temporary') => ({ source, path: source, reason: 'Made again', mode, confirmed: { filesystem, destinations: [{ container: 'web', destination: '/x' }] } });
+  const saved = siteId => JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(siteId).config).mountExclusions, choose = (siteId, mountExclusions) => db.prepare("UPDATE sites SET config=json_set(config,'$.mountExclusions',json(?)) WHERE id=?").run(JSON.stringify(mountExclusions), siteId);
+  const child = { source: '/srv/shop', path: '/srv/shop/thumbs', reason: 'Made again' }, before = [item('/srv/cache', 'ext4'), item(volume, 'ext4'), item('/srv/share', 'ext4'), child];
+  probe.temporaryFolders = [{ source: '/srv/cache', placed: '/srv/cache', filesystem: 'xfs' }, { source: volume, placed: '/data/docker/volumes/films/_data', filesystem: 'xfs' }];
+  try {
+    const siteId = siteRow('folders'); backupRow(siteId); choose(siteId, before);
+    const draft = await preview(siteId); assert.equal((await start(draft)).status, 202); await drive();
+    assert.equal(engineState(draft.id), 'completed');
+    assert.deepEqual(saved(siteId), [item('/srv/cache', 'xfs'), item('/data/docker/volumes/films/_data', 'xfs'), item('/srv/share', 'ext4'), child], 'a folder that is not on a local disk of the new server stays unconfirmed there');
+    const edited = item('/srv/cache', 'btrfs'); choose(siteId, [edited, ...saved(siteId).slice(1)]);
+    assert.equal((await post(admin, `/moves/${draft.id}/switch-back`)).status, 202); await drive(20);
+    assert.equal(engineState(draft.id), 'switched_back');
+    assert.deepEqual(saved(siteId), [edited, ...before.slice(1)], 'a choice changed after the move is left alone');
+  } finally { delete probe.temporaryFolders; }
 });
 
 test('maintenance a person holds stops the start of a move and a switch back, and a finished move forgets the state of the old server', async () => {

@@ -12,7 +12,7 @@ from .paths import (
     refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
     split_runtime_sockets, with_runtime_sockets, within)
 from .folders import (
-    Undecided, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
+    Undecided, answering_storage, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
     manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_folder, uncopied_kind,
     undecided_message, whole_folders)
 from .keys import (
@@ -586,6 +586,7 @@ def capture(req,output=None):
     inc=incremental_request(req)
     if inc is not None and not runtime_is_default(current_runtime()):raise ValueError('Backups of Podman and rootless apps are not incremental yet.')
     cfg=req['config'];skip_refused_probes(cfg);cs=preflight(cfg);plan=backup_plan(cfg,cs)
+    probes=answering_storage(cfg)
     if req.get('planFingerprint') and req['planFingerprint']!=plan['fingerprint']:raise ValueError('Backup plan changed; review configuration before capture')
     base=pathlib.Path(cfg.get('stagingRoot','/var/lib/docknest'))
     if not base.is_absolute() or '..' in base.parts:raise ValueError('Staging path must be absolute')
@@ -772,7 +773,7 @@ def capture(req,output=None):
     if cfg.get('restoreReferences'):manifest['restoreReferences']=cfg['restoreReferences']
     if exclusions:
         manifest['backupScope']='application-and-local-state'
-        manifest['excludedPaths']=exclusion_records(cfg,cs)
+        manifest['excludedPaths']=exclusion_records(cfg,cs,probes)
     protected=protected_mounts(kept)
     if protected:manifest['protectedMounts']=protected
     dependencies=cfg.get('_runtimeDependencies') or []
