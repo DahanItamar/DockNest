@@ -73,10 +73,10 @@ saved token can never be pointed at a new server by editing the server alone.
 | `backup.copy_gave_up` | A copy still failed after 7 days of retries (it can be retried in DockNest) | Once per copy |
 | `certificate.expiring` | An app's TLS certificate expires within the warning days (14 by default), or has expired | Once per certificate, expiry date and stage (expires soon, then expired) |
 | `certificate.renewal_failed` | certbot's newest renewal run for an app's certificate failed | Once per failed certbot run; a later failed run alerts again |
-| `edit.rolled_back` | DockNest automatically rolled back a failed change (titled "Change undone") | Not specified |
-| `edit.needs_you` | The rollback itself failed (titled "Change needs you") | Not specified |
+| `edit.rolled_back` | DockNest automatically rolled back a failed change (titled "Change undone") | Once per change |
+| `edit.needs_you` | The rollback itself failed (titled "Change needs you") | Once per change |
 | `self_heal.restarted` | Self-heal restarted an unhealthy container for the first time in the window (titled "Container restarted") | Once per container per window |
-| `self_heal.gave_up` | Self-heal skipped a restart because the container reached its restart limit (titled "Self-heal stopped") | Once per container per window |
+| `self_heal.gave_up` | Self-heal skipped a restart because the container reached its restart limit, or a watched container was recreated (titled "Self-heal stopped") | Once per container per window |
 | `config.changed` | An app's Compose, env or configuration files (or a key in them) differ from known-good, seen at a readiness check, discovery or backup. See [keys-safe.md](keys-safe.md) | Once per new set of fingerprints |
 
 New lines start with the failures: an app with backup failed and restore test failed; a server with those plus
