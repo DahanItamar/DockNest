@@ -376,7 +376,7 @@ function recordTransferProgress(job,value){
  const done=Number(value?.done),total=value?.total==null?null:Number(value.total);if(!Number.isFinite(done))return;
  const at=Date.now(),last=transferWrites.get(job)||0;if(!value.final&&at-last<2000&&!(total&&done>=total))return;transferWrites.set(job,at);
  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job);if(!row)return;
- let details={};try{details=JSON.parse(row.details||'{}');}catch{}
+ let details;try{details=JSON.parse(row.details||'{}');}catch{return;}
  const previous=details.transfer||{};
  details.transfer={done,total:Number.isFinite(total)?total:null,startedAt:previous.startedAt||now(),updatedAt:now()};
  db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='running'").run(JSON.stringify(details),job);
@@ -411,7 +411,7 @@ function probeWarnings(job,skipped=[]){
 }
 function recordBackupDiagnostic(job,value){
  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job);if(!row)return;
- let details={};try{details=JSON.parse(row.details||'{}');}catch{}
+ let details;try{details=JSON.parse(row.details||'{}');}catch{return;}
  const item={at:now()};
  for(const key of ['command','phase','outcome','elapsedMs','timeoutSeconds','exitCode','exceptionType'])if(['string','number'].includes(typeof value?.[key]))item[key]=value[key];
  details.diagnostics=[...(details.diagnostics||[]),item].slice(-200);
@@ -634,12 +634,12 @@ export async function executeJob(job){
   const journal=db.prepare('SELECT state FROM artifact_operations WHERE job_id=?').get(job.id);
   if(artifactTemporary&&!publishedBackup&&journal?.state!=='authenticated')await removeFile(artifactTemporary).catch(()=>{});
   const recovery=site.config.kind!=='static' && contacted && !['source_ready','packing'].includes(remoteStage) && !(remoteStage==='preflight'&&error.remoteReported);
-  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let details={};try{details=JSON.parse(row?.details||'{}');}catch{}
+  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let details={},damaged;try{details=JSON.parse(row?.details||'{}');}catch{damaged=row.details;}
   if(!recovery)delete details.serverAddresses;
   details.failure={at:now(),lastStage:remoteStage,errorType:error.name||'Error',remoteReported:!!error.remoteReported};
   if(error instanceof ChainIntegrityError){details.failure.code='chain_inconsistent';details.failure.chainCheck=error.reason;setForceFull(site.id,FORCE.inconsistent);audit('worker','backup.incremental_inconsistent',site.id,{job:job.id,reason:error.reason});}
   const cause=error.cause;if(cause&&typeof cause==='object')details.failure.cause={type:String(cause.name||'Error').slice(0,60),...(cause.code!=null?{code:String(cause.code).slice(0,40)}:{}),...(cause.level?{level:String(cause.level).slice(0,40)}:{}),message:String(cause.message||'').replace(/\/[^\s'"]+/g,'[path]').slice(0,240)};
-  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),JSON.stringify(details))){audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});checkAfterJob(job.site_id,true);}
+  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),damaged??JSON.stringify(details))){audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});checkAfterJob(job.site_id,true);}
  }
 }
 export const MISSED_GRACE_MS=Object.freeze({min:15*60_000,max:60*60_000});
@@ -662,10 +662,10 @@ const rechecking=new Set();
 export function recheckLockedSite(siteId,due){
  const job=db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='backup' AND status='recovery_required' ORDER BY created_at DESC LIMIT 1").get(siteId);
  if(!job||lockUsed(job.id)||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
- let details={};try{details=JSON.parse(job.details||'{}');}catch{}
+ let details;try{details=JSON.parse(job.details);}catch{return null;}
  if(details.recoveryCheck?.due===due)return null;
  rechecking.add(job.id);
- const record=check=>db.prepare("UPDATE jobs SET details=json_set(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.recoveryCheck',json(?)) WHERE id=? AND status='recovery_required'").run(JSON.stringify(check),job.id);
+ const record=check=>db.prepare("UPDATE jobs SET details=json_set(details,'$.recoveryCheck',json(?)) WHERE id=? AND status='recovery_required' AND json_valid(details)").run(JSON.stringify(check),job.id);
  return verifyRecovery(job).then(()=>{
   record({due,at:now(),passed:true});
   if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required' AND "+LOCK_NOT_USED).run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});

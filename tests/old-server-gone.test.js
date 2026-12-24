@@ -375,6 +375,28 @@ test('damaged job details are shown as missing, but every decision about them st
   } finally { engine.transport.remote = original; }
 });
 
+test('no reminder, automatic check or running backup replaces damaged details, so the restore stays refused', async () => {
+  const cut = '{"serverAddresses":[{"address":"2d00::9', damage = jobId => db.prepare('UPDATE jobs SET details=? WHERE id=?').run(cut, jobId), row = jobId => db.prepare('SELECT status,details FROM jobs WHERE id=?').get(jobId);
+  const fixture = await lockedApp(), plain = await lockedApp(), original = engine.transport.remote, reminders = jobId => db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE dedupe_key LIKE ?').get(`%occ:locked:${jobId}:%`).n; let asked = 0;
+  damage(fixture.lock);
+  for (const hours of [7, 8, 25]) { detect.resetLockCheck(); detect.detectStillLocked(Date.now() + hours * 3600_000); }
+  assert.deepEqual([row(fixture.lock).details, reminders(fixture.lock)], [cut, 0]);
+  assert.deepEqual([job(plain.lock).details.lockReminder, reminders(plain.lock)], [24, 2], 'another lock is reminded as before');
+  engine.transport.remote = async () => { asked++; throw new Error('Application health has not recovered'); };
+  try { assert.equal(await engine.recheckLockedSite(fixture.siteId, '2026-12-25T02:00:00.000Z'), null); } finally { engine.transport.remote = original; }
+  assert.equal(asked, 0);
+  const refuses = async () => { assert.ok((await restore(fixture)).status >= 400); assert.equal(restoresOf(fixture.siteId), 0); assert.deepEqual({ ...row(fixture.lock) }, { status: 'recovery_required', details: cut }); };
+  await refuses();
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(fixture.lock); fixture.lock = addJob(fixture.siteId, 'running');
+  engine.transport.remote = async (_server, request, onStage) => {
+    if (request.operation === 'plan') return { fingerprint: 'f' };
+    onStage('stopping'); damage(fixture.lock); throw new Error('Connection lost');
+  };
+  try { await engine.executeJob(db.prepare('SELECT * FROM jobs WHERE id=?').get(fixture.lock)); } finally { engine.transport.remote = original; }
+  await refuses();
+  db.prepare("UPDATE jobs SET details='{}'").run();
+});
+
 test('Review recovery of a server that cannot be reached says what an administrator can do', async () => {
   const fixture = await lockedApp(), original = engine.transport.remote, review = (by = admin) => by('POST', `/jobs/${fixture.lock}/recovery`, { confirmation: fixture.name, reviewedRemoteRecovery: true });
   try {
