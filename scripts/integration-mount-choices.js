@@ -1,18 +1,185 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { exportBackupZip } from './integration-zip.js';
 
 const MEDIA = '/mnt/docknest-media', CACHE = '/srv/mcapp/cache', DATA = '/srv/mcapp/data', ATTACHED = '/var/lib/docker-backup-manager/external-restore/mcapp';
 
-export async function runMountChoicesScenario({ run, until, hosts, servers, db, record, directory }) {
+const EXTERNAL_ROOT = '/var/lib/docker-backup-manager/external-restore', IMAGE = 'docknest-fixture:local', SILENT_SECONDS = 90;
+const exec = promisify(execFile);
+const config = (app, extra) => ({ containers: [app], stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, externalReferencesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false, maintenance: { required: false }, ...extra });
+const zipNames = file => JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+
+async function choicesFor({ run, until, hosts, servers, db, app }) {
+  const { enqueueBackup, claimJob, executeJob, listFolders, planRestore, enqueueRestore } = await import('../src/engine.js');
+  const [host, target] = hosts, siteId = randomUUID();
+  const sh = (where, command) => run('exec', where, 'sh', '-c', command);
+  const save = extra => db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(config(app, extra)), siteId);
+  const running = async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Running}}', app)) === 'true';
+  const start = async mounts => {
+    await run('exec', host, 'docker', 'run', '-d', '--name', app, ...mounts.flatMap(([source, destination]) => ['-v', source + ':' + destination]), IMAGE);
+    await until(async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', app)) === 'healthy', app + ' is not healthy');
+    db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, app, JSON.stringify(config(app)), new Date().toISOString());
+    db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,0,'0 2 * * *','UTC',10)").run(siteId);
+  };
+  const list = async () => new Map((await listFolders(servers[0], [app], config(app))).folders.map(folder => [folder.source, folder]));
+  const backup = async () => {
+    const queued = enqueueBackup(siteId, 'qa'), job = claimJob(); assert.equal(job.id, queued.id); await executeJob(job);
+    return { ...db.prepare('SELECT status,error,details FROM jobs WHERE id=?').get(job.id), backup: db.prepare('SELECT * FROM backups WHERE job_id=?').get(job.id) };
+  };
+  const completed = async why => { const result = await backup(); assert.equal(result.status, 'completed', `${why}: ${result.error}`); assert.equal(await running(), true, why); return result; };
+  const plan = (item, mappings) => planRestore(item.id, { serverId: servers[1].id, ...(mappings ? { mappings } : {}) });
+  const restore = async (item, reviewed) => {
+    const queued = await enqueueRestore(item.id, reviewed, 'qa'), job = claimJob(); assert.equal(job.id, queued.id); await executeJob(job);
+    const finished = db.prepare('SELECT status,error,details FROM jobs WHERE id=?').get(job.id); assert.equal(finished.status, 'completed', finished.error);
+    const id = JSON.parse(finished.details).result.containerIds[0];
+    return { id, inside: command => run('exec', target, 'docker', 'exec', id, 'sh', '-c', command), mounts: new Map(JSON.parse(await run('exec', target, 'docker', 'inspect', id))[0].Mounts.map(mount => [mount.Destination, mount])) };
+  };
+  return { siteId, host, target, sh, save, running, start, list, backup, completed, plan, restore };
+}
+const chosen = folders => (...items) => ({ mountExclusionsConfirmed: true, mountExclusions: items.map(([source, mode]) => ({ source, path: source, reason: 'QA', mode, confirmed: folders.get(source).confirm })) });
+
+async function nestedAndIncremental(context) {
+  const { run, db, record, directory } = context, { updateIncrementalSettings, linkOf } = await import('../src/incremental.js');
+  const app = 'mcnest', root = '/srv/mcnest', data = root + '/data', cache = data + '/cache', parentLast = root + '/work', parentFirst = root + '/scratch', zipFile = join(directory, 'mount-choices-nested.zip');
+  const site = await choicesFor({ ...context, app }), { sh, host, target } = site; let restored;
+  try {
+    await sh(host, `mkdir -p ${cache} ${parentLast}/deep ${parentFirst}/deep && printf nested > ${cache}/nest-cache-marker.txt && for d in ${parentLast} ${parentLast}/deep ${parentFirst} ${parentFirst}/deep; do printf work > $d/nest-work-marker.txt; done && chmod 2770 ${parentLast}/deep && chmod 0711 ${parentFirst}/deep`);
+    await site.start([[data, '/site'], [cache, '/site/cache'], [parentLast, '/z-work'], [parentLast + '/deep', '/a-deep'], [parentFirst, '/a-scratch'], [parentFirst + '/deep', '/z-deep']]);
+    const choose = chosen(await site.list()), work = [parentLast, parentLast + '/deep', parentFirst, parentFirst + '/deep'].map(source => [source, 'temporary']);
+    assert.equal(updateIncrementalSettings(site.siteId, { enabled: true, interval: 6 }, 'qa').settings.enabled, true);
+    site.save({ deliveryMode: 'direct', ...choose([cache, 'temporary'], ...work) });
+    const first = await site.completed('the first direct backup'); assert.equal(JSON.parse(first.backup.manifest).deliveryMode, 'direct'); assert.equal(linkOf(first.backup.id).backup_kind, 'full');
+    await exportBackupZip(first.backup, zipFile); const names = zipNames(zipFile);
+    assert.ok(names.some(name => name.endsWith('/database.sqlite'))); assert.ok(!names.some(name => /nest-(cache|work)-marker/.test(name)), 'nothing from a left-out folder is in a direct backup');
+    await sh(host, `printf second > ${data}/second.txt; printf more > ${cache}/nest-more.txt`);
+    const second = await site.completed('the increment'); assert.equal(linkOf(second.backup.id).backup_kind, 'incremental', second.details);
+    record('Folder choices (#487): a direct backup leaves out a folder inside an included folder and two pairs of nested Temporary folders (checked in the ZIP), and the next backup with the same choices is an increment');
+
+    restored = await site.restore(second.backup, await site.plan(second.backup));
+    assert.equal(await restored.inside('cat /site/second.txt'), 'second'); assert.equal(await restored.inside('ls -A /site/cache | wc -l'), '0');
+    for (const [parent, child, mode] of [['/z-work', '/a-deep', '2770'], ['/a-scratch', '/z-deep', '711']]) {
+      assert.equal(await restored.inside(`ls -A ${parent}`), 'deep', `${parent} starts with only its nested folder`); assert.equal(await restored.inside(`ls -A ${child} | wc -l`), '0');
+      assert.equal(await restored.inside(`stat -c %a ${child}`), mode); assert.equal(await restored.inside(`printf same > ${child}/probe.txt && cat ${parent}/deep/probe.txt`), 'same', `${child} is the folder inside ${parent}`);
+    }
+    record('Folder choices (#487): the restored increment holds the changed data, and nested Temporary folders come back empty, inside each other and with their permissions, whether the outer folder is listed before or after the inner one');
+
+    site.save({ deliveryMode: 'direct', ...choose(...work) });
+    const third = await site.completed('the backup after a changed choice'); assert.equal(linkOf(third.backup.id).backup_kind, 'full'); assert.equal(JSON.parse(third.details).incremental.fullReason, 'plan-changed');
+    await exportBackupZip(third.backup, zipFile); assert.ok(zipNames(zipFile).some(name => name.endsWith('/nest-cache-marker.txt')), 'the folder is in the backup after it is included again');
+    record('Folder choices (#487): a changed choice starts a new full backup, and a folder that is included again is in it');
+  } finally {
+    await rm(zipFile, { force: true });
+    if (restored) await run('exec', target, 'docker', 'rm', '-f', restored.id).catch(() => {});
+    await run('exec', host, 'docker', 'rm', '-f', app).catch(() => {});
+    await sh(host, `rm -rf ${root}`).catch(() => {});
+  }
+}
+
+const SHARES = {
+  nfs: {
+    label: 'NFS', filesystem: 'nfs4', modules: ['nfsd', 'nfs', 'nfsv4'], needs: ['nfsd', 'nfs4'], client: 'nfs-utils',
+    server: "apk add --no-cache nfs-utils >/dev/null && echo '/share *(rw,fsid=0,insecure,no_subtree_check,no_root_squash)' > /etc/exports && mkdir -p /run/rpcbind && { rpcbind -w || true; } && { mountpoint -q /proc/fs/nfsd || mount -t nfsd nfsd /proc/fs/nfsd; } && exportfs -ra && rpc.nfsd -N 3 -G 10 -L 10 4 && rpc.mountd -N 3",
+    ready: 'test "$(cat /proc/fs/nfsd/threads)" -gt 0', stop: 'rpc.nfsd 0; exportfs -ua',
+    mount: (address, place, options) => `mount -t nfs4 -o ${options} ${address}:/ ${place}`
+  },
+  smb: {
+    label: 'SMB', filesystem: 'cifs', modules: ['cifs'], needs: ['cifs'], client: 'cifs-utils',
+    server: `apk add --no-cache samba >/dev/null && adduser -D -H qamedia && printf '[global]\nserver min protocol = SMB3\nload printers = no\ndisable spoolss = yes\nsmb ports = 445\n[media]\npath = /share\nread only = no\nvalid users = qamedia\nforce user = root\n' > /etc/samba/smb.conf && printf '%s\n%s\n' "$SHARE_KEY" "$SHARE_KEY" | smbpasswd -a -s qamedia && smbd -D`,
+    ready: "smbclient -L 127.0.0.1 -U \"qamedia%$SHARE_KEY\" | grep -q media", serverExtra: 'samba-client', stop: 'true',
+    mount: (address, place, options) => `mount -t cifs //${address}/media ${place} -o ${options},vers=3.1.1,username=qamedia,password="$SHARE_KEY"`
+  }
+};
+
+async function kernelLacks(run, host, share) {
+  const missing = async () => { const known = (await run('exec', host, 'cat', '/proc/filesystems')).split('\n').map(line => line.trim().split(/\s+/).at(-1)); return share.needs.filter(name => !known.includes(name)); };
+  const attempts = [];
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const sudo = async (...args) => { try { await exec('sudo', ['-n', ...args], { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }); attempts.push(args.join(' ') + ': ok'); } catch (error) { attempts.push(args.join(' ') + ': ' + String(error.stderr || error.message).trim().slice(-300)); } };
+    await sudo('modprobe', '-a', ...share.modules);
+    if ((await missing()).length) { await sudo('apt-get', 'install', '-y', '--no-install-recommends', 'linux-modules-extra-' + (await exec('uname', ['-r'])).stdout.trim()); await sudo('modprobe', '-a', ...share.modules); }
+  }
+  const absent = await missing();
+  return absent.length ? `the kernel has no ${absent.join(', ')} (${attempts.join('; ') || 'modules are only loaded on GitHub'})` : null;
+}
+
+async function networkShare(context, kind) {
+  const { run, until, record, evidence, directory } = context, share = SHARES[kind], app = 'mc' + kind, server = `${context.hosts[0]}-${kind}`;
+  const root = '/srv/' + app, data = root + '/data', media = '/mnt/docknest-' + kind, attached = `${EXTERNAL_ROOT}/${app}`, key = randomBytes(12).toString('hex'), zipFile = join(directory, app + '.zip');
+  const reason = await kernelLacks(run, context.hosts[0], share);
+  if (reason) { const text = `Folder choices (#487): real ${share.label} share NOT RUN: ${reason}`; evidence.partial.push(text); console.log('PARTIAL ' + text); return; }
+  const { checkReadiness } = await import('../src/engine.js');
+  const site = await choicesFor({ ...context, app }), { sh, host, target } = site, withKey = (where, command) => run('exec', '-e', 'SHARE_KEY=' + key, where, 'sh', '-c', command);
+  const timed = async action => { const at = Date.now(), result = await action(); const seconds = Math.round((Date.now() - at) / 1000); assert.ok(seconds < SILENT_SECONDS, `it took ${seconds} seconds with a share that does not answer`); return { result, seconds }; };
+  let address, restored;
+  const silent = where => sh(where, `iptables -I OUTPUT -d ${address} -j DROP && iptables -I INPUT -s ${address} -j DROP`);
+  const answers = async where => { await sh(where, `while iptables -D OUTPUT -d ${address} -j DROP 2>/dev/null; do :; done; while iptables -D INPUT -s ${address} -j DROP 2>/dev/null; do :; done`); };
+  const back = (where, place) => until(async () => (await sh(where, `timeout 5 stat --cached=never -c %F ${place}`)) === 'directory', `The ${share.label} share did not come back`, 240);
+  const serves = async () => { const ip = await run('exec', host, 'docker', 'inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', app); return (await sh(host, `curl -fsS --max-time 5 http://${ip}:8080/`)) === 'fixture healthy'; };
+  try {
+    await run('run', '-d', '--privileged', '--name', server, '--entrypoint', 'sleep', '-v', '/share', 'docknest-qa-host:local', '7200');
+    if (share.serverExtra) await sh(server, 'apk add --no-cache ' + share.serverExtra + ' >/dev/null');
+    await withKey(server, share.server); await until(async () => { await withKey(server, share.ready); return true; }, `The ${share.label} server did not start`, 60);
+    await sh(server, 'printf film > /share/share-marker.txt');
+    address = await run('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', server); assert.match(address, /^[0-9.]+$/);
+    for (const where of [host, target]) await sh(where, `apk add --no-cache ${share.client} >/dev/null`);
+    await withKey(host, `mkdir -p ${media} ${data} && timeout 90 ${share.mount(address, media, 'rw')}`);
+    assert.equal(await sh(host, `cat ${media}/share-marker.txt`), 'film');
+    await site.start([[data, '/site'], [media, '/media']]);
+
+    const folder = (await site.list()).get(media);
+    assert.deepEqual([folder.filesystem, folder.choice, folder.canInclude, folder.canExclude], [share.filesystem, null, false, true]);
+    const undecided = await site.backup(); assert.equal(undecided.status, 'failed'); assert.match(undecided.error, /needs a choice/); assert.equal(await site.running(), true);
+    site.save(chosen(new Map([[media, folder]]))([media, 'external']));
+    const done = await site.completed(`a backup with a real ${share.label} share left out`);
+    await exportBackupZip(done.backup, zipFile); const names = zipNames(zipFile);
+    assert.ok(names.some(name => name.endsWith('/database.sqlite'))); assert.ok(!names.some(name => name.includes('share-marker')), 'no file of the share is in the package');
+    record(`Folder choices (#487): a real ${share.label} share (${share.filesystem}, mounted by the kernel) is listed without a choice and refuses the backup; as External storage the backup completes without any file of the share`);
+
+    await silent(host);
+    const stopped = await timed(site.backup); assert.equal(stopped.result.status, 'failed'); assert.match(stopped.result.error, /does not answer/); assert.equal(stopped.result.backup, undefined);
+    assert.equal(await site.running(), true, 'the app still runs'); assert.equal(await serves(), true, 'the app still answers');
+    const ready = await timed(() => checkReadiness(site.siteId)); assert.ok(ready.result.checks.some(check => !check.ok && /does not answer/.test(check.message)), JSON.stringify(ready.result.checks.filter(check => !check.ok)));
+    const listed = await timed(site.list); assert.equal(listed.result.get(media).filesystem, share.filesystem);
+    await answers(host); await back(host, media); await site.completed('the backup after the share is back');
+    record(`Folder choices (#487): when the ${share.label} share stops answering the backup fails after ${stopped.seconds} seconds with the app still running and answering, readiness says so after ${ready.seconds} seconds, and the next backup completes when the share is back`);
+
+    await withKey(target, `mkdir -p ${attached} && timeout 90 ${share.mount(address, attached, 'ro')}`);
+    const mappings = { externalReadOnly: [{ capturedPath: media, source: attached }] };
+    await silent(target);
+    const blocked = await timed(() => site.plan(done.backup, mappings)); assert.equal(blocked.result.executable, false); assert.ok(blocked.result.blockers.some(text => /does not answer/.test(text)), JSON.stringify(blocked.result.blockers));
+    await answers(target); await back(target, attached);
+    const plan = await site.plan(done.backup, mappings); assert.equal(plan.executable, true, JSON.stringify(plan.blockers)); assert.equal(plan.externalFolders[0].empty, false);
+    restored = await site.restore(done.backup, plan);
+    assert.deepEqual([restored.mounts.get('/media').Source, restored.mounts.get('/media').RW], [attached, false]); assert.equal(await restored.inside('cat /media/share-marker.txt'), 'film');
+    assert.equal(await restored.inside('touch /media/written 2>/dev/null && echo written || echo refused'), 'refused');
+    record(`Folder choices (#487): an isolated restore attaches the real ${share.label} share read-only and reads it, and a share that does not answer blocks the restore plan after ${blocked.seconds} seconds`);
+  } finally {
+    await rm(zipFile, { force: true });
+    if (address) for (const where of [host, target]) await answers(where).catch(() => {});
+    if (restored) await run('exec', target, 'docker', 'rm', '-f', restored.id).catch(() => {});
+    await run('exec', host, 'docker', 'rm', '-f', app).catch(() => {});
+    await sh(target, `timeout 30 umount -f ${attached} || umount -l ${attached}; rmdir ${attached}`).catch(() => {});
+    await sh(host, `timeout 30 umount -f ${media} || umount -l ${media}; rm -rf ${root}; rmdir ${media}`).catch(() => {});
+    await sh(server, share.stop).catch(() => {});
+    await run('rm', '-f', '-v', server).catch(() => {});
+  }
+}
+
+export async function runMountChoicesScenario(context) {
+  await choicesOnOneHost(context);
+  await nestedAndIncremental(context);
+  for (const kind of Object.keys(SHARES)) await networkShare(context, kind);
+}
+
+async function choicesOnOneHost({ run, until, hosts, servers, db, record, directory }) {
   const { enqueueBackup, claimJob, executeJob, checkReadiness, listFolders, planRestore, enqueueRestore } = await import('../src/engine.js');
   const [host, target] = hosts, siteId = randomUUID(), at = new Date().toISOString(), zipFile = join(directory, 'mount-choices.zip');
   const sh = (where, command) => run('exec', where, 'sh', '-c', command);
-  const config = extra => ({ containers: ['mcapp'], stagingRoot: '/var/lib/docknest', exclusiveSourcesConfirmed: true, externalReferencesConfirmed: true, cleanShutdownConfirmed: true, shutdownProfile: 'generic', maintenanceRequired: false, maintenance: { required: false }, ...extra });
-  const save = extra => db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(config(extra)), siteId);
+  const save = extra => db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(config('mcapp', extra)), siteId);
   const backup = async () => {
     const queued = enqueueBackup(siteId, 'qa'), job = claimJob(); assert.equal(job.id, queued.id); await executeJob(job);
     return { ...db.prepare('SELECT status,error FROM jobs WHERE id=?').get(job.id), backup: db.prepare('SELECT * FROM backups WHERE job_id=?').get(job.id) };
@@ -27,10 +194,10 @@ export async function runMountChoicesScenario({ run, until, hosts, servers, db, 
     await sh(host, `mkdir -p ${MEDIA} ${CACHE} ${DATA} && mount -t tmpfs tmpfs ${MEDIA} && printf film > ${MEDIA}/media-marker.txt && printf cached > ${CACHE}/cache-marker.txt && chmod 0750 ${CACHE}`);
     await run('exec', host, 'docker', 'run', '-d', '--name', 'mcapp', '-v', DATA + ':/site', '-v', MEDIA + ':/media', '-v', CACHE + ':/cache', 'docknest-fixture:local');
     await until(async () => (await run('exec', host, 'docker', 'inspect', '--format', '{{.State.Health.Status}}', 'mcapp')) === 'healthy', 'mcapp is not healthy');
-    db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, 'mcapp', JSON.stringify(config()), at);
+    db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(siteId, servers[0].id, 'mcapp', JSON.stringify(config('mcapp')), at);
     db.prepare("INSERT INTO policies(site_id,enabled,schedule,timezone,retention) VALUES(?,0,'0 2 * * *','UTC',10)").run(siteId);
 
-    const list = async () => new Map((await listFolders(servers[0], ['mcapp'], config())).folders.map(folder => [folder.source, folder]));
+    const list = async () => new Map((await listFolders(servers[0], ['mcapp'], config('mcapp'))).folders.map(folder => [folder.source, folder]));
     let folders = await list();
     assert.deepEqual([folders.get(MEDIA).choice, folders.get(MEDIA).canInclude, folders.get(MEDIA).canExclude], [null, false, true]);
     assert.deepEqual([folders.get(DATA).choice, folders.get(CACHE).choice, folders.get(CACHE).suggestedChoice], ['include', 'include', 'temporary']);
@@ -44,7 +211,7 @@ export async function runMountChoicesScenario({ run, until, hosts, servers, db, 
     save(chosen);
     const done = await backup(); assert.equal(done.status, 'completed', done.error);
     await exportBackupZip(done.backup, zipFile);
-    const names = JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', zipFile], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    const names = zipNames(zipFile);
     assert.ok(names.some(name => name.endsWith('/database.sqlite')), 'the included folder is in the package');
     assert.ok(!names.some(name => /media-marker|cache-marker/.test(name)), 'nothing from a left-out folder is in the package');
     assert.equal(await sh(host, `cat ${MEDIA}/media-marker.txt ${CACHE}/cache-marker.txt`), 'filmcached', 'left-out folders stay as they are');

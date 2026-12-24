@@ -399,7 +399,7 @@ try {
     },
     'mount-choices':async()=>{
       const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
-      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,evidence,directory});
     },
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
