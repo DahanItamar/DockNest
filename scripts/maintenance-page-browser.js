@@ -282,6 +282,30 @@ async function longGroups(){
   await page.context().close();
  }
 }
+async function focusRings(){
+ for(const [width,height]of [[1280,900],[390,844]]){
+  const {page}=await open(width,height),search=page.getByRole('searchbox',{name:'Find an app'});
+  const ringed=locator=>locator.evaluate(element=>getComputedStyle(element).outlineStyle!=='none');
+  const rings=async(control,wrapper)=>{await control.focus();return [await ringed(wrapper),await ringed(control)]};
+  await search.waitFor();await settled(page);
+  assert.equal(await search.evaluate(element=>element===document.activeElement),false,'The search box is not focused on load: '+width);
+  assert.deepEqual(await rings(search,page.locator('.mt-search')),[true,false],'The search box has one ring, on its box: '+width);
+  await tab(page,'Text and brand');
+  const title=page.getByLabel('Title',{exact:true});
+  assert.deepEqual(await rings(title,page.locator('label.field').filter({has:title})),[false,true],'A field has one ring, on the field: '+width);
+  const logo=page.locator('.mt-drop input[type=file]');
+  await logo.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+  assert.equal(await ringed(page.locator('label.mt-drop')),true,'A hidden file input shows its ring on the button: '+width);
+  const all=page.getByRole('radio',{name:'All apps'});
+  await all.focus();
+  assert.equal(await ringed(page.locator('.mt-segment label').filter({has:all})),true,'A hidden radio shows its ring on the segment: '+width);
+  const menu=page.getByRole('button',{name:'Open navigation',exact:true});
+  if(await menu.isVisible())await menu.click();
+  await page.getByRole('navigation').getByRole('button',{name:'Servers',exact:true}).click();
+  assert.deepEqual(await rings(page.getByRole('textbox',{name:'Filter Servers'}),page.locator('.filter-bar')),[true,false],'The page filter has one ring, on its bar: '+width);
+  await page.context().close();
+ }
+}
 async function operator(){
  const {page}=await open(1280,900,fixture(),{role:'operator'});
  await pick(page,'Wiki');
@@ -506,6 +530,7 @@ try{
  await previews(390,844);
  await turnOnAndPublish();
  await longGroups();
+ await focusRings();
  await operator();
  await ways();
  await removeUnreachable();

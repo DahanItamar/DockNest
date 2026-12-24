@@ -29,7 +29,8 @@
 .rebrand-page .mt-segment label{position:relative;display:flex;align-items:center;gap:var(--dn-space-2);margin:0;padding:0 var(--dn-space-3);min-height:var(--dn-control-h-sm);border-radius:var(--radius);color:var(--text-secondary);font-size:var(--fs-caption);white-space:nowrap;cursor:pointer}
 .rebrand-page .mt-segment label.selected{background:var(--accent-soft);color:var(--accent);font-weight:600}
 .mt-segment input{position:absolute;opacity:0;pointer-events:none}
-.mt label:has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.mt :is(.mt-search,.mt-segment label,.mt-fonts label,.mt-choice label,label.mt-drop):has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.mt .mt-search input:focus-visible{outline:none}
 .mt .tabs label:has(:focus-visible){outline:0}
 
 .mt-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--dn-space-3);margin:var(--edge) 0}

@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages.
+
 ## [3.0.12] - 2026-12-24
 
 ### Added

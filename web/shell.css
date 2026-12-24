@@ -209,6 +209,7 @@ html.theme-changing,.theme-changing :where(body,header,aside,main,section,div,bu
 .berry-header-tools{margin-left:auto}
 .rebrand-page .filter-bar{background:var(--surface);border:1px solid var(--border-control);color:var(--text-secondary)}
 .rebrand-page .filter-bar:has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.rebrand-page .filter-bar input:focus-visible{outline:none}
 .rebrand-page .filter-bar>svg{flex:none;color:var(--text-muted)}
 
 .storage-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
