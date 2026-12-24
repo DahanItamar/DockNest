@@ -26,7 +26,7 @@ from .install import (
 from .ownership import (
     ownership_compare, ownership_detail, ownership_state, ownership_status, ownership_summary)
 from .runtime import (
-    RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_tree)
+    RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_mount)
 # </build:header>
 RESTORE_TESTS_ROOT=pathlib.Path('/var/lib/docknest/restore-tests')
 RESTORE_ROOT=pathlib.Path('/var/lib/docker-backup-manager/restore')
@@ -420,7 +420,7 @@ def restore_test_restore(req):
             if m['Source'] not in folders:compared.setdefault(source,(mount_archive(unpacked,i,j),source.parent,m['Destination']))
             if data_root!=root and source not in owned:
                 chmod_folder(source.parent,0o711)
-                try:translate_tree(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
+                try:translate_mount(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
                 except RuntimeRefused as error:raise TestOutcome('failed',str(error),checks)
                 owned.add(source)
             try:mount=','.join(['type=bind',mount_field('src',str(source)),mount_field('dst',m['Destination'])]+([] if m.get('RW',True) else ['readonly']))

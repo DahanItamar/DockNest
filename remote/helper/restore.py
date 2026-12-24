@@ -12,7 +12,7 @@ from .databases import (
 from .backup import (
     archive_renames_safely, tree_digest, verify_artifacts)
 from .runtime import (
-    chmod_folder, current_runtime, engine_architecture, manifest_runtime_problem, refuse_links, remove_rootless_data_root, restore_target, rootless_data_root, rootless_hardening_problem, translate_tree)
+    chmod_folder, current_runtime, engine_architecture, manifest_runtime_problem, refuse_links, remove_rootless_data_root, restore_target, rootless_data_root, rootless_hardening_problem, translate_mount)
 from .incremental import (
     CHAIN_ID, FORMAT_VERSIONS, HEX64, MAX_CHAIN, manifest_snapshots)
 from .net import (
@@ -606,7 +606,7 @@ def restore_copy(req):
             source=extract_mount(unpacked,i,j,m,sources,data_root)
             if data_root!=root and source not in owned:
                 chmod_folder(source.parent,0o711)
-                translate_tree(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
+                translate_mount(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
                 owned.add(source)
             mount=','.join(['type=bind',mount_field('src',str(source)),mount_field('dst',m['Destination'])]+([] if m.get('RW',True) else ['readonly']))
             args+=['--mount',mount]
