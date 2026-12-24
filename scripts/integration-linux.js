@@ -106,7 +106,7 @@ try {
       await run('cp','tests/integration/site',hosts[0]+':/fixture-site');
       await run('exec',hosts[0],'docker','build','-q','-t','docknest-fixture:local','/fixture-site');
       const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
-      await runMountChoicesScenario({run,until,hosts,servers,db,record,evidence,directory});
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
     } else if (only === 'mongo') {
       const {runMongoCompatibility}=await import('./integration-mongo.js');
       await runMongoCompatibility({run,until,hosts,servers,db,directory,evidence,record});
@@ -404,7 +404,7 @@ try {
     },
     'mount-choices':async()=>{
       const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
-      await runMountChoicesScenario({run,until,hosts,servers,db,record,evidence,directory});
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
     },
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');

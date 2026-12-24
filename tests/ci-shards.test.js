@@ -52,7 +52,7 @@ test('integration-linux.js runs every scenario through its table, and nothing ou
   assert.match(text, /evidence\.status = only \|\| shard \? 'partial' :/);
 });
 
-test('a manual run can take the mount choices alone, says which shares did not run, and is never full evidence', async () => {
+test('a manual run can take the mount choices alone, fails when a share cannot run, and is never full evidence', async () => {
   const linux = await read('scripts/integration-linux.js'), only = linux.slice(linux.indexOf('\n  if (only) {\n'), linux.indexOf('\n  } else {\n', linux.indexOf('\n  if (only) {\n')));
   const allowed = only.match(/if \(!\[([^\]]+)\]\.includes\(only\)\) throw new Error\(`([^`]+)`\)/), names = allowed[1].split(',').map(name => name.replace(/'/g, ''));
   assert.deepEqual(names, ['self-heal', 'launch', 'mongo', 'dumps', 'maintenance', 'mount-choices']);
@@ -60,11 +60,11 @@ test('a manual run can take the mount choices alone, says which shares did not r
   for (const name of names.filter(name => name !== 'self-heal')) assert.ok(only.includes(`only === '${name}'`), `${name} has its own branch`);
   const branch = only.slice(only.indexOf("only === 'mount-choices'"), only.indexOf("only === 'launch'"));
   assert.ok(branch.indexOf("'docknest-fixture:local'") > 0 && branch.indexOf("'docknest-fixture:local'") < branch.indexOf('await runMountChoicesScenario('), 'the app image is built before the scenario');
-  assert.match(branch, /runMountChoicesScenario\(\{[^}]*\bevidence\b[^}]*\}\)/);
   assert.match(linux, /if \(only\) evidence\.onlyResult = 'passed';/);
-  assert.match(linux, /if \(evidence\.partial\.length\) console\.log\('PASSED \(PARTIAL\): '/, 'the last lines of a single run name what did not run too');
   const scenario = await read('scripts/integration-mount-choices.js');
-  assert.match(scenario, /NOT RUN: \$\{reason\}`; evidence\.partial\.push\(text\); console\.log\('PARTIAL ' \+ text\);/);
+  assert.match(scenario, /const reason = await kernelLacks\([^\n]+\);\n {2}if \(reason\) throw new Error\(reason\);/, 'a missing kernel module fails the scenario');
+  assert.doesNotMatch(scenario, /evidence\.partial|NOT RUN|apk add/);
+  for (const name of ['nfs-utils', 'cifs-utils', 'samba']) assert.match(await read('tests/integration/Dockerfile'), new RegExp(`\\b${name}\\b`), `${name} is in the host image`);
   const single = shardRun(1, { only: 'mount-choices', onlyResult: 'passed' });
   assert.throws(() => merge([single, shardRun(2)]), /single-scenario run/);
   const { betaGate } = await import('../src/beta-gate.js');
