@@ -355,6 +355,26 @@ test('a restore that DockNest was stopped in has to be reviewed before another o
   await runRestore();
 });
 
+test('damaged job details are shown as missing, but every decision about them still refuses', async () => {
+  const damage = jobId => db.prepare("UPDATE jobs SET details='{\"moveId\":\"mo' WHERE id=?").run(jobId), status = jobId => db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId).status;
+  const original = engine.transport.remote; let asked = 0;
+  engine.transport.remote = async () => { asked++; return { recoveryReviewed: true }; };
+  try {
+    const lock = await lockedApp(); damage(lock.lock);
+    assert.ok((await restore(lock)).status >= 400); assert.equal(restoresOf(lock.siteId), 0, 'nothing was queued'); assert.equal(status(lock.lock), 'recovery_required');
+    const stopped = await lockedApp(), restoring = addJob(stopped.siteId, 'recovery_required', { type: 'restore' }); damage(restoring);
+    assert.ok((await admin('POST', `/jobs/${restoring}/recovery`, { confirmation: stopped.name, reviewedRemoteRecovery: true })).status >= 400);
+    assert.equal(status(restoring), 'recovery_required');
+    assert.throws(() => engine.recheckLockedSite(stopped.siteId, '2026-12-25T02:00:00.000Z'), /malformed JSON/);
+    assert.equal(status(stopped.lock), 'recovery_required');
+    const waiting = await lockedApp(), queued = addJob(waiting.siteId, 'queued', { type: 'restore' }); damage(queued);
+    assert.throws(() => engine.claimJob(), /malformed JSON/); assert.equal(status(queued), 'queued');
+    assert.equal(asked, 0, 'no server was asked');
+    assert.equal((await admin('GET', '/state')).status, 200);
+    db.prepare('DELETE FROM jobs WHERE id IN (?,?)').run(restoring, queued); db.prepare("UPDATE jobs SET details='{}' WHERE id=?").run(lock.lock);
+  } finally { engine.transport.remote = original; }
+});
+
 test('Review recovery of a server that cannot be reached says what an administrator can do', async () => {
   const fixture = await lockedApp(), original = engine.transport.remote, review = (by = admin) => by('POST', `/jobs/${fixture.lock}/recovery`, { confirmation: fixture.name, reviewedRemoteRecovery: true });
   try {

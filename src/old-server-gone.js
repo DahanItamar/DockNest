@@ -42,7 +42,7 @@ export const keepServerAddress = server => db.prepare(`${keep}'$.serverAddresses
 const usedBy = job => `EXISTS(SELECT 1 FROM jobs r,json_each(r.details,'$.oldServerGone.locks') l WHERE r.type='restore' AND r.site_id=${job}.site_id AND l.value=${job}.id)`;
 export const LOCK_NOT_USED = `NOT ${usedBy('jobs')}`;
 export const lockUsed = jobId => Boolean(db.prepare(`SELECT 1 FROM jobs WHERE id=? AND ${usedBy('jobs')}`).get(jobId));
-export const restoredCopy = jobId => db.prepare("SELECT json_extract(r.details,'$.targetServerId') AS serverId,r.finished_at AS at FROM jobs j JOIN jobs r ON r.site_id=j.site_id,json_each(r.details,'$.oldServerGone.locks') l WHERE j.id=? AND l.value=j.id AND r.type='restore' AND r.status='completed' ORDER BY r.finished_at DESC LIMIT 1").get(jobId);
+export const restoredCopy = jobId => db.prepare("SELECT json_extract(r.details,'$.targetServerId') AS serverId,r.finished_at AS at FROM jobs j JOIN jobs r ON r.site_id=j.site_id,json_each(CASE WHEN json_valid(r.details) THEN r.details ELSE '{}' END,'$.oldServerGone.locks') l WHERE j.id=? AND l.value=j.id AND r.type='restore' AND r.status='completed' ORDER BY r.finished_at DESC LIMIT 1").get(jobId);
 
 function openLocks(siteId) {
   const jobs = db.prepare("SELECT id,type,status,json_extract(details,'$.moveId') AS move FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required') ORDER BY id").all(siteId);

@@ -6,7 +6,7 @@ const HIDDEN_TYPES = "('self-heal','domain-check','restore-test','maintenance')"
 const INTEGRITY = "CASE WHEN COALESCE(v.status,'not-tested')='not-tested' THEN CASE b.verified WHEN 1 THEN 'passed' ELSE 'not-tested' END ELSE v.status END";
 const later = (left, right) => (!right || (left && left.key > right.key) ? left : right);
 
-const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,${INTEGRITY} AS integrity,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,json_extract(j.details,'$.downtimeSeconds') AS downtimeSeconds
+const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,${INTEGRITY} AS integrity,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,CASE WHEN json_valid(j.details) THEN json_extract(j.details,'$.downtimeSeconds') END AS downtimeSeconds
   FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)
   JOIN jobs j ON j.id=b.job_id LEFT JOIN backup_main_removed m ON m.backup_id=b.id LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity'`).all().map(row => [row.siteId, row]));
 
