@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { quote, CURL, trustCommand, CHECKED_ENGINES, fetchCommand, storageCheckCommand, installCommands, restoreCommands, checkCommands, revealer } from '../src/runbook/commands.js';
 import { renderPdf, commandFits } from '../src/runbook/pdf.js';
@@ -17,7 +20,7 @@ const hidden = revealer({}), shown = revealer({ addresses: true, logins: true })
 const sftp = { id: 't', mode: 'sftp', name: 'Home storage', host: '192.0.2.10', port: 2222, username: 'backup', hostKey: 'ab'.repeat(32), auth: 'password', password: "pa ss'w$rd`x\"", root: '/srv/backups' };
 const s3 = { id: 't', mode: 's3', name: 'Bucket', endpoint: 'https://s3.example.net', region: 'eu-west-1', bucket: 'family-backups', pathStyle: true, accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret/key+value', root: 'docknest' };
 const longPath = `/srv/backups/BACKUP/web-1--${'1'.repeat(36)}/shop--${'2'.repeat(36)}/backup_2026-11-19_03-00-00Z--${'3'.repeat(36)}.tar.gz.enc`;
-const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, ...extra });
+const backup = (containers, extra = {}) => ({ location: { targetId: 't', path: longPath }, fileName: longPath.split('/').at(-1), containers, chain: null, runtime: null, outside: { required: [], other: [] }, ...extra });
 const compose = { folder: 'shop--abc', name: 'Shop', kind: 'compose', composeFiles: ['/srv/shop/compose.yaml', '/srv/shop/compose.prod.yaml'], configFiles: ['/srv/shop/.env'], containers: ['shop-web', 'shop-db'], domains: ['shop.example.com'], services: [{ container: 'shop-db', engine: 'postgres', sqliteFiles: [] }] };
 const composeBackup = backup([{ name: 'shop-web', image: 'nginx:1.27', mounts: [{ type: 'bind', destination: '/usr/share/nginx/html' }, { type: 'tmpfs', destination: '/tmp' }] }, { name: 'shop-db', image: 'postgres:16', mounts: [{ type: 'volume', destination: '/var/lib/postgresql/data' }] }]);
 const unfold = text => text.replace(/'\\\n'/g, '').replace(/ \\\n {2}/g, ' ');
@@ -102,12 +105,12 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   syntax(text);
   assert.deepEqual(steps.map(item => item.text), [
     "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.",
-    'Make a private folder for this app and download its backup into it.',
+    'Make a private folder for this app and download its backup from Home storage into it.',
     'Decrypt the backup with the recovery kit and unpack it.',
     'Load the saved container images.',
     'Put each data folder and Docker volume back. Files already there are kept.',
-    'Put the Compose files back.',
-    'Start the app with its Compose file.',
+    'Put the Compose files back. Each one goes where the backup recorded it. Files already there are kept.',
+    'Start the app with its Compose file. If a Compose file sets pull_policy: always, remove that setting first, so that the saved image is used.',
   ]);
   assert.match(text, /^node \/root\/docknest-kit\/recovery\/decrypt-backup\.js backup_[^ ]+\.tar\.gz\.enc \/root\/docknest-kit\/master\.key payload\.tar\.gz$/m);
   assert.match(text, /^docker load -i package\/images\.tar$/m);
@@ -117,12 +120,17 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   assert.ok(!text.includes('/var/lib/docker'), 'no Docker data folder is assumed');
   assert.ok(!text.includes('containers 1 Mounts 0 Source'), "the old server's volume path is never used");
   assert.ok(!text.includes('mount-0-1.tar'), 'a temporary memory folder has no archive');
-  assert.match(text, /package\/config-0\.tar -C \/srv\/shop$/m);
-  assert.match(text, /package\/config-2\.tar -C \/srv\/shop$/m);
-  assert.match(text, /^docker tag "\$\(field snapshotImages 1\)" postgres:16$/m);
-  assert.match(text, /^cd \/srv\/shop && docker compose -f \/srv\/shop\/compose\.yaml -f \/srv\/shop\/compose\.prod\.yaml up -d$/m);
+  assert.match(text, /^docker tag "\$\(field snapshotImages 1\)" postgres:16 &&$/m);
+  assert.match(text, /^compose up -d$/m);
+  assert.ok(!text.includes('/srv/shop'), 'no file list of today is paired with the backup');
+  const outside = extra => restoreCommands({ app: compose, backup: { ...composeBackup, ...extra, outside: { required: ['/srv/shop/media', '/srv/shop/mail'], other: [] } }, storages: [sftp], reveal: hidden }).map(item => item.text);
+  const dumped = outside({ dumps: ['shop-db'] });
+  assert.ok(dumped.findIndex(item => item.startsWith('Put these folders back yourself')) < dumped.findIndex(item => item.includes('as an online dump')), 'named before the first step that starts anything');
+  for (const texts of [outside({}), outside({ chain: [composeBackup.location, composeBackup.location] })]) assert.deepEqual([texts.at(-2), texts.at(-1).split('.')[0]], ['Put these folders back yourself. The app needs them, and this backup does not hold them: /srv/shop/media, /srv/shop/mail. Do not start the app before they are there.', 'Start the app with its Compose file']);
   const shared = restoreCommands({ app: compose, backup: backup([{ name: 'a', image: 'app:1', mounts: [] }, { name: 'b', image: 'app:1', mounts: [] }]), storages: [sftp], reveal: hidden });
-  assert.match(all(shared), /^docker tag "\$\(field containers 1 Image\)" app:1$/m, 'two containers of one image keep the original image');
+  assert.match(all(shared), /^docker tag "\$\(field containers 1 Image\)" app:1 &&$/m, 'two containers of one image keep the original image');
+  const pinned = restoreCommands({ app: compose, backup: backup([{ name: 'a', image: `app:1@sha256:${'a'.repeat(64)}`, mounts: [] }, { name: 'b', image: `sha256:${'b'.repeat(64)}`, mounts: [] }]), storages: [sftp], reveal: hidden });
+  assert.doesNotMatch(all(pinned), /docker tag/, 'a digest cannot be a tag');
 });
 
 test('restore a single container from its snapshot, with its bind and volume mounts', needsShell, () => {
@@ -156,8 +164,7 @@ test('restore a static website: files and nginx settings back, then nginx reload
   const text = all(restoreCommands({ app, backup: backup([]), storages: [sftp], reveal: hidden }));
   syntax(text);
   assert.ok(!/docker (load|compose|create)/.test(text), 'a static website needs no containers');
-  assert.match(text, /^mkdir -p \/var\/www && tar --xattrs --acls --numeric-owner --skip-old-files -xpf package\/static-files\.tar -C \/var\/www$/m);
-  assert.match(text, /package\/config-0\.tar -C \/etc\/nginx\/sites-enabled$/m);
+  assert.match(text, /^root="\$\(field documentRoot\)"\nmkdir -p "\$\(dirname "\$root"\)" && tar --xattrs --acls --numeric-owner --skip-old-files -xpf package\/static-files\.tar -C "\$\(dirname "\$root"\)"$/m);
   assert.match(text, /^nginx -t\nsystemctl reload nginx$/m);
   assert.match(unfold(checkCommands({ app })), /^nginx -t\ncurl .*https:\/\/docs\.example\.com\/$/m);
 });
@@ -167,8 +174,13 @@ test('restore an incremental chain: every package downloaded, then decrypt-backu
   const text = all(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[1], fileName: 'backup_2--inc.tar.gz.enc', chain }, storages: [sftp], reveal: hidden }));
   syntax(text);
   assert.equal(text.match(/^docker run --rm --user 0:0 /gm).length, 2);
+  const start = extra => restoreCommands({ app: { ...compose, ...extra }, backup: { ...composeBackup, location: chain[1], fileName: 'backup_2--inc.tar.gz.enc', chain }, storages: [sftp], reveal: hidden }).at(-1).text, placing = / First put every rebuilt folder in place\. [^:]+: a folder goes to its Source, and the content of a volume goes into a Docker volume with its Name\./;
+  assert.equal(start({}).match(placing)?.[0], start({ kind: 'container', composeFiles: [] }).match(placing)?.[0]);
+  assert.match(start({}), placing);
   assert.match(text, /decrypt-backup\.js --chain backup_2--inc\.tar\.gz\.enc/);
   assert.match(text, /^python3 \/root\/docknest-kit\/recovery\/helper\.py restore-chain chain files$/m);
+  assert.match(text, /^docker tag "\$\(field snapshotImages 0\)" nginx:1\.27 &&\ndocker tag "\$\(field snapshotImages 1\)" postgres:16 &&\ncompose up -d$/m, 'the images load without a name, so compose would pull them');
+  assert.ok(text.lastIndexOf('open("files/packages/unpacked/manifest.json")') < text.indexOf('docker tag') && !text.includes('open("package/manifest.json")'));
 });
 
 test('checks for each database engine, SQLite files, containers and domains', needsShell, () => {
@@ -202,6 +214,7 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   syntax(text);
   for (const line of steps.flatMap(item => item.command.split('\n'))) assert.ok(commandFits(line), line);
   assert.deepEqual(steps.slice(0, 6).map(item => item.text.split('.')[0]), ['Connect the disk or network share behind the local folder USB disk to this server', 'Check that it is the right disk', 'Install rclone 1', 'Connect rclone to Team drive (Google Drive)', 'Check that rclone reaches Team drive', 'Make a private folder for this app and download its backup into it']);
+  assert.equal(steps[5].text, 'Make a private folder for this app and download its backup into it. Its files are on more than one storage: USB disk holds backup_1--full.tar.gz.enc; Team drive holds backup_2--inc.tar.gz.enc, backup_3--inc.tar.gz.enc.');
   assert.match(steps[0].text, /Mount it read-only, so the folder DockNest used is at \/mnt\/docknest-f0f0f0f0 /);
   assert.match(text, /^mount -o ro '<disk-or-share>' \/mnt\/docknest-f0f0f0f0$/m);
   assert.match(steps[0].text, /For a network share, add its type: -t nfs for an NFS share \(server:\/folder\), or -t cifs for an SMB share \(\/\/server\/share\) with -o ro,username=<storage-user>, and it asks for the password\.$/);
@@ -211,7 +224,7 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   assert.equal(text.match(/^rclone copyto /gm).length, 2);
   assert.match(text, /^test -n "\$arch" && echo "\$sum  \/root\/rclone-download\/rclone\.zip" \| sha256sum -c - && python3 -m zipfile -e /m, 'rclone is installed only after its checksum matches');
   assert.ok(!text.includes('--hostpubsha256') && !text.includes('sftp://'));
-  assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup into it.');
+  assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup from USB disk into it.');
   assert.throws(() => restoreCommands({ app: compose, backup: composeBackup, storages: [folder], reveal: hidden }), /does not know/);
   const kit = all(installCommands({ version: '3.0.0', kit: { targetId: folder.id, path: '/docknest/BACKUP/docknest-recovery/k.dkit' }, storage: folder, reveal: hidden }));
   syntax(kit);
@@ -252,4 +265,106 @@ test('fuzz: any names, paths and images give lines that fit the box, parse in a 
     syntax(script);
     assert.deepEqual(args(fetchCommand(sftp, { path: '/' + value }, '/root/x/out', shown), ['docker']).at(-1), `sftp://192.0.2.10:2222/${value.split('/').map(encodeURIComponent).join('/')}`);
   }
+});
+
+const python = ['python3', 'python'].find(name => spawnSync(name, ['-c', 'exit()']).status === 0);
+const recorded = async (t, manifest, archives = 0, place = 'package') => {
+  const folder = await mkdtemp(join(tmpdir(), 'docknest-guide-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, place), { recursive: true });
+  await writeFile(join(folder, place, 'manifest.json'), JSON.stringify(manifest));
+  for (let index = 0; index < archives; index++) await writeFile(join(folder, `package/config-${index}.tar`), '');
+  return folder;
+};
+const inPackage = (folder, script, stubs) => spawnSync('sh', ['-c', `python3() { command ${python} "$@"; }\n${stubs}\n${script}`], { cwd: folder, encoding: 'utf8' });
+const needsPython = { skip: (!shell || !python) && 'needs a POSIX shell and Python' };
+
+test('an incremental chain creates a container without Compose from its own manifest, and starts nothing when something is missing', needsPython, async t => {
+  const app = { ...compose, kind: 'container', composeFiles: [], configFiles: [] }, location = composeBackup.location;
+  const chained = (mounts, extra = {}) => ({ ...backup([{ name: 'dana-app', image: 'ghost:5', mounts }]), chain: [location, location], ...extra });
+  const mounts = [{ type: 'bind', destination: '/content' }, { type: 'volume', destination: '/data' }], steps = restoreCommands({ app, backup: chained(mounts), storages: [sftp], reveal: hidden }), step = steps.at(-1);
+  for (const line of step.command.split('\n')) assert.ok(commandFits(line), line);
+  assert.match(step.text, /a folder goes to its Source, and the content of a volume goes into a Docker volume with its Name\. Its environment values are in the snapshot, and under Config, Env in files\/packages\/unpacked\/manifest\.json\. Keep that file private\./);
+  const manifest = { snapshotImages: ['sha256:abc'], containers: [{ Config: { Env: ['TOKEN=fake-value'] }, Mounts: [{ Source: '/srv/my app' }, { Name: 'dana-data' }] }] };
+  const run = async (value, engine = 'docker', present = 'dana-data', command = step.command) => {
+    const folder = await recorded(t, value, 0, 'files/packages/unpacked');
+    return inPackage(folder, command, `${engine}() { echo "$*" >&2; case "$1" in volume) [ "$3" = "${present}" ] ;; create) for last; do :; done; [ -n "$last" ] ;; esac; }`);
+  };
+  const create = 'create --name dana-app --restart unless-stopped --mount type=bind,src=/srv/my app,dst=/content --mount type=volume,src=dana-data,dst=/data sha256:abc', good = await run(manifest);
+  assert.deepEqual([good.stdout, good.stderr.trim().split(/\r?\n/)], ['', ['volume inspect dana-data', create, 'start dana-app']]);
+  assert.ok(!(good.stderr + JSON.stringify(steps)).includes('fake-value'));
+  for (const refused of [await run(manifest, 'docker', 'another'), await run({ ...manifest, snapshotImages: [] })]) {
+    assert.equal(refused.stdout.trim(), 'The app was not fully started. An image, a folder or a volume is not in place, or this backup does not hold enough to create the container. If this step created a container, stop it and remove it with docker rm before you run the step again. Remove only that container, never its volumes.');
+    assert.doesNotMatch(refused.stderr, /^start /m);
+  }
+  for (const short of [chained([{ destination: '/data' }]), chained([], { containers: [] }), chained([], { containers: [{ name: '', image: 'ghost:5', mounts: [] }] })]) assert.deepEqual(restoreCommands({ app, backup: short, storages: [sftp], reveal: hidden }).at(-1), { text: 'This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in files/packages/unpacked/manifest.json, and follow files/packages/unpacked/restore-guide.md.' });
+  const rootless = restoreCommands({ app, backup: chained(mounts, { runtime: { engine: 'podman', rootless: true }, idMap: { uid: 1001, gid: 1002, subuid: [100000, 65536], subgid: [200000, 65536] } }), storages: [sftp], reveal: hidden });
+  assert.ok(rootless.some(item => item.text.startsWith('This app ran in rootless Podman, and these steps run it as root.')));
+  assert.doesNotMatch(rootless.at(-1).command, /docker/);
+  assert.deepEqual((await run(manifest, 'podman', 'dana-data', rootless.at(-1).command)).stderr.trim().split(/\r?\n/), ['volume inspect dana-data', create, 'start dana-app']);
+});
+
+test('settings files go where the backup recorded them, not where the app keeps them today', needsPython, async t => {
+  const files = ['/srv/old/compose.yaml', '/srv/old/env/.env', ...Array.from({ length: 9 }, (_, index) => `/etc/app/part ${index}.conf`)];
+  const folder = await recorded(t, { configurationFiles: files }, files.length);
+  const step = restoreCommands({ app: { ...compose, composeFiles: ['/srv/new/compose.yaml', '/srv/new/added.yaml'] }, backup: composeBackup, storages: [sftp], reveal: hidden }).find(item => item.text.startsWith('Put the Compose files back.'));
+  const { stdout, stderr } = inPackage(folder, step.command, 'mkdir() { :; }\ntar() { while [ "$1" != -xpf ]; do shift; done; echo "$2 $4"; }');
+  assert.equal(stderr, '');
+  assert.deepEqual(stdout.trim().split(/\r?\n/).sort(), files.map((file, index) => `package/config-${index}.tar ${file.slice(0, file.lastIndexOf('/'))}`).sort());
+  const none = await recorded(t, { configurationFiles: [] });
+  assert.deepEqual([inPackage(none, step.command, 'mkdir() { echo no; }').stdout, inPackage(none, step.command, '').status], ['', 0]);
+});
+
+test('the app starts with the Compose files its containers were started with, only when the backup holds them', needsPython, async t => {
+  const step = restoreCommands({ app: compose, backup: composeBackup, storages: [sftp], reveal: hidden }).at(-1), code = step.command.slice(step.command.indexOf('compose() {'), step.command.indexOf('docker tag ')).replace(/ {4}os\.execvp\([^\n]+|os\.execvp\([^\n]+/, 'print(project, found)').replace(/os\.chdir\([^\n]+/, 'print(os.path.dirname(found[0]))');
+  const labels = (files, folder = '/srv/shop', project = 'shop') => ({ Config: { Labels: { ...(project === null ? {} : { 'com.docker.compose.project': project }), 'com.docker.compose.project.config_files': files, 'com.docker.compose.project.working_dir': folder } } });
+  const start = async (configurationFiles, containers) => inPackage(await recorded(t, { configurationFiles, containers }), code + 'compose up -d', '');
+  const good = await start(['/srv/shop/a.yaml', '/srv/shop/b.yaml', '/srv/shop/.env'], [labels('/srv/shop/b.yaml,/srv/shop/a.yaml'), labels('/srv/shop/b.yaml,/srv/shop/a.yaml')]);
+  assert.deepEqual([good.stdout.trim().split(/\r?\n/), good.stderr], [['/srv/shop', "shop ['/srv/shop/b.yaml', '/srv/shop/a.yaml']"], ''], 'in the order they were given');
+  const managed = await start(['/var/lib/docker/volumes/manager/_data/compose/7/docker-compose.yml'], [labels('/data/compose/7/docker-compose.yml', '/data/compose/7')]);
+  assert.match(managed.stdout, /^shop \['\/var\/lib\/docker\/volumes\/manager\/_data\/compose\/7\/docker-compose\.yml'\]/m, 'the same file seen from inside a stack manager, under its own project name and not the folder 7');
+  assert.match(step.command, /"compose", "-p", project, \*files/);
+  for (const [files, containers] of [[['/srv/shop/a.yaml'], [labels('/srv/shop/a.yaml,/srv/shop/b.yaml')]], [['/srv/shop/a.yaml'], [{ Config: { Labels: null } }]], [['/x/7/c.yml', '/y/7/c.yml'], [labels('/data/7/c.yml')]]]) {
+    const refused = await start(files, containers);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /This backup does not prove which Compose files start the app/);
+    assert.equal(refused.stdout, '', 'nothing is started');
+  }
+  for (const [other, names] of [['blog', 'blog, shop'], [null, 'none, shop'], ['', 'none, shop']]) {
+    const refused = await start(['/srv/shop/a.yaml'], [labels('/srv/shop/a.yaml'), labels('/srv/shop/a.yaml', '/srv/shop', other)]);
+    assert.deepEqual([refused.status, refused.stdout], [1, '']);
+    assert.deepEqual(refused.stderr.trim().split(/\r?\n/), ['This backup does not prove which Compose project the app belongs to.', `Recorded: ${names}`, 'Its volumes and networks carry the project name.', 'Run compose up with -p and the right name.']);
+  }
+});
+
+test('Podman apps get podman commands, and a rootless app says how its file owners change', needsShell, () => {
+  const runtime = { engine: 'podman', rootless: false }, app = { ...compose, kind: 'container', composeFiles: [], configFiles: [] };
+  const one = backup([{ name: 'shop-db', image: 'docker.io/library/postgres:16', mounts: [{ type: 'volume', destination: '/data' }] }], { runtime });
+  const steps = restoreCommands({ app, backup: one, storages: [sftp], reveal: hidden }), text = all(steps.slice(3));
+  syntax(text);
+  assert.ok(!text.includes('docker'), 'no docker command for the app');
+  for (const line of [/^podman load -i package\/images\.tar$/m, /^podman volume create "\$volume"$/m, /podman volume inspect -f/, /^podman create --name shop-db /m, /^podman start shop-db$/m]) assert.match(text, line);
+  assert.ok(steps.some(item => item.text === 'This app runs in Podman: install Podman on this server. Then load the saved container images.'));
+  assert.ok(!steps.some(item => item.text.includes('rootless')));
+  const grouped = restoreCommands({ app: compose, backup: { ...one, containers: [...one.containers, ...composeBackup.containers] }, storages: [sftp], reveal: hidden }).at(-1);
+  assert.equal(grouped.text, 'Start the app with its Compose file. podman compose needs podman-compose or Docker Compose on this server. If a Compose file sets pull_policy: always, remove that setting first, so that the saved image is used.');
+  assert.match(grouped.command, /os\.execvp\("podman"/);
+  const rootless = restoreCommands({ app, backup: { ...one, runtime: { engine: 'podman', rootless: true, user: 'alice', uid: 1001 }, idMap: { uid: 1001, gid: 1002, subuid: [100000, 65536], subgid: [200000, 65536] } }, storages: [sftp], reveal: hidden }), texts = rootless.map(item => item.text);
+  const owners = texts.indexOf('This app ran in rootless Podman, and these steps run it as root. Change the owner of every file in the data folders and volumes above before you start the app: user 1001 becomes 0, user 100000 becomes 1, user 100001 becomes 2 and so on; group 1002 becomes 0, group 200000 becomes 1, group 200001 becomes 2 and so on.');
+  assert.ok(owners > texts.findIndex(item => item.startsWith('Put each data folder')) && owners < texts.length - 1);
+  assert.ok(!texts.join().includes('alice'));
+  assert.match(checkCommands({ app: { ...app, runtime } }), /^podman ps --filter 'name=/);
+  assert.match(checkCommands({ app: { ...compose, runtime } }), /&& podman compose -p "\$project" /);
+  for (const idMap of [null, { uid: 1001, gid: 1002 }, { uid: 1001, gid: 1002, subuid: [], subgid: [200000, 65536] }]) for (const chain of [null, [one.location, one.location]]) {
+    const unknown = restoreCommands({ app, backup: { ...one, chain, runtime: { engine: 'podman', rootless: true }, idMap }, storages: [sftp], reveal: hidden }).map(item => item.text);
+    const said = unknown.indexOf('This app ran in rootless Podman, and these steps run it as root. This backup does not record the owner numbers, so this guide cannot say how to change them. Do not start the app before the owners of the files in the data folders and volumes above are corrected.');
+    assert.ok(said > 0 && said < unknown.length - 1);
+  }
+});
+
+test('the check of a Compose app asks for the project its containers belong to', needsShell, () => {
+  const check = checkCommands({ app: { ...compose, services: [], domains: [] } }), run = projects => spawnSync('sh', ['-c', `cd() { :; }\ndocker() { if [ "$1" = compose ]; then echo "$*"; else printf '%s\\n' ${projects}; fi; }\n${check}`], { encoding: 'utf8' }).stdout.trim();
+  for (const line of check.split('\n')) assert.ok(commandFits(line), line);
+  assert.equal(run('shop shop'), 'compose -p shop -f /srv/shop/compose.yaml -f /srv/shop/compose.prod.yaml ps');
+  assert.equal(run("''"), '', 'no folder name is used in its place');
 });

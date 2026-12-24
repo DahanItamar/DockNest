@@ -1,5 +1,6 @@
 import {age} from '../../age.js';
 import {count,plural} from '../../plural.js';
+import {REFUSAL_TEXT} from '../../../shared/restore-refusals.js';
 
 const HOUR=3600000,SCAN='Scan your servers, then check again.',ASK_SCAN='Ask an administrator to scan your servers, then check again.';
 const STEPS={
@@ -24,6 +25,18 @@ export function lasted(iso,now=Date.now()){
 }
 
 const RISKS={
+ locked_lost:(risk,row,now,admin)=>`This app needs recovery first, and that needs the server that is down. If the server is gone for good, ${admin?'open Backups and choose Restore to another server in the menu of a backup':'ask an administrator to restore it to another server'}.`,
+ stuck_lost:()=>'This app needs recovery first, and that needs the server that is down. Until then, DockNest cannot restore it.',
+ locked:()=>'This app needs recovery first. DockNest cannot restore it until you review the recovery.',
+ waiting:()=>'A job of this app cannot start because a problem on a server needs your review. Until that is done, DockNest cannot restore it.',
+ editing_lost:()=>'A Safe Edit of this app is still open, and that needs the server that is down. Until then, DockNest cannot restore it.',
+ editing:()=>'A Safe Edit of this app is still open. DockNest cannot restore it until the edit ends.',
+ external_storage:()=>'This backup leaves out storage that must be reattached first.',
+ ...Object.fromEntries(Object.entries(REFUSAL_TEXT).map(([code,text])=>[code,()=>text])),
+ needs_lost:risk=>`Needs ${risk.name}, which would be lost.`,
+ needs_refused:risk=>`Needs ${risk.name}, which DockNest cannot restore right now.`,
+ needs_doubtful:risk=>`Needs ${risk.name}, which may not work after a restore.`,
+ needs_unknown:risk=>`Needs ${risk.name}, and DockNest does not know whether ${risk.name} can be restored.`,
  never_tested:()=>'Restore never tested.',
  test_failed:()=>'The last restore test failed.',
  old:(risk,row,now)=>`This backup is ${lasted(row.backup.capturedAt,now)} old.`,
@@ -40,13 +53,17 @@ const RISKS={
 };
 const FIXED={
  all_gone:'Every backup is on this machine.',
+ part_gone:'Every backup that DockNest can restore needs a file on this machine.',
  none_usable:'No backup that DockNest can restore.',
  never:'Never backed up.',
  none_left:'The app is not affected, but no backup would be left.',
+ unrecorded:'DockNest does not know yet whether it can restore this backup automatically. The next backup records it.',
  kit_admin:'This depends on the recovery kit. Ask an administrator.',
 };
 
-export function linesOf(row,{storage=false,admin=true,scanShown=false,now=Date.now()}={}){
+const risksOf=(row,now,admin=true)=>row.risks.map(risk=>RISKS[risk.code](risk,row,now,admin));
+export const linesOf=(row,options={})=>row.result==='unknown'&&row.reason!=='kept'?[...reasonOf(row,options),...risksOf(row,options.now,options.admin)]:reasonOf(row,options);
+function reasonOf(row,{storage=false,admin=true,scanShown=false,now=Date.now()}){
  if(row.reason==='kit')return ['Opening this backup needs a recovery kit, and DockNest knows of none outside this machine.','Save a new kit to storage outside this machine on the Self Backup page, then check again.'];
  if(FIXED[row.reason])return [FIXED[row.reason]];
  const names=storesOf(row),stores=list(names),are=plural(names.length,'is','are');
@@ -55,7 +72,7 @@ export function linesOf(row,{storage=false,admin=true,scanShown=false,now=Date.n
  if(row.reason==='unchecked')return [`DockNest could not check the backup on ${stores}.`,admin?'Run the storage check on the Storage page, then check again.':'Ask an administrator to run the storage check.'];
  const kept=storage?`Another backup is on ${stores}, from ${age(row.backup.capturedAt,now)}.`:`Backed up ${age(row.backup.capturedAt,now)}. Kept on ${stores}.`;
  if(row.result==='recoverable')return [storage?kept:`${kept} Restore tested ${age(row.test.at,now)}${row.recovery?.stale?', not recent':''}.`];
- return [kept,...row.risks.map(risk=>RISKS[risk.code](risk,row,now))];
+ return [kept,...risksOf(row,now,admin)];
 }
 
 export const countLine=(counts,storage)=>[[counts.recoverable,'recoverable'],[counts.atRisk,'at risk'],...(storage?[]:[[counts.lost,'lost']]),[counts.unknown,'unknown']].map(([n,word])=>n+' '+word).join(', ');

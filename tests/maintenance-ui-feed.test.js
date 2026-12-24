@@ -13,8 +13,8 @@ function harness({ canAct = true, apps = [app()] } = {}) {
     return typeof value === 'function' ? value(...args) : value;
   };
   const client = {
-    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', { shared: {}, own: [], apps: [] }), clients: call('clients', []), custom: call('custom', { designs: [] }), job: call('job', id => world.jobs[id]),
-    check: call('check', {}), publish: call('publish', {}), turn: call('turn', { id: 'job-1' }), limit: call('limit', {}), setUp: call('setUp', {}),
+    apps: call('apps', () => structuredClone(world.apps)), designs: call('designs', () => world.designs ?? { shared: {}, own: [], apps: [{ id: 'a', source: 'shared', clientId: null, clientsDiffer: false }] }), clients: call('clients', () => world.clients ?? []), custom: call('custom', () => ({ designs: world.custom ?? [] })), job: call('job', id => world.jobs[id]),
+    check: call('check', {}), publish: call('publish', {}), turn: call('turn', { id: 'job-1' }), save: call('save', (_key, design) => ({ design })), remove: call('remove', {}), addCustom: call('addCustom', design => ({ ...design, id: 'new', revision: 1 })), changeCustom: call('changeCustom', (id, design) => ({ ...design, id, revision: 2 })), addHtml: call('addHtml', design => ({ design: { ...design, id: 'page', kind: 'html', revision: 1 } })), changeHtml: call('changeHtml', (id, design) => ({ design: { ...design, id, kind: 'html', revision: 2 } })), removeCustom: call('removeCustom', {}), limit: call('limit', {}), setUp: call('setUp', {}),
   };
   const feed = createMaintenanceFeed(client, { canAct, onSessionExpired: () => { world.expired++; }, schedule: run => { const timer = { run }; world.timers.push(timer); return () => { world.timers = world.timers.filter(item => item !== timer); }; } });
   const tick = async () => { const timer = world.timers.shift(); assert.ok(timer, 'a poll is planned'); await timer.run(); };
@@ -83,6 +83,62 @@ test('a refused action keeps its error and an ended session signs out', async ()
   world.fail = ['apps', 401];
   await feed.refresh();
   assert.equal(world.expired, 1);
+});
+
+test('designs that could not be loaded keep their own error until they are loaded', async () => {
+  const { world, feed, count } = harness();
+  world.fail = ['custom', 500];
+  await feed.start(); await feed.refresh();
+  assert.deepEqual([feed.snapshot().designs, feed.snapshot().designsError, feed.snapshot().error, feed.snapshot().apps.length], [null, 'No answer.', '', 1]);
+  world.fail = null;
+  await feed.reloadDesigns();
+  assert.deepEqual([feed.snapshot().designsError, feed.snapshot().designs.own, count('custom')], ['', [], 2]);
+  world.fail = ['clients', 401];
+  await feed.reloadDesigns();
+  assert.deepEqual([feed.snapshot().designsError, world.expired], ['', 1]);
+});
+
+test('what was saved stays, whatever the next load of the designs does', async () => {
+  const { world, feed } = harness(), now = () => feed.snapshot(), design = title => ({ title, template: 'centered', custom: null });
+  await feed.start();
+  world.fail = ['designs', 500];
+  await feed.client.save('shared', { ...design('All'), custom: 'new' }); await feed.reload();
+  assert.equal(now().designs.shared.title, 'All');
+  await feed.client.save('app/a', design('First')); await feed.client.save('app/a', design('Second')); await feed.reload();
+  assert.deepEqual([now().designs.own, now().designs.apps[0].source], [[{ scope: 'app', id: 'a', design: design('Second') }], 'app']);
+  await feed.client.remove('app/a'); await feed.reload();
+  assert.deepEqual([now().designs.own, now().designs.apps[0].source], [[], 'shared']);
+  await feed.client.addCustom({ name: 'Mine', base: 'status' }); await feed.client.changeCustom('new', { name: 'Renamed', base: 'status' });
+  await feed.client.addHtml({ name: 'Page' }); await feed.client.changeHtml('page', { name: 'Other page' }); await feed.reload();
+  assert.deepEqual(now().custom.map(item => [item.id, item.name, item.revision]), [['new', 'Renamed', 2], ['page', 'Other page', 2]]);
+  await feed.client.removeCustom('new'); await feed.reload();
+  assert.deepEqual([now().custom.map(item => item.id), now().designs.shared.custom, now().designs.shared.template, now().designsError], [['page'], null, 'status', 'No answer.']);
+});
+
+test('a design says which apps use it after a change, also when the designs do not load again', async () => {
+  const { world, feed } = harness(), mine = { template: 'status', custom: 'mine' }, plain = { template: 'centered', custom: null };
+  const uses = () => feed.snapshot().custom[0].usedBy;
+  world.designs = { shared: plain, own: [], apps: ['a', 'b', 'c'].map(id => ({ id, source: 'shared', clientId: null, clientsDiffer: false })) };
+  world.custom = [{ id: 'mine', name: 'Mine', base: 'status', usedBy: { scopes: [], apps: [] } }];
+  world.clients = [{ id: 'k', name: 'Client', apps: ['b'] }];
+  await feed.start();
+  world.fail = ['designs', 500];
+  await feed.client.save('app/a', mine); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'app', id: 'a' }], apps: ['a'] });
+  await feed.client.save('client/k', mine); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'app', id: 'a' }, { scope: 'client', id: 'k' }], apps: ['a', 'b'] });
+  await feed.client.save('shared', mine); await feed.client.save('app/a', plain); await feed.reload();
+  assert.deepEqual(uses(), { scopes: [{ scope: 'shared', id: null }, { scope: 'client', id: 'k' }], apps: ['b', 'c'] });
+});
+
+test('a load that started before a save does not bring the old design back', async () => {
+  const { world, feed } = harness();
+  await feed.start();
+  let answer; world.designs = new Promise(done => { answer = done; });
+  const loading = feed.reloadDesigns();
+  await feed.client.save('shared', { title: 'New' });
+  answer({ shared: { title: 'Old' }, own: [], apps: [] }); await loading;
+  assert.equal(feed.snapshot().designs.shared.title, 'New');
 });
 
 test('the client sends the routes the server has', async () => {

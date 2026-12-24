@@ -27,13 +27,14 @@ const BackupRowIcon=props=><BrandIcon name="backups" {...props}/>;
 const SiteHeadIcon=props=><BrandIcon name="sites" {...props}/>;
 const SiteIcons=Object.fromEntries(['edit','readiness','schedule','restore','remove'].map(n=>[n,({size})=><BrandIcon name={n} size={size}/>]));
 const download=url=>{const link=document.createElement('a');link.href=url;link.rel='noopener';document.body.append(link);link.click();link.remove();};
-function RecoveryActions({backup,busy,onPin,onRestore,onRecovery}){
+function RecoveryActions({backup,busy,onPin,onRestore,onRecovery,onRestoreElsewhere}){
  const [zip,setZip]=useState(false),box=useRef(null),id=backup.id,incremental=isIncremental(backup);
  const items=[
+  ...(onRestoreElsewhere?[{label:'Restore to another server',name:`Restore backup ${id} to another server`,icon:SiteIcons.restore,disabled:busy,onSelect:()=>onRestoreElsewhere(backup)}]:[]),
   ...(incremental?[{label:'Download chain',name:`Download chain ${id}`,icon:IconDownload,onSelect:()=>download(chainDownloadUrl(id))}]
    :[{label:'Download full ZIP',name:`Download full ZIP ${id}`,icon:IconDownload,onSelect:()=>setZip(true)},{label:'Download encrypted original',name:`Download encrypted backup ${id}`,icon:IconDownload,onSelect:()=>download(`/api/backups/${id}/download`)}]),
   {label:backup.pinned?'Unpin':'Pin',name:`${backup.pinned?'Unpin':'Pin'} backup ${id}`,icon:backup.pinned?IconPinnedOff:IconPin,disabled:busy,onSelect:()=>onPin(backup)}];
- return <div className="recovery-actions" ref={box}>{onRecovery?<button type="button" className="small" onClick={onRecovery}>Review recovery</button>:<button type="button" className="small" aria-label={`Restore backup ${id}`} onClick={()=>onRestore(backup)}>Restore</button>}<OverflowMenu label={'More actions for backup '+id} items={items}/>{zip&&<ZipDialog backupId={id} onClose={()=>{setZip(false);requestAnimationFrame(()=>box.current?.querySelector('[aria-haspopup=menu]')?.focus())}}/>}</div>;
+ return <div className="recovery-actions" ref={box}>{onRecovery?<button type="button" className="small" onClick={onRecovery}>Review recovery</button>:<button type="button" className="small" aria-label={`Restore backup ${id}`} onClick={()=>onRestore(backup)}>Restore</button>}<OverflowMenu floating label={'More actions for backup '+id} items={items}/>{zip&&<ZipDialog backupId={id} onClose={()=>{setZip(false);requestAnimationFrame(()=>box.current?.querySelector('[aria-haspopup=menu]')?.focus())}}/>}</div>;
 }
 
 export function Sites({sites,allSites,policies,user,busy,name,Empty,onClearFilter,onEdit,onTests,onReady,onSchedule,onStorage,onIncremental,onSafeEdit,onEditHistory,onRemove,onBackup,onRecovery,states={},query,checking,onCheckHardening}){
@@ -78,12 +79,12 @@ export function BackupGroup({siteId,listed,total,size,latest,name,date,bytes,onT
    <div className="backup-group-content">{children}</div>
   </details>;
 }
-export function RecoveryRow({backup,busy,date,bytes,Badge,onPin,onRestore,onDetails,onRetryCopy,retrying,onChain,recoveryOf=()=>undefined}){
+export function RecoveryRow({backup,busy,date,bytes,Badge,onPin,onRestore,onDetails,onRetryCopy,retrying,onChain,recoveryOf=()=>undefined,elsewhereOf=()=>undefined}){
  return <div className="recovery-row">
     <RowOpen className="recovery-point" icon={BackupRowIcon} label={`Backup details ${backup.id}`} onClick={()=>onDetails(backup)}><b>{date(backup.capturedAt||backup.createdAt)}</b><code>{backup.id}</code></RowOpen>
     <div className="recovery-status">{(s=>[<Badge key="badge" value={s.badge}/>,<small key="level" title={s.title}>{s.line}{backup.pinned?', pinned':''}</small>])(recoveryStatus(backup))}</div>
     <div className="recovery-size"><b>{bytes(backup.size||backup.sizeBytes)}</b><small>{backup.downtimeMs!=null?(backup.downtimeMs/1000).toFixed(1)+' s offline':'Downtime not reported'}</small></div>
-    <RecoveryActions backup={backup} busy={busy} onPin={onPin} onRestore={onRestore} onRecovery={recoveryOf(backup.siteId)}/>
+    <RecoveryActions backup={backup} busy={busy} onPin={onPin} onRestore={onRestore} onRecovery={recoveryOf(backup.siteId)} onRestoreElsewhere={elsewhereOf(backup.siteId)}/>
     <ChainLine backup={backup} date={date} onChain={onChain}/>
     <CopyLines backup={backup} busy={busy} retrying={retrying} onRetry={onRetryCopy}/>
    </div>;

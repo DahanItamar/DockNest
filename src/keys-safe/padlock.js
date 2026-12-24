@@ -23,6 +23,27 @@ function keyStatus(row, latest, proofs) {
   return missing('older');
 }
 
+export function keysInBackup(siteId, members) {
+  const keys = db.prepare('SELECT rule_id,location,fingerprint,in_backup,verified_test_id,COALESCE(changed_at,first_seen_at) AS since FROM app_keys WHERE site_id=? ORDER BY rule_id,location').all(siteId);
+  if (!keys.length) return [];
+  const newestFirst = [...members].reverse(), read = db.prepare("SELECT json_extract(manifest,'$.keys') AS keys FROM backups WHERE id=?");
+  const proofs = newestFirst.map(member => { try { const found = JSON.parse(read.get(member.id)?.keys ?? '[]'); return Array.isArray(found) ? found : []; } catch { return []; } });
+  const statusOf = key => {
+    if (members.some(member => member.id === key.in_backup)) return { status: key.verified_test_id && key.in_backup === newestFirst[0].id ? 'verified' : 'in-backup' };
+    let reasonCode = 'older';
+    for (const found of proofs) {
+      const proof = found.find(item => item?.rule === key.rule_id && item.location === key.location);
+      if (proof?.fingerprint !== key.fingerprint) return key.since > newestFirst[0].capturedAt ? { status: 'changed' } : { status: 'missing', reasonCode };
+      if (proof.inBackup === true) return { status: 'in-backup' };
+      reasonCode = MISSING_TEXT[proof.reason] ? proof.reason : 'older';
+      if (reasonCode !== 'not-in-package') break;
+    }
+    return { status: 'missing', reasonCode };
+  };
+  return keys.map(key => { const rule = keyRule(key.rule_id); return { name: rule ? rule.name ?? rule.path : key.rule_id, app: rule?.app ?? null, ...statusOf(key) }; });
+}
+export const keyMissing = (siteId, members) => keysInBackup(siteId, members).some(key => key.status === 'missing');
+
 export function keysView(siteId) {
   const rows = db.prepare('SELECT * FROM app_keys WHERE site_id=? ORDER BY rule_id,location').all(siteId);
   const items = db.prepare('SELECT item,fingerprint,known_good,known_good_source,known_good_at,first_seen_changed_at FROM config_fingerprints WHERE site_id=? ORDER BY item').all(siteId);

@@ -23,6 +23,7 @@ function useBackups({api,filter,version,onSessionExpired}){
  useEffect(()=>{read({target:Math.max(PAGE,loaded.current)});return()=>{run.current++}},[api,filter,version]);
  return {list,error,busy,retry:()=>read({target:Math.max(PAGE,loaded.current)}),more:()=>read({...list,target:list.items.length+PAGE})};
 }
+const ZONE=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const records=(total,more='')=>total.toLocaleString()+more+' '+plural(total,'record');
 const LoadError=({children,onRetry})=><AlertPanel variant="error" title="Recovery points could not be loaded" action={<button type="button" onClick={onRetry}>Try again</button>}>{children}</AlertPanel>;
 const More=({text,busy,onMore})=><div className="library-more"><p className="t-caption" role="status">{text}</p><button type="button" disabled={busy} onClick={onMore}>Show more</button></div>;
@@ -40,7 +41,7 @@ function AppGroup({app,...props}){
  return <BackupGroup siteId={app.siteId} total={app.count} size={app.bytes} latest={app.latestCapturedAt} name={props.name} date={props.row.date} bytes={props.row.bytes} onToggle={event=>setOpen(event.currentTarget.open)}>{open&&<AppHistory siteId={app.siteId} total={app.count} {...props}/>}</BackupGroup>;
 }
 function Found({search,apps,name,row,Empty,onClearFilter,onCount,...source}){
- const {list,error,busy,retry,more}=useBackups({...source,filter:'search='+encodeURIComponent(search)});
+ const {list,error,busy,retry,more}=useBackups({...source,filter:'search='+encodeURIComponent(search)+'&timeZone='+encodeURIComponent(ZONE)});
  useEffect(()=>{onCount(list?records(list.items.length,list.cursor?'+':''):'')},[list]);
  if(!list)return error?<LoadError onRetry={retry}>{error}</LoadError>:<p role="status">Searching all recovery points…</p>;
  if(!list.items.length)return <NoMatches Empty={Empty} onClearFilter={onClearFilter}/>;

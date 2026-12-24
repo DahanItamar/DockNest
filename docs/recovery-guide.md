@@ -33,12 +33,42 @@ port and domain are shown only when addresses are included. Each package of an i
 there are kept; a Docker named volume is created on the new server with `docker volume create` and filled through the
 folder `docker volume inspect` names, wherever that server keeps its volumes, and keeps the owner and mode it had), then start the app (`docker compose up -d` for a Compose project, the saved snapshot for a single
 container, an nginx reload for a static website). An incremental backup uses `decrypt-backup.js --chain` and
-`helper.py restore-chain`. The check commands show the containers, ask each database DockNest knows (PostgreSQL, MySQL,
+`helper.py restore-chain`; for an app without Compose, its container is created from the newest package's manifest, only
+when every named volume is there, and nothing starts when something is missing. The check commands show the containers, ask each database DockNest knows (PostgreSQL, MySQL,
 MariaDB, Redis, MongoDB) whether it answers, run `PRAGMA integrity_check` on each SQLite file and open each domain over HTTPS.
 
-**Honest wording.** An app reads **Verified** only when its newest backup passed an automatic restore test, with the
+**Which backup.** The guide uses the newest backup that DockNest could restore: its file, and every earlier file of an
+incremental chain, is verified and not being deleted. When the main file cannot be used, or is not on a storage destination in this guide, the
+commands take a verified copy. When newer backups were skipped, the steps name the backup to choose by its date. When
+no backup can be used, the guide says so.
+
+**Where the backups are.** For each storage the guide says which backups it uses are there, as the main backup, the
+off-site copy or a part of one (an incremental chain can span several storages), and which apps send their new backups
+there. The download step names the storage, also when addresses are left out.
+
+**Storage a backup leaves out.** Folders that you left out of the backup are named before the step that starts the app:
+the ones marked as needed for a restore must be put back first, the others are listed for your information. To restore
+with DockNest, mount each needed folder read-only under `/var/lib/docker-backup-manager/external-restore/`, in a folder of
+its own for each app (the start of its ID), on the server you restore to (add the mount to `/etc/fstab` with the option `nofail`, so that it is there after a restart) and name it in **Port and directory mappings (JSON)** of the Restore dialog; the guide prints the exact
+text. When DockNest cannot read the list, the guide says so.
+
+**Settings files and Compose.** The commands read from the backup itself where each settings file belongs and which
+Compose files and project name started the app, not from the settings of today. When the backup does not prove which Compose files or project to use, the command starts
+nothing and prints what it found. A Compose file with `pull_policy: always` would download its image again, so remove that setting first.
+
+**Podman and rootless apps.** An app that runs in Podman gets podman commands. A rootless app is brought back as root, and
+the guide says how to change the owners of its files first. When DockNest cannot restore a backup automatically, the
+steps say why and lead to the steps without DockNest.
+
+**An app that needs recovery.** DockNest refuses to restore it until someone finishes **Review recovery**, which needs the
+server to answer. The steps start with that. When a backup locked the app and the server is gone for good, an
+administrator can choose **Restore to another server** instead; see
+[independent recovery](independent-recovery.md#a-locked-app-whose-server-is-gone). For other cases the steps point to the
+steps without DockNest.
+
+**Honest wording.** An app reads **Verified** only when that backup passed an automatic restore test, with the
 date and whether the test used the main backup or the off-site copy. Otherwise it reads **Backed up, not tested yet**,
-or **Not backed up yet**. With [Keys safe](keys-safe.md), each app page says how many of its keys the newest backup holds and lists each
+**Not backed up yet**, or **None of its backups can be used now**. With [Keys safe](keys-safe.md), each app page says how many of its keys this backup holds and lists each
 missing or changed key, and files changed since known-good, as a known gap. It never shows a key or its fingerprint.
 
 **The emergency kit** reads as it really is: "One kit, opened with your recovery passphrase", or, with the optional

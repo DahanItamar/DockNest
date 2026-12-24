@@ -28,7 +28,7 @@ If any step fails, DockNest puts every file back and reloads nginx. The app is s
 
 ### Turn maintenance on yourself
 
-Open **Maintenance**, pick the app and choose **Turn on** or **Turn off**. When you turn it on you can also choose a time limit. Both run as a job of that app; **Jobs** shows the result. They wait for work of the same app that is running, not for other apps.
+Open **Maintenance**, pick the app and choose **Turn on** or **Turn off**. When you turn it on you can also choose a time limit. Both run as a job of that app; **Jobs** shows the result. While a backup or another job of the same app runs, DockNest refuses with "A job of this app is running. Try again when it ends." Jobs of other apps do not matter.
 
 - **On** needs a page that is set up. DockNest checks that visitors get the page and that the app's health address does not show the page itself. If either check fails, it opens the app again and says why. An app that is unhealthy can still be put in maintenance.
 - **Off** checks the app's health and its public address first. If a check fails, the page stays up. The containers that ran when you turned maintenance on must run again and be healthy; a one-time container that had finished, or one you had stopped, is not needed. A container DockNest did not see then, for example because you changed its name in the app's settings, must run too, unless it is a one-time container that finished without an error. If DockNest does not know which ran (the page was already on, or an earlier version turned it on), all containers of the app must run.

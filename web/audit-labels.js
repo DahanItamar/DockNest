@@ -5,7 +5,7 @@ const ACTIONS={
  'job.superseded':'Job superseded','job.recovery_acknowledged':'Recovery acknowledged',
  'backup.enqueue':'Backup queued','backup.completed':'Backup completed','backup.failed':'Backup failed','site.storage_update':'App storage changed','backup.pin':'Backup pin changed','backup.download':'Backup downloaded','backup.download_zip':'Backup downloaded as zip',
  'backup.scrub.enqueue':'Integrity check queued','backup.scrub.completed':'Integrity check completed','backup.scrub.failed':'Integrity check failed',
- 'restore.enqueue':'Restore queued','restore.completed':'Restore completed','restore.failed':'Restore failed',
+ 'restore.enqueue':'Restore queued','restore.old_server_gone':'Old server confirmed gone','restore.completed':'Restore completed','restore.failed':'Restore failed',
  'server.create':'Server added','server.update':'Server updated','server.details_updated':'Server details updated','server.test':'Server tested','server.connected':'Server connected','server.key_prepared':'Server key prepared','server.cleanup':'Server cleanup','coverage.skip':'Item skipped in coverage','coverage.unskip':'Item unskipped in coverage',
  'site.create':'App added','site.update':'App updated','site.removed':'App removed','site.restore_decision':'Restore check answer saved','site.restore_decision_removed':'Restore check answer removed','policy.update':'Schedule updated','settings.backup_defaults':'Backup defaults changed',
  'storage.connected':'Storage connected','storage.folder_confirmed':'Storage folder confirmed as the right disk','storage.lost_files_forgotten':'Records of unreachable folder files removed','storage.selected':'Storage selected','storage.test':'Storage tested',

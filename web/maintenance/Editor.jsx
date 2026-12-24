@@ -47,6 +47,7 @@ export function Editor({start,shared,list,client,domainOf,narrow,onDirty,onBack,
   next.focus();next.click();
  };
  return <>
+  <h2 className="sr-only">Edit design</h2>
   <header className="panel mt-editbar"><button type="button" onClick={onBack}><ChevronLeft size={16} aria-hidden="true"/>Designs</button>
    <input aria-label="Design name" className="mt-name" dir="auto" value={edit.name} maxLength={CUSTOM_LIMITS.name} aria-invalid={state.errors.name?true:undefined} onChange={event=>change({name:event.target.value})}/>
    <div className="mt-savestate" role="status"><StatusLabel state={unsaved?'needs-review':publishable?'pending':'success'}>{unsaved?'Unsaved changes':publishable?`Saved. ${plural(count,'app still shows','apps still show')} the old page`:'Saved'}</StatusLabel><small>{publishable?'Publish to show visitors the change.':count?`${used}. Visitors see no change until you publish.`:used}</small></div>

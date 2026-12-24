@@ -1,11 +1,12 @@
 import { db } from './db.js';
 import { targetIdOfPath } from './site-storage.js';
+import { restoredCopy } from './old-server-gone.js';
 
 const HIDDEN_TYPES = "('self-heal','domain-check','restore-test','maintenance')";
 const INTEGRITY = "CASE WHEN COALESCE(v.status,'not-tested')='not-tested' THEN CASE b.verified WHEN 1 THEN 'passed' ELSE 'not-tested' END ELSE v.status END";
 const later = (left, right) => (!right || (left && left.key > right.key) ? left : right);
 
-const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,${INTEGRITY} AS integrity,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,json_extract(j.details,'$.downtimeSeconds') AS downtimeSeconds
+const newestBackups = () => new Map(db.prepare(`SELECT s.id AS siteId,b.id,b.captured_at AS capturedAt,b.size,${INTEGRITY} AS integrity,COALESCE(m.original_path,b.path) AS path,j.created_at||j.id AS jobKey,CASE WHEN json_valid(j.details) THEN json_extract(j.details,'$.downtimeSeconds') END AS downtimeSeconds
   FROM sites s JOIN backups b ON b.id=(SELECT n.id FROM backups n WHERE n.site_id=s.id ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)
   JOIN jobs j ON j.id=b.job_id LEFT JOIN backup_main_removed m ON m.backup_id=b.id LEFT JOIN backup_verifications v ON v.backup_id=b.id AND v.kind='integrity'`).all().map(row => [row.siteId, row]));
 
@@ -59,7 +60,7 @@ function openFailures(backups) {
 export function appBackupStates() {
   const backups = newestBackups(), checked = goodBackups(backups), locks = openLocks(), failures = openFailures(backups), job = db.prepare('SELECT * FROM jobs WHERE id=?');
   return db.prepare('SELECT id FROM sites WHERE id NOT IN (SELECT site_id FROM site_archives)').all().map(({ id: siteId }) => {
-    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {}, lastGoodBackup = checked.get(siteId)?.backup ?? null, attention = locks.get(siteId) ?? any?.id;
+    const last = backups.get(siteId), { backup, any } = failures.get(siteId) ?? {}, lastGoodBackup = checked.get(siteId)?.backup ?? null, attention = locks.get(siteId) ?? any?.id, copy = locks.has(siteId) ? restoredCopy(attention) : null;
     return {
       siteId,
       lastBackup: last ? { id: last.id, capturedAt: last.capturedAt, size: last.size, targetId: targetIdOfPath(last.path), integrity: last.integrity, downtimeSeconds: last.downtimeSeconds } : null,
@@ -68,6 +69,7 @@ export function appBackupStates() {
       locked: locks.has(siteId),
       failedBackupJob: backup ? { id: backup.id, status: backup.status, createdAt: backup.at } : null,
       attentionJob: attention ? job.get(attention) : null,
+      ...(copy ? { restoredCopy: { ...copy } } : {}),
     };
   });
 }

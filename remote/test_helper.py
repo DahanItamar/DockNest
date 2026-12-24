@@ -3,6 +3,7 @@ import json,zipfile
 from export_zip import export_zip
 from unittest.mock import patch
 import helper_path
+import helper
 from helper import safe_extract, health, maintenance, configuration_paths, list_project_files, public_probe, OriginHTTPSConnection, readiness, restore_network_plan, network_peers, mount_field, mount_option, temporary_mounts, tmpfs_argument, tmpfs_as_host_config, nginx_sites, web_hints, tree_digest, static_preflight
 from helper import mount_table, classify_source, revalidate_sources, preflight
 from helper import service_order, service_contracts, shutdown_evidence, restart_services, prepare_database_shutdown, validate_database_contracts, backup_plan
@@ -708,6 +709,40 @@ class RestoreNetworkTests(unittest.TestCase):
                      {'CapAdd':['NET_RAW'],'CapDrop':['ALL']},{'CapAdd':[None]},{'CapAdd':['CHOWN'],'Privileged':True}]:
             with self.assertRaisesRegex(ValueError,'Host privileges or shared namespace',msg=host):restore_network_plan([self.container('app',{},**host)])
         self.assertEqual(restore_network_plan([self.container('app',{},CapDrop=['NET_RAW'])]),[{}])
+
+class AutomaticRestoreTests(unittest.TestCase):
+    def container(self,**changes):
+        value={'Id':'a'*64,'Name':'/app','Config':{'Hostname':'app'},'HostConfig':{'NetworkMode':'shop'},'NetworkSettings':{'Networks':{'shop':{'IPAMConfig':None,'Aliases':['app']}}},'Mounts':[{'Type':'volume','Source':'/var/lib/docker/volumes/data/_data','Destination':'/data'}]}
+        value['HostConfig'].update(changes.pop('host',{}));value.update(changes);return value
+    def test_a_normal_app_is_accepted(self):
+        shared={'Type':'bind','Source':'/srv/shared','Destination':'/shared'}
+        self.assertEqual(helper.automatic_restore([self.container()]),'accepted')
+        self.assertEqual(helper.automatic_restore([self.container(Mounts=[shared]),self.container(Name='/db',Mounts=[shared,{'Type':'bind','Source':'/srv/a,b','Destination':'/x'}])]),'accepted')
+        for host in ({'CapDrop':['ALL'],'CapAdd':['CHOWN'],'ReadonlyRootfs':True},{'SecurityOpt':['no-new-privileges:true','seccomp=unconfined','apparmor=docker-default','label=disable']},{'SecurityOpt':['seccomp={"defaultAction":"SCMP_ACT_ALLOW"}']},{'NetworkMode':'none'}):
+            self.assertEqual(helper.automatic_restore([self.container(host=host)]),'accepted',host)
+    def test_each_kind_of_refusal_has_its_own_code(self):
+        network=lambda name,**facts:{'NetworkSettings':{'Networks':{name:facts}}}
+        mount=lambda source,destination='/x':{'Type':'bind','Source':source,'Destination':destination}
+        cases=[('host_access',{'host':host}) for host in ({'Privileged':True},{'Devices':[{'PathOnHost':'/dev/x'}]},{'CapAdd':['SYS_ADMIN']},{'PidMode':'host'},{'IpcMode':'host'},{'NetworkMode':'host'})]
+        cases+=[('shared_network',{'host':{'NetworkMode':'container:'+'b'*64}}),('fixed_ip',network('shop',IPAMConfig={'IPv4Address':'172.20.0.2'})),('fixed_ip',network('shop',IPAMConfig={'IPv6Address':'fd00::2'}))]
+        cases+=[('networks',network('-shop')),('networks',network('shop',Aliases=['--unsafe']))]
+        cases+=[('security',{'host':host}) for host in ({'CapDrop':['not a capability']},{'SecurityOpt':['unknown=1']},{'SecurityOpt':[1]},{'SecurityOpt':['seccomp=profile.json']},{'SecurityOpt':['seccomp={broken']})]
+        cases+=[('profile',{'host':host}) for host in ({'SecurityOpt':['apparmor=my-profile']},{'SecurityOpt':['seccomp=/nonexistent/docknest-profile.json']})]
+        cases+=[('folders',{'Mounts':[mount('/srv/a'),mount('/srv/a/b','/y')]}),('folders',{'Mounts':[mount('/srv/a','/x,\n')]}),('other',{'Mounts':[{'Type':'bind'}]}),('other',{'HostConfig':None})]
+        for code,changes in cases:
+            with self.subTest(code=code,changes=changes):self.assertEqual(helper.automatic_restore([self.container(**changes)]),code)
+        self.assertEqual(helper.automatic_restore([self.container()]*31),'container_count')
+        self.assertEqual(helper.automatic_restore([self.container(),self.container(Name='/db',**network('back',IPAMConfig={'IPv4Address':'172.20.0.3'}))]),'fixed_ip','one container is enough')
+        self.assertEqual(helper.automatic_restore([self.container(**network('n%d'%i)) for i in range(2)]),'accepted')
+        self.assertEqual(helper.automatic_restore([self.container(),self.container(NetworkSettings={'Networks':{'n%d'%i:{} for i in range(30)}})]),'networks')
+    def test_a_profile_file_that_is_here_may_be_missing_on_a_new_server(self):
+        with patch('helper.seccomp_profile',return_value='{}'):self.assertEqual(helper.automatic_restore([self.container(host={'SecurityOpt':['seccomp=/etc/profile.json']})]),'profile')
+    def test_a_rootless_app_with_its_own_seccomp_profile_is_refused(self):
+        custom=self.container(host={'SecurityOpt':['seccomp={"defaultAction":"SCMP_ACT_ALLOW"}']})
+        with patch('helper.current_runtime',return_value=helper.Runtime('podman',True,'alice',1001,'/home/alice')):self.assertEqual([helper.automatic_restore([c]) for c in (custom,self.container())],['security','accepted'])
+    def test_the_answer_never_stops_a_backup(self):
+        for containers in (None,{},[None],[{}],'x'):self.assertEqual(helper.automatic_restore(containers),'other' if containers!={} else 'container_count')
+        with patch('helper.restore_network_plan',side_effect=RuntimeError('synthetic')):self.assertEqual(helper.automatic_restore([self.container()]),'other')
 
 class ConfigurationFileTests(unittest.TestCase):
     def test_detection_and_browsing_return_paths_and_names_without_file_contents(self):

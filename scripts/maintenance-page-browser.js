@@ -1,13 +1,14 @@
 import {chromium} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {app,fixture,mount} from './maintenance-fixture.js';
 import {MAINTENANCE_THEMES} from '../shared/maintenance-design.js';
 import {MAINTENANCE_BLOCKS,startingLook,writeDesignFile} from '../shared/maintenance-look.js';
 
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 const browser=await chromium.launch({channel:'chrome',headless:true});
-const errors=[];
+const errors=[],pictures=JSON.parse(await readFile(new URL('../tests/fixtures/maintenance-logos.json',import.meta.url),'utf8'));
 async function open(width,height,data=fixture(),options={}){
  const page=await (await browser.newContext({viewport:{width,height},reducedMotion:'reduce'})).newPage();
  page.on('pageerror',error=>errors.push(error.message));
@@ -79,6 +80,48 @@ async function filters(){
   const {page}=await open(width,900);
   const seen=await page.locator('.mt-filters').evaluate(box=>({tops:[...box.children].map(button=>Math.round(button.getBoundingClientRect().top)),spill:box.scrollWidth-box.clientWidth}));
   assert.equal(new Set(seen.tops).size,1,'The filters stay on one line: '+width);assert.ok(seen.spill<=0,'The filters fit: '+width+' '+seen.spill);
+  await page.context().close();
+ }
+ const data=fixture();
+ for(let at=0;at<190;at++){const id='many'+at;data.apps.push(app(id,'App '+at,'not_set_up'));data.sites.push({id,name:'App '+at,serverId:'host',config:{domains:[id+'.example.com']}})}
+ for(const width of [390,700,768,1280]){
+  const {page}=await open(width,900,data);
+  const over=await page.locator('.mt-filters').evaluate(box=>Math.max(...[...box.children].map(button=>button.getBoundingClientRect().right))-box.getBoundingClientRect().right);
+  assert.ok(over<=0.5,'Large counts stay inside the list: '+width+' '+over);
+  await page.context().close();
+ }
+}
+async function designsFail(){
+ for(const [path,width] of [['/maintenance/custom',1280],['/maintenance/designs',1280],['/clients',390]]){
+  let fails=2;
+  const {page,calls}=await open(width,900,fixture(),{handle:asked=>asked.method==='GET'&&asked.path===path&&fails-->0?{status:500,json:{error:'The server could not complete the request.'}}:null});
+  const failed=page.getByRole('alert').filter({hasText:'The designs could not be loaded'}),again=failed.getByRole('button',{name:'Try again',exact:true});
+  await pick(page,'Booking');
+  await again.waitFor();
+  assert.equal(await failed.count(),1,'The preview says why it is empty: '+path);
+  await fitsWidth(page,'designs failed '+width);
+  if(width<700)await page.getByRole('button',{name:'Apps',exact:true}).click();
+  for(const name of ['Text and brand','Designs']){await tab(page,name);await again.waitFor();assert.equal(await page.getByText('Loading designs').count(),0,name+' does not load for ever')}
+  await accessible(page,'designs failed');
+  await again.click();await page.waitForFunction(()=>!document.querySelector('.empty-state.is-loading'));await again.waitFor();
+  await again.click();await page.getByRole('heading',{name:'My designs'}).waitFor();
+  assert.equal(await failed.count(),0);
+  await tab(page,'Text and brand');await page.getByLabel('Title',{exact:true}).waitFor();
+  await tab(page,'Apps');if(width<700)await pick(page,'Booking');
+  await page.locator('iframe[title="What visitors see on Booking"]').waitFor();
+  assert.deepEqual(calls,[]);
+  await page.context().close();
+ }
+}
+async function alertLine(){
+ for(const role of ['admin','operator']){
+  let asked=0;
+  const {page}=await open(1280,900,fixture(),{role,handle:({path})=>{if(path!=='/alerts')return null;asked++;return role==='admin'?null:{status:403,json:{error:'Administrator access required.'}}}});
+  const problems=[];page.on('console',message=>{if(message.type()==='error')problems.push(message.text())});
+  await pick(page,'Booking');await main(page).click();await page.locator('.mt-confirm select').selectOption('30');
+  await page.getByText('DockNest checks the app first.').waitFor();await settled(page);
+  assert.equal(await page.getByText('No alert line sends this yet.').count(),role==='admin'?1:0);
+  assert.deepEqual([asked,problems],[role==='admin'?1:0,[]],'An operator does not ask for the alerts');
   await page.context().close();
  }
 }
@@ -217,6 +260,28 @@ async function moveHeld(){
  assert.equal(await dialog.getByLabel('Public website URL').inputValue(),'https://shop.example.com','A new app gets the suggested address');
  await page.context().close();
 }
+async function longGroups(){
+ for(const [width,height]of [[1280,900],[390,844]]){
+  const data=fixture(),extra=Array.from({length:60},(_,at)=>app('extra'+at,'Extra '+at,'ready'));
+  data.apps.push(...extra);data.sites.push(...extra.map(item=>({id:item.siteId,name:item.name,serverId:'host',config:{domains:[item.siteId+'.example.com']}})));
+  const {page}=await open(width,height,data),options=page.getByRole('option'),more=page.getByRole('button',{name:'Show 50 more'});
+  await more.waitFor();
+  assert.equal(await page.locator('[role=listbox] button:not([role=option])').count(),0,'A list of apps holds only apps: '+width);
+  assert.equal(await page.getByRole('listbox',{name:'Ready'}).getByRole('option').count(),50);
+  const before=await options.count(),last=page.getByRole('listbox',{name:'Ready'}).getByRole('option').last();
+  await accessible(page,'a long list of apps '+width);
+  if(width>=700){
+   await last.click();await page.keyboard.press('Tab');
+   assert.equal(await more.evaluate(button=>button===document.activeElement),true,'Show more comes right after its apps');
+   await page.keyboard.press('Shift+Tab');await page.keyboard.press('ArrowDown');
+   assert.equal(await page.evaluate(()=>document.activeElement.textContent.startsWith('Wiki')),true,'The arrow keys go on to the next group');
+  }
+  await more.click();
+  assert.equal(await options.count(),before+14);
+  assert.equal(await more.count(),0);
+  await page.context().close();
+ }
+}
 async function operator(){
  const {page}=await open(1280,900,fixture(),{role:'operator'});
  await pick(page,'Wiki');
@@ -238,6 +303,12 @@ async function designs(){
  await page.getByText('This design cannot be read. Start it again or delete it.').waitFor();
  assert.equal(await page.getByRole('button',{name:'Use for: Broken one'}).count(),0);
  assert.equal(await page.getByRole('button',{name:'New design'}).isDisabled(),true,'No more than 50 designs');
+ const theme=page.getByRole('button',{name:'Preview Quiet',exact:true});
+ await theme.click();
+ const full=page.getByRole('dialog',{name:'Quiet'});
+ await full.getByText('You have 50 designs. Delete one first, then you can customize this theme.').waitFor();
+ assert.equal(await page.locator('.mt-editor').count(),0,'The editor does not open at the limit');
+ await page.keyboard.press('Escape');await full.waitFor({state:'detached'});
  await page.waitForSelector('iframe');await settled(page);
  const frames=await page.locator('iframe').evaluateAll(list=>list.map(frame=>frame.getAttribute('sandbox')));
  assert.ok(frames.length>0&&frames.length<30,'Only visible previews are drawn: '+frames.length);
@@ -286,6 +357,12 @@ async function htmlImport(){
  await dialog.locator('input[type=file]').setInputFiles({name:'huge.html',mimeType:'text/html',buffer:Buffer.alloc(600*1024+1,'a')});
  await dialog.getByText('This file is too large. An HTML file has at most 600 KB.').waitFor();
  assert.equal(calls.length,calls.filter(call=>call.path!=='/maintenance/html/check').length,'A large file is not sent');
+ for(const buffer of [Buffer.from(Object.values(pictures)[0],'base64'),Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(3000,0x81)])]){
+  await dialog.locator('input[type=file]').setInputFiles({name:'photo.html',mimeType:'text/html',buffer});
+  await dialog.getByText('This is not an HTML page.').waitFor({timeout:5000});
+  assert.equal(await dialog.getByRole('button',{name:'Add to My designs'}).isDisabled(),true,'A picture cannot be added');
+ }
+ assert.equal(calls.length,0,'A picture is not sent');
  await dialog.locator('input[type=file]').setInputFiles({name:'Winter page.html',mimeType:'text/html',buffer:Buffer.from('<!doctype html><body><h1>Winter break</h1><script>x()</script><p>{{contact}}</p>')});
  await dialog.getByText('2 scripts').waitFor();
  await dialog.getByText('1 form').waitFor();
@@ -325,6 +402,7 @@ async function previewBar(){
   await page.getByRole('button',{name:'Edit Evening counter'}).click();
   const bar=page.locator('.mt-canvas .mt-devices'),frame=page.locator('iframe[title="Design preview"]');
   await frame.waitFor();
+  assert.deepEqual((await new AxeBuilder({page}).exclude('iframe').withRules(['heading-order']).analyze()).violations.map(found=>found.nodes[0].target),[],'The headings of the editor have no gap');
   assert.equal((await bar.innerText()).trim(),'','Only icons: '+width);
   await page.waitForFunction(()=>Math.abs(document.querySelector('.mt-canvas .mt-devices').getBoundingClientRect().width-document.querySelector('.mt-canvas .mt-browser').getBoundingClientRect().width)<=1);
   const parts=await bar.evaluate(box=>{const own=box.getBoundingClientRect(),seen=box.parentElement.querySelector('.mt-browser').getBoundingClientRect(),targets=[...box.querySelectorAll('label,button')].map(item=>item.getBoundingClientRect());return {left:targets[0].left-seen.left,right:seen.right-targets.at(-1).right,middles:new Set(targets.map(item=>Math.round(item.top+item.height/2))).size,small:Math.min(...targets.map(item=>Math.min(item.width,item.height))),tall:own.height}});
@@ -362,6 +440,37 @@ async function textAndBrand(){
  assert.equal(calls.find(call=>call.method==='PUT').body.title,'Back at noon');
  await page.context().close();
 }
+async function saveThenFail(){
+ let fails=false;
+ const {page,calls}=await open(1280,900,fixture(),{handle:({method,path,body,data})=>{
+  if(method==='GET'&&path==='/maintenance/designs'&&fails)return {status:500,json:{error:'The server could not complete the request.'}};
+  if(method==='PUT'&&path==='/maintenance/designs/shared'){fails=true;return {json:{design:body}}}
+  if(method==='PUT'&&path.startsWith('/maintenance/custom/')){fails=true;return {json:{design:{...data.custom[0],...body,revision:body.revision+1}}}}
+  return null;
+ }});
+ const failed=page.getByRole('alert').filter({hasText:'The designs could not be loaded'}),title=page.getByLabel('Title',{exact:true}),save=page.getByRole('button',{name:'Save',exact:true});
+ await tab(page,'Text and brand');
+ await title.fill('Back at noon');await save.click();
+ await page.getByText(/^Saved\./).waitFor();await failed.waitFor();
+ assert.equal(await title.inputValue(),'Back at noon','The form holds what was saved');
+ await page.getByLabel('Message').fill('See you then.');await save.click();
+ await page.waitForFunction(()=>document.querySelector('.mt-fields button[type=submit]').disabled);
+ assert.deepEqual(calls.filter(call=>call.method==='PUT').map(call=>call.body.title),['Back at noon','Back at noon'],'The next save keeps the saved title');
+ await tab(page,'Apps');await pick(page,'Booking');await failed.waitFor();
+ assert.equal(await failed.count(),1,'The preview says that the designs were not loaded again');
+ await page.waitForFunction(()=>document.querySelector('iframe[title="What visitors see on Booking"]')?.srcdoc.includes('>Back at noon</h1>'));
+ await accessible(page,'preview with an error');
+ await tab(page,'Designs');
+ await page.getByRole('button',{name:'Edit Evening counter',exact:true}).click();
+ await page.getByLabel('Design name').fill('Morning counter');await page.getByRole('button',{name:'Save design'}).click();
+ await page.getByText(/^Saved/).first().waitFor();
+ await page.locator('.mt-editbar').getByRole('button',{name:'Designs',exact:true}).click();
+ await page.getByRole('button',{name:'Edit Morning counter',exact:true}).click();
+ await page.getByLabel('Design name').fill('Night counter');await page.getByRole('button',{name:'Save design'}).click();
+ await page.getByText(/^Saved/).first().waitFor();
+ assert.deepEqual(calls.filter(call=>call.path.startsWith('/maintenance/custom/')).map(call=>call.body.revision),[1,2],'A saved design is opened as it was saved');
+ await page.context().close();
+}
 async function gallery(){
  const {page}=await open(1440,900);
  await tab(page,'Designs');
@@ -391,9 +500,12 @@ try{
  await everyButton(390,844);
  await everyButton(768,1024);
  await filters();
+ await designsFail();
+ await alertLine();
  await previews(1280,900);
  await previews(390,844);
  await turnOnAndPublish();
+ await longGroups();
  await operator();
  await ways();
  await removeUnreachable();
@@ -404,6 +516,7 @@ try{
  await htmlImport();
  await htmlDesign();
  await textAndBrand();
+ await saveThenFail();
  await previewBar();
  await layouts();
  assert.deepEqual(errors,[]);

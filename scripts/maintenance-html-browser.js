@@ -37,7 +37,12 @@ try {
   };
   const { context, page: reader, requests, errors } = await fresh();
   const read = html => reader.evaluate(async text => { const { readHtmlFile } = await import('/shared/maintenance-html-file.js'); try { return readHtmlFile(new TextEncoder().encode(text)); } catch (error) { return { refused: error.reason }; } }, html);
-  const reads = html => reader.evaluate(async list => { const { readHtmlFile } = await import('/shared/maintenance-html-file.js'); return list.map(text => { try { return readHtmlFile(new TextEncoder().encode(text)); } catch (error) { return { refused: error.reason }; } }); }, html);
+  const reads = (texts, unchecked = false) => reader.evaluate(async ([list, bypass]) => {
+    const { readHtmlFile } = await import('/shared/maintenance-html-file.js'), includes = String.prototype.includes;
+    if (bypass) String.prototype.includes = function (part, ...rest) { return part !== '\0' && includes.call(this, part, ...rest); };
+    try { return list.map(text => { try { return readHtmlFile(new TextEncoder().encode(text)); } catch (error) { return { refused: error.reason }; } }); } finally { String.prototype.includes = includes; }
+  }, [texts, unchecked]);
+  const refusedOrSame = (sources, trees) => sources.map((source, at) => source.includes('\0') ? { refused: 'other' } : trees[at]);
   const watch = async html => {
     const { context, page, requests, errors } = await fresh();
     await page.evaluate(async text => {
@@ -56,7 +61,8 @@ try {
   let dangerous = 0, onlyCleaner = 0; const leaks = [];
   const waiting = [...attacks], tryAll = async () => { for (let attack = waiting.shift(); attack; attack = waiting.shift()) await tryOne(attack); };
   const tryOne = async attack => {
-    const file = `<!doctype html><html><head></head><body><p>Before</p>${attack}<p>After</p></body></html>`, tree = await read(file);
+    const file = `<!doctype html><html><head></head><body><p>Before</p>${attack}<p>After</p></body></html>`, [tree] = await reads([file], true);
+    assert.ok(tree.body, 'the reader gives the cleaner a page: ' + attack); assert.deepEqual([await read(file)], refusedOrSame([file], [tree]), 'only a file with a zero byte is refused: ' + attack);
     const plain = await watch(file); if (plain.hits.length || plain.requests.length) dangerous++;
     const guarded = await watch(file.replace('<head>', '<head>' + policy));
     if (/refresh|href="data:/i.test(attack)) onlyCleaner += guarded.requests.length; else quiet(guarded, 'the policy alone: ' + attack, guarded.frames.slice(1, 2));
@@ -92,7 +98,8 @@ try {
   const clean = input => { try { return cleanPage(input).page; } catch (error) { assert.ok(error.reason, error.stack); return null; } };
   const fuzzed = [];
   for (let round = 0; round < 20; round++) {
-    const direct = Array.from({ length: 200 }, () => clean({ body: ['x', ...tree(0)] })), files = (await reads(Array.from({ length: 200 }, markup))).map(clean), pages = [...direct, ...files].filter(Boolean);
+    const direct = Array.from({ length: 200 }, () => clean({ body: ['x', ...tree(0)] })), sources = Array.from({ length: 200 }, markup), trees = await reads(sources, true), files = trees.map(clean), pages = [...direct, ...files].filter(Boolean);
+    assert.deepEqual(await reads(sources), refusedOrSame(sources, trees), 'FUZZ_SEED=' + seed0);
     const problems = await sameTree(pages); assert.deepEqual(problems.slice(0, 2), [], 'FUZZ_SEED=' + seed0); fuzzed.push(...pages);
     const together = await fresh();
     const left = await together.page.evaluate(async list => { for (const html of list) { const frame = document.createElement('iframe'), loaded = new Promise(done => { frame.onload = done; }); frame.srcdoc = html; document.body.append(frame); await loaded; if (frame.contentWindow.location.href !== 'about:srcdoc') return frame.contentWindow.location.href; for (const part of frame.contentDocument.querySelectorAll('.docknest-page *')) part.dispatchEvent(new Event('click')); frame.remove(); } return window.hits; }, pages.filter((_page, at) => at % 5 === 0).map(page => visitorPage(page).replace(policy, '')));

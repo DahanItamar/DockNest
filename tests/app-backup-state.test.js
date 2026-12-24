@@ -214,3 +214,15 @@ test('the per-app queries never read a whole table of backups or jobs', () => {
   assert.ok(plans.length >= 5);
   for (const sql of plans) for (const row of db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array(sql.split('?').length - 1).fill('[]'))) assert.doesNotMatch(row.detail, /^SCAN (backups|jobs|b|j|n)\b/, sql);
 });
+
+test('a job with cut-off details is shown without them and does not take the whole app down', async () => {
+  const cut = '{"serverAddresses":[{"address":"198.51.100.7","hostKey":"', damage = jobId => { db.prepare('UPDATE jobs SET details=? WHERE id=?').run(cut, jobId); return jobId; };
+  const siteId = addSite('Damaged'), jobs = [db.prepare('SELECT job_id FROM backups WHERE id=?').get(addBackup(siteId, 96000)).job_id, addJob(siteId, 96010, { type: 'restore' }), addJob(siteId, 96020, { type: 'restore', status: 'running' }), addJob(siteId, 96030, { status: 'recovery_required' })].map(damage);
+  const body = await state(), one = await fetch(base + '/jobs/' + jobs[3], { headers: { Cookie: 'dbm_session=' + operator } });
+  for (const jobId of jobs) assert.equal(body.jobs.find(job => job.id === jobId).details, null);
+  const own = body.backupStates[siteId];
+  assert.deepEqual([own.locked, own.attentionJob.id, own.attentionJob.details, own.lastBackup.downtimeSeconds, own.restoredCopy], [true, jobs[3], null, null, undefined]);
+  assert.equal((await one.json()).details, null);
+  assert.doesNotMatch(JSON.stringify(body), /198\.51\.100\.7/);
+  db.prepare('DELETE FROM backups WHERE site_id=?').run(siteId); db.prepare('DELETE FROM jobs WHERE site_id=?').run(siteId); db.prepare('DELETE FROM sites WHERE id=?').run(siteId);
+});

@@ -4,6 +4,10 @@ import { PACKAGE_CHECK_METHOD } from '../migrations.js';
 import { targetIdOfPath, effectiveMainTargetId, siteCopyTargets } from '../site-storage.js';
 import { isRemoteFile } from '../storage.js';
 import { linkOf, verifyChainLinks } from '../incremental.js';
+import { editingSite, needsExternalStorage, recoveryJobs, restorableLocks } from '../engine.js';
+import { siteJobLocked } from '../job-claim.js';
+import { RESTORE_REFUSALS, restoreOutcome } from '../restore-outcome.js';
+import { neverRestores } from '../runtime.js';
 import { loadSteps } from '../moves/engine.js';
 import { isMoving, wentLive } from '../moves/state.js';
 
@@ -87,6 +91,8 @@ function filesOf(member, placeOf, mainState) {
   return state === 'failed' ? files : [{ targetId: member.main, place: state === 'unclear' && place !== 'gone' ? 'unchecked' : place }, ...files];
 }
 
+export const allGone = (backups, siteId, placeOf) => backups.bySite.get(siteId).every(backup => RANK[possible(backup, placeOf)] <= RANK.gone);
+
 export async function newestSurvivor(backups, siteId, placeOf, pause) {
   let found = { place: 'none', targets: [] };
   for (const backup of backups.bySite.get(siteId) ?? []) {
@@ -131,22 +137,21 @@ export function lastTest(siteId) {
   return { state: latest.result, at: latest.finished_at };
 }
 
-export function keyMissing(siteId, members) {
-  const keys = db.prepare('SELECT rule_id,location,fingerprint,in_backup,COALESCE(changed_at,first_seen_at) AS since FROM app_keys WHERE site_id=?').all(siteId);
-  if (!keys.length) return false;
-  const newestFirst = [...members].reverse(), read = db.prepare("SELECT json_extract(manifest,'$.keys') AS keys FROM backups WHERE id=?");
-  const proofs = newestFirst.map(member => { try { const found = JSON.parse(read.get(member.id)?.keys ?? '[]'); return Array.isArray(found) ? found : []; } catch { return []; } });
-  const holdsKey = key => {
-    if (members.some(member => member.id === key.in_backup)) return true;
-    for (const found of proofs) {
-      const proof = found.find(item => item?.rule === key.rule_id && item.location === key.location);
-      if (proof?.fingerprint !== key.fingerprint) return key.since > newestFirst[0].capturedAt;
-      if (proof.inBackup === true) return true;
-      if (proof.reason !== 'not-in-package') return false;
-    }
-    return false;
-  };
-  return !keys.every(holdsKey);
+export const REFUSED = new Set(['locked_lost', 'stuck_lost', 'locked', 'waiting', 'editing_lost', 'editing', 'external_storage', 'unsupported', 'moving', ...RESTORE_REFUSALS]);
+export const DOUBTFUL = new Set(['test_failed', 'key_missing']);
+const LIMITS = "SELECT json_extract(manifest,'$.excludedPaths','$.backupPlan.coverage.excludedPaths','$.runtime','$.automaticRestore') AS found,json_array_length(manifest,'$.containers') AS containers FROM backups WHERE id=?";
+export function refusals(app, { backup, members }, lostServers) {
+  const { found, containers } = db.prepare(LIMITS).get(backup.id), [excludedPaths, planned, runtime, recorded] = JSON.parse(found), locks = recoveryJobs(app.id), edit = editingSite(app.id), outcome = restoreOutcome(recorded);
+  const refused = [
+    locks.length > 0 && (locks.some(lock => lostServers.includes(lock.targetServerId ?? app.serverId)) ? (restorableLocks(locks) ? 'locked_lost' : 'stuck_lost') : 'locked'),
+    siteJobLocked(app.id) && 'waiting',
+    edit && (lostServers.includes(edit.server_id) ? 'editing_lost' : 'editing'),
+    needsExternalStorage({ excludedPaths, backupPlan: { coverage: { excludedPaths: planned } } }) && 'external_storage',
+    neverRestores(runtime, { containers: containers ?? 0, chainLength: members.length }) && 'unsupported',
+    app.moving && 'moving',
+    outcome !== 'accepted' && outcome,
+  ].filter(Boolean).map(code => ({ code }));
+  return { refused, unrecorded: !outcome && !refused.length };
 }
 
 export const usesStorage = (siteId, targetIds) => targetIds.has(effectiveMainTargetId(siteId)) || siteCopyTargets(siteId).some(copy => targetIds.has(copy.target_id));

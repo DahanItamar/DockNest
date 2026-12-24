@@ -26,8 +26,8 @@ function Loading(){
 const activeJob=(jobs,siteId)=>jobs.find(job=>(job.siteId??job.site_id)===siteId&&job.type!=='maintenance'&&!['completed','failed','cancelled','skipped','queued'].includes(job.status));
 
 export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onSessionExpired}){
- const client=useMemo(()=>createMaintenanceClient(api),[]),canAct=user?.role==='admin'||user?.role==='operator',admin=user?.role==='admin';
- const [feed]=useState(()=>createMaintenanceFeed(client,{canAct,onSessionExpired}));
+ const canAct=user?.role==='admin'||user?.role==='operator',admin=user?.role==='admin';
+ const [feed]=useState(()=>createMaintenanceFeed(createMaintenanceClient(api),{canAct,onSessionExpired})),client=feed.client;
  const state=useSyncExternalStore(feed.subscribe,feed.snapshot);
  useEffect(()=>{feed.start();return()=>feed.stop()},[feed]);
  const [tab,setTab]=useState('apps'),[selected,setSelected]=useState(null),[publishing,setPublishing]=useState(false),narrow=useNarrow();
@@ -58,6 +58,7 @@ export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onS
   const next=TABS[(TABS.findIndex(([key])=>key===tab)+step+TABS.length)%TABS.length][0];
   open(next);event.currentTarget.querySelector('#mt-tab-'+next).focus();
  };
+ const designsFailed=state.designsError&&<AlertPanel title="The designs could not be loaded" action={<button type="button" className="mt-main" onClick={()=>feed.reloadDesigns()}>Try again</button>}>{state.designsError}</AlertPanel>;
  const summary=appsSummary(apps??[]);
  let body;
  if(!apps)body=state.error?<section className="panel mt-state-panel"><AlertPanel title="Maintenance could not be loaded" action={<button type="button" className="mt-main" onClick={()=>feed.reload()}>Try again</button>}>{state.error}</AlertPanel></section>:<Loading/>;
@@ -68,13 +69,13 @@ export function MaintenancePage({api,sites,jobs,user,Modal,leaveRef,onAddApp,onS
   {state.error&&<AlertPanel action={<button type="button" onClick={()=>feed.reload()}>Try again</button>}>{state.error}</AlertPanel>}
   <div className={'panel mt-window'+(narrow?' stacked':'')}>
    {(!narrow||!current)&&<AppList entries={entries} current={current?.siteId} onPick={setSelected}/>}
-   {current&&<AppPanel key={current.siteId} entry={current} view={view} admin={admin} serverId={current.serverId} feed={feed} client={client} Modal={Modal} onBack={narrow?()=>setSelected(null):null} onDesign={siteId=>open('designs',siteId)} failure={current.failure} onDismiss={()=>feed.dismiss(current.siteId)}/>}
+   {current&&<AppPanel key={current.siteId} entry={current} view={view} designsFailed={designsFailed} admin={admin} serverId={current.serverId} feed={feed} client={client} Modal={Modal} onBack={narrow?()=>setSelected(null):null} onDesign={siteId=>open('designs',siteId)} failure={current.failure} onDismiss={()=>feed.dismiss(current.siteId)}/>}
   </div>
  </>;
- const waiting=data?null:state.error?<AlertPanel action={<button type="button" onClick={()=>feed.reload()}>Try again</button>}>{state.error}</AlertPanel>:<EmptyState tone="loading" title="Loading designs"/>;
+ const waiting=data?null:designsFailed?<></>:state.error&&!apps?<AlertPanel action={<button type="button" onClick={()=>feed.reload()}>Try again</button>}>{state.error}</AlertPanel>:<EmptyState tone="loading" title="Loading designs"/>;
  let panel=body;
- if(tab==='designs')panel=waiting??<Gallery data={data} client={client} Modal={Modal} admin={admin} appId={designFor} domain={domainOf([])} onEdit={setEditing} onChanged={feed.reload}/>;
- if(tab==='text')panel=waiting??<TextBrand data={data} client={client} narrow={narrow} domainOf={domainOf} onDirty={onDirty} leave={leave} onChanged={feed.reload} onPublish={publish}/>;
+ if(tab==='designs')panel=<>{designsFailed}{waiting??<Gallery data={data} client={client} Modal={Modal} admin={admin} appId={designFor} domain={domainOf([])} onEdit={setEditing} onChanged={feed.reload}/>}</>;
+ if(tab==='text')panel=<>{designsFailed}{waiting??<TextBrand data={data} client={client} narrow={narrow} domainOf={domainOf} onDirty={onDirty} leave={leave} onChanged={feed.reload} onPublish={publish}/>}</>;
  return <div className="mt">
   {editing&&data?<Editor key={editing.id??editing.name} start={editing} shared={data.designs.shared} list={custom} client={client} domainOf={domainOf} narrow={narrow} onDirty={onDirty} onBack={()=>open('designs')} onSaved={feed.reload} onPublish={publish}/>:<>
    <div className="tabs" role="tablist" aria-label="Maintenance" onKeyDown={move}>{TABS.map(([key,title,Icon])=><button type="button" key={key} id={'mt-tab-'+key} role="tab" aria-selected={tab===key} aria-controls="mt-panel" tabIndex={tab===key?0:-1} onClick={()=>open(key)}><Icon size={16} aria-hidden="true"/>{title}</button>)}</div>

@@ -18,6 +18,7 @@ import { markLimitsDirty, limitsSet } from './storage-limit.js';
 import { applyIntegrityOutcome,goodPath,mainRemoved,notYetFailed,onlyFileFails,packageGone,recordDamage,sizeReadTwice,verifiedCopies } from './artifact-journal.js';
 import { storedProbeProblem } from './probe-url.js';
 import { requestCheck, checkAfterJob, ensureState, heldByPerson, maintenanceActive, adoption, failureCode } from './maintenance/state.js';
+import { restoreOutcome } from './restore-outcome.js';
 import { CLAIMABLE_JOB_SQL, CLAIMABLE_HEAL_SQL } from './job-claim.js';
 import { recordHardening, recordDiscoveredHardening } from './hardening.js';
 import { recordDiscoveredLinks } from './server-links.js';
@@ -34,6 +35,7 @@ import { keysRequest, fingerprintKeyCheck } from './keys-safe/fingerprint.js';
 import { recordScan, cleanScan } from './keys-safe/store.js';
 import { takeRouting, withoutRouting } from './domains/check.js';
 import { recordDockLocation } from './dock-location.js';
+import { confirmOldServerGone, requireOldServerGone, recordServerAddresses, lockUsed, LOCK_NOT_USED } from './old-server-gone.js';
 import { parseCapabilities } from './nas/command.js';
 import { withRestoreDecisions } from './restore-decisions.js';
 import { NOT_VISIBLE_MESSAGE, notVisibleOnProvider } from './storage/rclone-errors.js';
@@ -66,7 +68,7 @@ export const discover=async(server,{record=false,scanKeys=false}={})=>{
 export const browseProjectFiles=(server,containers,directory)=>{refuseForeignNames(server,containers);return remote(server,{operation:'list-project-files',containers,directory});};
 export const describeContainers=(server,containers)=>{refuseForeignNames(server,containers);return transport.remote(server,{operation:'describe-containers',containers});};
 export const transport={remote,remoteCaptureStream,download,uploadStream};
-export async function planBackup(siteId){const {site,server}=siteInfo(siteId);return transport.remote(server,{operation:'plan',config:site.config});}
+export async function planBackup(siteId,{site,server}=siteInfo(siteId)){return transport.remote(server,{operation:'plan',config:site.config});}
 const bootBundle=[helperSource(),await readFile(new URL('../remote/boot_recovery.py',import.meta.url))];
 export const bootRecoveryBundle=Object.freeze({sha256:createHash('sha256').update(bootBundle[0]).update('\0').update(bootBundle[1]).digest('hex'),helperVersion:Number(/^VERSION=(\d+)$/m.exec(bootBundle[0].toString())?.[1]||0)});
 export function bootRecoveryStatus(siteId){
@@ -112,14 +114,16 @@ export async function verifyRecovery(job){
 function siteInfo(siteId){const site=parse(db.prepare('SELECT * FROM sites WHERE id=?').get(siteId));if(!site)throw new Error('App not found');const server=db.prepare('SELECT * FROM servers WHERE id=?').get(site.server_id);if(!server)throw new Error('Server not found');site.config.maintenance={required:site.config.maintenanceRequired!==false,directory:'/var/lib/docker-backup-manager/maintenance/'+site.id,publicUrl:site.config.domains?.[0]?'https://'+site.config.domains[0]:'',healthUrl:site.config.healthUrl||'',...site.config.maintenance};return {site,server};}
 function busy(siteId){return db.prepare("SELECT id FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status IN ('queued','running','recovery_required')").get(siteId);}
 export const busySite=siteId=>Boolean(busy(siteId));
-export const lockedSite=siteId=>Boolean(db.prepare("SELECT 1 FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").get(siteId));
+export const recoveryJobs=siteId=>db.prepare("SELECT type,CASE WHEN type='restore' AND json_valid(details) THEN json_extract(details,'$.targetServerId') END AS targetServerId,CASE WHEN json_valid(details) THEN json_extract(details,'$.moveId') END AS moveId FROM jobs WHERE site_id=? AND type NOT IN ('site-move','restore-test') AND status='recovery_required'").all(siteId);
+export const lockedSite=siteId=>recoveryJobs(siteId).length>0;
+export const restorableLocks=locks=>locks.length>0&&locks.every(lock=>lock.type==='backup'&&!lock.moveId);
 export const needsRecovery=(name='This app')=>`${name} needs recovery. Choose Review recovery for it in Apps & Schedules, then try again.`;
 export function requireNoRecovery(siteId){if(lockedSite(siteId))throw Object.assign(new Error(needsRecovery()),{status:409,code:'SITE_NEEDS_RECOVERY',publicCode:'SITE_NEEDS_RECOVERY'});}
 const movesTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_moves'").get();
 export function movingSite(siteId){if(!movesTable())return null;return db.prepare("SELECT id,state FROM site_moves WHERE site_id=? AND state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned','completed','retention_expired')").get(siteId)||null;}
 export function requireNotMoving(siteId,actor=''){const move=movingSite(siteId);if(move&&actor!=='move:'+move.id)throw Object.assign(new Error('This app is being moved. Wait for the move to finish or cancel it first.'),{status:409,code:'SITE_MOVING'});requireNotEditing(siteId,actor);}
 const editsTable=()=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_edits'").get();
-export function editingSite(siteId){if(!editsTable())return null;return db.prepare('SELECT id,state FROM site_edits WHERE site_id=? AND result IS NULL').get(siteId)||null;}
+export function editingSite(siteId){if(!editsTable())return null;return db.prepare('SELECT id,state,server_id FROM site_edits WHERE site_id=? AND result IS NULL').get(siteId)||null;}
 export function requireNotEditing(siteId,actor=''){const edit=editingSite(siteId);if(edit&&actor!=='edit:'+edit.id)throw Object.assign(new Error('This app is being changed by a Safe Edit. Wait for it to finish first.'),{status:409,code:'SITE_EDITING',publicCode:'SITE_EDITING'});}
 const requireNoDeploymentHold=()=>requireNoHold(db);
 export function enqueueBackup(siteId,actor='scheduler',extra={},{within=null}={}){
@@ -254,6 +258,8 @@ async function sendPackage(server,item,remotePath,{signal,upload=transport.uploa
  try{await upload(server,pass,remotePath);await decrypting;}catch(error){pass.destroy(error);await decrypting.catch(()=>{});throw unread?new BackupUnreadError(item.member.id,own):error;}
  finally{signal?.removeEventListener('abort',stop);}
 }
+export const excludedFrom=manifest=>manifest?.excludedPaths||manifest?.backupPlan?.coverage?.excludedPaths||[];
+export const needsExternalStorage=manifest=>{const excluded=excludedFrom(manifest);return !Array.isArray(excluded)||excluded.some(item=>!item||item.requiredForRestore);};
 export async function planRestore(backupId,{serverId,mode='new-copy',mappings={},sourceTargetId=null,runtime}={}){
  if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
  const backup=parse(db.prepare('SELECT * FROM backups WHERE id=?').get(backupId));
@@ -287,9 +293,9 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  const externalOnly=Object.keys(mappings||{}).every(name=>name==='externalReadOnly')&&(!mappings.externalReadOnly||Array.isArray(mappings.externalReadOnly));
  if(!externalOnly)blockers.push('Custom port and writable host directory maps require reviewed offline restore');
  if(capabilities.freeBytes<restoreBytes*3+1024**3)blockers.push('Insufficient estimated target capacity');
- const excludedPaths=backup.manifest.excludedPaths||backup.manifest.backupPlan?.coverage?.excludedPaths||[];
+ const excludedPaths=excludedFrom(backup.manifest);
  let externalReferences;
- if(externalOnly&&(mappings.externalReadOnly?.length||excludedPaths.some(path=>path.requiredForRestore))){
+ if(externalOnly&&(mappings.externalReadOnly?.length||needsExternalStorage(backup.manifest))){
   try{externalReferences=await remote(target,{operation:'plan-external-restore',manifest:backup.manifest,externalReadOnly:mappings.externalReadOnly||[]});}
   catch{blockers.push('Required external storage is unavailable or not a reviewed read-only mount on the restore target.');}
  }
@@ -297,19 +303,21 @@ export async function planRestore(backupId,{serverId,mode='new-copy',mappings={}
  return {backupId,serverId,mode,mappings,capabilities,...(targetRuntime?{runtime:targetRuntime}:{}),...(chainLength>1?{chainLength}:{}),externalReferences,sources:sources.map(publicSource),source:{targetId:chosen.targetId,role:chosen.role},sourceTargetId:sourceTargetId||null,blockers,executable:blockers.length===0,isolated:true,networkMode:grouped?'isolated-internal':'none',warnings:staticSite?['Static files restore into a new private directory. The live website and nginx configuration stay unchanged.','File contents and ownership are verified. Review the restored website before planning a separate production cutover.']:[...externalWarnings,'No published ports or external network: grouped services communicate only on fresh isolated networks. Use docker exec for validation, then explicitly plan production routing.','Static IP assignments, shared container network namespaces, overlapping mount paths, escaping links/device files and privileged host configuration require offline review.','Application-specific data validation is required after container health succeeds. Original stopped containers stay stopped.'],plannedAt:now()};
 }
 export const freshPlanOptions=plan=>({serverId:plan?.serverId,mode:plan?.mode,mappings:plan?.mappings,sourceTargetId:plan?.sourceTargetId||null,...(plan?.runtime!==undefined?{runtime:plan.runtime}:{})});
-export async function enqueueRestore(backupId,plan,actor='administrator'){
+export async function enqueueRestore(backupId,plan,actor='administrator',{oldServerGone=false,connectionUnproven=false}={}){
  requireNoDeploymentHold();{const row=db.prepare('SELECT site_id FROM backups WHERE id=?').get(backupId);if(row)requireNotMoving(row.site_id,actor);}
  const fresh=await planRestore(backupId,freshPlanOptions(plan));
  if(!fresh.executable)throw new Error(fresh.blockers.join('; '));
  const backup=db.prepare('SELECT * FROM backups WHERE id=?').get(backupId);
+ const gone=oldServerGone?await confirmOldServerGone(backup.site_id,fresh.serverId,actor,connectionUnproven):null;
  const restoreId=id(),jobId=id();
  db.exec('BEGIN IMMEDIATE');
  try{
-  if(busy(backup.site_id))throw new Error('App already has active work or unresolved recovery');
+  if(gone)gone.requireUnchanged();else if(busy(backup.site_id))throw new Error('App already has active work or unresolved recovery');
   requireNoDeploymentHold();
   if(db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(backupId))throw new Error('Package retention is in progress');
   db.prepare("INSERT INTO restores(id,backup_id,server_id,mode,plan,status,created_at) VALUES(?,?,?,?,?,'queued',?)").run(restoreId,backupId,fresh.serverId,fresh.mode,JSON.stringify(fresh),now());
-  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId,backup.site_id,now(),JSON.stringify({restoreId,backupId,targetServerId:fresh.serverId,...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})}));
+  db.prepare("INSERT INTO jobs(id,site_id,type,status,stage,created_at,details) VALUES(?,?,'restore','queued','queued',?,?)").run(jobId,backup.site_id,now(),JSON.stringify({restoreId,backupId,targetServerId:fresh.serverId,...(gone?{oldServerGone:gone.details}:{}),...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})}));
+  if(gone)audit(actor,'restore.old_server_gone',backup.site_id,{job:jobId,serverId:gone.details.serverId,targetServerId:fresh.serverId,...(connectionUnproven?{connectionUnproven}:{})});
   audit(actor,'restore.enqueue',backupId,{job:jobId,restoreId,...(fresh.sourceTargetId?{sourceTargetId:fresh.sourceTargetId}:{})});db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
  return {id:jobId,restoreId};
@@ -368,10 +376,10 @@ function recordTransferProgress(job,value){
  const done=Number(value?.done),total=value?.total==null?null:Number(value.total);if(!Number.isFinite(done))return;
  const at=Date.now(),last=transferWrites.get(job)||0;if(!value.final&&at-last<2000&&!(total&&done>=total))return;transferWrites.set(job,at);
  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job);if(!row)return;
- let details={};try{details=JSON.parse(row.details||'{}');}catch{}
+ let details;try{details=JSON.parse(row.details||'{}');}catch{return;}
  const previous=details.transfer||{};
  details.transfer={done,total:Number.isFinite(total)?total:null,startedAt:previous.startedAt||now(),updatedAt:now()};
- db.prepare('UPDATE jobs SET details=? WHERE id=?').run(JSON.stringify(details),job);
+ db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='running'").run(JSON.stringify(details),job);
 }
 function notCopiedList(items,key){
  const all=(Array.isArray(items)?items:[]).filter(item=>item&&typeof item[key]==='string');
@@ -403,11 +411,11 @@ function probeWarnings(job,skipped=[]){
 }
 function recordBackupDiagnostic(job,value){
  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job);if(!row)return;
- let details={};try{details=JSON.parse(row.details||'{}');}catch{}
+ let details;try{details=JSON.parse(row.details||'{}');}catch{return;}
  const item={at:now()};
  for(const key of ['command','phase','outcome','elapsedMs','timeoutSeconds','exitCode','exceptionType'])if(['string','number'].includes(typeof value?.[key]))item[key]=value[key];
  details.diagnostics=[...(details.diagnostics||[]),item].slice(-200);
- db.prepare('UPDATE jobs SET details=? WHERE id=?').run(JSON.stringify(details),job);
+ db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='running'").run(JSON.stringify(details),job);
 }
 export async function retain(siteId){
  const policy=db.prepare('SELECT retention FROM policies WHERE site_id=?').get(siteId);const count=policy?.retention||7;
@@ -454,6 +462,7 @@ async function executeRestoreJob(job){
  const server=db.prepare('SELECT * FROM servers WHERE id=?').get(restore.server_id);
  try{
   db.prepare("UPDATE restores SET status='running' WHERE id=?").run(restore.id);
+  if(details.oldServerGone&&lockedSite(job.site_id))await requireOldServerGone(job.site_id,server.id,details.oldServerGone.connectionUnproven);
   stage(job.id,'verifying');
   const chain=await authenticatedChain(backup,details.sourceTargetId||null),chained=inChain(chain.map(item=>item.member));
   const {plaintextChecksum,source}=chain.at(-1);
@@ -486,9 +495,9 @@ async function executeRestoreJob(job){
    db.prepare("UPDATE restores SET status='completed',plan=? WHERE id=?").run(JSON.stringify({...restore.plan,result}),restore.id);
    audit('worker','restore.completed',backup.id,{job:job.id,containerIds:result.containerIds,networkMode:result.networkMode});return true;}))supersedeRestore(restore.id);
  }catch(error){
-  if(restore?.plan?.runtime){try{await transport.remote(server,{operation:'runtime-restore-cleanup',job:job.id,runtime:restore.plan.runtime});}catch{console.error('Cleanup of a failed Podman or rootless restore did not finish.');}}
+  if(restore?.plan?.runtime&&error.code!=='server_not_gone'){try{await transport.remote(server,{operation:'runtime-restore-cleanup',job:job.id,runtime:restore.plan.runtime});}catch{console.error('Cleanup of a failed Podman or rootless restore did not finish.');}}
   if(!transaction(()=>{if(!finishJob(job.id,"status='failed',stage='failed',finished_at=?,error=?",now(),String(error.message).slice(0,1000)))return false;
-   if(error.code!=='backup_unread')for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
+   if(!['backup_unread','server_not_gone'].includes(error.code))for(const kind of ['isolatedRestore','application'])recordVerification(backup.id,kind,{status:'failed',method:'isolated recovery attempt did not complete'},job.id);
    db.prepare("UPDATE restores SET status='failed' WHERE id=?").run(restore.id);
    audit('worker','restore.failed',backup.id,{job:job.id});return true;}))supersedeRestore(restore.id);
  }
@@ -534,8 +543,9 @@ export async function executeJob(job){
  let remoteStage='preflight',contacted=false,artifactTemporary=null,publishedBackup=false;
  const {site,server}=siteInfo(job.site_id);
  try{
+  server.onAddress=recordServerAddresses(job.id,server);server.onAddress(null);
   stage(job.id,'preflight');
-  const plan=await planBackup(site.id);
+  const plan=await planBackup(site.id,{site,server});
   const mainStorage=siteMainStorage(site.id);
   const capacity=await storageCapacity({options:mainStorage});
   if(capacity.available===null&&!capacity.unbounded)throw new Error('Backup storage available space could not be verified');
@@ -573,6 +583,7 @@ export async function executeJob(job){
   manifest.deliveryMode=direct?'direct':'staged';
   {const recorded=manifestRuntime(result.manifest,site.config?.runtime);if(recorded.error)throw new Error(recorded.error);Object.assign(manifest,recorded);}
   manifest.consistency=result.manifest.consistency;manifest.backupPlan=plan;
+  {const automaticRestore=restoreOutcome(result.manifest.automaticRestore);if(automaticRestore)manifest.automaticRestore=automaticRestore;}
   if(result.manifest.backupScope)manifest.backupScope=result.manifest.backupScope;
   if(result.manifest.excludedPaths)manifest.excludedPaths=result.manifest.excludedPaths;
   if(result.manifest.restoreReferences)manifest.restoreReferences=result.manifest.restoreReferences;
@@ -623,11 +634,12 @@ export async function executeJob(job){
   const journal=db.prepare('SELECT state FROM artifact_operations WHERE job_id=?').get(job.id);
   if(artifactTemporary&&!publishedBackup&&journal?.state!=='authenticated')await removeFile(artifactTemporary).catch(()=>{});
   const recovery=site.config.kind!=='static' && contacted && !['source_ready','packing'].includes(remoteStage) && !(remoteStage==='preflight'&&error.remoteReported);
-  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let details={};try{details=JSON.parse(row?.details||'{}');}catch{}
+  const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let details={},damaged;try{details=JSON.parse(row?.details||'{}');}catch{damaged=row.details;}
+  if(!recovery)delete details.serverAddresses;
   details.failure={at:now(),lastStage:remoteStage,errorType:error.name||'Error',remoteReported:!!error.remoteReported};
   if(error instanceof ChainIntegrityError){details.failure.code='chain_inconsistent';details.failure.chainCheck=error.reason;setForceFull(site.id,FORCE.inconsistent);audit('worker','backup.incremental_inconsistent',site.id,{job:job.id,reason:error.reason});}
   const cause=error.cause;if(cause&&typeof cause==='object')details.failure.cause={type:String(cause.name||'Error').slice(0,60),...(cause.code!=null?{code:String(cause.code).slice(0,40)}:{}),...(cause.level?{level:String(cause.level).slice(0,40)}:{}),message:String(cause.message||'').replace(/\/[^\s'"]+/g,'[path]').slice(0,240)};
-  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),JSON.stringify(details))){audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});checkAfterJob(job.site_id,true);}
+  if(finishJob(job.id,'status=?,stage=?,finished_at=?,error=?,details=?',recovery?'recovery_required':'failed',recovery?'recovery_required':'failed',now(),String(error.message).slice(0,1000),damaged??JSON.stringify(details))){audit('worker','backup.failed',job.site_id,{job:job.id,recoveryRequired:recovery});checkAfterJob(job.site_id,true);}
  }
 }
 export const MISSED_GRACE_MS=Object.freeze({min:15*60_000,max:60*60_000});
@@ -649,16 +661,16 @@ function noteMissed(policy,occurrence,currentDate){
 const rechecking=new Set();
 export function recheckLockedSite(siteId,due){
  const job=db.prepare("SELECT * FROM jobs WHERE site_id=? AND type='backup' AND status='recovery_required' ORDER BY created_at DESC LIMIT 1").get(siteId);
- if(!job||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
- let details={};try{details=JSON.parse(job.details||'{}');}catch{}
+ if(!job||lockUsed(job.id)||rechecking.has(job.id)||movingSite(siteId)||editingSite(siteId))return null;
+ let details;try{details=JSON.parse(job.details);}catch{return null;}
  if(details.recoveryCheck?.due===due)return null;
  rechecking.add(job.id);
- const record=check=>{const row=db.prepare('SELECT details FROM jobs WHERE id=?').get(job.id);let current={};try{current=JSON.parse(row?.details||'{}');}catch{}current.recoveryCheck=check;db.prepare("UPDATE jobs SET details=? WHERE id=? AND status='recovery_required'").run(JSON.stringify(current),job.id);};
+ const record=check=>db.prepare("UPDATE jobs SET details=json_set(details,'$.recoveryCheck',json(?)) WHERE id=? AND status='recovery_required' AND json_valid(details)").run(JSON.stringify(check),job.id);
  return verifyRecovery(job).then(()=>{
   record({due,at:now(),passed:true});
-  if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required'").run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
+  if(db.prepare("UPDATE jobs SET status='failed',stage='failed',error='Remote recovery verified automatically' WHERE id=? AND status='recovery_required' AND "+LOCK_NOT_USED).run(job.id).changes===1)audit('worker','job.recovery_verified_automatically',job.id,{site:siteId});
   return true;
- },error=>{record({due,at:now(),passed:false,reason:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
+ },error=>{record({due,at:now(),passed:false,reason:error?.level==='client-socket'?`DockNest could not connect to the server (${error.code}).`:String(error?.message||error).slice(0,500)});return false;}).finally(()=>rechecking.delete(job.id));
 }
 const pausedSchedules=new Map();
 const pausedBefore=(siteId,reason)=>Boolean(db.prepare("SELECT 1 FROM audit_events WHERE action='schedule.invalid' AND target=? AND json_extract(detail,'$.reason')=? AND created_at>=COALESCE((SELECT MAX(created_at) FROM audit_events WHERE action='policy.update' AND target=?),'')").get(siteId,reason,siteId));

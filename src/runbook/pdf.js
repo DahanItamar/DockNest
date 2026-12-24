@@ -35,7 +35,7 @@ function markImage() {
 }
 
 export const LIMITS = Object.freeze({ pages: 2000, bytes: 64 * 1024 * 1024 });
-const PAGE = { width: 595.28, height: 841.89, margin: 56, top: 62, bottom: 56 };
+const PAGE = { width: 595.28, height: 841.89, margin: 56, top: 62, bottom: 56 }, PAGE_ROOM = PAGE.height - PAGE.top - PAGE.bottom;
 export const CREDIT = { text: 'Made with DockNest', links: [{ label: 'github.com/DahanItamar/DockNest', url: 'https://github.com/DahanItamar/DockNest' }, { label: 'trydocknest.com', url: 'https://trydocknest.com' }] };
 const WIDTH = PAGE.width - 2 * PAGE.margin;
 const STYLES = {
@@ -145,7 +145,8 @@ class Layout {
   }
   command(text, indent = 0, { wrap = false } = {}) {
     const style = STYLES.mono, pad = BOX.pad, lines = this.commandLines(text, indent, wrap);
-    this.ensure(style.lead * Math.min(lines.length, 3) + pad * 2);
+    const height = style.lead * lines.length + pad * 2;
+    this.ensure(wrap && height <= PAGE_ROOM ? height : style.lead * Math.min(lines.length, 3) + pad * 2);
     this.rect(PAGE.margin + indent, this.y - pad, WIDTH - indent, pad, COLORS.box); this.y -= pad;
     for (const line of lines) {
       if (this.y - style.lead < PAGE.bottom) this.newPage();
@@ -159,15 +160,15 @@ class Layout {
     items.forEach((item, index) => {
       const entry = typeof item === 'string' ? { text: item } : item, label = `${index + 1}.`, base = paragraphLevel(entry.text), style = STYLES.body;
       const lines = this.wrap(entry.text, style, WIDTH - indent);
-      const need = lines.length * style.lead + (entry.command ? this.commandLines(entry.command, base ? 0 : indent).length * STYLES.mono.lead + 2 * BOX.pad + 12 : 0);
-      if (need <= 160) this.ensure(need);
+      const need = lines.length * style.lead + (entry.command ? this.commandLines(entry.command, base ? 0 : indent, entry.wrap).length * STYLES.mono.lead + 2 * BOX.pad + 12 : 0);
+      if (need <= (entry.wrap ? PAGE_ROOM : 160)) this.ensure(need);
       lines.forEach((line, row) => {
         this.ensure(style.lead); this.y -= style.lead;
         if (!row) this.line(label, STYLES.body, base ? { x: PAGE.margin + WIDTH - indent + 4, width: indent - 4 } : { x: PAGE.margin });
         this.line(line, style, { x: base ? PAGE.margin : PAGE.margin + indent, width: WIDTH - indent, align: base ? 'right' : 'left', base });
       });
       this.y -= 4;
-      if (entry.command) this.command(entry.command, base ? 0 : indent);
+      if (entry.command) this.command(entry.command, base ? 0 : indent, { wrap: entry.wrap });
     });
     this.y -= STYLES.body.after;
   }

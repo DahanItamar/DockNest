@@ -1,6 +1,6 @@
 {
   "name": "docknest",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "license": "AGPL-3.0-only",
   "private": true,
   "docknest": {
@@ -79,7 +79,7 @@
     "test:login-typing": "node scripts/login-typing-browser.js",
     "test:auth": "node scripts/auth-browser.js",
     "test:launch": "node scripts/launch-browser.js",
-    "test:locked-app": "node scripts/locked-app-browser.js",
+    "test:locked-app": "node scripts/locked-app-browser.js && node scripts/old-server-gone-browser.js",
     "test:jobs-sqlite": "node scripts/jobs-sqlite-browser.js",
     "test:recovery-guide": "node scripts/recovery-guide-browser.js",
     "test:nas": "node scripts/nas-browser.js",

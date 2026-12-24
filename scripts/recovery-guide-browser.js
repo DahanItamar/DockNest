@@ -1,4 +1,5 @@
 import {chromium} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
@@ -56,6 +57,11 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByText('Up to date',{exact:true}).waitFor();
  assert.equal(await page.locator('.rb-start .rb-note').count(),3,'new server, install DockNest, connect storage');
  assert.equal(await page.locator('.rg-cmd').count()>0,true,'commands sit in monospaced boxes');
+ const box=page.locator('.rg-cmd').first();
+ for(const command of await page.locator('.rg-cmd').all())assert.deepEqual([await command.getAttribute('tabindex'),await command.getAttribute('aria-label')],['0','Command'],'a keyboard reaches every command');
+ await page.keyboard.press('Tab');await box.focus();
+ assert.notEqual(await box.evaluate(node=>getComputedStyle(node).outlineStyle),'none','the command shows the focus ring');
+ assert.deepEqual((await new AxeBuilder({page}).setLegacyMode().withRules(['scrollable-region-focusable']).analyze()).violations,[]);
  await noOverflow(page,'fleet');
  if(phone){
   assert.equal(await page.locator('.rg-table tbody tr').first().locator('td').first().evaluate(td=>getComputedStyle(td).display),'block');
@@ -88,7 +94,7 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
 
  page=await open(theme,width,{kind:'partial'});
  await page.getByText('Some steps are not verified',{exact:true}).waitFor();
- await page.getByText('Ledger: no restore test has passed on its newest backup yet. Its steps are not verified.').waitFor();
+ await page.getByText('Ledger: no restore test has passed on the backup in this guide yet. Its steps are not verified.').waitFor();
  await page.getByText('No restore test yet',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Ledger',exact:true}).click();
  await page.getByText('Not verified',{exact:true}).waitFor();
@@ -217,11 +223,12 @@ for(const theme of ['light','dark']){
  const photos=app('a5','Photos','verified',{restore:restore([{text:'Connect the disk or network share behind the local folder USB disk to this server and mount it at '+mount+'.',command:'mkdir -p '+mount},{text:'Check that it is the right disk. This lists the backup folder of USB disk.',command:'ls -l '+mount+'/docknest/BACKUP/'},{text:'Make a private folder for this app and copy its backup into it.',command:'mkdir -p -m 0700 /root/docknest-restore/photos\ncd /root/docknest-restore/photos\ncp '+mount+'/docknest/BACKUP/photos/'+file+' \\\n  /root/docknest-restore/photos/'+file}])});
  const recipes=app('a6','Recipes','untested',{restore:restore([{text:'Install rclone 1.76.1, the tool DockNest used for cloud drives and network shares, and check it is the published file. This is the build for x86-64 (amd64) servers. If the check does not print OK, stop.',command:"echo '"+'0'.repeat(64)+"  /root/rclone-download/rclone.zip' | sha256sum -c -"},{text:'Connect rclone to Team drive (Google Drive). Choose New remote and name it '+remote+'. It asks you to sign in. This guide holds no login for it.',command:'rclone config'},{text:'Make a private folder for this app and download its backup into it.',command:'rclone copyto '+remote+':docknest/BACKUP/recipes/'+file+' \\\n  /root/docknest-restore/recipes/'+file}])});
  const list=[...apps,photos,recipes],base=page_data('ok');
- const data={...base,guide:{...guide(list),fleet:{...guide(list).fleet,storage:[{name:'Main storage',kind:'SFTP server',holds:['the main backups']},{name:'USB disk',kind:'Local folder',holds:[]},{name:'Team drive',kind:'Cloud drive or network share',holds:['off-site copies']}]}}};
+ const data={...base,guide:{...guide(list),fleet:{...guide(list).fleet,storage:[{name:'Main storage',kind:'SFTP server',holds:['the main backups']},{name:'USB disk',kind:'Local folder',holds:[]},{name:'Team drive',kind:'Cloud drive or network share',holds:['the main backups of Shop, Wiki and Recipes','the off-site copy of Photos'],next:'New backups of Media go here.'}]}}};
  for(const [theme,width] of [['light',1280],['dark',1280],['light',390]]){
   const page=await open(theme,width,{data});
   await page.getByRole('heading',{name:'Where the backups are'}).waitFor();
-  await page.getByText('(Local folder) holds no backups yet.').waitFor();
+  await page.getByText('(Local folder) holds nothing this guide uses.').waitFor();
+  await page.getByText('holds the main backups of Shop, Wiki and Recipes; the off-site copy of Photos. New backups of Media go here.').waitFor();
   if(width<500)await page.getByRole('button',{name:'Photos',exact:true}).scrollIntoViewIfNeeded();
   await page.getByRole('button',{name:'Photos',exact:true}).click();
   await page.getByRole('heading',{name:'Photos: what to do'}).waitFor();
