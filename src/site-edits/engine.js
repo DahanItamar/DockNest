@@ -4,7 +4,7 @@ import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
 import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
-import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
+import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, mountedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
@@ -232,7 +232,7 @@ const RUNNERS = {
       return;
     }
     if (answer?.ok !== true) {
-      const code = helperCode(answer?.code), reason = failReason(code, SAY.applyFailed + ' Nothing was changed.');
+      const code = helperCode(answer?.code), reason = failReason(code, SAY.applyFailed + ' Nothing was changed.') + mountedFolder(code, answer?.folders);
       if (code === 'SITE_BUSY') { busyRetry(edit, () => atomic(() => { setStep(edit.id, 'prepare', 'failed', REASONS.SITE_BUSY); goFinish(edit, 'failed', { failedStep: 'prepare', reason: REASONS.SITE_BUSY + ' Nothing was changed.' }); })); return; }
       atomic(() => { setStep(edit.id, 'prepare', 'failed', reason); goFinish(edit, 'failed', { failedStep: 'prepare', reason }); });
       return;
@@ -252,11 +252,11 @@ const RUNNERS = {
     try { answer = await call(ctx.server, { ...ctx.base, operation: 'edit-apply', reviewedModelSha256: reviewed }, applySeconds(edit)); }
     catch (error) { failure = classify(error); }
     finally { db.prepare("UPDATE jobs SET details=json_set(details,'$.payload',json('{}')) WHERE id=?").run(job.id); }
-    if (!failure && answer?.ok !== true) failure = { kind: 'remote', code: helperCode(answer?.code) };
+    if (!failure && answer?.ok !== true) failure = { kind: 'remote', code: helperCode(answer?.code), folders: answer?.folders };
     if (failure?.kind === 'unreachable') { moveTo(edit, 'recover', { interrupted: 'apply', recoverWhy: 'unreachable' }); return; }
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (failure) {
-      const before = { DATA_COPY_SPACE: SAY.dataCopySpace, MAINTENANCE_FAILED: REASONS.MAINTENANCE_FAILED + ' Nothing was changed.', INVALID_REQUEST: REASONS.INVALID_REQUEST + ' Nothing was changed.', DATA_TOO_LARGE: REASONS.DATA_TOO_LARGE, DATA_UNREADABLE: REASONS.DATA_UNREADABLE, DATA_NOT_LOCAL: REASONS.DATA_NOT_LOCAL };
+      const before = { DATA_COPY_SPACE: SAY.dataCopySpace, MAINTENANCE_FAILED: REASONS.MAINTENANCE_FAILED + ' Nothing was changed.', INVALID_REQUEST: REASONS.INVALID_REQUEST + ' Nothing was changed.', DATA_TOO_LARGE: REASONS.DATA_TOO_LARGE, DATA_UNREADABLE: REASONS.DATA_UNREADABLE, DATA_NOT_LOCAL: REASONS.DATA_NOT_LOCAL, ...Object.fromEntries(['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_SILENT'].map(code => [code, `${REASONS[code]} Nothing was changed.${mountedFolder(code, failure.folders)}`])) };
       if (before[failure.code]) { const reason = before[failure.code]; atomic(() => { setStep(edit.id, 'apply', 'failed', reason); goFinish(edit, 'failed', { failedStep: 'apply', reason }); }); return; }
       if (failure.code === 'SITE_BUSY') { busyRetry(edit, () => moveTo(edit, 'recover', { interrupted: 'apply', recoverWhy: 'unreachable' })); return; }
       if (failure.code === 'NO_JOURNAL') { atomic(() => { setStep(edit.id, 'apply', 'failed', REASONS.NO_JOURNAL); goFinish(edit, 'failed', { failedStep: 'apply', reason: REASONS.NO_JOURNAL + ' Nothing was changed.' }); }); return; }
@@ -282,7 +282,8 @@ const RUNNERS = {
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (answer?.ok !== true) {
       if (helperCode(answer?.code) === 'SITE_BUSY') { busyRetry(edit, () => goAttention(edit, 'roll_back', SAY.rollbackFailed)); return; }
-      goAttention(edit, 'roll_back', SAY.rollbackFailed); return;
+      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_SILENT: SAY.rollbackSilent }[code] ?? SAY.rollbackFailed;
+      goAttention(edit, 'roll_back', said + mountedFolder(code, answer?.folders)); return;
     }
     const at = clock();
     moveTo(edit, 'rollback_health', { rolledBack: true, dataRestored: answer.dataRestored === true, windowStartedAt: at, helperStartedAt: at / 1000, nextPollAt: at });
@@ -382,7 +383,7 @@ async function editContext(siteId) {
   const roots = found.length ? found : [config.maintenance.directory];
   return { site, server, resolved, base: { editId: id(), siteId: site.id, invocation: helperInvocation(resolved), allowedRoots: roots, config, sshPort: server.port }, roots };
 }
-const refusal = code => (code === 'SITE_BUSY' ? httpError(409, 'SITE_BUSY', REASONS.SITE_BUSY) : httpError(422, code ?? 'NOT_EDITABLE', reasonFor(code, REASONS.NOT_EDITABLE)));
+const refusal = (code, folders) => (code === 'SITE_BUSY' ? httpError(409, 'SITE_BUSY', REASONS.SITE_BUSY) : httpError(422, code ?? 'NOT_EDITABLE', reasonFor(code, REASONS.NOT_EDITABLE) + mountedFolder(code, folders)));
 async function helperRead(server, request, { refusalIsAnswer = false } = {}) {
   let answer;
   try { answer = await call(server, request); }
@@ -391,7 +392,7 @@ async function helperRead(server, request, { refusalIsAnswer = false } = {}) {
     if (failure.kind === 'remote') throw refusal(failure.code);
     throw unreachableError();
   }
-  if (answer?.ok === false && !refusalIsAnswer) throw refusal(helperCode(answer.code));
+  if (answer?.ok === false && !refusalIsAnswer) throw refusal(helperCode(answer.code), answer.folders);
   return answer;
 }
 
@@ -460,7 +461,7 @@ export async function reviewSiteEdit(siteId, body, { userId, sessionHash }, { un
   if (answer?.ok !== true) {
     const code = helperCode(answer?.code), known = code && REVIEW_CODES.includes(code) ? code : 'COMPOSE_INVALID';
     if (code === 'SITE_BUSY') throw refusal(code);
-    throw httpError(422, known, REASONS[known], typeof answer?.field === 'string' && FIELD.test(answer.field) ? { field: answer.field } : {});
+    throw httpError(422, known, REASONS[known] + mountedFolder(known, answer?.folders), typeof answer?.field === 'string' && FIELD.test(answer.field) ? { field: answer.field } : {});
   }
   const verdict = answer.verdict ?? {};
   const hashes = (Array.isArray(verdict.hashes) ? verdict.hashes : []).filter(item => typeof item?.path === 'string').map(item => ({ path: item.path, before: str(item.before, 64), after: str(item.after, 64) }));

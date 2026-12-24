@@ -113,13 +113,23 @@ new image, DockNest also keeps the data:
   app's data on the server into its journal folder (`/var/lib/docknest/edits/<id>/data`): every named volume of the
   local driver and every data folder the app binds, keeping owners, permissions, extended attributes and symbolic links
   (links are copied as links, never followed). Compose and configuration files are not part of it; they come back from
-  the file journal. Folders the app excludes from its backups are left out.
+  the file journal. Folders the app leaves out of its backups are not copied, and an undo leaves them as they are. This
+  includes every folder set to **External storage** or **Temporary data** under **Folders** in the app settings.
 - The copy needs free disk space of at least 1.2 times the data size. With less, the change stops before anything is
   written: "Not enough free disk space for the safety copy." Review shows the size of the data.
 - On rollback the services stop, each data folder gets exactly the copied contents back (files added since are
   removed), and the previous version starts.
 - The copy is deleted after a change that comes up and after a rollback that works. If the rollback fails, the copy is
   kept and the change says "A safety copy of the data is kept on the server."
+- When other storage is mounted inside a data folder (a network share, a second disk), an image change is refused and
+  the message names the folder. Open the app settings, go to **Folders** and choose **External storage** or **Temporary
+  data** for it, then try again. Some folders cannot be left out there: a folder a database uses, or storage that no
+  container mounts by itself. Then the message says to unmount it, or to move its data to a local disk. When such storage
+  is found at a rollback, DockNest checks every data folder first and stops before it touches the app. Unmount the storage,
+  then press Try again.
+- DockNest asks the network storage and the left-out folders of the app if they answer, before it opens or stops anything,
+  and once more after the safety copy. When one does not answer within 30 seconds, the change stops with nothing changed and
+  the message names the folder. An undo asks the left-out folders first too, and waits for **Try again**.
 - Data on a volume of another driver (for example NFS) cannot be copied, so an image change on such an app is refused.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative
   20 MB/s, about 210 GB). Environment and port changes, and adding a new service, never take a copy.

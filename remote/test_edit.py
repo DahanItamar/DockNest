@@ -129,8 +129,10 @@ class FakeDocker:
 def compose_doc(services,**top):
     return json.dumps({'services':services,**top},indent=2)+'\n'
 
+LOCAL_DISK={'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}
 class EditCase(unittest.TestCase):
     def setUp(self):
+        self.mounts=[LOCAL_DISK];table=patch('helper.mount_table',side_effect=lambda *_:self.mounts);table.start();self.addCleanup(table.stop)
         BUILD.mkdir(exist_ok=True)
         self.tmp=pathlib.Path(tempfile.mkdtemp(prefix='edit-test-',dir=str(BUILD)))
         self.root=posix(self.tmp)+'/site';os.makedirs(self.root+'/data');os.makedirs(self.root+'/data/uploads')
@@ -592,6 +594,121 @@ class DataCopy(EditCase):
         (self.data()/'cache'/'big.bin').write_bytes(b'new cache')
         self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok'])
         self.assertEqual((self.data()/'cache'/'big.bin').read_bytes(),b'new cache','an excluded folder is left as it is')
+    def nested(self,path):return [LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':self.root+'/data/'+path,'filesystem':'nfs4','device':'0:50'}]
+    def test_storage_mounted_inside_the_data_is_never_copied_or_cleared(self):
+        self.seed();changed=lambda:self.run_op('edit-check',files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[])
+        self.mounts=self.nested('uploads');result=changed();self.refused(result,'STORAGE_MOUNTED');self.assertEqual(result['folders'],[self.root+'/data/uploads'])
+        with patch('helper.mount_table',side_effect=ValueError('unreadable')):self.refused(changed(),'DATA_UNREADABLE')
+        self.mounts=[{**LOCAL_DISK,'path':self.root+'/data'}];self.assertTrue(changed()['ok'],'a data folder that is a mount point itself is copied as before')
+    def test_storage_mounted_after_the_copy_stops_the_rollback_before_it_clears_the_data(self):
+        self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok'])
+        photo=self.data()/'uploads'/'photo.jpg';photo.write_text('only copy');(self.data()/'db.sqlite').write_bytes(b'v2')
+        stopped=len(self.fake.stops);calls=len(self.fake.calls);self.mounts=self.nested('uploads');result=self.run_op('edit-rollback',restoreData=True)
+        self.refused(result,'ROLLBACK_MOUNTED');self.assertEqual(result['folders'],[self.root+'/data/uploads']);self.assertTrue(result['dataCopy'])
+        self.assertEqual((len(self.fake.stops),[c['args'] for c in self.fake.calls[calls:] if c['args'][1] in ('stop','rm','up')]),(stopped,[]),'the app is not touched')
+        with patch('helper.mount_table',side_effect=ValueError('unreadable')):self.refused(self.run_op('edit-rollback',restoreData=True),'ROLLBACK_FAILED')
+        self.assertEqual(len(self.fake.stops),stopped)
+        self.assertEqual((photo.read_text(),(self.data()/'db.sqlite').read_bytes(),[r['state'] for r in self.journal()['data']]),('only copy',b'v2',['saved']))
+        self.mounts=[LOCAL_DISK];self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok']);self.assertEqual((self.data()/'db.sqlite').read_bytes(),b'v1')
+    def test_every_data_folder_is_checked_before_the_first_one_is_put_back(self):
+        second=self.root+'/zdata';os.makedirs(second+'/share');pathlib.Path(second+'/share/photo.jpg').write_text('only copy')
+        self.fake.containers[0]['Mounts'].append({'Type':'bind','Source':second,'Destination':'/more','RW':True});self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok'])
+        (self.data()/'db.sqlite').write_bytes(b'v2');self.mounts=[LOCAL_DISK,{**LOCAL_DISK,'path':second+'/share','filesystem':'nfs4','device':'0:50'}]
+        result=self.run_op('edit-rollback',restoreData=True);self.refused(result,'ROLLBACK_MOUNTED');self.assertEqual(result['folders'],[second+'/share'])
+        self.assertEqual(((self.data()/'db.sqlite').read_bytes(),[r['state'] for r in self.journal()['data']]),(b'v2',['saved','saved']))
+        self.assertTrue(self.run_op('edit-rollback',restoreData=False)['ok'],'a rollback that keeps the data does not need the check')
+    def test_storage_that_is_mounted_during_the_rollback_stops_it_before_it_clears_the_data(self):
+        self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok']);(self.data()/'db.sqlite').write_bytes(b'v2')
+        tables=[[LOCAL_DISK],self.nested('uploads')]
+        with patch('helper.mount_table',side_effect=lambda *_:tables.pop(0) if len(tables)>1 else tables[0]):self.refused(self.run_op('edit-rollback',restoreData=True),'ROLLBACK_MOUNTED')
+        self.assertEqual((self.data()/'db.sqlite').read_bytes(),b'v2');self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok']);self.assertEqual((self.data()/'db.sqlite').read_bytes(),b'v1')
+    def test_storage_mounted_in_an_excluded_folder_is_left_alone(self):
+        self.seed();(self.data()/'cache').mkdir();(self.data()/'cache'/'big.bin').write_bytes(b'only copy');digest,_=self.prepare();self.mounts=self.nested('cache')
+        self.assertTrue(self.with_config('edit-apply',reviewedModelSha256=digest)['ok']);self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok'])
+        self.assertEqual((self.data()/'cache'/'big.bin').read_bytes(),b'only copy')
+    def share(self,path='library/films'):
+        self.films=self.root+'/data/'+path;os.makedirs(self.films);self.photo=pathlib.Path(self.films)/'photo.jpg';self.photo.write_text('only copy');self.mounts=self.nested(path)
+        self.fake.containers[0]['Mounts'].append({'Type':'bind','Source':self.films,'Destination':'/films','RW':True});self.answers={};self.asked=[]
+        def probe(paths,seconds=5,wake=False):
+            self.asked.append((sorted(paths),seconds,len(self.fake.stops)));return {path:self.answers.get(path,{'type':'folder','uid':0,'gid':0,'mode':0o755}) for path in paths}
+        fake=patch('helper.probe_folders',side_effect=probe);fake.start();self.addCleanup(fake.stop)
+    def chosen(self,mode='external',**extra):
+        return {'maintenance':{'directory':self.root+'/maint'},'containers':['c-web'],'mountExclusions':[{'source':self.films,'path':self.films,'reason':'kept elsewhere','mode':mode,'confirmed':{'filesystem':'nfs4','destinations':[{'container':'web','destination':'/films'}]}}],**extra}
+    def image(self,operation='edit-check',**extra):return self.run_op(operation,files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[],**extra)
+    def test_the_folder_the_message_names_can_be_left_out_and_the_change_and_its_undo_never_touch_it(self):
+        self.seed();self.share();refused=self.image();self.refused(refused,'STORAGE_UNDECIDED');self.assertEqual(refused['folders'],[self.films])
+        self.assertIn('go to Folders and choose External storage or Temporary data',refused['reason']);inside=self.data()/'library'/'index.db';inside.write_text('before')
+        for mode in ('external','temporary'):
+            config=self.chosen(mode);checked=self.image(config=config);self.assertTrue(checked['ok'],checked);digest=checked['verdict']['reviewedModelSha256']
+            self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok'])
+            applied=self.run_op('edit-apply',config=config,reviewedModelSha256=digest);self.assertTrue(applied['ok'],applied);self.assertTrue(applied['dataCopy'])
+            self.assertTrue((self.copy_dir()/'0'/'library'/'index.db').is_file());self.assertFalse((self.copy_dir()/'0'/'library'/'films').exists(),'the share is not copied')
+            inside.write_text('after');self.photo.write_text('written by the new version');(self.data()/'library'/'extra').write_text('x')
+            rolled=self.run_op('edit-rollback',config=config,restoreData=True);self.assertTrue(rolled['ok'],rolled);self.assertTrue(rolled['dataRestored'])
+            self.assertEqual((inside.read_text(),self.photo.read_text(),(self.data()/'library'/'extra').exists()),('before','written by the new version',False))
+            self.assertTrue(self.run_op('edit-finish',config=config)['ok'])
+    def test_storage_that_folders_cannot_leave_out_gets_other_advice(self):
+        self.seed();self.share();web=self.fake.containers[0]
+        for name,change,config in (('a database uses it',{'Config':{**web['Config'],'Image':'postgres:16'}},{}),('it is not in the app',{},{'containers':['c-db']}),('only the app folder is mounted',{'Mounts':web['Mounts'][:1]},{}),('it is inside a volume with a driver',{'Mounts':[web['Mounts'][0],{**web['Mounts'][1],'Type':'volume','Name':'films','Driver':'local'}]},None)):
+            with self.subTest(name):
+                self.fake.containers[0]={**web,**change};result=self.image(config={'maintenance':{'directory':self.root+'/maint'},**(config or {})})
+                if config is None:self.refused(result,'DATA_NOT_LOCAL');continue
+                self.refused(result,'STORAGE_MOUNTED');self.assertEqual(result['folders'],[self.films]);self.assertIn('Unmount it on the server',result['reason']);self.assertNotIn('choose',result['reason'])
+    def test_a_data_folder_on_a_share_is_refused_before_it_is_opened(self):
+        self.seed();self.share('films');self.fake.containers[0]['Mounts'].pop(0);guard=lambda real:lambda path,*a,**k:self.fail('opened the share') if str(path).startswith(self.films) else real(path,*a,**k)
+        with patch('helper.os.path.isdir',side_effect=guard(os.path.isdir)),patch('helper.os.path.islink',side_effect=guard(os.path.islink)),patch('helper.os.scandir',side_effect=guard(os.scandir)):
+            result=self.image();self.refused(result,'STORAGE_UNDECIDED');self.assertEqual(result['folders'],[self.films])
+            self.assertTrue(self.image(config=self.chosen())['ok'])
+        disk={**LOCAL_DISK,'id':'2','path':self.films,'device':'8:17'};self.mounts=[LOCAL_DISK,{**disk,'filesystem':'autofs','device':'0:40'},disk];self.refused(self.image(),'STORAGE_UNDECIDED')
+        self.mounts=[LOCAL_DISK,disk];self.assertTrue(self.image()['ok'],'a data folder that is a whole local disk is copied as before')
+    def test_a_second_local_disk_inside_the_data_can_be_left_out_too(self):
+        self.seed();self.share();self.mounts=[LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':self.films,'device':'8:17'}];result=self.image()
+        self.refused(result,'STORAGE_UNDECIDED');self.assertEqual(result['folders'],[self.films]);self.assertTrue(self.image(config=self.chosen())['ok'])
+    def test_a_share_mounted_over_the_data_after_the_copy_stops_the_rollback(self):
+        self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok']);stopped=len(self.fake.stops);(self.data()/'photo.jpg').write_text('only copy')
+        self.mounts=[LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':self.root+'/data','filesystem':'cifs','device':'0:50'}];result=self.run_op('edit-rollback',restoreData=True)
+        self.refused(result,'ROLLBACK_MOUNTED');self.assertEqual((result['folders'],len(self.fake.stops),(self.data()/'photo.jpg').read_text()),([self.root+'/data'],stopped,'only copy'))
+    def test_storage_that_does_not_answer_is_noticed_before_the_app_is_stopped(self):
+        self.seed();self.share();config=self.chosen();digest=self.image(config=config)['verdict']['reviewedModelSha256'];self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok'])
+        before=pathlib.Path(self.compose).read_bytes();real=helper.edit_real
+        for answer in ({'type':'timeout'},None):
+            self.answers[self.films]=answer
+            for operation,ask in (('edit-load',lambda:self.run_op('edit-load',config=config)),('edit-check',lambda:self.image(config=config)),('edit-prepare',lambda:self.image('edit-prepare',config=config,reviewedModelSha256=digest)),('edit-apply',lambda:self.run_op('edit-apply',config=config,reviewedModelSha256=digest))):
+                with self.subTest(operation),patch('helper.edit_real',side_effect=lambda path:self.fail('opened the share') if path.startswith(self.films) else real(path)):
+                    result=ask();self.refused(result,'STORAGE_SILENT');self.assertEqual(result['folders'],[self.films])
+        self.assertEqual((self.fake.stops,self.maint,pathlib.Path(self.compose).read_bytes()),([],[],before));self.answers={}
+        self.assertTrue(self.run_op('edit-apply',config=config,reviewedModelSha256=digest)['ok'])
+        self.answers[self.films]={'type':'timeout'};stopped=len(self.fake.stops);result=self.run_op('edit-rollback',config=config,restoreData=True);self.refused(result,'ROLLBACK_SILENT')
+        self.assertEqual((result['folders'],result['dataCopy'],len(self.fake.stops)),([self.films],True,stopped));self.assertNotEqual(pathlib.Path(self.compose).read_bytes(),before,'nothing is put back yet')
+        self.answers={};self.assertTrue(self.run_op('edit-rollback',config=config,restoreData=True)['ok']);self.assertEqual(pathlib.Path(self.compose).read_bytes(),before)
+    def test_storage_that_goes_silent_during_the_copy_cannot_hang_the_change(self):
+        self.seed();self.share();config=self.chosen();digest=self.image(config=config)['verdict']['reviewedModelSha256'];self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok'])
+        before=pathlib.Path(self.compose).read_bytes();copy=helper.edit_snapshot;real=helper.edit_real
+        def slow(*args):copy(*args);self.answers[self.films]={'type':'timeout'}
+        with patch('helper.edit_snapshot',side_effect=slow),patch('helper.edit_real',side_effect=lambda path:self.fail('opened the share') if self.answers and path.startswith(self.films) else real(path)):
+            self.refused(self.run_op('edit-apply',config=config,reviewedModelSha256=digest),'STORAGE_SILENT')
+        self.assertEqual((len(self.fake.stops),pathlib.Path(self.compose).read_bytes(),self.journal()['state']),(1,before,'prepared'))
+        ups=len([c for c in self.fake.calls if 'up' in c['args']]);self.assertTrue(self.run_op('edit-finish',config=config)['ok']);self.assertEqual(len([c for c in self.fake.calls if 'up' in c['args']]),ups+1,'the app is started again')
+    def test_an_undecided_share_that_does_not_answer_is_named_instead_of_opened(self):
+        self.seed();self.share();self.answers[self.films]={'type':'timeout'};result=self.run_op('edit-check',files=[],env=[{'file':self.envfile,'key':'DB_PASSWORD','value':'x'}])
+        self.refused(result,'STORAGE_SILENT');self.assertEqual(result['folders'],[self.films]);self.answers[self.films]=None
+        self.assertTrue(self.run_op('edit-check',files=[],env=[{'file':self.envfile,'key':'DB_PASSWORD','value':'x'}])['ok'],'a change that copies no data works as before')
+    def test_storage_mounted_while_the_app_stops_is_not_copied(self):
+        self.seed();digest,_=self.prepare();real=helper.edit_compose
+        def compose(inv,tail,*args,**extra):
+            if tail[0]=='stop':self.mounts=self.nested('uploads')
+            return real(inv,tail,*args,**extra)
+        with patch('helper.edit_compose',side_effect=compose):self.refused(self.run_op('edit-apply',reviewedModelSha256=digest),'STORAGE_MOUNTED')
+        self.assertFalse((self.copy_dir()/'0'/'uploads').exists());self.assertEqual((self.journal()['state'],self.journal()['servicesStopped']),('prepared',True))
+    def test_an_app_without_other_storage_is_never_asked_about_it(self):
+        self.seed();before=json.dumps(self.fake.containers)
+        with patch('helper.probe_folders',side_effect=AssertionError('asked')),patch('helper.folder_lock',side_effect=AssertionError('judged')):
+            digest,_=self.prepare();self.assertTrue(self.run_op('edit-load')['ok']);self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok']);self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok'])
+        self.assertEqual(json.dumps(self.fake.containers),before)
+    def test_a_left_out_folder_is_recognised_behind_a_linked_parent(self):
+        real='/mnt/disk/data';table=[LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':real+'/films','filesystem':'nfs4','device':'0:50'}]
+        with patch('helper.resolved',side_effect=lambda path:[path,real+path[len('/srv/data'):]]):
+            self.assertEqual(helper.edit_mounted({'path':'/srv/data','exclude':['/srv/data/films']},table),[]);self.assertEqual(helper.edit_mounted({'path':'/srv/data','exclude':['/srv/data/film']},table),[real+'/films'])
     def test_volume_of_another_driver_is_refused_when_the_image_changes(self):
         self.fake.containers[0]['Mounts']=[{'Type':'volume','Name':'nfs_data','Source':'/x','Destination':'/data','RW':True,'Driver':'nfs'}]
         self.refused(self.run_op('edit-check',files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[]),'DATA_NOT_LOCAL')
@@ -896,6 +1013,14 @@ class SingleContainer(EditCase):
         for _ in range(2):self.assertTrue(self.run_op('edit-rollback',restoreData=False)['ok'])
         self.assertEqual(self.fake.single['Name'],'/blog');self.assertEqual(self.fake.created,[])
         self.assertEqual(self.run_op('edit-status')['files'],'original')
+    def test_storage_mounted_in_the_data_stops_the_rollback_before_the_new_container_is_removed(self):
+        changes={'image':'ghost:5.1'};digest=self.run_op('edit-check',containerChanges=changes)['verdict']['reviewedModelSha256']
+        self.assertTrue(self.run_op('edit-prepare',containerChanges=changes,reviewedModelSha256=digest)['ok']);self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok'])
+        new=[c['Id'] for c in self.fake.created];self.assertEqual(len(new),1);os.makedirs(self.volume+'/share');pathlib.Path(self.volume+'/share/photo.jpg').write_text('only copy')
+        stopped=len(self.fake.stops);self.mounts=[LOCAL_DISK,{**LOCAL_DISK,'path':self.volume+'/share','filesystem':'nfs4','device':'0:50'}]
+        result=self.run_op('edit-rollback',restoreData=True);self.assertEqual([c['Id'] for c in self.fake.created],new,'the new container is still there')
+        self.refused(result,'ROLLBACK_MOUNTED');self.assertEqual(len(self.fake.stops),stopped);self.assertEqual(pathlib.Path(self.volume+'/share/photo.jpg').read_text(),'only copy')
+        self.mounts=[LOCAL_DISK];self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok']);self.assertEqual((self.fake.created,self.fake.single['Name']),([],'/blog'))
     def test_unsupported_settings_refuse_the_recreate(self):
         self.fake.single['HostConfig']['Privileged']=True
         load=self.run_op('edit-load');self.assertFalse(load['usable']['env']);self.assertEqual(load['reasons']['env'],'UNSUPPORTED_CONTAINER')

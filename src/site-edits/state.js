@@ -53,6 +53,9 @@ export const REASONS = Object.freeze({
   APPLY_FAILED: 'Docker could not start the changed app.',
   FAILED: 'Safe Edit could not run on the server.',
   DATA_NOT_LOCAL: 'This app keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
+  STORAGE_MOUNTED: 'Other storage is mounted inside the data of this app, so it cannot be copied safely, and that folder cannot be left out in Folders. Unmount it on the server, or move its data to a local disk, then try again.',
+  STORAGE_UNDECIDED: 'Other storage is mounted inside the data of this app, so it cannot be copied safely. Open the app settings, go to Folders and choose External storage or Temporary data for that folder, then try again.',
+  STORAGE_SILENT: 'Storage that this app uses does not answer or cannot be opened, so the app could not start again after a change. Check its connection, then try again.',
   OWN_SITE: 'This is DockNest itself. Update it with the DockNest upgrade, not Safe Edit.',
   DATA_TOO_LARGE: 'The app\'s data is too large to copy safely within the time limit, so an image change cannot be undone safely. Change the image by hand.',
   DATA_UNREADABLE: 'Some of the app\'s data cannot be read, so it cannot be copied safely. Change the image by hand.',
@@ -61,10 +64,17 @@ export const REASONS = Object.freeze({
   ISOLATION_FAILED: 'DockNest could not read this app\'s Compose files in an isolated view of the server, so it cannot check a change safely. Change it by hand.',
   COMPOSE_UNDECLARED: 'Docker Compose read a service, volume, config or secret that the changed files do not list themselves (an include or extends). Change it by hand.',
 });
-export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
+export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_SILENT', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
+const STORAGE_CODES = Object.freeze(['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_SILENT', 'ROLLBACK_MOUNTED', 'ROLLBACK_SILENT']);
 export const FIELD = /^[A-Za-z0-9_.\-[\]]{1,200}$/;
 export const reasonFor = (code, fallback = 'The change could not be checked. Try again.') => (Object.hasOwn(REASONS, code) ? REASONS[code] : fallback);
 export const helperCode = value => (typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(value) ? (value === 'FILE_CHANGED_APPLY' ? 'FILE_CHANGED' : value) : null);
+
+export function mountedFolder(code, folders) {
+  if (!STORAGE_CODES.includes(code)) return '';
+  const folder = Array.isArray(folders) ? folders[0] : null;
+  return typeof folder === 'string' && /^\/[^\p{C}]{1,400}$/u.test(folder) ? ` Folder: ${folder.length > 100 ? '...' + folder.slice(-97) : folder}.` : '';
+}
 
 export const SAY = Object.freeze({
   backupFailed: 'The backup before the change did not finish. Nothing was changed.',
@@ -78,6 +88,8 @@ export const SAY = Object.freeze({
   unhealthy: seconds => `The app did not become healthy in ${seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}` : `${seconds} seconds`}.`,
   previousUnhealthy: 'The previous version did not become healthy either. The app stays behind the maintenance page.',
   rollbackFailed: 'The previous version could not be put back. The app stays behind the maintenance page.',
+  rollbackMounted: 'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then press Try again. The app stays behind the maintenance page.',
+  rollbackSilent: 'Storage that this app uses does not answer or cannot be opened, so the previous version was not put back. Check its connection, then press Try again. The app stays behind the maintenance page.',
   dataCopySpace: 'Not enough free disk space for the safety copy. Nothing was changed.',
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',

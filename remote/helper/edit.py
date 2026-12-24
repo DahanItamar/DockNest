@@ -3,9 +3,10 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     NOFOLLOW, SAFE_NAME, atomic_json, diagnostic, emit, mount_option, private_staging_base, sync_directory)
 from .paths import (
-    SYSTEM_TREES, lexical, protected_lexical, within)
+    SYSTEM_TREES, lexical, mount_table, mounts_inside, protected_lexical, resolved, within)
 from .folders import (
-    quiet_folders, whole_folders)
+    CAPTURE_SECONDS, database_containers, demand_disk, folder_forms, folder_lock, left_out_storage, network_filesystem, probe_folders,
+    quiet_folders, storage_problem, uncopied_kind, whole_folders)
 from .net import (
     ProbePolicyError, fetch, skip_refused_probes)
 from .maintenance import (
@@ -109,6 +110,11 @@ EDIT_REASONS={
     'NODE_PROPERTY':'Compose text adds &, * or ! where an anchor, alias or tag could start. Change this line by hand.',
     'YAML_REFUSED':'This change uses YAML that DockNest cannot check safely (an escaped or complex key, a top-level merge or flow mapping). Change it by hand.',
     'DATA_NOT_LOCAL':'This app keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
+    'STORAGE_MOUNTED':'Other storage is mounted inside the data of this app, so it cannot be copied safely, and that folder cannot be left out in Folders. Unmount it on the server, or move its data to a local disk, then try again.',
+    'STORAGE_UNDECIDED':'Other storage is mounted inside the data of this app, so it cannot be copied safely. Open the app settings, go to Folders and choose External storage or Temporary data for that folder, then try again.',
+    'STORAGE_SILENT':'Storage that this app uses does not answer or cannot be opened, so the app could not start again after a change. Check its connection, then try again.',
+    'ROLLBACK_MOUNTED':'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then try again.',
+    'ROLLBACK_SILENT':'Storage that this app uses does not answer or cannot be opened, so the previous version was not put back. Check its connection, then try again.',
     'OWN_SITE':'This is DockNest itself. Change it with the DockNest upgrade, not Safe Edit.',
     'NO_JOURNAL':'This change was not prepared on the server.',
     'MAINTENANCE_FAILED':'The maintenance page could not be switched.',
@@ -119,9 +125,9 @@ EDIT_REASONS={
     'COMPOSE_UNDECLARED':'Docker Compose read a service, volume, config or secret that the changed files do not list themselves (an include or extends). Change it by hand.',
 }
 class EditRefused(Exception):
-    def __init__(self,code,field=None,reason=None):
-        super().__init__(code);self.code=code;self.field=field;self.reason=reason or EDIT_REASONS[code]
-def edit_refuse(code,field=None,reason=None):raise EditRefused(code,field,reason)
+    def __init__(self,code,field=None,reason=None,folders=()):
+        super().__init__(code);self.code=code;self.field=field;self.folders=list(folders);self.reason=reason or EDIT_REASONS[code]
+def edit_refuse(code,field=None,reason=None,folders=()):raise EditRefused(code,field,reason,folders)
 
 def edit_abs(value,code='INVALID_REQUEST'):
     if not isinstance(value,str) or not value.startswith('/') or '\0' in value or len(value)>1024 or '..' in value.split('/'):edit_refuse(code)
@@ -989,8 +995,44 @@ def edit_site_containers(inv):
     return edit_inspect_containers([c['id'] for c in edit_project_containers(inv) if c.get('id')],inv)
 def edit_exclusions(cfg):
     return sorted({lexical(item['path']) for item in (cfg or {}).get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('path'),str) and item['path'].startswith('/')})
+def edit_table(unreadable):
+    try:return mount_table()
+    except ValueError:edit_refuse(unreadable)
+def edit_on_network(path,table):return network_filesystem(uncopied_kind(path,table) or '')
+def edit_mounted(s,table):
+    if edit_on_network(s['path'],table):return [s['path']]
+    forms=resolved(s['path'])
+    return [mount for mount in mounts_inside(s['path'],table) if not any(within(mount,form) and edit_skip(posixpath.normpath(posixpath.join(s['path'],posixpath.relpath(mount,form))),s['exclude']) for form in forms)]
+def edit_refuse_mounted(sets,mounted,unreadable):
+    table=edit_table(unreadable);folders=sorted({mount for s in sets for mount in edit_mounted(s,table)})
+    if folders:edit_refuse(mounted,folders=folders)
+def edit_refuse_storage(sets,waiting,cfg,containers,table):
+    places=[(resolved(s['path']),mount) for s in sets for mount in edit_mounted(s,table)]+[(None,path) for path in waiting]
+    if not places:return
+    names=cfg.get('containers') or [];listed=[c for c in containers if not names or c.get('Id') in names or (c.get('Name') or '').lstrip('/') in names]
+    chosen=whole_folders(cfg);databases=database_containers(cfg,listed);undecided=set();stuck=set()
+    binds=sorted({m['Source'] for c in listed for m in c.get('Mounts') or [] if m.get('Type')=='bind' and m.get('Source')}-set(chosen),key=len,reverse=True)
+    def leaves_out(source,roots,place):
+        if roots is None:return lexical(source)==place
+        return any(within(place,form) and any(within(form,root) and form!=root for root in roots) for form in folder_forms(source,table))
+    for roots,place in places:
+        source=next((b for b in binds if leaves_out(b,roots,place) and not folder_lock(b,cfg,listed,table,databases,chosen)),None)
+        (undecided if source else stuck).add(source or place)
+    edit_refuse('STORAGE_MOUNTED' if stuck else 'STORAGE_UNDECIDED',folders=sorted(stuck or undecided))
+def edit_answering(cfg,silent,unreadable,containers=None):
+    cfg=cfg if isinstance(cfg,dict) else {};chosen=whole_folders(cfg)
+    try:
+        table=mount_table();found,_=left_out_storage(cfg,CAPTURE_SECONDS)
+    except ValueError:
+        if chosen:edit_refuse(unreadable)
+        return
+    folders=[source for source,item in chosen.items() if storage_problem(item,found[source],table)]
+    if containers and any(network_filesystem(m['filesystem']) and not within(m['path'],'/proc') for m in table):
+        others=sorted({m['Source'] for c in containers() for m in c.get('Mounts') or [] if isinstance(m.get('Source'),str) and m['Source'].startswith('/') and m['Source'] not in chosen and edit_on_network(m['Source'],table)})
+        if others:folders+=[source for source,item in probe_folders(others,CAPTURE_SECONDS).items() if (item or {}).get('type')=='timeout']
+    if folders:edit_refuse(silent,folders=sorted(folders))
 def edit_data_sets(cfg,containers):
-    found={};chosen={lexical(source) for source in whole_folders(cfg or {})};quiet=set(quiet_folders(cfg or {}))
+    cfg=cfg or {};table=edit_table('DATA_UNREADABLE');found={};waiting=[];chosen={lexical(source) for source in whole_folders(cfg)};quiet=set(quiet_folders(cfg))
     for c in containers:
         for m in c.get('Mounts') or []:
             kind=m.get('Type');source=m.get('Source')
@@ -1001,12 +1043,17 @@ def edit_data_sets(cfg,containers):
     excluded=[item for item in edit_exclusions(cfg) if item not in chosen];nested=[folder for folder in sorted(chosen|quiet) if folder not in excluded];sets=[]
     for path,entry in sorted(found.items()):
         if not entry['rw'] or path in PROTECTED_PATHS or path in chosen:continue
-        if entry['kind']=='bind' and (os.path.islink(path) or not os.path.isdir(path) or edit_path_refused(path) or protected_lexical(path)):continue
         if any(within(path,item) for item in excluded) or within(path,str(EDITS_ROOT)):continue
+        if edit_on_network(path,table) or demand_disk(path,table):
+            if entry['kind']=='volume':edit_refuse('DATA_NOT_LOCAL')
+            waiting.append(path);continue
+        if entry['kind']=='bind' and (os.path.islink(path) or not os.path.isdir(path) or edit_path_refused(path) or protected_lexical(path)):continue
         exclude=[item for item in [*excluded,*nested] if within(item,path) and item!=path]
         if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))
         sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude})
-    return [s for s in sets if not any(o is not s and within(s['path'],o['path']) and not edit_skip(s['path'],o['exclude']) for o in sets)]
+    sets=[s for s in sets if not any(o is not s and within(s['path'],o['path']) and not edit_skip(s['path'],o['exclude']) for o in sets)]
+    edit_refuse_storage(sets,waiting,cfg,containers,table)
+    return sets
 def edit_skip(path,exclude):return any(within(path,item) for item in exclude)
 def edit_data_size(sets,limit=EDIT_DATA_SCAN_LIMIT):
     total=0;count=0
@@ -1047,7 +1094,10 @@ def edit_copy_xattrs(source,target,link):
         except OSError:pass
 def edit_copy_entry(source,target,st):
     if stat.S_ISLNK(st.st_mode):os.symlink(os.readlink(source),target)
-    elif stat.S_ISDIR(st.st_mode):os.mkdir(target,0o700)
+    elif stat.S_ISDIR(st.st_mode):
+        try:os.mkdir(target,0o700)
+        except FileExistsError:
+            if not stat.S_ISDIR(os.lstat(target).st_mode):raise
     elif stat.S_ISREG(st.st_mode):
         fd=os.open(source,os.O_RDONLY|NOFOLLOW|EDIT_BINARY)
         try:
@@ -1097,12 +1147,14 @@ def edit_snapshot(edit_id,journal,sets):
             if error.errno==errno.ENOSPC:edit_refuse('DATA_COPY_SPACE')
             raise
         record['state']='saved';edit_save(edit_id,journal)
+def edit_restores_data(journal):
+    return bool(journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back'))
 def edit_restore_data(edit_id,journal):
     base=edit_dir(edit_id)/'data'
     for index,record in enumerate(journal.get('data') or []):
         if record.get('state')=='restored':continue
         if record.get('state') not in ('saved','restoring') or not (base/str(index)).is_dir():edit_refuse('ROLLBACK_FAILED')
-        path=record['path']
+        path=record['path'];edit_refuse_mounted([record],'ROLLBACK_MOUNTED','ROLLBACK_FAILED')
         if os.path.islink(path) or not os.path.isdir(path):edit_refuse('ROLLBACK_FAILED')
         record['state']='restoring';edit_save(edit_id,journal)
         edit_clear(path,record['exclude']);edit_copy_tree((base/str(index)).as_posix(),path)
@@ -1120,8 +1172,9 @@ def edit_take_data_copy(edit_id,journal,cfg,containers,stop):
         if free<size*1.2:edit_refuse('DATA_COPY_SPACE')
         journal['data']=[{'kind':s['kind'],'name':s['name'],'path':s['path'],'exclude':s['exclude'],'state':'pending'} for s in sets];journal['dataBytes']=size
     journal['servicesStopped']=True;edit_save(edit_id,journal)
-    stop()
+    stop();edit_data_sets(cfg,containers)
     edit_snapshot(edit_id,journal,[{'path':r['path'],'exclude':r['exclude']} for r in journal['data']])
+    edit_answering(cfg,'STORAGE_SILENT','DATA_UNREADABLE',lambda:containers)
 
 def edit_maintenance_config(req):
     cfg=req.get('config')
@@ -1370,6 +1423,7 @@ def edit_apply(req,edit_id,site,roots,inv):
     journal=edit_journal(edit_id)
     if not journal:edit_refuse('NO_JOURNAL')
     if journal.get('state')!='prepared' or journal.get('reviewedModelSha256')!=req.get('reviewedModelSha256') or journal.get('invocation')!=inv:edit_refuse('INVALID_REQUEST')
+    edit_answering(cfg,'STORAGE_SILENT','DATA_UNREADABLE',lambda:edit_site_containers(inv))
     if 'maintenanceBefore' not in journal:journal['maintenanceBefore']=edit_maintenance_on_now(cfg)
     journal['maintenanceOn']=True;edit_save(edit_id,journal)
     edit_maintenance(cfg,True)
@@ -1470,6 +1524,8 @@ def edit_rollback(req,edit_id,site,roots,inv):
     if not journal:emit(result={'ok':True,'journal':False,'leftovers':0,'dataCopy':False,'dataRestored':False});return
     if journal.get('invocation')!=inv:edit_refuse('INVALID_REQUEST')
     if isinstance(req.get('restoreData'),bool):journal['restoreData']=req['restoreData']
+    if journal.get('state') in ('candidate_written','applied','rolled_back') or journal.get('servicesStopped'):edit_answering(req.get('config'),'ROLLBACK_SILENT','ROLLBACK_FAILED')
+    if edit_restores_data(journal):edit_refuse_mounted([r for r in journal['data'] if r.get('state')!='restored'],'ROLLBACK_MOUNTED','ROLLBACK_FAILED')
     journal['rollbackStartedAt']=time.time();edit_save(edit_id,journal)
     edit_remove_temporaries(edit_id,journal)
     leftovers=0
@@ -1477,7 +1533,7 @@ def edit_rollback(req,edit_id,site,roots,inv):
         if journal['kind']=='container':edit_rollback_container(edit_id,journal,inv)
         else:
             edit_restore_files(edit_id,journal)
-            if journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back') and any(r.get('state')!='restored' for r in journal['data']):
+            if edit_restores_data(journal) and any(r.get('state')!='restored' for r in journal['data']):
                 ids=[c['id'] for c in edit_project_containers(inv) if c.get('id')]
                 if ids:edit_docker('stop','--time','30',*ids,timeout=300,inv=inv)
                 edit_restore_data(edit_id,journal)
@@ -1508,7 +1564,7 @@ def edit_rollback_container(edit_id,journal,inv):
     info=journal['container'];named=edit_container_id(info['name'],inv);renamed=edit_container_id(info['renamed'],inv)
     if named and named!=info['id']:
         edit_docker('rm','-f',named,inv=inv);named=None
-    if journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back'):
+    if edit_restores_data(journal):
         if (named or renamed)==info['id']:edit_docker('stop','--time','30',info['id'],inv=inv)
         edit_restore_data(edit_id,journal)
     if not named and renamed==info['id']:edit_docker('rename',info['id'],info['name'],inv=inv);named=info['id']
@@ -1577,11 +1633,12 @@ def edit_operation(req,watch=None):
         if watch and req.get('watchStdin'):
             SNAPSHOT_FILTER='label=com.docker.compose.project='+inv['project'] if 'project' in inv else 'name='+inv['container']
             watch()
+        if op in ('edit-load','edit-check','edit-prepare'):edit_answering(req.get('config'),'STORAGE_SILENT','DATA_UNREADABLE',lambda:edit_site_containers(inv))
         EDIT_HANDLERS[op](req,edit_id,site,roots,inv)
     except EditRefused as refused:
         extra={}
         if op in ('edit-rollback','edit-apply') and edit_id_ok(req):extra=edit_copy_facts(req['editId'])
-        emit(result={'ok':False,'code':refused.code,'reason':refused.reason,**({'field':refused.field[:200]} if refused.field else {}),**extra})
+        emit(result={'ok':False,'code':refused.code,'reason':refused.reason,**({'field':refused.field[:200]} if refused.field else {}),**({'folders':refused.folders[:5]} if refused.folders else {}),**extra})
     except Exception as error:
         diagnostic(phase='edit-failure',exceptionType=type(error).__name__)
         code='DISK_FULL' if op=='edit-prepare' and isinstance(error,OSError) and error.errno==errno.ENOSPC else 'ROLLBACK_FAILED' if op=='edit-rollback' else 'FAILED'

@@ -18,6 +18,7 @@ const { claimJob, executeJob, tickScheduler, enqueueBackup } = await import('../
 const { CLAIMABLE_JOB_SQL } = await import('../src/job-claim.js');
 const se = await import('../src/site-edits/engine.js');
 const tokens = await import('../src/site-edits/tokens.js');
+const { CHOICE_LABELS } = await import('../web/mounts/model.js');
 const { messageFor, templateFor, EVENTS } = await import('../src/alerts/events.js');
 const listener = await listenAllowed(app);
 const base = `http://127.0.0.1:${listener.address().port}/api`;
@@ -499,6 +500,17 @@ test('review: data size for an image change, DockNest itself and non-local volum
   assert.equal(reviewed.body.summary.dataBytes, 2 * 1024 ** 3); assert.ok(reviewed.body.warnings.some(item => item.code === 'LARGE_DATA_COPY'));
   answers['edit-check'] = () => verdict({ imageChanged: false, changed: [], dataBytes: 99 });
   assert.equal((await review(siteId)).body.summary.dataBytes, null, 'no image change, no copy');
+  const mounted = async folders => { answers['edit-check'] = () => ({ ok: false, code: 'STORAGE_MOUNTED', reason: 'x', folders }); const refused = await review(siteId); assert.equal(refused.status, 422); assert.equal(refused.body.code, 'STORAGE_MOUNTED'); return refused.body.error; };
+  assert.equal(await mounted(['/srv/shop/media', '/srv/shop/b']), 'Other storage is mounted inside the data of this app, so it cannot be copied safely, and that folder cannot be left out in Folders. Unmount it on the server, or move its data to a local disk, then try again. Folder: /srv/shop/media.');
+  answers['edit-check'] = () => ({ ok: false, code: 'STORAGE_UNDECIDED', reason: 'x', folders: ['/srv/shop/media'] });
+  const undecided = await review(siteId), labels = Object.values(CHOICE_LABELS);
+  assert.equal(undecided.status, 422); assert.equal(undecided.body.error, `Other storage is mounted inside the data of this app, so it cannot be copied safely. Open the app settings, go to Folders and choose ${labels[1]} or ${labels[2]} for that folder, then try again. Folder: /srv/shop/media.`);
+  answers['edit-load'] = () => ({ ok: false, code: 'STORAGE_SILENT', reason: 'x', folders: ['/srv/shop/media'] });
+  const silent = await json(await admin('GET', `/sites/${siteId}/edit`)); assert.equal(silent.status, 422);
+  assert.equal(silent.body.error, 'Storage that this app uses does not answer or cannot be opened, so the app could not start again after a change. Check its connection, then try again. Folder: /srv/shop/media.');
+  answers['edit-load'] = () => loadAnswer();
+  for (const folders of [undefined, 'x', [], [5], ['media'], ['/srv/\n x'], ['/' + 'a'.repeat(600)]]) assert.match(await mounted(folders), /then try again\.$/, 'a folder the server did not name properly is not shown');
+  assert.match(await mounted(['/srv/' + 'a'.repeat(200) + '/media']), /Folder: \.\.\.a{91}\/media\.$/, 'a long name keeps its end');
   for (const code of ['OWN_SITE', 'DATA_NOT_LOCAL']) {
     answers['edit-check'] = () => ({ ok: false, code, reason: 'x' });
     const refused = await review(siteId);
@@ -547,6 +559,35 @@ test('apply failures: an unknown write state goes through edit-status; pre-write
   editId = await apply(siteId);
   await drive(30);
   assert.equal(edit(editId).result, 'rolled_back'); assert.equal(edit(editId).reason, 'Docker could not start the changed app.');
+});
+
+test('other storage inside the data: a change stops with nothing changed, a rollback says what to unmount and can be tried again', async () => {
+  const { siteId } = site();
+  answers['edit-apply'] = () => ({ ok: false, code: 'STORAGE_MOUNTED', dataCopy: false, folders: ['/srv/shop/media'] });
+  let editId = await apply(siteId);
+  await drive(30);
+  assert.equal(edit(editId).result, 'failed', edit(editId).reason); assert.match(edit(editId).reason, /^Other storage is mounted inside the data of this app, .* Nothing was changed\. Folder: \/srv\/shop\/media\.$/);
+  assert.ok(!ops().includes('edit-rollback'));
+  for (const code of ['STORAGE_UNDECIDED', 'STORAGE_SILENT']) for (const step of ['edit-prepare', 'edit-apply']) {
+    calls = []; now += 3600_000; const usual = answers[step];
+    answers[step] = () => ({ ok: false, code, dataCopy: false, folders: ['/srv/shop/media'] });
+    editId = await apply(siteId); await drive(30); answers[step] = usual;
+    assert.equal(edit(editId).result, 'failed', code); assert.match(edit(editId).reason, /then try again\. Nothing was changed\. Folder: \/srv\/shop\/media\.$/); assert.ok(!ops().includes('edit-rollback')); assert.ok(ops().includes('edit-finish'));
+  }
+  now += 3600_000;
+  answers['edit-apply'] = () => ({ ok: true, startedAt: now / 1000, dataCopy: true, dataBytes: 1024 }); answers['edit-poll'] = () => ({ state: 'unhealthy' });
+  answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_MOUNTED', dataCopy: true, folders: ['/srv/shop/media'] });
+  editId = await apply(siteId);
+  await drive(30);
+  assert.equal(edit(editId).state, 'needs_attention');
+  assert.equal(edit(editId).reason, 'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then press Try again. The app stays behind the maintenance page. Folder: /srv/shop/media.');
+  answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_SILENT', dataCopy: true, folders: ['/srv/shop/media'] });
+  assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
+  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, 'Storage that this app uses does not answer or cannot be opened, so the previous version was not put back. Check its connection, then press Try again. The app stays behind the maintenance page. Folder: /srv/shop/media.');
+  answers['edit-rollback'] = () => ({ ok: true, dataCopy: true, dataRestored: true }); answers['edit-poll'] = () => ({ state: 'healthy' });
+  assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
+  await drive(20);
+  assert.equal(edit(editId).result, 'rolled_back');
 });
 
 test('the data copy kept flag follows the journal: apply failed after the copy, then the rollback failed', async () => {
