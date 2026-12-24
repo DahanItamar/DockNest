@@ -331,8 +331,11 @@ await d.getByText('stay on media-box (not copied back)',{exact:false}).waitFor()
  assert.equal(await d.getByLabel('Also delete the old data').isChecked(),false,'delete data unticked');
  assert.equal(await rm.isDisabled(),true,'name required');
  await shot(page,scheme,'1440-7b-remove');
- await d.getByLabel('Type the app name to confirm').fill('shop.example.com');
- await d.getByLabel('Also delete the old data').check();
+ const fill=async()=>{await d.getByLabel('Type the app name to confirm').fill('shop.example.com');await d.getByLabel('Also delete the old data').check();await d.getByText('The old data will be deleted and cannot be brought back. Shared, mounted and left-out data is kept.',{exact:true}).waitFor();};
+ await fill();
+ {const size=page.viewportSize(),reopen=async(width,height)=>{await resize(page,width,height);await d.waitFor();if(!await d.getByLabel('Type the app name to confirm').count())await rm.click();await d.getByRole('heading',{name:'Remove old copy?'}).waitFor();await fill();};
+  for(const [width,height] of [[1280,900],[390,844]]){await reopen(width,height);await fits(page,`remove dialog ${width}`);assert.ok(await rm.isVisible());await shot(page,scheme,`${width}-7d-remove-data`);}
+  await reopen(size.width,size.height);}
 mock.needReauth=true;await rm.click();
  await d.getByRole('group',{name:'Please confirm it is you'}).waitFor();
  await reverify(page);

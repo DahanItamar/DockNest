@@ -27,7 +27,7 @@ const preview = (extra = {}) => ({
     { kind: 'volumes', id: hex('e'), name: 'eeeeeeeeeeee', bytes: null },
     { kind: 'buildCache', id: 'build-cache', name: 'Unused build cache', bytes: 300_000_000 },
   ],
-  protected: [{ kind: 'volumes', id: 'shop_data', name: 'shop_data', reason: 'site' }, { kind: 'containers', id: hex('f'), name: 'shop-old', reason: 'oldCopy' }, { kind: 'images', id: 'sha256:' + hex('a'), name: 'aaaaaaaaaaaa', reason: 'docknest' }],
+  protected: [{ kind: 'volumes', id: 'shop_data', name: 'shop_data', reason: 'site' }, { kind: 'containers', id: hex('f'), name: 'shop-old', reason: 'oldCopy' }, { kind: 'images', id: 'sha256:' + hex('a'), name: 'aaaaaaaaaaaa', reason: 'docknest' }, { kind: 'volumes', id: hex('b'), name: 'bbbbbbbbbbbb', reason: 'mounted' }, { kind: 'volumes', id: hex('c'), name: 'cccccccccccc', reason: 'mountsUnknown' }],
   ...extra,
 });
 let browser;
@@ -72,7 +72,7 @@ try {
     const longName = card.locator('.sc-group').first().locator('tbody td').first();
     assert.match(await longName.getAttribute('title'), /^a-very-long-one-off/, label + ': long names keep their full text in the title');
     await card.locator('.sc-kept summary').click();
-    assert.deepEqual(await card.locator('.sc-kept tbody td:nth-child(3)').allInnerTexts(), ['Used by an app', 'Kept old copy', 'DockNest'], label);
+    assert.deepEqual(await card.locator('.sc-kept tbody td:nth-child(3)').allInnerTexts(), ['Used by an app', 'Kept old copy', 'DockNest', 'Other storage mounted inside', 'Mounted storage unknown'], label);
     const select = await box(card.getByRole('combobox', { name: 'Server to clean' })), scanButton = await box(card.getByRole('button', { name: 'Scan', exact: true }));
     if (viewport.width > 480) assert.ok(Math.abs(select.height - scanButton.height) <= 4 && Math.abs(select.y + select.height - scanButton.y - scanButton.height) <= 1, label + ': select and Scan line up');
     for (const name of ['Scan', 'Clean up']) assert.equal(await card.getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap', label + ': ' + name);
@@ -96,6 +96,19 @@ try {
     assert.equal(await page.getByRole('dialog').count(), 0, label + ': the dialog closed');
     if (viewport.width < 768) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), label + ': no horizontal scroll');
     if (colorScheme === 'dark') assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)');
+    assert.deepEqual(errors, [], label);
+    await context.close();
+  }
+  for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
+    const label = `kept volumes ${width} ${colorScheme}`, { context, page, errors, card } = await openStorage({ width, height: width < 768 ? 844 : 900 }, colorScheme);
+    await card.getByRole('button', { name: 'Scan', exact: true }).click();
+    await card.locator('.sc-kept summary').click();
+    for (const reason of ['Other storage mounted inside', 'Mounted storage unknown']) {
+      const cell = card.locator('.sc-kept tbody td:nth-child(3)').getByText(reason, { exact: true }); await cell.waitFor();
+      assert.ok(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === 'inline'), label + ': the reason is not cut off');
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), label + ': no horizontal scroll');
+    if (process.env.SHOTS_DIR) { await card.locator('.sc-kept tbody tr').last().scrollIntoViewIfNeeded(); await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})))); await page.screenshot({ path: join(process.env.SHOTS_DIR, `cleanup-kept-${width}-${colorScheme}.png`) }); }
     assert.deepEqual(errors, [], label);
     await context.close();
   }
