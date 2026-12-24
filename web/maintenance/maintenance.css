@@ -29,8 +29,8 @@
 .rebrand-page .mt-segment label{position:relative;display:flex;align-items:center;gap:var(--dn-space-2);margin:0;padding:0 var(--dn-space-3);min-height:var(--dn-control-h-sm);border-radius:var(--radius);color:var(--text-secondary);font-size:var(--fs-caption);white-space:nowrap;cursor:pointer}
 .rebrand-page .mt-segment label.selected{background:var(--accent-soft);color:var(--accent);font-weight:600}
 .mt-segment input{position:absolute;opacity:0;pointer-events:none}
-.mt label:has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
-.mt .tabs label:has(:focus-visible){outline:0}
+.mt :is(.mt-search,.mt-segment label,.mt-fonts label,.mt-choice label,label.mt-drop):has(:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.mt .mt-search input:focus-visible{outline:none}
 
 .mt-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--dn-space-3);margin:var(--edge) 0}
 .mt-summary small{display:block}
@@ -116,6 +116,8 @@
 .mt-gallery li{display:flex;flex-direction:column;min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius)}
 .mt-gallery li:hover{border-color:var(--accent)}
 .rebrand-page .mt .mt-shot{display:block;width:100%;height:auto;min-height:0;padding:0;border:0;border-bottom:1px solid var(--border-subtle);border-radius:0;background:transparent}
+.mt .mt-gallery li:has(.mt-shot:focus-visible){outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
+.mt .mt-shot:focus-visible{outline:none}
 .mt-card-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--dn-space-2);align-items:center;padding:var(--dn-space-3)}
 .mt-card-foot>span:first-child{display:flex;flex-direction:column;grid-column:1/-1;min-width:0}
 .mt-card-foot b{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -162,6 +164,7 @@
 .mt-swatches{display:flex;flex-wrap:wrap;gap:var(--dn-space-2)}
 .rebrand-page .mt .mt-swatches button{width:var(--control-height);height:var(--control-height);min-height:0;padding:0;justify-content:center;border:1px solid var(--border-control);border-radius:var(--radius)}
 .rebrand-page .mt .mt-swatches button[aria-pressed=true]{outline:2px solid var(--text-primary);outline-offset:1px}
+.rebrand-page .mt .mt-swatches button[aria-pressed=true]:focus-visible{outline:var(--dn-focus-ring);outline-offset:var(--dn-focus-offset)}
 .mt-after{display:flex;flex-direction:column;gap:var(--dn-space-2)}
 .rebrand-page .mt label.mt-drop{position:relative;display:flex;align-items:center;justify-content:center;gap:var(--dn-space-2);margin:0;min-height:6rem;padding:0 var(--dn-space-3);border:1px dashed var(--border-control);border-radius:var(--radius);background:var(--surface-muted);cursor:pointer}
 .rebrand-page .mt label.mt-drop.small{min-height:var(--control-height);border-style:solid;background:transparent}

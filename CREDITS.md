@@ -25,3 +25,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@AlirezaM19999](https://github.com/AlirezaM19999) | Docs: the Apps & Schedules menu label in four guides ([#430](https://github.com/DahanItamar/DockNest/pull/430)) |
 | [@dipanshu-tiwari](https://github.com/dipanshu-tiwari) | Tests: the Map alert line helpers ([#433](https://github.com/DahanItamar/DockNest/pull/433)) |
 | [@mahdi-taghi](https://github.com/mahdi-taghi) | Docs: connecting restore test alerts on the Map ([#434](https://github.com/DahanItamar/DockNest/pull/434)) |
+| [@ktwu1997](https://github.com/ktwu1997) | Docs: Change and Self-heal events in the alerts table ([#432](https://github.com/DahanItamar/DockNest/pull/432)) |
