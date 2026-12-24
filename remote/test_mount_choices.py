@@ -379,6 +379,11 @@ class RestoreTests(Manifests):
             probe.side_effect=lambda path:None if path.endswith('/subs/new') else {'type':'folder'}
             with self.assertRaisesRegex(ValueError,'has no subs/new'):helper.refuse_unattachable(manifest,[{'capturedPath':'/mnt/media','source':'/x/1','destinations':[{'container':'id-web','destination':'/media'}]}])
             self.assertEqual([call.args[0] for call in probe.call_args_list],['/x/1/subs/new'])
+    def test_a_move_refuses_a_part_that_a_restore_needs_before_it_makes_anything(self):
+        part={'source':'/srv/app','path':'/srv/app/raw','reason':'Kept elsewhere','requiredForRestore':True};manifest={**self.manifest(part,mounts=[('/srv/app','/data')]),'architecture':'x86_64'}
+        with patch('helper.docker') as docker,patch('helper.journal_resource') as journal:
+            with self.assertRaisesRegex(ValueError,'a move cannot connect: /srv/app/raw'):helper.deploy_unpacked({},'m','test',None,None,None,manifest)
+        docker.assert_not_called();journal.assert_not_called()
     def test_a_move_refuses_a_temporary_folder_it_cannot_make_before_it_makes_anything(self):
         for item,mounts,text in ((whole('/srv/media','temporary'),[('/srv/media','/media')],r'on other storage \(nfs4\)'),(whole('/srv/tmp','temporary','tmpfs'),[('/srv/tmp','/t')],'tmpfs'),(whole('/srv/tmp','temporary','ext4'),[('/srv/tmp/keep','/k'),('/srv/tmp','/t')],'holds a folder that is included')):
             with self.subTest(text=text),patch('helper.docker') as docker,patch('helper.journal_resource') as journal:

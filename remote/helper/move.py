@@ -8,7 +8,7 @@ from .paths import (
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .folders import (
-    folder_inside, folder_kind, included_inside, make_empty, manifest_folders, parents_first, quiet_folders, uncopied_kind, whole_folders)
+    folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, quiet_folders, uncopied_kind, whole_folders)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -672,7 +672,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     if keys and (not tokens or not re.fullmatch(r'[A-Za-z0-9.:-]{1,253}',target)):raise ValueError('Settings rewrite needs the old and new server address')
     placed=[]
     if dumped_services(manifest):raise ValueError('This backup holds an online database dump; a move needs a stopped copy of every database')
-    folders=manifest_folders(manifest);refuse_external_move([source for source,item in folders.items() if item['mode']=='external'])
+    folders=manifest_folders(manifest);refuse_external_move(needed_outside(manifest))
     refuse_temporary_move(folders,manifest.get('containers') or [])
     if manifest.get('kind')=='static':
         if manifest.get('containers'):raise ValueError('Invalid static backup manifest')

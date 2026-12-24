@@ -31,6 +31,7 @@ export const restoreCapturedPath = folderPath;
 
 const list = value => (Array.isArray(value) ? value : []);
 export const wholeChoices = exclusions => list(exclusions).filter(item => typeof item?.source === 'string' && item.path === item.source && MOUNT_MODES.includes(item.mode));
+export const requiredParts = exclusions => list(exclusions).filter(item => typeof item?.path === 'string' && item.path !== item.source && item.requiredForRestore === true).map(item => item.path);
 const excluded = manifest => manifest?.excludedPaths || manifest?.backupPlan?.coverage?.excludedPaths;
 const places = item => list(item.confirmed?.destinations).filter(place => typeof place?.container === 'string' && typeof place.destination === 'string').map(({ container, destination }) => ({ container, destination }));
 const whole = (value, fallback, limit) => (Number.isInteger(value) && value >= 0 && value <= limit ? value : fallback);

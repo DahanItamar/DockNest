@@ -336,6 +336,9 @@ def manifest_folders(manifest):
     records=manifest.get('excludedPaths') or ((manifest.get('backupPlan') or {}).get('coverage') or {}).get('excludedPaths') or []
     if not isinstance(records,list):return {}
     return whole_folders({'mountExclusions':records})
+def needed_outside(manifest):
+    folders=manifest_folders(manifest);records=manifest.get('excludedPaths') or []
+    return [source for source,item in folders.items() if item['mode']=='external']+[item['path'] for item in records if isinstance(item,dict) and item.get('requiredForRestore') and item.get('path') not in folders]
 def folder_record(item):
     folder=item.get('folder') if isinstance(item.get('folder'),dict) else {}
     values=[folder.get(key,default) for key,default in (('uid',0),('gid',0),('mode',0o755))]

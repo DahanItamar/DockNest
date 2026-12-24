@@ -349,6 +349,15 @@ test('a move confirms its temporary folders on the disk of the new server, and a
   } finally { delete probe.temporaryFolders; }
 });
 
+test('a move is refused before anything is created when a restore needs a part that is not in the backup', async () => {
+  const siteId = siteRow('parts'); backupRow(siteId);
+  const choose = requiredForRestore => db.prepare("UPDATE sites SET config=json_set(config,'$.mountExclusions',json(?)) WHERE id=?").run(JSON.stringify([{ source: '/srv/parts', path: '/srv/parts/raw', reason: 'Kept elsewhere', requiredForRestore }]), siteId);
+  choose(true); calls.length = 0;
+  const draft = await preview(siteId); assert.equal(draft.ok, false); assert.match(draft.sentence, /\/srv\/parts\/raw/);
+  assert.notEqual((await start(draft)).status, 202); assert.ok(calls.every(call => call.operation === 'move-facts'));
+  choose(false); assert.equal((await preview(siteId)).ok, true, 'a part that no restore needs does not stop a move');
+});
+
 test('maintenance a person holds stops the start of a move and a switch back, and a finished move forgets the state of the old server', async () => {
   const hold = siteId => db.prepare("INSERT INTO maintenance_state(site_id,is_on,holder,owner_hold,checked_at) VALUES(?,1,'manual',1,?) ON CONFLICT(site_id) DO UPDATE SET is_on=1,holder='manual',owner_hold=1,check_error=NULL").run(siteId, at());
   const siteId = siteRow('paused'); backupRow(siteId); const body = await preview(siteId);

@@ -178,4 +178,7 @@ test('a move stops at external storage and says which folders start empty', () =
   assert.equal(share.canStart, false); assert.ok(share.details.checks.some(item => JSON.stringify(item).includes('is on other storage (nfs4)')));
   assert.deepEqual(checks([{ source: media.source, mode: 'external' }, { source: cache.source, mode: 'temporary' }]), ['block', 'warn']);
   assert.equal(evaluateMove(facts([{ source: media.source, mode: 'external' }])).canStart, false);
+  const parts = facts(); parts.site.requiredOutside = ['/srv/player/raw'];
+  const held = evaluateMove(parts), [check] = held.details.checks.filter(item => item.id === 'left-out');
+  assert.equal(held.canStart, false); assert.equal(check.status, 'block'); assert.match(JSON.stringify(check), /needs for a restore: \/srv\/player\/raw/);
 });
