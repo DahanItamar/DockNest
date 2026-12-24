@@ -52,6 +52,29 @@ test('integration-linux.js runs every scenario through its table, and nothing ou
   assert.match(text, /evidence\.status = only \|\| shard \? 'partial' :/);
 });
 
+test('a manual run can take the mount choices alone, says which shares did not run, and is never full evidence', async () => {
+  const linux = await read('scripts/integration-linux.js'), only = linux.slice(linux.indexOf('\n  if (only) {\n'), linux.indexOf('\n  } else {\n', linux.indexOf('\n  if (only) {\n')));
+  const allowed = only.match(/if \(!\[([^\]]+)\]\.includes\(only\)\) throw new Error\(`([^`]+)`\)/), names = allowed[1].split(',').map(name => name.replace(/'/g, ''));
+  assert.deepEqual(names, ['self-heal', 'launch', 'mongo', 'dumps', 'maintenance', 'mount-choices']);
+  for (const name of names) assert.ok(allowed[2].includes(`"${name}"`), `the refusal names ${name}`);
+  for (const name of names.filter(name => name !== 'self-heal')) assert.ok(only.includes(`only === '${name}'`), `${name} has its own branch`);
+  const branch = only.slice(only.indexOf("only === 'mount-choices'"), only.indexOf("only === 'launch'"));
+  assert.ok(branch.indexOf("'docknest-fixture:local'") > 0 && branch.indexOf("'docknest-fixture:local'") < branch.indexOf('await runMountChoicesScenario('), 'the app image is built before the scenario');
+  assert.match(branch, /runMountChoicesScenario\(\{[^}]*\bevidence\b[^}]*\}\)/);
+  assert.match(linux, /if \(only\) evidence\.onlyResult = 'passed';/);
+  assert.match(linux, /if \(evidence\.partial\.length\) console\.log\('PASSED \(PARTIAL\): '/, 'the last lines of a single run name what did not run too');
+  const scenario = await read('scripts/integration-mount-choices.js');
+  assert.match(scenario, /NOT RUN: \$\{reason\}`; evidence\.partial\.push\(text\); console\.log\('PARTIAL ' \+ text\);/);
+  const single = shardRun(1, { only: 'mount-choices', onlyResult: 'passed' });
+  assert.throws(() => merge([single, shardRun(2)]), /single-scenario run/);
+  const { betaGate } = await import('../src/beta-gate.js');
+  assert.ok(betaGate(single, { release: SHA }).blockers.includes('Passing versioned Linux evidence is required'));
+  const ci = await read('.github/workflows/ci.yml'), input = ci.slice(ci.indexOf('\n      only:\n'), ci.indexOf('\nconcurrency:'));
+  assert.match(input, /mount-choices/, 'the input names the scenario');
+  const check = ci.match(/- name: Single-scenario evidence\n[^]*?node -e "([^\n]+)"\n/)[1];
+  assert.ok(check.includes("run.release!==process.env.GITHUB_SHA||run.only!==process.env.ONLY||run.onlyResult!=='passed'"), 'the evidence step checks the commit, the scenario and its result');
+});
+
 const BEFORE_SPLIT = ['browser', 'backup-defaults', 'theme', 'design', 'self-backup', 'storage', 'storage-report', 'cleanup', 'mobile', 'reports', 'status-pages', 'map', 'domains', 'hardening', 'keys-safe', 'restore-check', 'backup-coverage', 'connections', 'layout', 'jobs-sqlite', 'login-typing', 'recovery-guide', 'dumps', 'restore-tests', 'auth', 'self-heal', 'safe-edit'];
 
 test('every browser suite the single browser job ran is in exactly one browser shard, and new suites are not left out', async () => {

@@ -172,7 +172,15 @@ async function networkShare(context, kind) {
 export async function runMountChoicesScenario(context) {
   await choicesOnOneHost(context);
   await nestedAndIncremental(context);
-  for (const kind of Object.keys(SHARES)) await networkShare(context, kind);
+  const failed = [];
+  for (const kind of Object.keys(SHARES)) {
+    try { await networkShare(context, kind); } catch (error) {
+      const detail = String(error.message).startsWith('Command failed:') ? 'a command failed: ' + (String(error.stderr || '').trim().slice(-600) || 'no output') : error.message;
+      const text = `real ${SHARES[kind].label} share FAILED: ${detail}`; failed.push(text); console.error(text);
+      for (const frame of String(error.stack || '').split('\n').filter(line => /integration-mount-choices\.js:\d+/.test(line)).slice(0, 4)) console.error('  ' + frame.match(/integration-mount-choices\.js:\d+:\d+/)[0]);
+    }
+  }
+  if (failed.length) throw new Error(failed.join('; '));
 }
 
 async function choicesOnOneHost({ run, until, hosts, servers, db, record, directory }) {
