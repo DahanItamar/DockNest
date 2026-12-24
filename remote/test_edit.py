@@ -129,10 +129,8 @@ class FakeDocker:
 def compose_doc(services,**top):
     return json.dumps({'services':services,**top},indent=2)+'\n'
 
-LOCAL_DISK={'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}
 class EditCase(unittest.TestCase):
     def setUp(self):
-        self.mounts=[LOCAL_DISK];table=patch('helper.mount_table',side_effect=lambda *_:self.mounts);table.start();self.addCleanup(table.stop)
         BUILD.mkdir(exist_ok=True)
         self.tmp=pathlib.Path(tempfile.mkdtemp(prefix='edit-test-',dir=str(BUILD)))
         self.root=posix(self.tmp)+'/site';os.makedirs(self.root+'/data');os.makedirs(self.root+'/data/uploads')
@@ -594,22 +592,6 @@ class DataCopy(EditCase):
         (self.data()/'cache'/'big.bin').write_bytes(b'new cache')
         self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok'])
         self.assertEqual((self.data()/'cache'/'big.bin').read_bytes(),b'new cache','an excluded folder is left as it is')
-    def nested(self,path):return [LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':self.root+'/data/'+path,'filesystem':'nfs4','device':'0:50'}]
-    def test_storage_mounted_inside_the_data_is_never_copied_or_cleared(self):
-        self.seed();changed=lambda:self.run_op('edit-check',files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[])
-        self.mounts=self.nested('uploads');self.refused(changed(),'DATA_NOT_LOCAL')
-        with patch('helper.mount_table',side_effect=ValueError('unreadable')):self.refused(changed(),'DATA_UNREADABLE')
-        self.mounts=[{**LOCAL_DISK,'path':self.root+'/data'}];self.assertTrue(changed()['ok'],'a data folder that is a mount point itself is copied as before')
-    def test_storage_mounted_after_the_copy_stops_the_rollback_before_it_clears_the_data(self):
-        self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok'])
-        photo=self.data()/'uploads'/'photo.jpg';photo.write_text('only copy');(self.data()/'db.sqlite').write_bytes(b'v2')
-        self.mounts=self.nested('uploads');self.refused(self.run_op('edit-rollback',restoreData=True),'ROLLBACK_FAILED')
-        self.assertEqual((photo.read_text(),(self.data()/'db.sqlite').read_bytes(),[r['state'] for r in self.journal()['data']]),('only copy',b'v2',['saved']))
-        self.mounts=[LOCAL_DISK];self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok']);self.assertEqual((self.data()/'db.sqlite').read_bytes(),b'v1')
-    def test_storage_mounted_in_an_excluded_folder_is_left_alone(self):
-        self.seed();(self.data()/'cache').mkdir();(self.data()/'cache'/'big.bin').write_bytes(b'only copy');digest,_=self.prepare();self.mounts=self.nested('cache')
-        self.assertTrue(self.with_config('edit-apply',reviewedModelSha256=digest)['ok']);self.assertTrue(self.run_op('edit-rollback',restoreData=True)['ok'])
-        self.assertEqual((self.data()/'cache'/'big.bin').read_bytes(),b'only copy')
     def test_volume_of_another_driver_is_refused_when_the_image_changes(self):
         self.fake.containers[0]['Mounts']=[{'Type':'volume','Name':'nfs_data','Source':'/x','Destination':'/data','RW':True,'Driver':'nfs'}]
         self.refused(self.run_op('edit-check',files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[]),'DATA_NOT_LOCAL')

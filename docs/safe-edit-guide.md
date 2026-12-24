@@ -111,7 +111,6 @@ new image, DockNest also keeps the data:
 - The copy is deleted after a change that comes up and after a rollback that works. If the rollback fails, the copy is
   kept and the change says "A safety copy of the data is kept on the server."
 - Data on a volume of another driver (for example NFS) cannot be copied, so an image change on such an app is refused.
-  The same holds when other storage is mounted inside a data folder, unless that path is excluded from backups.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative
   20 MB/s, about 210 GB). Environment and port changes, and adding a new service, never take a copy.
 

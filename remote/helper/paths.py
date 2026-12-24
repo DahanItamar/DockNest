@@ -131,8 +131,6 @@ def mount_table(text=None):
     return result
 def mounts_at(path,table):
     return sorted({m['path'] for m in table for form in resolved(path) if within(m['path'],form)})
-def mounts_inside(path,table):
-    return [mount for mount in mounts_at(path,table) if mount not in resolved(path)]
 def local_only(path,table):
     covering=[m for m in reversed(table) if within(path,m['path'])];above=[m for m in covering if m['path']!='/'] or covering
     if not above or any(m['filesystem'] not in LOCAL_FILESYSTEMS for m in above):return False
