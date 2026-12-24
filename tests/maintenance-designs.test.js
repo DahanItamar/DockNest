@@ -282,12 +282,14 @@ test('with nothing saved an app gets the new default page', async () => {
 });
 
 test('a checkout that was never built makes the same page, and a missing font is still an error', async t => {
-  const read = files.readFile, missing = Object.assign(new Error('missing'), { code: 'ENOENT' }), without = pattern => t.mock.method(files, 'readFile', async (path, ...rest) => { if (pattern.test(String(path))) throw missing; return read(path, ...rest); });
+  const read = files.readFile, missing = Object.assign(new Error('missing'), { code: 'ENOENT' }), denied = Object.assign(new Error('denied'), { code: 'EACCES' }), without = (pattern, error = missing) => t.mock.method(files, 'readFile', async (path, ...rest) => { if (pattern.test(String(path))) throw error; return read(path, ...rest); });
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   without(/\/dist\/fonts\//); syncBuiltinESMExports();
   assert.deepEqual(await maintenancePage(shop), await read(new URL('../remote/maintenance.html', import.meta.url)));
   t.mock.restoreAll(); without(/\/fonts\//); syncBuiltinESMExports();
   await assert.rejects(maintenancePage(shop), missing);
+  t.mock.restoreAll(); without(/\/dist\/fonts\//, denied); syncBuiltinESMExports();
+  await assert.rejects(maintenancePage(shop), denied, 'only a missing file is read from public');
 });
 
 test('the ready-made page keeps its exact bytes in every checkout', async () => {
