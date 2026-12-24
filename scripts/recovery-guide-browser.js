@@ -217,11 +217,12 @@ for(const theme of ['light','dark']){
  const photos=app('a5','Photos','verified',{restore:restore([{text:'Connect the disk or network share behind the local folder USB disk to this server and mount it at '+mount+'.',command:'mkdir -p '+mount},{text:'Check that it is the right disk. This lists the backup folder of USB disk.',command:'ls -l '+mount+'/docknest/BACKUP/'},{text:'Make a private folder for this app and copy its backup into it.',command:'mkdir -p -m 0700 /root/docknest-restore/photos\ncd /root/docknest-restore/photos\ncp '+mount+'/docknest/BACKUP/photos/'+file+' \\\n  /root/docknest-restore/photos/'+file}])});
  const recipes=app('a6','Recipes','untested',{restore:restore([{text:'Install rclone 1.76.1, the tool DockNest used for cloud drives and network shares, and check it is the published file. This is the build for x86-64 (amd64) servers. If the check does not print OK, stop.',command:"echo '"+'0'.repeat(64)+"  /root/rclone-download/rclone.zip' | sha256sum -c -"},{text:'Connect rclone to Team drive (Google Drive). Choose New remote and name it '+remote+'. It asks you to sign in. This guide holds no login for it.',command:'rclone config'},{text:'Make a private folder for this app and download its backup into it.',command:'rclone copyto '+remote+':docknest/BACKUP/recipes/'+file+' \\\n  /root/docknest-restore/recipes/'+file}])});
  const list=[...apps,photos,recipes],base=page_data('ok');
- const data={...base,guide:{...guide(list),fleet:{...guide(list).fleet,storage:[{name:'Main storage',kind:'SFTP server',holds:['the main backups']},{name:'USB disk',kind:'Local folder',holds:[]},{name:'Team drive',kind:'Cloud drive or network share',holds:['off-site copies']}]}}};
+ const data={...base,guide:{...guide(list),fleet:{...guide(list).fleet,storage:[{name:'Main storage',kind:'SFTP server',holds:['the main backups']},{name:'USB disk',kind:'Local folder',holds:[]},{name:'Team drive',kind:'Cloud drive or network share',holds:['the main backups of Shop, Wiki and Recipes','the off-site copy of Photos'],next:'New backups of Media go here.'}]}}};
  for(const [theme,width] of [['light',1280],['dark',1280],['light',390]]){
   const page=await open(theme,width,{data});
   await page.getByRole('heading',{name:'Where the backups are'}).waitFor();
-  await page.getByText('(Local folder) holds no backups yet.').waitFor();
+  await page.getByText('(Local folder) holds nothing this guide uses.').waitFor();
+  await page.getByText('holds the main backups of Shop, Wiki and Recipes; the off-site copy of Photos. New backups of Media go here.').waitFor();
   if(width<500)await page.getByRole('button',{name:'Photos',exact:true}).scrollIntoViewIfNeeded();
   await page.getByRole('button',{name:'Photos',exact:true}).click();
   await page.getByRole('heading',{name:'Photos: what to do'}).waitFor();

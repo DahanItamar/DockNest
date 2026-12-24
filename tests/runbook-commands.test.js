@@ -105,7 +105,7 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   syntax(text);
   assert.deepEqual(steps.map(item => item.text), [
     "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.",
-    'Make a private folder for this app and download its backup into it.',
+    'Make a private folder for this app and download its backup from Home storage into it.',
     'Decrypt the backup with the recovery kit and unpack it.',
     'Load the saved container images.',
     'Put each data folder and Docker volume back. Files already there are kept.',
@@ -214,6 +214,7 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   syntax(text);
   for (const line of steps.flatMap(item => item.command.split('\n'))) assert.ok(commandFits(line), line);
   assert.deepEqual(steps.slice(0, 6).map(item => item.text.split('.')[0]), ['Connect the disk or network share behind the local folder USB disk to this server', 'Check that it is the right disk', 'Install rclone 1', 'Connect rclone to Team drive (Google Drive)', 'Check that rclone reaches Team drive', 'Make a private folder for this app and download its backup into it']);
+  assert.equal(steps[5].text, 'Make a private folder for this app and download its backup into it. Its files are on more than one storage: USB disk holds backup_1--full.tar.gz.enc; Team drive holds backup_2--inc.tar.gz.enc, backup_3--inc.tar.gz.enc.');
   assert.match(steps[0].text, /Mount it read-only, so the folder DockNest used is at \/mnt\/docknest-f0f0f0f0 /);
   assert.match(text, /^mount -o ro '<disk-or-share>' \/mnt\/docknest-f0f0f0f0$/m);
   assert.match(steps[0].text, /For a network share, add its type: -t nfs for an NFS share \(server:\/folder\), or -t cifs for an SMB share \(\/\/server\/share\) with -o ro,username=<storage-user>, and it asks for the password\.$/);
@@ -223,7 +224,7 @@ test('a local folder is mounted and copied from, a cloud drive is reached throug
   assert.equal(text.match(/^rclone copyto /gm).length, 2);
   assert.match(text, /^test -n "\$arch" && echo "\$sum  \/root\/rclone-download\/rclone\.zip" \| sha256sum -c - && python3 -m zipfile -e /m, 'rclone is installed only after its checksum matches');
   assert.ok(!text.includes('--hostpubsha256') && !text.includes('sftp://'));
-  assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup into it.');
+  assert.equal(restoreCommands({ app: compose, backup: { ...composeBackup, location: chain[0], chain: null }, storages: [folder], reveal: hidden })[2].text, 'Make a private folder for this app and copy its backup from USB disk into it.');
   assert.throws(() => restoreCommands({ app: compose, backup: composeBackup, storages: [folder], reveal: hidden }), /does not know/);
   const kit = all(installCommands({ version: '3.0.0', kit: { targetId: folder.id, path: '/docknest/BACKUP/docknest-recovery/k.dkit' }, storage: folder, reveal: hidden }));
   syntax(kit);

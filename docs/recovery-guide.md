@@ -42,6 +42,10 @@ incremental chain, is verified and not being deleted. When the main file cannot 
 commands take a verified copy. When newer backups were skipped, the steps name the backup to choose by its date. When
 no backup can be used, the guide says so.
 
+**Where the backups are.** For each storage the guide says which backups it uses are there, as the main backup, the
+off-site copy or a part of one (an incremental chain can span several storages), and which apps send their new backups
+there. The download step names the storage, also when addresses are left out.
+
 **Storage a backup leaves out.** Folders that you left out of the backup are named before the step that starts the app:
 the ones marked as needed for a restore must be put back first, the others are listed for your information. To restore
 with DockNest, mount each needed folder read-only under `/var/lib/docker-backup-manager/external-restore/`, in a folder of

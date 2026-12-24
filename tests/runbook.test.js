@@ -503,7 +503,8 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   assert.match(commands('Mixed'), new RegExp(`^rclone copyto '?${driveRemote}:docknest/BACKUP/\\S+--${increment.backupId}\\.tar\\.gz\\.enc`, 'm'));
   assert.match(commands('Mixed'), /decrypt-backup\.js --chain/);
   assert.equal(commands('Mixed').match(/sha256sum -c -/g).length, 1, 'rclone is installed once per app page');
-  assert.deepEqual(['USB disk', 'Team drive'].map(name => page.guide.fleet.storage.find(item => item.name === name)).map(item => [item.name, item.kind, item.holds]), [['USB disk', 'Local folder', []], ['Team drive', 'Cloud drive or network share', ['off-site copies']]]);
+  assert.deepEqual(['USB disk', 'Team drive'].map(name => page.guide.fleet.storage.find(item => item.name === name)).map(item => [item.name, item.kind, item.holds]), [['USB disk', 'Local folder', ['the main backup of Photos', 'a part of the main backup of Mixed']], ['Team drive', 'Cloud drive or network share', ['the main backup of Recipes', 'a part of the main backup of Mixed']]]);
+  assert.equal(page.guide.fleet.storage.find(item => item.name === 'Team drive').next, 'Copies of new backups of Photos go here.', 'a planned copy is not said to be there');
   assert.ok(page.guide.startHere.storage.some(item => item.text.includes('USB disk') && item.text.includes('/backups/usb')), 'DockNest gets the same folder again');
   const withAddresses = buildGuide(await loadInventory(), { version: '3.0.0', appIds: [onShare.siteId], include: { addresses: true } });
   assert.match(unfold(withAddresses.apps[0].restore.independent.map(item => item.command).join('\n')), new RegExp(`rclone copyto '?${shareRemote}:family-backups/docknest/`));
@@ -513,6 +514,46 @@ test('a newest backup on a local folder, a cloud drive or across both still give
   assert.ok(pdfText.includes(mount) && pdfText.includes(driveRemote));
   assert.ok(pdfText.includes('Notes from your team') && pdfText.includes('The photo disk is the grey one on the shelf.'), 'app notes still print');
   for (const siteId of [onDisk.siteId, onDrive.siteId, onShare.siteId, mixedSite]) db.prepare('INSERT INTO site_archives VALUES(?,?)').run(siteId, now());
+});
+
+test('the guide says where the backups it uses are, whatever the default storage is', async () => {
+  const cloud = id(), vault = secondTarget(), kind = [{ name: '/one', image: 'app:1', mounts: [] }], add = name => site(name, { kind: 'docker', containers: [name.toLowerCase()], domains: [] });
+  db.prepare('INSERT INTO storage_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(cloud, 'Cloud S3', 's3.example.invalid', 443, '', 'not-sftp', 's3-access-key', seal('{}'), 'docknest', 0, 'connected', now(), now());
+  db.prepare('INSERT INTO storage_target_settings VALUES(?,?,?)').run(cloud, 's3', JSON.stringify({ endpoint: 'https://s3.example.invalid', region: 'eu-west-1', bucket: 'fixture-bucket', pathStyle: true }));
+  const main = (siteId, targetId) => db.prepare('INSERT INTO site_storage VALUES(?,?,?)').run(siteId, targetId, now()), move = (made, scheme, targetId) => db.prepare('UPDATE backups SET path=? WHERE id=?').run(`${scheme}:${targetId}:/docknest/BACKUP/x/backup--${made.backupId}.tar.gz.enc`, made.backupId);
+  const tell = appIds => { const guide = buildGuide(loadInventory(), { version: '3.0.0', appIds }); return { guide, holds: Object.fromEntries(guide.fleet.storage.map(item => [item.name, item.holds.filter(text => !text.includes('recovery kit'))])), next: Object.fromEntries(guide.fleet.storage.filter(item => item.next).map(item => [item.name, item.next])), fetch: guide.apps.map(page => page.restore.independent?.map(item => item.text).find(text => text.startsWith('Make a private folder'))) }; };
+  const atlas = add('Atlas'), one = backup(atlas, kind, '2026-11-20T03:00:00.000Z');
+  main(atlas, cloud); move(one, 's3', cloud);
+  let told = tell([atlas]);
+  assert.deepEqual([told.holds['Cloud S3'], told.holds['Home storage'], told.next], [['the main backups'], [], {}]);
+  assert.deepEqual(told.fetch, ['Make a private folder for this app and download its backup from Cloud S3 into it.']);
+  assert.ok(told.guide.startHere.storage.some(item => item.text.startsWith('Check from the server that Cloud S3 answers.')) && !JSON.stringify(told.guide.startHere.storage).includes('Home storage answers'));
+  const text = readText(guidePdf(loadInventory(), { appIds: [atlas] })).replace(/\s+/g, ' ');
+  assert.match(text, /Cloud S3 S3 bucket the main backups/);
+  assert.match(text, /download its backup from Cloud S3 into it\./);
+  const beta = add('Beta'), two = backup(beta, kind, '2026-11-20T03:00:00.000Z');
+  told = tell([atlas, beta]);
+  assert.deepEqual([told.holds['Cloud S3'], told.holds['Home storage']], [['the main backup of Atlas'], ['the main backup of Beta']]);
+  db.prepare('INSERT INTO site_storage_copies VALUES(?,?,NULL,?)').run(atlas, vault, now());
+  told = tell([atlas, beta]);
+  assert.deepEqual([told.holds['Second storage'], told.next['Second storage']], [[], 'Copies of new backups of Atlas go here.']);
+  copyOf(one.backupId, vault);
+  told = tell([atlas, beta]);
+  assert.deepEqual([told.holds['Second storage'], told.next], [['the off-site copy of Atlas'], {}]);
+  db.prepare("UPDATE backup_copies SET status='failed' WHERE backup_id=?").run(one.backupId);
+  assert.deepEqual(tell([atlas, beta]).holds['Second storage'], [], 'a copy that is not verified is not promised');
+  db.prepare("UPDATE backup_copies SET status='verified' WHERE backup_id=?").run(one.backupId);
+  db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(one.backupId);
+  told = tell([atlas, beta]);
+  assert.deepEqual([told.holds['Cloud S3'], told.next['Cloud S3'], told.holds['Second storage'], told.fetch[0]], [[], 'New backups of Atlas go here.', ['the off-site copy of Atlas'], 'Make a private folder for this app and download its backup from Second storage into it.'], 'only the copy can be used');
+  const three = backup(beta, kind, '2026-11-21T03:00:00.000Z');
+  chained(two, three, 'chain-beta'); move(three, 's3', cloud); main(beta, cloud); copyOf(two.backupId, vault);
+  told = tell([beta]);
+  assert.deepEqual([told.holds['Home storage'], told.holds['Cloud S3'], told.holds['Second storage']], [['a part of the main backup of Beta'], ['a part of the main backup of Beta'], ['a part of the off-site copy of Beta']]);
+  assert.match(told.fetch[0], new RegExp(`^Make a private folder for this app and download its backup into it\\. Its files are on more than one storage: Home storage holds \\S+--${two.backupId}\\.tar\\.gz\\.enc; Cloud S3 holds backup--${three.backupId}\\.tar\\.gz\\.enc\\.$`));
+  const fresh = add('Fresh'); main(fresh, vault);
+  assert.deepEqual([tell([fresh]).holds['Second storage'], tell([fresh]).next], [[], { 'Second storage': 'New backups of Fresh go here.' }]);
+  retire(atlas); retire(beta); retire(fresh, vault); db.prepare('DELETE FROM storage_targets WHERE id=?').run(cloud);
 });
 
 test('the page never shows a raw program error when the guide cannot be made', async () => {

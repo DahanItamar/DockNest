@@ -51,6 +51,23 @@ export function restoreOrder(apps, links) {
   ];
 }
 
+const listed = names => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''));
+const filesOn = (app, targetId, role) => (app.backup?.places ?? []).filter(places => places.some(place => place.targetId === targetId && place.role === role)).length;
+function holdsOf(targetId, apps) {
+  const backed = apps.filter(app => app.backup), names = found => listed(found.map(app => app.name));
+  return [['main', 'main backup', 'main backups'], ['copy', 'off-site copy', 'off-site copies']].flatMap(([role, one, many]) => {
+    const whole = backed.filter(app => filesOn(app, targetId, role) === app.backup.places.length), part = backed.filter(app => !whole.includes(app) && filesOn(app, targetId, role));
+    return [
+      ...(whole.length ? [whole.length === backed.length ? `the ${many}` : `the ${whole.length > 1 ? many : one} of ${names(whole)}`] : []),
+      ...(part.length ? [`a part of the ${part.length > 1 ? many : one} of ${names(part)}`] : []),
+    ];
+  });
+}
+function nextOn(targetId, apps) {
+  const main = apps.filter(app => app.mainTargetId === targetId && !filesOn(app, targetId, 'main')), copies = apps.filter(app => app.copyTargetIds.includes(targetId) && !filesOn(app, targetId, 'copy'));
+  return [...(main.length ? [`New backups of ${listed(main.map(app => app.name))} go here.`] : []), ...(copies.length ? [`Copies of new backups of ${listed(copies.map(app => app.name))} go here.`] : [])].join(' ');
+}
+
 function emergencyOn(inventory, kitStorage) {
   if (!inventory.emergency.split || !kitStorage) return null;
   const kit = inventory.selfBackup.emergencyKits.find(location => location.targetId === kitStorage.id);
@@ -136,7 +153,8 @@ function appPage(app, inventory, { include, version, reveal, folders }) {
 
 export function buildGuide(inventory, { appIds, include: chosen = {}, version, madeAt = new Date().toISOString() }) {
   const include = { ...INCLUDE_DEFAULTS, ...chosen }, reveal = revealer(include), folders = shortIds(inventory.apps), selected = new Set(appIds ?? inventory.apps.map(app => app.id));
-  const apps = inventory.apps.filter(app => selected.has(app.id)), mainStorage = inventory.storage.find(item => item.id === inventory.defaultTarget) ?? inventory.storage[0] ?? null;
+  const apps = inventory.apps.filter(app => selected.has(app.id));
+  const used = new Set(apps.flatMap(app => (app.backup ? [app.backup.location, ...(app.backup.chain ?? [])] : [])).map(location => location?.targetId)), checked = used.size ? inventory.storage.filter(item => used.has(item.id)) : [inventory.storage.find(item => item.id === inventory.defaultTarget) ?? inventory.storage[0]].filter(Boolean);
   const kitStorage = inventory.storage.find(item => item.id === inventory.selfBackup.kit?.location?.targetId) ?? null;
   const serverName = serverId => inventory.servers.find(server => server.id === serverId)?.name ?? 'an unknown server';
   return {
@@ -149,7 +167,7 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
         'Open Storage. Each backup storage should say Connected.',
         'If one does not, choose it, enter its login details and test the connection.',
         ...inventory.storage.filter(storage => storage.mode === 'folder').map(storage => step(`${storage.name} is a local folder. Mount the same disk into DockNest${storage.folder ? ` at ${storage.folder}` : ''} again: add it and DOCKNEST_LOCAL_STORAGE to compose.override.yaml as on the old server, start DockNest again (leave out --profile https if you run your own HTTPS reverse proxy), then choose Test on ${storage.name}.`, 'docker compose --profile https up -d', include)),
-        ...(mainStorage ? [...trusted(mainStorage, reveal).map(item => step(item.text, item.command, include)), ...(['rclone', 'folder'].includes(mainStorage.mode) ? [] : [step(`Check from the server that ${mainStorage.name} answers. This lists its backup folder.`, storageCheckCommand(mainStorage, reveal), include)])] : []),
+        ...checked.flatMap(storage => [...trusted(storage, reveal).map(item => step(item.text, item.command, include)), ...(['rclone', 'folder'].includes(storage.mode) ? [] : [step(`Check from the server that ${storage.name} answers. This lists its backup folder.`, storageCheckCommand(storage, reveal), include)])]),
       ].map(item => (typeof item === 'string' ? { text: item } : item)),
     },
     order: restoreOrder(apps, inventory.links),
@@ -163,7 +181,8 @@ export function buildGuide(inventory, { appIds, include: chosen = {}, version, m
       apps: apps.map(app => ({ name: app.name, server: serverName(app.serverId), lastBackup: app.backup ? formatDate(app.backup.capturedAt) : app.unusable ? 'None that can be used' : 'None yet', status: statusText(app), recovery: recoveryText(app.recoveryTime), ...(include.tests ? { lastTest: testText(app.lastTest) } : {}) })),
       storage: inventory.storage.map(storage => ({
         name: storage.name, kind: storage.mode === 's3' ? 'S3 bucket' : storage.mode === 'rclone' ? 'Cloud drive or network share' : storage.mode === 'folder' ? 'Local folder' : 'SFTP server',
-        holds: [...(storage.id === inventory.defaultTarget ? ['the main backups'] : []), ...(apps.some(app => app.copyTargetIds.includes(storage.id)) ? ['off-site copies'] : []), ...(storage.id === kitStorage?.id ? ['the recovery kit and this guide, in the folder docknest-recovery'] : [])],
+        holds: [...holdsOf(storage.id, apps), ...(storage.id === kitStorage?.id ? ['the recovery kit and this guide, in the folder docknest-recovery'] : [])],
+        ...(nextOn(storage.id, apps) ? { next: nextOn(storage.id, apps) } : {}),
         ...(include.addresses && !['rclone', 'folder'].includes(storage.mode) ? { address: storage.mode === 's3' ? new URL(storage.endpoint).host : `${storage.host}:${storage.port}` } : {}),
         ...(include.logins ? { login: storageLogin(storage) } : {}),
       })),
@@ -190,7 +209,7 @@ export function guideBlocks(guide) {
   const address = guide.include.addresses;
   blocks.push({ type: 'heading', level: 2, text: 'Servers' }, { type: 'table', columns: ['Server', 'What runs there', ...(address ? ['Address'] : []), 'Note'], rows: guide.fleet.servers.map(server => [server.name, server.apps.join(', '), ...(address ? [server.address] : []), server.note]) });
   blocks.push({ type: 'heading', level: 2, text: 'Apps' }, { type: 'table', columns: ['App', 'Server', 'Last good backup', 'Expected time to recover', guide.include.tests ? 'Last restore test' : 'State'], rows: guide.fleet.apps.map(app => [app.name, app.server, app.lastBackup, app.recovery, guide.include.tests ? app.lastTest : app.status]) });
-  blocks.push({ type: 'heading', level: 2, text: 'Where the backups are' }, { type: 'table', columns: ['Storage', 'Kind', ...(address ? ['Address'] : []), 'Holds'], rows: guide.fleet.storage.map(storage => [storage.name, storage.kind, ...(address ? [storage.address] : []), storage.holds.join(', ') || 'Nothing in this guide']) });
+  blocks.push({ type: 'heading', level: 2, text: 'Where the backups are' }, { type: 'table', columns: ['Storage', 'Kind', ...(address ? ['Address'] : []), 'Holds'], rows: guide.fleet.storage.map(storage => [storage.name, storage.kind, ...(address ? [storage.address] : []), `${storage.holds.join('; ') || 'Nothing this guide uses'}.${storage.next ? ` ${storage.next}` : ''}`]) });
   for (const storage of guide.fleet.storage.filter(item => item.login)) {
     blocks.push({ type: 'paragraph', text: `Login details for ${storage.name}:`, tone: 'warning' });
     for (const [label, value] of storage.login) blocks.push({ type: 'command', text: label === 'Private key' ? value : `${label}: ${value}`, wrap: true });

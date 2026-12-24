@@ -232,9 +232,10 @@ export function restoreCommands({ app, backup, storages, reveal }) {
   const folder = appFolder(app), steps = [], locations = backup.chain ?? [backup.location], from = backup.chain ? 'files/packages/unpacked' : 'package', engine = engineOf(backup);
   const placed = locations.map(location => ({ location, storage: storages.find(item => item.id === location.targetId) }));
   if (placed.some(item => !item.storage)) throw new Error('A backup is on storage this guide does not know');
-  const fetchAll = placed.map(item => fetchCommand(item.storage, item.location, `${folder}/${path.posix.basename(item.location.path)}`, reveal));
-  steps.push(...once([...new Set(placed.map(item => item.storage))].flatMap(item => reach(item, reveal))));
-  steps.push({ text: `Make a private folder for this app and ${placed.every(item => item.storage.mode === 'folder') ? 'copy' : 'download'} its backup into it.`, command: [command('mkdir', '-p', '-m', '0700', folder), command('cd', folder), ...fetchAll].join('\n') });
+  const sources = [...new Set(placed.map(item => item.storage))], fileName = item => path.posix.basename(item.location.path);
+  const fetchAll = placed.map(item => fetchCommand(item.storage, item.location, `${folder}/${fileName(item)}`, reveal));
+  steps.push(...once(sources.flatMap(item => reach(item, reveal))));
+  steps.push({ text: `Make a private folder for this app and ${sources.every(item => item.mode === 'folder') ? 'copy' : 'download'} its backup ${sources.length > 1 ? `into it. Its files are on more than one storage: ${sources.map(item => `${item.name} holds ${placed.filter(file => file.storage === item).map(fileName).join(', ')}`).join('; ')}.` : `from ${sources[0].name} into it.`}`, command: [command('mkdir', '-p', '-m', '0700', folder), command('cd', folder), ...fetchAll].join('\n') });
   if (backup.chain) {
     steps.push({ text: 'Check and decrypt the whole backup chain with the recovery kit.', command: command('node', `${KIT}/recovery/decrypt-backup.js`, '--chain', backup.fileName, `${KIT}/master.key`, 'chain') });
     steps.push({ text: 'Rebuild the files. It prints where each folder belongs and the images to load, in order. Put each folder there and load each image before you start the app.', command: command('python3', `${KIT}/recovery/helper.py`, 'restore-chain', 'chain', 'files') });

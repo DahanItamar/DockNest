@@ -42,7 +42,9 @@ function usableFiles(backupId) {
     return verifyChainLinks(loadChain(backupId)).map(member => {
       const main = goodPath(member);
       if (!main || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
-      return [main, ...verifiedCopies(member.id).map(copy => copy.path)].map(locationOf).find(location => location && db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(location.targetId)) ?? null;
+      const copies = verifiedCopies(member.id), kept = [...(main === member.path ? [{ role: 'main', path: main }] : []), ...copies.map(copy => ({ role: 'copy', path: copy.path, leaving: copy.delete_state !== null }))]
+        .map(file => ({ ...file, location: locationOf(file.path) })).filter(file => file.location && db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(file.location.targetId));
+      return { location: kept[0]?.location ?? null, places: kept.filter(file => !file.leaving).map(file => ({ role: file.role, targetId: file.location.targetId })) };
     });
   } catch (error) { if (error instanceof ChainError) return null; throw error; }
 }
@@ -56,7 +58,7 @@ function newestUsable(siteId) {
   const ids = db.prepare('SELECT id FROM backups WHERE site_id=? ORDER BY captured_at DESC,rowid DESC').all(siteId).map(row => row.id);
   for (const [skipped, backupId] of ids.entries()) {
     const files = usableFiles(backupId);
-    if (files) return { backup: { ...describeBackup(backupId, files), ...backupKeys(siteId, backupId), newest: skipped === 0 }, unusable: false };
+    if (files) return { backup: { ...describeBackup(backupId, files.map(file => file.location)), places: files.map(file => file.places), ...backupKeys(siteId, backupId), newest: skipped === 0 }, unusable: false };
   }
   return { backup: null, unusable: ids.length > 0 };
 }
