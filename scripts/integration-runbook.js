@@ -74,7 +74,7 @@ export async function runRunbookScenario({ run, until, hosts, servers, db, recor
     await runStep(guide.startHere.install.find(item => item.text.startsWith('Get the download tool')));
     for (const demo of demos) {
       const page = guide.apps.find(item => item.id === demo.siteId), steps = page.restore.independent, folder = `/root/docknest-restore/${inventory.apps.find(app => app.id === demo.siteId).folder}`;
-      assert.deepEqual(steps.map(item => item.text.split('.')[0]), ["Check the storage server's key against the one DockNest pinned", 'Make a private folder for this app and download its backup into it', 'Decrypt the backup with the recovery kit and unpack it', 'Load the saved container images', 'Put each data folder and Docker volume back', 'Put the Compose files back', 'Start the app with its Compose file']);
+      assert.deepEqual(steps.map(item => item.text.split('.')[0]), ["Check the storage server's key against the one DockNest pinned", `Make a private folder for this app and download its backup from ${inventory.storage.find(item => item.id === inventory.apps.find(app => app.id === demo.siteId).backup.location.targetId).name} into it`, 'Decrypt the backup with the recovery kit and unpack it', 'Load the saved container images', 'Put each data folder and Docker volume back', 'Put the Compose files back', 'Start the app with its Compose file']);
       const commands = steps.map(item => item.command).join('\n').replaceAll(PLACEHOLDERS.storageAddress, storageHost).replaceAll(PLACEHOLDERS.storagePort, '22');
       assert.ok(!commands.includes('<'), 'no placeholder is left');
       assert.ok(!commands.includes('/var/lib/docker'), 'no Docker data folder is assumed');
