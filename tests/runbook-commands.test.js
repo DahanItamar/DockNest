@@ -275,7 +275,7 @@ const recorded = async (t, manifest, archives = 0, place = 'package') => {
   for (let index = 0; index < archives; index++) await writeFile(join(folder, `package/config-${index}.tar`), '');
   return folder;
 };
-const inPackage = (folder, script, stubs) => spawnSync('sh', ['-c', `python3() { ${python} "$@"; }\n${stubs}\n${script}`], { cwd: folder, encoding: 'utf8' });
+const inPackage = (folder, script, stubs) => spawnSync('sh', ['-c', `python3() { command ${python} "$@"; }\n${stubs}\n${script}`], { cwd: folder, encoding: 'utf8' });
 const needsPython = { skip: (!shell || !python) && 'needs a POSIX shell and Python' };
 
 test('an incremental chain creates a container without Compose from its own manifest, and starts nothing when something is missing', needsPython, async t => {
