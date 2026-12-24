@@ -23,7 +23,22 @@ SQLITE_DEPTH=2
 SQLITE_ENTRIES=4000
 SQLITE_SECONDS=2
 FOLDER_MODES={'folder':0o3777,'file':0o777}
+HOST_FOLDERS={}
 class Undecided(dict):pass
+def use_host_folders(req):
+    global HOST_FOLDERS
+    given=req.get('hostFolders');HOST_FOLDERS={}
+    if not isinstance(given,dict) or not isinstance(given.get('folders'),list):return
+    table=mount_table(str(given.get('mountinfo') or ''));found={}
+    for item in given['folders']:
+        source=item.get('source') if isinstance(item,dict) else None
+        if not isinstance(source,str) or not source.startswith('/'):continue
+        real=item.get('real') if isinstance(item.get('real'),str) and item['real'].startswith('/') else lexical(source)
+        found[lexical(source)]={'real':lexical(real),'probe':{'type':'timeout'} if item.get('silent') else read_probe(str(item.get('stat') or '')),
+            'mounts':[{'id':'host:'+form,'device':'','root':'/','path':form,'filesystem':kind,'readOnly':False} for form in dict.fromkeys([lexical(source),lexical(real)]) for kind in [filesystem_kind(form,table)] if kind]}
+    HOST_FOLDERS=found
+def host_mounts():
+    return [mount for item in HOST_FOLDERS.values() for mount in item['mounts']]
 def network_filesystem(kind):
     return kind in NETWORK_FILESYSTEMS or kind.startswith('fuse.') and kind not in LOCAL_FUSE
 def nearest_mounts(path,table):
@@ -36,6 +51,7 @@ def filesystem_kind(path,table):
     kinds=[m['filesystem'] for m in nearest];kind=next((k for k in reversed(kinds) if k not in LOCAL_FILESYSTEMS),kinds[-1])
     return 'autofs' if kind not in LOCAL_FILESYSTEMS and any(m['filesystem']=='autofs' for m in covering) else kind
 def follow_links(value,table):
+    if lexical(value) in HOST_FOLDERS:return HOST_FOLDERS[lexical(value)]['real']
     pending=[part for part in lexical(value).split('/') if part];done='';hops=0
     while pending:
         part=pending.pop(0)
@@ -267,6 +283,7 @@ def read_probe(text):
 def probe_folders(paths,seconds=PROBE_SECONDS):
     found={};started={}
     for path in dict.fromkeys(str(path) for path in paths):
+        if lexical(path) in HOST_FOLDERS:found[path]=HOST_FOLDERS[lexical(path)]['probe'];continue
         try:started[path]=subprocess.Popen(['stat','-L','-c','%F|%u|%g|%a','--',path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
         except OSError:found[path]=None
     until=time.monotonic()+seconds

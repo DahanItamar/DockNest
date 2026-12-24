@@ -158,6 +158,20 @@ class ChangedFolderTests(Harness):
         for mounts in (table(waiting),table(waiting,nfs())):
             self.mounts=mounts;self.plan(cfg,web)
 
+class HostFolderTests(unittest.TestCase):
+    def tearDown(self):helper.use_host_folders({})
+    def test_a_folder_outside_the_helper_runtime_is_described_by_the_server(self):
+        inside='1 0 0:30 / / rw - overlay overlay rw\n2 1 8:1 /apps /srv/app rw - ext4 /dev/sda1 rw'
+        given={'mountinfo':'\n'.join([ROOT_LINE,nfs('/data/media'),NFS_LINE.replace('2 1','3 1')%'/mnt/dead']),'folders':[{'source':'/mnt/media','real':'/data/media','stat':'directory|33|44|2775'},{'source':'/mnt/dead','silent':True},{'source':'../x'},None]}
+        real=pathlib.Path.read_text
+        with patch.object(pathlib.Path,'read_text',lambda self,*a,**k:inside if self.name=='mountinfo' else real(self,*a,**k)),patch('helper.subprocess.Popen',side_effect=Touched):
+            self.assertEqual(len(helper.mount_table()),2);helper.use_host_folders({'hostFolders':given});mounts=helper.mount_table()
+            self.assertEqual([helper.folder_kind(path,mounts) for path in ('/mnt/media','/mnt/dead','/srv/app')],['nfs4','nfs4','ext4'])
+            self.assertEqual(helper.folder_forms('/mnt/media',mounts),['/mnt/media','/data/media'])
+            self.assertEqual(helper.probe_folders(['/mnt/media','/mnt/dead']),{'/mnt/media':{'type':'folder','uid':33,'gid':44,'mode':0o2775},'/mnt/dead':{'type':'timeout'}})
+            helper.use_host_folders({});self.assertEqual(len(helper.mount_table()),2)
+            with self.assertRaises(ValueError):helper.use_host_folders({'hostFolders':{'mountinfo':'','folders':[]}})
+
 class StorageTests(Harness):
     def test_storage_that_does_not_answer_stops_the_backup_before_the_app_is_stopped(self):
         self.mounts=table(nfs());web=container('web',[('/srv/app','/data'),('/mnt/media','/media')])

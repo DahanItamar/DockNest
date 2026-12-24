@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { pinText, imageIdFromTar, layersFromTar, manifestDigestFromTar } from '../scripts/pin-helper-runtime.js';
 import { ensureRuntimeImage, verifiedTar, removeOldRuntimes, RuntimeImageRefused } from '../src/nas/runtime-image.js';
-import { computeRuntimeMounts, prepareRuntime, requestPaths } from '../src/nas/runtime-prepare.js';
+import { computeRuntimeMounts, hostFolders, prepareRuntime, requestPaths } from '../src/nas/runtime-prepare.js';
 import { nothingSent } from '../src/lost-connection.js';
 import { prepareHelper } from '../src/nas/run.js';
 import { helperArgv } from '../src/nas/command.js';
@@ -160,6 +160,28 @@ function mountRunner(binds, containers = []) {
   };
 }
 const nasServer = { id: 's1', username: 'admin', capabilities: JSON.stringify({ nas: { kind: 'truenas' }, helperRuntime: 'container', stagingBase: '/mnt/tank/.docknest' }) };
+
+test('a folder that is left out of backups is never mounted into the helper, and the server describes it instead', async () => {
+  const left = (source, mode) => ({ source, path: source, reason: 'x', mode, confirmed: { filesystem: 'nfs4', destinations: [{ container: 'app-web-1', destination: '/x' }] } });
+  const config = { containers: ['app-web-1'], stagingRoot: '/mnt/tank/.docknest', composeFiles: [], configFiles: [], mountExclusions: [left('/mnt/remote/films', 'external'), left('/mnt/remote/dead', 'temporary'), { source: '/mnt/tank/apps/app/data', path: '/mnt/tank/apps/app/data/cache', reason: 'x' }] };
+  const calls = [], answers = mountRunner(['/mnt/tank/apps/app/data', '/mnt/remote/films', '/mnt/remote/dead']);
+  const run = async argv => {
+    calls.push(argv); const a = argv.slice(3), path = a.at(-1);
+    if (a[0] === 'cat') return { code: 0, stdout: 'TABLE' };
+    if (a[0] !== 'timeout') return answers(argv);
+    assert.deepEqual(a.slice(0, 4), ['timeout', '-s', 'KILL', '5'], 'a question about other storage always ends');
+    if (path === '/mnt/remote/dead') return { code: 137, stdout: '' };
+    return { code: 0, stdout: a[4] === 'realpath' ? '/mnt/remote/films\n' : 'directory|1000|100|2775\n' };
+  };
+  for (const operation of ['capture', 'readiness']) {
+    const absent = [];
+    assert.deepEqual(await computeRuntimeMounts({ server: nasServer, request: { operation, config }, run, identity: 'sudo', nasKind: 'truenas', absent }), ['/mnt/tank/.docknest', '/mnt/tank/apps/app/data']);
+    assert.deepEqual(absent, ['/mnt/remote/films', '/mnt/remote/dead']);
+  }
+  assert.ok(!calls.some(argv => argv.some(part => part.startsWith('/mnt/remote'))), 'preparing the helper never touches a left-out folder');
+  assert.deepEqual(await hostFolders({ run, identity: 'sudo', sources: ['/mnt/remote/films', '/mnt/remote/dead'] }), { mountinfo: 'TABLE', folders: [{ source: '/mnt/remote/films', real: '/mnt/remote/films', stat: 'directory|1000|100|2775' }, { source: '/mnt/remote/dead', silent: true }] });
+  assert.equal(await hostFolders({ run: async () => ({ code: 1, stdout: '' }), identity: 'root', sources: ['/x'] }), null);
+});
 
 test('a backup call mounts the app folders and the staging base, and refuses a system folder as a whole', async () => {
   const request = { operation: 'capture', config: { containers: ['app-web-1'], stagingRoot: '/mnt/tank/.docknest', composeFiles: ['/mnt/tank/apps/app/compose.yaml'], configFiles: [] } };

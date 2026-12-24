@@ -3,9 +3,11 @@ import { identityFor, sudoPrefix } from './command.js';
 import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from './mounts.js';
 import { ensureRuntimeImage } from './runtime-image.js';
 import { stoppedWaiting } from '../ssh-command.js';
+import { wholeChoices } from '../mount-choices.js';
 
 const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'list-folders', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
+const FOLDER_OPERATIONS = new Set(['readiness', 'plan', 'capture', 'capture-stream', 'list-folders', 'key-scan', 'move-facts']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const LOCK_FOLDER = '/var/lib/docknest/incremental';
 const takesAppLock = request => /^(maintenance|maintenance-sync|self-heal-restart|incremental-commit|incremental-discard|edit-.+)$/.test(request?.operation ?? '') || Boolean(request?.incremental);
@@ -48,17 +50,30 @@ async function resolvedMount(run, lead, path, { nasKind, create }) {
   const resolved = checkMountPath(String(out.stdout).trim(), { nasKind });
   return resolved === path ? path : { src: resolved, dst: path };
 }
-export async function computeRuntimeMounts({ server, request, run, identity, nasKind }) {
+const bounded = ['timeout', '-s', 'KILL', '5'];
+export async function hostFolders({ run, identity, sources }) {
+  const lead = identity === 'sudo' ? sudoPrefix() : [], table = await run([...lead, 'cat', '/proc/self/mountinfo']);
+  if (table.code !== 0) return null;
+  const folders = [];
+  for (let i = 0; i < sources.length; i += 4) folders.push(...await Promise.all(sources.slice(i, i + 4).map(async source => {
+    const real = await run([...lead, ...bounded, 'realpath', '-e', '--', source]), stopped = [124, 137].includes(real.code), found = stopped ? real : await run([...lead, ...bounded, 'stat', '-L', '-c', '%F|%u|%g|%a', '--', source]);
+    return { source, ...(real.code === 0 ? { real: String(real.stdout).trim() } : {}), ...(found.code === 0 ? { stat: String(found.stdout).trim() } : [124, 137].includes(found.code) ? { silent: true } : {}) };
+  })));
+  return { mountinfo: String(table.stdout), folders };
+}
+export async function computeRuntimeMounts({ server, request, run, identity, nasKind, absent = [] }) {
   const lead = identity === 'sudo' ? sudoPrefix() : [];
   const facts = typeof server.capabilities === 'string' ? (() => { try { return JSON.parse(server.capabilities); } catch { return null; } })() : server.capabilities;
-  const binds = (await bindSources(run, lead, await containerNames(run, lead, request))).filter(path => !SKIPPED_BINDS.includes(path));
+  const left = new Set(wholeChoices(request?.config?.mountExclusions).map(item => item.source));
+  const used = (await bindSources(run, lead, await containerNames(run, lead, request))).filter(path => !SKIPPED_BINDS.includes(path)), binds = used.filter(path => !left.has(path));
+  absent.push(...left);
   const wanted = [...requestPaths(server, request, facts), ...binds];
   const own = new Set([facts?.stagingBase, request?.stagingBase, request?.config?.stagingRoot].filter(value => typeof value === 'string'));
   if (nasKind === 'unraid' && ['discover', 'nas-template-restore'].includes(request?.operation)) wanted.push(UNRAID_TEMPLATES);
   const looking = LOOKING.has(request?.operation);
   const allowed = [];
   for (const path of wanted) {
-    try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking || !(error instanceof MountRefused)) throw error; }
+    try { allowed.push(await resolvedMount(run, lead, checkMountPath(path, { nasKind }), { nasKind, create: own.has(path) && !looking })); } catch (error) { if (!looking || !(error instanceof MountRefused)) throw error; if (binds.includes(path) && !absent.includes(path)) absent.push(path); }
   }
   if (takesAppLock(request)) {
     try { allowed.push(await resolvedMount(run, lead, LOCK_FOLDER, { nasKind, create: true })); unshared.delete(server.id); } catch (error) {
@@ -86,7 +101,9 @@ export async function prepareRuntime(server, request, options = {}, { connect, m
     }
     const withImage = { ...options, runtimeImageId: known.runId };
     if (Array.isArray(options.runtimeMounts)) return withImage;
-    return { ...withImage, runtimeMounts: await computeRuntimeMounts({ server, request, run, identity, nasKind }) };
+    const absent = [], runtimeMounts = await computeRuntimeMounts({ server, request, run, identity, nasKind, absent });
+    const outside = absent.length && FOLDER_OPERATIONS.has(request?.operation) ? await hostFolders({ run, identity, sources: absent.slice(0, 100) }) : null;
+    return { ...withImage, runtimeMounts, ...(outside ? { hostFolders: outside } : {}) };
   } catch (error) { throw options.signal?.aborted ? stoppedWaiting() : Object.assign(error, { beforeCommand: true });
   } finally { options.signal?.removeEventListener('abort', stop); client.end(); }
 }

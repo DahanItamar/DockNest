@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     emit, run)
 from .folders import (
-    whole_exclusions)
+    host_mounts, whole_exclusions)
 # </build:header>
 LOCAL_FILESYSTEMS={'ext2','ext3','ext4','xfs','btrfs','zfs','overlay'}
 PROTECTED_FILES={'/etc/shadow','/etc/shadow-','/etc/gshadow','/etc/gshadow-'}
@@ -121,6 +121,7 @@ def mount_lines(text=None,source='/proc/self/mountinfo'):
     return [line.split(' ') for line in text.split('\n') if line]
 def mount_name(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
 def mount_table(text=None):
+    outside=host_mounts() if text is None else []
     try:lines=mount_lines(text)
     except OSError:raise ValueError('Cannot inspect Linux mount tables; capture is blocked')
     result=[]
@@ -131,7 +132,7 @@ def mount_table(text=None):
             result.append({'id':fields[0],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
         except (ValueError,IndexError):raise ValueError('Malformed Linux mount table; capture is blocked')
     if not result:raise ValueError('Empty Linux mount table; capture is blocked')
-    return result
+    return result+outside
 def mounts_at(path,table):
     return sorted({m['path'] for m in table for form in resolved(path) if within(m['path'],form)})
 def local_only(path,table):

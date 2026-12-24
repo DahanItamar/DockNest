@@ -19,6 +19,7 @@ export function connect(server,{keepaliveInterval=10000,keepaliveCountMax=10,rea
       privateKey:open(server.private_key),hostHash:'sha256',hostVerifier:hash=>{const ok=hash.toLowerCase()===server.host_key.toLowerCase();hostKey[ok?'hostKeyVerified':'hostKeyRejected']=true;return ok;},readyTimeout,keepaliveInterval,keepaliveCountMax});
   });
 }
+const sent=(request,options)=>options.hostFolders?{...request,hostFolders:options.hostFolders}:request;
 export async function withRuntime(server,request,options){
  if(identityFor(server).runtime!=='container')return options;
  const [{prepareRuntime},{sshRunner}]=await Promise.all([import('./nas/runtime-prepare.js'),import('./nas/service.js')]);
@@ -45,7 +46,7 @@ export async function remote(server, request, onStage=()=>{}, onDiagnostic=()=>{
     stream.stderr.on('data',()=>{});
     stream.once('error',reject);
     stream.once('close',code=>{void auditSudo(server,prepared,code===0&&result?'ok':'failed');return code===0&&result?resolve(result):reject(Object.assign(new Error(remoteError||'Remote helper failed; inspect recovery status before retrying'),{remoteReported:!!remoteError,exitCode:Number.isInteger(code)?code:null,...(remoteCode?{helperCode:remoteCode}:{})}));});
-    const payload=encoded+'\n'+JSON.stringify(request)+'\n';
+    const payload=encoded+'\n'+JSON.stringify(sent(request,options))+'\n';
     if(options.keepStdinOpen)stream.write(payload);else stream.end(payload);
    },options.signal);
   });
@@ -95,7 +96,7 @@ export async function remoteCaptureStream(server,request,output,onStage=()=>{},o
     if(!transportError&&code===0&&result?.streamed&&result.manifest?.complete)return resolve(result);
     reject(Object.assign(new Error(remoteError||'Direct capture failed; inspect recovery status before retrying'),{remoteReported:!!remoteError}));
    });
-   stream.end(encoded+'\n'+JSON.stringify({...request,operation:'capture-stream'})+'\n');
+   stream.end(encoded+'\n'+JSON.stringify(sent({...request,operation:'capture-stream'},options))+'\n');
   }));
  } finally {client.end();}
 }

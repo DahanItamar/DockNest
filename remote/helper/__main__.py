@@ -5,7 +5,7 @@ from .common import (
 from .keys import (
     key_context, key_scan, key_scan_operation, settled_key_scan)
 from .folders import (
-    list_folders)
+    list_folders, use_host_folders)
 from .backup import (
     backup_plan, capture, public_plan, readiness)
 from .incremental import (
@@ -120,7 +120,7 @@ def main(req):
         SNAPSHOT_FILTER='label=docknest.launch='+req['launchId'];watch_stdin()
     op=req['operation']
     refuse_foreign_runtime(req)
-    RUNTIME=request_runtime(req)
+    RUNTIME=request_runtime(req);use_host_folders(req)
     CAPTURE_DIAGNOSTICS=op in ['capture','capture-stream'] and bool(req.get('diagnostics'))
     if op in ('capture-stream','stage-read'):EVENT_STREAM=sys.stderr
     if op=='readiness':emit(result={**readiness(req['config']),**readiness_keys(req)})
