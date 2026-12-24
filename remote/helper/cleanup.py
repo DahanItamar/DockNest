@@ -8,8 +8,10 @@ from .runtime import (
     RUNTIME_DATA_BASE, RuntimeRefused, remove_rootless_data_root, runtime_is_default)
 from .staging import (
     JOB_DIRECTORY, job_folder_finished)
+from .paths import (
+    mounts_at, volume_folder)
 from .move import (
-    MOVES_ROOT)
+    MOVES_ROOT, read_mounts)
 from .restore_test import (
     RESTORE_ROOT, RESTORE_TESTS_ROOT)
 # </build:header>
@@ -86,10 +88,10 @@ def journal_strings(value,into):
         for item in value.values():journal_strings(item,into)
     elif isinstance(value,list):
         for item in value:journal_strings(item,into)
-def read_journal(path,into):
+def read_journal(path,into,key=None):
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size>CLEANUP_JOURNAL_BYTES:return
-        journal_strings(json.loads(path.read_text()),into)
+        found=json.loads(path.read_text());journal_strings(found if key is None else found.get(key) if isinstance(found,dict) else None,into)
     except (OSError,ValueError):pass
 def cleanup_journals():
     found={'move':set(),'oldCopy':set(),'restoreTest':set()}
@@ -101,7 +103,8 @@ def cleanup_journals():
             read_journal(folder/'resources.json',found[kind])
             read_journal(folder/'state.json',found[kind])
             if kind=='move':
-                for name in ['retired.json','retired.pending','stopped.json','stopped.pending']:read_journal(folder/name,found['oldCopy'])
+                for name in ['retired.json','retired.pending','stopped.json','stopped.pending','removing.json']:read_journal(folder/name,found['oldCopy'])
+                read_journal(folder/'removed.json',found['oldCopy'],'keptVolumes')
     return found
 def cleanup_activity(roots,now):
     images=set();active=None
@@ -151,6 +154,10 @@ def build_cache_facts(now):
             if row.get('Type')=='Build Cache':return cleanup_size(row.get('Reclaimable'))
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError):pass
     return None
+def volume_mounts(v,table):
+    if table is None:return 'mountsUnknown'
+    try:return 'mounted' if mounts_at(volume_folder(v),table) else None
+    except ValueError:return 'mountsUnknown'
 def cleanup_facts(protect,now=None):
     now=time.time() if now is None else now
     ids=docker_lines('ps','-aq','--no-trunc')
@@ -161,7 +168,7 @@ def cleanup_facts(protect,now=None):
     volumes=docker_json('volume','inspect',*names) if names else []
     build=build_cache_facts(now) if image_store()=='classic' else None
     snapshots,active=cleanup_activity(protect['stagingRoots'],now)
-    return {'containers':containers,'images':images,'volumes':volumes,'buildCacheBytes':build,'snapshotImages':snapshots,'journals':cleanup_journals(),'active':active,'now':now}
+    return {'containers':containers,'images':images,'volumes':volumes,'buildCacheBytes':build,'snapshotImages':snapshots,'journals':cleanup_journals(),'active':active,'now':now,'mounts':read_mounts() if volumes else None}
 
 def container_refs(c):
     cid=c.get('Id','');name=(c.get('Name') or '').lstrip('/')
@@ -224,7 +231,7 @@ def cleanup_classify(facts,protect):
         elif name in journals['restoreTest']:reason='restoreTest'
         elif not CLEANUP_ANONYMOUS.fullmatch(name):reason='named'
         elif fresh(v.get('CreatedAt')):reason='tooNew'
-        else:reason=None
+        else:reason=volume_mounts(v,facts.get('mounts'))
         add('volumes',{'id':name,'name':name[:12] if CLEANUP_ANONYMOUS.fullmatch(name) else name,'bytes':v.get('bytes'),'mountpoint':v.get('Mountpoint'),'fingerprint':cleanup_digest(name,v.get('CreatedAt'))},reason)
     if facts.get('buildCacheBytes'):
         eligible.append({'kind':'buildCache','id':'build-cache','name':'Unused build cache','bytes':facts['buildCacheBytes'],'fingerprint':'build-cache'})
@@ -293,7 +300,7 @@ def still_eligible(item):
             return not i.get('RepoTags') and not own_labels((i.get('Config') or {}).get('Labels')) and not docker_lines('ps','-aq','--no-trunc','--filter','ancestor='+ref) and cleanup_digest(i.get('Id'),i.get('Created'))==item['fingerprint']
         if kind=='volumes':
             v=docker_json('volume','inspect',ref)[0]
-            return CLEANUP_ANONYMOUS.fullmatch(v.get('Name',''))is not None and not own_labels(v.get('Labels')) and not docker_lines('ps','-aq','--no-trunc','--filter','volume='+ref) and cleanup_digest(v.get('Name'),v.get('CreatedAt'))==item['fingerprint']
+            return CLEANUP_ANONYMOUS.fullmatch(v.get('Name',''))is not None and not own_labels(v.get('Labels')) and not docker_lines('ps','-aq','--no-trunc','--filter','volume='+ref) and cleanup_digest(v.get('Name'),v.get('CreatedAt'))==item['fingerprint'] and volume_mounts(v,read_mounts()) is None
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError,IndexError,TypeError):return False
     return False
 def journal_protects(item,journals):

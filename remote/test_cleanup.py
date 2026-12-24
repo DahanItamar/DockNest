@@ -18,7 +18,8 @@ def image(iid,labels=None,created=OLD):return {'Id':iid,'RepoTags':[],'Created':
 def volume(name,labels=None,created=OLD):return {'Name':name,'Labels':labels or {},'CreatedAt':created,'Mountpoint':'/nonexistent/'+name}
 def facts(containers=(),images=(),volumes=(),snapshots=(),journals=None,build=None,active=None):
     j={'move':set(),'oldCopy':set(),'restoreTest':set()};j.update(journals or {})
-    return {'containers':list(containers),'images':list(images),'volumes':list(volumes),'buildCacheBytes':build,'snapshotImages':set(snapshots),'journals':j,'active':active,'now':NOW}
+    return {'containers':list(containers),'images':list(images),'volumes':list(volumes),'buildCacheBytes':build,'snapshotImages':set(snapshots),'journals':j,'active':active,'now':NOW,'mounts':[DISK]}
+DISK={'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}
 def protect(containers=(),volumes=(),projects=()):return {'containers':set(containers),'volumes':set(volumes),'projects':set(projects),'stagingRoots':['/var/lib/docknest'],'minAge':3600}
 def split(f,p):
     eligible,kept=helper.cleanup_classify(f,p)
@@ -155,7 +156,8 @@ class Clean(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();root=pathlib.Path(self.tmp.name)
         self.patches=[patch('helper.MOVES_ROOT',root/'moves'),patch('helper.RESTORE_TESTS_ROOT',root/'tests'),patch('helper.RESTORE_ROOT',root/'restore'),
-            patch('helper.CLEANUP_LOCK',root/'cleanup.lock'),patch('helper.CLEANUP_DEFAULT_STAGING',str(root/'staging')),patch('helper.time.time',return_value=NOW)]
+            patch('helper.CLEANUP_LOCK',root/'cleanup.lock'),patch('helper.CLEANUP_DEFAULT_STAGING',str(root/'staging')),patch('helper.time.time',return_value=NOW),patch('helper.mount_table',side_effect=lambda *_:self.table())]
+        self.mounts=[DISK]
         try:import fcntl  # noqa: F401  (Linux servers; the lock is faked where it does not exist)
         except ImportError:self.patches.append(patch('helper.cleanup_lock',return_value=io.StringIO()))
         for p in self.patches:p.start()
@@ -163,6 +165,9 @@ class Clean(unittest.TestCase):
     def tearDown(self):
         for p in self.patches:p.stop()
         self.tmp.cleanup()
+    def table(self):
+        if self.mounts is None:raise ValueError('unreadable')
+        return self.mounts
     def run_op(self,fn,req,fake,builder=b'Total reclaimed space: 2MB\n'):
         events=io.StringIO()
         def run(args,timeout=3600,**_):
@@ -224,6 +229,25 @@ class Clean(unittest.TestCase):
         move=self.root/'moves'/'m1';move.mkdir(parents=True);(move/'retired.json').write_text(json.dumps({'containers':[{'id':'c1'}]}))
         done=self.run_op(helper.cleanup_apply,{'items':items},fake)
         self.assertEqual(done['results'][0]['reason'],'oldCopy');self.assertIn('c1',fake.containers)
+    def test_a_volume_with_other_storage_mounted_inside_is_never_offered_or_removed(self):
+        inside=[DISK,{**DISK,'id':'2','path':'/nonexistent/'+ANON+'/media','filesystem':'nfs4','device':'0:50'}]
+        for title,mounts,reason in [('mounted inside',inside,'mounted'),('unreadable table',None,'mountsUnknown')]:
+            with self.subTest(title):
+                fake=FakeDocker(volumes=[volume(ANON),volume(ANON2)]);self.mounts=[DISK];items=[i for i in self.scan(fake)['items'] if i['kind']=='volumes'];self.assertEqual(len(items),2)
+                self.mounts=mounts;done=self.run_op(helper.cleanup_apply,{'items':items},fake);self.assertIn(ANON,fake.volumes);self.assertEqual(ANON2 in fake.volumes,mounts is None)
+                self.assertEqual({r['id']:r.get('reason') for r in done['results']}[ANON],reason)
+                scan=self.scan(fake);self.assertNotIn(ANON,[i['id'] for i in scan['items']]);self.assertEqual({i['id']:i['reason'] for i in scan['protected']}[ANON],reason)
+    def test_storage_mounted_after_the_check_stops_the_removal_of_a_volume(self):
+        fake=FakeDocker(volumes=[volume(ANON)]);items=[i for i in self.scan(fake)['items'] if i['kind']=='volumes'];tables=[[DISK],[DISK,{**DISK,'path':'/nonexistent/'+ANON+'/media'}]]
+        self.table=lambda:tables.pop(0) if len(tables)>1 else tables[0]
+        done=self.run_op(helper.cleanup_apply,{'items':items},fake);self.assertIn(ANON,fake.volumes);self.assertEqual((done['results'][0]['status'],done['results'][0]['reason']),('skipped','changed'))
+    def test_volumes_of_an_old_copy_that_are_being_removed_or_were_kept_are_protected(self):
+        kept,gone='c'*64,'d'*64;names=[ANON,ANON2,kept,gone]
+        fake=FakeDocker(volumes=[volume(name) for name in names]);items=[i for i in self.scan(fake)['items'] if i['kind']=='volumes'];self.assertEqual(len(items),4)
+        for move,name,record in [('m1','removing.json',{'volumes':[ANON],'binds':[],'removed':{'volumes':[],'paths':[]}}),('m2','retired.json',{'containers':[],'volumes':[ANON2]}),('m3','removed.json',{'volumes':[gone],'keptVolumes':[kept]})]:
+            folder=self.root/'moves'/move;folder.mkdir(parents=True);(folder/name).write_text(json.dumps(record))
+        self.assertEqual({i['id']:i['reason'] for i in self.scan(fake)['protected']},{ANON:'move',ANON2:'move',kept:'move'})
+        done=self.run_op(helper.cleanup_apply,{'items':items},fake);self.assertEqual(set(fake.volumes),{ANON,ANON2,kept});self.assertEqual({r['id']:r['status'] for r in done['results']}[gone],'removed')
     def test_items_not_in_the_preview_shape_are_refused(self):
         fake=FakeDocker()
         for bad in [[],[{'kind':'networks','id':'x','fingerprint':'f'}],[{'kind':'containers','id':'$(rm)','fingerprint':'f'}],[{'kind':'images','id':'x'}]]:
