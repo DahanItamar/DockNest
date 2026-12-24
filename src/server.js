@@ -334,11 +334,13 @@ app.get('/api/servers/:id/project-files', requireAdmin, async (req,res)=>{
   res.json(await browseProjectFiles(getServer(req.params.id),containerNames(req.query.containers),directory));
 });
 app.get('/api/servers/:id/describe-containers', async (req, res) => res.json(await describeContainers(getServer(req.params.id), containerNames(req.query.containers))));
+const askedRuntime = z.string().max(300).transform((value, context) => { try { return JSON.parse(value); } catch { context.addIssue({ code: 'custom', message: 'The container engine is not valid.' }); return z.NEVER; } }).pipe(runtimeSchema);
 app.get('/api/servers/:id/folders', async (req, res) => {
-  const server = getServer(req.params.id), containers = containerNames(req.query.containers), siteId = z.uuid().optional().parse(req.query.siteId);
+  const server = getServer(req.params.id), containers = containerNames(req.query.containers), siteId = z.uuid().optional().parse(req.query.siteId), asked = askedRuntime.optional().parse(req.query.runtime);
   const site = siteId ? getSite(siteId) : null;
   if (site && site.server_id !== server.id) return res.status(404).json({ error: 'This app is on another server.' });
-  const saved = site?.config ?? {}, { composeFiles = [], configFiles = [], services = [], mountExclusions = [], runtime } = saved;
+  const saved = site?.config ?? {}, { composeFiles = [], configFiles = [], services = [], mountExclusions = [] } = saved, runtime = asked ?? saved.runtime;
+  if (asked) { const problem = runtimeProblem(asked, server, site ? saved : undefined); if (problem) return res.status(400).json({ error: problem }); }
   res.json(await listFolders(server, containers, { composeFiles, configFiles, services, mountExclusions, ...(runtime ? { runtime } : {}) }));
 });
 function normalizedSite(data, siteId) {

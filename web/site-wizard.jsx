@@ -110,7 +110,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
  },[containers,primary,additional,loading]);
  const [folderPicks,setFolderPicks]=useState({}),[removedChoices,setRemovedChoices]=useState([]);
  useEffect(()=>{setFolderPicks({});setRemovedChoices([]);},[serverId]);
- const folderList=useFolders({api,serverId,containers:isStatic?[]:selected,siteId:initialSite&&serverId===savedServer?initialSite.id:'',enabled:step!=='select',onSessionExpired});
+ const folderList=useFolders({api,serverId,containers:isStatic?[]:selected,siteId:initialSite&&serverId===savedServer?initialSite.id:'',runtime:runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))).runtime,enabled:step!=='select',onSessionExpired});
  const savedChoices=savedExclusions(initialSite?.config),folderItems=folderRows(folderList.folders,savedChoices,folderPicks);
  const exclusions=folderList.status==='ready'?buildExclusions(savedChoices,folderItems,removedChoices):{list:savedChoices,changed:false};
  const leftOut=isStatic?[]:reviewList(exclusions.list,folderItems);

@@ -103,6 +103,20 @@ test('the folder list asks the server about the chosen containers, with the save
   assert.equal(requests.length, before, 'a refused request never reaches the server');
 });
 
+test('the folder list of an app in Podman or a rootless engine is read from that engine only', async () => {
+  answer = () => ({ folders: [] });
+  const podman = { engine: 'podman', rootless: true, user: 'app', uid: 1001 }, route = runtime => `/servers/${host}/folders?containers=player&runtime=${encodeURIComponent(typeof runtime === 'string' ? runtime : JSON.stringify(runtime))}`;
+  const ready = { engines: [{ ...podman, version: '5.4.0', cgroupDelegated: true }] };
+  const before = requests.length;
+  for (const wrong of ['', 'podman', '{', { engine: 'lxc', rootless: false }, { ...podman, user: '../root' }]) assert.equal((await call('GET', route(wrong))).status, 400, JSON.stringify(wrong));
+  assert.equal((await call('GET', route(podman))).status, 400, 'an engine that was not found on the server is refused');
+  assert.equal(requests.length, before);
+  db.prepare('UPDATE servers SET capabilities=? WHERE id=?').run(JSON.stringify(ready), host);
+  const found = await call('GET', route(podman)); assert.equal(found.status, 200, JSON.stringify(found.body));
+  assert.deepEqual(requests.at(-1).config.runtime, podman);
+  db.prepare('UPDATE servers SET capabilities=NULL WHERE id=?').run(host);
+});
+
 const savedBackup = excludedPaths => {
   const siteId = randomUUID(), jobId = randomUUID(), backupId = randomUUID(), manifest = { formatVersion: 1, complete: true, architecture: 'x86_64', containers: [{ id: 'c1', name: '/player', image: 'player:1', mounts: [{ type: 'bind', destination: '/media' }] }], ...(excludedPaths ? { excludedPaths } : {}) };
   db.prepare('INSERT INTO sites VALUES (?,?,?,?,?)').run(siteId, host, 'Player', '{"containers":["player"]}', now());
