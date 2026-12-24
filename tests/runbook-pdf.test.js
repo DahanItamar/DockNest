@@ -141,3 +141,15 @@ test('limits: more than 2,000 pages is refused', () => {
   assert.throws(() => renderPdf(Array.from({ length: 2001 }, () => ({ type: 'pageBreak' })), { title: 'Recovery Guide', createdAt }), error => error.status === 413);
   assert.throws(() => renderPdf([{ type: 'script' }], { title: 'Recovery Guide', createdAt }), /Unknown Recovery Guide block/);
 });
+
+test('text to paste stays on one page when it fits on one, wherever it starts', () => {
+  const pasted = JSON.stringify({ externalReadOnly: Array.from({ length: 12 }, (_, index) => ({ capturedPath: `/srv/app/${index}`, source: `/mnt/${index}` })) }, null, 1).split('\n').map(line => line.trim()).join('\n');
+  for (let filler = 0; filler < 50; filler++) {
+    const lines = readLines(renderPdf([...Array.from({ length: filler }, () => ({ type: 'paragraph', text: 'Filler.' })), { type: 'list', items: [{ text: 'Paste this.', command: pasted, wrap: true }] }], { title: 'Recovery Guide', header: 'Recovery Guide', createdAt }));
+    const from = lines.findIndex(line => line.text.trim() === '{'), box = lines.slice(from, from + pasted.split('\n').length);
+    assert.equal(new Set(box.map(line => line.page)).size, 1, `after ${filler} lines`);
+    assert.equal(JSON.parse(box.map(line => line.text).join('\n')).externalReadOnly.length, 12);
+  }
+  const tall = 'line\n'.repeat(200) + 'end';
+  assert.ok(new Set(readLines(renderPdf([{ type: 'list', items: [{ text: 'Paste this.', command: tall, wrap: true }] }], { title: 'Recovery Guide', createdAt })).map(line => line.page)).size > 1, 'a box taller than a page still prints');
+});

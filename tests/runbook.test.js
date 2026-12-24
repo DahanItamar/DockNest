@@ -343,6 +343,8 @@ test('storage the backup leaves out is named before the app is started', async (
   const long = ['/srv/docker/volumes/family-photos/library/originals-2019-to-2026/raw', '/srv/docker/volumes/family-photos/library/thumbnails'], whole = await mapping(long);
   assert.deepEqual(JSON.parse(whole.lines.join('\n')), { externalReadOnly: long.map((capturedPath, index) => ({ capturedPath, source: place(siteId).replace(/1$/, index + 1) })) }, 'the text of the PDF can be pasted');
   assert.doesNotMatch(whole.text, /join/);
+  const joined = async path => JSON.parse((await mapping([path])).lines.join('')).externalReadOnly[0].capturedPath;
+  for (const path of ['/srv/תמונות/משפחה', '/srv/עסק 2026/קבצים (חדש)/media', '/srv/фото/été', '/srv/תמונות של המשפחה/כל הקבצים מהשנים האחרונות/מקור', '/srv/two words/' + 'long folder name/'.repeat(12) + 'media']) assert.equal(await joined(path), path, 'the path comes back whole from the text of the PDF');
   const wider = await mapping(['/srv/' + 'long-folder-name/'.repeat(12) + 'media']);
   assert.match(wider.text, /If the PDF shows a path on more than one line, join it again without spaces\.$/);
   save({ excludedPaths: [required, cache] });
@@ -390,11 +392,22 @@ test('a locked app: the steps with DockNest start with the review it needs', asy
   const steps = (await pageOf(siteId)).restore.steps;
   assert.equal(steps[2], 'Choose Review recovery and finish it. DockNest refuses to restore or back up this app until then. The review needs the server to answer. If the server is gone for good, skip the review: an administrator opens the menu of the backup named below and chooses Restore to another server. If DockNest refuses that too, use the steps without DockNest below.');
   assert.ok(steps.findIndex(text => text.startsWith('Choose Restore')) > 2);
+  assert.equal((await pageOf(siteId)).down.at(-1), 'This app needs recovery. If its server is gone for good, an administrator opens the menu of a backup under Backups and chooses Restore to another server.');
   assert.match((await pageOf(siteId, { include: { commands: false } })).restore.steps[2], /If DockNest refuses that too, use the expert guide below\.$/);
   db.prepare("UPDATE jobs SET type='restore' WHERE site_id=? AND status='recovery_required'").run(siteId);
   assert.match((await pageOf(siteId)).restore.steps[2], /The review needs the server to answer\. If it does not, use the steps without DockNest below\.$/, 'an interrupted restore cannot be restored elsewhere');
+  const offered = async () => (await pageOf(siteId)).down.some(text => text.includes('another server'));
+  assert.equal(await offered(), false, 'DockNest does not offer it for a restore that stopped');
+  db.prepare("UPDATE jobs SET type='backup',details=? WHERE site_id=? AND status='recovery_required'").run(JSON.stringify({ moveId: id() }), siteId);
+  assert.equal(await offered(), false, 'nor for a backup that belongs to a move');
   db.prepare("UPDATE jobs SET status='failed' WHERE site_id=? AND status='recovery_required'").run(siteId);
   assert.ok(!(await pageOf(siteId)).restore.steps.some(text => text.includes('Review recovery')));
+  assert.equal(await offered(), false, 'nor for an app that is not locked');
+  assert.equal((await pageOf(siteId)).down.at(-1), 'If the server is lost, restore the app on a new server with the steps below.');
+  db.prepare('UPDATE backups SET verified=0 WHERE site_id=?').run(siteId);
+  assert.equal((await pageOf(siteId)).down.at(-1), 'None of its backups can be used now. If the server is lost, this guide cannot bring the app back.');
+  db.prepare('DELETE FROM backups WHERE site_id=?').run(siteId);
+  assert.equal((await pageOf(siteId)).down.at(-1), 'There is no backup of it yet. If the server is lost, this guide cannot bring the app back.');
   retire(siteId);
 });
 
@@ -546,6 +559,15 @@ test('the guide says where the backups it uses are, whatever the default storage
   db.prepare('UPDATE backups SET verified=0 WHERE id=?').run(one.backupId);
   told = tell([atlas, beta]);
   assert.deepEqual([told.holds['Cloud S3'], told.next['Cloud S3'], told.holds['Second storage'], told.fetch[0]], [[], 'New backups of Atlas go here.', ['the off-site copy of Atlas'], 'Make a private folder for this app and download its backup from Second storage into it.'], 'only the copy can be used');
+  const spare = secondTarget(), leaving = targetId => db.prepare("UPDATE backup_copies SET delete_state='pending' WHERE backup_id=? AND target_id=?").run(one.backupId, targetId), place = targetId => buildGuide(loadInventory(), { version: '3.0.0', appIds: [atlas] }).fleet.storage[loadInventory().storage.findIndex(item => item.id === targetId)].holds;
+  copyOf(one.backupId, spare); leaving(spare);
+  assert.deepEqual([place(vault), place(spare)], [['the off-site copies'], []], 'a spare copy that is being deleted is not promised');
+  db.prepare('DELETE FROM backup_copies WHERE target_id=?').run(spare); db.prepare('DELETE FROM storage_targets WHERE id=?').run(spare); leaving(vault);
+  told = tell([atlas]);
+  assert.deepEqual([told.fetch[0], told.holds['Second storage']], ['Make a private folder for this app and download its backup from Second storage into it.', ['the off-site copies']], 'the file the guide uses is always counted');
+  const keys = () => buildGuide(loadInventory(), { version: '3.0.0', appIds: [atlas] }).apps[0].restore.independent[0].text;
+  assert.equal(keys(), 'Check the key of the storage server for Second storage against the one DockNest pinned. Nothing is sent before it matches.', 'two SFTP storages');
+  assert.equal(buildGuide({ ...loadInventory(), storage: loadInventory().storage.filter(item => item.id === vault) }, { version: '3.0.0', appIds: [atlas] }).apps[0].restore.independent[0].text, "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.");
   const three = backup(beta, kind, '2026-11-21T03:00:00.000Z');
   chained(two, three, 'chain-beta'); move(three, 's3', cloud); main(beta, cloud); copyOf(two.backupId, vault);
   told = tell([beta]);

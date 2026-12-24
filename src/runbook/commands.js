@@ -148,7 +148,7 @@ export function trustCommand(storage, reveal) {
   if (storage.mode !== 'sftp') return null;
   return [command('mkdir', '-p', '-m', '0700', '/root/.ssh'), command('docker', 'run', '--rm', '-v', '/root/.ssh:/root/.ssh', '--entrypoint', 'sh', KEYSCAN_IMAGE, '-c', raw(`'${KEYSCAN}'`), 'sh', reveal.address(storage.host), String(reveal.address(storage.port, PLACEHOLDERS.storagePort)), storage.hostKey)].join('\n');
 }
-export const trusted = (storage, reveal) => (storage.mode === 'sftp' ? [{ text: "Check the storage server's key against the one DockNest pinned. Nothing is sent before it matches.", command: trustCommand(storage, reveal) }] : []);
+export const trusted = (storage, reveal) => (storage.mode === 'sftp' ? [{ text: `${storage.oneOfSeveral ? `Check the key of the storage server for ${storage.name}` : "Check the storage server's key"} against the one DockNest pinned. Nothing is sent before it matches.`, command: trustCommand(storage, reveal) }] : []);
 export const storageCheckCommand = (storage, reveal) => fetchCommand(storage, storage.mode === 's3' ? { query: '?list-type=2&max-keys=20' } : { path: backupRoot(storage.root) + (storage.mode === 'folder' ? '' : '/') }, null, reveal);
 
 const RCLONE_FILES = '/root/rclone-download', RCLONE_NAME = `rclone-v${RCLONE_VERSION}-linux-`;

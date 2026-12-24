@@ -5,7 +5,7 @@ import {ExportDialog} from './ExportDialog.jsx';
 import {loadError} from './client.js';
 import './recovery-guide.css';
 
-const Steps=({items})=><ol className="rb-steps">{items.map((item,i)=><li key={i}><span>{item.text??item}{item.command&&<pre className="rg-cmd"><code>{item.command}</code></pre>}</span></li>)}</ol>;
+const Steps=({items})=><ol className="rb-steps">{items.map((item,i)=><li key={i}><span>{item.text??item}{item.command&&<pre className="rg-cmd" tabIndex={0} aria-label="Command"><code>{item.command}</code></pre>}</span></li>)}</ol>;
 const Table=({head,rows})=><div className="data-table-wrap rg-table"><table className="data-table"><thead><tr>{head.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-label={head[j]}>{cell}</td>)}</tr>)}</tbody></table></div>;
 const testState=text=>/^Passed/.test(text)?'success':/^(Failed|Could not)/.test(text)?'failed':'queued';
 const when=iso=>{const d=new Date(iso);return Number.isNaN(d.getTime())?'an unknown date':d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})};
@@ -41,7 +41,7 @@ function AppPage({app}){
  return <>
   <section><h2>What {app.name} is</h2><p>{app.about}</p></section>
   {app.note&&<section><h2>Notes from your team</h2>{app.note.reviewDue&&<p><StatusLabel state="needs-review">Needs review</StatusLabel> The review date, {app.note.reviewBy}, has passed.</p>}<p className="rg-note" dir="auto">{app.note.text}</p>{app.note.reviewBy&&!app.note.reviewDue&&<p>Review by {app.note.reviewBy}.</p>}</section>}
-  <section><h2>How to tell it is working</h2><Steps items={app.works.steps}/>{app.works.command&&<pre className="rg-cmd"><code>{app.works.command}</code></pre>}</section>
+  <section><h2>How to tell it is working</h2><Steps items={app.works.steps}/>{app.works.command&&<pre className="rg-cmd" tabIndex={0} aria-label="Command"><code>{app.works.command}</code></pre>}</section>
   <section><h2>If it is down</h2><Steps items={app.down}/></section>
   <section><h2>Restore it from a backup</h2><Steps items={app.restore.steps}/>{app.restore.note&&<p>{app.restore.note}</p>}
    {app.restore.independent&&<><h3 className="rb-sub rg-gap">Without DockNest</h3><p>For someone who knows Linux. <a href={app.restore.expertGuide} target="_blank" rel="noreferrer">Read the full expert guide.</a></p><Steps items={app.restore.independent.map(item=>item.text?item:{text:String(item)})}/></>}</section>
