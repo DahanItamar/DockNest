@@ -87,10 +87,22 @@ try{
   c=await open({sites:[gallery({mountExclusions:stored,mountExclusionsConfirmed:confirmed})],folders:()=>({folders:listed})});await startEdit(c);
   await c.choice(media.source).waitFor();assert.equal(await c.choice(media.source).inputValue(),'external');
   assert.match(c.folderRequests.at(-1),/siteId=gallery/);
-  assert.equal(await c.choice(config.source).count(),0,'a folder with parts left out stays included');
+  assert.equal(await c.choice(config.source).inputValue(),'include','a folder with parts left out stays included until the person picks');
   await toReview(c);sent=await save(c,'Save configuration');
   assert.deepEqual(sent.mountExclusions,stored);assert.equal(sent.mountExclusionsConfirmed,confirmed);await c.done();
  }
+
+ c=await open({sites:[gallery({mountExclusions:[child],mountExclusionsConfirmed:false})],folders:()=>({folders:[{...config,excludedInside:[child.path]},media]})});await startEdit(c);
+ await c.dialog.getByText('Parts inside are left out',{exact:true}).waitFor();await c.choice(media.source).selectOption('external');await toReview(c);
+ const parts=c.dialog.getByRole('checkbox',{name:/The parts inside folders in this list/});await parts.waitFor();assert.equal(await parts.isChecked(),false);
+ await confirmReview(c);await c.button('Save configuration').click();assert.equal(c.saved.length,0,'older parts need a confirmation of their own');
+ await parts.check();await c.button('Save configuration').click();await c.dialog.waitFor({state:'hidden'});
+ assert.deepEqual([c.saved[0].config.mountExclusions,c.saved[0].config.mountExclusionsConfirmed],[[child,entry(media,'external','Kept on its own storage')],true]);await c.done();
+
+ c=await open({sites:[gallery({mountExclusions:[child],mountExclusionsConfirmed:false})],folders:()=>({folders:[{...config,excludedInside:[child.path]},cache]})});await startEdit(c);
+ await c.choice(config.source).selectOption('external');await c.dialog.getByText('Replaces the parts left out inside',{exact:true}).waitFor();await c.shot('02-folders-replace');
+ await toReview(c);assert.equal(await c.dialog.getByRole('checkbox',{name:/The parts inside folders in this list/}).count(),0);
+ sent=await save(c,'Save configuration');assert.deepEqual([sent.mountExclusions,sent.mountExclusionsConfirmed],[[entry(config,'external','Kept on its own storage')],true]);await c.done();
 
  const moved={...media,filesystem:'cifs',choice:'external',confirm:{filesystem:'cifs',destinations:media.confirm.destinations},changed:'The folder /mnt/demo/media changed after you chose External storage for it.'};
  for(const again of [false,true]){
