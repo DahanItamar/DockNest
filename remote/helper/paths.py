@@ -129,6 +129,19 @@ def mount_table(text=None):
         except (ValueError,IndexError):raise ValueError('Malformed Linux mount table; capture is blocked')
     if not result:raise ValueError('Empty Linux mount table; capture is blocked')
     return result
+def mounts_at(path,table):
+    return sorted({m['path'] for m in table for form in resolved(path) if within(m['path'],form)})
+def mounts_inside(path,table):
+    return [mount for mount in mounts_at(path,table) if mount not in resolved(path)]
+def local_only(path,table):
+    covering=[m for m in reversed(table) if within(path,m['path'])];above=[m for m in covering if m['path']!='/'] or covering
+    if not above or any(m['filesystem'] not in LOCAL_FILESYSTEMS for m in above):return False
+    mount=max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
+    return not any(m is not mount and m['device']==mount['device'] and within(m['root'],inner) for m in table)
+def volume_folder(record):
+    if not record.get('Mountpoint'):raise ValueError('The volume has no folder on this server')
+    path=lexical(record['Mountpoint'])
+    return posixpath.dirname(path) if posixpath.basename(path)=='_data' else path
 
 def classify_source(source,table=None,excluded=()):
     table=mount_table() if table is None else table

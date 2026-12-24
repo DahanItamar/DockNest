@@ -51,7 +51,9 @@ it. It never deletes your data by itself.
   where it can work without the name. A copy that is missing does not use up the name, but once the old server answers again nothing starts on it.
 - After 7 days DockNest asks **Remove old copy?**. It never removes anything by itself. Removing deletes the stopped
   old containers; their data folders and volumes stay unless you tick **Also delete the old data** (data still used by
-  another container is always kept). You type the app name to confirm.
+  another container is always kept). You type the app name to confirm. DockNest also keeps a folder or volume when it is
+  on network storage, when other storage is mounted on it or inside it (a network share, a second disk, a bind mount), or
+  when it holds data that the backup left out, because that data was never moved. The move then names what stays.
 - If a step takes much longer than it should, DockNest stops it on the server, confirms it stopped, and shows **Try
   again** (and **Undo** before the switch). Until the server confirms, nothing else runs for that move.
 - Once the DNS switch has started, DockNest never undoes the move by itself: visitors may already be writing to the
@@ -377,7 +379,15 @@ Collapsed by default and pre-filled; most moves need no changes here.
   [restore-tests.md](restore-tests.md#hardened-apps).
 - Remove old copy with data deletes only read-write data folders and volumes of the old containers; never folders used
   by another container, served by nginx on that server or named in another DockNest app's settings (compared after
-  following symlinks), never a home folder itself (`/home/<user>` or any user's home), and never system paths. What was kept is listed in the step result (`kept`).
+  following symlinks), never a home folder itself (`/home/<user>` or any user's home), and never system paths. What was kept is listed in the step result (`kept`, `keptVolumes`).
+- The mount table of the server is read before the old containers are removed and again right before each deletion. A
+  folder or volume stays when a mount is on it or inside it in either reading, when it is not on a local filesystem, when
+  a part of it is also mounted somewhere else, when it holds or is inside a path of the backup exclusions, or when it holds an
+  `.ssh` or `.gnupg` folder (never copied). A volume also stays when its driver is not `local` or its options name a
+  device or type. When the table cannot be read, every folder and volume stays. A removal that failed halfway continues
+  with what is left and never deletes the same path twice.
+- Undo and Cancel remove nothing on the new server while other storage is mounted in the data of the copy: the move says
+  where, and Try again works after it is unmounted.
 - Move jobs use the statuses `move_queued` and `move_running`, so a release without moves never claims them.
 - Step time limits come from `src/moves/state.js` (for example 60 minutes for a deploy, 5 for the test). A backup step
   past its limit fails and the move undoes itself; a server step past its limit sets `needs_attention` because its

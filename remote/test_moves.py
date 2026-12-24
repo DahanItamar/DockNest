@@ -268,6 +268,7 @@ class ComposeOverrideTests(unittest.TestCase):
     def test_unknown_service_is_refused(self):
         with self.assertRaises(ValueError):helper.compose_override({'services':{}},MOVE,'test',fixture_manifest(),[],set(),[],'')
 
+LOCAL_DISK=[{'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}]
 class FakeDocker:
     def __init__(self,*containers,volumes=()):self.containers=list(containers);self.volumes=volumes;self.calls=[]
     def state(self,name):return next((c['state'],c['policy']) for c in self.containers if c['name']==name)
@@ -279,6 +280,7 @@ class FakeDocker:
             show=lambda c:re.sub(r'{{\.Label "([^"]+)"}}',lambda m:c['labels'].get(m[1],''),template).replace('{{.ID}}',c['id']).replace('{{.Names}}',c['name']).replace('{{.State}}',c['state'])
             return '\n'.join(show(c) for c in self.containers if all(c['labels'].get(k)==v for k,v in filters)).encode()
         if args[:2]==('volume','ls'):return '\n'.join(self.volumes).encode()
+        if args[:2]==('volume','inspect'):return json.dumps([{'Mountpoint':'/var/lib/docker/volumes/%s/_data'%args[2]}]).encode()
         if args[0]=='inspect':return json.dumps([{'Id':c['id'],'Mounts':c.get('mounts',[]),'Name':'/'+c['name'],'State':{'Running':c['state']=='running'},'HostConfig':{'RestartPolicy':{'Name':c['policy']}}} for c in self.containers if wanted(c)]).encode()
         for c in self.containers:
             if wanted(c) and args[0]=='stop' and not c.get('stubborn'):c['state']='exited'
@@ -515,7 +517,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             for prefix,value in docker_outputs:
                 if list(args[:len(prefix)])==prefix:return value(args) if callable(value) else value
             return b''
-        with patch('helper.MOVES_ROOT',pathlib.Path(temporary)),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',events),patch('helper.atomic_json',side_effect=lambda p,v:pathlib.Path(p).write_text(json.dumps(v))):
+        with patch('helper.MOVES_ROOT',pathlib.Path(temporary)),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',events),patch('helper.mount_table',return_value=LOCAL_DISK),patch('helper.atomic_json',side_effect=lambda p,v:pathlib.Path(p).write_text(json.dumps(v))):
             op(req)
         return calls,json.loads(events.getvalue().splitlines()[-1])['result']
     def test_stop_target_keeps_the_copy_and_records_policies_once(self):
@@ -629,9 +631,9 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             (d/'retired.json').write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'always'}]}))
             old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'volume','Name':'shop_data','Source':'/x'},{'Type':'volume','Name':'shared','Source':'/y'}]}]
             other=[{'Id':'z','Mounts':[{'Type':'volume','Name':'shared','Source':'/y'}]}]
-            outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b'z'),(['inspect','o1'],json.dumps(old).encode()),(['inspect','z'],json.dumps(other).encode())]
+            outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b'z'),(['inspect','o1'],json.dumps(old).encode()),(['inspect','z'],json.dumps(other).encode()),(['volume','ls'],b'shop_data'),(['volume','inspect'],json.dumps([{'Mountpoint':'/var/lib/docker/volumes/shop_data/_data'}]).encode())]
             calls,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,temporary)
-            self.assertEqual(result['volumes'],['shop_data']);self.assertNotIn(['volume','rm','shared'],calls)
+            self.assertEqual((result['volumes'],result['keptVolumes']),(['shop_data'],['shared']));self.assertNotIn(['volume','rm','shared'],calls)
     @unittest.skipUnless(os.name=='posix','Removes real folders')
     def test_remove_old_copy_deletes_only_read_write_data_not_used_elsewhere(self):
         with tempfile.TemporaryDirectory() as temporary:

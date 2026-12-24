@@ -50,7 +50,7 @@ DockNest also sets up the maintenance page for the new site. If that step fails,
 
 The first backup runs as the last launch step. DockNest creates a daily backup schedule and, when you selected a test server, a weekly restore-test schedule.
 
-For 24 hours, **Remove launch** is available from the launch. It removes what the launch created and archives the site. Backups are kept. It is not offered after the site was moved or while a job runs on it.
+For 24 hours, **Remove launch** is available from the launch. It removes what the launch created and archives the site. Backups are kept. A folder or volume with other storage mounted inside is not deleted: unmount it, then try again. It is not offered after the site was moved or while a job runs on it.
 
 If a step fails before the site is saved, DockNest removes everything that launch created. A failed cleanup is shown as needing attention so you can try again. A certificate failure is different: the saved site stays on HTTP and you can try the certificate step again.
 

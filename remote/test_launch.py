@@ -36,7 +36,7 @@ class Host:
         self.ports=kw.get('ports',[]);self.addresses=kw.get('addresses',['203.0.113.10']);self.keyscan=kw.get('keyscan','')
         self.containers=kw.get('containers',[]);self.gate=kw.get('gate');self.nogate=kw.get('nogate');self.on_call=kw.get('on_call')
         self.ss=kw.get('ss',{});self.proc=kw.get('proc',{})
-        self.labels={}
+        self.labels={};self.mounts=[{'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}]
     def site(self,slug='shop'):return self.sites/slug
     def start_journal(self,**extra):
         (self.launches/LID).mkdir(parents=True,exist_ok=True)
@@ -81,6 +81,7 @@ class Host:
             kind=words[1]+'s'
             if '--filter' in words:return out(stdout='\n'.join(self.existing.get('own_'+kind,[])).encode())
             return out(stdout='\n'.join(self.existing.get(kind,[])).encode())
+        if words[:3]==['docker','volume','inspect']:return out(stdout=('/var/lib/docker/volumes/%s/_data\n'%words[-1]).encode())
         if words[:3]==['docker','image','inspect']:
             image=words[-1]
             if image in self.images:return out(stdout=json.dumps({'docknest.launch':self.images[image]} if self.images[image] else {}).encode())
@@ -105,7 +106,7 @@ class Host:
             patch('helper.launch_root_user',return_value=None),patch('helper.socket.getaddrinfo',side_effect=self.getaddrinfo),
             patch('helper.os.path.expanduser',side_effect=lambda p:p.replace('~','/nonexistent-home')),            patch('helper.EVENT_STREAM',self.events),patch('helper.shutil.which',side_effect=self.which),
             patch('helper.tool_version',side_effect=lambda args:'29.0.0' if 'docker' in self.tools and ('buildx' not in args or 'buildx' in self.tools) else None),patch('helper.listening_ports',return_value=self.ports),
-            patch('helper.host_addresses',return_value=self.addresses),patch('helper.nginx_conf_dir',return_value=str(self.conf)),
+            patch('helper.mount_table',side_effect=lambda *_:self.mounts),patch('helper.host_addresses',return_value=self.addresses),patch('helper.nginx_conf_dir',return_value=str(self.conf)),
             patch('helper.process_running',return_value=False),patch('helper.os_release',return_value={'id':'ubuntu','versionId':'24.04'}),
             patch('helper.package_manager',return_value='apt'),patch('helper.time.sleep',side_effect=AssertionError('no sleeping')),
             patch('helper.inspect',side_effect=lambda ids:[c for c in self.containers if c['Id'] in ids]),
@@ -636,6 +637,14 @@ class TeardownTests(unittest.TestCase):
         self.assertIn({'kind':'image-not-ours','name':'shop-web'},result['left'])
         self.assertIn(['docker','volume','rm','shop_db'],argvs)
         self.assertTrue((host.launches/LID/'journal.json').is_file(),'the journal stays while anything is left')
+    def test_teardown_leaves_a_folder_or_volume_with_other_storage_inside(self):
+        host=self.launched();host.existing={'own_containers':['c1'],'own_volumes':['shop_db'],'own_networks':[]};media=host.site()/'media';media.mkdir();(media/'photo.jpg').write_text('only copy')
+        disk=host.mounts;share=lambda path:{**disk[0],'id':'2','path':path,'filesystem':'nfs4','device':'0:50'}
+        host.mounts=disk+[share(str(media).replace('\\','/')),share('/var/lib/docker/volumes/shop_db/_data')];host.calls=[];result=host.run('launch-teardown',keepBackup=True)
+        self.assertEqual((media/'photo.jpg').read_text(),'only copy');self.assertNotIn(['docker','volume','rm','shop_db'],[c['argv'] for c in host.calls])
+        self.assertEqual([item for item in result['left'] if item['kind'] in ('path','volume')],[{'kind':'volume','name':'shop_db'},{'kind':'path','name':str(host.site())}])
+        with patch('helper.mounts_at',side_effect=ValueError('unreadable')):self.assertTrue(host.run('launch-teardown',keepBackup=True)['left'])
+        self.assertTrue(media.exists());host.mounts=disk;host.run('launch-teardown',keepBackup=True);self.assertFalse(host.site().exists())
     def test_certbot_lineage_not_journalled_is_never_deleted(self):
         host=self.launched();j=host.journal();j['created']['certificates']=[];(host.launches/LID/'journal.json').write_text(json.dumps(j))
         host.calls=[];host.run('launch-teardown',keepBackup=True)

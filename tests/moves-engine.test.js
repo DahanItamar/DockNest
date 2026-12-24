@@ -74,7 +74,7 @@ moves.moveTransport.remote = async (server, request, options = {}) => {
     case 'move-resume-source': return { resumed: true, running: 1 };
     case 'move-stop-target': return { containers: [{ id: 'n1', name: 'web', restartPolicy: 'unless-stopped' }], maintenance: true };
     case 'move-unretire-source': return { started: 1, containers: [] };
-    case 'move-remove-old': return { containers: 1, volumes: request.deleteData ? ['web-data'] : [], paths: [], dataKept: !request.deleteData };
+    case 'move-remove-old': return { containers: 1, volumes: request.deleteData ? ['web-data'] : [], paths: [], dataKept: !request.deleteData, ...faults.kept };
     case 'move-lock-status': return { busy: faults.lockBusy === true };
     default: throw new Error('unexpected operation ' + request.operation);
   }
@@ -367,6 +367,17 @@ test('the old copy is never removed by itself; removal needs the site name and k
   calls.length = 0; await drive(5);
   assert.equal(calls.find(call => call.operation === 'move-remove-old').request.deleteData, true);
   assert.equal(engineState(other.moveId), 'cleaned');
+  assert.match((await (await admin('/moves/' + other.moveId)).json()).statusLine, /the old copy on old-srv was removed with its data\.$/);
+});
+
+test('data that the server kept is named after the old copy is removed', async () => {
+  const { moveId } = await finishedMove('cleanup-kept');
+  faults.kept = { kept: ['/srv/shop/media'], keptVolumes: ['shop_db'] };
+  try { assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-kept', deleteData: true })).status, 202); await drive(5); } finally { delete faults.kept; }
+  const view = await (await admin('/moves/' + moveId)).json(), result = view.steps.find(step => step.step === 'remove_old').result;
+  assert.deepEqual([result.kept, result.keptVolumes], [['/srv/shop/media'], ['shop_db']]);
+  assert.match(view.statusLine, /was removed\. Some of its data stays on old-srv, .*Check it before you delete anything there by hand\. Folders: \/srv\/shop\/media\. Volumes: shop_db\.$/);
+  assert.doesNotMatch(view.statusLine, /with its data/);
 });
 
 test('a server step past its time limit stops waiting, also when the server does not answer the check, and asks the owner; Try again resumes it', async () => {

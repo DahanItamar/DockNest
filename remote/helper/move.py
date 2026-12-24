@@ -5,7 +5,8 @@ from .common import (
     hardening_args, inspect, mark_flag, run, target_hardening_problem, verify_hardening)
 from .paths import (
     RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
-    runtime_socket_path, runtime_sockets, with_runtime_sockets, within)
+    runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
+    local_only, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -855,8 +856,18 @@ def compose_up(compose,mid,mode,d,state,manifest,port_map,keys,tokens,target,rew
         if len(ids)!=1:raise ValueError('Compose did not create %s as expected'%name)
         created.append(ids[0])
     return created,names,ports,rewritten+count
+def read_mounts():
+    try:return mount_table()
+    except ValueError:return None
+def refuse_mounted(paths,volumes=()):
+    if not (paths or volumes):return
+    table=read_mounts()
+    if table is None:raise ValueError('DockNest could not read which storage is mounted on this server, so it does not delete the data of this copy. Try again.')
+    folders=[*paths,*(volume_folder(json.loads(docker('volume','inspect',name))[0]) for name in volumes)]
+    found=sorted({mount for folder in folders for mount in mounts_at(folder,table)})
+    if found:raise ValueError('Other storage is mounted in the data of this copy (%s), so DockNest does not delete that data. Unmount it on this server, then try again.'%', '.join(found))
 def remove_path(record):
-    p=move_path(record['path'],own=True)
+    p=move_path(record['path'],own=True);refuse_mounted([record['path']])
     if p.is_symlink() or p.is_file():p.unlink()
     elif p.is_dir():
         if not getattr(shutil.rmtree,'avoids_symlink_attacks',False) and os.name=='posix':raise ValueError('Safe directory removal is unavailable on this host')
@@ -869,6 +880,8 @@ def refuse_removal(req,mid,d,state):
     refuse_users(others,'removes nothing','Stop it and move it off that data')
     unsure=sorted(c['name'] for c in others if c['known'] or c['inFolder'])
     if unsure:raise ValueError('DockNest cannot tell whether container %s on this server uses the data of this copy, so it removes nothing. If it is a copy of this app, remove it there by hand; if not, rename it or move it out of the folder of this app. Then try again.'%', '.join(unsure))
+    created=state['created'];owned=docker('volume','ls','-q','--filter','label=docknest.move='+mid).decode().split() if created['volumes'] else []
+    refuse_mounted([r['path'] for r in created['paths']],[name for name in created['volumes'] if name in owned])
 def deploy_teardown(req):
     mid=move_id(req);d=MOVES_ROOT/mid
     if not d.exists():emit(result={'removed':True,'nothingToDo':True});return
@@ -886,7 +899,7 @@ def deploy_teardown(req):
     for kind,listing in [('networks',['network','ls','-q']),('volumes',['volume','ls','-q'])]:
         owned=set(docker(*listing,'--filter','label=docknest.move='+mid).decode().split())
         for name in reversed(state['created'][kind]):
-            if kind=='volumes' and name in owned:docker('volume','rm',name)
+            if kind=='volumes' and name in owned:refuse_mounted([],[name]);docker('volume','rm',name)
             elif kind=='networks':
                 found=docker('network','ls','-q','--filter','name=^'+re.escape(name)+'$','--filter','label=docknest.move='+mid).decode().split()
                 if found:docker('network','rm',*found)
@@ -998,6 +1011,7 @@ def move_retire_source(req):
         if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
         before={cid:c['restartPolicy'] for cid,c in saved.items()}
         result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
+        if cfg.get('mountExclusions'):result['mountExclusions']=cfg['mountExclusions']
         atomic_json(pending,result)
         for c in cs:
             if c['State'].get('Running'):docker('stop','--time',str(int(cfg.get('stopTimeout',60))),c['Id'])
@@ -1071,9 +1085,25 @@ def move_unretire_source(req):
         if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     result={'started':len(running),'containers':retired.get('containers',[])}
     atomic_json(done,result);record.unlink();emit(result=result)
+def left_out_paths(*configs):
+    values=[item.get('path') for cfg in configs for item in cfg.get('mountExclusions') or [] if isinstance(item,dict)]
+    return sorted({form for value in values if isinstance(value,str) and value for form in resolved(value)})
+def foreign_storage(source,tables,left_out):
+    forms=resolved(source)
+    if any(table is None for table in tables) or any(within(form,path) or within(path,form) for form in forms for path in left_out):return True
+    return any(mounts_at(source,table) or not all(local_only(form,table) for form in forms) for table in tables)
+def volume_missing(name):
+    return name not in docker('volume','ls','-q','--filter','name=^'+re.escape(name)+'$').decode().split()
+def volume_stays(name,before,left_out):
+    try:
+        found=json.loads(docker('volume','inspect',name))[0];folder=volume_folder(found)
+        if (found.get('Driver') or 'local')!='local' or any((found.get('Options') or {}).get(key) for key in ('type','device')):return True
+        if not within(real_path(found['Mountpoint']),real_path(folder)):return True
+    except (subprocess.SubprocessError,ValueError,LookupError,TypeError,AttributeError):return True
+    return foreign_storage(folder,[before,read_mounts()],left_out)
 def move_remove_old(req):
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
-    record=d/'retired.json';done=d/'removed.json'
+    record=d/'retired.json';done=d/'removed.json';progress=d/'removing.json'
     if not record.is_file():
         if done.is_file():emit(result=json.loads(done.read_text()));return
         raise ValueError('DockNest has no record of the stopped old copy for this move')
@@ -1084,6 +1114,11 @@ def move_remove_old(req):
     volumes=list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume'))
     binds=list(dict.fromkeys(m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and m.get('RW',True) and not known_socket_mount(m)))
     if cfg.get('kind')=='static' and cfg.get('documentRoot'):binds.append(cfg['documentRoot'])
+    work=json.loads(progress.read_text()) if progress.is_file() else {'containers':len(cs),'volumes':[],'binds':[],'removed':{'volumes':[],'paths':[]}}
+    volumes=list(dict.fromkeys(work['volumes']+volumes));binds=list(dict.fromkeys(work['binds']+[value for value in binds if value not in work['removed']['paths']]))
+    work.update(volumes=volumes,binds=binds);before=read_mounts();left_out=left_out_paths(cfg,retired)
+    def finished(kind,pending,name,value):
+        work[kind]=[item for item in work[kind] if item!=pending];work['removed'][name].append(value);atomic_json(progress,work)
     keep=[lexical(value) for value in req.get('keepPaths') or [] if isinstance(value,str) and value.startswith('/')]
     try:keep+=[lexical(site['documentRoot']) for site in nginx_sites() if site.get('documentRoot')]
     except Exception:pass
@@ -1091,13 +1126,17 @@ def move_remove_old(req):
     homes={'/home','/root'}
     try:homes|={lexical(entry.pw_dir) for entry in __import__('pwd').getpwall() if entry.pw_dir.startswith('/')}
     except Exception:pass
+    atomic_json(progress,work)
     for c in cs:docker('rm',c['Id'])
-    result={'containers':len(cs),'volumes':[],'paths':[],'dataKept':not req.get('deleteData')}
+    result={'containers':work['containers'],**work['removed'],'dataKept':not req.get('deleteData')}
     if req.get('deleteData'):
         others=docker('ps','-aq').decode().split()
         used=[m for c in (inspect(others) if others else []) for m in c['Mounts']]
         for name in volumes:
-            if not any(m['Type']=='volume' and m.get('Name')==name for m in used):docker('volume','rm',name);result['volumes'].append(name)
+            shared=any(m['Type']=='volume' and m.get('Name')==name for m in used)
+            if not shared and volume_missing(name):continue
+            if shared or volume_stays(name,before,left_out):result.setdefault('keptVolumes',[]).append(name);continue
+            docker('volume','rm',name);finished('volumes',name,'volumes',name)
         result['kept']=[]
         for source in binds:
             path=lexical(source);real=lexical(os.path.realpath(source))
@@ -1106,8 +1145,9 @@ def move_remove_old(req):
             if shared or home or any(within(candidate,k) or within(k,candidate) for candidate in [path,real] for k in keep):result['kept'].append(path);continue
             try:p=move_path(source)
             except ValueError:result['kept'].append(path);continue
+            if foreign_storage(source,[before],left_out) or protected_subpaths(path)[0] or foreign_storage(source,[read_mounts()],left_out):result['kept'].append(path);continue
             if p.is_symlink() or p.is_file():p.unlink()
             elif p.is_dir():shutil.rmtree(p)
             else:continue
-            result['paths'].append(str(p))
-    atomic_json(done,result);record.unlink();emit(result=result)
+            finished('binds',source,'paths',str(p))
+    atomic_json(done,result);record.unlink();progress.unlink(missing_ok=True);emit(result=result)

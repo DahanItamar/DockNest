@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     NOFOLLOW, SAFE_NAME, atomic_json, diagnostic, emit, mount_option, private_staging_base, sync_directory)
 from .paths import (
-    SYSTEM_TREES, lexical, protected_lexical, within)
+    SYSTEM_TREES, lexical, mount_table, mounts_inside, protected_lexical, within)
 from .net import (
     ProbePolicyError, fetch, skip_refused_probes)
 from .maintenance import (
@@ -987,6 +987,8 @@ def edit_site_containers(inv):
     return edit_inspect_containers([c['id'] for c in edit_project_containers(inv) if c.get('id')],inv)
 def edit_exclusions(cfg):
     return sorted({lexical(item['path']) for item in (cfg or {}).get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('path'),str) and item['path'].startswith('/')})
+def edit_mounted_inside(path,exclude):
+    return any(not edit_skip(mount,exclude) for mount in mounts_inside(path,mount_table()))
 def edit_data_sets(cfg,containers):
     found={}
     for c in containers:
@@ -1004,7 +1006,11 @@ def edit_data_sets(cfg,containers):
         exclude=[item for item in excluded if within(item,path) and item!=path]
         if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))
         sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude})
-    return [s for s in sets if not any(o is not s and within(s['path'],o['path']) for o in sets)]
+    sets=[s for s in sets if not any(o is not s and within(s['path'],o['path']) for o in sets)]
+    try:mounted=any(edit_mounted_inside(s['path'],s['exclude']) for s in sets)
+    except ValueError:edit_refuse('DATA_UNREADABLE')
+    if mounted:edit_refuse('DATA_NOT_LOCAL')
+    return sets
 def edit_skip(path,exclude):return any(within(path,item) for item in exclude)
 def edit_data_size(sets,limit=EDIT_DATA_SCAN_LIMIT):
     total=0;count=0
@@ -1101,7 +1107,7 @@ def edit_restore_data(edit_id,journal):
         if record.get('state')=='restored':continue
         if record.get('state') not in ('saved','restoring') or not (base/str(index)).is_dir():edit_refuse('ROLLBACK_FAILED')
         path=record['path']
-        if os.path.islink(path) or not os.path.isdir(path):edit_refuse('ROLLBACK_FAILED')
+        if os.path.islink(path) or not os.path.isdir(path) or edit_mounted_inside(path,record['exclude']):edit_refuse('ROLLBACK_FAILED')
         record['state']='restoring';edit_save(edit_id,journal)
         edit_clear(path,record['exclude']);edit_copy_tree((base/str(index)).as_posix(),path)
         root=record.get('root') or {}

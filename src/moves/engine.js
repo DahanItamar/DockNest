@@ -374,7 +374,7 @@ function statusLine(move, steps, names, actions) {
     case 'recovery_required': return onlyOffered(move.error ?? 'This move needs your decision.', actions, copyRuns(steps)) + oldServerChoice(move, steps, source) + (db.prepare(`SELECT ${MOVE_HOLDS_OLD('?')} AS held`).get(move.id).held ? ` Other jobs on ${source} wait for your choice, for up to 6 hours.` : '');
     case 'switching_back': return stepOf(steps, KEEP_STEP) ? `Starting ${site} on ${target} again.` : stepOf(steps, 'sb_stop_new').state === 'skipped' ? `Switching back: ${site} starts again on ${source}. DockNest could not stop the copy on ${target}.` : `Switching back: ${site} starts again on ${source}; the copy on ${target} is stopped and kept.`;
     case 'switched_back': if (move.preflight.copyLeft) return `Switched back. ${site} runs on ${source} again.${record && move.options.dnsMode !== 'cloudflare' ? ` Change the DNS record back: ${record.type} ${record.name} -> ${record.value}.` : ''} The copy on ${target} was not stopped: it may still run there. Stop it there by hand.${nameList(copyOnTarget(move, steps))}`; return move.options.dnsMode === 'cloudflare' ? `Switched back. ${site} runs on ${source} again and its DNS record points there.${keptCopy}` : `Switched back. ${site} runs on ${source} again.${record ? ` Change the DNS record back: ${record.type} ${record.name} -> ${record.value}.` : ''}${keptCopy}`;
-    case 'cleaned': if (move.preflight.forgotten) return `Done. ${site} runs on ${target}. DockNest did not stop or remove the old copy on ${source}: it may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}`; return `Done. ${site} runs on ${target}; the old copy on ${source} was removed${move.preflight.removed?.dataKept === false ? ' with its data' : ', its data folders were kept'}.`;
+    case 'cleaned': if (move.preflight.forgotten) return `Done. ${site} runs on ${target}. DockNest did not stop or remove the old copy on ${source}: it may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}`; return `Done. ${site} runs on ${target}; the old copy on ${source} was removed${oldDataText(move.preflight.removed, source)}`;
     case 'completed': case 'retention_expired': if (!move.preflight.oldCopyRunning) return move.state === 'completed' ? `Done. ${site} now runs on ${target}. The old copy on ${source} is kept, stopped, until ${move.retain_until?.slice(0, 10)}.` : `Done. The old copy of ${site} on ${source} has been kept for ${RETENTION_DAYS} days. Decide whether to remove it.`; return `Done. ${site} now runs on ${target}. Warning: ${source} could not be reached, so the old copy there was not stopped and may start again. When ${source} is back, press Disable old copy.${canForgetOldCopy(move, steps) ? ` If ${source} is gone for good, choose Forget the old copy.` : ''}`;
     case 'rolled_back': if (move.preflight.copyLeft || move.preflight.appStopped) return endedText(move, steps, names); return `The move was undone. ${site} runs on ${source} as before.${move.error ? ' Reason: ' + move.error : ''}`;
     case 'cancelled': if (move.preflight.copyLeft || move.preflight.appStopped) return endedText(move, steps, names); return `Cancelled. ${site} stays on ${source}.`;
@@ -398,6 +398,12 @@ function copyOnTarget(move, steps, show = folderName) {
   };
 }
 const nameList = ({ containers, folders }) => `${containers.length ? ` Containers: ${containers.join(', ')}.` : ''}${folders.length ? ` Folders: ${folders.join(', ')}.` : ''}`;
+const shortList = (label, items) => (items?.length ? ` ${label}: ${items.slice(0, 10).join(', ')}${items.length > 10 ? ` and ${items.length - 10} more` : ''}.` : '');
+function oldDataText(removed, source) {
+  if (removed?.dataKept !== false) return ', its data folders were kept.';
+  if (!removed.kept?.length && !removed.keptVolumes?.length) return ' with its data.';
+  return `. Some of its data stays on ${source}, because it may hold something that was not moved, or something else may use it. Check it before you delete anything there by hand.${shortList('Folders', removed.kept)}${shortList('Volumes', removed.keptVolumes)}`;
+}
 const keptCopyText = (move, steps, target) => {
   const { containers, folders } = copyOnTarget(move, steps, path => path), volumes = (move.preflight.plan.volumes ?? []).map(volume => volume.name);
   const off = [...(containers.length ? ['the automatic restart of its containers is off'] : []), ...(move.preflight.copyMaintenance ? ['its maintenance page is on'] : [])].join(' and ');
@@ -447,7 +453,7 @@ export function moveView(moveId) {
     createdAt: move.created_at, updatedAt: move.updated_at, switchedAt: move.switched_at, retainUntil: move.retain_until, finishedAt: move.finished_at,
   };
 }
-const publicResult = result => Object.fromEntries(Object.entries(result ?? {}).filter(([key]) => ['error', 'status', 'skipped', 'mailBlocked', 'ports', 'http', 'lastCheck', 'lastCheckAt', 'record', 'backupId', 'undoError', 'command', 'reason', 'dataKept', 'volumes', 'paths', 'kept', 'proxied', 'waitingSince'].includes(key)));
+const publicResult = result => Object.fromEntries(Object.entries(result ?? {}).filter(([key]) => ['error', 'status', 'skipped', 'mailBlocked', 'ports', 'http', 'lastCheck', 'lastCheckAt', 'record', 'backupId', 'undoError', 'command', 'reason', 'dataKept', 'volumes', 'paths', 'kept', 'keptVolumes', 'proxied', 'waitingSince'].includes(key)));
 export function listMoves() {
   if (!tableReady()) return [];
   return db.prepare("SELECT id FROM site_moves WHERE state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned') ORDER BY created_at DESC LIMIT 100").all().map(row => moveView(row.id));
@@ -971,10 +977,11 @@ const OWNER_STEPS = {
     const collect = value => { if (typeof value === 'string' && value.startsWith('/')) keepPaths.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(collect); };
     for (const row of db.prepare('SELECT config FROM sites WHERE id<>?').all(site.id)) { try { collect(JSON.parse(row.config)); } catch {  } }
     const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, keepPaths: [...new Set(keepPaths)].slice(0, 2000) }, signal);
+    const kept = result.kept ?? [], keptVolumes = result.keptVolumes ?? [];
     transaction(() => {
       const current = loadMove(move.id);
-      saveStep(completeStep(step, { result: { status: 'removed', dataKept: result.dataKept, volumes: result.volumes, paths: result.paths, kept: result.kept ?? [] } }, now()));
-      saveMove(applyTransition({ ...current, preflight: { ...current.preflight, removed: { dataKept: result.dataKept } } }, 'cleaned', now(), { error: null }));
+      saveStep(completeStep(step, { result: { status: 'removed', dataKept: result.dataKept, volumes: result.volumes, paths: result.paths, kept, keptVolumes } }, now()));
+      saveMove(applyTransition({ ...current, preflight: { ...current.preflight, removed: { dataKept: result.dataKept, kept, keptVolumes } } }, 'cleaned', now(), { error: null }));
       audit('worker', 'move.cleanup', site.id, { move: move.id, dataDeleted: !result.dataKept });
     });
     return { final: true };
