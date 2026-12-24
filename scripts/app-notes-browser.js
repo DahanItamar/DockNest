@@ -368,6 +368,7 @@ try{
   if(state==='succeeded'){
    await page.getByRole('heading',{name:/^DockNest is running/}).waitFor({timeout:9000});
    await page.getByText('You have changes that are not saved.').waitFor();
+   assert.equal(await page.locator('.live>span').evaluate(line=>{const range=document.createRange();range.selectNodeContents(line);return new Set([...range.getClientRects()].map(box=>Math.round(box.bottom))).size}),1,'the time an update took is on one line');
    const asked=[];page.on('dialog',d=>{asked.push(d.type());d.dismiss()});
    await page.getByRole('button',{name:'Reload DockNest'}).click();await page.waitForTimeout(300);
    assert.deepEqual(asked,['beforeunload'],'reload asks while the note is unsaved');

@@ -11,6 +11,9 @@ const ascii = text => [...text].map(letter => letter.charCodeAt(0));
 test('a picture or another binary file is not an HTML page', () => {
   const files = {
     jpeg: [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...ascii('JFIF'), 0x00, 0x01, 0x01, 0x3c, 0x70, 0x3e],
+    'jpeg without a zero byte': [0xff, 0xd8, 0xff, 0xe0, ...Array(300).fill(0x81)],
+    'gif without a zero byte': [...ascii('GIF89a'), 0x81, 0x82],
+    'webp without a zero byte': [...ascii('RIFF'), 0x81, 0x82, 0x83, 0x84, ...ascii('WEBPVP8 ')],
     png: [0x89, ...ascii('PNG'), 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, ...ascii('IHDR')],
     zip: [...ascii('PK'), 0x03, 0x04, 0x14, 0x00, 0x08, 0x00],
     'binary with a page inside': [0x00, ...ascii('<p>x</p>')],
@@ -26,5 +29,6 @@ test('every text encoding is still read', () => {
   assert.match(read([...ascii('<meta charset="windows-1255"><p>'), 0xf9, 0xec, 0xe5, 0xed]), /<p>\u05e9\u05dc\u05d5\u05dd$/);
   assert.match(read([...ascii('<meta charset="windows-1252"><p>'), 0x93, 0xe9, 0x94]), /<p>\u201c\u00e9\u201d$/);
   assert.match(read([...ascii('<meta charset="iso-2022-jp"><p>'), 0x1b, 0x24, 0x42, 0x24, 0x22, 0x1b, 0x28, 0x42]), /<p>\u3042$/);
+  assert.equal(read(ascii('GIF89a is a picture format')), 'GIF89a is a picture format');
   assert.equal(read(ascii('plain words\t\f\r\n\x1a')), 'plain words\t\f\r\n\x1a');
 });

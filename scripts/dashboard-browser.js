@@ -90,6 +90,18 @@ const attemptRow=page.locator('.recovery-row').filter({hasText:'attempt'});
 assert.doesNotMatch(await attemptRow.textContent(),/failed/,'An incomplete attempt is not shown as failed');
 const rowHeights=await page.locator('.recovery-row').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height));
 assert.ok(Math.max(...rowHeights)-Math.min(...rowHeights)<4,'Library rows share one height: '+rowHeights.join(', '));
+const everyAction=async label=>{
+ await page.waitForTimeout(300);
+ const rows=page.locator('.backup-group[open] .recovery-row');
+ assert.ok(await rows.count()>0,label);
+ for(let at=0;at<await rows.count();at++){
+  await rows.nth(at).getByRole('button',{name:/^More actions for backup/}).click();
+  const seen=await page.getByRole('menuitem').evaluateAll(items=>items.map(item=>{const box=item.getBoundingClientRect(),at=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);return [item.textContent,item.contains(at)]}));
+  assert.ok(seen.length>=3&&seen.every(([,reachable])=>reachable),'Every action of a row can be reached: '+label+' '+JSON.stringify(seen));
+  await page.keyboard.press('Escape');
+ }
+};
+await everyAction('desktop');
 await page.getByRole('button',{name:'Backup details tested',exact:true}).click();
 const details=page.getByRole('dialog',{name:'Backup details'});await details.waitFor();
 const levelList=details.getByRole('list',{name:'Verification levels'});assert.equal(await levelList.getByRole('listitem').count(),4);
@@ -106,6 +118,7 @@ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=docum
 await page.setViewportSize({width:1440,height:1100});
 await page.getByRole('button',{name:'Close dialog'}).click();
 await page.setViewportSize({width:390,height:844});
+await everyAction('phone');
 assert.equal(await page.locator('.recovery-status small').evaluateAll(lines=>lines.every(line=>line.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(line).lineHeight||'18')+1)),true,'Row status line stays within two lines on phones');
 await page.setViewportSize({width:1440,height:1100});
 await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();

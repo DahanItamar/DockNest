@@ -1,13 +1,14 @@
 import {chromium} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {app,fixture,mount} from './maintenance-fixture.js';
 import {MAINTENANCE_THEMES} from '../shared/maintenance-design.js';
 import {MAINTENANCE_BLOCKS,startingLook,writeDesignFile} from '../shared/maintenance-look.js';
 
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5173';
 const browser=await chromium.launch({channel:'chrome',headless:true});
-const errors=[];
+const errors=[],pictures=JSON.parse(await readFile(new URL('../tests/fixtures/maintenance-logos.json',import.meta.url),'utf8'));
 async function open(width,height,data=fixture(),options={}){
  const page=await (await browser.newContext({viewport:{width,height},reducedMotion:'reduce'})).newPage();
  page.on('pageerror',error=>errors.push(error.message));
@@ -356,6 +357,12 @@ async function htmlImport(){
  await dialog.locator('input[type=file]').setInputFiles({name:'huge.html',mimeType:'text/html',buffer:Buffer.alloc(600*1024+1,'a')});
  await dialog.getByText('This file is too large. An HTML file has at most 600 KB.').waitFor();
  assert.equal(calls.length,calls.filter(call=>call.path!=='/maintenance/html/check').length,'A large file is not sent');
+ for(const buffer of [Buffer.from(Object.values(pictures)[0],'base64'),Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(3000,0x81)])]){
+  await dialog.locator('input[type=file]').setInputFiles({name:'photo.html',mimeType:'text/html',buffer});
+  await dialog.getByText('This is not an HTML page.').waitFor({timeout:5000});
+  assert.equal(await dialog.getByRole('button',{name:'Add to My designs'}).isDisabled(),true,'A picture cannot be added');
+ }
+ assert.equal(calls.length,0,'A picture is not sent');
  await dialog.locator('input[type=file]').setInputFiles({name:'Winter page.html',mimeType:'text/html',buffer:Buffer.from('<!doctype html><body><h1>Winter break</h1><script>x()</script><p>{{contact}}</p>')});
  await dialog.getByText('2 scripts').waitFor();
  await dialog.getByText('1 form').waitFor();
@@ -395,6 +402,7 @@ async function previewBar(){
   await page.getByRole('button',{name:'Edit Evening counter'}).click();
   const bar=page.locator('.mt-canvas .mt-devices'),frame=page.locator('iframe[title="Design preview"]');
   await frame.waitFor();
+  assert.deepEqual((await new AxeBuilder({page}).exclude('iframe').withRules(['heading-order']).analyze()).violations.map(found=>found.nodes[0].target),[],'The headings of the editor have no gap');
   assert.equal((await bar.innerText()).trim(),'','Only icons: '+width);
   await page.waitForFunction(()=>Math.abs(document.querySelector('.mt-canvas .mt-devices').getBoundingClientRect().width-document.querySelector('.mt-canvas .mt-browser').getBoundingClientRect().width)<=1);
   const parts=await bar.evaluate(box=>{const own=box.getBoundingClientRect(),seen=box.parentElement.querySelector('.mt-browser').getBoundingClientRect(),targets=[...box.querySelectorAll('label,button')].map(item=>item.getBoundingClientRect());return {left:targets[0].left-seen.left,right:seen.right-targets.at(-1).right,middles:new Set(targets.map(item=>Math.round(item.top+item.height/2))).size,small:Math.min(...targets.map(item=>Math.min(item.width,item.height))),tall:own.height}});

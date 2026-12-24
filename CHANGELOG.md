@@ -31,6 +31,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The notification about a finished or failed restore names the server that got the copy, not the one the app runs on.
 - An app note or another change you have not saved stays when an update locks DockNest. After the update, DockNest tells you to go back and save it before you reload the page.
 - The filter on Backups finds a date the way the page shows it, such as 24/12/2026 or 12/2026. 2026-12-24 still works.
+- On Backups, the menu of the last recovery point is no longer cut off. All its actions can be reached, also on a phone.
+- A picture renamed to .html is refused when you import it as a maintenance page.
 - Changing the server while editing an app no longer empties its public website URL.
 - An open maintenance page now returns to the website by itself with every proxy setup, at the same address the visitor had open. Before, it could stay open after the app was back. Neither the page nor its Try again button sends a form the visitor had filled in a second time.
 - The smaller text on the maintenance page had too little contrast.
