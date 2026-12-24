@@ -387,9 +387,10 @@ Collapsed by default and pre-filled; most moves need no changes here.
   a part of it is also mounted somewhere else, when it holds or is inside a path of the backup exclusions, or when it holds an
   `.ssh` or `.gnupg` folder (never copied). A volume also stays when its driver is not `local` or its options name a
   device or type. When the table cannot be read, every folder and volume stays.
-- The exclusions are the ones in the current settings, in the record of the old server and in both backups of the move
-  together. When a backup of the move is gone or its list cannot be read, and the record of the old server has no list
-  either (moves finished on 3.0.12 or earlier), all data stays (`leftOutUnknown`).
+- The exclusions are the ones in the current settings, in the record of the old server and in the backups of the move
+  together. When the final backup of the move, the one that runs on the new server, is gone or its list cannot be read,
+  and the record of the old server has no list either (moves finished on 3.0.12 or earlier), all data stays
+  (`leftOutUnknown`). The first backup only adds to the list when it can be read.
 - The old server keeps a record of the volumes and folders of the old containers from the moment they are stopped. Without
   that record, and with the containers gone, the step result says `dataUnknown`. The folder of a static site is deleted
   only when the record, the backups and the current settings name the same folder.

@@ -397,6 +397,7 @@ test('the result of a removal is told as it was, also for a removal that an olde
   assert.match(await lineFor({ dataUnknown: true, paths: ['/srv/a'], keptVolumes: ['shop_db'] }), /Check old-srv by hand\. Deleted folders: \/srv\/a\. Kept volumes: shop_db\.$/);
   assert.match(await lineFor({ stopped: true, paths: ['/srv/a'], volumes: ['shop_db'], kept: ['/srv/b', '/srv/c'], partlyDeleted: ['/srv/b'] }), /An earlier try already deleted a part of its data\. The rest stays on old-srv\. Deleted folders: \/srv\/a\. Deleted volumes: shop_db\. Kept folders: \/srv\/b, \/srv\/c\. Possibly incomplete: \/srv\/b\.$/);
   assert.match(await lineFor({ leftOutUnknown: true, kept: ['/srv/a'] }), /DockNest could not read what the backups of this move left out, so it kept the data on old-srv\. .*Kept folders: \/srv\/a\.$/);
+  assert.match(await lineFor({ leftOutUnknown: true, kept: ['/srv/a'], paths: ['/srv/b'], volumes: ['shop_db'] }), /so it kept the rest of the data on old-srv\. .*Deleted folders: \/srv\/b\. Deleted volumes: shop_db\. Kept folders: \/srv\/a\.$/);
 });
 
 test('the old server learns what the backups of the move left out, and hears when that is not known', async () => {
@@ -416,9 +417,14 @@ test('the old server learns what the backups of the move left out, and hears whe
   assert.deepEqual(await sent(docker(), { containers: [], backupPlan: { coverage: { excludedPaths: [{ path: '/srv/c' }] } } }), [['/srv/c'], []]);
   assert.deepEqual(await sent({ kind: 'static', documentRoot: '/srv/site' }, { kind: 'static', documentRoot: '/srv/site' }), [[], ['/srv/site']]);
   for (const broken of ['{', 'null', '[]', '{}', { kind: 'static' }, { containers: [], excludedPaths: {} }, { containers: [], excludedPaths: null }, { containers: [], excludedPaths: '' }, { containers: [], excludedPaths: [null] }, { containers: [], excludedPaths: [{ source: '/srv' }] }, { containers: [], excludedPaths: [{ path: 'media' }] }])
-    for (const pair of [[broken, docker()], [docker(), broken]]) assert.equal((await sent(...pair))[0], null, JSON.stringify(pair));
+  {
+    assert.equal((await sent(docker('/srv/a'), broken))[0], null, 'the final backup is the one that runs now: ' + JSON.stringify(broken));
+    assert.deepEqual((await sent(broken, docker('/srv/b')))[0], ['/srv/b'], 'the first backup only adds what it can tell: ' + JSON.stringify(broken));
+  }
+  manifestOf(row().final_backup_id, docker('/srv/b'));
   db.prepare('UPDATE site_moves SET backup_id=? WHERE id=?').run(randomUUID(), moveId);
-  assert.equal((await removed())[0], null, 'a backup that is gone is not a backup without exclusions');
+  assert.deepEqual((await removed())[0], ['/srv/b'], 'the first backup may be gone');
+  for (const final of [randomUUID(), null]) { db.prepare('UPDATE site_moves SET final_backup_id=? WHERE id=?').run(final, moveId); assert.equal((await removed())[0], null, 'a final backup that is gone is not one without exclusions'); }
 });
 
 test('a server step past its time limit stops waiting, also when the server does not answer the check, and asks the owner; Try again resumes it', async () => {

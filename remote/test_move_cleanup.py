@@ -16,7 +16,7 @@ MOUNT_TABLE,REMOVE_TREE=helper.mount_table,shutil.rmtree
 
 class FakeDocker:
     def __init__(self,base):
-        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.lost=False
+        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.lost=False;self.stuck=False
     def volume(self,name,**record):
         folder=self.base/'volumes'/name/'_data';folder.mkdir(parents=True);(folder/'db.sqlite').write_text('rows')
         self.volumes[name]={'Name':name,'Driver':'local','Options':None,'Mountpoint':str(folder),**record};return folder
@@ -27,6 +27,7 @@ class FakeDocker:
             if '--format' in args:return b''
             return '\n'.join(c['Id'] for c in self.containers if wanted in (None,c['Id'])).encode()
         if args[0]=='inspect':return json.dumps([c for c in self.containers if c['Id'] in args[1:]]).encode()
+        if args[0]=='rm' and self.stuck:raise subprocess.CalledProcessError(1,['docker'])
         if args[0]=='rm':self.containers=[c for c in self.containers if c['Id'] not in args[1:]];return b''
         if args[:2]==('volume','ls'):
             wanted=next((part[6:-1] for part in args if part.startswith('name=^')),None)
@@ -239,7 +240,42 @@ class OldCopyTests(CleanupCase):
         self.run_op(helper.move_retire_source,config={'kind':'static','documentRoot':'/srv/site'},leftOut=['/srv/site/media']);record=json.loads((self.d/'retired.json').read_text())
         self.assertEqual((record.get('documentRoot'),record.get('leftOut')),('/srv/site',['/srv/site/media']))
 
+    def stopped_removal(self,*folders):
+        self.old_copy(*folders);(self.d/'retired.json').unlink();self.docker.containers[0].update(Name='/web',HostConfig={});self.run_op(helper.move_retire_source,config={'containers':['o1']})
+        self.docker.stuck=True
+        with self.assertRaises(subprocess.CalledProcessError):self.clean()
+        self.docker.stuck=False;self.assertTrue((self.d/'removing.json').is_file())
+    def test_a_removal_that_was_given_up_leaves_nothing_behind_for_the_next_old_copy(self):
+        before=self.folder('before');after=self.folder('after');self.stopped_removal(before)
+        self.run_op(helper.move_unretire_source);self.docker.containers=[{'Id':'o2','Name':'/web','HostConfig':{},'State':{'Running':False},'Mounts':[{'Type':'bind','Source':str(after),'RW':True}]}]
+        self.run_op(helper.move_retire_source,config={'containers':['o2']});left=(self.d/'removing.json').exists();result=self.clean()
+        self.assertTrue((before/'app.db').is_file(),'the folder of the earlier copy is not part of this one');self.assertFalse(after.exists());self.assertEqual((result['paths'],left),([str(after)],False))
+    def test_a_repeated_retire_keeps_the_progress_of_an_unfinished_removal(self):
+        first=self.folder('first');second=self.folder('second');self.stopped_removal(first,second);self.broken(second);progress=(self.d/'removing.json').read_text();self.assertFalse(first.exists())
+        self.run_op(helper.move_retire_source,config={'containers':[]});self.assertEqual((self.d/'removing.json').read_text(),progress)
+        self.folder('first','new-app.db');result=self.clean();self.assertTrue((first/'new-app.db').exists());self.assertEqual((second.exists(),result['paths']),(False,[str(first),str(second)]))
+    def test_a_copy_that_was_started_again_keeps_the_progress_of_its_removal(self):
+        data=self.folder('data');self.stopped_removal(data);added=self.folder('added');self.docker.containers[0]['State']['Running']=True
+        self.docker.containers[0]['Mounts'].append({'Type':'bind','Source':str(added),'RW':True});self.run_op(helper.move_retire_source,config={'containers':['o1']})
+        self.assertTrue((self.d/'removing.json').is_file());self.docker.containers[0]['State']['Running']=False;self.assertEqual(self.clean()['paths'],[str(data),str(added)])
+    def test_a_repeated_retire_of_a_static_site_keeps_its_record_and_progress(self):
+        site=self.folder('site','app.db','rest.db');config={'kind':'static','documentRoot':str(site)};self.run_op(helper.move_retire_source,config=config)
+        with patch('helper.shutil.rmtree',side_effect=OSError(16,'busy')),self.assertRaises(OSError):self.clean(config=config)
+        record,progress=[(self.d/name).read_text() for name in ('retired.json','removing.json')]
+        self.run_op(helper.move_retire_source,config={**config,'documentRoot':str(self.folder('other'))});self.assertEqual([(self.d/name).read_text() for name in ('retired.json','removing.json')],[record,progress])
+
 class OldVolumeTests(CleanupCase):
+    def test_volumes_that_are_kept_with_the_data_are_never_offered_by_server_cleanup(self):
+        name='a'*64
+        for title,volumes in [('nothing deleted',[name]),('one volume is already gone',[name,'gone'])]:
+            with self.subTest(title):
+                self.setUp()
+                for volume in volumes:self.docker.volume(volume)
+                self.old_copy(volumes=volumes);self.docker.volumes.pop('gone',None);result=self.run_op(helper.move_remove_old,deleteData=False)
+                with patch('helper.MOVES_ROOT',self.base/'moves'),patch('helper.RESTORE_TESTS_ROOT',self.base/'tests'):journals=helper.cleanup_journals()
+                facts={'containers':[],'images':[],'volumes':[{**self.docker.volumes[name],'CreatedAt':'2020-01-01T00:00:00Z'}],'snapshotImages':set(),'journals':journals,'now':helper.time.time(),'mounts':[DISK]}
+                eligible,kept=helper.cleanup_classify(facts,helper.cleanup_protect({}));self.assertEqual(([v['id'] for v in eligible],[(v['id'],v['reason']) for v in kept]),([],[(name,'move')]))
+                self.assertEqual((result['keptVolumes'],result['dataKept'],'stopped' in result),([name],True,False))
     def test_a_volume_with_other_storage_or_left_out_data_is_kept(self):
         def at(*parts,filesystem='nfs'):return lambda files:[DISK,mount(files.joinpath(*parts),filesystem,'0:50')]
         plain=lambda files:[DISK]

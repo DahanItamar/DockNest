@@ -404,18 +404,18 @@ function oldDataText(removed, source) {
   if (removed.dataUnknown) return `. Its containers were already gone, so DockNest could not tell which data belonged to the app. Check ${source} by hand.${gone}${left}`;
   if (removed.stopped && left) return `. An earlier try already deleted a part of its data. The rest stays on ${source}.${gone}${left}`;
   if (removed.dataKept !== false) return ', its data folders were kept.';
-  if (left) return `. ${removed.leftOutUnknown ? `DockNest could not read what the backups of this move left out, so it kept the data on ${source}.` : `Some of its data stays on ${source}, because it may hold something that was not moved, or something else may use it.`} Check it before you delete anything there by hand.${left}`;
+  if (left) return `. ${removed.leftOutUnknown ? `DockNest could not read what the backups of this move left out, so it kept ${gone ? 'the rest of the data' : 'the data'} on ${source}.` : `Some of its data stays on ${source}, because it may hold something that was not moved, or something else may use it.`} Check it before you delete anything there by hand.${removed.leftOutUnknown ? gone : ''}${left}`;
   return gone ? ' with its data.' : `. DockNest found no data to delete there. If the app kept data on ${source}, check it by hand.`;
 }
 function movedData(move) {
-  const manifests = [...new Set([move.final_backup_id, move.backup_id].filter(Boolean))].map(backupId => {
+  const manifests = [move.final_backup_id, move.backup_id].map(backupId => {
     try { return JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(backupId)?.manifest); } catch { return null; }
   });
   const lists = manifests.map(manifest => {
     const whole = manifest?.kind === 'static' ? typeof manifest.documentRoot === 'string' : Array.isArray(manifest?.containers), excluded = manifest?.excludedPaths === undefined ? excludedFrom(manifest) : manifest.excludedPaths;
     return whole && Array.isArray(excluded) && excluded.every(item => typeof item?.path === 'string' && item.path.startsWith('/')) ? excluded.map(item => item.path) : null;
   });
-  return { leftOut: lists.length && lists.every(Boolean) ? [...new Set(lists.flat())] : null, documentRoots: [...new Set(manifests.map(manifest => manifest?.documentRoot).filter(root => typeof root === 'string'))] };
+  return { leftOut: lists[0] && [...new Set([...lists[0], ...lists[1] ?? []])], documentRoots: [...new Set(manifests.map(manifest => manifest?.documentRoot).filter(root => typeof root === 'string'))] };
 }
 const keptCopyText = (move, steps, target) => {
   const { containers, folders } = copyOnTarget(move, steps, path => path), volumes = (move.preflight.plan.volumes ?? []).map(volume => volume.name);

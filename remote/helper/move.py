@@ -1002,9 +1002,11 @@ def saved_containers(*records):
     return next(({c['id']:c for c in json.loads(p.read_text()).get('containers',[])} for p in records if p.is_file()),{})
 def move_retire_source(req):
     mid=move_id(req);cfg=req['config']
-    d,_=move_state(mid,create=True);record=d/'retired.json'
+    d,_=move_state(mid,create=True);record=d/'retired.json';kept=set(saved_containers(record))
     known={'leftOut':req['leftOut']} if left_out_known(req.get('leftOut')) else {}
-    if cfg.get('kind')=='static':result={'containers':[],'static':True,**({'documentRoot':cfg['documentRoot']} if cfg.get('documentRoot') else {}),**known}
+    if cfg.get('kind')=='static':
+        if record.is_file():emit(result=json.loads(record.read_text()));return
+        result={'containers':[],'static':True,**({'documentRoot':cfg['documentRoot']} if cfg.get('documentRoot') else {}),**known}
     else:
         cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending');saved=saved_containers(record,pending)
         if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
@@ -1015,6 +1017,7 @@ def move_retire_source(req):
         for c in cs:
             if c['State'].get('Running'):docker('stop','--time',str(int(cfg.get('stopTimeout',60))),c['Id'])
             docker('update','--restart=no',c['Id'])
+    if not kept & {c['id'] for c in result['containers']}:(d/'removing.json').unlink(missing_ok=True)
     atomic_json(record,result);emit(result=result)
 def move_finalize_target(req):
     mid=move_id(req);d,state=move_state(mid)
@@ -1128,11 +1131,12 @@ def move_remove_old(req):
     cs=inspect(existing) if existing else []
     if any(c['State'].get('Running') for c in cs):raise ValueError('The old copy is running again, so DockNest does not remove it.')
     folders,strange=static_folders(cfg,retired,req.get('documentRoots'))
-    if progress.is_file():work=json.loads(progress.read_text())
-    else:
-        volumes,binds=old_data(cs);recorded=isinstance(retired.get('volumes'),list) and isinstance(retired.get('binds'),list)
-        if recorded:volumes,binds=[list(dict.fromkeys([*retired[kind],*found])) for kind,found in [('volumes',volumes),('binds',binds)]]
-        work={'containers':len(cs),'volumes':volumes,'binds':binds,'removed':{'volumes':[],'paths':[]},'started':[],'dataUnknown':not (recorded or retired.get('static')) and (not ids or len(existing)<len(ids))}
+    volumes,binds=old_data(cs);recorded=isinstance(retired.get('volumes'),list) and isinstance(retired.get('binds'),list)
+    if recorded:volumes,binds=[list(dict.fromkeys([*retired[kind],*found])) for kind,found in [('volumes',volumes),('binds',binds)]]
+    if progress.is_file():
+        work=json.loads(progress.read_text())
+        for kind,name,found in [('volumes','volumes',volumes),('binds','paths',binds)]:work[kind]=list(dict.fromkeys([*work[kind],*(value for value in found if value not in work['removed'][name])]))
+    else:work={'containers':len(cs),'volumes':volumes,'binds':binds,'removed':{'volumes':[],'paths':[]},'started':[],'dataUnknown':not (recorded or retired.get('static')) and (not ids or len(existing)<len(ids))}
     if retired.get('static'):work['binds']=[value for value in folders if value not in work['removed']['paths']]
     volumes=work['volumes'];binds=work['binds'];before=read_mounts();left_out,known=left_out_paths(cfg,retired,req)
     def deleting(value):
@@ -1152,7 +1156,8 @@ def move_remove_old(req):
     for source in [source for source in binds if source in work['started'] and path_missing(source)]:finished('binds',source,'paths',source)
     volumes=work['volumes'];binds=work['binds'];strange=[path for path in strange if not path_missing(path)];touched=bool(work['started'] or any(work['removed'].values()))
     result={'containers':work['containers'],**work['removed'],'dataKept':not req.get('deleteData') and not touched}
-    if touched and not req.get('deleteData'):result.update(stopped=True,keptVolumes=[name for name in volumes if not volume_missing(name)],kept=[lexical(source) for source in binds if not path_missing(source)]+strange)
+    if not req.get('deleteData'):result['keptVolumes']=[name for name in volumes if not volume_missing(name)]
+    if touched and not req.get('deleteData'):result.update(stopped=True,kept=[lexical(source) for source in binds if not path_missing(source)]+strange)
     if req.get('deleteData'):
         others=docker('ps','-aq').decode().split()
         used=[m for c in (inspect(others) if others else []) for m in c['Mounts']]
