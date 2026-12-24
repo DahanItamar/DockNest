@@ -4,7 +4,7 @@ import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
 import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
-import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishAlert } from './state.js';
+import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
@@ -46,13 +46,21 @@ function save(edit, changes, row = {}) {
 const moveTo = (edit, phase, changes = {}, row = {}) => save(edit, { phase, attempts: 0, nextAttemptAt: null, ...changes }, row);
 const goFinish = (edit, outcome, { reason = null, failedStep = null } = {}) => moveTo(edit, 'finish', { outcome, reasonPending: reason, failedStep });
 const goRollBack = (edit, reason, failedStep) => moveTo(edit, 'roll_back', { reasonPending: reason, failedStep });
-function goAttention(edit, attentionStep, reason, code = { finish: finishAlert(edit.progress), recover: 'unchecked' }[attentionStep]) {
+function goAttention(edit, attentionStep, reason, code) {
   atomic(() => {
     moveTo(edit, 'attention', { attentionStep }, { reason: plain(reason), failed_step: PHASE_STEP[attentionStep] ?? 'roll_back' });
     if (PHASE_STEP[attentionStep]) setStep(edit.id, PHASE_STEP[attentionStep], 'failed', reason);
     audit('worker', 'site.edit.needs_attention', edit.site_id, { edit: edit.id, step: PHASE_STEP[attentionStep] ?? 'roll_back', ...(code ? { code } : {}), ...auditChanges(edit) });
     checkAfterJob(edit.site_id, true);
   });
+}
+const finishStuck = edit => { const [code, reason] = finishProblem(edit.progress); goAttention(edit, 'finish', reason, code); };
+function stepStopped(edit, step) {
+  if (step === 'finish') finishStuck(edit);
+  else if (step === 'recover') goAttention(edit, 'recover', SAY.uncheckedWrite, 'unchecked');
+  else if (step === 'check_health') atomic(() => { save(edit, { reasonPending: SAY.healthStopped, failedStep: 'check_health' }); setStep(edit.id, 'check_health', 'failed', SAY.healthStopped); goAttention(edit, 'roll_back', SAY.changeUnchecked, 'unconfirmed'); });
+  else if (step === 'rollback_health') goAttention(edit, 'roll_back', SAY.previousUnchecked, 'unverified');
+  else goAttention(edit, 'roll_back', SAY.rollbackFailed);
 }
 const auditChanges = edit => ({ fields: edit.changes?.changed ?? [], envKeys: edit.changes?.env ?? {}, files: edit.changes?.files ?? [] });
 
@@ -201,9 +209,7 @@ export async function executeSiteEditJob(job) {
     const edit = loadEdit(editId);
     if (edit?.result === null && edit.progress.phase === step) {
       if (['prepare'].includes(step) || (step === 'apply' && !edit.progress.applyStarted)) conclude(edit, 'failed', { failedStep: step, reason: SAY.applyFailed + ' Nothing was changed.' });
-      else if (step === 'finish') goAttention(edit, step, SAY.finishFailed);
-      else if (step === 'recover') goAttention(edit, step, SAY.uncheckedWrite);
-      else goAttention(edit, 'roll_back', SAY.rollbackFailed);
+      else stepStopped(edit, step);
     }
   }
   const after = loadEdit(editId);
@@ -290,7 +296,7 @@ const RUNNERS = {
     } catch {
       retryLater(edit, () => {
         if (!p.applyStarted && ['failed', 'cancelled'].includes(p.outcome)) { setStep(edit.id, 'finish', 'failed', SAY.unreachable); conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending }); }
-        else goAttention(edit, 'finish', SAY.finishFailed);
+        else finishStuck(edit);
       });
       return;
     }
@@ -306,9 +312,9 @@ const RUNNERS = {
     const p = edit.progress, why = ['unreachable', 'failed'].includes(p.recoverWhy) ? p.recoverWhy : 'restart';
     let status;
     try { status = await call(ctx.server, { ...ctx.base, operation: 'edit-status' }); }
-    catch { retryLater(edit, () => goAttention(edit, 'recover', `${SAY.unreachable} ${SAY.uncheckedWrite}`)); return; }
+    catch { retryLater(edit, () => goAttention(edit, 'recover', `${SAY.unreachable} ${SAY.uncheckedWrite}`, 'unchecked')); return; }
     if (typeof status?.dataCopy === 'boolean') save(edit, { dataCopy: status.dataCopy });
-    if (status?.ok === false || !['original', 'none', 'candidate', 'mixed'].includes(status?.files)) { retryLater(edit, () => goAttention(edit, 'recover', SAY.uncheckedWrite)); return; }
+    if (status?.ok === false || !['original', 'none', 'candidate', 'mixed'].includes(status?.files)) { retryLater(edit, () => goAttention(edit, 'recover', SAY.uncheckedWrite, 'unchecked')); return; }
     const step = p.interrupted === 'prepare' ? 'prepare' : 'apply';
     if (status?.files === 'original' || status?.files === 'none') {
       const reason = why === 'unreachable' ? SAY.unreachableNothing : why === 'failed' ? SAY.applyFailed + ' Nothing was changed.' : SAY.restartedNothing;
@@ -339,6 +345,7 @@ async function poll(edit, ctx, phase) {
   if (answer?.state === 'unhealthy' || (final && answer)) {
     const reason = answer.unreachable ? SAY.uncheckedHealth : SAY.unhealthy(edit.time_limit_seconds);
     if (phase === 'check_health') atomic(() => { setStep(edit.id, 'check_health', 'failed', reason); goRollBack(edit, reason, 'check_health'); });
+    else if (answer.unreachable) goAttention(edit, 'roll_back', SAY.previousUnchecked, 'unverified');
     else goAttention(edit, 'roll_back', SAY.previousUnhealthy, 'unhealthy');
     return;
   }
