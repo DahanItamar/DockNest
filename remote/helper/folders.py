@@ -1,7 +1,7 @@
 # <build:header>
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
-    SAFE_NAME, docker, emit, inspect)
+    HOST_FOLDERS, SAFE_NAME, docker, emit, inspect)
 from .paths import (
     LOCAL_FILESYSTEMS, PROTECTED_CONTENT, lexical, mount_exclusions, mount_table, protected_lexical, visible_mount,
     split_runtime_sockets, within)
@@ -23,7 +23,6 @@ SQLITE_DEPTH=2
 SQLITE_ENTRIES=4000
 SQLITE_SECONDS=2
 FOLDER_MODES={'folder':0o3777,'file':0o777}
-HOST_FOLDERS={}
 class Undecided(dict):pass
 def use_host_folders(req):
     global HOST_FOLDERS
