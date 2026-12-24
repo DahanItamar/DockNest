@@ -189,6 +189,29 @@ class StorageTests(Harness):
         self.probes={'/srv/cache':{'type':'other'}}
         with self.server(web),self.assertRaisesRegex(ValueError,'not a folder or a file'):helper.answering_storage(cfg)
 
+class StackedMountTests(Harness):
+    LOCAL='2 1 8:2 / /srv/data rw - ext4 /dev/sdb1 rw'
+    def test_the_mount_that_is_visible_decides_not_the_first_one_listed(self):
+        web=container('web',[('/srv/data','/data')])
+        share_over_disk=table(self.LOCAL,'7 2 0:50 / /srv/data rw - nfs4 storage:/export rw');disk_over_share=table('2 1 0:50 / /srv/data rw - nfs4 storage:/export rw','7 2 8:2 / /srv/data rw - ext4 /dev/sdb1 rw')
+        for mounts in (share_over_disk,[share_over_disk[0],share_over_disk[2],share_over_disk[1]]):
+            self.mounts=mounts
+            with self.assertRaisesRegex(ValueError,r'/srv/data \(nfs4\)'):self.plan(config(),web)
+            with self.server(web),self.assertRaisesRegex(ValueError,'Unsupported source filesystem: nfs4'):helper.classify_source('/srv/data',mounts)
+            self.assertEqual(self.folders(config(),web)['/srv/data']['filesystem'],'nfs4')
+        self.mounts=disk_over_share;self.assertEqual([(s['filesystem'],s['mountId']) for s in self.plan(config(),web)['sources']],[('ext4','7')])
+        self.assertEqual((self.folders(config(),web)['/srv/data']['filesystem'],self.folders(config(),web)['/srv/data']['canInclude']),('ext4',True))
+    def test_a_mount_hidden_below_a_newer_one_does_not_count(self):
+        mounts=table('2 1 8:2 / /srv/data/inner rw - ext4 /dev/sdb1 rw','7 1 0:50 / /srv/data rw - nfs4 storage:/export rw')
+        self.assertEqual(helper.visible_mount('/srv/data/inner/a',mounts)['filesystem'],'nfs4');self.assertEqual(helper.visible_mount('/srv/other',mounts)['path'],'/')
+        self.assertIsNone(helper.visible_mount('relative',mounts))
+    def test_a_table_without_mount_parents_uses_the_last_of_the_deepest_mounts(self):
+        plain=[{k:v for k,v in m.items() if k!='parent'} for m in table(self.LOCAL,nfs('/srv/data'))]
+        self.assertEqual(helper.visible_mount('/srv/data',plain)['filesystem'],'nfs4')
+    def test_a_move_reads_the_visible_mount_of_the_new_server(self):
+        details=helper.mount_details('\n'.join([ROOT_LINE,self.LOCAL,'7 2 0:50 / /srv/data ro - nfs4 storage:/export ro']))
+        found=helper.covering_mount('/srv/data/x',details);self.assertEqual((found['filesystem'],'ro' in found['options']),('nfs4',True))
+
 class OverlapTests(Harness):
     def exclusions(self,cfg,*containers):
         with self.server(*containers):return helper.mount_exclusions(cfg,list(containers))
@@ -323,9 +346,9 @@ class ManifestTests(Manifests):
         self.assertNotIn('create_host_path',helper.run_definition([web],['sha256:s'])['run-definition/compose.yaml'])
 
 class RestoreTests(Manifests):
-    def attach(self,manifest,*references,readonly=True,empty=False,probe=None,**extra):
+    def attach(self,manifest,*references,readonly=True,empty=False,probe=None,mounts=None,**extra):
         root='/var/lib/docker-backup-manager/external-restore'
-        mounts=helper.mount_table('\n'.join([ROOT_LINE,'9 1 0:60 / %s %s - nfs4 storage:/x rw'%(root,'ro' if readonly else 'rw')]))
+        mounts=mounts or helper.mount_table('\n'.join([ROOT_LINE,'9 1 0:60 / %s %s - nfs4 storage:/x rw'%(root,'ro' if readonly else 'rw')]))
         with patch('helper.mount_table',return_value=mounts),patch('helper.probe_folder',return_value=probe),patch('helper.folder_empty',return_value=empty),patch.object(pathlib.Path,'resolve',lambda self:self),patch.object(pathlib.Path,'is_dir',lambda self:True),patch.object(pathlib.Path,'stat',lambda self,**_:types.SimpleNamespace(st_dev=1,st_ino=2)):
             return helper.external_restore_plan(manifest,[{'capturedPath':c,'source':root+'/'+s} for c,s in references],**extra)
     def test_missing_external_storage_is_refused_by_name(self):
@@ -372,6 +395,11 @@ class RestoreTests(Manifests):
                 place=sources[('bind',parent)];inner=place/posixpath.relpath(child,parent)
                 self.assertTrue(inner.is_dir());self.assertEqual(sources.get(('bind',child)),inner if mode=='temporary' else None);self.assertEqual(list(inner.iterdir()),[])
                 self.assertEqual(place.is_relative_to(app),parent.startswith('/srv/app/'))
+    def test_attached_storage_is_judged_by_the_mount_that_is_visible(self):
+        root='/var/lib/docker-backup-manager/external-restore/1';manifest=self.manifest(whole('/mnt/media'),mounts=[('/mnt/media','/media')])
+        stacked=lambda below,above:helper.mount_table('\n'.join([ROOT_LINE,'8 1 0:60 / %s %s - nfs4 storage:/x rw'%(root,below),'9 8 0:61 / %s %s - nfs4 storage:/y rw'%(root,above)]))
+        self.assertEqual(self.attach(manifest,('/mnt/media','1'),mounts=stacked('rw','ro'))['references'][0]['mountId'],'9')
+        with self.assertRaisesRegex(ValueError,'already be mounted read-only'):self.attach(manifest,('/mnt/media','1'),mounts=stacked('ro','rw'))
     def test_storage_attached_read_only_must_have_the_folders_mounted_inside_it(self):
         manifest=self.manifest(whole('/mnt/media'),mounts=[('/mnt/media','/media'),('/srv/subs','/media/subs/new'),('/srv/app','/data')])
         self.assertEqual(self.attach(manifest,('/mnt/media','1'),probe={'type':'folder'})['references'][0]['destinations'],[{'container':'id-web','destination':'/media'}])

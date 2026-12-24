@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     SAFE_NAME, docker, emit, inspect)
 from .paths import (
-    LOCAL_FILESYSTEMS, PROTECTED_CONTENT, lexical, mount_exclusions, mount_table, protected_lexical,
+    LOCAL_FILESYSTEMS, PROTECTED_CONTENT, lexical, mount_exclusions, mount_table, protected_lexical, visible_mount,
     split_runtime_sockets, within)
 from .backup import (
     image_looks_like_database)
@@ -41,15 +41,9 @@ def host_mounts():
     return [mount for item in HOST_FOLDERS.values() for mount in item['mounts']]
 def network_filesystem(kind):
     return kind in NETWORK_FILESYSTEMS or kind.startswith('fuse.') and kind not in LOCAL_FUSE
-def nearest_mounts(path,table):
-    covering=[m for m in table if within(path,m['path'])]
-    longest=max((len(m['path']) for m in covering),default=0)
-    return covering,[m for m in covering if len(m['path'])==longest]
 def filesystem_kind(path,table):
-    covering,nearest=nearest_mounts(path,table)
-    if not nearest:return None
-    kinds=[m['filesystem'] for m in nearest];kind=next((k for k in reversed(kinds) if k not in LOCAL_FILESYSTEMS),kinds[-1])
-    return 'autofs' if kind not in LOCAL_FILESYSTEMS and any(m['filesystem']=='autofs' for m in covering) else kind
+    mount=visible_mount(path,table);kind=mount['filesystem'] if mount else None
+    return 'autofs' if mount and kind not in LOCAL_FILESYSTEMS and any(m['filesystem']=='autofs' and within(path,m['path']) for m in table) else kind
 def follow_links(value,table):
     if lexical(value) in HOST_FOLDERS:return HOST_FOLDERS[lexical(value)]['real']
     pending=[part for part in lexical(value).split('/') if part];done='';hops=0
@@ -58,7 +52,7 @@ def follow_links(value,table):
         if part in ('','.'):continue
         if part=='..':done=posixpath.dirname(done).rstrip('/');continue
         current=done+'/'+part
-        if any(m['filesystem'] not in LINK_FILESYSTEMS for m in nearest_mounts(current,table)[1]):return posixpath.normpath('/'.join([current,*pending]))
+        if (visible_mount(current,table) or {'filesystem':'overlay'})['filesystem'] not in LINK_FILESYSTEMS:return posixpath.normpath('/'.join([current,*pending]))
         try:target=os.readlink(current)
         except (OSError,ValueError):done=current;continue
         hops+=1
@@ -70,8 +64,8 @@ def folder_forms(source,table):
     return list(dict.fromkeys([lexical(source),follow_links(source,table)]))
 def uncopied_kind(source,table):
     for form in folder_forms(source,table):
-        nearest=nearest_mounts(form,table)[1]
-        if nearest and nearest[0]['filesystem'] not in LOCAL_FILESYSTEMS:return filesystem_kind(form,table)
+        mount=visible_mount(form,table)
+        if mount and mount['filesystem'] not in LOCAL_FILESYSTEMS:return filesystem_kind(form,table)
     return None
 def folder_kind(source,table):
     return uncopied_kind(source,table) or filesystem_kind(follow_links(source,table),table)
@@ -83,7 +77,7 @@ def quiet_folders(cfg):
     table=mount_table()
     return list(dict.fromkeys(form for source in chosen for form in folder_forms(source,table)))
 def network_mounts():
-    try:return [m['path'] for m in mount_table() if network_filesystem(m['filesystem'])]
+    try:table=mount_table();return [m['path'] for m in table if network_filesystem(m['filesystem']) and visible_mount(m['path'],table) is m]
     except ValueError:return []
 def left_out(source,exclusions):
     return source in (exclusions or {}).get(source,())

@@ -129,7 +129,7 @@ def mount_table(text=None):
         try:
             divider=fields.index('-')
             if divider<6 or len(fields)<divider+4:raise ValueError()
-            result.append({'id':fields[0],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
+            result.append({'id':fields[0],'parent':fields[1],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
         except (ValueError,IndexError):raise ValueError('Malformed Linux mount table; capture is blocked')
     if not result:raise ValueError('Empty Linux mount table; capture is blocked')
     return result+outside
@@ -138,20 +138,30 @@ def mounts_at(path,table):
 def local_only(path,table):
     covering=[m for m in reversed(table) if within(path,m['path'])];above=[m for m in covering if m['path']!='/'] or covering
     if not above or any(m['filesystem'] not in LOCAL_FILESYSTEMS for m in above):return False
-    mount=max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
+    mount=visible_mount(path,table) or max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
     return not any(m is not mount and m['device']==mount['device'] and within(m['root'],inner) for m in table)
 def volume_folder(record):
     value=record.get('Mountpoint');path=lexical(value) if isinstance(value,str) and value else ''
     if not path.startswith('/') and not os.path.isabs(path):raise ValueError('The volume has no folder on this server')
     return posixpath.dirname(path) if posixpath.basename(path)=='_data' else path
 
+def visible_mount(path,table):
+    covering=[m for m in table if within(path,m['path']) and (path.startswith('/') or m['path']!='/')];deepest=max((len(m['path']) for m in covering),default=0)
+    last=next((m for m in reversed(covering) if len(m['path'])==deepest),None);known={m.get('id') for m in covering}
+    bases=[m for m in covering if m.get('parent')==m.get('id') or m.get('parent') not in known]
+    if len(bases)!=1 or any(m.get('parent') is None for m in covering):return last
+    current=bases[0]
+    for _ in covering:
+        above=[m for m in covering if m is not current and m['parent']==current['id']]
+        if not above:return current
+        nearest=min(len(m['path']) for m in above);current=next(m for m in reversed(above) if len(m['path'])==nearest)
+    return last
 def classify_source(source,table=None,excluded=()):
     table=mount_table() if table is None else table
     value=os.path.abspath(source)
     if os.path.realpath(value)!=value:raise ValueError('Source path contains a symbolic link; reviewed mapping required')
-    covering=[m for m in table if value==m['path'] or value.startswith(m['path'].rstrip('/')+'/')]
-    if not covering:raise ValueError('Source filesystem could not be classified')
-    mount=max(covering,key=lambda m:len(m['path']))
+    mount=visible_mount(value,table)
+    if not mount:raise ValueError('Source filesystem could not be classified')
     if mount['filesystem'] not in LOCAL_FILESYSTEMS:raise ValueError('Unsupported source filesystem: '+mount['filesystem']+'. NFS/CIFS/FUSE and unknown filesystems require an adapter.')
     if any(m['path']!=value and m['path'].startswith(value.rstrip('/')+'/') and not excluded_path(m['path'],excluded) for m in table):raise ValueError('Source contains a nested mount; reviewed capture adapter required')
     metadata=os.stat(value,follow_symlinks=False)

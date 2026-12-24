@@ -4,7 +4,7 @@ from .common import (
     APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, drop_flag_mark, emit, extra_capabilities, foreign_flag, hardened, hardening,
     hardening_args, inspect, mark_flag, run, target_hardening_problem, verify_hardening)
 from .paths import (
-    LOCAL_FILESYSTEMS, RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
+    LOCAL_FILESYSTEMS, RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved, visible_mount,
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .folders import (
@@ -309,12 +309,11 @@ def mount_details(text=None):
     for fields in mount_lines(text):
         divider=fields.index('-')
         options=set(fields[5].split(','))|set(fields[divider+3].split(','))
-        result.append({'path':mount_name(fields[4]),'filesystem':fields[divider+1],'options':options})
+        result.append({'id':fields[0],'parent':fields[1],'path':mount_name(fields[4]),'filesystem':fields[divider+1],'options':options})
     if not result:raise ValueError('empty mount table')
     return result
 def covering_mount(path,table):
-    covering=[m for m in table if path==m['path'] or path.startswith(m['path'].rstrip('/')+'/')]
-    return max(covering,key=lambda m:len(m['path'])) if covering else None
+    return visible_mount(path,table)
 def nearest_existing(path):
     p=pathlib.Path(path)
     while not (p.exists() or p.is_symlink()):

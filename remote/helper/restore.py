@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     RestoreRefused, atomic_json, complete_recovery, docker, emit, extra_capabilities, hardening, hardening_args, inspect, mount_field, run, verify_hardening)
 from .paths import (
-    RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table)
+    RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table, visible_mount)
 from .folders import (
     external_missing, folder_empty, folder_places, folder_record, manifest_folders, place_left_out, probe_folder,
     refuse_unattachable)
@@ -244,9 +244,8 @@ def external_restore_plan(manifest,references,metadata_only=False):
         if found and found['type']=='timeout':raise ValueError('The external storage at %s does not answer. Check its connection, then make the restore plan again.'%source)
         single=bool(folder) and folder_record(folder)[0]=='file'
         if path.resolve()!=path or not (path.is_file() if single else path.is_dir()):raise ValueError('Prepare external storage under the dedicated external-restore directory without links')
-        covering=[m for m in table if source==m['path'] or source.startswith(m['path'].rstrip('/')+'/')]
-        if not covering:raise ValueError('External restore filesystem could not be inspected')
-        mount=max(covering,key=lambda m:len(m['path']))
+        mount=visible_mount(source,table)
+        if not mount:raise ValueError('External restore filesystem could not be inspected')
         if not mount.get('readOnly') or any(not m.get('readOnly') for m in table if m['path'].startswith(source.rstrip('/')+'/')):raise ValueError('External restore storage must already be mounted read-only on the host')
         destinations=folder_places(captured,manifest) if folder and not metadata_only else []
         for c in ([] if metadata_only or folder else manifest.get('containers',[])):
