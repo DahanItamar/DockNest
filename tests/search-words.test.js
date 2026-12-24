@@ -15,6 +15,13 @@ test('the browser matches each word on its own, in any order, like the server', 
   assert.deepEqual(found('third'), ['third']);
   assert.deepEqual(found('  '), ['first', 'second', 'third']);
 });
+test('an app or a name that is missing does not stop the list', () => {
+  const damaged = { backups, apps: [null, { id: 'app-one' }, apps[1]] }, ids = query => findBackups(damaged, query).map(backup => backup.id);
+  assert.deepEqual(ids(''), ['first', 'second', 'third']);
+  assert.deepEqual(ids('notes'), ['third']);
+  assert.deepEqual(ids('first'), ['first']);
+  assert.equal(findBackups({ backups }, ''), backups);
+});
 test('a date is found the way the page shows it, in the time zone of the browser', () => {
   assert.deepEqual(found('photos 12/2026'), ['first']);
   const near = [{ id: 'late', siteId: 'app-one', capturedAt: '2026-12-23T23:30:00.000Z' }], search = (query, zone) => findBackups({ backups: near, apps }, query, zone).length;

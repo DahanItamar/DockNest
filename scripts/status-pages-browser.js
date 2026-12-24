@@ -141,6 +141,56 @@ try{
   }
  }
  {
+  const site={id:'app-1',name:'Fixture app',serverId:'srv',config:{}},backup={id:'backup-1',siteId:'app-1',capturedAt:stamp,createdAt:stamp,status:'verified',size:1};
+  const full={...state,backupStates:{}},without=key=>Object.fromEntries(Object.entries(full).filter(([name])=>name!==key));
+  const damaged={'a null app':{...full,sites:[null],backups:[backup]},'a null job':{...full,sites:[site],jobs:[null]},'an empty answer':{backupStates:{}},...Object.fromEntries(['servers','sites','jobs','backups','policies','audit','storage'].map(key=>['no '+key,without(key)]))};
+  for(const [label,appState] of Object.entries(damaged))for(const role of ['admin','operator']){
+   const {context,page}=await open({role,appState});
+   const shows=async where=>{
+    await page.locator('.status-page[data-status="500"],.berry-shell .berry-header').first().waitFor({timeout:10000}).catch(()=>assert.fail(label+', '+where+': the window is empty'));
+    if(await page.locator('.berry-shell').count()){assert.notEqual((await page.locator('main#content').innerText()).trim(),'',label+', '+where+': the page is empty');return true;}
+    await page.getByRole('heading',{name:'This page stopped working',level:1}).waitFor();
+    await page.getByRole('button',{name:'Reload page'}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Report this problem'}).count(),role==='admin'?1:0,label+': only an administrator can report');
+    return false;
+   };
+   await page.waitForResponse(response=>new URL(response.url()).pathname==='/api/state').catch(()=>{});
+   await page.waitForTimeout(150);
+   if(await shows('Overview')){
+    await page.getByRole('navigation').getByRole('button',{name:'Backups',exact:true}).dispatchEvent('click');
+    await page.waitForTimeout(150);
+    await shows('Backups');
+   }
+   await context.close();
+  }
+  {
+   const {context,page}=await open({appState:{...full,sites:[{...site,name:undefined}],backups:[backup]}});
+   await page.getByRole('navigation').getByRole('button',{name:'Backups',exact:true}).click();
+   await page.getByRole('heading',{name:'Backup Library',level:1}).waitFor();
+   await page.getByText('1 record',{exact:true}).waitFor();
+   await page.getByLabel('Filter Backups').fill('backup-1');
+   await page.getByText('1 record',{exact:true}).waitFor();
+   assert.equal(await page.locator('.status-page').count(),0,'an app without a name does not stop Backups');
+   await context.close();
+  }
+  for(const scheme of ['light','dark'])for(const [width,height] of [[390,844],[1440,900]]){
+   const {context,page}=await open({width,height,scheme,appState:{...full,jobs:[null]}});
+   await checkLook(page,'500','This page stopped working','500 whole window '+width+' '+scheme);
+   assert.equal(await page.locator('.berry-shell').count(),0);
+   await shot(page,'500-window',scheme,width===1440?'1440x900':'402x874');
+   await page.getByRole('button',{name:'Report this problem'}).click();
+   const dialog=page.getByRole('dialog',{name:'Review what will be shared'});await dialog.waitFor();
+   const report=new URL(await dialog.getByRole('link',{name:/Open GitHub/}).getAttribute('href')).searchParams;
+   assert.deepEqual(['template','route','area','error_name'].map(key=>report.get(key)),['app-error.yml','other','shell','TypeError']);
+   await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
+   await page.evaluate(()=>{window.__marker=1});
+   await page.getByRole('button',{name:'Reload page'}).click();
+   await page.waitForFunction(()=>window.__marker===undefined);
+   await context.close();
+  }
+  errors.length=0;
+ }
+ {
   const context=await browser.newContext({viewport:{width:1440,height:900}}),page=await context.newPage();
   await page.goto(base+'/unavailable.html');
   await page.evaluate(()=>{window.__marker=1});
