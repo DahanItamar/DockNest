@@ -51,6 +51,7 @@ async function open({sc,width,scheme,engines=ENGINES,app='Shop'}){
    return route.fulfill({json:{ready:true,checks,checkedAt:new Date().toISOString()}});
   }
   if(method!=='GET'&&/^\/api\/sites\/(shop|wiki)$/.test(ep)){const body=req.postDataJSON();saves.push(body);return route.fulfill({json:{id:ep.split('/').pop(),name:body.name,serverId:'a',config:body.config}});}
+  if(/\/folders$/.test(ep))return route.fulfill({json:{folders:[]}});
   if(/\/discover$/.test(ep))return route.fulfill({json:{containers:[{name:'shop-web',image:'shop/web:1.5',state:'running'},...sc.dbs.map(d=>({name:d[0],image:d[4],state:'running'})),{name:'wiki-web',image:'wiki/web:2',state:'running'}],staticSites:[]}});
   return route.fulfill({json:{}});
  });

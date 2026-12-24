@@ -17,6 +17,7 @@ const MOCKS={
  'auth/status':()=>({authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role:'admin'},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+3600000}),
  'auth/activity':()=>({}),'updates/progress':()=>({}),state:()=>state,
  'servers/host/discover':()=>({containers:['shop-web','blog-web'].map(name=>({name,image:name,state:'running'})),staticSites:[]}),
+ 'servers/host/folders':()=>({folders:[]}),
  'sites/shop/restore-tests':()=>card,'restore-tests/summary':()=>({sites:[]}),
  'storage-checks':()=>({...idleStorageCheck,problems:{count:2,items:['shop','blog'].map(damaged)}}),
  'restore-tests/T1':()=>({id:'T1',siteId:'shop',state:'finished',result:'passed',totalSeconds:250,steps:[]}),

@@ -265,6 +265,7 @@ for (const scheme of ['light', 'dark']) for (const width of [1280, 390]) for (co
     const endpoint = new URL(route.request().url()).pathname, method = route.request().method();
     if (endpoint === '/api/auth/status') return route.fulfill({ json: { authenticated: true, csrfToken: 'fixture', user: { name: 'UI Reviewer', role }, serverTime: Date.now(), idleExpiresAt: Date.now() + 1800000, absoluteExpiresAt: Date.now() + 28800000 } });
     if (endpoint === '/api/state') return route.fulfill({ json: appState });
+    if (endpoint === '/api/servers/host/folders') return route.fulfill({ json: { folders: [] } });
     if (endpoint === '/api/servers/host/discover') return route.fulfill({ json: { containers: [container('notes-web'), container('notes-db')], staticSites: [] } });
     if (endpoint === '/api/settings/backup-defaults/preview') { try { return route.fulfill({ json: previewRuns(route.request().postDataJSON(), 3, new Date('2026-11-28T12:00:00Z')) }); } catch { return route.fulfill({ status: 400, json: { error: 'Invalid' } }); } }
     if (endpoint === '/api/settings/backup-defaults') { if (method === 'PUT') defaults = { ...route.request().postDataJSON(), saved: true }; return route.fulfill({ json: defaults }); }

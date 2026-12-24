@@ -1,5 +1,8 @@
 import './wizards.css';
 import {Paginated} from './pagination.jsx';
+import {FolderList} from './mounts/FolderList.jsx';
+import {useFolders} from './mounts/useFolders.js';
+import {savedExclusions,folderRows,orphanedChoices,buildExclusions,reviewList} from './mounts/model.js';
 import {AlertPanel,Stepper} from "./system.jsx";
 import {RECOVERY_FIRST} from './backup-states.js';
 import React,{useEffect,useRef,useState} from 'react';
@@ -46,7 +49,7 @@ function SqliteFiles({services,texts,setTexts,split,setSplit,adding,setAdding}){
  </section>;
 }
 
-export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,onSaved,onCancel,onRecovery,onSessionExpired}) {
+export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engines=[],api,Field,servers,sites=[],initialServer='',initialPick='',initialSite=null,allowFileBrowsing=false,focusFolders=false,onSaved,onCancel,onRecovery,onSessionExpired}) {
  const [autoMaintenance,setAutoMaintenance]=useState(true);
  const [policy,setPolicy]=useState(null),[defaults,setDefaults]=useState(null),[editDefaults,setEditDefaults]=useState(false);
  useEffect(()=>{if(initialSite)return;let live=true;api('/settings/backup-defaults').then(d=>{if(live&&validDefaults(d)){setDefaults(d);setPolicy(choiceOf(d.startAs,d));}}).catch(()=>{});return()=>{live=false};},[api,initialSite]);
@@ -79,8 +82,9 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   }).finally(()=>{if(current)setLoading(false);});
   return()=>{current=false;};
  },[serverId,scan]);
- const serverName=servers.find(server=>server.id===serverId)?.name,savedServer=initialSite?.serverId||initialSite?.server_id;
+ const serverName=servers.find(server=>server.id===serverId)?.name;
  const holding=!!serverId&&pageHeld===serverId;
+ const savedServer=initialSite?.serverId||initialSite?.server_id;
  const groups=containerGroups(containers),coverage=coverageIndex(sites,serverId,{exceptSiteId:initialSite?.id,keep:savedServer===serverId?initialSite.config:null});
  const freeContainers=splitGroup(containers,coverage,containerName).free;
  const suggested=suggestedGroups(freeContainers).map(group=>({id:'network:'+group.networks.join(','),name:group.networks.join(', '),kind:'network',compose:false,containers:group.containers.map(name=>freeContainers.find(container=>containerName(container)===name))})),grouped=new Set(suggested.flatMap(group=>group.containers.map(containerName)));
@@ -104,6 +108,13 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   const web=containers.filter(container=>selected.includes(containerName(container))).map(container=>container.webHints).find(hints=>hints?.healthUrls?.length);
   setSettings(previous=>({...previous,...(!filesEdited.current.composeFiles?{composeFiles:discovery.composeFiles.join('\n')}:{ }),...(!filesEdited.current.configFiles?{configFiles:discovery.configFiles.join('\n')}:{ }),...(!healthEdited.current?{healthUrl:web?.healthUrls?.[0]||''}:{}),...(!domainsEdited.current?{domains:web?.domains?.join(', ')||''}:{})}));
  },[containers,primary,additional,loading]);
+ const [folderPicks,setFolderPicks]=useState({}),[removedChoices,setRemovedChoices]=useState([]);
+ useEffect(()=>{setFolderPicks({});setRemovedChoices([]);},[serverId]);
+ const folderList=useFolders({api,serverId,containers:isStatic?[]:selected,siteId:initialSite&&serverId===savedServer?initialSite.id:'',enabled:step!=='select',onSessionExpired});
+ const savedChoices=savedExclusions(initialSite?.config),folderItems=folderRows(folderList.folders,savedChoices,folderPicks);
+ const exclusions=folderList.status==='ready'?buildExclusions(savedChoices,folderItems,removedChoices):{list:savedChoices,changed:false};
+ const leftOut=isStatic?[]:reviewList(exclusions.list,folderItems);
+ const chooseFolder=(folder,choice)=>{setError('');setFolderPicks(previous=>({...previous,[folder.source]:{choice,confirm:folder.confirm}}));};
  function selectNames(names,title){if(names.length>30){setError('An app can include up to 30 containers. Select the services it needs individually.');return;}if(sharedRuntime(containers.filter(container=>names.includes(containerName(container)))).conflict){setError(oneEngineMessage(title||'This app'));return;}setStaticRoot('');setPrimary(names[0]||'');setAdditional(names.slice(1));setError('');setSettings(previous=>({...previous,...(!nameEdited.current?{name:title||names[0]||''}:{}),externalReferencesConfirmed:false,cleanShutdownConfirmed:false,exclusiveSourcesConfirmed:false}));}
  function selectStatic(site){setStaticRoot(site.documentRoot);setPrimary('');setAdditional([]);setError('');filesEdited.current={composeFiles:false,configFiles:false};setSettings(previous=>({...previous,...(!nameEdited.current?{name:site.name}:{}),healthUrl:site.healthUrl,domains:site.domains.join(', '),composeFiles:'',configFiles:site.configFiles.join('\n'),externalReferencesConfirmed:false,cleanShutdownConfirmed:false,exclusiveSourcesConfirmed:false}));}
  function toggleGrouped(name,checked){selectNames(checked?[...selected,name]:selected.filter(value=>value!==name),settings.name);}
@@ -129,13 +140,14 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   if(step==='plan'&&!policyOk){setError('Check the backup plan before you continue.');return;}
   if(step!=='review'){setStep(order[order.indexOf(step)+1]);return;}
   if(!policyOk){setStep('plan');setError('Check the backup plan before you continue.');return;}
+  if(!isStatic&&folderList.status!=='ready'&&(Object.keys(folderPicks).length||removedChoices.length)){setError(folderList.status==='error'?'Folders could not be loaded. Go back to App details and retry before you save.':'Folders are still loading. Try again in a moment.');return;}
   setBusy(true);
   const scheduleNote=policy?(policy.enabled?(text=>text.startsWith('Custom')?'Backup schedule: '+text.slice(8)+' ('+zoneCity(chosenSet.timezone)+' time).':'Backups run '+text[0].toLowerCase()+text.slice(1)+', '+zoneCity(chosenSet.timezone)+' time.')(describeCron(chosenSet.schedule)):'Automatic backups are off.'):'Set its schedule when ready.';
   const paths=value=>value.split('\n').map(path=>path.trim()).filter(Boolean);
   const domains=settings.domains.split(',').map(normalizeDomain).filter(Boolean);
   const mergedServices=mergeStopExitCodes(mergeSqliteFiles(savedServices,Object.fromEntries(Object.entries(sqliteText).filter(([container])=>selected.includes(container)))),Object.fromEntries(Object.entries(stopText).filter(([container])=>stopCodeContainers.includes(container))));
   try{
-   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{type:chosen.type,...chosenSet,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(mergedServices.length?{services:mergedServices}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed},...(holding?{maintenancePageMayStay:true}:{})},initialSite?'PATCH':'POST');
+   const site=await api(initialSite?'/sites/'+initialSite.id:'/sites',{...(!initialSite&&policy?{policy:{type:chosen.type,...chosenSet,enabled:policy.enabled}}:{}),serverId,name:settings.name,config:{...initialSite?.config,...(!isStatic?runtimeConfig(containers.filter(container=>selected.includes(containerName(container)))):{}),...(mergedServices.length?{services:mergedServices}:{}),kind:isStatic?'static':'docker',...(!isStatic&&(onlineDumps||initialSite?.config.onlineDumps!==undefined)?{onlineDumps}:{}),...(isStatic?{documentRoot:staticRoot}:{}),containers:selected,...(!isStatic&&exclusions.changed?{mountExclusions:exclusions.list,mountExclusionsConfirmed:exclusions.list.length>0}:{}),temporaryMemoryFolders:temporaryFolders,stagingRoot:settings.stagingRoot,deliveryMode:settings.deliveryMode,maintenanceRequired:!isStatic,maintenanceProbeOrigin:!!settings.probeOrigin,maintenancePublicUrl:isStatic?settings.healthUrl:publicUrl,domains,healthUrl:settings.healthUrl,...(initialSite?.config.maintenance?{maintenance:{...initialSite.config.maintenance,required:!isStatic,healthUrl:settings.healthUrl,publicUrl:isStatic?settings.healthUrl:publicUrl}}:{}),shutdownProfile:settings.shutdownProfile,configFiles:paths(settings.configFiles),composeFiles:paths(settings.composeFiles),externalReferencesConfirmed:settings.externalReferencesConfirmed,cleanShutdownConfirmed:settings.cleanShutdownConfirmed,exclusiveSourcesConfirmed:settings.exclusiveSourcesConfirmed},...(holding?{maintenancePageMayStay:true}:{})},initialSite?'PATCH':'POST');
    if(!initialSite&&!isStatic&&canSetUpMaintenance&&autoMaintenance&&domains.length){
     try{await api('/sites/'+site.id+'/maintenance/setup',{});onSaved(site,'App added with its maintenance page, tested on your domain. '+scheduleNote);}
     catch(error){if(error.status===401){onSessionExpired();return;}onSaved(site,'App added. The maintenance page was not set up: '+error.message+' Backups still work; visitors may see an error for a few seconds during each one.');}
@@ -202,6 +214,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
     {allowFileBrowsing&&detected.compose&&<div className="link-row"><button type="button" className="link-action" onClick={()=>setBrowser('configFiles')}>Browse configuration files</button></div>}
     {browser&&<ConfigurationFiles key={serverId+selected.join(',')+browser} api={api} serverId={serverId} containers={selected} directory={detected.directory} onSessionExpired={onSessionExpired} onClose={()=>setBrowser('')} onChoose={path=>{filesEdited.current[browser]=true;setSettings(previous=>({...previous,[browser]:[...new Set([...previous[browser].split('\n').filter(Boolean),path])].join('\n'),externalReferencesConfirmed:false}));setBrowser('');}}/>}
    </section>
+   {!isStatic&&<FolderList status={folderList.status} error={folderList.error} onRetry={folderList.retry} rows={folderItems} orphans={orphanedChoices(folderList.folders,savedChoices,removedChoices)} hasSaved={savedChoices.length>0} choose={chooseFolder} remove={source=>setRemovedChoices(previous=>[...previous,source])} focus={focusFolders&&!loading}/>}
    <Field label="Backup delivery" name="deliveryMode" value={settings.deliveryMode} onChange={update} options={[['staged','Create a temporary copy, then upload'],['direct','Stream directly to backup storage']]} help={settings.deliveryMode==='direct'?(isStatic?'Streams compressed, encrypted data without a full temporary copy. Website files must remain unchanged during capture.':'Saves source disk space. Services stay in maintenance during verification and transfer; slow storage can extend downtime. Small recovery journals and Docker snapshots still use local space.'):'Creates temporary archives on the source server. Docker services restart before compression and upload; enough local space is required.'}/>
    <details open={savedServices.some(service=>service.sqliteFiles?.length||service.stopExitCodeConfirmed)||undefined}><summary>Advanced backup settings</summary>
     <Field label="Domains (comma separated)" name="domains" value={settings.domains} onChange={update} onBlur={()=>setSettings(previous=>({...previous,domains:previous.domains.split(',').map(normalizeDomain).filter(Boolean).join(', ')}))} help="Enter www.blog.example.invalid or paste https://www.blog.example.invalid. Separate multiple domains with commas. Used for the maintenance page."/>
@@ -221,7 +234,7 @@ export function SiteWizard({canSetUpMaintenance=false,canChooseType=false,engine
   </>}
   {step==='review'&&<>
    <h3>Review your app</h3>
-   {!!initialSite?.config.mountExclusions?.length&&<div className="hint"><strong>Selected backup scope</strong><p>These paths are excluded and must be recovered separately. This backup keeps the application and its selected local state.</p><ul>{initialSite.config.mountExclusions.map(item=><li key={item.path}>{item.path}: {item.reason}</li>)}</ul></div>}
+   {!!leftOut.length&&<div className="hint"><strong>Left out of backups</strong><ul>{leftOut.map(item=><li key={item.path}><bdi>{item.path}</bdi>: {item.text}</li>)}</ul></div>}
    <dl className="setup-review"><dt>App</dt><dd>{settings.name}</dd><dt>Server</dt><dd>{serverName}</dd><dt>{isStatic?'Website files':'Containers'}</dt><dd>{isStatic?staticRoot:selected.join(', ')}</dd><dt>Health check</dt><dd>{settings.healthUrl}</dd><dt>Backup delivery</dt><dd>{settings.deliveryMode==='direct'?'Direct stream to backup storage':'Temporary copy, then upload'}</dd>{!isStatic&&<><dt>Compose files</dt><dd>{settings.composeFiles||'None selected'}</dd></>}{!isStatic&&(databases.length>0||onlineDumps)&&<><dt>Database backup</dt><dd>{reviewText(databases,onlineDumps)}</dd></>}{confirmedStops.length>0&&<><dt>Confirmed stop exit code</dt><dd>{confirmedStops.map(item=>stopCodeContainers.length>1?item.name+': '+item.code:item.code).join(', ')}</dd></>}<dt>Other configuration</dt><dd>{settings.configFiles||'None selected'}</dd></dl>
    {!initialSite&&chosen&&<section className="wizard-schedule wizard-plan" aria-labelledby="wiz-plan-title"><div className="bd-row"><span id="wiz-plan-title" className="sb-switch-label">Backup plan</span><button type="button" className="text-link" onClick={()=>setStep('plan')}>Edit</button></div><PlanFacts type={chosen.type} form={chosen.forms[chosen.type]} plan={chosen}/></section>}
    <label className="check"><input type="checkbox" name="externalReferencesConfirmed" checked={settings.externalReferencesConfirmed} onChange={update} required/> I reviewed external dependencies and included the configuration files and secrets needed to recreate this app.</label>

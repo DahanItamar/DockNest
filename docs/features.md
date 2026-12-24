@@ -2,6 +2,7 @@
 
 ## Backup and restore
 - Captures images, volumes, bind mounts, writable layers and databases. Database capture is handled for PostgreSQL, MySQL/MariaDB, Redis/Valkey and MongoDB. PostgreSQL, MySQL, MariaDB, Redis and Valkey can also stay running while a consistent dump is taken ([online dumps](online-dumps.md), opt-in per app in the app settings). SQLite files you declare are checked and captured, and you can edit that list per service in the app settings.
+- Folder choices per app: include a folder, leave it out as External storage (you connect it again, read-only, on a restore) or as Temporary data (it restores empty). Network folders (NFS, SMB) wait for your choice. Folders with database data or Compose files cannot be left out.
 - Per-app schedules, retention, and pinned backups. Backup defaults (Settings, or Apps & Schedules) hold a Full and an Incremental set (schedule, time zone, backups to keep, and for Incremental how often a full backup runs) and the type new apps use; Add app and each app's Backup schedule pick the type and can change its settings for that app. Schedules can run hourly, daily, weekly on several days, monthly or by cron, and show their next runs.
 - Adding an app hides containers that are already backed up on that server, and DockNest refuses a duplicate that would back up the same container twice.
 - Restore to a separate copy; DockNest does not replace a live app by itself.
