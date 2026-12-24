@@ -56,7 +56,7 @@ DockNest is a self-hosted web app. It connects to your Linux servers over SSH, b
 
 | | |
 | :-- | :-- |
-| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage, an optional space limit per storage, optional incremental backups and backups on several servers at the same time. Choose per folder what is copied, stays on external storage or restores empty, so apps with NFS or SMB folders can be backed up. Podman, rootless Docker and TrueNAS. |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage, an optional space limit per storage, optional incremental backups and backups on several servers at the same time. Choose per folder what is copied, stays on external storage or restores empty. The contents of network folders (NFS, SMB) are never copied; the rest of the app is. Podman, rootless Docker and TrueNAS. |
 | **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, a restore check before a move, and a scheduled storage check that finds damaged or missing backups. |
 | **Watch** | Jobs page with progress, a step timeline and plain-language errors, plus a month calendar of results and planned backups. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
 | **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
