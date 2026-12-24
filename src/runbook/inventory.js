@@ -44,7 +44,7 @@ function usableFiles(backupId) {
       if (!main || db.prepare('SELECT 1 FROM retention_operations WHERE backup_id=?').get(member.id)) throw new ChainError(member.id);
       const copies = verifiedCopies(member.id), kept = [...(main === member.path ? [{ role: 'main', path: main }] : []), ...copies.map(copy => ({ role: 'copy', path: copy.path, leaving: copy.delete_state !== null }))]
         .map(file => ({ ...file, location: locationOf(file.path) })).filter(file => file.location && db.prepare('SELECT 1 FROM storage_targets WHERE id=?').get(file.location.targetId));
-      return { location: kept[0]?.location ?? null, places: kept.filter(file => !file.leaving).map(file => ({ role: file.role, targetId: file.location.targetId })) };
+      return { location: kept[0]?.location ?? null, places: kept.filter((file, index) => !index || !file.leaving).map(file => ({ role: file.role, targetId: file.location.targetId })) };
     });
   } catch (error) { if (error instanceof ChainError) return null; throw error; }
 }

@@ -1,4 +1,5 @@
 import {chromium} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 
@@ -56,6 +57,11 @@ for(const [theme,width] of [['light',1280],['dark',1280],['light',390],['dark',3
  await page.getByText('Up to date',{exact:true}).waitFor();
  assert.equal(await page.locator('.rb-start .rb-note').count(),3,'new server, install DockNest, connect storage');
  assert.equal(await page.locator('.rg-cmd').count()>0,true,'commands sit in monospaced boxes');
+ const box=page.locator('.rg-cmd').first();
+ for(const command of await page.locator('.rg-cmd').all())assert.deepEqual([await command.getAttribute('tabindex'),await command.getAttribute('aria-label')],['0','Command'],'a keyboard reaches every command');
+ await page.keyboard.press('Tab');await box.focus();
+ assert.notEqual(await box.evaluate(node=>getComputedStyle(node).outlineStyle),'none','the command shows the focus ring');
+ assert.deepEqual((await new AxeBuilder({page}).setLegacyMode().withRules(['scrollable-region-focusable']).analyze()).violations,[]);
  await noOverflow(page,'fleet');
  if(phone){
   assert.equal(await page.locator('.rg-table tbody tr').first().locator('td').first().evaluate(td=>getComputedStyle(td).display),'block');

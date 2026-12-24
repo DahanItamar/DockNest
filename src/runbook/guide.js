@@ -90,7 +90,9 @@ function storageLogin(storage) {
 }
 
 const EXTERNAL_ROOT = '/var/lib/docker-backup-manager/external-restore';
-const mappingText = places => JSON.stringify({ externalReadOnly: places }, null, 1).split('\n').map(line => line.trim()).map(line => (commandFits(line) ? line : line.replace('": "', '":\n"'))).join('\n');
+const escaped = (text, characters) => text.replace(characters, character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+const mappingText = places => escaped(JSON.stringify({ externalReadOnly: places }, null, 1), /[^\n -~]/g).split('\n').map(line => line.trim())
+  .flatMap(line => (commandFits(line) ? [line] : line.replace('": "', '":\n"').split('\n'))).map(line => (commandFits(line) ? line : escaped(line, / /g))).join('\n');
 function shortIds(apps) {
   let length = 8;
   while (new Set(apps.map(app => app.id.slice(0, length))).size < new Set(apps.map(app => app.id)).size) length++;
@@ -141,7 +143,8 @@ function appPage(app, inventory, { include, version, reveal, folders }) {
     ...(include.appNotes && app.note ? { note: { text: cleanBlock(app.note.text), reviewBy: app.note.reviewBy ? formatDate(app.note.reviewBy) : null, reviewDue: app.note.reviewDue } } : {}),
     ...(include.logins && app.loginNote ? { loginNote: app.loginNote } : {}),
     works: { steps: app.runtime?.rootless ? [...works, `Its containers run in rootless ${engineOf(app).name}. Run the check as the user that runs them, or as root after a restore with the steps without DockNest.`] : works, ...(include.commands ? { command: checkCommands({ app }) } : {}) },
-    down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, 'If the server is lost, restore the app on a new server with the steps below.', 'If DockNest says that the app needs recovery and its server is gone for good, an administrator opens the menu of a backup under Backups and chooses Restore to another server.'],
+    down: ['Open DockNest and sign in.', `Open Apps and choose ${app.name}.`, 'Read its newest job under Jobs. It says what went wrong.', `Check under Servers that ${server.name} answers.`, backup ? 'If the server is lost, restore the app on a new server with the steps below.' : `${app.unusable ? 'None of its backups can be used now.' : 'There is no backup of it yet.'} If the server is lost, this guide cannot bring the app back.`,
+      ...(backup && !backup.refused && app.restorableElsewhere ? ['This app needs recovery. If its server is gone for good, an administrator opens the menu of a backup under Backups and chooses Restore to another server.'] : [])],
     restore: {
       steps: backup?.refused ? refusedSteps(backup, byHand, version) : restoreSteps(app, folders.get(app.id), byHand, include),
       ...(backup && !independent ? { note: backup.chainBroken ? `This backup needs earlier backups of its chain that are not on a storage destination listed in this guide, so ${only}.` : `This backup is not on a storage destination listed in this guide, so ${only}.` } : {}),
@@ -151,7 +154,8 @@ function appPage(app, inventory, { include, version, reveal, folders }) {
   };
 }
 
-export function buildGuide(inventory, { appIds, include: chosen = {}, version, madeAt = new Date().toISOString() }) {
+export function buildGuide(stored, { appIds, include: chosen = {}, version, madeAt = new Date().toISOString() }) {
+  const oneOfSeveral = stored.storage.filter(item => item.mode === 'sftp').length > 1, inventory = { ...stored, storage: stored.storage.map(item => ({ ...item, oneOfSeveral })) };
   const include = { ...INCLUDE_DEFAULTS, ...chosen }, reveal = revealer(include), folders = shortIds(inventory.apps), selected = new Set(appIds ?? inventory.apps.map(app => app.id));
   const apps = inventory.apps.filter(app => selected.has(app.id));
   const used = new Set(apps.flatMap(app => (app.backup ? [app.backup.location, ...(app.backup.chain ?? [])] : [])).map(location => location?.targetId)), checked = used.size ? inventory.storage.filter(item => used.has(item.id)) : [inventory.storage.find(item => item.id === inventory.defaultTarget) ?? inventory.storage[0]].filter(Boolean);
