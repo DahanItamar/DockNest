@@ -4,6 +4,8 @@ from .common import (
     RestoreRefused, atomic_json, complete_recovery, docker, emit, extra_capabilities, hardening, hardening_args, inspect, mount_field, run, verify_hardening)
 from .paths import (
     RUNTIME_SOCKET_NOT_ATTACHED, excluded_path, manifest_runtime_sockets, mount_table)
+from .folders import (
+    external_missing, folder_empty, folder_places, folder_record, manifest_folders, place_left_out, probe_folder)
 from .databases import (
     cached_sqlite_file_proof, data_checks, file_sha256, restart_services, sqlite_file_source)
 from .backup import (
@@ -224,23 +226,29 @@ EXTERNAL_RESTORE_ROOT=pathlib.Path('/var/lib/docker-backup-manager/external-rest
 def external_restore_plan(manifest,references,metadata_only=False):
     if not isinstance(references,list) or len(references)>50:raise ValueError('External restore references must be a reviewed list')
     excluded=manifest.get('excludedPaths',manifest.get('backupPlan',{}).get('coverage',{}).get('excludedPaths',[]))
-    declared={item['path']:item for item in excluded};table=mount_table() if references else []
+    declared={item['path']:item for item in excluded};folders=manifest_folders(manifest);table=mount_table() if references else []
     plans=[];seen=set()
     for item in references:
         if not isinstance(item,dict) or set(item)!={'capturedPath','source'}:raise ValueError('External restore references require capturedPath and source only')
         captured=item['capturedPath'];source=item['source']
+        folder=folders.get(captured) if isinstance(captured,str) else None
+        if folder and folder['mode']=='temporary':raise ValueError('%s holds temporary data. It starts empty and cannot be attached as external storage.'%captured)
         if not isinstance(captured,str) or captured not in declared or captured in seen:raise ValueError('External restore path must be an exact declared exclusion')
-        if any(excluded_path(captured,[p]) or excluded_path(p,[captured]) for p in seen):raise ValueError('Overlapping external restore references are unsupported')
+        if any((excluded_path(captured,[p]) or excluded_path(p,[captured])) and not (folder and p in folders) for p in seen):raise ValueError('Overlapping external restore references are unsupported')
         seen.add(captured)
         if not isinstance(source,str) or not re.fullmatch(r'/[a-zA-Z0-9_./-]+',source) or str(pathlib.PurePosixPath(source))!=source or '..' in pathlib.PurePosixPath(source).parts:raise ValueError('External restore source must be a regular absolute directory')
         path=pathlib.Path(source)
-        if not path.is_relative_to(EXTERNAL_RESTORE_ROOT) or path==EXTERNAL_RESTORE_ROOT or path.resolve()!=path or not path.is_dir():raise ValueError('Prepare external storage under the dedicated external-restore directory without links')
+        if not path.is_relative_to(EXTERNAL_RESTORE_ROOT) or path==EXTERNAL_RESTORE_ROOT:raise ValueError('Prepare external storage under the dedicated external-restore directory without links')
+        found=probe_folder(source)
+        if found and found['type']=='timeout':raise ValueError('The external storage at %s does not answer. Check its connection, then make the restore plan again.'%source)
+        single=bool(folder) and folder_record(folder)[0]=='file'
+        if path.resolve()!=path or not (path.is_file() if single else path.is_dir()):raise ValueError('Prepare external storage under the dedicated external-restore directory without links')
         covering=[m for m in table if source==m['path'] or source.startswith(m['path'].rstrip('/')+'/')]
         if not covering:raise ValueError('External restore filesystem could not be inspected')
         mount=max(covering,key=lambda m:len(m['path']))
         if not mount.get('readOnly') or any(not m.get('readOnly') for m in table if m['path'].startswith(source.rstrip('/')+'/')):raise ValueError('External restore storage must already be mounted read-only on the host')
-        destinations=[]
-        for c in ([] if metadata_only else manifest.get('containers',[])):
+        destinations=folder_places(captured,manifest) if folder and not metadata_only else []
+        for c in ([] if metadata_only or folder else manifest.get('containers',[])):
             for m in c['Mounts']:
                 if m['Source']==declared[captured]['source'] and captured.startswith(m['Source'].rstrip('/')+'/'):
                     destination=str(pathlib.PurePosixPath(m['Destination'])/os.path.relpath(captured,m['Source']))
@@ -248,8 +256,11 @@ def external_restore_plan(manifest,references,metadata_only=False):
                     destinations.append({'container':c['Id'],'destination':destination})
         if not metadata_only and not destinations:raise ValueError('External restore exclusion is not inside a selected mount')
         stat=path.stat();plans.append({'capturedPath':captured,'source':source,'destinations':destinations,'readOnly':True,'mountId':mount['id'],'device':stat.st_dev,'inode':stat.st_ino})
+        if folder and not single:plans[-1]['empty']=folder_empty(source)
+    missing=[path for path,item in folders.items() if item['mode']=='external' and path not in seen]
+    if missing:raise ValueError(external_missing(missing))
     if any(item.get('requiredForRestore') and item['path'] not in seen for item in excluded):raise ValueError('Required external storage is missing; prepare reviewed read-only restore references')
-    identities=[{k:v for k,v in plan.items() if k!='destinations'} for plan in plans]
+    identities=[{k:v for k,v in plan.items() if k not in ('destinations','empty')} for plan in plans]
     fingerprint=hashlib.sha256(json.dumps(sorted(identities,key=lambda p:p['capturedPath']),sort_keys=True,separators=(',',':')).encode()).hexdigest()
     return {'references':plans,'fingerprint':fingerprint}
 
@@ -378,10 +389,17 @@ def restore_chain_offline(folder,output):
     try:
         unpacked,manifest,_=unpack_chain({'chain':chain},output/'packages',payloads)
         if shutil.disk_usage(output).free<mount_bytes(unpacked)+1024**3:raise ValueError('Insufficient target capacity for extracted data')
-        mounts=[];sources={}
+        mounts=[];sources={};folders=manifest_folders(manifest)
         for i,c in enumerate(manifest.get('containers') or []):
             for j,m in enumerate(c.get('Mounts') or []):
-                source=extract_mount(unpacked,i,j,m,sources,output)
+                if m.get('Source') in folders:continue
+                extract_mount(unpacked,i,j,m,sources,output)
+        if folders:place_left_out(manifest,sources,output)
+        for i,c in enumerate(manifest.get('containers') or []):
+            for j,m in enumerate(c.get('Mounts') or []):
+                if (m.get('Type'),m.get('Source')) not in sources:
+                    mounts.append({'container':c.get('Name'),'type':m.get('Type'),'destination':m.get('Destination'),'path':None,'external':m.get('Source')});continue
+                source=sources[(m.get('Type'),m.get('Source'))]
                 mounts.append({'container':c.get('Name'),'type':m.get('Type'),'destination':m.get('Destination'),'path':str(source)})
     except BaseException:
         for entry in list(output.iterdir()):
@@ -567,7 +585,12 @@ def restore_copy(req):
     if multi and int(docker('version','--format','{{.Server.Version}}').decode().split('.')[0])<28:raise ValueError('Grouped isolated restores require Docker 28 or newer')
     if shutil.disk_usage(root).free<mount_bytes(unpacked)+dump_bytes(manifest)+1024**3:raise ValueError('Insufficient target capacity for extracted data')
     if data_root!=root and shutil.disk_usage(data_root).free<mount_bytes(unpacked)+1024**3:raise ValueError('Insufficient target capacity for extracted data')
-    definitions=[];sources={};owned=set()
+    definitions=[];sources={};owned=set();folders=manifest_folders(manifest)
+    if folders:
+        for i,c in enumerate(containers):
+            for j,m in enumerate(c['Mounts']):
+                if m['Source'] not in folders:extract_mount(unpacked,i,j,m,sources,data_root)
+        owned.update(place_left_out(manifest,sources,data_root))
     for i,c in enumerate(containers):
         name='dbm-restore-'+req['job'][:12]+('-'+str(i) if multi else '')
         args=['create','--name',name,'--network','none','--restart','no','--label','docker-backup-manager.restore='+req['job']]
@@ -578,6 +601,7 @@ def restore_copy(req):
         if problem:raise ValueError(problem)
         args+=hardening_args(c,root)
         for j,m in enumerate(c['Mounts']):
+            if m['Source'] in folders and folders[m['Source']]['mode']=='external':continue
             source=extract_mount(unpacked,i,j,m,sources,data_root)
             if data_root!=root and source not in owned:
                 chmod_folder(source.parent,0o711)
@@ -593,7 +617,7 @@ def restore_copy(req):
     for service in manifest.get('backupPlan',{}).get('services',[]):
         if not service.get('sqliteFiles'):continue
         original=next(c for c in containers if c['Id']==service['container'])
-        restored={**original,'Mounts':[{**mount,'Source':str(sources[(mount['Type'],mount['Source'])])} for mount in original['Mounts']]}
+        restored={**original,'Mounts':[{**mount,'Source':str(sources[(mount['Type'],mount['Source'])])} for mount in original['Mounts'] if (mount['Type'],mount['Source']) in sources]}
         if foreign:refuse_restored_links(service,restored)
         actual=cached_sqlite_file_proof(sqlite_cache,service,restored)
         if actual!=service.get('expectedSqliteChecks'):raise ValueError('Isolated offline SQLite checks differ from capture')

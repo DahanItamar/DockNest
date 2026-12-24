@@ -161,8 +161,11 @@ DockNest refuses a move rather than risk breaking an app. It tells you the reaso
 - "new-srv needs nginx. Install it, then try again."
 - "new-srv already has a folder /srv/shop/data. DockNest never overwrites folders."
 - "Container filebrowser on new-srv uses the folder /srv/shop/data of Shop. Stop it and move it off that folder, then check again."
+- "Shop keeps data on external storage that a move cannot connect: /mnt/media. Connect the storage to new-srv and move this app by hand."
 
 Fix the reason, then press **Save changes** again to re-check.
+
+Folders marked as Temporary data do not stop a move. They start empty on the new server, and the check says which ones.
 
 ### Owners, permissions and folders (read-only checks)
 

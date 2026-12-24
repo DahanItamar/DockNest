@@ -1,8 +1,8 @@
 
-export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'maintenance', 'capture-failures', 'self-heal']);
+export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'mount-choices', 'sftp-layouts', 'maintenance', 'capture-failures', 'self-heal']);
 export const LINUX_SHARDS = Object.freeze({
   1: ['restore-check', 'stack-managers', 'helper-runtime', 'safe-edit'],
-  2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
+  2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts', 'mount-choices'],
   3: ['redis', 'milestones', 'online-dumps', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel'],
   4: ['move', 'incremental', 'maintenance'],
   5: ['emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],

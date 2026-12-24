@@ -62,9 +62,10 @@ class CaptureHarness(unittest.TestCase):
         if args[0]=='info':return b'x86_64'
         if args[0]=='save':pathlib.Path(args[2]).write_bytes(b'images');self.saved.append(list(args[3:]))
         return b''
-    def capture(self,containers,incremental=None,job=1,output=None,exclusions=None):
+    def capture(self,containers,incremental=None,job=1,output=None,exclusions=None,choices=None):
         cfg={'containers':[c['Id'] for c in containers],'stagingRoot':str(self.staging),'cleanShutdownConfirmed':True}
         if exclusions:cfg['mountExclusions']=[{'source':source,'path':path,'reason':'cache'} for source,paths in exclusions.items() for path in paths]
+        if choices:cfg['mountExclusions']=choices
         plan={'fingerprint':'plan','services':[{'container':c['Id'],'engine':'generic'} for c in containers],'restartOrder':[c['Id'] for c in containers]}
         emitted=Mock();request={'config':cfg,'job':JOB%job,'planFingerprint':'plan'}
         if incremental is not None:request['incremental']=incremental

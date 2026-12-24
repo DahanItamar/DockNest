@@ -4,6 +4,8 @@ from .common import (
     NOFOLLOW, SAFE_NAME, atomic_json, diagnostic, emit, mount_option, private_staging_base, sync_directory)
 from .paths import (
     SYSTEM_TREES, lexical, protected_lexical, within)
+from .folders import (
+    quiet_folders, whole_folders)
 from .net import (
     ProbePolicyError, fetch, skip_refused_probes)
 from .maintenance import (
@@ -988,7 +990,7 @@ def edit_site_containers(inv):
 def edit_exclusions(cfg):
     return sorted({lexical(item['path']) for item in (cfg or {}).get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('path'),str) and item['path'].startswith('/')})
 def edit_data_sets(cfg,containers):
-    found={}
+    found={};chosen={lexical(source) for source in whole_folders(cfg or {})};quiet=set(quiet_folders(cfg or {}))
     for c in containers:
         for m in c.get('Mounts') or []:
             kind=m.get('Type');source=m.get('Source')
@@ -996,15 +998,15 @@ def edit_data_sets(cfg,containers):
             if kind=='volume' and (m.get('Driver') or 'local')!='local':edit_refuse('DATA_NOT_LOCAL')
             entry=found.setdefault(lexical(source),{'kind':kind,'name':m.get('Name') if kind=='volume' else None,'path':lexical(source),'rw':False})
             entry['rw']=entry['rw'] or m.get('RW',True) is not False
-    excluded=edit_exclusions(cfg);sets=[]
+    excluded=[item for item in edit_exclusions(cfg) if item not in chosen];nested=[folder for folder in sorted(chosen|quiet) if folder not in excluded];sets=[]
     for path,entry in sorted(found.items()):
-        if not entry['rw'] or path in PROTECTED_PATHS:continue
+        if not entry['rw'] or path in PROTECTED_PATHS or path in chosen:continue
         if entry['kind']=='bind' and (os.path.islink(path) or not os.path.isdir(path) or edit_path_refused(path) or protected_lexical(path)):continue
         if any(within(path,item) for item in excluded) or within(path,str(EDITS_ROOT)):continue
-        exclude=[item for item in excluded if within(item,path) and item!=path]
+        exclude=[item for item in [*excluded,*nested] if within(item,path) and item!=path]
         if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))
         sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude})
-    return [s for s in sets if not any(o is not s and within(s['path'],o['path']) for o in sets)]
+    return [s for s in sets if not any(o is not s and within(s['path'],o['path']) and not edit_skip(s['path'],o['exclude']) for o in sets)]
 def edit_skip(path,exclude):return any(within(path,item) for item in exclude)
 def edit_data_size(sets,limit=EDIT_DATA_SCAN_LIMIT):
     total=0;count=0

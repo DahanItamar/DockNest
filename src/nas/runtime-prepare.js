@@ -4,7 +4,7 @@ import { checkMountPath, computeMounts, MountRefused, UNRAID_TEMPLATES } from '.
 import { ensureRuntimeImage } from './runtime-image.js';
 import { stoppedWaiting } from '../ssh-command.js';
 
-const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
+const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'list-folders', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const LOCK_FOLDER = '/var/lib/docknest/incremental';

@@ -250,7 +250,7 @@ export function restoreCommands({ app, backup, storages, reveal }) {
     return steps;
   }
   steps.push({ text: engine.command === 'podman' ? 'This app runs in Podman: install Podman on this server. Then load the saved container images.' : 'Load the saved container images.', command: command(engine.command, 'load', '-i', 'package/images.tar') });
-  const mounts = backup.containers.flatMap((container, index) => container.mounts.map((mount, position) => ({ index, position, mount }))).filter(item => restorable(item.mount));
+  const mounts = backup.containers.flatMap((container, index) => container.mounts.map((mount, position) => ({ index, position, mount }))).filter(item => restorable(item.mount) && !item.mount.leftOut);
   if (mounts.length) {
     const archive = ({ index, position }) => `package/mount-${index}-${position}.tar`;
     const restoreMount = item => (item.mount.type === 'volume' ? [
@@ -290,8 +290,21 @@ const settingsStep = (app, from) => ({
     'done',
   ].join('\n'),
 });
-const outsideSteps = ({ outside }, from) => (!outside ? [{ text: `DockNest cannot read which folders this backup leaves out. Look for excludedPaths in ${from}/manifest.json and put back what the app needs. Do not start the app before that.` }] : [
-  ...(outside.required.length ? [{ text: `Put these folders back yourself. The app needs them, and this backup does not hold them: ${outside.required.join(', ')}. Do not start the app before they are there.` }] : []),
+const ownedBy = folder => ['-o', String(folder.uid), '-g', String(folder.gid), '-m', folder.mode.toString(8).padStart(4, '0')];
+const emptyFolder = ({ path: place, folder }) => (folder.type === 'file'
+  ? [command('mkdir', '-p', path.posix.dirname(place)), command('test', '-e', place, raw('||'), 'install', ownedBy(folder), '/dev/null', place)].join('\n')
+  : command('test', '-e', place, raw('||'), 'install', '-d', ownedBy(folder), place));
+const emptyVolume = ({ volume, folder }, engine) => [
+  command(assign('volume', join(volume))),
+  command(engine.command, 'volume', 'inspect', raw('"$volume"'), raw('>'), '/dev/null', raw('2>&1'), raw('||'), raw('{'), engine.command, 'volume', 'create', raw('"$volume"'), raw('&&'), 'install', '-d', ownedBy(folder), raw(`"$(${engine.command} volume inspect -f '{{.Mountpoint}}' "$volume")"; }`)),
+].join('\n');
+const temporaryStep = (folders, engine) => ({
+  text: `Make the folders for temporary data. This backup does not hold what was in them, and the app fills them again: ${folders.map(item => item.path).join(', ')}. Folders already there are kept.`,
+  command: folders.map(item => (item.volume ? emptyVolume(item, engine) : emptyFolder(item))).join('\n'),
+});
+const outsideSteps = ({ outside, ...backup }, from) => (!outside ? [{ text: `DockNest cannot read which folders this backup leaves out. Look for excludedPaths in ${from}/manifest.json and put back what the app needs. Do not start the app before that.` }] : [
+  ...(outside.required.length ? [{ text: `Put these folders back yourself. The app needs them, and this backup does not hold them: ${outside.required.join(', ')}. Do not start the app before they are there.${outside.volumes?.length ? ` ${outside.volumes.map(item => `${item.path} is the content of the ${engineOf(backup).name} volume ${item.volume}`).join('; ')}: create the volume and put its content back.` : ''}` }] : []),
+  ...(outside.temporary?.length ? [temporaryStep(outside.temporary, engineOf(backup))] : []),
   ...(outside.other.length ? [{ text: `For your information: this backup also leaves out ${outside.other.join(', ')}. It is not marked as needed for a restore.` }] : []),
 ]);
 
@@ -304,7 +317,8 @@ function startStep(app, backup, from) {
     const tagging = backup.containers.flatMap((container, index) => (/@|^(sha256:)?[a-f0-9]{64}$/.test(container.image) ? [] : [command(engine.command, 'tag', join(image(container, index)), container.image, raw('&&'))]));
     return { text: `Start the app with its Compose file.${engine.command === 'podman' ? ' podman compose needs podman-compose or Docker Compose on this server.' : ''}${backup.chain ? placing(backup, from, engine) : ''} If a Compose file sets pull_policy: always, remove that setting first, so that the saved image is used.`, command: [fieldIn(from), composeIn(from, engine.command), ...tagging, command('compose', 'up', '-d')].join('\n') };
   }
-  const creates = backup.containers.map((container, index) => [engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
+  const present = (container, index) => container.mounts.flatMap((mount, position) => (mount.type === 'volume' && mount.leftOut === 'external' ? [engine.command, 'volume', 'inspect', join(field('containers', index, 'Mounts', position, 'Name')), raw('>'), '/dev/null', raw('&&')] : []));
+  const creates = backup.containers.map((container, index) => [...(backup.chain ? [] : present(container, index)), engine.command, 'create', '--name', container.name, '--restart', 'unless-stopped',
     ...container.mounts.flatMap((mount, position) => (restorable(mount) ? ['--mount', join(`type=${mount.type},src=`, field('containers', index, 'Mounts', position, mount.type === 'volume' ? 'Name' : 'Source'), `,dst=${mount.destination}`)] : [])),
     join(field('snapshotImages', index))]), starts = backup.containers.map(container => [engine.command, 'start', container.name]);
   if (backup.chain) return chainStart(backup, from, engine, creates, starts);
@@ -312,7 +326,7 @@ function startStep(app, backup, from) {
 }
 
 const creatable = ({ name, image, mounts }) => Boolean(name && image) && mounts.every(mount => mount.type === 'tmpfs' || (restorable(mount) && mount.destination));
-const placing = ({ containers }, from, engine) => (containers.some(container => container.mounts.some(restorable)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '');
+const placing = ({ containers }, from, engine) => (containers.some(container => container.mounts.some(mount => restorable(mount) && !mount.leftOut)) ? ` First put every rebuilt folder in place. ${from}/manifest.json names the place under containers, Mounts: a folder goes to its Source, and the content of a volume goes into a ${engine.name} volume with its Name.` : '');
 function chainStart({ containers }, from, engine, creates, starts) {
   if (!containers.length || !containers.every(creatable)) return { text: `This backup does not hold enough to create the container, so this guide gives no command that starts it. See what it holds under containers and snapshotImages in ${from}/manifest.json, and follow ${from}/restore-guide.md.` };
   const volumes = containers.flatMap((container, index) => container.mounts.flatMap((mount, position) => (mount.type === 'volume' ? [[engine.command, 'volume', 'inspect', join(field('containers', index, 'Mounts', position, 'Name')), raw('>'), '/dev/null']] : [])));

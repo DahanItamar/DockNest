@@ -133,6 +133,21 @@ test('restore a Compose project: download, decrypt, images, data folders, Compos
   assert.doesNotMatch(all(pinned), /docker tag/, 'a digest cannot be a tag');
 });
 
+test('folders left out by choice: external storage is put back by hand, temporary folders are made empty and nothing is unpacked for either', needsShell, () => {
+  const folder = { type: 'folder', uid: 1000, gid: 1000, mode: 0o750 }, films = '/var/lib/docker/volumes/films/_data', scratch = '/var/lib/docker/volumes/scratch/_data';
+  const left = backup([{ name: 'player', image: 'player:1', mounts: [{ type: 'bind', destination: '/config' }, { type: 'bind', destination: '/media', leftOut: 'external' }, { type: 'bind', destination: '/cache', leftOut: 'temporary' }, { type: 'volume', destination: '/films', leftOut: 'external' }, { type: 'volume', destination: '/scratch', leftOut: 'temporary' }] }],
+    { outside: { required: ['/mnt/media library', films], other: [], temporary: [{ path: '/srv/player/my cache', folder }, { path: '/srv/player/state.txt', folder: { ...folder, type: 'file', mode: 0o600 } }, { path: scratch, volume: 'scratch', folder }], volumes: [{ path: films, volume: 'films' }] } });
+  const steps = restoreCommands({ app: { ...compose, kind: 'container', composeFiles: [], configFiles: [], name: 'Player' }, backup: left, storages: [sftp], reveal: hidden }), texts = steps.map(item => item.text), text = all(steps);
+  for (const item of steps) if (item.command) syntax(unfold(item.command));
+  assert.match(text, /mount-0-0\.tar/); assert.doesNotMatch(text, /mount-0-[1-4]\.tar/);
+  assert.ok(texts.includes(`Put these folders back yourself. The app needs them, and this backup does not hold them: /mnt/media library, ${films}. Do not start the app before they are there. ${films} is the content of the Docker volume films: create the volume and put its content back.`));
+  assert.ok(texts.some(item => item.startsWith('Make the folders for temporary data. This backup does not hold what was in them')));
+  assert.match(text, /^test -e '\/srv\/player\/my cache' \|\| install -d -o 1000 -g 1000 -m 0750 '\/srv\/player\/my cache'$/m);
+  assert.match(text, /^test -e \/srv\/player\/state\.txt \|\| install -o 1000 -g 1000 -m 0600 \/dev\/null \/srv\/player\/state\.txt$/m);
+  assert.match(text, /^docker volume inspect "\$volume" > \/dev\/null 2>&1 \|\| \{ docker volume create "\$volume" && install -d -o 1000 -g 1000 -m 0750 "\$\(docker volume inspect -f '\{\{\.Mountpoint\}\}' "\$volume"\)"; \}$/m);
+  assert.match(text, /docker volume inspect "\$\(field containers 0 Mounts 3 Name\)" > \/dev\/null && docker create --name player/, 'Docker never makes an empty volume where external storage belongs');
+});
+
 test('restore a single container from its snapshot, with its bind and volume mounts', needsShell, () => {
   const app = { ...compose, kind: 'container', composeFiles: [], configFiles: [], name: "Dana's app" };
   const text = all(restoreCommands({ app, backup: backup([{ name: 'dana-app', image: 'ghost:5', mounts: [{ type: 'bind', destination: '/var/lib/ghost/content' }, { type: 'volume', destination: '/data' }] }]), storages: [s3], reveal: hidden }));

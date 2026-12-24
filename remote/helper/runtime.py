@@ -208,7 +208,7 @@ class using_runtime:
         return False
 
 RUNTIME_ARCHITECTURES={'amd64':'x86_64','x86_64':'x86_64','arm64':'aarch64','aarch64':'aarch64'}
-RUNTIME_OPERATIONS=('plan','readiness','capture','capture-stream','move-facts')
+RUNTIME_OPERATIONS=('plan','readiness','list-folders','capture','capture-stream','move-facts')
 RESTORE_TEST_RUNTIME_OPERATIONS=('restore-test-check','restore-test-prepare')
 def runtime_is_default(runtime):return runtime.engine=='docker' and not runtime.rootless
 def check_runtime_source(runtime,path,lstat=os.lstat):

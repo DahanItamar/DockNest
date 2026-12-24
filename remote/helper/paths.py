@@ -2,6 +2,8 @@
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     emit, run)
+from .folders import (
+    whole_exclusions)
 # </build:header>
 LOCAL_FILESYSTEMS={'ext2','ext3','ext4','xfs','btrfs','zfs','overlay'}
 PROTECTED_FILES={'/etc/shadow','/etc/shadow-','/etc/gshadow','/etc/gshadow-'}
@@ -165,6 +167,8 @@ def mount_exclusions(cfg,containers):
     sources={m['Source'] for c in containers for m in c['Mounts']};result={}
     for item in declarations:
         source=item.get('source','');path=item.get('path','')
+        if path==source and item.get('mode') in ('external','temporary'):continue
+        if item.get('mode') is not None:raise ValueError('External storage and Temporary data are choices for a whole folder, not for a path inside one')
         if source not in sources or not re.fullmatch(r'/[a-zA-Z0-9_./-]+',path) or '..' in pathlib.PurePosixPath(path).parts or str(pathlib.PurePosixPath(path))!=path or not path.startswith(source.rstrip('/')+'/'):
             raise ValueError('Mount exclusions require a current selected source and an exact child path')
         if not isinstance(item.get('reason'),str) or not item['reason'].strip():raise ValueError('Every mount exclusion needs a recovery reason')
@@ -174,7 +178,7 @@ def mount_exclusions(cfg,containers):
         result.setdefault(source,[]).append(path)
     for filename in cfg.get('composeFiles',[])+cfg.get('configFiles',[]):
         if any(excluded_path(filename,paths) for paths in result.values()):raise ValueError('Required configuration cannot be excluded')
-    return {source:sorted(paths) for source,paths in result.items()}
+    return {source:sorted(paths) for source,paths in whole_exclusions(cfg,containers,result).items()}
 
 def scoped_classify(source,table,exclusions):
     paths=exclusions.get(source,[])

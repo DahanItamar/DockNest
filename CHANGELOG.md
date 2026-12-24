@@ -4,6 +4,10 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- You decide per folder what a backup does with it. Include copies it, as before. External storage leaves it out: you connect the storage again when you restore, and DockNest never puts an empty folder in its place. Temporary data leaves it out, and the folder starts empty after a restore. This also makes it possible to back up an app that uses a network folder (NFS, SMB): it waits for your choice, and the rest of the app is backed up as usual. Existing apps keep their backups as they are. Folders with database data or Compose files cannot be left out. When the storage behind a left-out folder changes, backups stop until you confirm the choice again. Suggested by [@rhino53150](https://github.com/rhino53150) in [#487](https://github.com/DahanItamar/DockNest/issues/487).
+
 ### Fixed
 
 - A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.

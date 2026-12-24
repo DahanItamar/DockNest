@@ -38,6 +38,11 @@ test('removing an old or unfinished copy never deletes mounted storage or data t
  if(result.error?.code==='ENOENT')throw new Error('Python3 is required for move clean-up verification');
  assert.equal(result.status,0,result.stderr||result.error?.message);
 });
+test('folder choices: network folders wait for a choice, left-out folders are never read and external storage is never replaced',()=>{
+ const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_mount_choices.py'],{encoding:'utf8'});
+ if(result.error?.code==='ENOENT')throw new Error('Python3 is required for folder choice verification');
+ assert.equal(result.status,0,result.stderr||result.error?.message);
+});
 test('move helper operations mask settings, journal before effects, never overwrite and keep isolated restore unchanged',()=>{
  const result=spawnSync(process.platform==='win32'?'python':'python3',['remote/test_moves.py'],{encoding:'utf8'});
  if(result.error?.code==='ENOENT')throw new Error('Python3 is required for move helper verification');

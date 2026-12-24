@@ -5,12 +5,16 @@ from .runtime import (
 from .common import (
     atomic_json, complete_recovery, create_staging_root, diagnostic, docker, emit, inspect, mark_flag, run)
 from .guides import (
-    DUMP_GUIDE, INCREMENTAL_GUIDE, RESTORE_GUIDE, RUN_DEFINITION_GUIDE, hand_steps_guide)
+    DUMP_GUIDE, FOLDERS_GUIDE, INCREMENTAL_GUIDE, RESTORE_GUIDE, RUN_DEFINITION_GUIDE, hand_steps_guide)
 from .paths import (
     READINESS_SCAN_ENTRIES, classify_source, excluded_path, guarded_mount, lexical, mount_exclusions, mount_table,
     protected_mount, protected_mount_warning, protected_mounts, protected_path_warning, protected_paths,
     refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
     split_runtime_sockets, with_runtime_sockets, within)
+from .folders import (
+    Undecided, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
+    manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_folder, uncopied_kind,
+    undecided_message, whole_folders)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
 from .databases import (
@@ -139,11 +143,11 @@ def stream_document(archive,name,value):
     archive.addfile(info,io.BytesIO(data))
 
 def capture_size(containers,configuration,exclusions,images):
-    sources={m['Source'] for c in containers for m in c['Mounts'] if not (m['Type']=='bind' and protected_mount(m['Source']))}
+    sources={m['Source'] for c in copied(containers,exclusions) for m in c['Mounts'] if not (m['Type']=='bind' and protected_mount(m['Source']))}
     sources.update(configuration)
     size=0
     for source in sources:
-        options=['--exclude='+path for path in exclusions.get(source,[])]
+        options=['--exclude='+re.sub(r'([*?\[\]\\])',r'\\\1',path) for path in exclusions.get(source,[])]
         size+=int(run(['du','-sb',*options,'--',source]).split()[0])
     return size+sum(c.get('SizeRw',0) or 0 for c in containers)+sum(image['Size'] for image in images)
 
@@ -156,8 +160,9 @@ def backup_plan(cfg,containers=None):
     validate_database_contracts(services,containers)
     if not runtime_is_default(current_runtime()) and any(s['engine']!='generic' for s in services):raise ValueError('Native database engines are available for rootful Docker only in this release. Use a generic app with a confirmed clean shutdown.')
     table=mount_table();sources=[];seen=set();exclusions=mount_exclusions(cfg,containers)
-    if exclusions and any(s['engine']!='generic' for s in services):raise ValueError('Mount exclusions require reviewed generic application services; native database adapters retain full capture')
-    for c in containers:
+    if exclusions and any(item.get('path')!=item.get('source') for item in cfg.get('mountExclusions') or []) and any(s['engine']!='generic' for s in services):raise ValueError('Mount exclusions require reviewed generic application services; native database adapters retain full capture')
+    refuse_database_folders(cfg,containers,services)
+    for c in copied(containers,exclusions):
         for m in c['Mounts']:
             if m['Source'] not in seen:sources.append(scoped_classify(m['Source'],table,exclusions));seen.add(m['Source'])
     for source in ([cfg['documentRoot']] if cfg.get('kind')=='static' else [])+cfg.get('composeFiles',[])+cfg.get('configFiles',[]):
@@ -165,7 +170,7 @@ def backup_plan(cfg,containers=None):
     sources.sort(key=lambda source:source['path'])
     topology=[{'id':c['Id'],'image':c['Image'],'config':c['Config'],'host':c['HostConfig'],'mounts':sorted(c['Mounts'],key=lambda mount:mount['Destination']),'networks':c.get('NetworkSettings',{}).get('Networks',{})} for c in containers]
     fingerprint=hashlib.sha256(json.dumps({'sources':sources,'topology':topology,'services':services,'configuration':{k:v for k,v in cfg.items() if not k.startswith('_')}},sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    return {'version':1,'kind':cfg.get('kind','docker'),'fingerprint':fingerprint,'chainFingerprint':chain_fingerprint(cfg,containers,exclusions),'sources':sources,'containerIds':[c['Id'] for c in containers],'services':services,'restartOrder':service_order(services),'coverage':{'status':'scoped' if exclusions else 'declared','externalWritersConfirmed':bool(cfg.get('exclusiveSourcesConfirmed')),'excludedPaths':cfg.get('mountExclusions',[]),'externalDataIncluded':not bool(exclusions)},'unresolvedDependencies':[]}
+    return {'version':1,'kind':cfg.get('kind','docker'),'fingerprint':fingerprint,'chainFingerprint':chain_fingerprint(cfg,containers,exclusions),'sources':sources,'containerIds':[c['Id'] for c in containers],'services':services,'restartOrder':service_order(services),'coverage':{'status':'scoped' if exclusions else 'declared','externalWritersConfirmed':bool(cfg.get('exclusiveSourcesConfirmed')),'excludedPaths':exclusion_records(cfg),'externalDataIncluded':not bool(exclusions)},'unresolvedDependencies':[]}
 
 def chain_fingerprint(cfg,containers,exclusions):
     def networks(c):
@@ -176,6 +181,8 @@ def chain_fingerprint(cfg,containers,exclusions):
         'exclusions':{source:sorted(paths) for source,paths in (exclusions or {}).items()},
         'configuration':list(cfg.get('composeFiles',[]))+list(cfg.get('configFiles',[]))}
     if cfg.get('kind')=='static':stable['documentRoot']=cfg.get('documentRoot')
+    folders=whole_folders(cfg)
+    if folders:stable['folders']={source:item['mode'] for source,item in folders.items()}
     return hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 def v1_plan(plan):
     return {k:v for k,v in plan.items() if k!='chainFingerprint'}
@@ -252,8 +259,12 @@ def service_contracts(cfg,containers):
             installed=run(current_runtime().argv('exec',c['Id'],'python3','-c','import sqlite3;print(sqlite3.sqlite_version)'),timeout=10).decode().strip()
             if not re.fullmatch(r'3\.\d+\.\d+',installed) or installed!=declaration.get('sqliteVersion'):raise ValueError('Installed SQLite version differs from the explicit file contract')
             item=result[-1];item.update(sqliteFiles=sorted(declaration['sqliteFiles']),sqliteVersion=installed,sqliteSigtermConfirmed=bool(declaration.get('sqliteSigtermConfirmed')))
-            exclusions=mount_exclusions(cfg,containers)
+            exclusions=mount_exclusions(cfg,containers);waiting=[entry['source'] for entry in cfg.get('mountExclusions') or [] if isinstance(entry,Undecided)]
             for filename in item['sqliteFiles']:
+                if any_left_out(exclusions):
+                    mount,path=sqlite_folder(filename,c)
+                    if mount and any(within(path,folder) for folder in waiting):continue
+                    if mount and excluded_path(path,exclusions.get(mount['Source'],[])):raise ValueError('Required SQLite database is excluded from capture')
                 source,mount=sqlite_file_source(filename,c)
                 if excluded_path(str(source),exclusions.get(mount['Source'],[])):raise ValueError('Required SQLite database is excluded from capture')
         elif declaration.get('sqliteSigtermConfirmed'):raise ValueError('SIGTERM acceptance requires explicit SQLite file checks')
@@ -292,9 +303,9 @@ def run_definition_intact(root,records):
     present={'run-definition/'+p.name for p in folder.iterdir()} if folder.is_dir() and not folder.is_symlink() else set()
     if present!=set(records) or not all(RUN_DEFINITION.fullmatch(name) for name in records):return False
     return all((root/name).is_file() and not (root/name).is_symlink() and document_record((root/name).read_bytes())==item for name,item in records.items())
-def package_run_definition(cs,images):
+def package_run_definition(cs,images,modes=None):
     if not standalone(cs):return {}
-    try:return {name:text.encode() for name,text in run_definition(cs,images).items()}
+    try:return {name:text.encode() for name,text in (run_definition(cs,images,modes) if modes else run_definition(cs,images)).items()}
     except Exception as error:
         diagnostic(phase='run-definition-skipped',exceptionType=type(error).__name__);return {}
 def verify_artifacts(root,manifest):
@@ -302,7 +313,8 @@ def verify_artifacts(root,manifest):
     if expected is None:return False
     actual=artifact_inventory(root)
     if actual!=expected or not run_definition_intact(root,manifest.get('runDefinition') or {}):raise ValueError('Backup artifacts are missing, changed or unexpected')
-    names={'static-files.tar'} if manifest.get('kind')=='static' else {'images.tar',*('mount-%d-%d.tar'%(i,j) for i,c in enumerate(manifest['containers']) for j,_ in enumerate(c['Mounts']))}
+    folders=manifest_folders(manifest)
+    names={'static-files.tar'} if manifest.get('kind')=='static' else {'images.tar',*('mount-%d-%d.tar'%(i,j) for i,c in enumerate(manifest['containers']) for j,m in enumerate(c['Mounts']) if m.get('Source') not in folders)}
     names.update('config-%d.tar'%i for i,_ in enumerate(manifest.get('configurationFiles',[])))
     names.update(dump_artifacts(manifest))
     if manifest.get('formatVersion')==2:
@@ -432,25 +444,30 @@ def preflight(cfg):
                 if volume.get('Driver')!='local' or volume.get('Options'):raise ValueError('Non-local or driver-configured volumes require a capture adapter')
             src=m['Source']
             if src.startswith(('/proc','/sys','/dev','/run')) or src.endswith('docker.sock'):raise ValueError('System mount is not portable')
+            if left_out(src,exclusions):continue
+            table=mount_table();uncopied=uncopied_kind(src,table)
+            if uncopied:raise ValueError(undecided_message(src,uncopied))
             if not os.path.exists(src) or not os.access(src,os.R_OK):raise ValueError('Unreadable mount source')
             check_runtime_source(current_runtime(),src)
-            scoped_classify(src,mount_table(),exclusions)
+            scoped_classify(src,table,exclusions)
             if os.path.islink(src):raise ValueError('Mount source symlink requires a capture adapter')
             if os.path.isdir(src) and not (m['Type']=='bind' and protected_mount(src)):
+                real=lambda path,links=table:follow_links(path,links) if any_left_out(exclusions) else os.path.realpath(path)
                 for current,dirs,files in os.walk(src,followlinks=False):
                     dirs[:]=[name for name in dirs if not excluded_path(os.path.join(current,name),exclusions.get(src,[]))]
                     for filename in dirs+files:
                         p=os.path.join(current,filename)
                         if excluded_path(p,exclusions.get(src,[])):continue
-                        if os.path.islink(p) and os.path.commonpath([os.path.realpath(src),os.path.realpath(p)])!=os.path.realpath(src):raise ValueError('Mount contains a symlink to uncaptured external data')
+                        if os.path.islink(p) and os.path.commonpath([real(src),real(p)])!=real(src):raise ValueError('Mount contains a symlink to uncaptured external data')
             if not (m['Type']=='bind' and protected_mount(src)):mounts.append(m)
+    links=mount_table() if any_left_out(exclusions) else None
     for c in inspect(others) if others else []:
         if c['Id'] in selected:continue
         if shared_mount_acknowledged(c):continue
         for m in c.get('Mounts') or []:
             if m.get('Type') not in ('bind','volume') or not m.get('Source') or m.get('RW') is False:continue
             for ours in mounts:
-                a,b=os.path.realpath(m['Source']),os.path.realpath(ours['Source'])
+                a,b=(follow_links(path,links) if links else os.path.realpath(path) for path in (m['Source'],ours['Source']))
                 if os.path.commonpath([a,b]) in [a,b]:
                     if excluded_path(a,exclusions.get(ours['Source'],[])):continue
                     raise ValueError(SHARED_MOUNT_REFUSED)
@@ -469,7 +486,10 @@ def redis_summary(name,service):
     return '%s (%s): saved to disk, included in the backup.'%(name,label)
 
 def readiness(cfg):
-    checks=[]
+    checks=[];declared=cfg;pending=[]
+    if cfg.get('kind')!='static':
+        try:cfg,pending=settle_folders(cfg,split_runtime_sockets(inspect(cfg['containers']))[0])
+        except Exception:cfg,pending=declared,[]
     def check(name,fn):
         try:
             fn();checks.append({'name':name,'ok':True,'message':'Ready'})
@@ -478,11 +498,14 @@ def readiness(cfg):
             checks.append({'name':name,'ok':False,'message':message})
     selected={}
     check('Website files and configuration' if cfg.get('kind')=='static' else 'Containers and configuration files',lambda:selected.update(containers=preflight(cfg)))
+    databases=set()
     if cfg.get('kind')!='static':
+        checks+=folder_checks(declared,pending)
         redis_notes=[]
         def contracts():
             plan=backup_plan(cfg,preflight(cfg))
             names={c['Id']:c.get('Name','').lstrip('/') for c in selected.get('containers',[])}
+            databases.update(service['container'] for service in plan['services'] if service['engine']!='generic')
             for service in plan['services']:
                 if service['engine']=='redis':redis_notes.append(redis_summary(names.get(service['container'],service['container']),service))
         check('Per-service database consistency contracts',contracts)
@@ -492,9 +515,12 @@ def readiness(cfg):
         except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the app's health URL."%error)
         if not healthy:raise ValueError('Application health URL must return HTTP 200 from the source server. Check the URL and that all selected services are running.')
     if cfg.get('kind')!='static':
-        protected=protected_mounts(selected.get('containers') or []);dependencies=cfg.get('_runtimeDependencies') or []
+        try:exclusions=mount_exclusions(cfg,selected.get('containers') or [])
+        except ValueError:exclusions={}
+        kept=copied(selected.get('containers') or [],exclusions)
+        protected=protected_mounts(kept);dependencies=cfg.get('_runtimeDependencies') or []
         if protected or dependencies:checks.append({'name':'Mounts that are not copied','ok':False,'required':False,'message':' '.join(([protected_mount_warning(protected)] if protected else [])+([runtime_dependency_warning(dependencies)] if dependencies else []))})
-        try:keys,unscanned=protected_paths(selected.get('containers') or [],mount_exclusions(cfg,selected.get('containers') or []),READINESS_SCAN_ENTRIES)
+        try:keys,unscanned=protected_paths(kept,mount_exclusions(cfg,selected.get('containers') or []),READINESS_SCAN_ENTRIES)
         except ValueError:keys,unscanned=[],[]
         if keys or unscanned:checks.append({'name':'Key folders that are not copied','ok':False,'required':False,'message':protected_path_warning(keys,unscanned)})
     if cfg.get('kind')!='static' and cfg.get('onlineDumps') and selected.get('containers'):
@@ -522,7 +548,11 @@ def readiness(cfg):
     if cfg.get('kind')!='static':
         check('Maintenance proxy and website',proxy)
         if checks[-1]['message']==MAINTENANCE_NOT_SET_UP:checks[-1]['required']=False
-    return {'ready':all(item['ok'] or item.get('required') is False for item in checks),'checks':checks,'readOnly':True,'maintenanceActivationTested':False,'certificates':certificate_facts(),'restoreGaps':restore_check(cfg,selected.get('containers')),'routing':proxy_routes()}
+    folders=[]
+    if cfg.get('kind')!='static':
+        try:folders=mount_choices(declared,selected.get('containers') or inspect(declared['containers']),databases)
+        except Exception:folders=None
+    return {'ready':all(item['ok'] or item.get('required') is False for item in checks),'checks':checks,'folders':folders,'readOnly':True,'maintenanceActivationTested':False,'certificates':certificate_facts(),'restoreGaps':restore_check(cfg,selected.get('containers')),'routing':proxy_routes()}
 def key_archive_member(hit,cfg,containers):
     if hit['source']=='config':
         return 'config-%d.tar'%(cfg.get('composeFiles',[])+cfg.get('configFiles',[])).index(hit['path']),posixpath.basename(hit['path'])
@@ -564,10 +594,12 @@ def capture(req,output=None):
     uuid.UUID(job)
     root=base/job
     if root.exists():raise ValueError('Staging already exists; inspect retained job before retry')
+    exclusions=mount_exclusions(cfg,cs);kept=copied(cs,exclusions);links=mount_table() if any_left_out(exclusions) else None
     for c in cs:
         for m in c['Mounts']:
-            a,b=os.path.realpath(base),os.path.realpath(m['Source'])
-            if os.path.commonpath([a,b]) in [a,b]:raise ValueError('Staging and source paths cannot overlap')
+            for b in folder_forms(m['Source'],links) if left_out(m['Source'],exclusions) else [os.path.realpath(m['Source'])]:
+                a=os.path.realpath(base)
+                if os.path.commonpath([a,b]) in [a,b]:raise ValueError('Staging and source paths cannot overlap')
     online_sqlite_checks(plan.get('services',[]),cs,cfg)
     mode=sqlite_check_mode(cfg)
     for service in plan.get('services',[]):
@@ -575,8 +607,7 @@ def capture(req,output=None):
     create_staging_root(root)
     original_ids=list({c['Image'] for c in cs})
     original_images=json.loads(docker('image','inspect',*original_ids))
-    exclusions=mount_exclusions(cfg,cs)
-    keys_left_out,_=protected_paths(cs,exclusions)
+    keys_left_out,_=protected_paths(kept,exclusions)
     key_request=key_context(req);key_found=None;packaged={};key_members={}
     if key_request:
         try:
@@ -587,7 +618,7 @@ def capture(req,output=None):
         except Exception:key_found=None;key_members={}
     increment=None;snapshot_sources={}
     if inc is not None:
-        snapshot_sources=incremental_sources(cs)
+        snapshot_sources=incremental_sources(kept)
         lock=site_lock(inc['siteKey'])
         recorded={source:list(paths) for source,paths in exclusions.items()}
         for item in keys_left_out:recorded.setdefault(item['source'],[]).append(item['path'])
@@ -662,6 +693,7 @@ def capture(req,output=None):
             image=docker('commit',c['Id']).decode().strip();images.append(image)
             if output is not None:atomic_json(root/'snapshot-images.json',images)
             for j,m in enumerate(c['Mounts']):
+                if left_out(m['Source'],exclusions):continue
                 source=m['Source'];target=root/('mount-%d-%d.tar'%(i,j));guard=guarded_mount(m);labels[target.name]=source
                 if m['Type']=='bind' and protected_mount(source):
                     holder=root/('protected-%d-%d'%(i,j))/(pathlib.PurePosixPath(source).name or 'root');holder.parent.mkdir(mode=0o700)
@@ -740,14 +772,15 @@ def capture(req,output=None):
     if cfg.get('restoreReferences'):manifest['restoreReferences']=cfg['restoreReferences']
     if exclusions:
         manifest['backupScope']='application-and-local-state'
-        manifest['excludedPaths']=cfg['mountExclusions']
-    protected=protected_mounts(cs)
+        manifest['excludedPaths']=exclusion_records(cfg,cs)
+    protected=protected_mounts(kept)
     if protected:manifest['protectedMounts']=protected
     dependencies=cfg.get('_runtimeDependencies') or []
     if dependencies:manifest['runtimeDependencies']=dependencies
     if keys_left_out:manifest['protectedPaths']=keys_left_out
     manifest['artifacts']=inventory if output is not None else artifact_inventory(root)
-    definition=package_run_definition([with_runtime_sockets(c,dependencies) for c in cs],images)
+    folder_modes={source:item['mode'] for source,item in whole_folders(cfg).items()} if any_left_out(exclusions) else None
+    definition=package_run_definition([with_runtime_sockets(c,dependencies) for c in cs],images,folder_modes)
     if definition:manifest['runDefinition']={name:document_record(data) for name,data in definition.items()}
     manifest['deliveryMode']='direct' if output is not None else 'staged'
     dumped_any=any(s.get('dump') for s in plan['services'])
@@ -763,13 +796,14 @@ def capture(req,output=None):
         manifest['snapshots']=snapshots
         manifest['renamesSeen']=any(increment['renames'].values())
         if increment['reason']:manifest['fallback']={'reason':increment['reason']}
-    manifest['automaticRestore']=automatic_restore(manifest['containers'])
+    manifest['automaticRestore']=automatic_restore(copied(manifest['containers'],exclusions))
     document=json.dumps(manifest)
     (root/'manifest.json').write_text(document);os.chmod(root/'manifest.json',0o600)
     (root/'restore-guide.md').write_text(RESTORE_GUIDE)
     if exclusions:
         with (root/'restore-guide.md').open('a') as guide:
             guide.write('\n# Selected backup scope\nThis package intentionally excludes the paths listed in manifest.excludedPaths. Recover or reattach that external data separately after validating the isolated application copy. Never replace external storage contents with empty restored directories. Retention of this package does not protect excluded data.\n')
+            if folder_modes:guide.write(FOLDERS_GUIDE)
     if protected:
         with (root/'restore-guide.md').open('a') as guide:
             guide.write('\n# Mounts that were not copied\nThe bind mounts listed in manifest.protectedMounts hold passwords, sudo rules or SSH or GPG keys. DockNest never copies them; their archives hold an empty placeholder. Recover them separately and never restore the placeholder over the real files.\n')

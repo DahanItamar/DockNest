@@ -124,6 +124,9 @@ export function evaluateMove(facts, options = {}) {
     for (const folder of site.bindPaths ?? []) if (existing.has(folder) && !existing.get(folder).empty) add('paths', 'block', 'Folders', `${target.name} already has a folder ${folder}. DockNest never overwrites folders.`);
     for (const user of target.folderUsers ?? []) add('paths', 'block', 'Folders', `Container ${user.container} on ${target.name} uses the folder ${user.folder} of ${site.name}. Stop it and move it off that folder, then check again.`);
     for (const name of target.unreadableContainers ?? []) add('paths', 'block', 'Folders', `DockNest could not read container ${name} on ${target.name}, so it cannot tell which folders it uses. Check that container there, then check again.`);
+    const external = (site.leftOut ?? []).filter(item => item.mode === 'external').map(item => item.source), temporary = (site.leftOut ?? []).filter(item => item.mode === 'temporary').map(item => item.source);
+    if (external.length) add('left-out', 'block', 'External storage', `${site.name} keeps data on external storage that a move cannot connect: ${external.join(', ')}. Connect the storage to ${target.name} and move this app by hand.`);
+    if (temporary.length) add('left-out', 'warn', 'Temporary data', `These folders of ${site.name} start empty on ${target.name}: ${temporary.join(', ')}.`);
     for (const file of site.handPlaced ?? []) add('paths', 'warn', 'Put back by hand', `Put back by hand: ${file}. DockNest does not write there during a move; copy it from the backup to the same path on ${target.name}.`);
     const sameServer = source.id === target.id;
     const dockerBlocked = checks.some(item => item.id === 'docker' && item.status === 'block');

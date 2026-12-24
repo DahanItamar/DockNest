@@ -397,6 +397,10 @@ try {
       const {runSharedMountsScenario}=await import('./integration-shared-mounts.js');
       await runSharedMountsScenario({run,until,hosts,servers,db,record,directory});
     },
+    'mount-choices':async()=>{
+      const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
+    },
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
       await runSftpLayoutsScenario({run,until,hosts,servers,db,record});

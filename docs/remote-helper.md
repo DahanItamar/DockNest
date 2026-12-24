@@ -16,6 +16,7 @@ remote/
 │   │                       and ALL mutable runtime state
 │   ├── guides.py           restore guide texts written into every backup
 │   ├── paths.py            protected paths, mount table, source classification, source archives
+│   ├── folders.py          what a backup does with each mount: choices, confirmation, folder list, restore placing
 │   ├── keys.py             app keys and configuration fingerprints: detection, packaged-bytes proof (docs/keys-safe.md)
 │   ├── engine_base.py      what every database engine provides (DatabaseEngine, SqlEngine), shared mount check
 │   ├── engine_postgres.py  PostgreSQL: contract, control-file clean-stop proof, readiness, row counts
@@ -54,7 +55,7 @@ build/remote/helper.py      written by `npm run build:helper` for tests (gitigno
 
 ```mermaid
 flowchart LR
-  subgraph Source["remote/helper/ (27 modules)"]
+  subgraph Source["remote/helper/ (34 modules)"]
     M1[common.py] --> M2[guides.py] --> M3[...] --> M15[__main__.py]
   end
   Source -->|"src/helper-bundle.js<br/>fixed order, build headers removed, LF"| B["helper.py<br/>(one namespace)"]

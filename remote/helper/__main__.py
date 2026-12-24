@@ -3,7 +3,9 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     VERSION, diagnostic, docker, emit, inspect)
 from .keys import (
-    key_context, key_scan, key_scan_operation)
+    key_context, key_scan, key_scan_operation, settled_key_scan)
+from .folders import (
+    list_folders)
 from .backup import (
     backup_plan, capture, public_plan, readiness)
 from .incremental import (
@@ -80,7 +82,7 @@ def watch_stdin():threading.Thread(target=stop_after_stdin,daemon=True).start()
 def readiness_keys(req):
     context=key_context(req);cfg=req['config']
     if context is None or cfg.get('kind')=='static':return {}
-    try:return {'keyScan':key_scan(context,cfg,inspect(cfg['containers']))}
+    try:return {'keyScan':settled_key_scan(context,cfg,inspect(cfg['containers']))}
     except Exception:return {}
 def discover_keys(req,containers):
     context=key_context(req);apps=(req.get('keys') or {}).get('apps')
@@ -144,6 +146,7 @@ def main(req):
     elif op=='stage-read':stage_read(req)
     elif op=='stage-write':stage_write(req)
     elif op=='describe-containers':describe_containers(req)
+    elif op=='list-folders':list_folders(req)
     elif op=='key-scan':key_scan_operation(req)
     elif op=='list-project-files':emit(result=list_project_files(req['containers'],req.get('directory')))
     elif op=='capture':capture(req)

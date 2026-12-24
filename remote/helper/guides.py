@@ -41,6 +41,15 @@ images.tar for every package of the chain, in order. The snapshot-*.snar files a
 does not need them.
 """
 
+FOLDERS_GUIDE="""
+# Folders left out as a whole
+An entry of manifest.excludedPaths with a mode is a whole mount: its path equals its source, and this package holds no
+mount-I-J.tar for it. confirmed.destinations names the containers and the places inside them.
+mode external: connect the original storage at the same path, or point the mount at it, before the container starts.
+Never start the app with an empty folder in its place, and never copy empty folders over the storage.
+mode temporary: create an empty folder (or file, see folder.type) with the owner and mode in folder.uid, folder.gid and
+folder.mode (a decimal number). The app fills it again.
+"""
 RUN_DEFINITION_GUIDE="""
 # Run definition (containers started without Docker Compose)
 run-definition/compose.yaml recreates the containers the way docker inspect showed them, from the snapshot images in
