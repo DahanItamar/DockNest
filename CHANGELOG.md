@@ -6,7 +6,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages.
+- A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.
 
 ## [3.0.12] - 2026-12-24
 
