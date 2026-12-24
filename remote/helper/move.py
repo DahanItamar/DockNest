@@ -6,7 +6,7 @@ from .common import (
 from .paths import (
     RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
-    local_only, mount_table, mounts_at, protected_subpaths, volume_folder)
+    local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -299,13 +299,11 @@ def target_probe(probe):
 OWNERSHIP_SCAN_LIMIT=20000
 OWNERSHIP_FINDINGS=20
 def mount_details(text=None):
-    if text is None:text=pathlib.Path('/proc/self/mountinfo').read_text()
-    def unescape(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
     result=[]
-    for line in text.splitlines():
-        fields=line.split();divider=fields.index('-')
+    for fields in mount_lines(text):
+        divider=fields.index('-')
         options=set(fields[5].split(','))|set(fields[divider+3].split(','))
-        result.append({'path':unescape(fields[4]),'filesystem':fields[divider+1],'options':options})
+        result.append({'path':mount_name(fields[4]),'filesystem':fields[divider+1],'options':options})
     if not result:raise ValueError('empty mount table')
     return result
 def covering_mount(path,table):
@@ -1005,12 +1003,13 @@ def saved_containers(*records):
 def move_retire_source(req):
     mid=move_id(req);cfg=req['config']
     d,_=move_state(mid,create=True);record=d/'retired.json'
-    if cfg.get('kind')=='static':result={'containers':[],'static':True}
+    known={'leftOut':req['leftOut']} if left_out_known(req.get('leftOut')) else {}
+    if cfg.get('kind')=='static':result={'containers':[],'static':True,**({'documentRoot':cfg['documentRoot']} if cfg.get('documentRoot') else {}),**known}
     else:
         cs=inspect(cfg.get('containers',[]));pending=record.with_suffix('.pending');saved=saved_containers(record,pending)
         if record.is_file() and not any(c['State'].get('Running') for c in cs):emit(result=json.loads(record.read_text()));return
         before={cid:c['restartPolicy'] for cid,c in saved.items()}
-        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs]}
+        result={'containers':[{'id':c['Id'],'name':c['Name'].lstrip('/'),'restartPolicy':before.get(c['Id']) or (c['HostConfig'].get('RestartPolicy') or {}).get('Name') or 'no'} for c in cs],**dict(zip(('volumes','binds'),old_data(cs))),**known}
         if cfg.get('mountExclusions'):result['mountExclusions']=cfg['mountExclusions']
         atomic_json(pending,result)
         for c in cs:
@@ -1085,13 +1084,30 @@ def move_unretire_source(req):
         if cfg['maintenance'].get('required') and (pathlib.Path(cfg['maintenance'].get('directory',''))/'enabled').exists():maintenance(cfg,False)
     result={'started':len(running),'containers':retired.get('containers',[])}
     atomic_json(done,result);record.unlink();emit(result=result)
-def left_out_paths(*configs):
-    values=[item.get('path') for cfg in configs for item in cfg.get('mountExclusions') or [] if isinstance(item,dict)]
-    return sorted({form for value in values if isinstance(value,str) and value for form in resolved(value)})
+def left_out_known(value):return isinstance(value,list) and all(isinstance(item,str) and os.path.isabs(item) for item in value)
+def old_data(cs):
+    return list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume')),list(dict.fromkeys(m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and m.get('RW',True) and not known_socket_mount(m)))
+def static_folders(cfg,retired,documented):
+    if not retired.get('static'):return [],[]
+    known=sorted({lexical(value) for value in [retired.get('documentRoot'),*(documented if isinstance(documented,list) else [])] if isinstance(value,str) and value})
+    root=cfg.get('documentRoot') if cfg.get('kind')=='static' else None
+    return ([root],[]) if root and known==[lexical(root)] else ([],known or [lexical(value) for value in [root] if value])
+def left_out_paths(cfg,retired,req):
+    lists=[source['leftOut'] for source in (retired,req) if source.get('leftOut') is not None]
+    for source in (cfg,retired):
+        declared=source.get('mountExclusions') or []
+        lists.append([item.get('path') if isinstance(item,dict) else None for item in declared] if isinstance(declared,list) else None)
+    known=len(lists)>2 and all(left_out_known(paths) for paths in lists)
+    return sorted({form for paths in lists if left_out_known(paths) for value in paths for form in resolved(value)}),known
 def foreign_storage(source,tables,left_out):
     forms=resolved(source)
     if any(table is None for table in tables) or any(within(form,path) or within(path,form) for form in forms for path in left_out):return True
     return any(mounts_at(source,table) or not all(local_only(form,table) for form in forms) for table in tables)
+def path_missing(path):
+    try:os.lstat(path)
+    except (FileNotFoundError,NotADirectoryError):return True
+    except OSError:pass
+    return False
 def volume_missing(name):
     return name not in docker('volume','ls','-q','--filter','name=^'+re.escape(name)+'$').decode().split()
 def volume_stays(name,before,left_out):
@@ -1111,14 +1127,18 @@ def move_remove_old(req):
     existing=[cid for cid in ids if docker('ps','-aq','--no-trunc','--filter','id='+cid).decode().split()]
     cs=inspect(existing) if existing else []
     if any(c['State'].get('Running') for c in cs):raise ValueError('The old copy is running again, so DockNest does not remove it.')
-    volumes=list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume'))
-    binds=list(dict.fromkeys(m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and m.get('RW',True) and not known_socket_mount(m)))
-    if cfg.get('kind')=='static' and cfg.get('documentRoot'):binds.append(cfg['documentRoot'])
-    work=json.loads(progress.read_text()) if progress.is_file() else {'containers':len(cs),'volumes':[],'binds':[],'removed':{'volumes':[],'paths':[]}}
-    volumes=list(dict.fromkeys(work['volumes']+volumes));binds=list(dict.fromkeys(work['binds']+[value for value in binds if value not in work['removed']['paths']]))
-    work.update(volumes=volumes,binds=binds);before=read_mounts();left_out=left_out_paths(cfg,retired)
+    folders,strange=static_folders(cfg,retired,req.get('documentRoots'))
+    if progress.is_file():work=json.loads(progress.read_text())
+    else:
+        volumes,binds=old_data(cs);recorded=isinstance(retired.get('volumes'),list) and isinstance(retired.get('binds'),list)
+        if recorded:volumes,binds=[list(dict.fromkeys([*retired[kind],*found])) for kind,found in [('volumes',volumes),('binds',binds)]]
+        work={'containers':len(cs),'volumes':volumes,'binds':binds,'removed':{'volumes':[],'paths':[]},'started':[],'dataUnknown':not (recorded or retired.get('static')) and (not ids or len(existing)<len(ids))}
+    if retired.get('static'):work['binds']=[value for value in folders if value not in work['removed']['paths']]
+    volumes=work['volumes'];binds=work['binds'];before=read_mounts();left_out,known=left_out_paths(cfg,retired,req)
+    def deleting(value):
+        if value not in work['started']:work['started'].append(value);atomic_json(progress,work)
     def finished(kind,pending,name,value):
-        work[kind]=[item for item in work[kind] if item!=pending];work['removed'][name].append(value);atomic_json(progress,work)
+        work[kind]=[item for item in work[kind] if item!=pending];work['started']=[item for item in work['started'] if item!=pending];work['removed'][name].append(value);atomic_json(progress,work)
     keep=[lexical(value) for value in req.get('keepPaths') or [] if isinstance(value,str) and value.startswith('/')]
     try:keep+=[lexical(site['documentRoot']) for site in nginx_sites() if site.get('documentRoot')]
     except Exception:pass
@@ -1128,16 +1148,20 @@ def move_remove_old(req):
     except Exception:pass
     atomic_json(progress,work)
     for c in cs:docker('rm',c['Id'])
-    result={'containers':work['containers'],**work['removed'],'dataKept':not req.get('deleteData')}
+    for name in [name for name in volumes if name in work['started'] and volume_missing(name)]:finished('volumes',name,'volumes',name)
+    for source in [source for source in binds if source in work['started'] and path_missing(source)]:finished('binds',source,'paths',source)
+    volumes=work['volumes'];binds=work['binds'];strange=[path for path in strange if not path_missing(path)];touched=bool(work['started'] or any(work['removed'].values()))
+    result={'containers':work['containers'],**work['removed'],'dataKept':not req.get('deleteData') and not touched}
+    if touched and not req.get('deleteData'):result.update(stopped=True,keptVolumes=[name for name in volumes if not volume_missing(name)],kept=[lexical(source) for source in binds if not path_missing(source)]+strange)
     if req.get('deleteData'):
         others=docker('ps','-aq').decode().split()
         used=[m for c in (inspect(others) if others else []) for m in c['Mounts']]
         for name in volumes:
             shared=any(m['Type']=='volume' and m.get('Name')==name for m in used)
             if not shared and volume_missing(name):continue
-            if shared or volume_stays(name,before,left_out):result.setdefault('keptVolumes',[]).append(name);continue
-            docker('volume','rm',name);finished('volumes',name,'volumes',name)
-        result['kept']=[]
+            if shared or not known or volume_stays(name,before,left_out):result.setdefault('keptVolumes',[]).append(name);continue
+            deleting(name);docker('volume','rm',name);finished('volumes',name,'volumes',name)
+        result['kept']=list(strange)
         for source in binds:
             path=lexical(source);real=lexical(os.path.realpath(source))
             shared=any(within(real,lexical(os.path.realpath(m['Source']))) or within(lexical(os.path.realpath(m['Source'])),real) for m in used)
@@ -1145,9 +1169,14 @@ def move_remove_old(req):
             if shared or home or any(within(candidate,k) or within(k,candidate) for candidate in [path,real] for k in keep):result['kept'].append(path);continue
             try:p=move_path(source)
             except ValueError:result['kept'].append(path);continue
-            if foreign_storage(source,[before],left_out) or protected_subpaths(path)[0] or foreign_storage(source,[read_mounts()],left_out):result['kept'].append(path);continue
+            if path_missing(p):continue
+            if not known or foreign_storage(source,[before],left_out) or protected_subpaths(path)[0] or foreign_storage(source,[read_mounts()],left_out):result['kept'].append(path);continue
+            if not (p.is_symlink() or p.is_file() or p.is_dir()):result['kept'].append(path);continue
+            deleting(source)
             if p.is_symlink() or p.is_file():p.unlink()
-            elif p.is_dir():shutil.rmtree(p)
-            else:continue
+            else:shutil.rmtree(p)
             finished('binds',source,'paths',str(p))
+        if not known and (result['kept'] or result.get('keptVolumes')):result['leftOutUnknown']=True
+    if work['started']:result['partlyDeleted']=[lexical(value) for value in work['started']]
+    if work['dataUnknown']:result['dataUnknown']=True
     atomic_json(done,result);record.unlink();progress.unlink(missing_ok=True);emit(result=result)

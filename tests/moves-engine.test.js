@@ -372,12 +372,53 @@ test('the old copy is never removed by itself; removal needs the site name and k
 
 test('data that the server kept is named after the old copy is removed', async () => {
   const { moveId } = await finishedMove('cleanup-kept');
-  faults.kept = { kept: ['/srv/shop/media'], keptVolumes: ['shop_db'] };
+  faults.kept = { volumes: [], kept: ['/srv/shop/media'], keptVolumes: ['shop_db'] };
   try { assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-kept', deleteData: true })).status, 202); await drive(5); } finally { delete faults.kept; }
   const view = await (await admin('/moves/' + moveId)).json(), result = view.steps.find(step => step.step === 'remove_old').result;
   assert.deepEqual([result.kept, result.keptVolumes], [['/srv/shop/media'], ['shop_db']]);
-  assert.match(view.statusLine, /was removed\. Some of its data stays on old-srv, .*Check it before you delete anything there by hand\. Folders: \/srv\/shop\/media\. Volumes: shop_db\.$/);
+  assert.match(view.statusLine, /was removed\. Some of its data stays on old-srv, .*Check it before you delete anything there by hand\. Kept folders: \/srv\/shop\/media\. Kept volumes: shop_db\.$/);
   assert.doesNotMatch(view.statusLine, /with its data/);
+});
+
+test('the result of a removal is told as it was, also for a removal that an older version finished', async () => {
+  const { moveId } = await finishedMove('cleanup-told');
+  assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-told', deleteData: true })).status, 202); await drive(5);
+  const lineFor = async (result, preflight = {}) => {
+    db.prepare("UPDATE site_move_steps SET result=? WHERE move_id=? AND step='remove_old'").run(JSON.stringify({ status: 'removed', volumes: [], paths: [], kept: [], dataKept: false, ...result }), moveId);
+    db.prepare("UPDATE site_moves SET preflight=json_set(preflight,'$.removed',json(?)) WHERE id=?").run(JSON.stringify({ dataKept: result.dataKept ?? false, ...preflight }), moveId);
+    return (await (await admin('/moves/' + moveId)).json()).statusLine;
+  };
+  const all = /was removed with its data\.$/;
+  assert.match(await lineFor({ volumes: ['shop_db'] }), all); assert.match(await lineFor({ paths: ['/srv/shop'], volumes: ['shop_db'], stopped: true }), all);
+  assert.match(await lineFor({ dataKept: true }), /was removed, its data folders were kept\.$/);
+  assert.match(await lineFor({ paths: ['/srv/a'], kept: ['/srv/shop/media'] }), /Some of its data stays on old-srv, .*Kept folders: \/srv\/shop\/media\.$/, 'an older version listed the folders only in the step');
+  assert.match(await lineFor({}), /was removed\. DockNest found no data to delete there\. If the app kept data on old-srv, check it by hand\.$/);
+  for (const dataKept of [true, false]) assert.match(await lineFor({ dataKept, dataUnknown: true }), /was removed\. Its containers were already gone, so DockNest could not tell which data belonged to the app\. Check old-srv by hand\.$/);
+  assert.match(await lineFor({ dataUnknown: true, paths: ['/srv/a'], keptVolumes: ['shop_db'] }), /Check old-srv by hand\. Deleted folders: \/srv\/a\. Kept volumes: shop_db\.$/);
+  assert.match(await lineFor({ stopped: true, paths: ['/srv/a'], volumes: ['shop_db'], kept: ['/srv/b', '/srv/c'], partlyDeleted: ['/srv/b'] }), /An earlier try already deleted a part of its data\. The rest stays on old-srv\. Deleted folders: \/srv\/a\. Deleted volumes: shop_db\. Kept folders: \/srv\/b, \/srv\/c\. Possibly incomplete: \/srv\/b\.$/);
+  assert.match(await lineFor({ leftOutUnknown: true, kept: ['/srv/a'] }), /DockNest could not read what the backups of this move left out, so it kept the data on old-srv\. .*Kept folders: \/srv\/a\.$/);
+});
+
+test('the old server learns what the backups of the move left out, and hears when that is not known', async () => {
+  const { moveId } = await finishedMove('left-out'), row = () => db.prepare('SELECT backup_id,final_backup_id FROM site_moves WHERE id=?').get(moveId);
+  const asked = operation => calls.findLast(call => call.operation === operation && call.request.moveId === moveId).request;
+  assert.notEqual(row().backup_id, row().final_backup_id); assert.deepEqual([asked('move-retire-source').leftOut, asked('move-retire-source').documentRoots], [null, []], 'a manifest without containers is not trusted');
+  const manifestOf = (backupId, manifest) => db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(typeof manifest === 'string' ? manifest : JSON.stringify(manifest), backupId);
+  const removed = async () => {
+    db.prepare("UPDATE site_moves SET state='completed',finished_at=NULL WHERE id=?").run(moveId); db.prepare("DELETE FROM site_move_steps WHERE move_id=? AND step='remove_old'").run(moveId);
+    moves.removeOldCopy(moveId, { confirmation: 'left-out', deleteData: true }, 'qa'); await drive(5);
+    assert.equal(engineState(moveId), 'cleaned'); const request = asked('move-remove-old'); return [request.leftOut, request.documentRoots];
+  };
+  const sent = (first, final) => { manifestOf(row().backup_id, first); manifestOf(row().final_backup_id, final); return removed(); };
+  const docker = (...paths) => ({ containers: [], ...(paths.length ? { excludedPaths: paths.map(path => ({ source: '/srv', path })) } : {}) });
+  assert.deepEqual(await sent(docker(), docker()), [[], []]);
+  assert.deepEqual(await sent(docker('/srv/a'), docker('/srv/b', '/srv/a')), [['/srv/b', '/srv/a'], []]);
+  assert.deepEqual(await sent(docker(), { containers: [], backupPlan: { coverage: { excludedPaths: [{ path: '/srv/c' }] } } }), [['/srv/c'], []]);
+  assert.deepEqual(await sent({ kind: 'static', documentRoot: '/srv/site' }, { kind: 'static', documentRoot: '/srv/site' }), [[], ['/srv/site']]);
+  for (const broken of ['{', 'null', '[]', '{}', { kind: 'static' }, { containers: [], excludedPaths: {} }, { containers: [], excludedPaths: null }, { containers: [], excludedPaths: '' }, { containers: [], excludedPaths: [null] }, { containers: [], excludedPaths: [{ source: '/srv' }] }, { containers: [], excludedPaths: [{ path: 'media' }] }])
+    for (const pair of [[broken, docker()], [docker(), broken]]) assert.equal((await sent(...pair))[0], null, JSON.stringify(pair));
+  db.prepare('UPDATE site_moves SET backup_id=? WHERE id=?').run(randomUUID(), moveId);
+  assert.equal((await removed())[0], null, 'a backup that is gone is not a backup without exclusions');
 });
 
 test('a server step past its time limit stops waiting, also when the server does not answer the check, and asks the owner; Try again resumes it', async () => {

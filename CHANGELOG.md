@@ -9,7 +9,9 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.
 - **Data safety:** Remove old copy with **Also delete the old data** could also delete files on a network share, a second disk or another folder that was mounted inside a data folder of the old app, and data that the backup had left out. DockNest now keeps such a folder or volume, and everything on network storage, and names what stays on the old server. When it cannot read what is mounted, it deletes no data.
 - Undo or Cancel of a move and Remove launch stop before they delete a data folder in which other storage is mounted.
-- When Remove old copy failed halfway, a second try reported success but left the rest of the old data. It now finishes the rest.
+- Remove old copy also keeps the data when DockNest cannot read what the backups of the move left out, and it keeps the folder of a static site when its settings were changed after the move.
+- When Remove old copy failed halfway, a second try reported success but left the rest of the old data. A second try now finishes the rest, or tells what was already deleted when you choose to keep the data. For a removal that failed on 3.0.12 or earlier, DockNest may not be able to tell which data belonged to the app. It then says so and asks you to check the old server by hand.
+- Server cleanup no longer offers or removes an unused volume with other storage mounted inside, and it keeps the volumes that Remove old copy left on the server.
 
 ## [3.0.12] - 2026-12-24
 

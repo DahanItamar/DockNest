@@ -9,10 +9,14 @@ def posix(path):return str(path).replace('\\','/')
 def mount(path,filesystem='ext4',device='8:1',root='/'):
     return {'id':'1','device':device,'root':root,'path':posix(path),'filesystem':filesystem,'readOnly':False}
 DISK=mount('/')
+ROOT_LINE='29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw'
+def escaped(path):return posix(path).replace('\\','\\134').replace(' ','\\040').replace('\t','\\011').replace('\n','\\012')
+
+MOUNT_TABLE,REMOVE_TREE=helper.mount_table,shutil.rmtree
 
 class FakeDocker:
     def __init__(self,base):
-        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.labels={}
+        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.lost=False
     def volume(self,name,**record):
         folder=self.base/'volumes'/name/'_data';folder.mkdir(parents=True);(folder/'db.sqlite').write_text('rows')
         self.volumes[name]={'Name':name,'Driver':'local','Options':None,'Mountpoint':str(folder),**record};return folder
@@ -31,14 +35,17 @@ class FakeDocker:
             if args[2] not in self.volumes:raise subprocess.CalledProcessError(1,['docker'])
             return json.dumps([self.volumes[args[2]]]).encode()
         if args[:2]==('volume','rm'):
-            shutil.rmtree(self.base/'volumes'/args[2]);self.volumes.pop(args[2]);return b''
+            if args[2] not in self.volumes:raise subprocess.CalledProcessError(1,['docker'])
+            REMOVE_TREE(self.base/'volumes'/args[2]);self.volumes.pop(args[2])
+            if self.lost:raise subprocess.TimeoutExpired(['docker'],60)
+            return b''
         return b''
 
 class CleanupCase(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory(prefix='docknest-cleanup-');self.addCleanup(folder.cleanup)
         self.base=pathlib.Path(os.path.realpath(folder.name));self.docker=FakeDocker(self.base);self.d=self.base/'moves'/MOVE;self.d.mkdir(parents=True)
-        self.tables=[[DISK]];self.reads=0
+        self.tables=[[DISK]];self.reads=0;self.raw=None
     def folder(self,name,*files):
         for file in files or ('app.db',):
             path=self.base/'srv'/name/file;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('only copy')
@@ -48,22 +55,28 @@ class CleanupCase(unittest.TestCase):
         self.docker.containers=[{'Id':'o1','State':{'Running':False},'Mounts':mounts}]
         (self.d/'retired.json').write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'always'}],**record}))
     def mount_table(self,*_):
+        if self.raw is not None:return self.parsed()
         table=self.tables[min(self.reads,len(self.tables)-1)];self.reads+=1
         if table is None:raise ValueError('Cannot inspect Linux mount tables')
         return table
+    def parsed(self):
+        bytes_of,text_of=pathlib.Path.read_bytes,pathlib.Path.read_text;table=lambda path:path.as_posix()=='/proc/self/mountinfo'
+        def read_bytes(path):return self.raw.encode() if table(path) else bytes_of(path)
+        def read_text(path,*args,**kw):return self.raw.replace('\r\n','\n').replace('\r','\n') if table(path) else text_of(path,*args,**kw)
+        with patch('pathlib.Path.read_bytes',read_bytes),patch('pathlib.Path.read_text',read_text):return MOUNT_TABLE()
     def run_op(self,op,**req):
         events=io.StringIO();self.reads=0
         def path_of(value,own=False):
             path=pathlib.Path(value);self.assertTrue(helper.within(posix(path),posix(self.base)),'a test never deletes outside its own folder');return path
         with patch('helper.MOVES_ROOT',self.base/'moves'),patch('helper.docker',side_effect=self.docker),patch('helper.EVENT_STREAM',events),patch('helper.mount_table',side_effect=self.mount_table),patch('helper.nginx_sites',return_value=[]),\
             patch('helper.move_path',side_effect=path_of),patch('helper.unblock_mail'),patch('helper.atomic_json',side_effect=lambda p,v:pathlib.Path(p).write_text(json.dumps(v))):
-            op({'moveId':MOVE,'config':{},**req})
+            op({'moveId':MOVE,'config':{},'leftOut':[],'documentRoots':[],**req})
         return json.loads(events.getvalue().splitlines()[-1])['result']
     def clean(self,**req):return self.run_op(helper.move_remove_old,deleteData=True,**req)
 
 class OldCopyTests(CleanupCase):
     def assert_kept(self,folder,result,*files):
-        for file in files or ('app.db',):self.assertEqual((folder/file).read_text(),'only copy')
+        for file in files or ('app.db',):self.assertTrue((folder/file).is_file(),'%s is still there'%file);self.assertEqual((folder/file).read_text(),'only copy')
         self.assertIn(posix(folder),result['kept']);self.assertNotIn(str(folder),result['paths'])
         self.assertEqual(self.docker.containers,[],'the old containers are removed anyway')
     def test_a_folder_and_a_volume_without_other_storage_are_deleted(self):
@@ -92,7 +105,7 @@ class OldCopyTests(CleanupCase):
         for title,tables in [('at the start',[None,[DISK]]),('before the deletion',[[DISK],None])]:
             with self.subTest(title):
                 self.setUp();data=self.folder('data');files=self.docker.volume('shop_db');self.old_copy(data,volumes=['shop_db']);self.tables=tables
-                result=self.clean();self.assert_kept(data,result);self.assertTrue((files/'db.sqlite').exists())
+                result=self.clean();self.assertTrue((files/'db.sqlite').exists(),'the volume is still there');self.assert_kept(data,result)
                 self.assertEqual((result['paths'],result['volumes'],result['keptVolumes']),([],[],['shop_db']))
     def test_data_that_was_left_out_of_the_backup_is_never_deleted(self):
         for title,path in [('a child folder','media'),('the whole folder',''),('a folder around it','..')]:
@@ -123,7 +136,7 @@ class OldCopyTests(CleanupCase):
             with self.subTest(title):
                 self.setUp();site=self.folder('site','index.html','media/photo.jpg');(self.d/'retired.json').write_text(json.dumps({'containers':[],'static':True}))
                 self.tables=tables or [[DISK,mount(site/'media','nfs','0:50')]]
-                result=self.clean(config={**config,'documentRoot':str(site)})
+                result=self.clean(config={**config,'documentRoot':str(site)},documentRoots=[str(site)])
                 self.assertEqual((site.exists(),result['kept']),(kept,[posix(site)] if kept else []))
     @unittest.skipUnless(os.name=='posix','Uses real symbolic links')
     def test_storage_is_found_through_a_symbolic_link(self):
@@ -152,6 +165,80 @@ class OldCopyTests(CleanupCase):
         self.assertEqual(self.run_op(helper.move_retire_source,config={'containers':['o1'],'mountExclusions':left})['mountExclusions'],left)
         self.assertEqual(json.loads((self.d/'retired.json').read_text())['mountExclusions'],left)
 
+    def test_storage_is_found_in_the_raw_mount_table_whatever_its_names_hold(self):
+        names=['pics\u30002024','pics\xa02024','pics\x852024','pics\u20282024','pics\x0b2024','pics\x0c2024','pics\x1c2024','pics\r2024','pics\r\n2024','pics 2024','pics\t2024','pics\\2024','plain']
+        for name in names:
+            for title,line in [('the folder that is mounted',lambda at,n:'40 29 8:17 /%s %s rw - ext4 /dev/sdb1 rw'%(escaped(n),escaped(at))),('the share that is mounted',lambda at,n:'40 29 0:50 / %s rw master:2 - nfs4 files:/%s rw'%(escaped(at),escaped(n))),
+                    ('a mount somewhere else before it',lambda at,n:'39 29 8:18 / /srv-%s rw - ext4 /dev/sdc1 rw\n40 29 8:17 / %s rw - ext4 /dev/sdb1 rw'%(escaped(n),escaped(at))),('an empty device name',lambda at,n:'40 29 8:17 /%s %s rw - ext4  rw'%(escaped(n),escaped(at)))]:
+                with self.subTest(title,name=name):
+                    self.setUp();data=self.folder('data','app.db','media/photo.jpg');self.old_copy(data);self.raw=ROOT_LINE+'\n'+line(posix(data/'media'),name)+'\n'
+                    self.assert_kept(data,self.clean(),'app.db','media/photo.jpg')
+    def test_a_mount_point_with_an_unusual_space_in_its_name_is_found(self):
+        for name in ['me\u3000dia','me\xa0dia','me dia']:
+            with self.subTest(name):
+                self.setUp();data=self.folder('data','app.db',name+'/photo.jpg');self.old_copy(data);self.raw=ROOT_LINE+'\n40 29 8:17 / '+escaped(data/name)+' rw - ext4 /dev/sdb1 rw\n'
+                self.assert_kept(data,self.clean(),'app.db',name+'/photo.jpg')
+    def test_a_raw_mount_table_without_other_storage_still_lets_the_data_go(self):
+        data=self.folder('data');self.old_copy(data);self.raw=ROOT_LINE+'\n39 29 8:18 / /srv-pics\u30002024 rw - ext4 /dev/sdc1 rw\n';self.assertEqual(self.clean()['paths'],[str(data)]);self.assertFalse(data.exists())
+    def test_what_the_backups_left_out_counts_together_with_the_record_and_the_settings(self):
+        for where in ['backups','record']:
+            with self.subTest(where):
+                self.setUp();data=self.folder('data','app.db','media/photo.jpg');left=[posix(data/'media')];self.old_copy(data,**({'leftOut':left} if where=='record' else {}))
+                self.assert_kept(data,self.clean(leftOut=left if where=='backups' else [],config={'mountExclusions':[]}),'app.db','media/photo.jpg')
+    def test_unknown_exclusions_keep_all_data_and_say_so(self):
+        for title,left in [('no answer from the backups',{'leftOut':None}),('an unreadable answer',{'leftOut':'x'}),('an unreadable entry',{'leftOut':[{}]}),('an unreadable setting',{'config':{'mountExclusions':[{'source':'/srv'}]}}),('settings of another kind',{'config':{'mountExclusions':'x'}})]:
+            with self.subTest(title):
+                self.setUp();data=self.folder('data');files=self.docker.volume('shop_db');self.old_copy(data,volumes=['shop_db']);result=self.clean(**left)
+                self.assertTrue((files/'db.sqlite').exists());self.assert_kept(data,result);self.assertEqual((result['volumes'],result['keptVolumes'],result['leftOutUnknown']),([],['shop_db'],True))
+    def test_a_record_that_holds_the_exclusions_does_not_need_the_backups_later(self):
+        data=self.folder('data');self.old_copy(data,leftOut=[]);result=self.clean(leftOut=None);self.assertFalse(data.exists());self.assertNotIn('leftOutUnknown',result)
+    def test_containers_that_are_gone_without_a_record_of_their_data_are_reported(self):
+        for delete in [True,False]:
+            with self.subTest(delete=delete):
+                self.setUp();data=self.folder('data');self.old_copy(data);self.docker.containers=[];result=self.run_op(helper.move_remove_old,deleteData=delete)
+                self.assertTrue(data.exists());self.assertEqual((result.get('dataUnknown'),result['paths'],result['volumes']),(True,[],[]))
+    def test_the_data_of_the_containers_that_are_left_is_deleted_and_the_rest_is_reported(self):
+        data=self.folder('data');self.old_copy(data);record=json.loads((self.d/'retired.json').read_text());record['containers'].append({'id':'o2','name':'db','restartPolicy':'no'});(self.d/'retired.json').write_text(json.dumps(record))
+        result=self.clean();self.assertEqual((result['paths'],result.get('dataUnknown')),([str(data)],True))
+    def test_the_record_names_the_data_so_it_is_found_after_the_containers_are_gone(self):
+        data=self.folder('data');files=self.docker.volume('shop_db');self.old_copy(data,volumes=['shop_db']);(self.d/'retired.json').unlink()
+        self.docker.containers[0].update(Name='/web',HostConfig={});self.docker.containers[0]['Mounts']+=[{'Type':'bind','Source':'/srv/read-only','RW':False},{'Type':'bind','Source':'/var/run/docker.sock','RW':True}]
+        self.run_op(helper.move_retire_source,config={'containers':['o1']},leftOut=['/srv/x']);record=json.loads((self.d/'retired.json').read_text())
+        self.assertEqual((record.get('volumes'),record.get('binds'),record.get('leftOut')),(['shop_db'],[str(data)],['/srv/x']))
+        self.docker.containers=[];result=self.clean();self.assertFalse(data.exists() or files.exists());self.assertEqual((result['paths'],result['volumes'],'dataUnknown' in result),([str(data)],['shop_db'],False))
+    def broken(self,*folders):
+        real=shutil.rmtree
+        def failing(path,*args,**kw):
+            if pathlib.Path(path) in folders:(pathlib.Path(path)/'app.db').unlink(missing_ok=True);raise OSError(16,'Device or resource busy')
+            return real(path,*args,**kw)
+        with patch('helper.shutil.rmtree',side_effect=failing),self.assertRaises(OSError):self.clean()
+    def test_a_retry_that_keeps_the_data_reports_what_was_already_deleted_and_what_remains(self):
+        first=self.folder('first');second=self.folder('second','app.db','rest.db');third=self.folder('third');files=self.docker.volume('shop_db');self.old_copy(first,second,third,volumes=['shop_db']);self.broken(second)
+        result=self.run_op(helper.move_remove_old,deleteData=False)
+        self.assertTrue((second/'rest.db').exists() and third.exists());self.assertFalse(first.exists() or files.exists())
+        self.assertEqual((result['paths'],result['volumes'],result['dataKept']),([str(first)],['shop_db'],False));self.assertEqual((result['kept'],result.get('partlyDeleted'),result.get('stopped')),([posix(second),posix(third)],[posix(second)],True))
+    def test_a_folder_that_was_partly_deleted_and_then_kept_is_reported(self):
+        data=self.folder('data','app.db','media/photo.jpg');self.old_copy(data);self.broken(data);self.tables=[[DISK,mount(data/'media','nfs','0:50')]]
+        result=self.clean();self.assert_kept(data,result,'media/photo.jpg');self.assertEqual(result.get('partlyDeleted'),[posix(data)])
+    def test_data_whose_deletion_ended_without_an_answer_counts_as_deleted(self):
+        data=self.folder('data');files=self.docker.volume('shop_db');self.old_copy(data,volumes=['shop_db']);real=shutil.rmtree
+        def ended(path,*args,**kw):real(path,*args,**kw);raise OSError(5,'Input/output error')
+        self.docker.lost=True
+        with self.assertRaises(subprocess.TimeoutExpired):self.clean()
+        with patch('helper.shutil.rmtree',side_effect=ended),self.assertRaises(OSError):self.clean()
+        result=self.run_op(helper.move_remove_old,deleteData=False)
+        self.assertEqual((result['paths'],result['volumes'],result['kept'],'partlyDeleted' in result),([str(data)],['shop_db'],[],False))
+    def test_a_static_folder_is_deleted_only_when_the_record_the_backup_and_the_settings_agree(self):
+        for title,record,backups,kept in [('all agree','site',['site'],None),('record only','site',[],None),('backup only',None,['site'],None),('settings changed','old',['old'],['old']),('backup differs','site',['old'],['old','site']),('record differs','old',['site'],['old','site']),('no evidence',None,[],['site'])]:
+            with self.subTest(title):
+                self.setUp();folders={name:self.folder(name,'index.html') for name in ['site','old']};text=lambda name:str(folders[name])
+                (self.d/'retired.json').write_text(json.dumps({'containers':[],'static':True,**({'documentRoot':text(record)} if record else {})}))
+                result=self.clean(config={'kind':'static','documentRoot':text('site')},documentRoots=[text(name) for name in backups])
+                self.assertEqual((folders['site'].exists(),folders['old'].exists()),(kept is not None,True));self.assertEqual(result['kept'],[posix(folders[name]) for name in kept or []])
+    def test_the_static_folder_is_recorded_when_the_old_copy_is_retired(self):
+        self.run_op(helper.move_retire_source,config={'kind':'static','documentRoot':'/srv/site'},leftOut=['/srv/site/media']);record=json.loads((self.d/'retired.json').read_text())
+        self.assertEqual((record.get('documentRoot'),record.get('leftOut')),('/srv/site',['/srv/site/media']))
+
 class OldVolumeTests(CleanupCase):
     def test_a_volume_with_other_storage_or_left_out_data_is_kept(self):
         def at(*parts,filesystem='nfs'):return lambda files:[DISK,mount(files.joinpath(*parts),filesystem,'0:50')]
@@ -164,14 +251,17 @@ class OldVolumeTests(CleanupCase):
                 self.old_copy(volumes=['shop_db','plain']);self.docker.volumes['shop_db'].update(record)
                 self.tables=[[{**item,'path':posix(os.path.normpath(item['path'])) if item is not DISK else '/'} for item in table(files)]]
                 result=self.clean(config={'mountExclusions':[{'source':str(files),'path':posix(files/'media')}]} if left else {})
-                self.assertEqual((result['volumes'],result['keptVolumes']),(['plain'],['shop_db']));self.assertEqual((files/'media'/'photo.jpg').read_text(),'only copy')
-                self.assertNotIn(['volume','rm','shop_db'],self.docker.calls)
+                self.assertTrue((files/'media'/'photo.jpg').is_file(),'the only copy is still there');self.assertEqual((files/'media'/'photo.jpg').read_text(),'only copy')
+                self.assertNotIn(['volume','rm','shop_db'],self.docker.calls);self.assertEqual(result['volumes'],['plain']);self.assertEqual(result.get('keptVolumes'),['shop_db'])
     def test_a_volume_with_only_a_size_limit_is_deleted(self):
         self.docker.volume('shop_db',Options={'size':'10G'});self.old_copy(volumes=['shop_db']);self.assertEqual(self.clean()['volumes'],['shop_db'])
-    def test_a_volume_another_container_uses_is_reported_and_a_missing_one_is_not(self):
-        self.docker.volume('shared');self.docker.volume('gone');self.old_copy(volumes=['shared','gone']);del self.docker.volumes['gone']
+    def test_a_volume_that_is_already_gone_does_not_stop_the_removal(self):
+        self.docker.volume('gone');self.docker.volume('shop_db');self.old_copy(volumes=['gone','shop_db']);del self.docker.volumes['gone']
+        self.assertEqual(self.clean()['volumes'],['shop_db'])
+    def test_a_volume_another_container_uses_is_kept_and_reported(self):
+        self.docker.volume('shared');self.old_copy(volumes=['shared'])
         self.docker.containers.append({'Id':'z','Mounts':[{'Type':'volume','Name':'shared','Source':'/x'}]})
-        result=self.clean();self.assertEqual((result['volumes'],result['keptVolumes']),([],['shared']))
+        result=self.clean();self.assertIn('shared',self.docker.volumes);self.assertEqual((result['volumes'],result.get('keptVolumes')),([],['shared']))
 
 class NewCopyRemovalTests(CleanupCase):
     def copy(self):

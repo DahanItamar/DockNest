@@ -632,7 +632,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'volume','Name':'shop_data','Source':'/x'},{'Type':'volume','Name':'shared','Source':'/y'}]}]
             other=[{'Id':'z','Mounts':[{'Type':'volume','Name':'shared','Source':'/y'}]}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b'z'),(['inspect','o1'],json.dumps(old).encode()),(['inspect','z'],json.dumps(other).encode()),(['volume','ls'],b'shop_data'),(['volume','inspect'],json.dumps([{'Mountpoint':'/var/lib/docker/volumes/shop_data/_data'}]).encode())]
-            calls,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,temporary)
+            calls,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[]},outputs,temporary)
             self.assertEqual((result['volumes'],result['keptVolumes']),(['shop_data'],['shared']));self.assertNotIn(['volume','rm','shared'],calls)
     @unittest.skipUnless(os.name=='posix','Removes real folders')
     def test_remove_old_copy_deletes_only_read_write_data_not_used_elsewhere(self):
@@ -645,7 +645,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':mounts}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]):
-                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'keepPaths':[str(other)]},outputs,str(base/'moves'))
+                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[],'keepPaths':[str(other)]},outputs,str(base/'moves'))
             self.assertFalse(data.exists());self.assertTrue(ro.exists(),'read-only mounts are not this site\'s data');self.assertTrue(other.exists(),'declared by another site')
             self.assertTrue(sysdir.exists());self.assertIn('/etc/letsencrypt',result['kept']);self.assertEqual(result['paths'],[str(data)])
     @unittest.skipUnless(os.name=='posix','Uses real symbolic links')
@@ -658,7 +658,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':mounts}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]):
-                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'keepPaths':[str(shared)]},outputs,str(base/'moves'))
+                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[],'keepPaths':[str(shared)]},outputs,str(base/'moves'))
             self.assertTrue(shared.exists(),'a path another site uses is kept even when reached through a symlink')
             self.assertIn('/home/alice',result['kept']);self.assertEqual(result['paths'],[])
 
@@ -870,6 +870,7 @@ class OwnershipProbeTests(unittest.TestCase):
         self.assertEqual([(m['path'],m['filesystem']) for m in table],[('/srv/data','ext4'),('/mnt/share','nfs4')])
         self.assertIn('nosuid',table[0]['options']);self.assertIn('noexec',table[0]['options']);self.assertIn('ro',table[1]['options'])
         self.assertEqual(helper.covering_mount('/srv/data/app',table)['path'],'/srv/data');self.assertIsNone(helper.covering_mount('/other',table))
+        self.assertEqual([m['path'] for m in helper.mount_details('36 35 98:0 /a\u3000b /srv/c\xa0d\re rw - ext4 /dev/sda1 rw\n')],['/srv/c\xa0d\re'])
         with self.assertRaises(ValueError):helper.mount_details('')
     def test_target_filesystem_reports_mount_flags_and_cleans_its_probe(self):
         text='36 35 98:0 / /srv rw,nosuid,noexec - ext4 /dev/sda1 rw\n'
@@ -1001,7 +1002,7 @@ class RuntimeSocketMoveUnitTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'bind','Source':str(data),'RW':True},{'Type':'bind','Source':'/var/run/docker.sock','RW':True}]}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]),patch('helper.socket_present',return_value=False):
-                _,result=SwitchBackAndRemovalTests.run_op(self,helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,str(base/'moves'))
+                _,result=SwitchBackAndRemovalTests.run_op(self,helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[]},outputs,str(base/'moves'))
             self.assertEqual(result['paths'],[str(data)]);self.assertNotIn('/var/run/docker.sock',result['kept'])
 
     def test_the_target_socket_must_be_a_socket_and_a_rootless_one_must_belong_to_that_users_own_engine(self):

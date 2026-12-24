@@ -114,18 +114,19 @@ def maintenance_directory_problem(cfg,directory):
     if any(root and lexical(root)!='/' and within(path,lexical(root)) for root in roots):return None
     return "Maintenance directory %s is outside the app's staging root, project folders and web roots (/var/www, /srv, /usr/share/nginx)"%path
 def warn(message):emit(warning=message)
+def mount_lines(text=None,source='/proc/self/mountinfo'):
+    if text is None:text=os.fsdecode(pathlib.Path(source).read_bytes())
+    return [line.split(' ') for line in text.split('\n') if line]
+def mount_name(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
 def mount_table(text=None):
-    if text is None:
-        try:text=pathlib.Path('/proc/self/mountinfo').read_text()
-        except OSError:raise ValueError('Cannot inspect Linux mount tables; capture is blocked')
-    def unescape(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
+    try:lines=mount_lines(text)
+    except OSError:raise ValueError('Cannot inspect Linux mount tables; capture is blocked')
     result=[]
-    for line in text.splitlines():
-        fields=line.split();
+    for fields in lines:
         try:
             divider=fields.index('-')
             if divider<6 or len(fields)<divider+4:raise ValueError()
-            result.append({'id':fields[0],'device':fields[2],'root':unescape(fields[3]),'path':unescape(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
+            result.append({'id':fields[0],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
         except (ValueError,IndexError):raise ValueError('Malformed Linux mount table; capture is blocked')
     if not result:raise ValueError('Empty Linux mount table; capture is blocked')
     return result

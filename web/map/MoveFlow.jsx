@@ -139,7 +139,7 @@ function RemoveDialog({site,onCancel,onRemove,error,busy,prompt}){
  return <Sheet title="Remove old copy?" labelId="map-remove-title" onClose={onCancel} actions={<><button className="link-action" type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" disabled={busy||name!==site.name} onClick={()=>onRemove({confirmation:name,deleteData:data})}>Remove old copy</button></>}>
   <p>The old copy of <b>{site.name}</b> is stopped and no longer needed. Removing it deletes the old containers. You will not be able to switch back.</p>
   <label className="map-check"><input type="checkbox" checked={data} onChange={e=>setData(e.target.checked)}/>Also delete the old data</label>
-  {data&&<Note kind="error" icon={IconAlertTriangle}>The old data will be deleted and cannot be brought back. Folders and volumes on network storage, with other storage mounted inside or with data that the backup left out are kept.</Note>}
+  {data&&<Note kind="error" icon={IconAlertTriangle}>The old data will be deleted and cannot be brought back. DockNest keeps folders and volumes that something else uses, that are on network storage or have other storage mounted inside, and that hold SSH or GPG key folders or data the backup left out.</Note>}
   <label className="map-field">Type the app name to confirm<input type="text" autoComplete="off" value={name} onChange={e=>setName(e.target.value)} aria-describedby="map-remove-name"/></label>
   <p id="map-remove-name" className="map-caption">{site.name}</p>
   {error&&<Note kind="error" icon={IconCircleX} role="alert">{error}</Note>}

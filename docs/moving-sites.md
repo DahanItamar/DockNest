@@ -53,7 +53,9 @@ it. It never deletes your data by itself.
   old containers; their data folders and volumes stay unless you tick **Also delete the old data** (data still used by
   another container is always kept). You type the app name to confirm. DockNest also keeps a folder or volume when it is
   on network storage, when other storage is mounted on it or inside it (a network share, a second disk, a bind mount), or
-  when it holds data that the backup left out, because that data was never moved. The move then names what stays.
+  when it holds data that the backup left out or an SSH or GPG key folder, because that data was never moved. The move
+  then names what stays. When the old containers were already gone, DockNest may not know which data belonged to the app;
+  it then says so, and you check the old server by hand.
 - If a step takes much longer than it should, DockNest stops it on the server, confirms it stopped, and shows **Try
   again** (and **Undo** before the switch). Until the server confirms, nothing else runs for that move.
 - Once the DNS switch has started, DockNest never undoes the move by itself: visitors may already be writing to the
@@ -384,8 +386,16 @@ Collapsed by default and pre-filled; most moves need no changes here.
   folder or volume stays when a mount is on it or inside it in either reading, when it is not on a local filesystem, when
   a part of it is also mounted somewhere else, when it holds or is inside a path of the backup exclusions, or when it holds an
   `.ssh` or `.gnupg` folder (never copied). A volume also stays when its driver is not `local` or its options name a
-  device or type. When the table cannot be read, every folder and volume stays. A removal that failed halfway continues
-  with what is left and never deletes the same path twice.
+  device or type. When the table cannot be read, every folder and volume stays.
+- The exclusions are the ones in the current settings, in the record of the old server and in both backups of the move
+  together. When a backup of the move is gone or its list cannot be read, and the record of the old server has no list
+  either (moves finished on 3.0.12 or earlier), all data stays (`leftOutUnknown`).
+- The old server keeps a record of the volumes and folders of the old containers from the moment they are stopped. Without
+  that record, and with the containers gone, the step result says `dataUnknown`. The folder of a static site is deleted
+  only when the record, the backups and the current settings name the same folder.
+- A removal that failed halfway continues with what is left and never deletes the same path twice. When it is tried again
+  without **Also delete the old data**, the result lists what the first try deleted (`volumes`, `paths`), what stays
+  (`kept`, `keptVolumes`) and what may be incomplete (`partlyDeleted`).
 - Undo and Cancel remove nothing on the new server while other storage is mounted in the data of the copy: the move says
   where, and Try again works after it is unmounted.
 - Move jobs use the statuses `move_queued` and `move_running`, so a release without moves never claims them.

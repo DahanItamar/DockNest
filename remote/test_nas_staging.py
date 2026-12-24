@@ -23,7 +23,6 @@ class NasStagingTests(unittest.TestCase):
             with patch('helper.filesystem_type',return_value='xfs'),self.assertRaises(ValueError,msg=bad):nas_staging_facts(bad)
 class MountTableTests(unittest.TestCase):
     def test_unknown_filesystem_is_refused_and_octal_escapes_are_read(self):
-        import io
-        table='x /mnt/my\\040pool xfs rw 0 0\n'
-        with patch('builtins.open',lambda *a,**k:io.StringIO(table)):self.assertEqual(filesystem_type('/mnt/my pool/x'),'xfs')
+        for folder,line in [('/mnt/my pool','x /mnt/my\\040pool xfs rw 0 0'),('/mnt/pool','x\u3000y /mnt/pool xfs rw 0 0'),('/mnt/my\xa0pool','x /mnt/my\xa0pool xfs rw 0 0'),('/mnt/my\rpool','x /mnt/my\rpool xfs rw 0 0')]:
+            with self.subTest(folder),patch('helper.pathlib.Path.read_bytes',return_value=('d / ext4 rw 0 0\n'+line+'\n').encode()),patch('helper.pathlib.Path.read_text',return_value=''):self.assertEqual(filesystem_type(folder+'/x'),'xfs')
 if __name__=='__main__':unittest.main()
