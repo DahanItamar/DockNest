@@ -82,10 +82,15 @@ export const SAY = Object.freeze({
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',
   finishFailed: 'The maintenance page could not be turned off.',
+  uncheckedWrite: 'DockNest could not check whether the change was written.',
+  uncheckedHealth: 'The server could not be reached. The health check could not finish.',
   cancelled: 'The change was cancelled before anything was written.',
   restoredBackup: 'The backup from before the change was restored through the normal restore. Check the app, then turn off its maintenance page.',
   siteGone: 'This app was removed from active apps.',
 });
+
+export const interruptedChange = reason => [SAY.restartedUndone, SAY.unreachableUndone, SAY.uncheckedHealth].includes(reason);
+export const finishAlert = progress => (progress.restoredBackup ? 'restored' : { applied: 'live', rolled_back: 'undone' }[progress.outcome] ?? 'unchanged');
 
 export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = [], imageChanged = false, undoOf = null }) {
   const record = { tabs: [...new Set(tabs)].filter(tab => TABS.includes(tab)), changed: changed.filter(path => FIELD.test(path)).slice(0, 200), env: { added: [...(envChanged.added ?? [])], replaced: [...(envChanged.replaced ?? [])], removed: [...(envChanged.removed ?? [])] }, files: hashes.map(({ path, before, after }) => ({ path: String(path).slice(0, 512), before, after })), imageChanged: !!imageChanged, ...(typeof undoOf === 'string' && /^[0-9a-f-]{36}$/.test(undoOf) ? { undoOf } : {}) };

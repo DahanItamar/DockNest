@@ -7,6 +7,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 ### Fixed
 
 - A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.
+- The alert "Change needs you" now says what really happened. When a change was live and healthy and only the maintenance page could not be turned off, it said that the app could not be put back. It now tells you whether the change is live, was undone, was not made or could not be checked, and what to do. "Change undone" no longer says that a change did not come up when DockNest only lost contact with the server or restarted.
+- After you restore the backup of a change and the server stops answering, you now get one "Change needs you" alert instead of one about every 36 minutes.
 
 ## [3.0.12] - 2026-12-24
 
