@@ -82,10 +82,20 @@ previous image IDs (never pulled again), and the health check runs again. When t
 too, in place (see "The data safety copy" below). The change is shown as **Rolled back** with the reason,
 for example "The app did not become healthy in 2 minutes", and the **Change undone** alert is sent.
 
-If the rollback itself fails, the app stays behind the maintenance page and the change **needs attention** (alert:
-**Change needs you**). Choose:
+A change **needs attention** (alert: **Change needs you**) when DockNest cannot finish it by itself. The alert and the
+Safe Edit window say which of these happened:
 
-- **Try again** runs the rollback once more.
+- The previous version could not be put back, or it was put back but is not healthy or could not be checked. The app
+  stays behind the maintenance page.
+- The change, or the previous version, passed its health check, but the maintenance page could not be turned off
+  afterwards. The app or the server may have stopped answering, so check both.
+- The change was not made, but DockNest could not finish cleaning up. The app may be stopped.
+- DockNest could not check whether the change was written, or whether it is healthy.
+
+Choose:
+
+- **Try again** repeats the step that failed: turning the page off and cleaning up, checking what was written, or the
+  rollback. After a health check that could not finish, it puts the previous version back.
 - **Restore backup** restores the backup taken before the change through DockNest's normal restore, as a separate
   copy next to the app (it does not overwrite the live app). Once that restore has succeeded, DockNest removes the
   change's journal, data safety copy and placeholder containers. The maintenance page stays on until you have checked

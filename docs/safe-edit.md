@@ -38,7 +38,7 @@ Real Safe Edit counts as validated only when the Linux integration test below pa
 | Order | Validate, backup, pull, maintenance on, write, gate again on the real files, `compose up -d --no-build --pull never`, health check, maintenance off. The pull happens before the maintenance page, so downtime is only the restart. Decided (lead). |
 | Healthy | The restore test rules: every service that ran before runs, is Docker-healthy where it has a health check, still runs after 60 seconds, and the app's health URL (if set) answers 200-399 from the server. Time limit 2 minutes by default, 60-600 seconds in Advanced (Review step). Decided (lead). |
 | Rollback | Automatic on any failure after the first write: original files back (byte for byte, owner and mode), previous image IDs pinned, `compose up`, health check again. When an image changed, the app's data is put back from a server-local safety copy (see "Data safety copy" below; owner decision 1). |
-| Rollback fails | The app stays behind the maintenance page, the edit becomes `needs_attention`, `edit.needs_you` alerts, and **Restore backup** offers the pre-change backup through the normal (isolated) restore. A data safety copy, if one was made, is kept on the server and the panel says so. Decided (lead). |
+| Rollback fails | The app stays behind the maintenance page, the edit becomes `needs_attention`, `edit.needs_you` alerts, and **Restore backup** offers the pre-change backup through the normal (isolated) restore. A data safety copy, if one was made, is kept on the server and the panel says so. Other cases that need attention are under Failure and rollback paths. Decided (lead). |
 | Locks | A Safe Edit is an app job (`site-edit`, statuses `edit_queued`/`edit_running`): no backup, restore, move or other edit of the app runs at the same time; refused during an unfinished move and a deployment hold. Self-heal is paused for the app while it runs. Decided (lead). |
 | Audit | `site.edit.requested`, `site.edit.applied`, `site.edit.rolled_back`, `site.edit.needs_attention`, with changed field names and file hashes only, never values. Decided (lead). |
 | Schema | Migration `safe-edits`, next free number at merge (currently 13), `compatible: true`, new tables only. |
@@ -131,8 +131,12 @@ lock and stop when stdin closes:
   rollback needed, maintenance never turned on.
 - Fails in `apply` or `check_health`: `roll_back` runs; result `rolled_back` with the reason ("The app did not become
   healthy in 2 minutes."), alert `edit.rolled_back`.
-- `roll_back` itself fails: `needs_attention`, maintenance stays on, alert `edit.needs_you`, **Try again** (re-runs
-  rollback) or **Restore backup** (normal restore of `backup_id`).
+- `roll_back` itself fails, or the previous version is not healthy or cannot be checked: `needs_attention`, maintenance
+  stays on, alert `edit.needs_you`, **Try again** (re-runs rollback) or **Restore backup** (normal restore of
+  `backup_id`).
+- `finish` fails (the page cannot be turned off, or the clean-up cannot end) or `recover` cannot read what was written:
+  also `needs_attention` and `edit.needs_you`; **Try again** re-runs that step. The audit entry has a `code` that says
+  which case it is, and the alert text follows it.
 - Worker restart mid-step: the job is failed by `recoverInterruptedSiteEdits`; `edit-status` decides: files still
   original → `failed`; candidate written → `roll_back`.
 - Server reboot during apply: containers come back with whatever files are on disk; the next tick runs `edit-status`

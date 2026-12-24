@@ -60,8 +60,9 @@ export function messageFor(event, { withTime = true } = {}) {
       if (event.code === 'expired') return `Certificate expired: ${site}. Visitors see a security warning. Renew it now.`;
       return `Certificate expires soon: ${site} in ${daysText(event.daysLeft)}. Renew it before visitors see a warning.`;
     case 'certificate.renewal_failed': return `Certificate renewal failed: ${site} on ${server}. Check certbot on the server.`;
-    case 'edit.rolled_back': return `Change undone: ${site} on ${server}${when} did not come up, so the previous version is back. Open DockNest to see why.`;
-    case 'edit.needs_you': return `Change needs you: ${site} on ${server}${when} could not be put back by itself and stays behind the maintenance page. Open DockNest.`;
+    case 'edit.rolled_back': if (event.code === 'interrupted') return `Change undone: DockNest could not confirm the change to ${site} on ${server}${when}, so the previous version is back. Open DockNest to see why.`;
+      return `Change undone: ${site} on ${server}${when} did not come up, so the previous version is back. Open DockNest to see why.`;
+    case 'edit.needs_you': return `Change needs you: ${site} on ${server}${when}. ${reasonFor(event.type, event.code)}`;
     case 'self_heal.restarted': return event.code === 'failed' ? `Self-heal could not restart a container of ${site} on ${server}${when}. Open DockNest to see why.` : `Self-heal restarted an unhealthy container of ${site} on ${server}${when}.`;
     case 'self_heal.gave_up': return event.code === 'recreated' ? `Self-heal stopped: a watched container of ${site} on ${server} was recreated${when}. Open DockNest to check it.` : `Self-heal stopped restarting a container of ${site} on ${server}${when}: it stayed unhealthy. Open DockNest to check it.`;
     case 'maintenance.needs_you': return `Maintenance did not end: ${site} on ${server}${when}. ${reasonFor(event.type, event.code)}`;

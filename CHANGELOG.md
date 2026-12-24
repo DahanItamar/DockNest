@@ -12,6 +12,8 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Remove old copy also keeps the data when DockNest cannot read what the backups of the move left out, and it keeps the folder of a static site when its settings were changed after the move.
 - When Remove old copy failed halfway, a second try reported success but left the rest of the old data. A second try now finishes the rest, or tells what was already deleted when you choose to keep the data. For a removal that failed on 3.0.12 or earlier, DockNest may not be able to tell which data belonged to the app. It then says so and asks you to check the old server by hand.
 - Server cleanup no longer offers or removes an unused volume with other storage mounted inside, and it keeps the volumes that Remove old copy left on the server.
+- The alert "Change needs you" now says what really happened. When a change had passed its health check and only the maintenance page could not be turned off afterwards, it said that the app could not be put back. It now tells you whether the change was made, was undone, was not made or could not be checked, when the app may be stopped, and what to do. The Safe Edit window no longer gives the wrong reason either. "Change undone" no longer says that a change did not come up when DockNest only lost contact with the server or restarted.
+- After you restore the backup of a change and the server stops answering, you now get one "Change needs you" alert instead of one about every 36 minutes.
 
 ## [3.0.12] - 2026-12-24
 
