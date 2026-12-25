@@ -4,14 +4,14 @@ import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
 import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
-import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, CHANGE_STORAGE_CODES, SAY, mountedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
+import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, stoppedText, REVIEW_CODES, REASONS, CHANGE_STORAGE_CODES, SAY, mountedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
 import { confirmKnownGood, safeEditItems } from '../keys-safe/scan.js';
 import { checkAfterJob, maintenanceActive } from '../maintenance/state.js';
 
-export const editTiming = { scale: 1, pollSeconds: 10, retrySeconds: [30, 60, 120, 300, 600, 900], callSeconds: { 'edit-load': 120, 'edit-check': 180, 'edit-prepare': 1200, 'edit-apply': 600, 'edit-poll': 120, 'edit-rollback': 900, 'edit-finish': 300, 'edit-status': 120, discover: 120 } };
+export const editTiming = { scale: 1, pollSeconds: 10, retrySeconds: [30, 60, 120, 300, 600, 900], stoppedSeconds: Array(17).fill(120), callSeconds: { 'edit-load': 120, 'edit-check': 180, 'edit-prepare': 1200, 'edit-apply': 600, 'edit-poll': 120, 'edit-rollback': 900, 'edit-finish': 300, 'edit-status': 120, discover: 120 } };
 export const editTransport = {
   remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options),
   enqueueRestore: (backupId, plan, actor) => enqueueRestore(backupId, plan, actor),
@@ -186,8 +186,8 @@ function context(edit, details) {
   return { server, base: { editId: edit.id, siteId: edit.site_id, invocation, allowedRoots: roots, config: siteInfo(edit.site_id).site.config, sshPort: server.port }, services: details.services ?? [] };
 }
 const invocationUnchanged = (edit, ctx) => { const stored = storedInvocation(edit.site_id); return !!stored && invocationHash(stored) === edit.progress.invocationSha && JSON.stringify(helperInvocation(stored)) === JSON.stringify(ctx.base.invocation); };
-function retryLater(edit, onGiveUp) {
-  const attempts = (edit.progress.attempts ?? 0) + 1, delays = editTiming.retrySeconds;
+function retryLater(edit, onGiveUp, delays = editTiming.retrySeconds) {
+  const attempts = (edit.progress.attempts ?? 0) + 1;
   if (attempts > delays.length) { onGiveUp(); return; }
   save(edit, { attempts, nextAttemptAt: clock() + delays[attempts - 1] * 1000 * editTiming.scale });
 }
@@ -282,7 +282,7 @@ const RUNNERS = {
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (answer?.ok !== true) {
       if (helperCode(answer?.code) === 'SITE_BUSY') { busyRetry(edit, () => goAttention(edit, 'roll_back', SAY.rollbackFailed)); return; }
-      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_BLOCKED: SAY.rollbackBlocked, ROLLBACK_SILENT: SAY.rollbackSilent }[code] ?? SAY.rollbackFailed;
+      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_BLOCKED: SAY.rollbackBlocked, ROLLBACK_SILENT: SAY.rollbackSilent, FOLDER_MISSING: SAY.folderMissing + SAY.pressTryAgain }[code] ?? SAY.rollbackFailed;
       goAttention(edit, 'roll_back', said + mountedFolder(code, answer?.folders)); return;
     }
     const at = clock();
@@ -293,19 +293,19 @@ const RUNNERS = {
     const p = edit.progress;
     try {
       const answer = await call(ctx.server, { ...ctx.base, operation: 'edit-finish', ...(p.keepMaintenance ? { keepMaintenance: true } : {}) });
-      if (answer?.ok === false) throw Object.assign(new Error('finish'), { remoteReported: true, silent: helperCode(answer.code) === 'FINISH_SILENT' ? mountedFolder('FINISH_SILENT', answer.folders) : null });
+      if (answer?.ok === false) throw Object.assign(new Error('finish'), { remoteReported: true, stopped: ['FINISH_SILENT', 'FOLDER_MISSING'].includes(answer.code) ? { code: answer.code, folder: mountedFolder(answer.code, answer.folders) } : null });
     } catch (error) {
-      const silent = error.silent ?? null;
-      if (silent !== null || typeof p.finishSilent === 'string') atomic(() => { save(edit, { finishSilent: silent }); setStep(edit.id, 'finish', 'running', silent === null ? SAY.cleanupFailed : SAY.finishSilent + silent); });
+      const stopped = error.stopped ?? null;
+      if (stopped || p.finishSilent) atomic(() => { save(edit, { finishSilent: stopped }); setStep(edit.id, 'finish', 'running', stopped ? stoppedText(stopped, SAY.retriesItself) : SAY.cleanupFailed); });
       retryLater(edit, () => {
         if (!p.applyStarted && ['failed', 'cancelled'].includes(p.outcome)) { setStep(edit.id, 'finish', 'failed', SAY.unreachable); conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending }); }
         else finishStuck(edit);
-      });
+      }, stopped ? editTiming.stoppedSeconds : editTiming.retrySeconds);
       return;
     }
     atomic(() => {
       save(edit, { dataCopy: false });
-      setStep(edit.id, 'finish', 'done', typeof p.finishSilent === 'string' ? SAY.startedLater : null);
+      setStep(edit.id, 'finish', 'done', p.finishSilent ? SAY.startedLater : '');
       if (p.outcome === 'rolled_back') setStep(edit.id, 'roll_back', 'done', p.dataRestored ? 'Previous version and data back.' : 'Previous version back.');
       conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending });
     });

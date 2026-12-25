@@ -67,7 +67,7 @@ export const REASONS = Object.freeze({
 });
 export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
 export const CHANGE_STORAGE_CODES = Object.freeze(['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']);
-const STORAGE_CODES = Object.freeze([...CHANGE_STORAGE_CODES, 'ROLLBACK_MOUNTED', 'ROLLBACK_MOVED', 'ROLLBACK_BLOCKED', 'ROLLBACK_SILENT', 'FINISH_SILENT']);
+const STORAGE_CODES = Object.freeze([...CHANGE_STORAGE_CODES, 'ROLLBACK_MOUNTED', 'ROLLBACK_MOVED', 'ROLLBACK_BLOCKED', 'ROLLBACK_SILENT', 'FINISH_SILENT', 'FOLDER_MISSING']);
 export const FIELD = /^[A-Za-z0-9_.\-[\]]{1,200}$/;
 export const reasonFor = (code, fallback = 'The change could not be checked. Try again.') => (Object.hasOwn(REASONS, code) ? REASONS[code] : fallback);
 export const helperCode = value => (typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(value) ? (value === 'FILE_CHANGED_APPLY' ? 'FILE_CHANGED' : value) : null);
@@ -98,8 +98,11 @@ export const SAY = Object.freeze({
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',
   finishFailed: 'The maintenance page could not be turned off.',
-  finishSilent: 'The change was not made, but the app is still stopped because storage it uses does not answer. Check its connection, or unmount it on the server if it is gone, then press Try again.',
-  startedLater: 'The storage answers again and the app was started.',
+  finishSilent: 'The change was not made, but the app is stopped because its storage does not answer. Check its connection, or unmount it on the server if it is gone',
+  folderMissing: 'A folder this app uses does not exist, so the app was not started again. Connect its storage, or create an empty folder there',
+  retriesItself: '. DockNest tries again by itself.',
+  pressTryAgain: ', then press Try again.',
+  startedLater: 'The app was started again.',
   uncheckedWrite: 'DockNest could not check whether the change was written.',
   uncheckedHealth: 'The server could not be reached. The health check could not finish.',
   healthStopped: 'The health check could not finish.',
@@ -113,7 +116,8 @@ export const SAY = Object.freeze({
 });
 
 export const interruptedChange = reason => [SAY.restartedUndone, SAY.unreachableUndone, SAY.uncheckedHealth, SAY.healthStopped].includes(reason);
-export const finishProblem = progress => (progress.restoredBackup ? ['restored', SAY.restoreCleanupFailed] : progress.outcome === 'applied' ? ['live', SAY.finishFailed] : progress.outcome === 'rolled_back' ? ['undone', SAY.finishFailed] : typeof progress.finishSilent === 'string' ? ['unchanged', SAY.finishSilent + progress.finishSilent] : ['unchanged', SAY.cleanupFailed]);
+export const stoppedText = ({ code, folder }, end) => (code === 'FOLDER_MISSING' ? SAY.folderMissing : SAY.finishSilent) + end + folder;
+export const finishProblem = progress => (progress.restoredBackup ? ['restored', SAY.restoreCleanupFailed] : progress.outcome === 'applied' ? ['live', SAY.finishFailed] : progress.outcome === 'rolled_back' ? ['undone', SAY.finishFailed] : progress.finishSilent ? ['unchanged', stoppedText(progress.finishSilent, SAY.pressTryAgain)] : ['unchanged', SAY.cleanupFailed]);
 
 export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = [], imageChanged = false, undoOf = null }) {
   const record = { tabs: [...new Set(tabs)].filter(tab => TABS.includes(tab)), changed: changed.filter(path => FIELD.test(path)).slice(0, 200), env: { added: [...(envChanged.added ?? [])], replaced: [...(envChanged.replaced ?? [])], removed: [...(envChanged.removed ?? [])] }, files: hashes.map(({ path, before, after }) => ({ path: String(path).slice(0, 512), before, after })), imageChanged: !!imageChanged, ...(typeof undoOf === 'string' && /^[0-9a-f-]{36}$/.test(undoOf) ? { undoOf } : {}) };

@@ -137,17 +137,24 @@ new image, DockNest also keeps the data:
   NAS). Do not swap the data disk for such a disk between a change and its rollback.
 - DockNest asks the network storage and the left-out folders of the app if they answer, before a review, before it stops the
   app and once more after the safety copy. When one does not answer within 30 seconds, the change stops with nothing changed
-  and the message names the folder. The editor itself still opens. An undo asks first too, and waits for **Try again**. If
-  the storage goes silent after the app was stopped, DockNest does not start the app on it: the change names the folder,
-  DockNest tries again by itself for about half an hour, and then the change needs your attention.
-- When the silent storage never returns, unmount it on the server (`umount -l <folder>` when a plain unmount hangs), then
-  press **Try again**. The undo leaves that folder as it is, and the app then sees the empty local folder below the mount
-  until you mount the storage again.
+  and the message names the folder. The editor itself still opens. An undo asks too, but only the storage that the app used
+  before the change and that a container needs to start again, and waits for **Try again**. If the storage goes silent after
+  the app was stopped, DockNest does not start the app on it: the change names the storage, DockNest tries again by itself
+  every two minutes for about half an hour, and then the change needs your attention.
+- When the silent storage never returns, unmount it on the server (`umount -l <mount point>` when a plain unmount hangs),
+  then press **Try again**. For an undo the message names the mount point. On a NAS it can name the folder of the app
+  instead; `findmnt` lists the mount points. The folder that the app uses must still exist afterwards: when it lies deeper in
+  the storage, for example `/nas/films` on `/nas`, create an empty folder there. Files that the app writes to it stay on the
+  local disk, and are hidden once the storage is mounted again.
+- When a left-out folder does not exist any more because its storage is gone, or it is missing on a network share, an undo
+  puts the data back, but does not start the app, and names the folder. Connect the storage or create an empty folder there,
+  then press Try again. A left-out folder on a local disk that the new version deleted does not stop the undo.
 - When a left-out folder lies deeper in the data, for example `data/library/films`, and `library` was a file or a link when
   the copy was made but is a folder now, the undo stops before anything is cleared. Move `library` to another place on the
   server (unmount storage inside it first), then press Try again.
 - Data on a volume of another driver (for example NFS), or on a volume with a device or type option, which Docker mounts only
-  while a container uses it, cannot be copied, so an image change on such an app is refused.
+  while a container uses it, cannot be copied, so an image change on such an app is refused. A volume in memory (`tmpfs`) is
+  left out of the copy.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative
   20 MB/s, about 210 GB). Environment and port changes, and adding a new service, never take a copy.
 
