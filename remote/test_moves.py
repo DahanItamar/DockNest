@@ -908,9 +908,15 @@ class OwnershipProbeTests(unittest.TestCase):
             source=helper.ownership_facts('source',{},{'site':{'bindPaths':['/srv/a']}})
             target=helper.ownership_facts('target',{'probe':{'paths':['/srv/a']}},{'stagingExisting':'/var/lib'})
             neither=helper.ownership_facts('target',{},{})
-        self.assertEqual(source,{'engine':{'mode':'userns'},'modes':{'checked':True}});modes.assert_called_once_with(['/srv/a'])
+        self.assertEqual(source,{'engine':{'mode':'userns'},'modes':{'checked':True}});modes.assert_called_once_with(['/srv/a'],[])
         self.assertEqual(target,{'engine':{'mode':'userns'},'filesystem':{'mounts':[]}});fs.assert_called_once_with(['/srv/a'],'/var/lib')
         self.assertEqual(neither,{'engine':{'mode':'userns'}})
+    def test_folders_left_out_of_backups_are_named_to_the_owner_scan(self):
+        table=helper.mount_table('36 35 98:0 / / rw - ext4 /dev/sda1 rw\n40 36 0:30 / /srv/a/films rw - nfs4 storage:/films rw\n')
+        config={'mountExclusions':[{'source':source,'path':path,**({'mode':mode} if mode else {})} for source,path,mode in (('/srv/a/films','/srv/a/films','external'),('/srv/a/cache','/srv/a/cache','temporary'),('/srv/a','/srv/a/logs',None))]}
+        with patch('helper.engine_rootless',return_value='none'),patch('helper.mount_table',return_value=table),patch('helper.source_modes',return_value={'checked':True}) as modes:
+            helper.ownership_facts('source',{'config':config},{'site':{'bindPaths':['/srv/a']}})
+        modes.assert_called_once_with(['/srv/a'],['/srv/a/films','/srv/a/cache'])
 
 SOCKET={'container':'web','source':'/var/run/docker.sock','destination':'/var/run/docker.sock','readOnly':False}
 def socket_manifest(dependencies=None):

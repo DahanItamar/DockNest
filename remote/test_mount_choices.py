@@ -657,9 +657,13 @@ class IsolatedCopyTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name=='posix','Moves place folders at absolute POSIX paths')
 class MoveTests(unittest.TestCase):
-    def deploy(self,temporary,manifest):
+    class MarkedHost(test_moves.FakeHost):
+        def safe_extract(self,archive,destination):
+            super().safe_extract(archive,destination);entry=pathlib.Path(destination)/'entry'
+            if entry.is_dir():(entry/'from-backup.txt').write_text(pathlib.Path(archive).name)
+    def deploy(self,temporary,manifest,make_host=test_moves.FakeHost):
         base=pathlib.Path(temporary);root=base/'staging'/test_moves.JOB;root.mkdir(parents=True);(root/'payload.tar.gz').write_bytes(b'payload')
-        host=test_moves.FakeHost(temporary,manifest)
+        host=make_host(temporary,manifest)
         with contextlib.ExitStack() as stack:
             for item in [*host.patches(),patch('helper.owned_job_root',return_value=root),patch('helper.MOVES_ROOT',base/'moves'),patch('helper.shutil.disk_usage',return_value=types.SimpleNamespace(free=10**15)),patch('helper.shutil.which',return_value=None),patch('helper.move_root_allowed',return_value=True)]:stack.enter_context(item)
             helper.deploy_restore({'moveId':test_moves.MOVE,'job':test_moves.JOB,'mode':'test','plaintextChecksum':hashlib.sha256(b'payload').hexdigest(),'portMap':[{'from':8080,'to':8081,'containerPort':8080,'protocol':'tcp'}],'networks':[{'name':'shop_default','driver':'bridge','labels':{'com.docker.compose.project':'shop'}}],'envRewrite':{'keys':[],'from':[],'to':''}})
@@ -673,9 +677,9 @@ class MoveTests(unittest.TestCase):
         return manifest,cache,volume
     def test_temporary_folders_and_volumes_start_empty_on_the_new_server(self):
         with tempfile.TemporaryDirectory() as temporary:
-            manifest,cache,volume=self.manifest(temporary,'temporary');host,base=self.deploy(temporary,manifest)
+            manifest,cache,volume=self.manifest(temporary,'temporary');host,base=self.deploy(temporary,manifest,self.MarkedHost);included=base/'volumes'/'shop_data1'/'_data'
             self.assertEqual(list(pathlib.Path(cache).iterdir()),[]);self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode),0o750)
-            self.assertEqual(list((base/'volumes'/volume['Name']/'_data').iterdir()),[]);self.assertTrue((base/'volumes'/'shop_data1'/'_data'/'entry').exists())
+            self.assertEqual(list((base/'volumes'/volume['Name']/'_data').iterdir()),[]);self.assertEqual({p.name:p.read_text() for p in included.iterdir()},{'from-backup.txt':'mount-1-0.tar'})
     def test_nested_temporary_folders_are_made_in_any_order(self):
         for reverse in (False,True):
             with self.subTest(reverse=reverse),tempfile.TemporaryDirectory() as temporary:
