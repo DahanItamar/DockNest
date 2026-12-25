@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { LINUX_SCENARIO_ORDER, LINUX_SHARDS, BROWSER_SHARDS, BROWSER_NOT_IN_CI, shardNumbers, allScenarios, shardOf, mergeLinuxShardEvidence } from '../scripts/ci-shards.js';
 
 const read = async path => (await readFile(new URL(`../${path}`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -73,6 +77,26 @@ test('a manual run can take the mount choices alone, fails when a share cannot r
   assert.match(input, /mount-choices/, 'the input names the scenario');
   const check = ci.match(/- name: Single-scenario evidence\n[^]*?node -e "([^\n]+)"\n/)[1];
   assert.ok(check.includes("run.release!==process.env.GITHUB_SHA||run.only!==process.env.ONLY||run.onlyResult!=='passed'"), 'the evidence step checks the commit, the scenario and its result');
+});
+
+test('the evidence of a manual run is found in both download layouts, and only one matching file passes', async t => {
+  const script = (await read('.github/workflows/ci.yml')).match(/- name: Single-scenario evidence\n[^]*?node -e "([^\n]+)"\n/)[1];
+  assert.doesNotMatch(script, /["$`\\]/, 'the shell passes the script on unchanged');
+  const flat = 'linux-integration.json', folder = 'linux-integration-shard-only/linux-integration.json', good = { release: SHA, only: 'mount-choices', onlyResult: 'passed' };
+  const check = files => {
+    const cwd = mkdtempSync(join(tmpdir(), 'docknest-evidence-')); t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    mkdirSync(join(cwd, 'data/qa/shards'), { recursive: true });
+    for (const [name, run] of Object.entries(files)) { const file = join(cwd, 'data/qa/shards', name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(run, null, 2)); }
+    const result = spawnSync(process.execPath, ['-e', script], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, GITHUB_SHA: SHA, ONLY: 'mount-choices' } }), out = join(cwd, 'data/qa/linux-integration.json');
+    return { status: result.status, error: result.stderr.trim(), copied: existsSync(out) ? readFileSync(out, 'utf8') : null };
+  };
+  for (const name of [flat, folder]) {
+    assert.deepEqual(check({ [name]: good }), { status: 0, error: '', copied: JSON.stringify(good, null, 2) }, name);
+    for (const wrong of [{ release: 'b'.repeat(40) }, { only: 'dumps' }, { onlyResult: 'failed' }, { onlyResult: undefined }]) assert.deepEqual(check({ [name]: { ...good, ...wrong } }), { status: 1, error: 'Single-scenario evidence mismatch', copied: null }, `${name} ${JSON.stringify(wrong)}`);
+  }
+  assert.deepEqual(check({}), { status: 1, error: 'Expected one evidence file, found 0', copied: null });
+  assert.deepEqual(check({ 'linux-integration-shard-1/linux-integration.json': good }), { status: 1, error: 'Expected one evidence file, found 0', copied: null });
+  assert.deepEqual(check({ [flat]: good, [folder]: good }), { status: 1, error: 'Expected one evidence file, found 2', copied: null });
 });
 
 const BEFORE_SPLIT = ['browser', 'backup-defaults', 'theme', 'design', 'self-backup', 'storage', 'storage-report', 'cleanup', 'mobile', 'reports', 'status-pages', 'map', 'domains', 'hardening', 'keys-safe', 'restore-check', 'backup-coverage', 'connections', 'layout', 'jobs-sqlite', 'login-typing', 'recovery-guide', 'dumps', 'restore-tests', 'auth', 'self-heal', 'safe-edit'];

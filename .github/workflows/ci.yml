@@ -225,8 +225,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: |
-          node -e "const run=JSON.parse(require('fs').readFileSync('data/qa/shards/linux-integration-shard-only/linux-integration.json','utf8'));if(run.release!==process.env.GITHUB_SHA||run.only!==process.env.ONLY||run.onlyResult!=='passed'){console.error('Single-scenario evidence mismatch');process.exit(1);}"
-          cp data/qa/shards/linux-integration-shard-only/linux-integration.json data/qa/linux-integration.json
+          node -e "const fs=require('fs'),found=['data/qa/shards/linux-integration.json','data/qa/shards/linux-integration-shard-only/linux-integration.json'].filter(file=>fs.existsSync(file));if(found.length!==1){console.error('Expected one evidence file, found '+found.length);process.exit(1);}const run=JSON.parse(fs.readFileSync(found[0],'utf8'));if(run.release!==process.env.GITHUB_SHA||run.only!==process.env.ONLY||run.onlyResult!=='passed'){console.error('Single-scenario evidence mismatch');process.exit(1);}fs.copyFileSync(found[0],'data/qa/linux-integration.json');"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-integration-results
