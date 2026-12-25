@@ -12,8 +12,8 @@ from .paths import (
     refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
     split_runtime_sockets, with_runtime_sockets, within)
 from .folders import (
-    CAPTURE_SECONDS, PROBE_SECONDS, Undecided, answering_storage, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
-    manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_check, sqlite_folder, uncopied_kind,
+    CAPTURE_SECONDS, PROBE_SECONDS, Undecided, answering_storage, any_left_out, copied, demand_disk, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
+    manifest_folders, mount_choices, refuse_database_folders, refused_kind, settle_folders, sqlite_check, sqlite_folder,
     undecided_message, wake_folders, whole_folders)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
@@ -445,8 +445,8 @@ def preflight(cfg):
             src=m['Source']
             if src.startswith(('/proc','/sys','/dev','/run')) or src.endswith('docker.sock'):raise ValueError('System mount is not portable')
             if left_out(src,exclusions):continue
-            table=mount_table();uncopied=uncopied_kind(src,table)
-            if uncopied:raise ValueError(undecided_message(src,uncopied))
+            table=mount_table();uncopied=refused_kind(src,table)
+            if uncopied:raise ValueError(undecided_message(src,uncopied,demand=demand_disk(src,table)))
             if not os.path.exists(src) or not os.access(src,os.R_OK):raise ValueError('Unreadable mount source')
             check_runtime_source(current_runtime(),src)
             scoped_classify(src,table,exclusions)

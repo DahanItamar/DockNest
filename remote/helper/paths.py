@@ -156,6 +156,9 @@ def visible_mount(path,table):
         if not above:return current
         nearest=min(len(m['path']) for m in above);current=next(m for m in reversed(above) if len(m['path'])==nearest)
     return last
+ON_DEMAND_DISK='%s is on a disk that mounts on demand. It can disconnect while a backup runs and the app is stopped, so DockNest does not copy it. Mount the disk permanently'
+def mounted_on_demand(mount,table):
+    return any(m['filesystem']=='autofs' and m['path']==mount['path'] for m in table)
 def classify_source(source,table=None,excluded=()):
     table=mount_table() if table is None else table
     value=os.path.abspath(source)
@@ -163,6 +166,7 @@ def classify_source(source,table=None,excluded=()):
     mount=visible_mount(value,table)
     if not mount:raise ValueError('Source filesystem could not be classified')
     if mount['filesystem'] not in LOCAL_FILESYSTEMS:raise ValueError('Unsupported source filesystem: '+mount['filesystem']+'. NFS/CIFS/FUSE and unknown filesystems require an adapter.')
+    if mounted_on_demand(mount,table):raise ValueError(ON_DEMAND_DISK%value+'.')
     if any(m['path']!=value and m['path'].startswith(value.rstrip('/')+'/') and not excluded_path(m['path'],excluded) for m in table):raise ValueError('Source contains a nested mount; reviewed capture adapter required')
     metadata=os.stat(value,follow_symlinks=False)
     result={'filesystem':mount['filesystem'],'mountId':mount['id'],'device':metadata.st_dev,'inode':metadata.st_ino,'path':value}

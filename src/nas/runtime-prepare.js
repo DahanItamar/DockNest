@@ -59,10 +59,11 @@ export async function listedSources({ run, identity, request }) {
 export async function hostFolders({ run, identity, sources, seconds = PAGE_SECONDS }) {
   const lead = identity === 'sudo' ? sudoPrefix() : [], until = Date.now() + seconds * 1000;
   const ask = (...command) => run([...lead, 'timeout', '-s', 'KILL', String(Math.max(PAGE_SECONDS, Math.ceil((until - Date.now()) / 1000))), ...command]);
-  const fresh = (await ask('stat', '--cached=never', '-c', '%F', '--', '/')).code === 0 ? ['--cached=never'] : [], look = path => ask('stat', '-L', ...fresh, '-c', '%F|%u|%g|%a', '--', path);
+  const fresh = (await ask('stat', '--cached=never', '-c', '%F', '--', '/')).code === 0 ? ['--cached=never'] : [], filesystem = path => ask('stat', '-f', '-c', '%T', '--', path), reaches = (await filesystem('/')).code === 0;
+  const look = path => ask('stat', '-L', ...fresh, '-c', '%F|%u|%g|%a', '--', path);
   const folders = [];
   for (let i = 0; i < sources.length; i += 4) folders.push(...await Promise.all(sources.slice(i, i + 4).map(async source => {
-    const real = await ask('realpath', '-e', '--', source), seen = [124, 137].includes(real.code) ? real : await look(source), found = seen.code === 0 && String(seen.stdout).startsWith('directory|') ? await look(source + '/.') : seen;
+    const real = await ask('realpath', '-e', '--', source), reached = [124, 137].includes(real.code) || !reaches ? real : await filesystem(source), found = [124, 137].includes(reached.code) || (reaches && reached.code !== 0) ? reached : await look(source);
     return { source, ...(real.code === 0 ? { real: String(real.stdout).trim() } : {}), ...(found.code === 0 ? { stat: String(found.stdout).trim() } : [124, 137].includes(found.code) ? { silent: true } : {}) };
   })));
   const table = await run([...lead, 'cat', '/proc/self/mountinfo']);

@@ -186,23 +186,24 @@ test('a folder that is left out of backups is never mounted into the helper, and
 
 test('the server is asked about its storage itself, wakes storage that mounts on demand, and a backup waits longer than a page', async t => {
   let clock = 0, table = 'ASLEEP'; t.mock.method(Date, 'now', () => clock);
-  const asked = [], server = (cost, fresh = true) => async argv => {
-    asked.push(argv); const path = argv.at(-1);
+  const asked = [], questions = kind => asked.filter(argv => argv[4] === 'stat' && argv.includes('-f') === (kind === 'filesystem') && argv.at(-1) !== '/');
+  const server = (cost, { fresh = true, filesystem = true } = {}) => async argv => {
+    asked.push(argv); const path = argv.at(-1), whole = argv.includes('-f');
     if (argv[0] === 'cat') return { code: 0, stdout: table };
-    if (path === '/') return { code: fresh ? 0 : 1, stdout: 'directory' };
+    if (path === '/') return { code: (whole ? filesystem : fresh) ? 0 : 1, stdout: 'directory' };
     clock += cost;
-    if (path === '/mnt/usb/.') table = 'AWAKE';
-    if (path === '/mnt/broken/.') return { code: 1, stdout: '' };
-    return { code: 0, stdout: argv[4] === 'realpath' ? path : path === '/srv/film.mkv' ? 'regular file|0|0|644' : 'directory|0|0|755' };
+    if (path.endsWith('/.')) return { code: 1, stdout: '' };
+    if (whole) { if (path === '/mnt/usb') table = 'AWAKE'; return { code: path === '/mnt/broken' ? 1 : path === '/mnt/dead' ? 137 : 0, stdout: 'nfs' }; }
+    return { code: 0, stdout: argv[4] === 'realpath' ? path : path === '/srv/film.mkv' ? 'regular file|0|0|644' : 'directory|0|0|700' };
   };
-  const found = await hostFolders({ run: server(0), identity: 'root', sources: ['/mnt/usb', '/mnt/broken', '/srv/film.mkv'] });
+  const found = await hostFolders({ run: server(0), identity: 'root', sources: ['/mnt/usb', '/mnt/broken', '/mnt/dead', '/srv/film.mkv'] });
   assert.equal(found.mountinfo, 'AWAKE', 'the mount table is read after the storage woke up');
-  assert.deepEqual(found.folders.map(folder => folder.stat), ['directory|0|0|755', undefined, 'regular file|0|0|644'], 'storage that cannot be mounted is not described by the empty folder below it');
-  const stats = asked.filter(argv => argv[4] === 'stat' && argv.at(-1) !== '/'); assert.ok(stats.length && stats.every(argv => argv.includes('--cached=never')));
-  asked.length = 0; await hostFolders({ run: server(0, false), identity: 'root', sources: ['/mnt/usb'] });
-  assert.ok(asked.filter(argv => argv.at(-1) !== '/').every(argv => !argv.includes('--cached=never')), 'only a stat without the option is asked without it');
-  const limits = async seconds => { asked.length = 0; clock = 0; await hostFolders({ run: server(12000), identity: 'root', sources: ['/mnt/usb'], seconds }); return asked.filter(argv => argv[0] === 'timeout').map(argv => argv[3]); };
-  assert.deepEqual(await limits(30), ['30', '30', '18', '6']); assert.deepEqual(await limits(), ['5', '5', '5', '5']);
+  assert.deepEqual(found.folders.map(folder => folder.stat ?? folder.silent), ['directory|0|0|700', undefined, true, 'regular file|0|0|644'], 'a private folder of another user is described, and a remembered answer never stands in for storage that does not answer');
+  assert.ok(questions('folder').every(argv => argv.includes('--cached=never')));
+  asked.length = 0; const plain = await hostFolders({ run: server(0, { fresh: false, filesystem: false }), identity: 'root', sources: ['/mnt/photos'] });
+  assert.equal(plain.folders[0].stat, 'directory|0|0|700'); assert.equal(questions('filesystem').length, 0); assert.ok(questions('folder').every(argv => !argv.includes('--cached=never')), 'an option the server lacks is not used');
+  const limits = async seconds => { asked.length = 0; clock = 0; await hostFolders({ run: server(12000), identity: 'root', sources: ['/mnt/usb'], seconds }); return asked.filter(argv => argv[0] === 'timeout' && argv.at(-1) !== '/').map(argv => argv[3]); };
+  assert.deepEqual(await limits(30), ['30', '18', '6']); assert.deepEqual(await limits(), ['5', '5', '5']);
 });
 
 test('the folder list describes every folder of the chosen containers as the server sees it', async () => {

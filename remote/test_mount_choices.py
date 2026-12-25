@@ -21,7 +21,7 @@ def config(*exclusions,**extra):
 class Touched(AssertionError):pass
 
 class Harness(unittest.TestCase):
-    def setUp(self):self.touched=[];self.mounts=table();self.stale=[];self.others=[];self.volumes={};self.links={};self.probes={};self.asked=[];self.awake=None
+    def setUp(self):self.touched=[];self.mounts=table();self.stale=[];self.others=[];self.volumes={};self.links={};self.probes={};self.asked=[];self.awake=None;self.unwakeable=False
     def guard(self,path):
         path=str(path).replace('\\','/')
         if any(helper.within(path,root) for root in self.stale):
@@ -30,6 +30,7 @@ class Harness(unittest.TestCase):
     def probe(self,paths,seconds=helper.PROBE_SECONDS,wake=False):
         paths=[str(path) for path in paths];self.asked.append((paths,seconds,wake))
         if wake and self.awake:self.mounts=self.awake
+        if wake and self.unwakeable is not False:return dict.fromkeys(paths,self.unwakeable)
         return {path:self.probes.get(path,{'type':'folder','uid':0,'gid':0,'mode':0o755}) for path in paths}
     @contextlib.contextmanager
     def server(self,*containers):
@@ -161,19 +162,41 @@ class ChangedFolderTests(Harness):
         waiting='5 1 0:9 / /mnt/media rw - autofs systemd-1 rw'
         for mounts in (table(waiting),table(waiting,nfs())):
             self.mounts=mounts;self.plan(cfg,web)
-    def test_a_local_disk_that_mounts_on_demand_is_the_same_disk_while_it_sleeps(self):
-        waiting='5 1 0:9 / /mnt/usb rw - autofs systemd-1 rw';disk='6 5 8:9 / /mnt/usb rw - ext4 /dev/sdz rw';asleep,mounted,share=table(waiting),table(waiting,disk),table(waiting,nfs('/mnt/usb').replace('2 1','6 5'))
-        web=container('web',[('/srv/app','/data'),('/mnt/usb','/media')]);chosen=lambda filesystem:config(whole('/mnt/usb',filesystem=filesystem))
-        self.mounts,self.awake=asleep,mounted
-        with self.server(web),patch('helper.emit') as emit,patch('helper.configuration_paths',return_value={'composeFiles':[],'configFiles':[]}):helper.list_folders({'containers':['web']})
-        self.assertEqual({i['source']:i['confirm']['filesystem'] for i in emit.call_args.kwargs['result']['folders']}['/mnt/usb'],'ext4')
-        for cfg in (chosen('ext4'),config()):
-            self.mounts=asleep;self.plan(cfg,web);self.mounts=asleep;result,checks=self.ready(cfg,web);self.assertTrue(checks['Containers and configuration files']['ok'],checks);self.assertNotIn('Network folders',checks)
+    def listed(self,cfg,*containers):
+        with self.server(*containers),patch('helper.emit') as emit,patch('helper.configuration_paths',return_value={'composeFiles':[],'configFiles':[]}):helper.list_folders({'containers':['web'],'config':cfg})
+        return {row['source']:row for row in emit.call_args.kwargs['result']['folders']}
+    def capture(self,cfg,*containers):
+        with self.server(*containers):
+            try:helper.capture({'config':cfg,'job':test_moves.JOB,'planFingerprint':'other'})
+            except ValueError as error:return None if str(error).startswith('Backup plan changed') else str(error)
+    WAITING='5 1 0:9 / /mnt/usb rw - autofs systemd-1 rw';DISK='6 5 8:9 / /mnt/usb rw - ext4 /dev/sdz rw';SHARE='6 5 0:7 / /mnt/usb rw - nfs4 storage:/x rw'
+    def test_a_left_out_local_disk_that_mounts_on_demand_is_the_same_disk_while_it_sleeps(self):
+        asleep,mounted,share=table(self.WAITING),table(self.WAITING,self.DISK),table(self.WAITING,self.SHARE);web=container('web',[('/srv/app','/data'),('/mnt/usb','/media')])
+        self.mounts,self.awake=asleep,mounted;row=self.listed({},web)['/mnt/usb'];self.assertEqual((row['confirm']['filesystem'],row['canExclude']),('ext4',True))
+        for mode in ('external','temporary'):
+            cfg=config({**whole('/mnt/usb',mode),'confirmed':row['confirm']})
+            for mounts in (asleep,mounted):
+                self.mounts=mounts;self.assertIsNone(self.capture(cfg,web));self.mounts=mounts;self.assertTrue(self.ready(cfg,web)[1]['Folders left out of backups']['ok']);self.mounts=mounts;self.assertIsNone(self.listed(cfg,web)['/mnt/usb']['changed'])
+            for before,after,text in ((asleep,None,'was ext4 and is now autofs'),(asleep,share,'was ext4 and is now autofs'),(share,None,'was ext4 and is now autofs')):
+                self.mounts,self.awake=before,after;self.assertIn(text,self.capture(cfg,web));self.mounts=before;self.assertIn(text,self.ready(cfg,web)[1]['Folders left out of backups']['message']);self.awake=mounted
+    def test_a_choice_for_a_network_share_on_demand_is_asked_again_when_it_becomes_a_local_disk(self):
+        web=container('web',[('/srv/app','/data'),('/mnt/usb','/media')]);self.mounts=table(self.WAITING,self.SHARE);row=self.listed({},web)['/mnt/usb'];cfg=config({**whole('/mnt/usb'),'confirmed':row['confirm']});self.assertIsNone(self.capture(cfg,web))
+        for mounts in (table(self.WAITING,self.DISK),table()):
+            self.mounts=mounts;self.assertIn('was autofs and is now ext4',self.capture(cfg,web));self.assertIn('was autofs and is now ext4',self.ready(cfg,web)[1]['Folders left out of backups']['message'])
+            row=self.listed(cfg,web)['/mnt/usb'];self.assertIn('was autofs and is now ext4',row['changed']);self.assertEqual(row['confirm']['filesystem'],'ext4')
+    def test_an_included_disk_that_mounts_on_demand_is_refused_before_anything_stops(self):
+        web=container('web',[('/srv/app','/data'),('/mnt/usb','/media')]);asleep,mounted=table(self.WAITING),table(self.WAITING,self.DISK)
         for mounts in (asleep,mounted):
-            self.mounts=mounts;self.plan(chosen('autofs'),web);row=self.folders(chosen('autofs'),web)['/mnt/usb'];self.assertEqual((row['changed'],row['confirm']['filesystem']),(None,'autofs'))
-        for before,after,filesystem,text in ((asleep,None,'ext4','was ext4 and is now autofs'),(asleep,share,'ext4','was ext4 and is now autofs'),(share,None,'ext4','was ext4 and is now autofs'),(table(),None,'autofs','was autofs and is now ext4')):
-            self.mounts,self.awake=before,after
-            with self.assertRaisesRegex(ValueError,text):self.plan(chosen(filesystem),web)
+            self.awake=mounted;self.mounts=mounts;self.assertRegex(self.capture(config(),web),'/mnt/usb is on a disk that mounts on demand.*Mount the disk permanently.*External storage or Temporary data')
+            self.mounts=mounts
+            with self.assertRaisesRegex(ValueError,'mounts on demand'):self.plan(config(),web)
+            self.mounts=mounts;result,checks=self.ready(config(),web);self.assertFalse(result['ready']);self.assertIn('/mnt/usb is on a disk that mounts on demand',checks['Folders that need a choice']['message']);self.assertTrue(checks['Containers and configuration files']['ok'])
+            self.mounts=mounts;row=self.listed({},web)['/mnt/usb'];self.assertEqual((row['choice'],row['canInclude'],row['canExclude'],row['network'],row['filesystem']),(None,False,True,False,'ext4'))
+        self.mounts=mounted;database=container('web',[('/mnt/usb','/var/lib/mysql')],'mysql:8');self.assertRegex(self.ready(config(),database)[1]['Folders that need a choice']['message'],'Mount the disk permanently[.]$')
+        self.mounts=table(self.WAITING,self.DISK)
+        with patch('helper.pathlib.Path.is_absolute',return_value=True),patch('helper.pathlib.Path.is_file',return_value=True),patch('helper.pathlib.Path.is_symlink',return_value=False),self.assertRaisesRegex(ValueError,'/mnt/usb/compose.yaml is on a disk that mounts on demand'):self.plan(config(composeFiles=['/mnt/usb/compose.yaml']),container('web',[('/srv/app','/data')]))
+    def test_a_permanent_disk_below_a_folder_that_mounts_on_demand_stays_included(self):
+        self.mounts=table('5 1 0:9 / /mnt rw - autofs systemd-1 rw',self.DISK);self.assertEqual(self.plan(config(),container('web',[('/mnt/usb','/media')]))['sources'][0]['filesystem'],'ext4')
     def test_storage_is_only_woken_where_it_mounts_on_demand(self):
         web=container('web',[('/srv/app','/data'),('/mnt/media','/media')]);self.mounts=table('5 1 0:9 / /proc/sys/fs/binfmt_misc rw - autofs systemd-1 rw',nfs());self.plan(config(whole('/mnt/media')),web)
         self.assertEqual(self.asked,[])
@@ -222,6 +245,14 @@ class StorageTests(Harness):
         with self.server(web),self.assertRaisesRegex(ValueError,'Backup plan changed'):helper.capture({'config':cfg,'job':test_moves.JOB,'planFingerprint':'other'})
         (_,seconds,_),=self.asked;self.assertTrue(20<seconds<=30,seconds);self.assertEqual([key for key in cfg if key.startswith('_storage')],[])
         self.asked.clear();self.ready(cfg,web);self.assertEqual([seconds for _,seconds,_ in self.asked],[5])
+    def test_storage_that_cannot_be_woken_stops_the_backup_and_is_a_problem_in_readiness(self):
+        waiting='5 1 0:9 / /mnt/media rw - autofs systemd-1 rw';web=container('web',[('/srv/app','/data'),('/mnt/media','/media')])
+        for mode in ('external','temporary'):
+            for answer,text in (({'type':'timeout'},'/mnt/media does not answer'),(None,'/mnt/media cannot be opened')):
+                with self.subTest(mode=mode,answer=answer):
+                    self.mounts=table(waiting);self.unwakeable=answer;cfg=config(whole('/mnt/media',mode,'autofs'))
+                    with self.server(web),patch('helper.create_staging_root',side_effect=Touched),self.assertRaisesRegex(ValueError,text):helper.capture({'config':cfg,'job':test_moves.JOB})
+                    result,checks=self.ready(cfg,web);self.assertFalse(result['ready']);self.assertRegex(checks['Folders left out of backups']['message'],text)
     def test_waking_and_asking_share_one_limit(self):
         waiting='5 1 0:9 / /mnt/media rw - autofs systemd-1 rw';self.mounts=table(waiting);self.awake=table(waiting,nfs());web=container('web',[('/srv/app','/data'),('/mnt/media','/media')]);clock=[100.0]
         def slow(*args,**kwargs):clock[0]+=20;return self.probe(*args,**kwargs)
@@ -382,7 +413,16 @@ class ManifestTests(Manifests):
             app={**container('web',[('/srv/cache','/cache')]),'Config':{'Image':'x','User':user}}
             with self.subTest(user=user,found=found),patch('helper.current_runtime',return_value=types.SimpleNamespace(rootless=True)),patch('helper.host_id_map',return_value=ids):
                 record=helper.exclusion_records(cfg,[app],{'/srv/cache':found})[0]['folder'];self.assertEqual((record['uid'],record['gid']),expected)
+                self.assertEqual(record['mode'],found['mode'] if found else 0o1777 if user=='node' else 0o755)
                 for kind in ('uid','gid'):self.assertGreater(helper.translate_id(record[kind],ids,{'uid':1005,'gid':1005,'subuid':[300000,65536],'subgid':[300000,65536]},kind),0)
+    def test_a_podman_app_that_keeps_the_id_of_its_user_records_that_id(self):
+        ids={'uid':1001,'gid':1002,'subuid':[100000,65536],'subgid':[200000,65536]};cfg=config(whole('/srv/cache','temporary','ext4',[('web','/cache')]))
+        kept={'UsernsMode':'private','IDMappings':{'UidMap':['0:1:1001','1001:0:1','1002:1002:64535'],'GidMap':['0:1:1002','1002:0:1','1003:1003:64534']}};named={'UsernsMode':'private','IDMappings':{'UidMap':['0:1:33','33:0:1','34:34:65503'],'GidMap':['0:1:33','33:0:1','34:34:65503']}}
+        automatic={'UsernsMode':'private','IDMappings':{'UidMap':['0:1:1024'],'GidMap':['0:1:1024']}}
+        for host,user,expected in ((kept,'1001:1002',(1001,1002)),(kept,'1001',(1001,1002)),(kept,'',(1001,1002)),(kept,'0:0',(1001,1002)),(kept,'33:33',(100033,200033)),(kept,'999999',(1001,1002)),(named,'33:33',(1001,1002)),({'UsernsMode':'keep-id'},'1001:1002',(1001,1002)),(automatic,'5:0',(100005,200000)),({'UsernsMode':'','IDMappings':None},'1000:100',(100999,200099))):
+            app={**container('web',[('/srv/cache','/cache')]),'Config':{'Image':'x','User':user},'HostConfig':host}
+            with self.subTest(host=host,user=user),patch('helper.current_runtime',return_value=types.SimpleNamespace(rootless=True)),patch('helper.host_id_map',return_value=ids):
+                record=helper.exclusion_records(cfg,[app],{'/srv/cache':None})[0]['folder'];self.assertEqual((record['uid'],record['gid']),expected)
     def test_a_probe_of_storage_that_does_not_answer_is_bounded(self):
         process=Mock();process.communicate.side_effect=helper.subprocess.TimeoutExpired('stat',5)
         with patch('helper.subprocess.Popen',return_value=process) as started,patch.object(helper.os,'killpg',create=True) as group:self.assertEqual(helper.probe_folder('/mnt/media'),{'type':'timeout'})
@@ -400,6 +440,12 @@ class ManifestTests(Manifests):
                 out=subprocess.run(['sh','-c',text,'probe','%F|%u|%g|%a' if text is script else '%F',d.replace('\\','/')],env={**os.environ,'OLD':str(old).replace('\\','/')},stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.decode().strip()
                 self.assertEqual(out,expected)
     @unittest.skipUnless(shutil.which('sh') and shutil.which('stat'),'needs a shell with stat')
+    def test_a_probe_puts_a_question_to_the_storage_that_no_cache_can_answer(self):
+        with tempfile.TemporaryDirectory() as d:
+            share=pathlib.Path(d)/'share';share.write_text('case "$*" in "-f /")echo ok;;-f*)exit 1;;*)echo remembered;;esac\n')
+            out=subprocess.run(['sh','-c',helper.FRESH_STAT.replace('stat ','sh "$SHARE" '),'probe','%F',d.replace('\\','/'),''],env={**os.environ,'SHARE':str(share).replace('\\','/')},stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        self.assertEqual((out.stdout,out.returncode!=0),(b'',True))
+    @unittest.skipUnless(shutil.which('sh') and shutil.which('stat'),'needs a shell with stat')
     def test_a_probe_never_takes_a_remembered_answer_after_the_storage_failed(self):
         with tempfile.TemporaryDirectory() as d:
             broken=pathlib.Path(d)/'broken';broken.write_text('case "$*" in *--cached*" /")echo directory;;*--cached*)exit 1;;*)echo remembered;;esac\n')
@@ -409,8 +455,9 @@ class ManifestTests(Manifests):
     def test_waking_asks_for_what_is_inside_a_folder_and_leaves_a_file_alone(self):
         with tempfile.TemporaryDirectory() as d:
             place=pathlib.Path(d).as_posix();file=place+'/file';pathlib.Path(file).touch()
-            for path,wake,expected in ((place,'wake',place+'/.'),(place,'',place),(file,'wake',file)):
-                out=subprocess.run(['sh','-c',helper.FRESH_STAT,'probe','%n',path,wake],stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.decode().strip();self.assertEqual(out,expected)
+            plain=pathlib.Path(d)/'plain';plain.write_text('case "$1" in -f)exit 1;;esac\nexec stat "$@"\n')
+            for script,path,wake,expected in ((True,place,'wake',place+'/.'),(True,place,'',place),(True,file,'wake',file),(False,place,'wake',place)):
+                out=subprocess.run(['sh','-c',helper.FRESH_STAT.replace('stat ','sh "$PLAIN" ') if script else helper.FRESH_STAT,'probe','%n',path,wake],env={**os.environ,'PLAIN':plain.as_posix()},stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.decode().strip();self.assertEqual(out,expected)
     def test_a_probe_reads_the_folder_behind_a_link_and_keeps_its_group_bit(self):
         for text,expected in (('directory|33|44|2775',{'type':'folder','uid':33,'gid':44,'mode':0o2775}),('regular empty file|0|0|4755',{'type':'file','uid':0,'gid':0,'mode':0o755}),('directory|0|0|1777',{'type':'folder','uid':0,'gid':0,'mode':0o1777}),('socket|0|0|755',{'type':'other','uid':0,'gid':0,'mode':0o755}),('',None)):
             process=Mock();process.communicate.return_value=(text.encode()+b'\n',None)
