@@ -339,6 +339,27 @@ class SilentStorageTests(CleanupCase):
         self.tables=[waiting];self.assert_refused(keepPaths=['/mnt/dead/site']);self.assertEqual(self.probed,[['/mnt/dead']])
         self.setUp();self.dead={'/net/files'};self.tables=[waiting];self.assert_refused('/net/files',keepPaths=['/net/other/site','/net/files/site','/net/files/more']);self.assertEqual(self.probed,[['/net'],['/net/other','/net/files']])
         self.setUp();self.dead=set();self.tables=[waiting,[*waiting,mount('/mnt/dead','nfs4','0:62')]];self.assert_removed(keepPaths=['/mnt/dead/a','/mnt/dead/b']);self.assertEqual(self.probed,[['/mnt/dead']])
+    def test_storage_that_needs_time_to_wake_up_is_waited_for_like_in_a_backup(self):
+        self.dead=set();answer=self.probe
+        def slow(paths,seconds=5,wake=False):return answer(paths) if seconds>=8 else {path:{'type':'timeout'} for path in paths}
+        with patch.object(self,'probe',side_effect=slow):self.assert_removed(keepPaths=['/mnt/nas/site'])
+        self.assertEqual(self.probed,[['/mnt/nas']])
+    def test_a_folder_that_mounts_on_demand_is_woken(self):
+        waiting=[DISK,mount('/mnt/dead','autofs','0:61')];self.dead=set();self.tables=[waiting,[*waiting,mount('/mnt/dead','nfs4','0:62')]];answer=self.probe;woken=[]
+        def probe(paths,seconds=5,wake=False):woken.append(wake);return answer(paths)
+        with patch.object(self,'probe',side_effect=probe):self.assert_removed(keepPaths=['/mnt/dead/site'])
+        self.assertEqual(woken,[True])
+    def test_storage_that_mounts_in_many_steps_is_waited_for_two_minutes_in_total(self):
+        places=['/net'+''.join('/%d'%n for n in range(1,depth)) for depth in range(1,12)]
+        for each,asked in ((24,5),(25,5),(1,11)):
+            with self.subTest(each=each):
+                self.setUp();self.dead=set();self.tables=[[DISK,*(mount(place,'autofs','0:%d'%(70+n)) for n,place in enumerate(places[:count]))] for count in range(1,12)];clock=[100.0];limits=[]
+                def slow(paths,seconds=5,wake=False):
+                    self.probed.append(list(paths));limits.append(seconds);clock[0]+=min(each,seconds);return {path:{'type':'folder' if each<=seconds else 'timeout'} for path in paths}
+                with patch.object(self,'probe',side_effect=slow),patch('helper.time.monotonic',side_effect=lambda:clock[0]):
+                    if each==1:self.assert_removed(keepPaths=[places[-1]])
+                    else:self.assert_refused(places[asked if each==24 else asked-1],keepPaths=[places[-1]])
+                self.assertEqual(self.probed,[[place] for place in places[:asked]]);self.assertLessEqual(clock[0]-100,120);self.assertEqual(limits[:4],[30]*4)
     @unittest.skipUnless(os.name=='posix','Uses real symbolic links')
     def test_storage_that_does_not_answer_is_found_through_a_symbolic_link(self):
         (self.base/'srv'/'link').symlink_to('/mnt/dead/site');self.assert_refused(keepPaths=[str(self.base/'srv'/'link')])

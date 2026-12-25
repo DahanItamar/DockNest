@@ -8,7 +8,7 @@ from .paths import (
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .folders import (
-    LINK_FILESYSTEMS, follow_links, folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, probe_folders, quiet_folders, uncopied_kind, wake_folders, whole_folders)
+    CAPTURE_SECONDS, LINK_FILESYSTEMS, follow_links, folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, probe_folders, quiet_folders, uncopied_kind, wake_folders, whole_folders)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -1164,7 +1164,7 @@ def volume_stays(name,before,left_out):
     except (subprocess.SubprocessError,ValueError,LookupError,TypeError,AttributeError):return True
     return foreign_storage(folder,[before,read_mounts()],left_out)
 def silent_storage(paths,table):
-    asked={}
+    asked={};until=time.monotonic()+4*CAPTURE_SECONDS
     while table:
         steps=dict.fromkeys(str(step) for path in paths for form in [pathlib.PurePosixPath(follow_links(path,table))] for step in [*reversed(form.parents),form]);places=[]
         for step in steps:
@@ -1174,7 +1174,9 @@ def silent_storage(paths,table):
             if mount['filesystem']=='autofs' and asked.get(place) and posixpath.dirname(step)==place:place=step
             if place not in asked and place not in places:places.append(place)
         if not places:return []
-        found=probe_folders(places,5);asked.update(found)
+        left=min(CAPTURE_SECONDS,until-time.monotonic())
+        if left<=0:return places
+        found=probe_folders(places,left,True);asked.update(found)
         silent=[place for place in places if (found[place] or {}).get('type')=='timeout']
         if silent or not any(m['filesystem']=='autofs' for m in table):return silent
         table=read_mounts()

@@ -392,9 +392,10 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Remove old copy with data deletes only read-write data folders and volumes of the old containers; never folders used
   by another container, served by nginx on that server or named in another DockNest app's settings (compared after
   following symlinks), never a home folder itself (`/home/<user>` or any user's home), and never system paths. What was kept is listed in the step result (`kept`, `keptVolumes`).
-- Before anything is removed, DockNest asks each network or on-demand mount that the removal has to look at whether it answers (5 seconds, once per
-  mount). When one does not, the step stops with "The storage at /mnt/media does not answer, so DockNest removed nothing. Connect it or
-  unmount it, then try again." After a removal that stopped halfway it says that it did not remove anything more.
+- Before anything is removed, DockNest asks each network or on-demand mount that the removal has to look at whether it answers. It waits up to
+  30 seconds, so that a sleeping NAS can wake up, and never more than 2 minutes in total when storage mounts on demand in steps. When one
+  does not answer, the step stops with "The storage at /mnt/media does not answer, so DockNest removed nothing. Connect
+  it or unmount it, then try again." After a removal that stopped halfway it says that it did not remove anything more.
 - The mount table of the server is read before the old containers are removed and again right before each deletion. A
   folder or volume stays when a mount is on it or inside it in either reading, when it is not on a local filesystem, when
   a part of it is also mounted somewhere else, when it holds or is inside a path of the backup exclusions, or when it holds an
