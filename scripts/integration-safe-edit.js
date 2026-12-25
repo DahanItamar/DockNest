@@ -60,25 +60,28 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
   const imageId = container => inspect(container, '{{.Image}}');
   const protectiveTags = editId => sh(`docker images --format '{{.Repository}}:{{.Tag}}' | grep -c 'docknest-edit/${editId}' || true`);
 
+  const helperOnHost = async (lines, ...args) => {
+    const { writeHelperBundle } = await import('../src/helper-bundle.js');
+    const { mkdtemp, rm } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+    const folder = await mkdtemp(join(tmpdir(), 'docknest-view-'));
+    try {
+      await sh('mkdir -p /root/docknest-view');
+      await run('cp', writeHelperBundle(folder), `${host}:/root/docknest-view/helper.py`);
+      return JSON.parse(await run('exec', host, 'python3', '-I', '-c', ['import sys,json,subprocess', "sys.path.insert(0,'/root/docknest-view')", 'import helper as h', ...lines].join('\n'), ...args));
+    } finally { await sh('rm -rf /root/docknest-view'); await rm(folder, { recursive: true, force: true }); }
+  };
+
   const webCompose = (image, extra = '') => `services:\n  web:\n    image: ${image}\n    restart: unless-stopped\n    ports:\n      - "127.0.0.1:8301:8080"\n    volumes:\n      - data:/site\n${extra}volumes:\n  data: {}\n`;
   const shop = await composeSite('editshop', { '/srv/editshop/compose.yaml': webCompose('edit-app:1.0') });
   const oldImage = await imageId('editshop-web-1');
   {
-    const { writeHelperBundle } = await import('../src/helper-bundle.js');
-    const { mkdtemp } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
-    const local = writeHelperBundle(await mkdtemp(join(tmpdir(), 'docknest-view-')));
-    await sh('mkdir -p /root/docknest-view');
-    await run('cp', local, `${host}:/root/docknest-view/helper.py`);
-    const probe = [
-      'import sys,json,subprocess', "sys.path.insert(0,'/root/docknest-view')", 'import helper as h',
+    const seen = await helperOnHost([
       "inv={'project':'editshop','files':['/srv/editshop/compose.yaml'],'projectDirectory':'/srv/editshop','envFiles':[]}",
       "argv=h.edit_isolated(h.edit_compose_base(inv)+['config','--format','json'],h.edit_isolation_keep(inv,['/srv/editshop']),inv)",
       "argv[argv.index(h.EDIT_SANDBOX_CODE)]=h.EDIT_SANDBOX_CODE.replace('stderr=null,pass_fds','pass_fds')",
       'r=subprocess.run(argv,capture_output=True,text=True,env=h.edit_env(inv))',
       "print(json.dumps({'code':r.returncode,'stderr':r.stderr[-3000:],'services':sorted(json.loads(r.stdout)['services']) if r.returncode==0 else None}))",
-    ].join('\n');
-    const seen = JSON.parse(await run('exec', host, 'python3', '-I', '-c', probe));
-    await sh('rm -rf /root/docknest-view');
+    ]);
     assert.equal(seen.code, 0, `isolated docker compose config failed (exit ${seen.code}): ${seen.stderr}`);
     assert.deepEqual(seen.services, ['web']);
     record('Safe Edit isolated view: real docker compose config resolves a site with no network, no Docker socket, a fresh /proc and only the site folder visible');
@@ -337,5 +340,33 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
     record('Safe Edit mounts: storage mounted inside the data is refused before the app stops; left out in Folders the change goes through; a disk mounted over the data stops the undo, and after unmounting it Try again puts the data back and leaves the mounted files alone');
   } finally {
     await sh(`docker rm -f editmounts-web-1 >/dev/null 2>&1; grep -q ' ${data} ' /proc/mounts && umount ${data}; umount ${films} 2>/dev/null || true`).catch(() => {});
+  }
+
+  const disks = '/srv/editdisks', target = `${disks}/data`, uuid = randomUUID(), byUuid = `/dev/disk/by-uuid/${uuid}`;
+  const place = (...saved) => helperOnHost(['place=h.edit_place(sys.argv[1],h.mount_table())', "print(json.dumps({'place':place,'same':[h.edit_same_place({'path':sys.argv[1],'place':json.loads(p)},h.mount_table()) for p in sys.argv[2:]]}))"], target, ...saved.map(value => JSON.stringify(value)));
+  const attach = image => sh(`set -e; dev=$(losetup -f); [ -b "$dev" ] || mknod "$dev" b 7 "\${dev#/dev/loop}"; losetup "$dev" ${disks}/${image}; echo "$dev"`).then(value => value.trim());
+  const release = () => sh(`while grep -q ' ${target} ' /proc/mounts; do umount ${target} || break; done; losetup -a | grep '${disks}/' | cut -d: -f1 | while read -r dev; do losetup -d "$dev"; done; [ ! -L ${byUuid} ] || rm ${byUuid}`);
+  const possible = async (what, work) => { try { return await work(); } catch (error) { throw new Error(`This test host cannot ${what}, so Safe Edit was not checked on real disks: ${error.message}`); } };
+  try {
+    await possible('make disk images with ext4 and xfs', () => sh(`set -e; mkdir -p ${target}; cd ${disks}; truncate -s 32M first second; truncate -s 400M third; mkfs.ext4 -q -F first; mkfs.ext4 -q -F second; old=/usr/share/xfsprogs/mkfs/lts_6.1.conf; [ -f $old ] || old=; mkfs.xfs -q \${old:+-c options=$old} -m uuid=${uuid} third`));
+    const mounted = (image, kind) => possible(`mount a disk image with ${kind}`, async () => { const dev = await attach(image); await sh(`mount -t ${kind} ${dev} ${target}`); return dev; });
+    const firstDevice = await mounted('first', 'ext4'), first = (await place()).place;
+    await mounted('second', 'ext4');
+    const over = await place(first);
+    assert.match(first.storage ?? '', /^[0-9a-f]{8}$/); assert.notEqual(over.place.storage, first.storage);
+    assert.deepEqual({ ...over.place, storage: null }, { ...first, storage: null }, 'only the identity of the disk tells the two apart'); assert.deepEqual(over.same, [false]);
+    await release(); await attach('second');
+    assert.notEqual(await mounted('first', 'ext4'), firstDevice, 'the disk comes back under another device name');
+    assert.deepEqual(await place(first, over.place), { place: first, same: [true, false] });
+    await release();
+    let device = await mounted('third', 'xfs');
+    await sh(`mkdir -p /dev/disk/by-uuid && ln -s ${device} ${byUuid}`);
+    const xfs = (await place()).place; assert.equal(xfs.filesystem, 'xfs'); assert.equal(xfs.storage, uuid);
+    await release(); await attach('first'); const again = await mounted('third', 'xfs'); assert.notEqual(again, device); device = again;
+    await sh(`ln -s ${device} ${byUuid}`);
+    assert.deepEqual(await place(xfs, first), { place: xfs, same: [true, false] });
+    record('Safe Edit disks: a second ext4 disk over the data disk is recognised by its identity alone; an ext4 and an xfs disk are the same storage again after an unmount and a mount under another device name');
+  } finally {
+    await release().catch(() => {}); await sh(`grep -q ' ${target} ' /proc/mounts || rm -rf ${disks}`).catch(() => {});
   }
 }
