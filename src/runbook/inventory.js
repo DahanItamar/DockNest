@@ -14,6 +14,7 @@ import { recoveryBySite } from '../restore-tests/views.js';
 import { loadChain, verifyChainLinks, ChainError } from '../incremental.js';
 import { goodPath, verifiedCopies } from '../artifact-journal.js';
 import { excludedFrom, recoveryJobs, restorableLocks } from '../engine.js';
+import { leftOutFolders, MOUNT_MODES } from '../mount-choices.js';
 import { notesByApp } from '../app-notes.js';
 
 const json = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
@@ -77,7 +78,8 @@ function backupKeys(siteId, backupId) {
 function outsideOf(manifest) {
   const excluded = excludedFrom(manifest);
   if (!Array.isArray(excluded) || !excluded.every(item => typeof item?.path === 'string' && ['undefined', 'boolean'].includes(typeof item.requiredForRestore))) return null;
-  return { required: excluded.filter(item => item.requiredForRestore).map(item => item.path), other: excluded.filter(item => !item.requiredForRestore).map(item => item.path) };
+  const whole = leftOutFolders(manifest), temporary = whole.filter(item => item.mode === 'temporary'), volumes = whole.filter(item => item.mode === 'external' && item.volume);
+  return { required: excluded.filter(item => item.requiredForRestore).map(item => item.path), other: excluded.filter(item => !item.requiredForRestore && !temporary.some(folder => folder.path === item.path)).map(item => item.path), ...(temporary.length ? { temporary } : {}), ...(volumes.length ? { volumes } : {}) };
 }
 
 function refusalOf(manifest, chainLength) {
@@ -93,7 +95,7 @@ function describeBackup(backupId, files) {
     id: row.id, capturedAt: row.captured_at, location, fileName: location ? location.path.split('/').at(-1) : null,
     chain: chained && whole ? files : null, chainBroken: chained && !whole,
     outside: outsideOf(manifest), refused: refusalOf(manifest, files.length), runtime: manifest.runtime ?? null, idMap: manifest.idMap ?? null,
-    containers: (manifest.containers ?? []).map(container => ({ name: String(container.name ?? '').replace(/^\//, ''), image: container.image, mounts: (container.mounts ?? []).map(mount => ({ type: mount.type, destination: mount.destination })) })),
+    containers: (manifest.containers ?? []).map(container => ({ name: String(container.name ?? '').replace(/^\//, ''), image: container.image, mounts: (container.mounts ?? []).map(mount => ({ type: mount.type, destination: mount.destination, ...(MOUNT_MODES.includes(mount.leftOut) ? { leftOut: mount.leftOut } : {}) })) })),
     dumps: dumpedContainers(manifest),
     verified: evidence ? { at: evidence.checkedAt, source: evidence.sourceRole === 'copy' ? 'copy' : 'main' } : null,
   };

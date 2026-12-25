@@ -367,6 +367,19 @@ test('storage the backup leaves out is named before the app is started', async (
   retire(siteId);
 });
 
+test('folders left out by choice reach the guide with their mode and their volume', async () => {
+  const siteId = site('Player', { kind: 'docker', containers: ['player'], domains: [] }), made = backup(siteId, [{ name: '/player', image: 'player:1', mounts: [{ type: 'bind', destination: '/media', leftOut: 'external' }, { type: 'volume', destination: '/scratch', leftOut: 'temporary' }, { type: 'bind', destination: '/config', leftOut: 'unknown' }] }], '2026-11-18T03:00:00.000Z');
+  const manifest = JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(made.backupId).manifest), scratch = '/var/lib/docker/volumes/scratch/_data', confirmed = { filesystem: 'ext4', destinations: [] };
+  db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, excludedPaths: [{ source: '/mnt/media', path: '/mnt/media', mode: 'external', reason: 'Media', requiredForRestore: true, confirmed, mountType: 'bind' }, { source: scratch, path: scratch, mode: 'temporary', reason: 'Scratch', requiredForRestore: false, confirmed, mountType: 'volume', name: 'scratch', folder: { type: 'folder', uid: 33, gid: 33, mode: 0o770 } }] }), made.backupId);
+  const page = await pageOf(siteId), text = byHand(page), texts = page.restore.independent.map(item => item.text);
+  assert.doesNotMatch(text, /mount-0-[01]\.tar/); assert.match(text, /mount-0-2\.tar/);
+  assert.ok(texts.some(item => item.startsWith('Put these folders back yourself.') && item.includes('/mnt/media') && !item.includes(scratch)));
+  assert.ok(texts.some(item => item.startsWith('Make the folders for temporary data.') && item.includes(scratch))); assert.match(text, /install -d -o 33 -g 33 -m 0770/);
+  assert.ok(!texts.some(item => item.startsWith('For your information: this backup also leaves out')));
+  assert.equal(JSON.parse(page.restore.steps[4].command).externalReadOnly[0].capturedPath, '/mnt/media');
+  retire(siteId);
+});
+
 test('a backup DockNest refuses to restore by itself says why and leads to the steps without DockNest', async () => {
   const siteId = site('Refused', { kind: 'docker', containers: ['refused'], domains: [] }), made = backup(siteId, [{ name: '/refused', image: 'app:1', mounts: [] }], '2026-11-18T03:00:00.000Z');
   const manifest = JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(made.backupId).manifest), save = value => db.prepare('UPDATE backups SET manifest=? WHERE id=?').run(JSON.stringify({ ...manifest, ...value }), made.backupId);

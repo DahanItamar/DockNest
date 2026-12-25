@@ -208,7 +208,7 @@ class using_runtime:
         return False
 
 RUNTIME_ARCHITECTURES={'amd64':'x86_64','x86_64':'x86_64','arm64':'aarch64','aarch64':'aarch64'}
-RUNTIME_OPERATIONS=('plan','readiness','capture','capture-stream','move-facts')
+RUNTIME_OPERATIONS=('plan','readiness','list-folders','capture','capture-stream','move-facts')
 RESTORE_TEST_RUNTIME_OPERATIONS=('restore-test-check','restore-test-prepare')
 def runtime_is_default(runtime):return runtime.engine=='docker' and not runtime.rootless
 def check_runtime_source(runtime,path,lstat=os.lstat):
@@ -305,6 +305,24 @@ def translate_tree(directory,source,target,chown=None,fwalk=None,stat_at=None,op
         return changed+1
     finally:
         try:os.close(top)
+        except (OSError,TypeError):pass
+def translate_mount(path,source,target,chown=None,fwalk=None,stat_at=None,opener=None):
+    open_folder=opener or (lambda folder:os.open(folder,os.O_RDONLY|getattr(os,'O_DIRECTORY',0)|getattr(os,'O_NOFOLLOW',0)))
+    parent,name=posixpath.split(path);look=stat_at or os.stat
+    try:holder=open_folder(parent)
+    except OSError:raise RuntimeRefused('A restore folder cannot be a link or missing.')
+    try:
+        try:info=look(name,dir_fd=holder,follow_symlinks=False)
+        except OSError:raise RuntimeRefused('A restored file is missing.')
+        if stat.S_ISDIR(info.st_mode):return translate_tree(path,source,target,chown=chown,fwalk=fwalk,stat_at=stat_at,opener=opener)
+        if not stat.S_ISREG(info.st_mode):raise RuntimeRefused('A restored mount is neither a folder nor a file.')
+        if info.st_nlink!=1:raise RuntimeRefused('A restored file is also linked from outside the restore folder.')
+        try:uid,gid=translate_id(info.st_uid,source,target,'uid'),translate_id(info.st_gid,source,target,'gid')
+        except RuntimeRefused as error:raise RuntimeRefused(str(error)+(' First file: '+name[:200] if str(error)==UNMAPPABLE else ''))
+        (chown or os.chown)(name,uid,gid,dir_fd=holder,follow_symlinks=False)
+        return 1
+    finally:
+        try:os.close(holder)
         except (OSError,TypeError):pass
 def chmod_folder(path,mode,opener=None,fchmod=None):
     opener=opener or (lambda value:os.open(value,os.O_RDONLY|getattr(os,'O_DIRECTORY',0)|getattr(os,'O_NOFOLLOW',0)))

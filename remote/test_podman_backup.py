@@ -220,6 +220,34 @@ class TranslateTreeTests(unittest.TestCase):
         with self.assertRaisesRegex(R, 'cannot map'): fs.run()
         self.assertEqual(fs.chowns, [])
 
+class SingleFileTests(unittest.TestCase):
+    PLACE = '/x/data-0-0'
+    def files(self, **node):
+        return FakeTree({self.PLACE: ('dir', 0, 0), self.PLACE + '/app.conf': node.get('node', ('file', 100005, 1001))})
+    def run_on(self, fs, name='/app.conf', target=TARGET):
+        def fwalk(*a, **k): raise AssertionError('a single file is not walked')
+        return helper.translate_mount(self.PLACE + name, SOURCE, target, chown=fs.chown, fwalk=fwalk, stat_at=fs.stat_at, opener=fs.opener)
+    def test_a_single_file_gets_the_owner_of_the_new_user_and_its_folder_stays(self):
+        fs = self.files()
+        self.assertEqual(self.run_on(fs), 1)
+        self.assertEqual(fs.nodes[self.PLACE + '/app.conf'][1:3], (TARGET['subuid'][0] + 5, TARGET['gid'])); self.assertEqual(fs.chowns, [self.PLACE + '/app.conf'])
+    def test_a_file_that_cannot_be_mapped_is_linked_elsewhere_or_is_a_link_is_refused_unchanged(self):
+        shared = self.files(node=('file', 100005, 100005, 77)); shared.outside = {77: 1}
+        for fs, reason in ((self.files(node=('file', 0, 0)), 'cannot map.*app.conf'), (shared, 'also linked'), (self.files(node=('link', 100005, 100005)), 'neither a folder nor a file')):
+            with self.assertRaisesRegex(R, reason): self.run_on(fs)
+            self.assertEqual(fs.chowns, [])
+        def missing(*a, **k): raise FileNotFoundError()
+        fs = self.files(); fs.stat_at = missing
+        with self.assertRaisesRegex(R, 'missing'): self.run_on(fs)
+    def test_a_folder_is_translated_as_before(self):
+        fs = tree({'/': ('dir', 0, 0)}); plain = tree(); fs.path = lambda fd, name: FakeTree.path(fs, fd, name).replace('//', '/')
+        self.assertEqual(helper.translate_mount('/data', SOURCE, TARGET, chown=fs.chown, fwalk=fs.fwalk, stat_at=fs.stat_at, opener=fs.opener), plain.run())
+        self.assertEqual({k: v for k, v in fs.nodes.items() if k != '/'}, plain.nodes)
+    def test_both_restores_use_it(self):
+        for name in ('restore.py', 'restore_test.py'):
+            text = (pathlib.Path(__file__).parent / 'helper' / name).read_text(encoding='utf8')
+            self.assertIn('translate_mount(str(source)', text); self.assertNotIn('translate_tree(', text)
+
 class FolderTests(unittest.TestCase):
     def test_chmod_goes_through_a_descriptor_and_a_link_is_refused(self):
         calls = []

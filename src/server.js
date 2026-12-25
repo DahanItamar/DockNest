@@ -52,7 +52,8 @@ import { seal } from './crypto.js';
 import { auth, session, requireAuth, csrf, rateLimit, requireAdmin, requireRecentAuth } from './auth.js';
 import { access } from './access.js';
 import { prepareServerKey, serverReportCommand } from './server-onboarding.js';
-import { testServer, discover, browseProjectFiles, describeContainers, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
+import { mountExclusionsSchema, restoreCapturedPath, withoutFileNames } from './mount-choices.js';
+import { testServer, discover, browseProjectFiles, describeContainers, listFolders, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
 import { backupVerification, backupVerifications } from './recovery-evidence.js';
 import { installBootRecovery, bootRecoveryStatus, requireNotMoving, requireNoRecovery, lockedSite, discardIncrementalState } from './engine.js';
 import { normalizeDomain } from '../shared/domains.js';
@@ -204,9 +205,9 @@ const siteSchema = z.object({
     unresolvedDependencies: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
     services: z.array(z.object({container:z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),engine:z.enum(['auto','generic',...ENGINE_IDS]).default('auto'),version:z.string().regex(/^\d+\.\d+(?:\.\d+)?$/).optional(),dependsOn:z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)).max(30).default([]),database:z.string().regex(/^[a-zA-Z0-9_]{1,63}$/).optional(),flavor:z.enum(['redis','valkey']).optional(),persistence:z.enum(['disk','cache']).optional(),user:z.string().regex(/^[a-zA-Z0-9_]{1,63}$/).optional(),sqliteFiles:z.array(linuxPath).max(30).default([]),sqliteVersion:z.string().regex(/^3\.\d+\.\d+$/).optional(),sqliteSigtermConfirmed:z.boolean().default(false),stopExitCodeConfirmed:z.number().int().min(1).max(255).refine(code=>code!==137,'Exit code 137 means the app was killed and cannot be confirmed').nullable().optional(),checks:z.array(z.object({name:z.string().regex(/^[a-zA-Z0-9 _-]{1,80}$/),table:z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/).optional(),key:z.string().min(1).max(512).refine(value=>!/[\x00-\x1f\x7f]/.test(value)).optional(),collection:z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_.-]{0,119}$/).refine(value=>!value.startsWith('system.'),'System collections cannot be checked').optional(),database:z.string().regex(/^[a-zA-Z0-9_]{1,63}$/).optional()}).refine(check=>[check.table,check.key,check.collection].filter(Boolean).length===1,'Specify exactly one table, Redis key or MongoDB collection').transform(({database,...check})=>check.collection&&database?{...check,database}:check)).max(20).default([])}).superRefine((service,context)=>{if(service.stopExitCodeConfirmed&&service.engine!=='generic'&&service.engine!=='auto')context.addIssue({code:'custom',message:'A confirmed stop exit code only applies to generic apps'});for(const check of service.checks){if(service.engine==='redis'&&(!check.key||(service.database!==undefined&&!/^\d+$/.test(service.database))))context.addIssue({code:'custom',message:'Redis checks need a key and numeric database index'});if(SQL_ENGINE_IDS.includes(service.engine)&&!check.table)context.addIssue({code:'custom',message:'SQL database checks need a table'});if(engineCheckField(service.engine)==='collection'&&!check.collection)context.addIssue({code:'custom',message:'MongoDB checks need a collection'});}})).max(30).default([]),
     configFiles: z.array(linuxPath).max(50).default([]),
-    mountExclusions:z.array(z.object({source:linuxPath,path:linuxPath,reason:z.string().trim().min(1).max(300),requiredForRestore:z.boolean().optional()})).max(50).default([]),
+    mountExclusions:mountExclusionsSchema(linuxPath).default([]),
     mountExclusionsConfirmed:z.boolean().default(false),
-    restoreReferences:z.array(z.object({serverId:z.uuid(),capturedPath:linuxPath,source:linuxPath})).max(50).default([]),
+    restoreReferences:z.array(z.object({serverId:z.uuid(),capturedPath:linuxPath.or(restoreCapturedPath),source:linuxPath})).max(50).default([]),
     temporaryMemoryFolders:z.array(z.object({container:z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),destination:z.string().max(4096).regex(/^\/[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$/)})).max(90).default([]),
     composeFiles: z.array(linuxPath).max(20).default([]),
     externalReferencesConfirmed: z.boolean().default(false),
@@ -333,6 +334,16 @@ app.get('/api/servers/:id/project-files', requireAdmin, async (req,res)=>{
   res.json(await browseProjectFiles(getServer(req.params.id),containerNames(req.query.containers),directory));
 });
 app.get('/api/servers/:id/describe-containers', async (req, res) => res.json(await describeContainers(getServer(req.params.id), containerNames(req.query.containers))));
+const askedRuntime = z.string().max(300).transform((value, context) => { try { return JSON.parse(value); } catch { context.addIssue({ code: 'custom', message: 'The container engine is not valid.' }); return z.NEVER; } }).pipe(runtimeSchema);
+app.get('/api/servers/:id/folders', async (req, res) => {
+  const server = getServer(req.params.id), containers = containerNames(req.query.containers), siteId = z.uuid().optional().parse(req.query.siteId), asked = askedRuntime.optional().parse(req.query.runtime);
+  const site = siteId ? getSite(siteId) : null;
+  if (site && site.server_id !== server.id) return res.status(404).json({ error: 'This app is on another server.' });
+  const saved = site?.config ?? {}, { composeFiles = [], configFiles = [], services = [], mountExclusions = [] } = saved, runtime = asked ?? saved.runtime;
+  if (asked) { const problem = runtimeProblem(asked, server, site ? saved : undefined); if (problem) return res.status(400).json({ error: problem }); }
+  const found = await listFolders(server, containers, { composeFiles, configFiles, services, mountExclusions, ...(runtime ? { runtime } : {}) });
+  res.json(req.user.role === 'admin' ? found : withoutFileNames(found));
+});
 function normalizedSite(data, siteId) {
   const maintenance = data.config.maintenance || { required: data.config.maintenanceRequired, directory: `${data.config.stagingRoot}/maintenance/${siteId}`, publicUrl: data.config.domains[0] ? 'https://' + data.config.domains[0] : '', healthUrl: data.config.healthUrl };
   if(data.config.maintenanceProbeOrigin!==undefined)maintenance.probeOrigin=data.config.maintenanceProbeOrigin;

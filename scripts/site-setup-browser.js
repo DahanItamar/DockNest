@@ -12,6 +12,7 @@ try{
  const staticSite={name:'example.org',kind:'static',domains:['example.org'],documentRoot:'/var/www/example.org',healthUrl:'https://example.org',configFiles:['/etc/nginx/sites-available/example']};
  await page.route('**/api/auth/status',r=>r.fulfill({json:{authenticated:true,csrfToken:'fixture',user:{id:'admin',name:'Reviewer',role:'admin'},serverTime:Date.now(),idleExpiresAt:Date.now()+1800000,absoluteExpiresAt:Date.now()+28800000}}));
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));await page.route('**/api/state',r=>r.fulfill({json:state}));
+ await page.route(/\/api\/servers\/host\/folders/,r=>r.fulfill({json:{folders:[]}}));
  await page.route('**/api/servers/host/discover',r=>r.fulfill({json:{containers:docker,staticSites:[staticSite]}}));
  await page.goto(process.env.TEST_BASE_URL||'http://127.0.0.1:5176');await page.getByRole('navigation').getByRole('button',{name:'Apps & Schedules',exact:true}).click();
  const dialog=page.getByRole('dialog');let submitted;

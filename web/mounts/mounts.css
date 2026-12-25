@@ -1,0 +1,16 @@
+.site-wizard .mt-section{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--dn-space-2);margin:var(--dn-space-4) 0}
+.site-wizard .mt-section h4,.site-wizard .mt-section p{margin:0}
+.site-wizard .mt-section>p{color:var(--text-muted)}
+.site-wizard .mt-section .alert-panel{margin:var(--dn-space-2) 0 0}
+.mt-section .alert-panel-body>.link-action{align-self:flex-start;padding-inline:0}
+.mt-path,.mt-sub,.mt-note{display:block}
+.mt-path,.mt-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt-sub,.mt-note{color:var(--text-muted)}
+.mt-note{white-space:normal}
+.mt-locked{display:flex;align-items:center;gap:var(--dn-space-2)}
+.site-wizard .mt-field{margin:0}
+.site-wizard .mt-field select{width:100%}
+.mt-restore{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--dn-space-2);overflow-wrap:anywhere}
+.mt-restore .field,.mt-restore .mt-starts{margin:0}
+.mt-restore .mt-check{justify-self:start;padding-inline:0}
+@media(max-width:767px){.mt-path,.mt-sub{white-space:normal;overflow-wrap:anywhere}}

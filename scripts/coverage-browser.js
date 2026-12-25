@@ -41,6 +41,7 @@ async function open(theme,width,{role='admin',route='Apps & Schedules',coverage,
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.route('**/api/auth/activity',r=>r.fulfill({json:{}}));
  await page.route('**/api/storage-targets',r=>r.fulfill({json:{targets:[],activeTargetId:null}}));
+ await page.route('**/api/servers/*/folders?*',r=>r.fulfill({json:{folders:[]}}));
  await page.route('**/api/**',async r=>{
   const q=r.request(),url=new URL(q.url()),path=url.pathname.replace(/^\/api/,'');
   const hit=/^\/servers\/([^/]+)\/(coverage|discover|describe-containers)/.exec(path);

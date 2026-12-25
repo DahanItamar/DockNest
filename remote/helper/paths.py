@@ -2,6 +2,8 @@
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     emit, run)
+from .folders import (
+    host_mounts, whole_exclusions)
 # </build:header>
 LOCAL_FILESYSTEMS={'ext2','ext3','ext4','xfs','btrfs','zfs','overlay'}
 PROTECTED_FILES={'/etc/shadow','/etc/shadow-','/etc/gshadow','/etc/gshadow-'}
@@ -119,6 +121,7 @@ def mount_lines(text=None,source='/proc/self/mountinfo'):
     return [line.split(' ') for line in text.split('\n') if line]
 def mount_name(value):return re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),value)
 def mount_table(text=None):
+    outside=host_mounts() if text is None else []
     try:lines=mount_lines(text)
     except OSError:raise ValueError('Cannot inspect Linux mount tables; capture is blocked')
     result=[]
@@ -126,30 +129,44 @@ def mount_table(text=None):
         try:
             divider=fields.index('-')
             if divider<6 or len(fields)<divider+4:raise ValueError()
-            result.append({'id':fields[0],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
+            result.append({'id':fields[0],'parent':fields[1],'device':fields[2],'root':mount_name(fields[3]),'path':mount_name(fields[4]),'filesystem':fields[divider+1],'readOnly':'ro' in fields[5].split(',')})
         except (ValueError,IndexError):raise ValueError('Malformed Linux mount table; capture is blocked')
     if not result:raise ValueError('Empty Linux mount table; capture is blocked')
-    return result
+    return result+outside
 def mounts_at(path,table):
     return sorted({m['path'] for m in table for form in resolved(path) if within(m['path'],form)})
 def local_only(path,table):
     covering=[m for m in reversed(table) if within(path,m['path'])];above=[m for m in covering if m['path']!='/'] or covering
     if not above or any(m['filesystem'] not in LOCAL_FILESYSTEMS for m in above):return False
-    mount=max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
+    mount=visible_mount(path,table) or max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
     return not any(m is not mount and m['device']==mount['device'] and within(m['root'],inner) for m in table)
 def volume_folder(record):
     value=record.get('Mountpoint');path=lexical(value) if isinstance(value,str) and value else ''
     if not path.startswith('/') and not os.path.isabs(path):raise ValueError('The volume has no folder on this server')
     return posixpath.dirname(path) if posixpath.basename(path)=='_data' else path
 
+def visible_mount(path,table):
+    covering=[m for m in table if within(path,m['path']) and (path.startswith('/') or m['path']!='/')];deepest=max((len(m['path']) for m in covering),default=0)
+    last=next((m for m in reversed(covering) if len(m['path'])==deepest),None);known={m.get('id') for m in covering}
+    bases=[m for m in covering if m.get('parent')==m.get('id') or m.get('parent') not in known]
+    if len(bases)!=1 or any(m.get('parent') is None for m in covering):return last
+    current=bases[0]
+    for _ in covering:
+        above=[m for m in covering if m is not current and m['parent']==current['id']]
+        if not above:return current
+        nearest=min(len(m['path']) for m in above);current=next(m for m in reversed(above) if len(m['path'])==nearest)
+    return last
+ON_DEMAND_DISK='%s is on a disk that mounts on demand. It can disconnect while a backup runs and the app is stopped, so DockNest does not copy it. Mount the disk permanently'
+def mounted_on_demand(mount,table):
+    return any(m['filesystem']=='autofs' and m['path']==mount['path'] for m in table)
 def classify_source(source,table=None,excluded=()):
     table=mount_table() if table is None else table
     value=os.path.abspath(source)
     if os.path.realpath(value)!=value:raise ValueError('Source path contains a symbolic link; reviewed mapping required')
-    covering=[m for m in table if value==m['path'] or value.startswith(m['path'].rstrip('/')+'/')]
-    if not covering:raise ValueError('Source filesystem could not be classified')
-    mount=max(covering,key=lambda m:len(m['path']))
+    mount=visible_mount(value,table)
+    if not mount:raise ValueError('Source filesystem could not be classified')
     if mount['filesystem'] not in LOCAL_FILESYSTEMS:raise ValueError('Unsupported source filesystem: '+mount['filesystem']+'. NFS/CIFS/FUSE and unknown filesystems require an adapter.')
+    if mounted_on_demand(mount,table):raise ValueError(ON_DEMAND_DISK%value+'.')
     if any(m['path']!=value and m['path'].startswith(value.rstrip('/')+'/') and not excluded_path(m['path'],excluded) for m in table):raise ValueError('Source contains a nested mount; reviewed capture adapter required')
     metadata=os.stat(value,follow_symlinks=False)
     result={'filesystem':mount['filesystem'],'mountId':mount['id'],'device':metadata.st_dev,'inode':metadata.st_ino,'path':value}
@@ -165,6 +182,8 @@ def mount_exclusions(cfg,containers):
     sources={m['Source'] for c in containers for m in c['Mounts']};result={}
     for item in declarations:
         source=item.get('source','');path=item.get('path','')
+        if path==source and item.get('mode') in ('external','temporary'):continue
+        if item.get('mode') is not None:raise ValueError('External storage and Temporary data are choices for a whole folder, not for a path inside one')
         if source not in sources or not re.fullmatch(r'/[a-zA-Z0-9_./-]+',path) or '..' in pathlib.PurePosixPath(path).parts or str(pathlib.PurePosixPath(path))!=path or not path.startswith(source.rstrip('/')+'/'):
             raise ValueError('Mount exclusions require a current selected source and an exact child path')
         if not isinstance(item.get('reason'),str) or not item['reason'].strip():raise ValueError('Every mount exclusion needs a recovery reason')
@@ -174,7 +193,7 @@ def mount_exclusions(cfg,containers):
         result.setdefault(source,[]).append(path)
     for filename in cfg.get('composeFiles',[])+cfg.get('configFiles',[]):
         if any(excluded_path(filename,paths) for paths in result.values()):raise ValueError('Required configuration cannot be excluded')
-    return {source:sorted(paths) for source,paths in result.items()}
+    return {source:sorted(paths) for source,paths in whole_exclusions(cfg,containers,result).items()}
 
 def scoped_classify(source,table,exclusions):
     paths=exclusions.get(source,[])

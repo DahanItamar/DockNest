@@ -94,7 +94,7 @@ try {
     shardOf(LINUX_SHARDS,shard);evidence.shard=Number(shard);
   }
   if (only) {
-    if (!['self-heal','launch','mongo','dumps','maintenance'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo", "dumps" or "maintenance", not "${only.slice(0, 40)}"`);
+    if (!['self-heal','launch','mongo','dumps','maintenance','mount-choices'].includes(only)) throw new Error(`INTEGRATION_ONLY supports only "self-heal", "launch", "mongo", "dumps", "maintenance" or "mount-choices", not "${only.slice(0, 40)}"`);
     evidence.only = only;
     if (only === 'dumps') {
       const {runOnlineDumpScenario}=await import('./integration-online-dumps.js');
@@ -102,6 +102,11 @@ try {
     } else if (only === 'maintenance') {
       const {runMaintenanceScenario}=await import('./integration-maintenance.js');
       await runMaintenanceScenario({run,until,hosts,servers,db,record,directory});
+    } else if (only === 'mount-choices') {
+      await run('cp','tests/integration/site',hosts[0]+':/fixture-site');
+      await run('exec',hosts[0],'docker','build','-q','-t','docknest-fixture:local','/fixture-site');
+      const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
     } else if (only === 'mongo') {
       const {runMongoCompatibility}=await import('./integration-mongo.js');
       await runMongoCompatibility({run,until,hosts,servers,db,directory,evidence,record});
@@ -397,6 +402,10 @@ try {
       const {runSharedMountsScenario}=await import('./integration-shared-mounts.js');
       await runSharedMountsScenario({run,until,hosts,servers,db,record,directory});
     },
+    'mount-choices':async()=>{
+      const {runMountChoicesScenario}=await import('./integration-mount-choices.js');
+      await runMountChoicesScenario({run,until,hosts,servers,db,record,directory});
+    },
     'sftp-layouts':async()=>{
       const {runSftpLayoutsScenario}=await import('./integration-sftp-layouts.js');
       await runSftpLayoutsScenario({run,until,hosts,servers,db,record});
@@ -448,7 +457,7 @@ try {
   evidence.status = only || shard ? 'partial' : evidence.partial.length ? 'passed (partial)' : 'passed';
   if (only) evidence.onlyResult = 'passed';
   if (shard) evidence.shardResult = 'passed';
-  if (!only && evidence.partial.length) console.log('PASSED (PARTIAL): ' + evidence.partial.join('; '));
+  if (evidence.partial.length) console.log('PASSED (PARTIAL): ' + evidence.partial.join('; '));
 } catch (error) {
   evidence.status = 'failed';
   evidence.failure = error.message.startsWith('Command failed:') ? 'Docker fixture command failed; inspect the isolated test environment' : error.message;

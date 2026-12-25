@@ -1,3 +1,4 @@
+import {notInBackup} from './mounts/model.js';
 import React, {useEffect,useRef,useState} from 'react';
 import {formatBytes} from '../shared/format-bytes.js';
 import './job-details.css';
@@ -162,12 +163,13 @@ function Facts({items}){return <dl className="def-list dn-facts">{items.map(([la
 
 export function BackupDetails({backup,siteName}){
  const [json,setJson]=useState(false);const manifest=backup.manifest&&typeof backup.manifest==='object'?backup.manifest:{};
- const containers=Array.isArray(manifest.containers)?manifest.containers:[],captured=backup.capturedAt||backup.captured_at,summary=verificationSummary(backup),text=JSON.stringify(backup,null,2);
+ const containers=Array.isArray(manifest.containers)?manifest.containers:[],captured=backup.capturedAt||backup.captured_at,summary=verificationSummary(backup),text=JSON.stringify(backup,null,2),leftOut=notInBackup(manifest);
  const row=(label,value)=><div className="dn-rec-row" key={label}><dt>{label}</dt><dd>{value}</dd></div>;
  return <div className="dn-jd dn-bk">
   <section className={'dn-hero '+({ok:'is-ok',bad:'is-bad',warn:'is-warn'}[summary.tone]||'is-run')}><div className="dn-hero-text"><div className="dn-hero-title"><h3>Recovery point</h3><span className="dn-chip">{summary.text}</span></div><p>{siteName||backup.siteId||''}</p></div><JsonActions json={text} showing={json} onToggle={()=>setJson(!json)}/></section>
   {json?<pre className="dn-json" tabIndex={0}>{text}</pre>:<div className="dn-jd-body">
    <Facts items={[['Captured',dateTime(captured)],['Size',byteSize(backup.size)],['App paused',manifest.downtimeSeconds!=null?duration(manifest.downtimeSeconds):manifest.kind==='static'?'Not paused':'—'],['Delivery',manifest.kind==='static'?'Static files':manifest.deliveryMode==='direct'?'Direct stream':'Staged copy']]}/>
+   {leftOut.length>0&&<section className="dn-card"><h4>Not in this backup</h4><dl className="dn-rec">{leftOut.map(item=><div className="dn-rec-row" key={item.path}><dt><code>{item.path}</code></dt><dd>{item.label}{item.effect&&<span className="dn-muted"> · {item.effect}</span>}</dd></div>)}</dl></section>}
    {containers.length>0&&<section className="dn-card"><h4>Contents</h4><dl className="dn-rec">{containers.map((c,i)=>row(String(c.name||`Container ${i+1}`).replace(/^\//,''),<span><code>{c.image||'—'}</code>{c.mounts?.length>0&&<span className="dn-muted"> · {c.mounts.length} {c.mounts.length>1?'folders':'folder'}</span>}</span>))}</dl></section>}
    <section className="dn-card"><h4>Verification</h4><VerificationLevels backup={backup} format={value=>dateTime(value)}/><p className="dn-muted dn-level-note">Integrity confirms the encrypted file is intact. Only a restore test proves the app starts again. Use Restore on this backup and keep the isolated copy option.</p>{backup.verification&&typeof backup.verification==='object'&&Object.keys(backup.verification).length>0&&<details className="dn-refs"><summary>Recorded evidence</summary><ReadableFields value={backup.verification}/></details>}</section>
    <section className="dn-card"><h4>Storage &amp; IDs</h4><dl className="dn-rec">{row('Checksum (SHA-256)',backup.checksum?<code>{backup.checksum}</code>:'—')}{row('Backup ID',<code>{backup.id}</code>)}{row('Job ID',backup.jobId||backup.job_id?<code>{backup.jobId||backup.job_id}</code>:'—')}{row('Pinned',backup.pinned?'Yes':'No')}</dl></section>

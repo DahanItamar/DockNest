@@ -29,7 +29,9 @@ LIST_SETTINGS=(('extraHosts','--add-host','extra_hosts'),('dns','--dns','dns'),(
     ('groupAdd','--group-add','group_add'))
 SWITCH_SETTINGS=(('init','--init','init'),('tty','--tty','tty'),('stdinOpen','--interactive','stdin_open'))
 
+class RawWord(str):pass
 def yaml_str(value):
+    if isinstance(value,RawWord):return str(value)
     return json.dumps(('true' if value else 'false') if isinstance(value,bool) else str(value).replace('$','$$'))
 def yaml_key(key):return json.dumps(str(key))
 def port_bindings(c):
@@ -155,7 +157,7 @@ def env_file_text(c):
 def compose_security(h):
     options=(['no-new-privileges:true'] if h['noNewPrivileges'] else [])+(['seccomp:unconfined'] if h['seccomp']=='unconfined' else [])
     return options+(['apparmor:'+h['apparmor']] if h['apparmor'] else [])+['label:'+label for label in h['labels']]
-def compose_service(spec,image):
+def compose_service(spec,image,chosen={}):
     service={'image':image,'pull_policy':'never','container_name':spec['name']}
     if image!=spec['image']:service['labels']={'docknest.original-image':spec['image']}
     if spec['environment']:service['env_file']=[env_file_name(spec)]
@@ -166,7 +168,7 @@ def compose_service(spec,image):
     if ports and spec['network']!='host':service['ports']=ports
     if spec['tmpfs']:service['tmpfs']=[tmpfs_argument(destination,options) for destination,options in spec['tmpfs']]
     mounts=[m for m in spec['mounts'] if readable(m)]
-    if mounts:service['volumes']=[{'type':m['type'],'source':m['source'],'target':m['target'],**({'read_only':True} if m['readOnly'] else {})} for m in mounts]
+    if mounts:service['volumes']=[{'type':m['type'],'source':m['source'],'target':m['target'],**({'read_only':True} if m['readOnly'] else {}),**folder_options(m,chosen)} for m in mounts]
     for key,_,name in VALUE_SETTINGS:
         if spec[key] is not None:service[name]=spec[key]
     for key,_,name in LIST_SETTINGS:
@@ -204,22 +206,27 @@ def yaml_lines(value,indent=0):
             nested=yaml_lines(item,indent+2);lines+=[head+' '+nested[0].lstrip()]+nested[1:]
         else:lines+=[head]+yaml_lines(item,indent+2)
     return lines
-def compose_document(specs,images):
+def folder_options(m,chosen):
+    mode=chosen.get((m['type'],m['source'])) if m['type']=='bind' else None
+    return {'bind':{'create_host_path':RawWord('false' if mode=='external' else 'true')}} if mode else {}
+def compose_document(specs,images,chosen=None):
+    chosen=chosen or {}
     header=['# Written by DockNest: recreates %s as docker inspect showed %s.'%(', '.join(spec['name'] for spec in specs),'it' if len(specs)==1 else 'them'),
         '# Environment values are read from the env_file of each service.']
     header+=['# Not recreated for %s: %s.'%(spec['name'],', '.join(compose_notes(spec))) for spec in specs if compose_notes(spec)]
-    document={'services':{spec['name']:compose_service(spec,image) for spec,image in zip(specs,images)}}
+    document={'services':{spec['name']:compose_service(spec,image,chosen) for spec,image in zip(specs,images)}}
     networks=sorted({name for spec in specs if spec['network'] not in BUILTIN_NETWORKS for name in spec['networks'] if name not in BUILTIN_NETWORKS})
     volumes=sorted({m['source'] for spec in specs for m in spec['mounts'] if m['type']=='volume' and readable(m)})
     if networks:document['networks']={name:{'name':name} for name in networks}
-    if volumes:document['volumes']={name:{'name':name} for name in volumes}
+    if volumes:document['volumes']={name:{'name':name,**({'external':RawWord('true')} if chosen.get(('volume',name))=='external' else {})} for name in volumes}
     return '\n'.join(header+yaml_lines(document))+'\n'
 ORCHESTRATOR_LABELS=('com.docker.compose.project','com.docker.stack.namespace','com.docker.swarm.service.name')
 def standalone(containers):
     return not any(((c.get('Config') or {}).get('Labels') or {}).get(label) for c in containers for label in ORCHESTRATOR_LABELS)
-def run_definition(containers,images):
+def run_definition(containers,images,modes=None):
+    chosen={(m['Type'],m.get('Name') if m['Type']=='volume' else m['Source']):modes[m['Source']] for c in containers for m in c.get('Mounts') or [] if m.get('Source') in (modes or {})}
     specs=[run_spec(c) for c in containers]
-    files={'run-definition/compose.yaml':compose_document(specs,images)}
+    files={'run-definition/compose.yaml':compose_document(specs,images,chosen)}
     files.update({'run-definition/'+env_file_name(spec):env_file_text(c) for spec,c in zip(specs,containers) if spec['environment']})
     return files
 def describe_containers(req):

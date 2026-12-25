@@ -4,10 +4,19 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- You decide per folder what a backup does with it. Include copies it, as before. External storage leaves it out: you connect the storage again when you restore, and DockNest never puts an empty folder in its place. Temporary data leaves it out, and the folder starts empty after a restore. This also makes it possible to back up an app that uses a network folder (NFS, SMB): it waits for your choice, and the rest of the app is backed up as usual. Existing apps keep their backups as they are, except an app with a network share mounted on top of a local mount at the same path: it now waits for your choice ([upgrade notes](docs/upgrading.md)). Folders used by a database container, Compose and configuration files, and SQLite files named in the app settings cannot be left out. When a folder you leave out on a local disk holds another SQLite file near its top, the readiness check says so. When the storage behind a left-out folder does not answer, the backup is refused before the app is stopped. When the storage behind a left-out folder changes, backups stop until you confirm the choice again. Suggested by [@rhino53150](https://github.com/rhino53150) in [#487](https://github.com/DahanItamar/DockNest/issues/487).
+
 ### Fixed
 
+- Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
+- When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
+- A move is refused when the app leaves out data that a restore needs, because the move cannot copy it. Before, the new copy could start without that data.
+- The search for keys no longer opens network folders or folders you left out of backups.
 - A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.
 - **Data safety:** Remove old copy with **Also delete the old data** could also delete files on a network share, a second disk or another folder that was mounted inside a data folder of the old app, and data that the backup had left out. DockNest now keeps such a folder or volume, and everything on network storage, and names what stays on the old server. When it cannot read what is mounted, it deletes no data.
+- Remove old copy no longer hangs for up to 15 minutes when a network share on the old server does not answer. DockNest asks the storage first, names the one that is silent and stops before it removes anything.
 - Undo or Cancel of a move and Remove launch stop before they delete a data folder in which other storage is mounted.
 - Remove old copy also keeps the data when DockNest cannot read what the backups of the move left out, and it keeps the folder of a static site when its settings were changed after the move.
 - When Remove old copy failed halfway, a second try reported success but left the rest of the old data. A second try now finishes the rest, or tells what was already deleted when you choose to keep the data. For a removal that failed on 3.0.12 or earlier, DockNest may not be able to tell which data belonged to the app. It then says so and asks you to check the old server by hand.

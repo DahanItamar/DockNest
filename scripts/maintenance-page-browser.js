@@ -220,6 +220,7 @@ async function moveHeld(){
  let answers=false;
  const {page,calls}=await open(1280,900,data,{handle:({method,path,body,data})=>{
   if(path==='/state')return {json:{servers:[{id:'host',name:'Production'},{id:'spare',name:'Spare'}],sites:data.sites,jobs:[],backups:[],audit:[],policies:[],storage:{used:0,total:1e12},maintenance:{}}};
+  if(path.endsWith('/folders'))return {json:{folders:[]}};
   if(path.endsWith('/discover'))return {json:{containers:[{name:'shop',webHints:{healthUrls:['http://127.0.0.1:8080'],domains:['shop.example.com']}}],staticSites:[]}};
   if(method==='PATCH'&&path==='/sites/shop')return body?.maintenancePageMayStay&&!answers?{json:{id:'shop'}}:held(body);
   return null;

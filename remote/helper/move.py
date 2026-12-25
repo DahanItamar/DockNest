@@ -4,9 +4,11 @@ from .common import (
     APPARMOR_PROFILE, APPARMOR_PROFILES, NOFOLLOW, SAFE_NAME, VERSION, apparmor_loaded, atomic_json, docker, drop_flag_mark, emit, extra_capabilities, foreign_flag, hardened, hardening,
     hardening_args, inspect, mark_flag, run, target_hardening_problem, verify_hardening)
 from .paths import (
-    RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved,
+    LOCAL_FILESYSTEMS, RUNTIME_SOCKET_NOT_IN_TEST, SYSTEM_TREES, known_socket_mount, lexical, manifest_runtime_sockets, protected_lexical, protected_mount, resolved, visible_mount,
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
+from .folders import (
+    CAPTURE_SECONDS, LINK_FILESYSTEMS, follow_links, folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, probe_folders, quiet_folders, uncopied_kind, wake_folders, whole_folders)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -18,7 +20,7 @@ from .net import (
 from .maintenance import (
     maintenance, maintenance_holder)
 from .discovery import (
-    engine_rootless, inspect_each, nginx_sites, rootless_users)
+    engine_rootless, inspect_each, nginx_roots, nginx_servers, nginx_sites, rootless_users)
 from .runtime import (
     current_runtime, engine_architecture, runtime_is_default)
 from .runspec import (
@@ -206,7 +208,8 @@ def source_site_facts(cfg,tokens):
     cs=inspect(cfg.get('containers',[]))
     compose=any((c.get('Config',{}).get('Labels') or {}).get('com.docker.compose.project') for c in cs)
     ports=[b for c in cs for b in port_bindings(c)]
-    binds=list(dict.fromkeys(move_bind_sources(cs)+cfg.get('composeFiles',[])+cfg.get('configFiles',[])))
+    chosen=whole_folders(cfg);external=[source for source,item in chosen.items() if item['mode']=='external']
+    binds=list(dict.fromkeys([source for source in move_bind_sources(cs) if source not in external]+cfg.get('composeFiles',[])+cfg.get('configFiles',[])))
     networks={}
     for c in cs:
         for name in (c.get('NetworkSettings',{}).get('Networks') or {}):
@@ -235,7 +238,10 @@ def source_site_facts(cfg,tokens):
         'ports':ports,'bindPaths':[b for b in binds if b not in hand],'handPlaced':hand,'names':{'containers':[c['Name'].lstrip('/') for c in cs],'volumes':list(dict.fromkeys(m['Name'] for c in cs for m in c['Mounts'] if m['Type']=='volume')),'networks':list(networks)},
         'networks':list(networks.values()),'running':[c['Id'] for c in cs if c['State'].get('Running')],'nginxDirectives':nginx['directives'],'web':web,'maintenanceReady':ready if m.get('required',True) else None,
         'env':env_findings(cs,cfg.get('composeFiles',[])+cfg.get('configFiles',[]),tokens),'hardening':{**hardening_facts(cs),'seccomp':compose_seccomp_paths(project['files']) if project else []},
-        'runtimeSockets':runtime_sockets(cs),**run_spec_facts(cs)}
+        'runtimeSockets':runtime_sockets(cs),**({'leftOut':left_out_facts(chosen,cs)} if chosen else {}),**run_spec_facts(cs)}
+def left_out_facts(chosen,containers):
+    wake_folders(containers);table=mount_table()
+    return [{'source':source,'mode':item['mode'],**({'filesystem':kind} if item['mode']=='temporary' and kind else {}),**({'holds':inside} if item['mode']=='temporary' and inside else {})} for source,item in chosen.items() for kind in [uncopied_kind(source,table)] for inside in [included_inside(source,containers,table,chosen)]]
 def move_bind_sources(cs):
     return [m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and not known_socket_mount(m)]
 def target_socket_problem(source,lstat=None):
@@ -303,24 +309,24 @@ def mount_details(text=None):
     for fields in mount_lines(text):
         divider=fields.index('-')
         options=set(fields[5].split(','))|set(fields[divider+3].split(','))
-        result.append({'path':mount_name(fields[4]),'filesystem':fields[divider+1],'options':options})
+        result.append({'id':fields[0],'parent':fields[1],'path':mount_name(fields[4]),'filesystem':fields[divider+1],'options':options})
     if not result:raise ValueError('empty mount table')
     return result
 def covering_mount(path,table):
-    covering=[m for m in table if path==m['path'] or path.startswith(m['path'].rstrip('/')+'/')]
-    return max(covering,key=lambda m:len(m['path'])) if covering else None
+    return visible_mount(path,table)
 def nearest_existing(path):
     p=pathlib.Path(path)
     while not (p.exists() or p.is_symlink()):
         if p.parent==p:break
         p=p.parent
     return p
-def source_modes(paths):
+def source_modes(paths,quiet=()):
     try:
         findings=[];scanned=0;unreadable=0;truncated=False;xattr=hasattr(os,'listxattr')
         stack=[str(p) for p in (paths or [])[:50] if isinstance(p,str) and os.path.isabs(p) and '..' not in pathlib.PurePosixPath(p).parts]
         while stack and not truncated:
             current=stack.pop()
+            if any(within(lexical(current),folder) for folder in quiet):continue
             try:info=os.lstat(current)
             except OSError:unreadable+=1;continue
             if stat.S_ISLNK(info.st_mode):continue
@@ -393,7 +399,7 @@ def runtime_facts():
 def ownership_facts(role,req,facts):
     runtime=current_runtime()
     result={'engine':{'mode':engine_rootless() if runtime_is_default(runtime) else ('rootless' if runtime.rootless else 'none')}}
-    if role=='source':result['modes']=source_modes((facts.get('site') or {}).get('bindPaths'))
+    if role=='source':result['modes']=source_modes((facts.get('site') or {}).get('bindPaths'),quiet_folders(req.get('config') or {}))
     elif req.get('probe'):result['filesystem']=target_filesystem(req['probe'].get('paths'),facts.get('stagingExisting'))
     return result
 def move_facts(req):
@@ -435,7 +441,7 @@ def foreign_app_folder(path,state):
     folder=pathlib.Path(app)
     if not folder.is_dir():return None
     return app if any(not any(within(lexical(str(entry)),record) for record in records) for entry in folder.iterdir()) else None
-def place_tree(archive,target,d,state,mid):
+def place_tree(archive,target,d,state,mid,fill=None):
     target=move_path(target)
     forms=resolved(str(target))
     if any(path.startswith('/') and not move_root_allowed(path) for path in forms):raise ValueError('%s is outside the folders a move may create (/opt, /srv, /var/www, /var/lib/<app>, a home folder or another top-level data folder); move this app by hand.'%target)
@@ -450,12 +456,15 @@ def place_tree(archive,target,d,state,mid):
     if empty:target.rmdir()
     temporary=target.parent/('.docknest-move-%s-%s'%(mid[:8],uuid.uuid4().hex[:8]))
     if not missing:journal_resource(d,state,'paths',{'path':str(temporary),'restoreEmpty':False})
-    extract_archives(archive,temporary)
+    (fill or extract_archives)(archive,temporary)
     entries=list(temporary.iterdir())
     if len(entries)!=1:raise ValueError('Archive must hold exactly one entry')
     os.replace(entries[0],target);temporary.rmdir()
     return target
-def place_volume(archive,name,d,state,mid,mode,labels=None):
+def empty_filler(item,name):
+    def fill(_,temporary):temporary.mkdir(mode=0o700);make_empty(temporary/name,item)
+    return fill
+def place_volume(archive,name,d,state,mid,mode,labels=None,fill=None):
     if not SAFE_NAME.fullmatch(name):raise ValueError('Unsupported volume name')
     if docker('volume','ls','-q','--filter','name=^'+re.escape(name)+'$').decode().split():raise ValueError('A volume named %s already exists on this server. DockNest never replaces it.'%name)
     journal_resource(d,state,'volumes',name)
@@ -464,10 +473,35 @@ def place_volume(archive,name,d,state,mid,mode,labels=None):
     mountpoint=pathlib.Path(json.loads(docker('volume','inspect',name))[0]['Mountpoint'])
     if any(mountpoint.iterdir()):raise ValueError('New volume is not empty')
     temporary=mountpoint.parent/('.docknest-move-'+uuid.uuid4().hex[:8])
-    extract_archives(archive,temporary)
+    (fill or extract_archives)(archive,temporary)
     entries=list(temporary.iterdir())
     if len(entries)!=1:raise ValueError('Archive must hold exactly one entry')
     mountpoint.rmdir();os.replace(entries[0],mountpoint);temporary.rmdir()
+def place_temporary(folders,containers,sources,placed,volume_labels,d,state,mid,mode):
+    for _,_,m in parents_first(containers,folders):
+        item=folders[m['Source']];key=(m['Type'],m.get('Name') if m['Type']=='volume' else m['Source'])
+        if key in sources:continue
+        sources[key]=True
+        if m['Type']=='volume':place_volume(None,m['Name'],d,state,mid,mode,volume_labels.get(m['Name']),empty_filler(item,'data'));continue
+        if m['Type']!='bind':raise ValueError('Unsupported mount type')
+        path=lexical(m['Source']);holder=max((p for p in placed if path!=p and within(path,p)),key=len,default=None)
+        if holder:
+            parent=posixpath.dirname(posixpath.relpath(path,holder));folder=folder_inside(holder,parent) if parent else pathlib.Path(holder)
+            make_empty(folder/posixpath.basename(path),item)
+        else:placed.append(str(place_tree(None,m['Source'],d,state,mid,empty_filler(item,posixpath.basename(path)))))
+def refuse_temporary_move(folders,containers):
+    for source,item in folders.items():
+        kind=(item.get('confirmed') or {}).get('filesystem');held=[(m['Type'],m['Source']) for c in containers for m in c['Mounts'] if m['Source'] not in folders and within(lexical(m['Source']),lexical(source))]
+        if kind not in LOCAL_FILESYSTEMS:raise ValueError('The temporary folder %s is on other storage (%s) on the old server, so a move cannot make it. Move this app by hand.'%(source,kind))
+        if held:raise ValueError('The temporary folder %s holds a folder that is included in the backup, so a move cannot start it empty. Move this app by hand.'%source)
+def placed_folders(folders,containers):
+    table=mount_table();result={}
+    for _,_,m in parents_first(containers,folders):
+        source=json.loads(docker('volume','inspect',m['Name']))[0]['Mountpoint'] if m['Type']=='volume' else m['Source']
+        if uncopied_kind(source,table) is None:result[m['Source']]={'source':m['Source'],'placed':source,'filesystem':folder_kind(source,table)}
+    return list(result.values())
+def refuse_external_move(sources):
+    if sources:raise ValueError('This app keeps data on external storage that a move cannot connect: %s. Move this app by hand.'%', '.join(sources))
 def rewrite_value(value,tokens,target):
     token=env_token(value,tokens)
     return re.sub(r'(?<![A-Za-z0-9.-])'+re.escape(token)+r'(?![A-Za-z0-9-])',target,value) if token else value
@@ -637,6 +671,8 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     if keys and (not tokens or not re.fullmatch(r'[A-Za-z0-9.:-]{1,253}',target)):raise ValueError('Settings rewrite needs the old and new server address')
     placed=[]
     if dumped_services(manifest):raise ValueError('This backup holds an online database dump; a move needs a stopped copy of every database')
+    folders=manifest_folders(manifest);refuse_external_move(needed_outside(manifest))
+    refuse_temporary_move(folders,manifest.get('containers') or [])
     if manifest.get('kind')=='static':
         if manifest.get('containers'):raise ValueError('Invalid static backup manifest')
         document=place_tree(unpacked/'static-files.tar',manifest['documentRoot'],d,state,mid)
@@ -660,7 +696,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
     for i,c in enumerate(containers):
         for j,m in enumerate(c['Mounts']):
             key=(m['Type'],m.get('Name') if m['Type']=='volume' else m['Source'])
-            if key in sources:continue
+            if key in sources or m['Source'] in folders:continue
             if m['Type']=='bind':
                 if protected_mount(m['Source']) or any(item.get('source')==m['Source'] for item in manifest.get('protectedMounts') or [] if isinstance(item,dict)):raise ValueError('%s holds passwords, sudo rules or SSH or GPG keys, which DockNest does not copy; move this app by hand.'%m['Source'])
                 for kind,existing in sources:
@@ -671,6 +707,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
             elif m['Type']=='volume':place_volume(mount_archive(unpacked,i,j),m['Name'],d,state,mid,mode,volume_labels.get(m['Name']))
             else:raise ValueError('Unsupported mount type')
             sources[key]=True
+    if folders:place_temporary(folders,containers,sources,placed,volume_labels,d,state,mid,mode)
     configuration=place_configuration(manifest,unpacked,req.get('handPlaced') or [],placed,d,state,mid)
     rewritten=sum(rewrite_env_file(f,keys,tokens,target) for f in configuration if pathlib.Path(f).name.endswith('.env') and placed_by_move(f,placed)) if keys else 0
     for network in req.get('networks') or []:
@@ -726,6 +763,7 @@ def deploy_unpacked(req,mid,mode,d,state,unpacked,manifest):
         while time.time()<until and not health(running):time.sleep(2)
         if not health(running):raise ValueError('The copied containers did not become healthy')
         result={'mode':mode,'kind':'docker','containers':names,'running':[names[created.index(cid)] for cid in running],'ports':ports,'paths':placed,'envRewritten':rewritten,'method':'compose-override' if compose else 'docker-create','mailBlocked':mail_blocked,'adjusted':adjusted,**({'notAttached':RUNTIME_SOCKET_NOT_IN_TEST} if dependencies and mode!='live' else {})}
+        if mode=='live' and folders:result['temporaryFolders']=placed_folders(folders,containers)
         if mode=='live' and req.get('nginx'):
             n=req['nginx'];deploy_maintenance_dir(d,state,n)
             result['nginx']=write_nginx(d,state,mid,n)
@@ -1125,6 +1163,46 @@ def volume_stays(name,before,left_out):
         if not within(real_path(found['Mountpoint']),real_path(folder)):return True
     except (subprocess.SubprocessError,ValueError,LookupError,TypeError,AttributeError):return True
     return foreign_storage(folder,[before,read_mounts()],left_out)
+def silent_storage(paths,table):
+    asked={};until=time.monotonic()+4*CAPTURE_SECONDS
+    while table:
+        steps=dict.fromkeys(str(step) for path in paths for form in [pathlib.PurePosixPath(follow_links(path,table))] for step in [*reversed(form.parents),form]);places=[]
+        for step in steps:
+            mount=visible_mount(step,table)
+            if mount is None or mount['filesystem'] in LINK_FILESYSTEMS:continue
+            place=mount['path']
+            if mount['filesystem']=='autofs' and asked.get(place) and posixpath.dirname(step)==place:place=step
+            if place not in asked and place not in places:places.append(place)
+        if not places:return []
+        left=min(CAPTURE_SECONDS,until-time.monotonic())
+        if left<=0:return places
+        found=probe_folders(places,left,True);asked.update(found)
+        silent=[place for place in places if (found[place] or {}).get('type')=='timeout']
+        if silent or not any(m['filesystem']=='autofs' for m in table):return silent
+        table=read_mounts()
+def volume_mountpoints(names):
+    result=[]
+    for name in names:
+        try:answer=docker('volume','inspect',name)
+        except subprocess.SubprocessError:continue
+        try:result.append(json.loads(answer)[0]['Mountpoint'])
+        except (ValueError,LookupError,TypeError):continue
+    return result
+def removal_paths(cfg,retired,req,ids,work,strange):
+    paths=[*strange,*(req.get('keepPaths') or [])];resumed=bool(work['started'] or any(work['removed'].values()))
+    for source in (retired,req):paths+=source['leftOut'] if isinstance(source.get('leftOut'),list) else []
+    for source in (cfg,retired):paths+=[item.get('path') for item in source.get('mountExclusions') or [] if isinstance(item,dict)] if isinstance(source.get('mountExclusions'),list) else []
+    try:paths+=[root for _,_,children in nginx_servers() for root in nginx_roots(children)]
+    except Exception:pass
+    if req.get('deleteData') or resumed:paths+=work['binds']
+    if req.get('deleteData'):
+        paths+=volume_mountpoints(work['volumes'])
+        others=[cid for cid in docker('ps','-aq','--no-trunc').decode().split() if cid not in ids] if work['binds'] else []
+        paths+=[m.get('Source') for c in (inspect(others) if others else []) for m in c['Mounts']]
+    return list(dict.fromkeys(path for path in paths if isinstance(path,str) and path.startswith('/')))
+def refuse_silent_storage(paths,table,again):
+    silent=silent_storage(paths,table)
+    if silent:raise ValueError('The storage at %s does not answer, so DockNest %s. Connect it or unmount it, then try again.'%(', '.join(silent),'did not remove anything more' if again else 'removed nothing'))
 def move_remove_old(req):
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'removed.json';progress=d/'removing.json'
@@ -1143,7 +1221,9 @@ def move_remove_old(req):
         for kind,name,found in [('volumes','volumes',volumes),('binds','paths',binds)]:work[kind]=list(dict.fromkeys([*work[kind],*(value for value in found if value not in work['removed'][name])]))
     else:work={'containers':len(cs),'volumes':volumes,'binds':binds,'removed':{'volumes':[],'paths':[]},'started':[],'dataUnknown':not (recorded or retired.get('static')) and (not ids or len(existing)<len(ids))}
     if retired.get('static'):work['binds']=[value for value in folders if value not in work['removed']['paths']]
-    volumes=work['volumes'];binds=work['binds'];before=read_mounts();left_out,known=left_out_paths(cfg,retired,req)
+    volumes=work['volumes'];binds=work['binds'];before=read_mounts()
+    refuse_silent_storage(removal_paths(cfg,retired,req,ids,work,strange),before,progress.is_file() or len(existing)<len(ids))
+    left_out,known=left_out_paths(cfg,retired,req)
     def deleting(value):
         if value not in work['started']:work['started'].append(value);atomic_json(progress,work)
     def finished(kind,pending,name,value):

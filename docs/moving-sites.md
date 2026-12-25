@@ -161,8 +161,18 @@ DockNest refuses a move rather than risk breaking an app. It tells you the reaso
 - "new-srv needs nginx. Install it, then try again."
 - "new-srv already has a folder /srv/shop/data. DockNest never overwrites folders."
 - "Container filebrowser on new-srv uses the folder /srv/shop/data of Shop. Stop it and move it off that folder, then check again."
+- "Shop keeps data on external storage that a move cannot connect: /mnt/media. Connect the storage to new-srv and move this app by hand."
+- "Shop leaves out data that it needs for a restore: /srv/shop/data/films. A move cannot copy or connect it. Copy it to new-srv yourself and move this app by hand."
+- "The temporary folder /mnt/cache of Shop is on other storage (nfs4), not on a disk DockNest can copy, so a move cannot make it on new-srv. Move this app by hand."
 
 Fix the reason, then press **Save changes** again to re-check.
+
+Folders marked as Temporary data on a local disk do not stop a move. They start empty on the new server, and the check says which ones. A
+temporary folder that holds a folder included in backups does stop it.
+
+The new server can use another kind of disk (for example Btrfs instead of ext4). When the move goes live, DockNest confirms the Temporary
+data choices for the disk of the new server, so backups go on there. If you undo the move, they go back to the old disk. A choice you
+change in between stays as you set it.
 
 ### Owners, permissions and folders (read-only checks)
 
@@ -382,6 +392,10 @@ Collapsed by default and pre-filled; most moves need no changes here.
 - Remove old copy with data deletes only read-write data folders and volumes of the old containers; never folders used
   by another container, served by nginx on that server or named in another DockNest app's settings (compared after
   following symlinks), never a home folder itself (`/home/<user>` or any user's home), and never system paths. What was kept is listed in the step result (`kept`, `keptVolumes`).
+- Before anything is removed, DockNest asks each network or on-demand mount that the removal has to look at whether it answers. It waits up to
+  30 seconds, so that a sleeping NAS can wake up, and never more than 2 minutes in total when storage mounts on demand in steps. When one
+  does not answer, the step stops with "The storage at /mnt/media does not answer, so DockNest removed nothing. Connect
+  it or unmount it, then try again." After a removal that stopped halfway it says that it did not remove anything more.
 - The mount table of the server is read before the old containers are removed and again right before each deletion. A
   folder or volume stays when a mount is on it or inside it in either reading, when it is not on a local filesystem, when
   a part of it is also mounted somewhere else, when it holds or is inside a path of the backup exclusions, or when it holds an

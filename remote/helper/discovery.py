@@ -142,19 +142,21 @@ def nginx_targets(flattened,pools):
     if not proxies and {'server','port'}<=set(variables):proxies=[substitute('$forward_scheme://$server:$port',{'forward_scheme':'http',**variables})]
     names=[value.split('://',1)[-1].rstrip('/') for value in proxies]
     return [target for value,name in zip(proxies,names) for target in (['http://'+server for server in pools[name]] if name in pools else [value])]
+def nginx_roots(children):
+    if any(key in ['proxy_pass','fastcgi_pass','uwsgi_pass','scgi_pass'] for key,_,_ in nginx_walk(children)):return []
+    roots=[values[0] for key,values,_ in children if key=='root' and values]
+    if not roots:
+        roots=[v[0] for key,values,nested in children if key=='location' and values==['/'] for k,v,_ in nested if k=='root' and v]
+    return roots[:1]
 def nginx_sites(folders=None,follow_links=True):
     sites=[];pools={}
     for file,domains,children in nginx_servers(folders,follow_links):
         if file not in pools:pools[file]=nginx_pools(file,follow_links)
         flattened=list(nginx_walk(children))
         proxies=nginx_targets(flattened,pools[file])
-        dynamic=any(key in ['proxy_pass','fastcgi_pass','uwsgi_pass','scgi_pass'] for key,_,_ in flattened)
         facts={'listen':sorted({port for key,values,_ in children if key=='listen' for port in [nginx_listen_port(values)] if port}) or [80],
             'certificates':sorted({name for key,values,_ in children if key=='ssl_certificate' and values for name in [nginx_certificate_name(values[0])] if name})}
-        roots=[values[0] for key,values,_ in children if key=='root' and values]
-        if not roots:
-            roots=[v[0] for key,values,nested in children if key=='location' and values==['/'] for k,v,_ in nested if k=='root' and v]
-        for root in roots[:1] if not dynamic else []:
+        for root in nginx_roots(children):
             p=pathlib.Path(root)
             if p.is_absolute() and '..' not in p.parts and str(p) not in ['/','/etc','/root','/home','/var','/var/www','/srv','/opt','/tmp'] and p.is_dir() and p.resolve()==p and (p/'index.html').is_file():
                 sites.append({'kind':'static','name':domains[0],'domains':domains,'documentRoot':str(p),'configFiles':[str(file.resolve())],'healthUrl':'https://'+domains[0],**facts})

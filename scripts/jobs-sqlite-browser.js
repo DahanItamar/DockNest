@@ -37,6 +37,7 @@ try{
  await page.route('**/api/updates/progress',r=>r.fulfill({json:{}}));
  await page.route('**/api/state',r=>r.fulfill({json:withBackupStates(state)}));
  await page.route('**/api/servers/host/discover',r=>r.fulfill({json:{containers:names.map(name=>({name,image:name,state:'running'})),staticSites:[]}}));
+ await page.route(/\/api\/servers\/host\/folders/,r=>r.fulfill({json:{folders:[]}}));
  await page.route('**/api/connections',r=>r.fulfill({json:{connections:[],settings:{allowPrivateNetwork:false,operatorsManage:true,certificateDays:14},legacyChanged:false,limits:{connections:60,nodes:40,lines:200},role:'admin'}}));
  await page.route('**/api/connections/providers',r=>r.fulfill({json:{providers:[]}}));
  await page.route('**/api/restore-tests/T2',r=>r.fulfill({json:testDetail('T2',true)}));

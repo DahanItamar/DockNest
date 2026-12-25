@@ -1,8 +1,8 @@
 
-export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'sftp-layouts', 'maintenance', 'capture-failures', 'self-heal']);
+export const LINUX_SCENARIO_ORDER = Object.freeze(['restore-check', 'stack-managers', 'helper-runtime', 's3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'redis', 'milestones', 'online-dumps', 'move', 'restore-test', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel', 'safe-edit', 'incremental', 'emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'shared-mounts', 'mount-choices', 'sftp-layouts', 'maintenance', 'capture-failures', 'self-heal']);
 export const LINUX_SHARDS = Object.freeze({
   1: ['restore-check', 'stack-managers', 'helper-runtime', 'safe-edit'],
-  2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts'],
+  2: ['s3', 'copies', 'storage-limit', 'hardened-restore', 'legacy', 'restore-test', 'shared-mounts', 'mount-choices'],
   3: ['redis', 'milestones', 'online-dumps', 'restore-test-owners', 'keys-safe', 'api-tokens', 'parallel'],
   4: ['move', 'incremental', 'maintenance'],
   5: ['emergency', 'runbook', 'cleanup', 'domains', 'launch', 'append-only', 'sftp-layouts', 'capture-failures', 'self-heal'],
@@ -11,7 +11,7 @@ export const LINUX_SHARDS = Object.freeze({
 export const BROWSER_SHARDS = Object.freeze({
   1: ['browser', 'design', 'status-pages', 'map', 'hardening', 'self-heal', 'copies', 'nas', 'rebrand', 'zip', 'brand', 'podman', 'map-groups', 'map-fit', 'map-toolbar', 'app-notes'],
   2: ['backup-defaults', 'theme', 'storage', 'reports', 'connections', 'auth', 'safe-edit', 'rtl-names', 'notifications', 'pagination', 'maintenance', 'maintenance-html', 'dashboard', 'site-setup'],
-  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'clients-drives', 'updates', 'launch', 'servers', 'api-tokens', 'map-down', 'locked-app'],
+  3: ['self-backup', 'cleanup', 'keys-safe', 'restore-check', 'layout', 'login-typing', 'restore-tests', 'clients-drives', 'updates', 'launch', 'servers', 'api-tokens', 'map-down', 'locked-app', 'mount-choices'],
   4: ['storage-report', 'mobile', 'domains', 'backup-coverage', 'jobs-sqlite', 'recovery-guide', 'dumps', 'recovery', 'calendar', 'a11y', 'incremental', 'performance', 'jobs-lanes', 'large-install', 'map-find'],
 });
 export const BROWSER_NOT_IN_CI = Object.freeze([]);

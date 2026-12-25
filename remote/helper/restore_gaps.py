@@ -4,6 +4,8 @@ from .common import (
     NOFOLLOW, SHARED_SYSTEM_FOLDERS, docker, inspect)
 from .paths import (
     SITE_PATH, classify_source, lexical, protected_content, protected_mount, protected_path, within)
+from .folders import (
+    Undecided, quiet_folders, whole_folders)
 from .net import (
     CERT_NAME, LETSENCRYPT)
 from .discovery import (
@@ -35,6 +37,8 @@ class RestoreGapScan:
         self.cfg=cfg;self.containers=containers;self.files=0;self.complete=True;self.findings={}
         self.folders=gap_folders(cfg,containers);self.names=gap_names(containers)
         self.included=set(cfg.get('composeFiles',[])+cfg.get('configFiles',[]))
+        self.chosen=whole_folders(cfg);self.quiet=quiet_folders(cfg)
+    def untouched(self,path):return any(within(lexical(path),folder) for folder in self.quiet)
     def entries(self,directory,scanned=()):
         try:
             if os.path.islink(directory):
@@ -45,6 +49,7 @@ class RestoreGapScan:
         except OSError:self.complete=False;return []
         return [os.path.join(directory,name) for name in names]
     def read(self,path):
+        if self.untouched(path):return None
         try:info=os.lstat(path)
         except OSError:return None
         if stat.S_ISLNK(info.st_mode):
@@ -66,7 +71,7 @@ class RestoreGapScan:
         key=hashlib.sha256('\0'.join((kind,path,matched)).encode()).hexdigest()
         if key in self.findings:return
         if len(self.findings)>=GAP_FINDINGS:self.complete=False;return
-        paths=list(include);includable=bool(paths) and all(gap_includable(p) for p in paths)
+        paths=list(include);includable=bool(paths) and all(not self.untouched(p) and gap_includable(p) for p in paths)
         finding={'key':key,'kind':kind,'path':path,'matched':matched,'includable':includable,
             'included':bool(paths) and all(p in self.included for p in paths),'message':message}
         if includable:finding['includePaths']=paths
@@ -191,13 +196,17 @@ def docker_object_gaps(scan):
             if m.get('Type')!='volume' or re.fullmatch(r'[0-9a-f]{64}',volume):continue
             if not DOCKER_NAME.fullmatch(volume):scan.complete=False;continue
             owner=docker_object_project(scan,'volume',volume)
-            if owner is not None and owner!=project:scan.add('external-volume',volume,app,'The app uses the Docker volume %s, which it does not create itself; backups copy its data, but the new server needs the volume created before the app starts.'%volume)
+            if owner is not None and owner!=project and m.get('Source') in scan.chosen:scan.add('external-volume',volume,app,'The app uses the Docker volume %s, which it does not create itself; backups leave out its data, and the new server needs the volume created before the app starts.'%volume)
+            elif owner is not None and owner!=project:scan.add('external-volume',volume,app,'The app uses the Docker volume %s, which it does not create itself; backups copy its data, but the new server needs the volume created before the app starts.'%volume)
 def bind_gaps(scan):
     for c in scan.containers:
         roots=[lexical(root) for root in project_roots(c)]
         if not roots:continue
         for m in c.get('Mounts') or []:
-            source=lexical(m.get('Source') or '')
+            source=lexical(m.get('Source') or '');choice=scan.chosen.get(m.get('Source'))
+            if choice and (m.get('Type')!='bind' or choice['mode']!='external' or isinstance(choice,Undecided)):continue
+            if choice:
+                scan.add('bind-outside',source,app_name(c),"The app's folder %s is external storage that backups do not copy; connect it at the same path before the app starts on a new server."%source);continue
             if m.get('Type')!='bind' or not source.startswith('/') or protected_mount(source):continue
             if any(within(source,folder) for folder in GAP_SKIPPED_TREES+tuple(roots)):continue
             scan.add('bind-outside',source,app_name(c),"The app's folder %s is outside its project folder; backups copy it and a restore puts it back at the same path."%source)

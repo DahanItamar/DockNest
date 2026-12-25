@@ -3,7 +3,9 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     NOFOLLOW, emit, inspect)
 from .paths import (
-    protected_mount)
+    lexical, protected_mount)
+from .folders import (
+    network_mounts, quiet_folders, settle_folders, whole_folders)
 # </build:header>
 KEY_RULE_ID=re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 KEY_NAME=re.compile(r'[A-Za-z_][A-Za-z0-9_.]{0,127}')
@@ -150,7 +152,7 @@ def key_sources(cfg):
         if path not in seen:seen.add(path);result.append((path,inc,env))
     return result
 
-def mount_key_files(rules,containers,skip):
+def mount_key_files(rules,containers,skip,folders=(),quiet=()):
     targets=[rule['path' if rule['kind']=='file' else 'file'] for rule in rules if rule['kind']!='env']
     found=[];seen=set(skip)
     def add(path,i,j,env):
@@ -158,7 +160,7 @@ def mount_key_files(rules,containers,skip):
     for i,c in enumerate(containers):
         for j,m in enumerate(c.get('Mounts') or []):
             source=m.get('Source') or ''
-            if not source.startswith('/') or protected_mount(source):continue
+            if not source.startswith('/') or source in folders or protected_mount(source):continue
             if os.path.isfile(source) and not os.path.islink(source):
                 if env_named(source) or any(source.endswith('/'+target) for target in targets):add(source,i,j,env_named(source))
                 continue
@@ -168,10 +170,11 @@ def mount_key_files(rules,containers,skip):
             entries=0
             for current,dirs,files in os.walk(source,followlinks=False):
                 depth=len(os.path.relpath(current,source).split(os.sep)) if current!=source else 0
-                dirs[:]=sorted(name for name in dirs if name not in ('.ssh','.gnupg') and depth<KEY_WALK_DEPTH)
+                dirs[:]=sorted(name for name in dirs if name not in ('.ssh','.gnupg') and depth<KEY_WALK_DEPTH and lexical(os.path.join(current,name)) not in quiet)
                 entries+=len(dirs)+len(files)
                 for name in sorted(files):
                     path=os.path.join(current,name)
+                    if lexical(path) in quiet:continue
                     if any(path.endswith('/'+target) for target in targets) and not os.path.islink(path):add(path,i,j,False)
                 if entries>=KEY_WALK_ENTRIES:break
     return found
@@ -199,7 +202,7 @@ def key_hits(context,cfg,containers):
         if fingerprint is None:continue
         files.append({'path':path,'fingerprint':fingerprint})
         scan_file(path,env_format,'config' if included else 'outside')
-    for path,i,j,env_format in mount_key_files(context['rules'],containers,[path for path,_,_ in sources]):
+    for path,i,j,env_format in mount_key_files(context['rules'],containers,[path for path,_,_ in sources],whole_folders(cfg),quiet_folders(cfg)+network_mounts()):
         scan_file(path,env_format,'mount',containers[i]['Mounts'][j]['Source'],container=i,mount=j)
     return hits,files
 
@@ -243,6 +246,11 @@ def restored_keys(context,expected,env_of,file_of):
         result.append({'rule':rule['id'],'location':location,'fingerprint':rule_fingerprint(context,rule,value) if value else None})
     return result
 
+def settled_key_scan(context,cfg,containers):
+    try:cfg,_=settle_folders(cfg,containers)
+    except Exception:pass
+    return key_scan(context,cfg,containers)
+
 def key_scan_operation(req):
     context=key_context(req)
     if context is None:raise ValueError('The key scan request is not valid')
@@ -250,4 +258,4 @@ def key_scan_operation(req):
     if cfg.get('kind')=='static':emit(result={'keys':[],'files':[]});return
     ids=cfg.get('containers',[])
     if not ids or not all(isinstance(x,str) and x and not x.startswith('-') for x in ids):raise ValueError('Select valid containers')
-    emit(result=key_scan(context,cfg,inspect(ids)))
+    emit(result=settled_key_scan(context,cfg,inspect(ids)))

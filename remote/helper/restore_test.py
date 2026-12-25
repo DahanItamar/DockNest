@@ -12,6 +12,8 @@ from .discovery import (
     cgroup_delegated, temporary_mounts, tmpfs_argument)
 from .paths import (
     RUNTIME_SOCKET_NOT_ATTACHED, manifest_runtime_sockets)
+from .folders import (
+    manifest_folders, place_left_out)
 from .restore import (
     MountLayoutError, chain_length, chain_paths, external_restore_plan, extract_mount, image_archives,
     mount_archive, mount_bytes, network_peers, refuse_restored_links, restore_network_plan, safe_extract, unpack_verified)
@@ -24,7 +26,7 @@ from .install import (
 from .ownership import (
     ownership_compare, ownership_detail, ownership_state, ownership_status, ownership_summary)
 from .runtime import (
-    RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_tree)
+    RuntimeRefused, chmod_folder, current_runtime, engine_load, engine_architecture, remove_rootless_data_root, resolve_runtime, restore_target, rootless_data_root, rootless_hardening_problem, runtime_is_default, translate_mount)
 # </build:header>
 RESTORE_TESTS_ROOT=pathlib.Path('/var/lib/docknest/restore-tests')
 RESTORE_ROOT=pathlib.Path('/var/lib/docker-backup-manager/restore')
@@ -387,7 +389,17 @@ def restore_test_restore(req):
     if shutil.disk_usage(root).free<mount_bytes(unpacked)+dump_bytes(manifest)+TEST_MIN_FREE:raise TestOutcome('couldnt_run','The test server ran low on disk.',checks)
     prefix='dbm-test-'+tid[:12]
     labels=['--label',TEST_LABEL+'='+tid,'--label','com.docker.compose.project=docknest-test-'+tid[:12],'--label','com.docker.compose.project.working_dir=','--label','com.docker.compose.project.config_files=']
-    definitions=[];sources={};owned=set();compared={}
+    definitions=[];sources={};owned=set();compared={};folders=manifest_folders(manifest)
+    if folders:
+        try:
+            for i,c in enumerate(containers):
+                for j,m in enumerate(c['Mounts']):
+                    if m['Source'] not in folders:extract_mount(unpacked,i,j,m,sources,data_root)
+            owned.update(place_left_out(manifest,sources,data_root))
+        except MountLayoutError as error:
+            if error.kind=='overlap':raise TestOutcome('couldnt_run','Overlapping mount paths need a reviewed offline restore.',checks)
+            raise TestOutcome('failed','A mount archive must hold exactly one entry.',checks)
+        except ValueError as error:raise backup_side(error)
     for i,c in enumerate(containers):
         name=prefix+('-'+str(i) if multi else '')
         args=['create','--name',name,'--network','none',*labels,*limit_args(memory,cpus)]
@@ -400,15 +412,15 @@ def restore_test_restore(req):
             args+=hardening_args(c,root)
         except ValueError as error:raise TestOutcome('couldnt_run',str(error),checks)
         for j,m in enumerate(c['Mounts']):
-            try:source=extract_mount(unpacked,i,j,m,sources,data_root)
+            try:source=sources[(m['Type'],m['Source'])] if m['Source'] in folders else extract_mount(unpacked,i,j,m,sources,data_root)
             except MountLayoutError as error:
                 if error.kind=='overlap':raise TestOutcome('couldnt_run','Overlapping mount paths need a reviewed offline restore.',checks)
                 raise TestOutcome('failed','A mount archive must hold exactly one entry.',checks)
             except ValueError as error:raise backup_side(error)
-            compared.setdefault(source,(mount_archive(unpacked,i,j),source.parent,m['Destination']))
+            if m['Source'] not in folders:compared.setdefault(source,(mount_archive(unpacked,i,j),source.parent,m['Destination']))
             if data_root!=root and source not in owned:
                 chmod_folder(source.parent,0o711)
-                try:translate_tree(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
+                try:translate_mount(str(source),*(translation or (manifest['idMap'],manifest['idMap'])))
                 except RuntimeRefused as error:raise TestOutcome('failed',str(error),checks)
                 owned.add(source)
             try:mount=','.join(['type=bind',mount_field('src',str(source)),mount_field('dst',m['Destination'])]+([] if m.get('RW',True) else ['readonly']))
