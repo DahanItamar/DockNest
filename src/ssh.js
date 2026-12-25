@@ -23,7 +23,7 @@ const sent=(request,options)=>options.hostFolders?{...request,hostFolders:option
 export async function withRuntime(server,request,options){
  if(identityFor(server).runtime!=='container')return options;
  const [{prepareRuntime},{sshRunner}]=await Promise.all([import('./nas/runtime-prepare.js'),import('./nas/service.js')]);
- return prepareRuntime(server,request,options,{connect,makeRunner:client=>sshRunner(client)});
+ return prepareRuntime(server,request,options,{connect,makeRunner:(client,limits)=>sshRunner(client,limits)});
 }
 export async function remote(server, request, onStage=()=>{}, onDiagnostic=()=>{}, options={}) {
  options=await withRuntime(server,request,options);

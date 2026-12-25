@@ -12,9 +12,9 @@ from .paths import (
     refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
     split_runtime_sockets, with_runtime_sockets, within)
 from .folders import (
-    Undecided, answering_storage, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
+    CAPTURE_SECONDS, PROBE_SECONDS, Undecided, answering_storage, any_left_out, copied, exclusion_records, folder_checks, folder_forms, follow_links, left_out,
     manifest_folders, mount_choices, refuse_database_folders, settle_folders, sqlite_check, sqlite_folder, uncopied_kind,
-    undecided_message, whole_folders)
+    undecided_message, wake_folders, whole_folders)
 from .keys import (
     KEY_FILE_LIMIT, key_context, key_hits, key_proof)
 from .databases import (
@@ -426,7 +426,7 @@ def preflight(cfg):
     profile=cfg.get('shutdownProfile','generic')
     if profile not in ['generic','postgres','mysql']:raise ValueError('Unsupported shutdown profile')
     if profile=='generic' and not cfg.get('cleanShutdownConfirmed'):raise ValueError('Generic shutdown requires explicit application clean-shutdown confirmation')
-    cs,cfg['_runtimeDependencies']=split_runtime_sockets(inspect(ids))
+    cs,cfg['_runtimeDependencies']=split_runtime_sockets(inspect(ids));wake_folders(cs,cfg.get('_storageWait',PROBE_SECONDS))
     selected={c['Id'] for c in cs};exclusions=mount_exclusions(cfg,cs)
     if not runtime_is_default(current_runtime()) and any(systemd_unit(c) for c in cs):raise ValueError('A container managed by a systemd unit (a quadlet) cannot be backed up yet. Its unit would have to be stopped and started by DockNest.')
     others=docker('ps','-q').decode().split()
@@ -488,7 +488,7 @@ def redis_summary(name,service):
 def readiness(cfg):
     checks=[];declared=cfg;pending=[]
     if cfg.get('kind')!='static':
-        try:cfg,pending=settle_folders(cfg,split_runtime_sockets(inspect(cfg['containers']))[0])
+        try:used=split_runtime_sockets(inspect(cfg['containers']))[0];wake_folders(used);cfg,pending=settle_folders({**cfg,'_storageWait':0},used)
         except Exception:cfg,pending=declared,[]
     def check(name,fn):
         try:
@@ -550,9 +550,9 @@ def readiness(cfg):
         if checks[-1]['message']==MAINTENANCE_NOT_SET_UP:checks[-1]['required']=False
     folders=[]
     if cfg.get('kind')!='static':
-        try:folders=mount_choices(declared,selected.get('containers') or inspect(declared['containers']),databases)
+        try:folders=mount_choices(declared,selected.get('containers') or inspect(declared['containers']),databases,left_out_only=True)
         except Exception:folders=None
-        checks+=sqlite_check(folders)
+        checks+=sqlite_check(folders);folders=folders and [{key:value for key,value in item.items() if key!='sqliteFile'} for item in folders]
     return {'ready':all(item['ok'] or item.get('required') is False for item in checks),'checks':checks,'folders':folders,'readOnly':True,'maintenanceActivationTested':False,'certificates':certificate_facts(),'restoreGaps':restore_check(cfg,selected.get('containers')),'routing':proxy_routes()}
 def key_archive_member(hit,cfg,containers):
     if hit['source']=='config':
@@ -586,8 +586,8 @@ def capture(req,output=None):
         return capture_static(req)
     inc=incremental_request(req)
     if inc is not None and not runtime_is_default(current_runtime()):raise ValueError('Backups of Podman and rootless apps are not incremental yet.')
-    cfg=req['config'];skip_refused_probes(cfg);cs=preflight(cfg);plan=backup_plan(cfg,cs)
-    probes=answering_storage(cfg)
+    cfg=req['config'];skip_refused_probes(cfg);until=time.monotonic()+CAPTURE_SECONDS;cfg['_storageWait']=CAPTURE_SECONDS;cs=preflight(cfg);cfg.pop('_storageWait',None);plan=backup_plan(cfg,cs)
+    probes=answering_storage(cfg,max(PROBE_SECONDS,round(until-time.monotonic())))
     if req.get('planFingerprint') and req['planFingerprint']!=plan['fingerprint']:raise ValueError('Backup plan changed; review configuration before capture')
     base=pathlib.Path(cfg.get('stagingRoot','/var/lib/docknest'))
     if not base.is_absolute() or '..' in base.parts:raise ValueError('Staging path must be absolute')

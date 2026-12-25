@@ -8,7 +8,7 @@ from .paths import (
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .folders import (
-    folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, quiet_folders, uncopied_kind, whole_folders)
+    folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, quiet_folders, uncopied_kind, wake_folders, whole_folders)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -240,7 +240,7 @@ def source_site_facts(cfg,tokens):
         'env':env_findings(cs,cfg.get('composeFiles',[])+cfg.get('configFiles',[]),tokens),'hardening':{**hardening_facts(cs),'seccomp':compose_seccomp_paths(project['files']) if project else []},
         'runtimeSockets':runtime_sockets(cs),**({'leftOut':left_out_facts(chosen,cs)} if chosen else {}),**run_spec_facts(cs)}
 def left_out_facts(chosen,containers):
-    table=mount_table()
+    wake_folders(containers);table=mount_table()
     return [{'source':source,'mode':item['mode'],**({'filesystem':kind} if item['mode']=='temporary' and kind else {}),**({'holds':inside} if item['mode']=='temporary' and inside else {})} for source,item in chosen.items() for kind in [uncopied_kind(source,table)] for inside in [included_inside(source,containers,table,chosen)]]
 def move_bind_sources(cs):
     return [m['Source'] for c in cs for m in c['Mounts'] if m['Type']=='bind' and not known_socket_mount(m)]

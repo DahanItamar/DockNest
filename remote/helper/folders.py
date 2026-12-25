@@ -2,6 +2,8 @@
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     HOST_FOLDERS, SAFE_NAME, docker, emit, inspect)
+from .runtime import (
+    current_runtime, host_id_map)
 from .paths import (
     LOCAL_FILESYSTEMS, PROTECTED_CONTENT, lexical, mount_exclusions, mount_table, protected_lexical, visible_mount,
     split_runtime_sockets, within)
@@ -18,11 +20,12 @@ MEMORY_FILESYSTEMS={'tmpfs','ramfs'}
 LINK_FILESYSTEMS=LOCAL_FILESYSTEMS|MEMORY_FILESYSTEMS|{'rootfs','squashfs','f2fs','jfs','bcachefs','vfat','exfat','ntfs3'}
 TEMPORARY_NAMES={'cache','caches','.cache','tmp','temp','.tmp','transcode','transcodes','transcoding'}
 PROBE_SECONDS=5
+CAPTURE_SECONDS=30
 SQLITE_ENDINGS=('.db','.db3','.sqlite','.sqlite3')
 SQLITE_DEPTH=2
 SQLITE_ENTRIES=4000
 SQLITE_SECONDS=2
-FRESH_STAT='stat -L --cached=never -c "$1" -- "$2" 2>/dev/null || exec stat -L -c "$1" -- "$2"'
+FRESH_STAT='[ -z "$3" ] || ! [ -d "$2" ] || set -- "$1" "$2/."; if stat --cached=never -c %F / >/dev/null 2>&1; then exec stat -L --cached=never -c "$1" -- "$2"; else exec stat -L -c "$1" -- "$2"; fi'
 FOLDER_MODES={'folder':0o3777,'file':0o777}
 class Undecided(dict):pass
 def use_host_folders(req):
@@ -34,16 +37,18 @@ def use_host_folders(req):
         source=item.get('source') if isinstance(item,dict) else None
         if not isinstance(source,str) or not source.startswith('/'):continue
         real=item.get('real') if isinstance(item.get('real'),str) and item['real'].startswith('/') else lexical(source)
-        found[lexical(source)]={'real':lexical(real),'probe':{'type':'timeout'} if item.get('silent') else read_probe(str(item.get('stat') or '')),
+        found[lexical(source)]={'real':lexical(real),'onDemand':any(on_demand(form,table) for form in (lexical(source),lexical(real))),'probe':{'type':'timeout'} if item.get('silent') else read_probe(str(item.get('stat') or '')),
             'mounts':[{'id':'host:'+form,'device':'','root':'/','path':form,'filesystem':kind,'readOnly':False} for form in dict.fromkeys([lexical(source),lexical(real)]) for kind in [filesystem_kind(form,table)] if kind]}
     HOST_FOLDERS=found
 def host_mounts():
     return [mount for item in HOST_FOLDERS.values() for mount in item['mounts']]
 def network_filesystem(kind):
     return kind in NETWORK_FILESYSTEMS or kind.startswith('fuse.') and kind not in LOCAL_FUSE
+def on_demand(path,table):
+    return any(m['filesystem']=='autofs' and within(path,m['path']) for m in table)
 def filesystem_kind(path,table):
     mount=visible_mount(path,table);kind=mount['filesystem'] if mount else None
-    return 'autofs' if mount and kind not in LOCAL_FILESYSTEMS and any(m['filesystem']=='autofs' and within(path,m['path']) for m in table) else kind
+    return 'autofs' if mount and kind not in LOCAL_FILESYSTEMS and on_demand(path,table) else kind
 def follow_links(value,table):
     if lexical(value) in HOST_FOLDERS:return HOST_FOLDERS[lexical(value)]['real']
     pending=[part for part in lexical(value).split('/') if part];done='';hops=0
@@ -69,6 +74,16 @@ def uncopied_kind(source,table):
     return None
 def folder_kind(source,table):
     return uncopied_kind(source,table) or filesystem_kind(follow_links(source,table),table)
+def mounts_on_demand(source,table):
+    host=HOST_FOLDERS.get(lexical(source))
+    return host['onDemand'] if host else any(on_demand(form,table) for form in folder_forms(source,table))
+def wake_folders(containers,seconds=PROBE_SECONDS):
+    try:table=mount_table()
+    except ValueError:return
+    if not any(m['filesystem']=='autofs' for m in table):return
+    sources=dict.fromkeys(m['Source'] for c in containers for m in c.get('Mounts') or [] if isinstance(m.get('Source'),str) and m['Source'].startswith('/') and lexical(m['Source']) not in HOST_FOLDERS)
+    asleep=[source for source in sources if any((visible_mount(form,table) or {}).get('filesystem')=='autofs' for form in folder_forms(source,table))]
+    if asleep and seconds:probe_folders(asleep,seconds,True)
 def whole_folders(cfg):
     return {item['source']:item for item in cfg.get('mountExclusions') or [] if isinstance(item,dict) and isinstance(item.get('source'),str) and item.get('path')==item['source'] and item.get('mode') in MOUNT_MODES}
 def quiet_folders(cfg):
@@ -96,7 +111,8 @@ def confirmation_problem(item,containers,table):
     saved=item.get('confirmed')
     if not isinstance(saved,dict) or not isinstance(saved.get('filesystem'),str) or not isinstance(saved.get('destinations'),list):return 'The choice for the folder %s is not confirmed. %s'%(source,again)
     kind=folder_kind(source,table)
-    if saved['filesystem']!=kind:return 'The folder %s changed after you chose %s for it: its storage was %s and is now %s. Check that the storage is connected. %s'%(source,MODE_WORDS[item['mode']],saved['filesystem'],kind,again)
+    same_disk=saved['filesystem']=='autofs' and kind in LOCAL_FILESYSTEMS and mounts_on_demand(source,table)
+    if saved['filesystem']!=kind and not same_disk:return 'The folder %s changed after you chose %s for it: its storage was %s and is now %s. Check that the storage is connected. %s'%(source,MODE_WORDS[item['mode']],saved['filesystem'],kind,again)
     known=[(place.get('container'),place.get('destination')) for place in saved['destinations'] if isinstance(place,dict)]
     if sorted(known,key=str)!=sorted(((place['container'],place['destination']) for place in places),key=str):return 'The folder %s changed after you chose %s for it: it is now used at another place in the app. %s'%(source,MODE_WORDS[item['mode']],again)
     return None
@@ -221,7 +237,7 @@ def sqlite_budget():
     return {'entries':SQLITE_ENTRIES,'until':time.monotonic()+SQLITE_SECONDS}
 def sqlite_inside(source,table,budget):
     if uncopied_kind(source,table):return None
-    top=follow_links(source,table);mounted={m['path'] for m in table};waiting=[(top,0)]
+    top=lexical(source) if lexical(source) in HOST_FOLDERS else follow_links(source,table);mounted={m['path'] for m in table};waiting=[(top,0)]
     if top.lower().endswith(SQLITE_ENDINGS) and sqlite_header(top):return top
     while waiting:
         folder,depth=waiting.pop(0)
@@ -236,12 +252,18 @@ def sqlite_inside(source,table,budget):
                     elif entry.name.lower().endswith(SQLITE_ENDINGS) and sqlite_header(place):return place
         except OSError:continue
     return None
+def sqlite_files(sources,table):
+    total=sqlite_budget();found={}
+    for index,source in enumerate(sources):
+        share=len(sources)-index;now=time.monotonic();entries=total['entries']//share;budget={'entries':entries,'until':now+(total['until']-now)/share}
+        found[source]=sqlite_inside(source,table,budget);total['entries']-=entries-max(0,budget['entries'])
+    return {source:filename for source,filename in found.items() if filename}
 def sqlite_check(folders):
-    found=[item['sqliteFile'] for item in folders or [] if item['choice'] in MOUNT_MODES and item.get('sqliteFile')]
-    return [{'name':'SQLite databases in left-out folders','ok':False,'required':False,'message':'Backups do not hold %s, because the folder is left out. If the app needs it, choose Include for that folder.'%', '.join(found)}] if found else []
-def mount_choices(cfg,containers,databases=None):
+    found=[item['source'] for item in folders or [] if item['choice'] in MOUNT_MODES and item.get('sqliteFile')]
+    return [{'name':'SQLite databases in left-out folders','ok':False,'required':False,'message':'Backups do not hold the SQLite database in %s, because the folder is left out. If the app needs it, choose Include for that folder.'%', '.join(found)}] if found else []
+def mount_choices(cfg,containers,databases=None,left_out_only=False):
     if cfg.get('kind')=='static':return []
-    containers,_=split_runtime_sockets(containers);table=mount_table();chosen=whole_folders(cfg);result={};budget=sqlite_budget()
+    containers,_=split_runtime_sockets(containers);table=mount_table();chosen=whole_folders(cfg);result={};looked={True:[],False:[]}
     databases=database_containers(cfg,containers)|set(databases or ())
     for c in containers:
         for m in c.get('Mounts') or []:
@@ -258,16 +280,18 @@ def mount_choices(cfg,containers,databases=None):
                 'choice':item['mode'] if item else None if uncopied or options else 'include','suggestedChoice':suggestion,
                 'canInclude':not uncopied and not options,'canExclude':reason is None,'reason':reason,
                 'foldersInside':included_inside(source,containers,table,()),
-                **({'sqliteFile':found} if (found:=None if reason or uncopied else sqlite_inside(source,table,budget)) else {}),
                 'excludedInside':sorted(i['path'] for i in cfg.get('mountExclusions') or [] if i.get('source')==source and i.get('path')!=source),
-                'changed':changed,'confirm':folder_confirmation(source,containers,table)}
+                'changed':changed,'confirm':{**folder_confirmation(source,containers,table),**({'filesystem':item['confirmed']['filesystem']} if item and not changed else {})}}
+            if not reason and not uncopied:looked[item is not None].append(source)
+    for sources in (looked[True],[] if left_out_only else looked[False]):
+        for source,filename in sqlite_files(sources,table).items():result[source]['sqliteFile']=filename
     return list(result.values())
 def list_folders(req):
     names=req.get('containers')
     if not isinstance(names,list) or not 1<=len(names)<=30 or not all(isinstance(name,str) and SAFE_NAME.fullmatch(name) for name in names):raise ValueError('Name 1 to 30 containers.')
     try:containers=inspect(list(dict.fromkeys(names)))
     except subprocess.CalledProcessError:raise ValueError('A container was not found on this server. Scan again.')
-    cfg=dict(req.get('config') or {});managers=stack_managers(manager_containers()) if any(project_folders(c) for c in containers) else []
+    wake_folders(split_runtime_sockets(containers)[0]);cfg=dict(req.get('config') or {});managers=stack_managers(manager_containers()) if any(project_folders(c) for c in containers) else []
     for c in containers:
         found=configuration_paths(c,managers)
         for key in ('composeFiles','configFiles'):cfg[key]=list(dict.fromkeys([*(cfg.get(key) or []),*(found.get(key) or [])]))
@@ -277,11 +301,11 @@ def read_probe(text):
     if not match:return None
     kind={'directory':'folder','regular file':'file','regular empty file':'file'}.get(match[1],'other')
     return {'type':kind,'uid':int(match[2]),'gid':int(match[3]),'mode':int(match[4],8)&FOLDER_MODES.get(kind,0o777)}
-def probe_folders(paths,seconds=PROBE_SECONDS):
+def probe_folders(paths,seconds=PROBE_SECONDS,wake=False):
     found={};started={}
     for path in dict.fromkeys(str(path) for path in paths):
         if lexical(path) in HOST_FOLDERS:found[path]=HOST_FOLDERS[lexical(path)]['probe'];continue
-        try:started[path]=subprocess.Popen(['sh','-c',FRESH_STAT,'probe','%F|%u|%g|%a',path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'},start_new_session=True)
+        try:started[path]=subprocess.Popen(['sh','-c',FRESH_STAT,'probe','%F|%u|%g|%a',path,'wake' if wake else ''],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'},start_new_session=True)
         except OSError:found[path]=None
     until=time.monotonic()+seconds
     for path,process in started.items():
@@ -299,13 +323,13 @@ def storage_problem(item,found,table):
     if found is None and (item['mode']=='external' or network_filesystem(folder_kind(source,table) or '')):return 'The folder %s cannot be opened on this server, so the app could not start again after a backup. Check that its storage is connected, then try again.'%source
     if kind=='other' and item['mode']=='temporary':return '%s is not a folder or a file, so it cannot be Temporary data. Choose External storage for it.'%source
     return None
-def left_out_storage(cfg):
+def left_out_storage(cfg,seconds=PROBE_SECONDS):
     chosen=whole_folders(cfg)
     if not chosen:return {},[]
-    table=mount_table();found=probe_folders(chosen)
+    table=mount_table();found=probe_folders(chosen,seconds)
     return found,[problem for source,item in chosen.items() for problem in [storage_problem(item,found[source],table)] if problem]
-def answering_storage(cfg):
-    found,problems=left_out_storage(cfg)
+def answering_storage(cfg,seconds=PROBE_SECONDS):
+    found,problems=left_out_storage(cfg,seconds)
     if problems:raise ValueError(' '.join(problems))
     return found
 def default_folder(source,containers):
@@ -313,6 +337,13 @@ def default_folder(source,containers):
     match=re.fullmatch(r'(\d{1,9})(?::(\d{1,9}))?',next(iter(users),'0')) if len(users)<=1 else None
     if match:return {'type':'folder','uid':int(match[1]),'gid':int(match[2] or 0),'mode':0o755}
     return {'type':'folder','uid':0,'gid':0,'mode':0o755 if users=={'root'} else 0o1777}
+def mapped_owner(folder,recorded):
+    if not current_runtime().rootless:return folder
+    ids=host_id_map(current_runtime());owner={}
+    for kind in ('uid','gid'):
+        start,count=ids['sub'+kind];value=folder[kind] if recorded else start+folder[kind]-1 if folder[kind] else ids[kind]
+        owner[kind]=value if start<=value<start+count else ids[kind]
+    return {**folder,**owner}
 def exclusion_records(cfg,containers=None,probes=None):
     chosen=whole_folders(cfg)
     if not chosen:return cfg.get('mountExclusions',[])
@@ -325,7 +356,7 @@ def exclusion_records(cfg,containers=None,probes=None):
             if mount['Type']=='volume':record['name']=mount['Name']
             found=(probe_folders(chosen) if probes is None else probes).get(item['source'])
             if found and found['type'] not in FOLDER_MODES:found=None
-            if item['mode']=='temporary':record['folder']=found or default_folder(item['source'],containers)
+            if item['mode']=='temporary':record['folder']=mapped_owner(found or default_folder(item['source'],containers),bool(found))
             elif found:record['folder']={'type':found['type']}
         records.append(record)
     return records
