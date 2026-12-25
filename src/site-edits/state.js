@@ -93,7 +93,7 @@ export const SAY = Object.freeze({
   rollbackMounted: 'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then press Try again. The app stays behind the maintenance page.',
   rollbackMoved: 'The data folder is not on the same storage as before, so the previous version was not put back. Unmount the disk that covers it, or mount its own disk again, then press Try again.',
   rollbackSilent: 'Storage of this app does not answer or cannot be opened, so the previous version was not started. Check its connection, or unmount it on the server if it is gone, then press Try again.',
-  rollbackBlocked: 'The new version put a folder where a file or link was, and a left-out folder belongs in it, so the previous version was not put back. Move it away on the server, then press Try again.',
+  rollbackBlocked: 'The new version changed folders or links around a left-out folder, so the previous version was not put back. Move the folder named below away on the server, then press Try again.',
   dataCopySpace: 'Not enough free disk space for the safety copy. Nothing was changed.',
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',

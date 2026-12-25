@@ -593,7 +593,7 @@ test('other storage inside the data: a change stops with nothing changed, a roll
   assert.equal(edit(editId).reason, 'A folder this app uses does not exist, so the app was not started again. Connect its storage, or create an empty folder there, then press Try again. Folder: /srv/shop/media.');
   answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_BLOCKED', dataCopy: true, folders: ['/srv/shop/data/library'] });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
-  assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The new version put a folder where a file or link was, .* then press Try again\. Folder: \/srv\/shop\/data\/library\.$/);
+  assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The new version changed folders or links around a left-out folder, .* then press Try again\. Folder: \/srv\/shop\/data\/library\.$/);
   answers['edit-rollback'] = () => ({ ok: true, dataCopy: true, dataRestored: true }); answers['edit-poll'] = () => ({ state: 'healthy' });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
   await drive(20);
