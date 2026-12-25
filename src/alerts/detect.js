@@ -171,8 +171,9 @@ function detectEdits(since) {
     let detail = {}; try { detail = JSON.parse(row.detail || '{}'); } catch {  }
     const info = db.prepare('SELECT s.id AS site_id,s.name AS site,v.id AS server_id,v.name AS server FROM sites s JOIN servers v ON v.id=s.server_id WHERE s.id=?').get(row.target ?? '');
     if (!info) continue;
+    if (detail.code === 'restored' && db.prepare("SELECT 1 FROM audit_events WHERE action='site.edit.needs_attention' AND target=? AND json_extract(detail,'$.edit')=? AND json_extract(detail,'$.code')='restored' AND rowid<(SELECT rowid FROM audit_events WHERE id=?)").get(row.target, detail.edit, row.id)) continue;
     const jobId = typeof detail.edit === 'string' ? db.prepare('SELECT job_id FROM site_edits WHERE id=?').get(detail.edit)?.job_id : undefined;
-    count += emit({ type: EDIT_EVENTS[row.action], key: `occ:edit:${row.id}`, at: row.created_at, jobId, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server });
+    count += emit({ type: EDIT_EVENTS[row.action], key: `occ:edit:${row.id}`, at: row.created_at, jobId, code: detail.code, siteId: info.site_id, serverId: info.server_id, timeZone: zoneFor(info.site_id), siteName: info.site, serverName: info.server });
   }
   return { count, at: last };
 }

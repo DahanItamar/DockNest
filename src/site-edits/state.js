@@ -82,10 +82,20 @@ export const SAY = Object.freeze({
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',
   finishFailed: 'The maintenance page could not be turned off.',
+  uncheckedWrite: 'DockNest could not check whether the change was written.',
+  uncheckedHealth: 'The server could not be reached. The health check could not finish.',
+  healthStopped: 'The health check could not finish.',
+  changeUnchecked: 'The change was made, but DockNest could not check that it is healthy. The app stays behind the maintenance page.',
+  previousUnchecked: 'The previous version was put back, but DockNest could not check that it is healthy. The app stays behind the maintenance page.',
+  cleanupFailed: 'The change was not made, but DockNest could not finish cleaning up. The app may be stopped and the maintenance page may still be up.',
+  restoreCleanupFailed: 'The backup was restored, but DockNest could not finish cleaning up. It tries again by itself. The maintenance page stays up.',
   cancelled: 'The change was cancelled before anything was written.',
   restoredBackup: 'The backup from before the change was restored through the normal restore. Check the app, then turn off its maintenance page.',
   siteGone: 'This app was removed from active apps.',
 });
+
+export const interruptedChange = reason => [SAY.restartedUndone, SAY.unreachableUndone, SAY.uncheckedHealth, SAY.healthStopped].includes(reason);
+export const finishProblem = progress => (progress.restoredBackup ? ['restored', SAY.restoreCleanupFailed] : progress.outcome === 'applied' ? ['live', SAY.finishFailed] : progress.outcome === 'rolled_back' ? ['undone', SAY.finishFailed] : ['unchanged', SAY.cleanupFailed]);
 
 export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = [], imageChanged = false, undoOf = null }) {
   const record = { tabs: [...new Set(tabs)].filter(tab => TABS.includes(tab)), changed: changed.filter(path => FIELD.test(path)).slice(0, 200), env: { added: [...(envChanged.added ?? [])], replaced: [...(envChanged.replaced ?? [])], removed: [...(envChanged.removed ?? [])] }, files: hashes.map(({ path, before, after }) => ({ path: String(path).slice(0, 512), before, after })), imageChanged: !!imageChanged, ...(typeof undoOf === 'string' && /^[0-9a-f-]{36}$/.test(undoOf) ? { undoOf } : {}) };

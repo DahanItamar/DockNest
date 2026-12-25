@@ -751,3 +751,79 @@ test('a single-container site: environment file "container" and containerChanges
   const compose = site('compose');
   assert.equal((await review(compose.siteId, { containerChanges: { image: 'x:1' } })).body.code, 'NOT_EDITABLE');
 });
+
+test('alerts say what really happened to a change: the state of the app, the maintenance page and what to do', async t => {
+  const { detectJobsAndMoves } = await import('../src/alerts/detect.js'), store = await import('../src/alerts/store.js');
+  const credential = store.createCredential({ kind: 'telegram', name: 'Fixture', config: { token: '123456789:' + 'A'.repeat(35) } }, 'test');
+  const channel = store.createChannel({ kind: 'telegram', name: 'Fixture', credentialId: credential.id, config: { chatId: '-1001234567890' } }, 'test');
+  store.createRule({ channelId: channel.id, sourceKind: 'docknest', events: ['edit.needs_you', 'edit.rolled_back'] }, 'test');
+  const applied = () => ({ ok: true, startedAt: now / 1000, dataCopy: true, dataBytes: 1024 }), down = () => { throw transportError(); }, unhealthy = () => ({ state: 'unhealthy' }), rolled = () => ops().includes('edit-rollback');
+  const cases = [
+    { label: 'live', state: 'needs_attention', answers: { 'edit-finish': down }, says: [/change passed its health check/, /maintenance page could not be turned off afterwards/, /app or the server may have stopped answering/, /press Try again/], never: /previous version|healthy|could not be put back/, reason: 'The maintenance page could not be turned off.' },
+    { label: 'retained', state: 'needs_attention', answers: { 'edit-finish': () => ({ ok: false, code: 'MAINTENANCE_FAILED' }) }, says: [/change passed its health check/, /maintenance page could not be turned off afterwards/, /app or the server may have stopped answering/, /press Try again/], never: /previous version|healthy|could not be put back/ },
+    { label: 'undone', state: 'needs_attention', answers: { 'edit-poll': () => (rolled() ? { state: 'healthy' } : unhealthy()), 'edit-finish': down }, says: [/previous version is back and passed its health check/, /maintenance page could not be turned off afterwards/, /app or the server may have stopped answering/, /press Try again/], never: /could not be put back|healthy/ },
+    { label: 'untouched', state: 'needs_attention', answers: { 'edit-apply': () => ({ ok: false, code: 'DATA_COPY_SPACE' }), 'edit-finish': down }, says: [/change was not made/, /app may be stopped/, /maintenance page may still be up/, /press Try again/], never: /previous version|Nothing was changed/, reason: 'The change was not made, but DockNest could not finish cleaning up. The app may be stopped and the maintenance page may still be up.' },
+    { label: 'moved', state: 'needs_attention', answers: { 'edit-apply': () => ({ ok: false, code: 'FILE_CHANGED' }), 'edit-finish': () => ({ ok: false, code: 'APPLY_FAILED' }) }, says: [/change was not made/, /app may be stopped/, /maintenance page may still be up/], never: /previous version|Nothing was changed/ },
+    { label: 'dropped', state: 'needs_attention', answers: { 'edit-apply': down, 'edit-status': () => ({ ok: true, files: 'original' }), 'edit-finish': down }, says: [/change was not made/, /app may be stopped/, /maintenance page may still be up/], never: /previous version|Nothing was changed/ },
+    { label: 'unchecked', state: 'needs_attention', answers: { 'edit-apply': down, 'edit-status': down }, says: [/could not check whether the change was written/, /maintenance page may still be up/, /press Try again/], never: /previous version/ },
+    { label: 'sick', state: 'needs_attention', answers: { 'edit-poll': unhealthy }, says: [/previous version was put back/, /did not pass its health check/, /stays behind the maintenance page/, /restore the backup/], never: /could not (?:be )?put/ },
+    { label: 'silent', state: 'needs_attention', answers: { 'edit-poll': () => { if (rolled()) throw transportError(); return unhealthy(); } }, says: [/previous version was put back/, /could not check that it is healthy/, /Check the server/, /press Try again/], never: /did not pass|could not (?:be )?put/, reason: 'The previous version was put back, but DockNest could not check that it is healthy. The app stays behind the maintenance page.' },
+    { label: 'crashed', state: 'needs_attention', noServer: () => edit(current).progress.phase === 'check_health', answers: {}, says: [/change was made/, /could not check that it is healthy/, /Try again to put the previous version back/], never: /could not be put back/, reason: 'The change was made, but DockNest could not check that it is healthy. The app stays behind the maintenance page.', retried: 'The health check could not finish.' },
+    { label: 'crashed-back', state: 'needs_attention', noServer: () => rolled(), answers: { 'edit-poll': () => (rolled() ? { state: 'waiting' } : unhealthy()) }, says: [/previous version was put back/, /could not check that it is healthy/], never: /did not pass|could not (?:be )?put/, reason: 'The previous version was put back, but DockNest could not check that it is healthy. The app stays behind the maintenance page.' },
+    { label: 'gone', state: 'needs_attention', answers: { 'edit-poll': unhealthy, 'edit-rollback': down }, says: [/server did not answer/, /could not put the previous version back/, /press Try again/] },
+    { label: 'stuck', state: 'needs_attention', answers: { 'edit-poll': unhealthy, 'edit-rollback': () => ({ ok: false, code: 'ROLLBACK_FAILED' }) }, says: [/previous version could not be put back/, /stays behind the maintenance page/, /restore the backup/] },
+    { label: 'restored', state: 'needs_attention', restore: true, answers: { 'edit-poll': unhealthy, 'edit-rollback': () => ({ ok: false, code: 'ROLLBACK_FAILED' }), 'edit-finish': down }, says: [/backup from before the change was restored/, /maintenance page stays up/, /tries again by itself/], never: /previous version|press Try again/ },
+    { label: 'broken', state: 'needs_attention', noServer: () => true, then: { state: 'healthy' }, answers: {}, says: [/change passed its health check/, /press Try again/], never: /previous version|healthy/, reason: 'The maintenance page could not be turned off.' },
+    { label: 'lost', state: 'done', answers: { 'edit-apply': down }, says: [/could not confirm/, /previous version/], never: /did not come up|restarted/ },
+    { label: 'failed', state: 'done', answers: { 'edit-poll': () => (rolled() ? { state: 'healthy' } : unhealthy()) }, says: [/did not come up/, /previous version/] },
+  ];
+  let current;
+  const check = async item => {
+    const { siteId } = site('edit-' + item.label);
+    calls = []; answers = { 'edit-apply': applied, ...item.answers };
+    db.prepare("INSERT INTO settings VALUES('alerts_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(Object.fromEntries(['jobs', 'moves', 'tests', 'testCleanups', 'copies', 'edits', 'launches', 'missed', 'reconnects', 'restores', 'storage', 'protection', 'maintenance'].map(key => [key, new Date(Date.now() - 1).toISOString()]))));
+    db.exec('DELETE FROM alert_outbox; DELETE FROM notifications');
+    const editId = await apply(siteId);
+    current = editId;
+    const pollAnswer = answers['edit-poll'] ?? (() => item.then ?? { state: 'waiting' });
+    if (item.noServer) answers['edit-poll'] = () => { if (item.noServer()) db.prepare("UPDATE jobs SET details=json_remove(details,'$.allowedRoots') WHERE json_extract(details,'$.editId')=?").run(editId); return pollAnswer(); };
+    for (let round = 0; round < 40 && edit(editId).state !== item.state; round++) { await drive(4); now += 200_000; }
+    assert.equal(edit(editId).state, item.state, `${item.label}: ${JSON.stringify(edit(editId))}`);
+    if (item.reason) assert.equal(edit(editId).reason, item.reason);
+    if (item.restore) {
+      detectJobsAndMoves(); db.exec('DELETE FROM alert_outbox; DELETE FROM notifications');
+      assert.equal((await admin('POST', `/site-edits/${editId}/restore-backup`, {})).status, 202);
+      for (let round = 0; round < 40 && !(edit(editId).progress.restoredBackup && edit(editId).state === item.state); round++) { await drive(1); now += 200_000; }
+      assert.ok(edit(editId).progress.restoredBackup, item.label);
+      assert.equal(edit(editId).reason, 'The backup was restored, but DockNest could not finish cleaning up. It tries again by itself. The maintenance page stays up.');
+      assert.equal(se.loadSteps(editId).find(step => step.step === 'finish').detail, edit(editId).reason);
+    }
+    detectJobsAndMoves();
+    const rows = db.prepare('SELECT message,payload FROM alert_outbox').all(); assert.equal(rows.length, 1, item.label);
+    const payload = JSON.parse(rows[0].payload), note = db.prepare('SELECT title,body FROM notifications').get();
+    for (const text of [rows[0].message, payload.reason]) { for (const says of item.says) assert.match(text, says, item.label); if (item.never) assert.doesNotMatch(text, item.never, item.label); }
+    assert.ok(note, item.label); if (item.never) assert.doesNotMatch(note.body, item.never, item.label);
+    if (item.restore) {
+      const failures = () => db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='site.edit.needs_attention' AND target=?").get(siteId).n, before = failures();
+      for (let round = 0; round < 80 && failures() < before + 2; round++) { await drive(1); now += 200_000; }
+      assert.equal(failures(), before + 2, 'DockNest keeps trying'); detectJobsAndMoves();
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM alert_outbox').get().n, 1, 'its own tries do not alert again');
+      delete answers['edit-finish'];
+      for (let round = 0; round < 40 && edit(editId).result === null; round++) { await drive(1); now += 200_000; }
+      assert.equal(edit(editId).result, 'failed'); assert.equal(edit(editId).reason, 'The backup from before the change was restored through the normal restore. Check the app, then turn off its maintenance page.');
+    }
+    if (item.retried) {
+      db.exec('DELETE FROM alert_outbox'); answers = {};
+      db.prepare("UPDATE jobs SET details=json_set(details,'$.allowedRoots',json(?)) WHERE json_extract(details,'$.editId')=?").run(JSON.stringify(calls.find(call => call.operation === 'edit-apply').allowedRoots), editId);
+      assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
+      for (let round = 0; round < 40 && edit(editId).result === null; round++) { await drive(4); now += 200_000; }
+      assert.equal(edit(editId).result, 'rolled_back'); assert.equal(edit(editId).reason, item.retried); assert.equal(edit(editId).failed_step, 'check_health'); detectJobsAndMoves();
+      const [{ message }] = db.prepare('SELECT message FROM alert_outbox').all(); assert.match(message, /could not confirm/); assert.doesNotMatch(message, /did not come up/);
+    }
+  };
+  for (const item of cases) {
+    await t.test(item.label, () => check(item));
+    db.exec("UPDATE site_edits SET result='failed',state='done' WHERE result IS NULL; UPDATE jobs SET status='completed' WHERE status IN ('edit_queued','edit_waiting')");
+  }
+  answers = {};
+});
