@@ -2,9 +2,7 @@ import collections,contextlib,hashlib,io,json,os,pathlib,posixpath,shutil,stat,s
 from unittest.mock import Mock,patch
 import helper_path
 import helper
-import test_incremental,test_moves,test_restore_tests
-try:import test_move_cleanup
-except ImportError:test_move_cleanup=None
+import test_incremental,test_move_cleanup,test_moves,test_restore_tests
 
 ROOT_LINE='1 0 8:1 / / rw - ext4 /dev/sda1 rw'
 NFS_LINE='2 1 0:50 / %s rw - nfs4 storage:/export rw'
@@ -203,23 +201,36 @@ class ChangedFolderTests(Harness):
 
 class HostFolderTests(unittest.TestCase):
     def tearDown(self):helper.use_host_folders({})
+    def inside(self,text):
+        real=pathlib.Path.read_bytes
+        return patch.object(pathlib.Path,'read_bytes',lambda path:text.encode() if path.name=='mountinfo' else real(path))
     def test_a_folder_outside_the_helper_runtime_is_described_by_the_server(self):
         inside='1 0 0:30 / / rw - overlay overlay rw\n2 1 8:1 /apps /srv/app rw - ext4 /dev/sda1 rw'
         given={'mountinfo':'\n'.join([ROOT_LINE,nfs('/data/media'),NFS_LINE.replace('2 1','3 1')%'/mnt/dead']),'folders':[{'source':'/mnt/media','real':'/data/media','stat':'directory|33|44|2775'},{'source':'/mnt/dead','silent':True},{'source':'../x'},None]}
-        real=pathlib.Path.read_text
-        with patch.object(pathlib.Path,'read_text',lambda self,*a,**k:inside if self.name=='mountinfo' else real(self,*a,**k)),patch('helper.subprocess.Popen',side_effect=Touched):
+        with self.inside(inside),patch('helper.subprocess.Popen',side_effect=Touched):
             self.assertEqual(len(helper.mount_table()),2);helper.use_host_folders({'hostFolders':given});mounts=helper.mount_table()
             self.assertEqual([helper.folder_kind(path,mounts) for path in ('/mnt/media','/mnt/dead','/srv/app')],['nfs4','nfs4','ext4'])
             self.assertEqual(helper.folder_forms('/mnt/media',mounts),['/mnt/media','/data/media'])
             self.assertEqual(helper.probe_folders(['/mnt/media','/mnt/dead']),{'/mnt/media':{'type':'folder','uid':33,'gid':44,'mode':0o2775},'/mnt/dead':{'type':'timeout'}})
             helper.use_host_folders({});self.assertEqual(len(helper.mount_table()),2)
             with self.assertRaises(ValueError):helper.use_host_folders({'hostFolders':{'mountinfo':'','folders':[]}})
+    def test_unusual_spaces_in_a_mount_path_do_not_shift_the_fields(self):
+        for path in ('/mnt/a\u00a0b','/mnt/a\u2028b','/mnt/a\x0bb','/mnt/a\u3000b'):
+            with self.subTest(path=path),self.inside('\n'.join([ROOT_LINE,nfs(path)])):
+                helper.use_host_folders({});self.assertEqual([(m['path'],m['filesystem'],m['parent']) for m in helper.mount_table()],[('/','ext4','0'),(path,'nfs4','1')])
+                self.assertEqual([(m['path'],m['id'],m['parent']) for m in helper.mount_details()],[('/','1','0'),(path,'2','1')])
+                helper.use_host_folders({'hostFolders':{'mountinfo':'\n'.join([ROOT_LINE,nfs(path)]),'folders':[{'source':path,'real':path,'stat':'directory|0|0|755'}]}});self.assertEqual(helper.folder_kind(path,helper.mount_table()),'nfs4')
+    def test_storage_the_server_describes_keeps_old_data_on_it(self):
+        with self.inside(ROOT_LINE):
+            self.assertTrue(helper.local_only('/mnt/media/films',helper.mount_table()))
+            helper.use_host_folders({'hostFolders':{'mountinfo':'\n'.join([ROOT_LINE,nfs()]),'folders':[{'source':'/mnt/media','real':'/mnt/media','silent':True}]}});mounts=helper.mount_table()
+            self.assertFalse(helper.local_only('/mnt/media/films',mounts));self.assertEqual(helper.mounts_at('/mnt',mounts),['/mnt/media'])
 
     def test_the_first_choice_on_a_nas_is_not_called_changed_by_the_next_backup(self):
-        inside='1 0 0:30 / / rw - overlay overlay rw\n2 1 0:50 / /mnt/tank/media rw - nfs4 n:/x rw';films=volume('films','/films');real=pathlib.Path.read_text
+        inside='1 0 0:30 / / rw - overlay overlay rw\n2 1 0:50 / /mnt/tank/media rw - nfs4 n:/x rw';films=volume('films','/films')
         host='\n'.join([ROOT_LINE,'4 1 0:40 / /mnt/tank/media rw - autofs a rw','5 4 0:50 / /mnt/tank/media rw - nfs4 n:/x rw'])
         web=container('web',[('/mnt/tank/media','/media')]);web['Mounts'].append(films);sources=['/mnt/tank/media',films['Source']]
-        with patch.object(pathlib.Path,'read_text',lambda self,*a,**k:inside if self.name=='mountinfo' else real(self,*a,**k)),patch('helper.os.readlink',side_effect=OSError),patch('helper.docker',return_value=b'[{"Driver":"local","Options":null}]'),patch('helper.inspect',return_value=[web]),patch('helper.emit') as emit,patch('helper.configuration_paths',return_value={}):
+        with self.inside(inside),patch('helper.os.readlink',side_effect=OSError),patch('helper.docker',return_value=b'[{"Driver":"local","Options":null}]'),patch('helper.inspect',return_value=[web]),patch('helper.emit') as emit,patch('helper.configuration_paths',return_value={}):
             facts={'hostFolders':{'mountinfo':host,'folders':[{'source':source,'real':source,'stat':'directory|0|0|755'} for source in sources]}}
             helper.use_host_folders(facts);helper.list_folders({'containers':['web']});rows={row['source']:row for row in emit.call_args.kwargs['result']['folders']}
             self.assertEqual([rows[source]['filesystem'] for source in sources],['autofs','ext4'])
@@ -284,6 +295,12 @@ class StackedMountTests(Harness):
     def test_a_table_without_mount_parents_uses_the_last_of_the_deepest_mounts(self):
         plain=[{k:v for k,v in m.items() if k!='parent'} for m in table(self.LOCAL,nfs('/srv/data'))]
         self.assertEqual(helper.visible_mount('/srv/data',plain)['filesystem'],'nfs4')
+    def test_old_data_is_only_local_when_the_visible_mount_is_not_used_elsewhere(self):
+        below='2 1 8:2 /below /srv/data rw - ext4 /dev/sdb1 rw';above='7 2 8:3 /above /srv/data rw - ext4 /dev/sdc1 rw'
+        for order in ((below,above),(above,below)):
+            self.assertTrue(helper.local_only('/srv/data/x',table(*order)))
+            self.assertFalse(helper.local_only('/srv/data/x',table(*order,'8 1 8:3 /above/x /export rw - ext4 /dev/sdc1 rw')))
+            self.assertFalse(helper.local_only('/srv/data/x',table(*order,'8 7 0:50 / /srv/data rw - nfs4 storage:/export rw')))
     def test_a_move_reads_the_visible_mount_of_the_new_server(self):
         details=helper.mount_details('\n'.join([ROOT_LINE,self.LOCAL,'7 2 0:50 / /srv/data ro - nfs4 storage:/export ro']))
         found=helper.covering_mount('/srv/data/x',details);self.assertEqual((found['filesystem'],'ro' in found['options']),('nfs4',True))
@@ -702,8 +719,7 @@ class OfflineRestoreTests(unittest.TestCase):
             self.assertTrue((pathlib.Path(data['path'])/'a').exists());self.assertNotIn('external',data)
             self.assertEqual(pathlib.Path(inner['path']),pathlib.Path(cache['path'])/'a'/'b');self.assertEqual([p.name for p in pathlib.Path(cache['path']).iterdir()],['a']);self.assertEqual(stat.S_IMODE(os.stat(cache['path']).st_mode),0o750)
 
-@unittest.skipUnless(test_move_cleanup,'Needs the guard for mounted and left-out data in old copies')
-class OldCopyTests(getattr(test_move_cleanup,'CleanupCase',unittest.TestCase)):
+class OldCopyTests(test_move_cleanup.CleanupCase):
     def test_a_folder_that_was_temporary_during_the_move_is_kept_after_the_choice_changed_to_include(self):
         for name in ('media','.'):
             with self.subTest(inside=name):
