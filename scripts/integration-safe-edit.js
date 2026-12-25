@@ -322,7 +322,7 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
     await assert.rejects(newer().then(next => reviewed(mounts, next)), error => { assert.equal(error.code, 'STORAGE_UNDECIDED', error.message); assert.ok(error.message.endsWith(`Folder: ${films}.`), error.message); return true; });
     assert.equal(await inspect('editmounts-web-1', '{{.Id}} {{.State.StartedAt}}'), started, 'the app was not stopped');
     const leftOut = { source: films, path: films, reason: 'QA', mode: 'external', confirmed: { filesystem: 'tmpfs', destinations: [{ container: 'editmounts-web-1', destination: '/films' }] } };
-    db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...siteInfo(mounts).site.config, mountExclusions: [leftOut], mountExclusionsConfirmed: true }), mounts);
+    db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(db.prepare('SELECT config FROM sites WHERE id=?').get(mounts).config), mountExclusions: [leftOut], mountExclusionsConfirmed: true }), mounts);
     ({ editId } = await applyChange(mounts, await newer(), { timeLimitSeconds: 60 }));
     let covered = false;
     row = await drive(editId, undefined, { minutes: 15, during: async current => { if (!covered && current.progress.phase === 'check_health') { covered = true; await sh(`printf later > ${films}/later.txt && mount -t tmpfs tmpfs ${data} && printf 'another disk' > ${data}/disk.txt`); } } });
@@ -336,6 +336,6 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
     assert.equal(await sh(`cat ${films}/photo.jpg ${films}/later.txt`), 'only copylater', 'the mounted files are untouched');
     record('Safe Edit mounts: storage mounted inside the data is refused before the app stops; left out in Folders the change goes through; a disk mounted over the data stops the undo, and after unmounting it Try again puts the data back and leaves the mounted files alone');
   } finally {
-    await sh(`docker rm -f editmounts-web-1 >/dev/null 2>&1; grep -q ' ${data} ' /proc/mounts && umount ${data}; umount ${films} 2>/dev/null || true`);
+    await sh(`docker rm -f editmounts-web-1 >/dev/null 2>&1; grep -q ' ${data} ' /proc/mounts && umount ${data}; umount ${films} 2>/dev/null || true`).catch(() => {});
   }
 }
