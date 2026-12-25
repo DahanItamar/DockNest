@@ -52,7 +52,7 @@ import { seal } from './crypto.js';
 import { auth, session, requireAuth, csrf, rateLimit, requireAdmin, requireRecentAuth } from './auth.js';
 import { access } from './access.js';
 import { prepareServerKey, serverReportCommand } from './server-onboarding.js';
-import { mountExclusionsSchema, restoreCapturedPath } from './mount-choices.js';
+import { mountExclusionsSchema, restoreCapturedPath, withoutFileNames } from './mount-choices.js';
 import { testServer, discover, browseProjectFiles, describeContainers, listFolders, checkReadiness, planBackup, enqueueBackup, enqueueScrub, planRestore, enqueueRestore, verifyRecovery, siteInfo } from './engine.js';
 import { backupVerification, backupVerifications } from './recovery-evidence.js';
 import { installBootRecovery, bootRecoveryStatus, requireNotMoving, requireNoRecovery, lockedSite, discardIncrementalState } from './engine.js';
@@ -341,7 +341,8 @@ app.get('/api/servers/:id/folders', async (req, res) => {
   if (site && site.server_id !== server.id) return res.status(404).json({ error: 'This app is on another server.' });
   const saved = site?.config ?? {}, { composeFiles = [], configFiles = [], services = [], mountExclusions = [] } = saved, runtime = asked ?? saved.runtime;
   if (asked) { const problem = runtimeProblem(asked, server, site ? saved : undefined); if (problem) return res.status(400).json({ error: problem }); }
-  res.json(await listFolders(server, containers, { composeFiles, configFiles, services, mountExclusions, ...(runtime ? { runtime } : {}) }));
+  const found = await listFolders(server, containers, { composeFiles, configFiles, services, mountExclusions, ...(runtime ? { runtime } : {}) });
+  res.json(req.user.role === 'admin' ? found : withoutFileNames(found));
 });
 function normalizedSite(data, siteId) {
   const maintenance = data.config.maintenance || { required: data.config.maintenanceRequired, directory: `${data.config.stagingRoot}/maintenance/${siteId}`, publicUrl: data.config.domains[0] ? 'https://' + data.config.domains[0] : '', healthUrl: data.config.healthUrl };

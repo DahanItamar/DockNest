@@ -61,6 +61,9 @@ test('a SQLite file in a folder is named when the folder is left out', () => {
   const app = folder('/srv/app', { sqliteFile: '/srv/app/app.db' });
   assert.equal(folderRow(app, [], undefined).note, null);
   assert.equal(folderRow(app, [], { choice: 'temporary', confirm: app.confirm }).note, 'Holds a SQLite database: /srv/app/app.db');
+  const unnamed = folder('/srv/app', { sqliteInside: true });
+  assert.equal(folderRow(unnamed, [], undefined).note, null);
+  assert.equal(folderRow(unnamed, [], { choice: 'temporary', confirm: unnamed.confirm }).note, 'Holds a SQLite database', 'someone who is not an administrator is warned without the file name');
 });
 
 test('older parts that were never confirmed are confirmed only by the person', () => {

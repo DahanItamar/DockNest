@@ -42,6 +42,8 @@ export const leftOutFolders = manifest => wholeChoices(excluded(manifest)).map(i
   ...(item.mode === 'temporary' ? { folder: { type: item.folder?.type === 'file' ? 'file' : 'folder', uid: whole(item.folder?.uid, 0, 2 ** 32 - 1), gid: whole(item.folder?.gid, 0, 2 ** 32 - 1), mode: whole(item.folder?.mode, 0o755, 0o3777) } } : {}),
 }));
 
+export const withoutFileNames = found => (Array.isArray(found?.folders) ? { ...found, folders: found.folders.map(({ sqliteFile, ...folder }) => (sqliteFile ? { ...folder, sqliteInside: true } : folder)) } : found);
+
 export function folderPlaces(exclusions, placed) {
   const known = new Map(list(placed).map(item => [item.source, item])), changes = [];
   const mountExclusions = list(exclusions).map(item => {

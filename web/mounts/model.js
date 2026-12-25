@@ -14,7 +14,7 @@ const partsInside=(folder,saved)=>saved.filter(item=>object(item)&&item.source==
 const noteText=(folder,value,partial,holding)=>[folder.reason,
  partial&&(value==='external'||value==='temporary'?'Replaces the parts left out inside':'Parts inside are left out'),
  holding.length&&value==='temporary'&&'Holds '+holding.join(', ')+', which is included',
- folder.sqliteFile&&(value==='external'||value==='temporary')&&'Holds a SQLite database: '+folder.sqliteFile].filter(Boolean).join('. ')||null;
+ (folder.sqliteFile||folder.sqliteInside)&&(value==='external'||value==='temporary')&&'Holds a SQLite database'+(folder.sqliteFile?': '+folder.sqliteFile:'')].filter(Boolean).join('. ')||null;
 
 export function folderRow(folder,saved,pick,holding=[]){
  const entry=wholeEntry(saved,folder.source),partial=list(folder.excludedInside).length>0||partsInside(folder,saved).length>0,canExclude=!!folder.canExclude;

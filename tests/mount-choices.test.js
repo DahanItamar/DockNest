@@ -103,6 +103,14 @@ test('the folder list asks the server about the chosen containers, with the save
   assert.equal(requests.length, before, 'a refused request never reaches the server');
 });
 
+test('only an administrator reads the name of a database file in a folder; other roles learn that there is one', async () => {
+  const plain = { source: '/srv/player', choice: 'include' }, held = { source: '/srv/data', choice: 'include', sqliteFile: '/srv/data/private/app.db' };
+  answer = () => ({ folders: [plain, held] });
+  const read = async role => { db.prepare("UPDATE users SET role=? WHERE id='operator'").run(role); try { return (await call('GET', `/servers/${host}/folders?containers=player`)).body.folders; } finally { db.prepare("UPDATE users SET role='admin' WHERE id='operator'").run(); } };
+  assert.deepEqual(await read('admin'), [plain, held]);
+  for (const role of ['operator', 'viewer']) assert.deepEqual(await read(role), [plain, { source: '/srv/data', choice: 'include', sqliteInside: true }], role);
+});
+
 test('the folder list of an app in Podman or a rootless engine is read from that engine only', async () => {
   answer = () => ({ folders: [] });
   const podman = { engine: 'podman', rootless: true, user: 'app', uid: 1001 }, route = runtime => `/servers/${host}/folders?containers=player&runtime=${encodeURIComponent(typeof runtime === 'string' ? runtime : JSON.stringify(runtime))}`;
