@@ -134,16 +134,31 @@ async function networkShare(context, kind) {
   const site = await choicesFor({ ...context, app }), { sh, host, target } = site, withKey = (where, command) => run('exec', '-e', 'SHARE_KEY=' + key, where, 'sh', '-c', command);
   const timed = async action => { const at = Date.now(), result = await action(); const seconds = Math.round((Date.now() - at) / 1000); assert.ok(seconds < SILENT_SECONDS, `it took ${seconds} seconds with a share that does not answer`); return { result, seconds }; };
   let address, restored;
-  const silent = where => sh(where, `iptables -I OUTPUT -d ${address} -j DROP && iptables -I INPUT -s ${address} -j DROP`);
-  const answers = async where => { await sh(where, `while iptables -D OUTPUT -d ${address} -j DROP 2>/dev/null; do :; done; while iptables -D INPUT -s ${address} -j DROP 2>/dev/null; do :; done`); };
-  const back = (where, place) => until(async () => (await sh(where, `timeout 5 stat --cached=never -c %F ${place}`)) === 'directory', `The ${share.label} share did not come back`, 240);
-  const lost = async (where, place) => { const at = Date.now(); await until(async () => { try { await sh(where, `timeout 5 stat --cached=never -c %F ${place}`); return false; } catch { return true; } }, `The ${share.label} share still answers without its server`, 120); return Math.round((Date.now() - at) / 1000); };
+  const firewall = (change, where, peer) => sh(where, `iptables ${change} OUTPUT -d ${peer} -j DROP && iptables ${change} INPUT -s ${peer} -j DROP`);
+  const addressOf = where => run('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', where);
+  const hidden = text => String(text).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, 'ADDRESS').replaceAll(key, 'KEY');
+  const dropped = async (where, peer) => (await sh(where, 'iptables -nvxL OUTPUT; iptables -nvxL INPUT')).split('\n').filter(line => line.includes('DROP') && line.includes(peer)).map(line => Number(line.trim().split(/\s+/)[0]));
+  const question = async (where, command) => { const at = Date.now(), answer = await sh(where, `timeout -s KILL 10 ${command} 2>&1; echo "exit $?"`); return `${command} -> ${hidden(answer).split('\n').join(' ')} after ${((Date.now() - at) / 1000).toFixed(1)} s`; };
+  const cut = async (where, place, fresh) => {
+    const peer = await addressOf(where); await firewall('-I', where, address); await firewall('-I', server, peer);
+    const proof = await question(where, `cat ${place}/${fresh}`); console.log(`Cut-off proof for the ${share.label} share: ${proof}`);
+    const counts = [await dropped(where, address), await dropped(server, peer)]; console.log(`Dropped packets on the client (out, in) ${counts[0].join(', ')}, on the share server ${counts[1].join(', ')}`);
+    console.log(`What Linux still remembers of the ${share.label} share: ${await question(where, `stat --cached=never -c '%F|%u|%g|%a' ${place}`)}`);
+    assert.doesNotMatch(proof, /exit 0 /, 'a file that was never read before is out of reach'); assert.ok(counts[0].reduce((sum, count) => sum + count, 0) > 0, 'the rule sees the traffic of the mount');
+  };
+  const reconnect = async where => { const peer = await addressOf(where); for (const [from, to] of [[where, address], [server, peer]]) await sh(from, `while iptables -D OUTPUT -d ${to} -j DROP 2>/dev/null; do :; done; while iptables -D INPUT -s ${to} -j DROP 2>/dev/null; do :; done`); };
+  const back = (where, place, fresh) => until(async () => (await sh(where, `timeout -s KILL 5 cat ${place}/${fresh}`)) === fresh, `The ${share.label} share did not come back`, 240);
+  const evidenceOf = async (where, place) => {
+    const lines = [await question(where, `stat --cached=never -c %F ${place}`), await question(where, `stat --cached=never -c '%F|%u|%g|%a' ${place}`), await question(where, `stat -f -c %T ${place}`), await question(where, `cat ${place}/fresh-unread`), await question(where, `grep ' ${place} ' /proc/self/mountinfo`), await question(where, 'stat --version'),
+      await question(where, 'iptables --version'), await question(where, 'iptables -nvxL OUTPUT'), await question(where, 'iptables -nvxL INPUT'), await question(server, 'iptables -nvxL INPUT'), await question(server, 'iptables -nvxL OUTPUT'), await question(where, 'netstat -tn')];
+    for (const line of lines) console.error('  ' + line);
+  };
   const serves = async () => { const ip = await run('exec', host, 'docker', 'inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', app); return (await sh(host, `curl -fsS --max-time 5 http://${ip}:8080/`)) === 'fixture healthy'; };
   try {
     await run('run', '-d', '--privileged', '--name', server, '--entrypoint', 'sleep', '-v', '/share', 'docknest-qa-host:local', '7200');
     await withKey(server, share.server); await until(async () => { await withKey(server, share.ready); return true; }, `The ${share.label} server did not start`, 60);
-    await sh(server, 'printf film > /share/share-marker.txt');
-    address = await run('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', server); assert.match(address, /^[0-9.]+$/);
+    await sh(server, 'printf film > /share/share-marker.txt; for name in fresh-host-cut fresh-host-back fresh-target-cut fresh-target-back fresh-unread; do printf $name > /share/$name; done');
+    address = await addressOf(server); assert.match(address, /^[0-9.]+$/);
     await withKey(host, `mkdir -p ${media} ${data} && timeout 90 ${share.mount(address, media, 'rw')}`);
     assert.equal(await sh(host, `cat ${media}/share-marker.txt`), 'film');
     await site.start([[data, '/site'], [media, '/media']]);
@@ -157,27 +172,30 @@ async function networkShare(context, kind) {
     assert.ok(names.some(name => name.endsWith('/database.sqlite'))); assert.ok(!names.some(name => name.includes('share-marker')), 'no file of the share is in the package');
     record(`Folder choices (#487): a real ${share.label} share (${share.filesystem}, mounted by the kernel) is listed without a choice and refuses the backup; as External storage the backup completes without any file of the share`);
 
-    await silent(host); const still = await lost(host, media);
+    await cut(host, media, 'fresh-host-cut');
     const stopped = await timed(site.backup); assert.equal(stopped.result.status, 'failed'); assert.match(stopped.result.error, SILENT); assert.equal(stopped.result.backup, undefined);
     assert.equal(await site.running(), true, 'the app still runs'); assert.equal(await serves(), true, 'the app still answers');
     const ready = await timed(() => checkReadiness(site.siteId)); assert.ok(ready.result.checks.some(check => !check.ok && SILENT.test(check.message)), JSON.stringify(ready.result.checks.filter(check => !check.ok)));
     const listed = await timed(site.list); assert.equal(listed.result.get(media).filesystem, share.filesystem);
-    await answers(host); await back(host, media); await site.completed('the backup after the share is back');
-    record(`Folder choices (#487): when the ${share.label} share stops answering (the kernel noticed after ${still} seconds) the backup fails after ${stopped.seconds} seconds with the app still running and answering, readiness says so after ${ready.seconds} seconds, and the next backup completes when the share is back`);
+    await reconnect(host); await back(host, media, 'fresh-host-back'); await site.completed('the backup after the share is back');
+    record(`Folder choices (#487): when the ${share.label} share stops answering the backup fails after ${stopped.seconds} seconds with the app still running and answering, readiness says so after ${ready.seconds} seconds, and the next backup completes when the share is back`);
 
     await withKey(target, `mkdir -p ${attached} && timeout 90 ${share.mount(address, attached, 'ro')}`);
     const mappings = { externalReadOnly: [{ capturedPath: media, source: attached }] };
-    await silent(target); await lost(target, attached);
+    await cut(target, attached, 'fresh-target-cut');
     const blocked = await timed(() => site.plan(done.backup, mappings)); assert.equal(blocked.result.executable, false); assert.ok(blocked.result.blockers.some(text => SILENT.test(text) || /Prepare external storage/.test(text)), JSON.stringify(blocked.result.blockers));
-    await answers(target); await back(target, attached);
+    await reconnect(target); await back(target, attached, 'fresh-target-back');
     const plan = await site.plan(done.backup, mappings); assert.equal(plan.executable, true, JSON.stringify(plan.blockers)); assert.equal(plan.externalFolders[0].empty, false);
     restored = await site.restore(done.backup, plan);
     assert.deepEqual([restored.mounts.get('/media').Source, restored.mounts.get('/media').RW], [attached, false]); assert.equal(await restored.inside('cat /media/share-marker.txt'), 'film');
     assert.equal(await restored.inside('touch /media/written 2>/dev/null && echo written || echo refused'), 'refused');
     record(`Folder choices (#487): an isolated restore attaches the real ${share.label} share read-only and reads it, and a share that does not answer blocks the restore plan after ${blocked.seconds} seconds`);
+  } catch (error) {
+    if (address) for (const [where, place] of [[host, media], [target, attached]]) { console.error(`${share.label} share as ${place === media ? 'the app server' : 'the restore server'} sees it:`); await evidenceOf(where, place).catch(problem => console.error('  not readable: ' + hidden(problem.message).slice(0, 300))); }
+    throw error;
   } finally {
     await rm(zipFile, { force: true });
-    if (address) for (const where of [host, target]) await answers(where).catch(() => {});
+    if (address) for (const where of [host, target]) await reconnect(where).catch(() => {});
     if (restored) await run('exec', target, 'docker', 'rm', '-f', restored.id).catch(() => {});
     await run('exec', host, 'docker', 'rm', '-f', app).catch(() => {});
     await sh(target, `timeout 30 umount -f ${attached} || umount -l ${attached}; rmdir ${attached}`).catch(() => {});
