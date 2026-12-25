@@ -113,7 +113,7 @@ const SHARES = {
   }
 };
 
-async function kernelLacks(run, host, share) {
+export async function kernelLacks(run, host, share) {
   const missing = async () => { const known = (await run('exec', host, 'cat', '/proc/filesystems')).split('\n').map(line => line.trim().split(/\s+/).at(-1)); return Object.keys(share.needs).filter(name => !known.includes(name)); };
   const attempts = [];
   if (process.env.GITHUB_ACTIONS === 'true') {
@@ -122,7 +122,7 @@ async function kernelLacks(run, host, share) {
     if ((await missing()).length) { await sudo('apt-get', 'install', '-y', '--no-install-recommends', 'linux-modules-extra-' + (await exec('uname', ['-r'])).stdout.trim()); await sudo('modprobe', '-a', ...share.modules); }
   }
   const absent = await missing();
-  return absent.length ? `the kernel module ${absent.map(name => share.needs[name]).join(', ')} is missing on this machine (${attempts.join('; ') || 'the test loads modules only on GitHub'}), so a real ${share.label} share cannot be tested` : null;
+  return absent.length ? `the kernel module ${absent.map(name => share.needs[name]).join(', ')} is missing on this machine (${attempts.join('; ') || 'the test loads modules only on GitHub'}), so ${share.what ?? `a real ${share.label} share`} cannot be tested` : null;
 }
 
 async function networkShare(context, kind) {

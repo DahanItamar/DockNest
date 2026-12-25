@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { kernelLacks } from './integration-mount-choices.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -344,25 +345,27 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
 
   const disks = '/srv/editdisks', target = `${disks}/data`, uuid = randomUUID(), byUuid = `/dev/disk/by-uuid/${uuid}`;
   const place = (...saved) => helperOnHost(['place=h.edit_place(sys.argv[1],h.mount_table())', "print(json.dumps({'place':place,'same':[h.edit_same_place({'path':sys.argv[1],'place':json.loads(p)},h.mount_table()) for p in sys.argv[2:]]}))"], target, ...saved.map(value => JSON.stringify(value)));
-  const attach = image => sh(`set -e; dev=$(losetup -f); [ -b "$dev" ] || mknod "$dev" b 7 "\${dev#/dev/loop}"; losetup "$dev" ${disks}/${image}; echo "$dev"`).then(value => value.trim());
-  const release = () => sh(`while grep -q ' ${target} ' /proc/mounts; do umount ${target} || break; done; losetup -a | grep '${disks}/' | cut -d: -f1 | while read -r dev; do losetup -d "$dev"; done; [ ! -L ${byUuid} ] || rm ${byUuid}`);
+  const attach = (image, wanted = '') => sh(`set -e; dev='${wanted}'; [ -n "$dev" ] || dev=$(losetup -f); dev=\${dev%% *}; [ -b "$dev" ] || mknod "$dev" b 7 "\${dev#/dev/loop}"; losetup "$dev" ${disks}/${image}; echo "$dev"`).then(value => value.trim());
+  const release = () => sh(`while grep -q ' ${target} ' /proc/mounts; do umount ${target} || break; done; losetup -a | grep '${disks}/' | cut -d: -f1 | while read -r dev; do losetup -d "$dev"; for i in 1 2 3 4 5 6 7 8 9 10; do losetup "$dev" >/dev/null 2>&1 || break; sleep 1; done; done; [ ! -L ${byUuid} ] || rm ${byUuid}`);
   const possible = async (what, work) => { try { return await work(); } catch (error) { throw new Error(`This test host cannot ${what}, so Safe Edit was not checked on real disks: ${error.message}`); } };
   try {
-    await possible('make disk images with ext4 and xfs', () => sh(`set -e; mkdir -p ${target}; cd ${disks}; truncate -s 32M first second; truncate -s 400M third; mkfs.ext4 -q -F first; mkfs.ext4 -q -F second; old=/usr/share/xfsprogs/mkfs/lts_6.1.conf; [ -f $old ] || old=; mkfs.xfs -q \${old:+-c options=$old} -m uuid=${uuid} third`));
+    const lacks = await kernelLacks(run, host, { modules: ['loop', 'ext4', 'xfs'], needs: { ext4: 'ext4', xfs: 'xfs' }, what: 'Safe Edit on real disks' });
+    if (lacks) throw new Error(lacks);
+    await possible('make disk images with ext4 and xfs', () => sh(`set -e; mkdir -p ${target}; cd ${disks}; truncate -s 32M first second; truncate -s 400M third; mkfs.ext4 -q -F first; mkfs.ext4 -q -F second; mkfs.xfs -q -i exchange=0 -n parent=0 -m uuid=${uuid} third; [ -c /dev/loop-control ] || mknod /dev/loop-control c 10 237`));
     const mounted = (image, kind) => possible(`mount a disk image with ${kind}`, async () => { const dev = await attach(image); await sh(`mount -t ${kind} ${dev} ${target}`); return dev; });
     const firstDevice = await mounted('first', 'ext4'), first = (await place()).place;
     await mounted('second', 'ext4');
     const over = await place(first);
     assert.match(first.storage ?? '', /^[0-9a-f]{8}$/); assert.notEqual(over.place.storage, first.storage);
     assert.deepEqual({ ...over.place, storage: null }, { ...first, storage: null }, 'only the identity of the disk tells the two apart'); assert.deepEqual(over.same, [false]);
-    await release(); await attach('second');
+    await release(); await attach('second', firstDevice);
     assert.notEqual(await mounted('first', 'ext4'), firstDevice, 'the disk comes back under another device name');
     assert.deepEqual(await place(first, over.place), { place: first, same: [true, false] });
     await release();
     let device = await mounted('third', 'xfs');
     await sh(`mkdir -p /dev/disk/by-uuid && ln -s ${device} ${byUuid}`);
     const xfs = (await place()).place; assert.equal(xfs.filesystem, 'xfs'); assert.equal(xfs.storage, uuid);
-    await release(); await attach('first'); const again = await mounted('third', 'xfs'); assert.notEqual(again, device); device = again;
+    await release(); await attach('first', device); const again = await mounted('third', 'xfs'); assert.notEqual(again, device); device = again;
     await sh(`ln -s ${device} ${byUuid}`);
     assert.deepEqual(await place(xfs, first), { place: xfs, same: [true, false] });
     record('Safe Edit disks: a second ext4 disk over the data disk is recognised by its identity alone; an ext4 and an xfs disk are the same storage again after an unmount and a mount under another device name');

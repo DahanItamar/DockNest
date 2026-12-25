@@ -70,7 +70,7 @@ test('a manual run can take the mount choices alone, fails when a share cannot r
   const scenario = await read('scripts/integration-mount-choices.js');
   assert.match(scenario, /const reason = await kernelLacks\([^\n]+\);\n {2}if \(reason\) throw new Error\(reason\);/, 'a missing kernel module fails the scenario');
   assert.doesNotMatch(scenario, /evidence\.partial|NOT RUN|apk add/);
-  for (const name of ['nfs-utils', 'cifs-utils', 'samba']) assert.match(await read('tests/integration/Dockerfile'), new RegExp(`\\b${name}\\b`), `${name} is in the host image`);
+  for (const name of ['nfs-utils', 'cifs-utils', 'samba', 'e2fsprogs', 'xfsprogs', 'losetup']) assert.match(await read('tests/integration/Dockerfile'), new RegExp(`\\b${name}\\b`), `${name} is in the host image`);
   const single = shardRun(1, { only: 'mount-choices', onlyResult: 'passed' });
   assert.throws(() => merge([single, shardRun(2)]), /single-scenario run/);
   const { betaGate } = await import('../src/beta-gate.js');
