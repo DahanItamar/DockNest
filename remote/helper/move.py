@@ -8,7 +8,7 @@ from .paths import (
     runtime_socket_path, runtime_sockets, with_runtime_sockets, within,
     local_only, mount_lines, mount_name, mount_table, mounts_at, protected_subpaths, volume_folder)
 from .folders import (
-    folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, quiet_folders, uncopied_kind, wake_folders, whole_folders)
+    LINK_FILESYSTEMS, follow_links, folder_inside, folder_kind, included_inside, make_empty, manifest_folders, needed_outside, parents_first, probe_folders, quiet_folders, uncopied_kind, wake_folders, whole_folders)
 from .databases import (
     restart_services)
 from .dumps import (
@@ -20,7 +20,7 @@ from .net import (
 from .maintenance import (
     maintenance, maintenance_holder)
 from .discovery import (
-    engine_rootless, inspect_each, nginx_sites, rootless_users)
+    engine_rootless, inspect_each, nginx_roots, nginx_servers, nginx_sites, rootless_users)
 from .runtime import (
     current_runtime, engine_architecture, runtime_is_default)
 from .runspec import (
@@ -1163,6 +1163,44 @@ def volume_stays(name,before,left_out):
         if not within(real_path(found['Mountpoint']),real_path(folder)):return True
     except (subprocess.SubprocessError,ValueError,LookupError,TypeError,AttributeError):return True
     return foreign_storage(folder,[before,read_mounts()],left_out)
+def silent_storage(paths,table):
+    asked={}
+    while table:
+        steps=dict.fromkeys(str(step) for path in paths for form in [pathlib.PurePosixPath(follow_links(path,table))] for step in [*reversed(form.parents),form]);places=[]
+        for step in steps:
+            mount=visible_mount(step,table)
+            if mount is None or mount['filesystem'] in LINK_FILESYSTEMS:continue
+            place=mount['path']
+            if mount['filesystem']=='autofs' and asked.get(place) and posixpath.dirname(step)==place:place=step
+            if place not in asked and place not in places:places.append(place)
+        if not places:return []
+        found=probe_folders(places,5);asked.update(found)
+        silent=[place for place in places if (found[place] or {}).get('type')=='timeout']
+        if silent or not any(m['filesystem']=='autofs' for m in table):return silent
+        table=read_mounts()
+def volume_mountpoints(names):
+    result=[]
+    for name in names:
+        try:answer=docker('volume','inspect',name)
+        except subprocess.SubprocessError:continue
+        try:result.append(json.loads(answer)[0]['Mountpoint'])
+        except (ValueError,LookupError,TypeError):continue
+    return result
+def removal_paths(cfg,retired,req,ids,work,strange):
+    paths=[*strange,*(req.get('keepPaths') or [])];resumed=bool(work['started'] or any(work['removed'].values()))
+    for source in (retired,req):paths+=source['leftOut'] if isinstance(source.get('leftOut'),list) else []
+    for source in (cfg,retired):paths+=[item.get('path') for item in source.get('mountExclusions') or [] if isinstance(item,dict)] if isinstance(source.get('mountExclusions'),list) else []
+    try:paths+=[root for _,_,children in nginx_servers() for root in nginx_roots(children)]
+    except Exception:pass
+    if req.get('deleteData') or resumed:paths+=work['binds']
+    if req.get('deleteData'):
+        paths+=volume_mountpoints(work['volumes'])
+        others=[cid for cid in docker('ps','-aq','--no-trunc').decode().split() if cid not in ids] if work['binds'] else []
+        paths+=[m.get('Source') for c in (inspect(others) if others else []) for m in c['Mounts']]
+    return list(dict.fromkeys(path for path in paths if isinstance(path,str) and path.startswith('/')))
+def refuse_silent_storage(paths,table,again):
+    silent=silent_storage(paths,table)
+    if silent:raise ValueError('The storage at %s does not answer, so DockNest %s. Connect it or unmount it, then try again.'%(', '.join(silent),'did not remove anything more' if again else 'removed nothing'))
 def move_remove_old(req):
     mid=move_id(req);cfg=req['config'];d,_=move_state(mid)
     record=d/'retired.json';done=d/'removed.json';progress=d/'removing.json'
@@ -1181,7 +1219,9 @@ def move_remove_old(req):
         for kind,name,found in [('volumes','volumes',volumes),('binds','paths',binds)]:work[kind]=list(dict.fromkeys([*work[kind],*(value for value in found if value not in work['removed'][name])]))
     else:work={'containers':len(cs),'volumes':volumes,'binds':binds,'removed':{'volumes':[],'paths':[]},'started':[],'dataUnknown':not (recorded or retired.get('static')) and (not ids or len(existing)<len(ids))}
     if retired.get('static'):work['binds']=[value for value in folders if value not in work['removed']['paths']]
-    volumes=work['volumes'];binds=work['binds'];before=read_mounts();left_out,known=left_out_paths(cfg,retired,req)
+    volumes=work['volumes'];binds=work['binds'];before=read_mounts()
+    refuse_silent_storage(removal_paths(cfg,retired,req,ids,work,strange),before,progress.is_file() or len(existing)<len(ids))
+    left_out,known=left_out_paths(cfg,retired,req)
     def deleting(value):
         if value not in work['started']:work['started'].append(value);atomic_json(progress,work)
     def finished(kind,pending,name,value):

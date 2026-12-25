@@ -406,6 +406,17 @@ test('data that the server kept is named after the old copy is removed', async (
   assert.doesNotMatch(view.statusLine, /with its data/);
 });
 
+test('storage that does not answer is told in plain words, and the removal can be tried again', async () => {
+  const { moveId } = await finishedMove('cleanup-silent'), message = 'The storage at /mnt/media does not answer, so DockNest removed nothing. Connect it or unmount it, then try again.';
+  const asked = () => calls.filter(call => call.operation === 'move-remove-old' && call.request.moveId === moveId).length;
+  faults['move-remove-old'] = message;
+  try { assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-silent', deleteData: true })).status, 202); await drive(5); } finally { delete faults['move-remove-old']; }
+  const view = await (await admin('/moves/' + moveId)).json();
+  assert.equal(view.error, `The old copy was not removed. ${message}`); assert.equal(asked(), 1, 'an answer of the server is not asked for again'); assert.equal(engineState(moveId), 'completed'); assert.equal(view.actions.removeOldCopy, true);
+  assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-silent', deleteData: true })).status, 202); await drive(5);
+  assert.equal(engineState(moveId), 'cleaned');
+});
+
 test('the result of a removal is told as it was, also for a removal that an older version finished', async () => {
   const { moveId } = await finishedMove('cleanup-told');
   assert.equal((await post(admin, `/moves/${moveId}/remove-old-copy`, { confirmation: 'cleanup-told', deleteData: true })).status, 202); await drive(5);

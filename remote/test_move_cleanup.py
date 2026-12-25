@@ -269,6 +269,80 @@ class OldCopyTests(CleanupCase):
         record,progress=[(self.d/name).read_text() for name in ('retired.json','removing.json')]
         self.run_op(helper.move_retire_source,config={**config,'documentRoot':str(self.folder('other'))});self.assertEqual([(self.d/name).read_text() for name in ('retired.json','removing.json')],[record,progress])
 
+class SilentStorageTests(CleanupCase):
+    class Hang(BaseException):pass
+    REFUSED='The storage at %s does not answer, so DockNest removed nothing. Connect it or unmount it, then try again.'
+    def setUp(self):
+        super().setUp();self.dead={'/mnt/dead'};self.probed=[];self.tables=[[DISK,mount('/mnt/dead','nfs4','0:50'),mount('/mnt/nas','cifs','0:51')]]
+        self.data=self.folder('data');self.files=self.docker.volume('shop_db');self.old_copy(self.data,volumes=['shop_db'])
+    def probe(self,paths,seconds=5,wake=False):
+        self.probed.append(list(paths));return {path:{'type':'timeout'} if self.silent(path) else {'type':'folder','uid':0,'gid':0,'mode':0o755} for path in paths}
+    def silent(self,path):return any(helper.within(str(path).replace('\\','/'),place) for place in self.dead)
+    def run_op(self,op,**req):
+        def touching(real):
+            def touch(path,*args,**kw):
+                if self.silent(path):raise self.Hang(path)
+                return real(path,*args,**kw)
+            return touch
+        with patch('os.path.realpath',touching(os.path.realpath)),patch('os.lstat',touching(os.lstat)),patch('os.readlink',touching(os.readlink)),patch('helper.probe_folders',side_effect=self.probe),\
+            patch('helper.left_out_known',side_effect=lambda value:isinstance(value,list)),patch('helper.nginx_servers',return_value=getattr(self,'servers',[])):return super().run_op(op,**req)
+    def other(self,source):self.docker.containers.append({'Id':'x1','State':{'Running':True},'Mounts':[{'Type':'bind','Source':source,'RW':True}]})
+    def assert_refused(self,place='/mnt/dead',**req):
+        with self.assertRaises(ValueError) as refused:self.run_op(helper.move_remove_old,**{'deleteData':True,**req})
+        self.assertEqual(str(refused.exception),self.REFUSED%place);self.assertIn('o1',[c['Id'] for c in self.docker.containers]);self.assertFalse([call for call in self.docker.calls if 'rm' in call])
+        self.assertTrue((self.data/'app.db').is_file() and (self.files/'db.sqlite').is_file());self.assertEqual([p.name for p in self.d.iterdir()],['retired.json'])
+    def assert_removed(self,**req):
+        result=self.clean(**req);self.assertEqual((result['containers'],result['volumes'],result['paths'],result['kept'],result['dataKept'],'keptVolumes' in result),(1,['shop_db'],[str(self.data)],[],False,False));self.assertFalse(self.data.exists() or self.files.exists())
+    def test_a_left_out_folder_on_storage_that_does_not_answer_stops_the_removal_before_anything_is_removed(self):
+        left=[{'source':'/mnt/dead/films','path':'/mnt/dead/films'}]
+        for title,req,record in [('backups',{'leftOut':['/mnt/dead/films']},{}),('settings',{'config':{'mountExclusions':left}},{}),('record',{},{'mountExclusions':left}),('record of the backups',{},{'leftOut':['/mnt/dead/films']})]:
+            with self.subTest(title):
+                self.setUp();self.old_copy(self.data,volumes=['shop_db'],**record);self.assert_refused(**req);self.assert_refused(deleteData=False,**req);self.dead=set();self.assert_removed(**req)
+    def test_a_folder_of_another_app_on_storage_that_does_not_answer_stops_the_removal_before_anything_is_removed(self):
+        for delete in (True,False):
+            with self.subTest(delete=delete):self.setUp();self.assert_refused(deleteData=delete,keepPaths=['/mnt/dead'])
+        self.dead=set();self.assert_removed(keepPaths=['/mnt/dead'])
+    def test_a_container_docknest_does_not_manage_on_storage_that_does_not_answer_stops_the_removal_before_anything_is_removed(self):
+        self.other('/mnt/dead/media');self.assert_refused();self.dead=set();self.assert_removed()
+    def test_a_folder_a_volume_or_a_web_root_on_storage_that_does_not_answer_stops_the_removal(self):
+        self.docker.containers[0]['Mounts'].append({'Type':'bind','Source':'/mnt/dead/shop','RW':True});self.assert_refused()
+        self.setUp();self.docker.volumes['shop_db']['Mountpoint']='/mnt/dead/volumes/shop_db/_data';self.assert_refused()
+        for children in ([('root',['/mnt/dead/site'],[])],[('location',['/'],[('root',['/mnt/dead/site'],[])])]):self.setUp();self.servers=[('site.conf',['shop.example.com'],children)];self.assert_refused()
+        self.servers=[('site.conf',['shop.example.com'],[('root',['/mnt/dead/site'],[]),('location',['/'],[('proxy_pass',['http://127.0.0.1:8080'],[])])])];self.assert_removed()
+    def test_a_removal_that_was_already_started_does_not_say_that_nothing_was_removed(self):
+        again='The storage at /mnt/dead does not answer, so DockNest did not remove anything more. Connect it or unmount it, then try again.'
+        with patch('helper.shutil.rmtree',side_effect=OSError(16,'busy')),self.assertRaises(OSError):self.clean()
+        self.assertEqual((self.docker.containers,self.files.exists()),([],False));calls=len(self.docker.calls);progress=(self.d/'removing.json').read_text()
+        for delete in (True,False):
+            with self.assertRaises(ValueError) as refused:self.run_op(helper.move_remove_old,deleteData=delete,keepPaths=['/mnt/dead'])
+            self.assertEqual(str(refused.exception),again)
+        self.assertFalse([call for call in self.docker.calls[calls:] if 'rm' in call]);self.assertTrue((self.data/'app.db').is_file());self.assertEqual((self.d/'removing.json').read_text(),progress)
+        self.dead=set();self.assertEqual(self.clean(keepPaths=['/mnt/dead'])['paths'],[str(self.data)])
+        self.setUp();self.docker.containers=[]
+        with self.assertRaises(ValueError) as refused:self.clean(keepPaths=['/mnt/dead'])
+        self.assertEqual(str(refused.exception),again)
+    def test_many_folders_on_one_mount_ask_its_storage_once(self):
+        self.assert_removed(keepPaths=['/mnt/nas/%d/data'%n for n in range(2000)],leftOut=['/mnt/nas/films']);self.assertEqual(self.probed,[['/mnt/nas']])
+        self.setUp();self.assert_refused(keepPaths=['/mnt/nas/a','/mnt/dead/a','/mnt/nas/b','/mnt/dead/b']);self.assertEqual(self.probed,[['/mnt/nas','/mnt/dead']])
+    def test_storage_that_answers_changes_nothing_and_storage_that_is_not_needed_is_not_asked(self):
+        self.other('/mnt/nas/media');self.assert_removed(keepPaths=['/mnt/nas/site','/srv/other'],leftOut=['/mnt/nas/films']);self.assertEqual(self.probed,[['/mnt/nas']])
+        self.setUp();self.assert_removed(keepPaths=['/srv/other']);self.assertEqual(self.probed,[])
+        self.setUp();self.other('/mnt/dead/media');self.docker.containers[0]['Mounts'].append({'Type':'bind','Source':'/mnt/dead/shop','RW':True})
+        result=self.run_op(helper.move_remove_old,deleteData=False);self.assertEqual((result['dataKept'],self.probed),(True,[]),'data that is kept is not looked at')
+    def test_storage_that_answers_with_an_error_does_not_stop_the_removal(self):
+        self.dead=set()
+        with patch.object(self,'probe',side_effect=lambda paths,*_:dict.fromkeys(paths)):self.assert_removed(keepPaths=['/mnt/nas/site'])
+    def test_a_local_disk_mounted_below_storage_that_does_not_answer_is_found(self):
+        self.tables=[[DISK,mount('/mnt/dead','nfs4','0:50'),mount('/mnt/dead/disk','ext4','8:33')]];self.assert_refused(keepPaths=['/mnt/dead/disk/site'])
+    def test_storage_that_mounts_on_demand_is_asked_by_its_own_name(self):
+        waiting=[DISK,mount('/net','autofs','0:60'),mount('/mnt/dead','autofs','0:61')]
+        self.tables=[waiting];self.assert_refused(keepPaths=['/mnt/dead/site']);self.assertEqual(self.probed,[['/mnt/dead']])
+        self.setUp();self.dead={'/net/files'};self.tables=[waiting];self.assert_refused('/net/files',keepPaths=['/net/other/site','/net/files/site','/net/files/more']);self.assertEqual(self.probed,[['/net'],['/net/other','/net/files']])
+        self.setUp();self.dead=set();self.tables=[waiting,[*waiting,mount('/mnt/dead','nfs4','0:62')]];self.assert_removed(keepPaths=['/mnt/dead/a','/mnt/dead/b']);self.assertEqual(self.probed,[['/mnt/dead']])
+    @unittest.skipUnless(os.name=='posix','Uses real symbolic links')
+    def test_storage_that_does_not_answer_is_found_through_a_symbolic_link(self):
+        (self.base/'srv'/'link').symlink_to('/mnt/dead/site');self.assert_refused(keepPaths=[str(self.base/'srv'/'link')])
+
 class OldVolumeTests(CleanupCase):
     def test_volumes_that_are_kept_with_the_data_are_never_offered_by_server_cleanup(self):
         name='a'*64
