@@ -124,16 +124,30 @@ new image, DockNest also keeps the data:
 - When other storage is mounted inside a data folder (a network share, a second disk), an image change is refused and
   the message names the folder. Open the app settings, go to **Folders** and choose **External storage** or **Temporary
   data** for it, then try again. Some folders cannot be left out there: a folder a database uses, or storage that no
-  container mounts by itself. Then the message says to unmount it, or to move its data to a local disk. When such storage
-  is found at a rollback, DockNest checks every data folder first and stops before it touches the app. Unmount the storage,
-  then press Try again.
+  container mounts by itself, or a folder that also holds local files. Then the message names the mounted storage and says
+  to unmount it, or to move its data to a local disk. When a container that is not selected in the app uses the storage, add
+  that container to the app first, then choose under **Folders**. A single file on other storage does not stop a change. When
+  such storage is found at a rollback, DockNest checks every data folder first and stops before it touches the app. Unmount
+  the storage, then press Try again.
 - With the copy DockNest records on which storage each data folder is. When another disk is mounted over a data folder at a
   rollback, or the disk that holds it is missing, the rollback stops before it touches the app. Unmount the other disk, or
   mount the missing one, then press Try again. A restart of the server between the change and the rollback does not matter.
-- DockNest asks the network storage and the left-out folders of the app if they answer, before it opens or stops anything,
-  and once more after the safety copy. When one does not answer within 30 seconds, the change stops with nothing changed and
-  the message names the folder. An undo asks the left-out folders first too, and waits for **Try again**.
-- Data on a volume of another driver (for example NFS) cannot be copied, so an image change on such an app is refused.
+  Two rare cases cannot be told apart: a cloned disk with the same UUID, and another XFS disk at the same mount point when
+  the server gives no UUID for it (no `/dev/disk/by-uuid`, for example when DockNest works through its own container on a
+  NAS). Do not swap the data disk for such a disk between a change and its rollback.
+- DockNest asks the network storage and the left-out folders of the app if they answer, before a review, before it stops the
+  app and once more after the safety copy. When one does not answer within 30 seconds, the change stops with nothing changed
+  and the message names the folder. The editor itself still opens. An undo asks first too, and waits for **Try again**. If
+  the storage goes silent after the app was stopped, DockNest does not start the app on it: the change names the folder,
+  DockNest tries again by itself for about half an hour, and then the change needs your attention.
+- When the silent storage never returns, unmount it on the server (`umount -l <folder>` when a plain unmount hangs), then
+  press **Try again**. The undo leaves that folder as it is, and the app then sees the empty local folder below the mount
+  until you mount the storage again.
+- When a left-out folder lies deeper in the data, for example `data/library/films`, and `library` was a file or a link when
+  the copy was made but is a folder now, the undo stops before anything is cleared. Move `library` to another place on the
+  server (unmount storage inside it first), then press Try again.
+- Data on a volume of another driver (for example NFS), or on a volume with a device or type option, which Docker mounts only
+  while a container uses it, cannot be copied, so an image change on such an app is refused.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative
   20 MB/s, about 210 GB). Environment and port changes, and adding a new service, never take a copy.
 

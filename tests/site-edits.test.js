@@ -569,7 +569,7 @@ test('other storage inside the data: a change stops with nothing changed, a roll
   await drive(30);
   assert.equal(edit(editId).result, 'failed', edit(editId).reason); assert.match(edit(editId).reason, /^Other storage is mounted inside the data of this app .* Nothing was changed\. Folder: \/srv\/shop\/media\.$/);
   assert.ok(!ops().includes('edit-rollback'));
-  for (const code of ['STORAGE_UNDECIDED', 'STORAGE_SILENT']) for (const step of ['edit-prepare', 'edit-apply']) {
+  for (const code of ['STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']) for (const step of ['edit-prepare', 'edit-apply']) {
     calls = []; now += 3600_000; const usual = answers[step];
     answers[step] = () => ({ ok: false, code, dataCopy: false, folders: ['/srv/shop/media'] });
     editId = await apply(siteId); await drive(30); answers[step] = usual;
@@ -587,18 +587,40 @@ test('other storage inside the data: a change stops with nothing changed, a roll
   assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The data folder is not on the same storage as before, .* then press Try again\. Folder: \/srv\/shop\/data\.$/);
   answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_SILENT', dataCopy: true, folders: ['/srv/shop/media'] });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
-  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, 'Storage of this app does not answer or cannot be opened, so the previous version was not put back. Check its connection, then press Try again. The app stays behind the maintenance page. Folder: /srv/shop/media.');
+  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, 'Storage of this app does not answer or cannot be opened, so the previous version was not put back. Check its connection, or unmount it on the server if it is gone, then press Try again. Folder: /srv/shop/media.');
+  answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_BLOCKED', dataCopy: true, folders: ['/srv/shop/data/library'] });
+  assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
+  assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The new version put a folder where a file or link was, .* then press Try again\. Folder: \/srv\/shop\/data\/library\.$/);
   answers['edit-rollback'] = () => ({ ok: true, dataCopy: true, dataRestored: true }); answers['edit-poll'] = () => ({ state: 'healthy' });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
   await drive(20);
   assert.equal(edit(editId).result, 'rolled_back');
 });
 
+test('an app that stays stopped because its storage is silent says so at once, names the folder, and starts when the storage answers', async () => {
+  const { siteId } = site(), finishStep = editId => se.loadSteps(editId).find(step => step.step === 'finish');
+  answers['edit-apply'] = () => ({ ok: false, code: 'STORAGE_SILENT', dataCopy: true, folders: ['/srv/shop/media'] });
+  answers['edit-finish'] = () => ({ ok: false, code: 'FINISH_SILENT', folders: ['/srv/shop/media'] });
+  const text = 'The change was not made, but the app is still stopped because storage it uses does not answer. Check its connection, or unmount it on the server if it is gone, then press Try again. Folder: /srv/shop/media.';
+  let editId = await apply(siteId);
+  for (let round = 0; round < 60 && !ops().includes('edit-finish'); round++) await drive(1);
+  assert.equal(edit(editId).result, null); assert.equal(finishStep(editId).state, 'running'); assert.equal(finishStep(editId).detail, text);
+  answers['edit-finish'] = () => ({ ok: true }); now += 3600_000; await drive(5);
+  assert.equal(edit(editId).result, 'failed'); assert.match(edit(editId).reason, /^Storage that this app uses does not answer/); assert.equal(finishStep(editId).detail, 'The storage answers again and the app was started.');
+  answers['edit-finish'] = () => ({ ok: false, code: 'FINISH_SILENT', folders: ['/srv/shop/media'] }); calls = [];
+  editId = await apply(siteId);
+  for (let round = 0; round < 30 && edit(editId).state !== 'needs_attention'; round++) { await drive(2); now += 3600_000; }
+  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, text); assert.equal(ops().filter(op => op === 'edit-finish').length, 7);
+  answers['edit-finish'] = () => ({ ok: true });
+  assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(5);
+  assert.equal(edit(editId).result, 'failed');
+});
+
 test('a long folder name fits into every stored reason that names a folder', () => {
   const folder = '/srv/' + 'a'.repeat(300) + '/media', named = code => mountedFolder(code, [folder]);
   assert.ok(named('STORAGE_MOUNTED').endsWith('a/media.'));
-  for (const code of ['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_SILENT']) assert.ok(`${REASONS[code]} Nothing was changed.${named(code)}`.length <= 300, code);
-  for (const [code, text] of [['ROLLBACK_MOUNTED', SAY.rollbackMounted], ['ROLLBACK_MOVED', SAY.rollbackMoved], ['ROLLBACK_SILENT', SAY.rollbackSilent]]) assert.ok(`${text}${named(code)}`.length <= 300, code);
+  for (const code of ['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']) assert.ok(`${REASONS[code]} Nothing was changed.${named(code)}`.length <= 300, code);
+  for (const [code, text] of [['ROLLBACK_MOUNTED', SAY.rollbackMounted], ['ROLLBACK_MOVED', SAY.rollbackMoved], ['ROLLBACK_BLOCKED', SAY.rollbackBlocked], ['ROLLBACK_SILENT', SAY.rollbackSilent], ['FINISH_SILENT', SAY.finishSilent]]) assert.ok(`${text}${named(code)}`.length <= 300, code);
 });
 
 test('the data copy kept flag follows the journal: apply failed after the copy, then the rollback failed', async () => {
