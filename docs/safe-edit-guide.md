@@ -144,19 +144,22 @@ new image, DockNest also keeps the data:
 - When the silent storage never returns, unmount it on the server (`umount -l <mount point>` when a plain unmount hangs),
   then press **Try again**. For an undo the message names the mount point. On a NAS it can name the folder of the app
   instead; `findmnt` lists the mount points. The folder that the app uses must still exist afterwards: when it lies deeper in
-  the storage, for example `/nas/films` on `/nas`, create an empty folder there. Files that the app writes to it stay on the
-  local disk, and are hidden once the storage is mounted again.
+  the storage, for example `/nas/films` on `/nas`, create an empty folder there with the same owner and permissions as before,
+  or the app may not be able to write to it. Files that the app writes to it stay on the local disk, and are hidden once the
+  storage is mounted again. When systemd mounts the storage on demand, stop its automount unit first (`systemctl stop
+  <name>.automount`), because the next access can mount the share again.
 - When a left-out folder does not exist any more because its storage is gone, or it is missing on a network share, an undo
-  puts the data back, but does not start the app, and names the folder. Connect the storage or create an empty folder there,
-  then press Try again. A left-out folder on a local disk that the new version deleted does not stop the undo.
+  puts the data back, but does not start the app, and names the folder. Connect the storage or create an empty folder there
+  (same owner and permissions as before), then press Try again. A left-out folder on a local disk that the
+  new version deleted does not stop the undo.
 - When a left-out folder lies deeper in the data, for example `data/library/films`, and `library` was a file or a link when
   the copy was made but is a folder now, the undo stops before anything is cleared. Move `library` to another place on the
   server (unmount storage inside it first), then press Try again.
 - Data on a volume of another driver (for example NFS), or on a volume with a device or type option, which Docker mounts only
-  while a container uses it, cannot be copied, so an image change on such an app is refused. A volume in memory (`tmpfs`) is
-  left out of the copy.
+  while a container uses it, cannot be copied, so an image change on such an app is refused.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative
   20 MB/s, about 210 GB). Environment and port changes, and adding a new service, never take a copy.
+  A volume in memory (`tmpfs`) is left out of the copy and does not stop a change.
 
 ## Refused changes
 

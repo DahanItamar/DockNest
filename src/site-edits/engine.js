@@ -295,12 +295,12 @@ const RUNNERS = {
       const answer = await call(ctx.server, { ...ctx.base, operation: 'edit-finish', ...(p.keepMaintenance ? { keepMaintenance: true } : {}) });
       if (answer?.ok === false) throw Object.assign(new Error('finish'), { remoteReported: true, stopped: ['FINISH_SILENT', 'FOLDER_MISSING'].includes(answer.code) ? { code: answer.code, folder: mountedFolder(answer.code, answer.folders) } : null });
     } catch (error) {
-      const stopped = error.stopped ?? null;
+      const stopped = error.stopped ?? (error.remoteReported ? null : p.finishSilent ?? null), waiting = stopped !== null || p.finishSilent !== undefined;
       if (stopped || p.finishSilent) atomic(() => { save(edit, { finishSilent: stopped }); setStep(edit.id, 'finish', 'running', stopped ? stoppedText(stopped, SAY.retriesItself) : SAY.cleanupFailed); });
       retryLater(edit, () => {
         if (!p.applyStarted && ['failed', 'cancelled'].includes(p.outcome)) { setStep(edit.id, 'finish', 'failed', SAY.unreachable); conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending }); }
         else finishStuck(edit);
-      }, stopped ? editTiming.stoppedSeconds : editTiming.retrySeconds);
+      }, waiting ? editTiming.stoppedSeconds : editTiming.retrySeconds);
       return;
     }
     atomic(() => {

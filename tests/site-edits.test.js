@@ -587,7 +587,7 @@ test('other storage inside the data: a change stops with nothing changed, a roll
   assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The data folder is not on the same storage as before, .* then press Try again\. Folder: \/srv\/shop\/data\.$/);
   answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_SILENT', dataCopy: true, folders: ['/srv/shop/media'] });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
-  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, 'Storage of this app does not answer or cannot be opened, so the previous version was not put back. Check its connection, or unmount it on the server if it is gone, then press Try again. Folder: /srv/shop/media.');
+  assert.equal(edit(editId).state, 'needs_attention'); assert.equal(edit(editId).reason, 'Storage of this app does not answer or cannot be opened, so the previous version was not started. Check its connection, or unmount it on the server if it is gone, then press Try again. Folder: /srv/shop/media.');
   answers['edit-rollback'] = () => ({ ok: false, code: 'FOLDER_MISSING', dataCopy: true, folders: ['/srv/shop/media'] });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
   assert.equal(edit(editId).reason, 'A folder this app uses does not exist, so the app was not started again. Connect its storage, or create an empty folder there, then press Try again. Folder: /srv/shop/media.');
@@ -608,7 +608,8 @@ test('an app that stays stopped because its storage is silent says so at once, n
   let editId = await apply(siteId);
   for (let round = 0; round < 60 && !ops().includes('edit-finish'); round++) await drive(1);
   assert.equal(edit(editId).result, null); assert.equal(finishStep(editId).state, 'running'); assert.equal(finishStep(editId).detail, `${text}. DockNest tries again by itself.${folder}`);
-  answers['edit-finish'] = () => { throw transportError(); }; now += 3600_000; await drive(1); assert.match(finishStep(editId).detail, /could not finish cleaning up/);
+  answers['edit-finish'] = () => { throw transportError(); }; now += 3600_000; await drive(1); assert.equal(finishStep(editId).detail, `${text}. DockNest tries again by itself.${folder}`, 'a lost connection keeps the folder');
+  answers['edit-finish'] = () => ({ ok: false, code: 'MAINTENANCE_FAILED' }); now += 3600_000; await drive(1); assert.match(finishStep(editId).detail, /could not finish cleaning up/, 'the app was started');
   answers['edit-finish'] = () => ({ ok: true }); now += 3600_000; await drive(5); assert.equal(edit(editId).result, 'failed'); assert.equal(finishStep(editId).detail, '', 'no old error on a finished step');
   answers['edit-finish'] = () => ({ ok: false, code: 'FOLDER_MISSING', folders: ['/srv/shop/media'] }); calls = []; editId = await apply(siteId);
   for (let round = 0; round < 60 && !ops().includes('edit-finish'); round++) await drive(1);
@@ -622,6 +623,11 @@ test('an app that stays stopped because its storage is silent says so at once, n
   answers['edit-finish'] = () => ({ ok: true });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(5);
   assert.equal(edit(editId).result, 'failed');
+  let asked = 0; calls = [];
+  answers['edit-finish'] = () => { if (++asked > 7) throw transportError(); return { ok: false, code: 'FINISH_SILENT', folders: ['/srv/shop/media'] }; };
+  editId = await apply(siteId);
+  for (let round = 0; round < 30 && edit(editId).state !== 'needs_attention'; round++) { await drive(2); now += 3600_000; }
+  assert.equal(asked, 18, 'a lost connection does not end the retries early'); assert.equal(edit(editId).reason, `${text}, then press Try again.${folder}`);
 });
 
 test('a long folder name fits into every stored reason that names a folder', () => {
