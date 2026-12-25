@@ -282,7 +282,7 @@ const RUNNERS = {
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (answer?.ok !== true) {
       if (helperCode(answer?.code) === 'SITE_BUSY') { busyRetry(edit, () => goAttention(edit, 'roll_back', SAY.rollbackFailed)); return; }
-      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_SILENT: SAY.rollbackSilent }[code] ?? SAY.rollbackFailed;
+      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_SILENT: SAY.rollbackSilent }[code] ?? SAY.rollbackFailed;
       goAttention(edit, 'roll_back', said + mountedFolder(code, answer?.folders)); return;
     }
     const at = clock();

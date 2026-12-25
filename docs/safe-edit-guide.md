@@ -127,6 +127,9 @@ new image, DockNest also keeps the data:
   container mounts by itself. Then the message says to unmount it, or to move its data to a local disk. When such storage
   is found at a rollback, DockNest checks every data folder first and stops before it touches the app. Unmount the storage,
   then press Try again.
+- With the copy DockNest records on which storage each data folder is. When another disk is mounted over a data folder at a
+  rollback, or the disk that holds it is missing, the rollback stops before it touches the app. Unmount the other disk, or
+  mount the missing one, then press Try again. A restart of the server between the change and the rollback does not matter.
 - DockNest asks the network storage and the left-out folders of the app if they answer, before it opens or stops anything,
   and once more after the safety copy. When one does not answer within 30 seconds, the change stops with nothing changed and
   the message names the folder. An undo asks the left-out folders first too, and waits for **Try again**.

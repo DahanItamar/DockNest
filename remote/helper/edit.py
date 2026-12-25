@@ -3,9 +3,9 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     NOFOLLOW, SAFE_NAME, atomic_json, diagnostic, emit, mount_option, private_staging_base, sync_directory)
 from .paths import (
-    SYSTEM_TREES, lexical, mount_table, mounts_inside, protected_lexical, resolved, within)
+    LOCAL_FILESYSTEMS, SYSTEM_TREES, lexical, mount_table, mounts_inside, protected_lexical, resolved, visible_mount, within)
 from .folders import (
-    CAPTURE_SECONDS, database_containers, demand_disk, folder_forms, folder_lock, left_out_storage, network_filesystem, probe_folders,
+    CAPTURE_SECONDS, database_containers, demand_disk, folder_forms, folder_lock, follow_links, left_out_storage, network_filesystem, probe_folders,
     quiet_folders, storage_problem, uncopied_kind, whole_folders)
 from .net import (
     ProbePolicyError, fetch, skip_refused_probes)
@@ -110,10 +110,11 @@ EDIT_REASONS={
     'NODE_PROPERTY':'Compose text adds &, * or ! where an anchor, alias or tag could start. Change this line by hand.',
     'YAML_REFUSED':'This change uses YAML that DockNest cannot check safely (an escaped or complex key, a top-level merge or flow mapping). Change it by hand.',
     'DATA_NOT_LOCAL':'This app keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
-    'STORAGE_MOUNTED':'Other storage is mounted inside the data of this app, so it cannot be copied safely, and that folder cannot be left out in Folders. Unmount it on the server, or move its data to a local disk, then try again.',
-    'STORAGE_UNDECIDED':'Other storage is mounted inside the data of this app, so it cannot be copied safely. Open the app settings, go to Folders and choose External storage or Temporary data for that folder, then try again.',
+    'STORAGE_MOUNTED':'Other storage is mounted inside the data of this app and cannot be left out in Folders. Unmount it on the server or move its data to a local disk, then try again.',
+    'STORAGE_UNDECIDED':'Other storage is mounted inside the data of this app. Open the app settings, go to Folders, choose External storage or Temporary data for it, then try again.',
     'STORAGE_SILENT':'Storage that this app uses does not answer or cannot be opened, so the app could not start again after a change. Check its connection, then try again.',
     'ROLLBACK_MOUNTED':'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then try again.',
+    'ROLLBACK_MOVED':'The data folder is not on the same storage as before, so the previous version was not put back. Unmount the disk that covers it, or mount its own disk again, then try again.',
     'ROLLBACK_SILENT':'Storage that this app uses does not answer or cannot be opened, so the previous version was not put back. Check its connection, then try again.',
     'OWN_SITE':'This is DockNest itself. Change it with the DockNest upgrade, not Safe Edit.',
     'NO_JOURNAL':'This change was not prepared on the server.',
@@ -1006,6 +1007,32 @@ def edit_mounted(s,table):
 def edit_refuse_mounted(sets,mounted,unreadable):
     table=edit_table(unreadable);folders=sorted({mount for s in sets for mount in edit_mounted(s,table)})
     if folders:edit_refuse(mounted,folders=folders)
+def edit_storage_id(path,filesystem):
+    try:
+        if filesystem=='xfs':
+            device=os.stat(path).st_dev;names='/dev/disk/by-uuid'
+            return next((name for name in sorted(os.listdir(names)) if os.stat(posixpath.join(names,name)).st_rdev==device),None)
+        value=getattr(os.statvfs(path),'f_fsid',0)&0xffffffff if hasattr(os,'statvfs') else 0
+        return '%08x'%value if value else None
+    except OSError:return None
+def edit_place(path,table):
+    real=follow_links(path,table);mount=visible_mount(real,table)
+    if not mount:return None
+    place={'filesystem':mount['filesystem'],'folder':posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(real,mount['path'])))}
+    if mount['filesystem'] in LOCAL_FILESYSTEMS-{'overlay'}:place.update(inode=os.stat(real).st_ino,storage=edit_storage_id(real,mount['filesystem']))
+    return place
+def edit_same_place(record,table):
+    saved=record.get('place')
+    if not saved:return True
+    try:now=edit_place(record['path'],table)
+    except OSError:return False
+    if not now or any(saved.get(key)!=now[key] for key in ('filesystem','folder')):return False
+    if saved.get('storage') and now.get('storage'):return saved['storage']==now['storage']
+    return saved.get('inode')==now.get('inode')
+def edit_refuse_undo(records):
+    edit_refuse_mounted(records,'ROLLBACK_MOUNTED','ROLLBACK_FAILED');table=edit_table('ROLLBACK_FAILED')
+    moved=sorted(r['path'] for r in records if not edit_same_place(r,table))
+    if moved:edit_refuse('ROLLBACK_MOVED',folders=moved)
 def edit_refuse_storage(sets,waiting,cfg,containers,table):
     places=[(resolved(s['path']),mount) for s in sets for mount in edit_mounted(s,table)]+[(None,path) for path in waiting]
     if not places:return
@@ -1136,7 +1163,7 @@ def edit_snapshot(edit_id,journal,sets):
     for index,s in enumerate(sets):
         record=journal['data'][index]
         if record.get('state') in ('saved','restored'):continue
-        record['state']='copying';edit_save(edit_id,journal)
+        record['state']='copying';record['place']=edit_place(s['path'],edit_table('DATA_UNREADABLE'));edit_save(edit_id,journal)
         target=base/str(index)
         if target.exists():shutil.rmtree(target)
         target.mkdir(mode=0o700)
@@ -1146,6 +1173,7 @@ def edit_snapshot(edit_id,journal,sets):
         except OSError as error:
             if error.errno==errno.ENOSPC:edit_refuse('DATA_COPY_SPACE')
             raise
+        if not edit_same_place(record,edit_table('DATA_UNREADABLE')):edit_refuse('STORAGE_MOUNTED',folders=[s['path']])
         record['state']='saved';edit_save(edit_id,journal)
 def edit_restores_data(journal):
     return bool(journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back'))
@@ -1154,7 +1182,7 @@ def edit_restore_data(edit_id,journal):
     for index,record in enumerate(journal.get('data') or []):
         if record.get('state')=='restored':continue
         if record.get('state') not in ('saved','restoring') or not (base/str(index)).is_dir():edit_refuse('ROLLBACK_FAILED')
-        path=record['path'];edit_refuse_mounted([record],'ROLLBACK_MOUNTED','ROLLBACK_FAILED')
+        path=record['path'];edit_refuse_undo([record])
         if os.path.islink(path) or not os.path.isdir(path):edit_refuse('ROLLBACK_FAILED')
         record['state']='restoring';edit_save(edit_id,journal)
         edit_clear(path,record['exclude']);edit_copy_tree((base/str(index)).as_posix(),path)
@@ -1524,8 +1552,8 @@ def edit_rollback(req,edit_id,site,roots,inv):
     if not journal:emit(result={'ok':True,'journal':False,'leftovers':0,'dataCopy':False,'dataRestored':False});return
     if journal.get('invocation')!=inv:edit_refuse('INVALID_REQUEST')
     if isinstance(req.get('restoreData'),bool):journal['restoreData']=req['restoreData']
+    if edit_restores_data(journal):edit_refuse_undo([r for r in journal['data'] if r.get('state')!='restored'])
     if journal.get('state') in ('candidate_written','applied','rolled_back') or journal.get('servicesStopped'):edit_answering(req.get('config'),'ROLLBACK_SILENT','ROLLBACK_FAILED')
-    if edit_restores_data(journal):edit_refuse_mounted([r for r in journal['data'] if r.get('state')!='restored'],'ROLLBACK_MOUNTED','ROLLBACK_FAILED')
     journal['rollbackStartedAt']=time.time();edit_save(edit_id,journal)
     edit_remove_temporaries(edit_id,journal)
     leftovers=0

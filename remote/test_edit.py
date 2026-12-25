@@ -1,4 +1,4 @@
-import unittest, tempfile, pathlib, json, io, os, sys, re, shutil, subprocess, uuid
+import unittest, tempfile, pathlib, json, io, os, sys, re, shutil, subprocess, types, uuid
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
 import helper_path
@@ -637,7 +637,7 @@ class DataCopy(EditCase):
     def image(self,operation='edit-check',**extra):return self.run_op(operation,files=self.candidate(self.edited(**{'web.image':'shop:2.0'})),env=[],**extra)
     def test_the_folder_the_message_names_can_be_left_out_and_the_change_and_its_undo_never_touch_it(self):
         self.seed();self.share();refused=self.image();self.refused(refused,'STORAGE_UNDECIDED');self.assertEqual(refused['folders'],[self.films])
-        self.assertIn('go to Folders and choose External storage or Temporary data',refused['reason']);inside=self.data()/'library'/'index.db';inside.write_text('before')
+        self.assertIn('go to Folders, choose External storage or Temporary data',refused['reason']);inside=self.data()/'library'/'index.db';inside.write_text('before')
         for mode in ('external','temporary'):
             config=self.chosen(mode);checked=self.image(config=config);self.assertTrue(checked['ok'],checked);digest=checked['verdict']['reviewedModelSha256']
             self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok'])
@@ -668,6 +668,49 @@ class DataCopy(EditCase):
         self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok']);stopped=len(self.fake.stops);(self.data()/'photo.jpg').write_text('only copy')
         self.mounts=[LOCAL_DISK,{**LOCAL_DISK,'id':'2','path':self.root+'/data','filesystem':'cifs','device':'0:50'}];result=self.run_op('edit-rollback',restoreData=True)
         self.refused(result,'ROLLBACK_MOUNTED');self.assertEqual((result['folders'],len(self.fake.stops),(self.data()/'photo.jpg').read_text()),([self.root+'/data'],stopped,'only copy'))
+    def disk(self,**extra):return {**LOCAL_DISK,'id':'2','path':self.root+'/data','device':'8:17',**extra}
+    def copied(self):
+        self.seed();digest,_=self.prepare();self.assertTrue(self.run_op('edit-apply',reviewedModelSha256=digest)['ok']);(self.data()/'db.sqlite').write_bytes(b'v2')
+        (self.data()/'photo.jpg').write_text('only copy')
+    def undo(self,moved=False):
+        stopped=len(self.fake.stops);compose=pathlib.Path(self.compose).read_bytes();result=self.run_op('edit-rollback',restoreData=True)
+        if not moved:self.assertTrue(result['ok'],result);self.assertEqual(((self.data()/'db.sqlite').read_bytes(),(self.data()/'photo.jpg').exists()),(b'v1',False));return
+        self.refused(result,'ROLLBACK_MOVED');self.assertEqual((result['folders'],result['dataCopy'],len(self.fake.stops),pathlib.Path(self.compose).read_bytes()),([self.root+'/data'],True,stopped,compose),'the app is not touched')
+        self.assertEqual(((self.data()/'photo.jpg').read_text(),(self.data()/'db.sqlite').read_bytes()),('only copy',b'v2'))
+    def test_a_local_disk_mounted_over_the_data_after_the_copy_is_never_cleared(self):
+        self.copied()
+        for over in (self.disk(),self.disk(device='8:1',root='/srv/other')):
+            self.mounts=[LOCAL_DISK,over];self.undo(moved=True)
+        self.mounts=[LOCAL_DISK];self.undo()
+    def test_an_undo_works_after_a_restart_of_the_server_and_through_another_mount_of_the_same_folder(self):
+        self.copied();saved=json.dumps(self.journal()['data'][0]['place']);self.assertNotIn('8:1',saved);self.assertNotIn('dev',saved)
+        self.mounts=[{**LOCAL_DISK,'id':'77','device':'259:3'},self.disk(id='78',device='259:3',root=self.root+'/data')];self.undo()
+    def test_a_copy_without_the_record_can_still_be_undone(self):
+        self.copied();journal=self.journal();del journal['data'][0]['place'];helper.edit_save(EDIT,journal);self.mounts=[LOCAL_DISK,self.disk()];self.undo()
+    def test_an_undo_waits_for_the_disk_that_holds_the_data(self):
+        self.mounts=[LOCAL_DISK,self.disk()];self.copied();self.mounts=[LOCAL_DISK];self.undo(moved=True);self.mounts=[LOCAL_DISK,self.disk(id='9',device='8:33')];self.undo()
+    def test_another_disk_at_the_same_place_is_recognised_by_its_file_system(self):
+        self.mounts=[LOCAL_DISK,self.disk()]
+        with patch('helper.edit_storage_id',return_value='first'):self.copied()
+        with patch('helper.edit_storage_id',return_value='second'):self.undo(moved=True)
+        journal=self.journal();inode=journal['data'][0]['place']['inode'];journal['data'][0]['place']['inode']=inode+1;helper.edit_save(EDIT,journal)
+        with patch('helper.edit_storage_id',return_value=None):self.undo(moved=True)
+        with patch('helper.edit_storage_id',return_value='first'):self.undo()
+    def test_a_file_system_is_recognised_by_what_a_restart_does_not_change(self):
+        with patch('helper.os.statvfs',return_value=types.SimpleNamespace(f_fsid=0x1234567890abcdef),create=True):self.assertEqual([helper.edit_storage_id('/x',kind) for kind in ('ext4','btrfs','zfs')],['90abcdef']*3)
+        with patch('helper.os.statvfs',return_value=types.SimpleNamespace(f_fsid=0),create=True):self.assertIsNone(helper.edit_storage_id('/x','ext4'))
+        facts=lambda path,**_:types.SimpleNamespace(st_dev=7,st_rdev={'/dev/disk/by-uuid/aaaa':5,'/dev/disk/by-uuid/bbbb':7}.get(path,0))
+        with patch('helper.os.stat',side_effect=facts),patch('helper.os.listdir',return_value=['bbbb','aaaa']):self.assertEqual(helper.edit_storage_id('/x','xfs'),'bbbb')
+        with patch('helper.os.stat',side_effect=facts),patch('helper.os.listdir',side_effect=FileNotFoundError()):self.assertIsNone(helper.edit_storage_id('/x','xfs'))
+        self.assertEqual(sorted(helper.edit_place('/',[{**LOCAL_DISK,'filesystem':'overlay'}])),['filesystem','folder'],'an overlay has no lasting numbers')
+    def test_a_disk_mounted_over_the_data_during_the_copy_stops_the_change(self):
+        self.seed();digest,_=self.prepare();copy=helper.edit_copy_tree
+        def slow(*args):copy(*args);self.mounts=[LOCAL_DISK,self.disk()]
+        with patch('helper.edit_copy_tree',side_effect=slow):result=self.run_op('edit-apply',reviewedModelSha256=digest)
+        self.refused(result,'STORAGE_MOUNTED');self.assertEqual((result['folders'],self.journal()['state']),([self.root+'/data'],'prepared'))
+    def test_a_covered_data_folder_is_named_before_the_silent_folder_inside_it(self):
+        self.seed();self.share();config=self.chosen();digest=self.image(config=config)['verdict']['reviewedModelSha256'];self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok']);self.assertTrue(self.run_op('edit-apply',config=config,reviewedModelSha256=digest)['ok'])
+        self.answers[self.films]=None;self.mounts=[LOCAL_DISK,self.disk()];self.refused(self.run_op('edit-rollback',config=config,restoreData=True),'ROLLBACK_MOVED')
     def test_storage_that_does_not_answer_is_noticed_before_the_app_is_stopped(self):
         self.seed();self.share();config=self.chosen();digest=self.image(config=config)['verdict']['reviewedModelSha256'];self.assertTrue(self.image('edit-prepare',config=config,reviewedModelSha256=digest)['ok'])
         before=pathlib.Path(self.compose).read_bytes();real=helper.edit_real
