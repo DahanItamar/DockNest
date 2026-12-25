@@ -1,4 +1,4 @@
-import unittest, tempfile, pathlib, json, io, os, sys, re, shutil, subprocess, types, uuid
+import unittest, tempfile, pathlib, json, io, os, errno, sys, re, shutil, subprocess, types, uuid
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).parent))
 import helper_path
@@ -581,7 +581,7 @@ class DataCopy(EditCase):
         self.assertEqual(pathlib.Path(self.compose).read_bytes(),original);self.assertFalse(self.fake.stops,'nothing stopped');self.assertEqual(self.journal()['state'],'prepared')
     def test_copy_interrupted_restarts_the_site_at_finish(self):
         self.seed();digest,_=self.prepare()
-        with patch('helper.edit_copy_tree',side_effect=OSError(28,'No space left on device')):result=self.run_op('edit-apply',reviewedModelSha256=digest)
+        with patch('helper.edit_copy_tree',side_effect=OSError(errno.ENOSPC,'No space left on device')):result=self.run_op('edit-apply',reviewedModelSha256=digest)
         self.assertEqual(result['code'],'DATA_COPY_SPACE');self.assertEqual(self.journal()['state'],'prepared');self.assertTrue(self.journal()['servicesStopped'])
         self.assertEqual(self.run_op('edit-status')['files'],'original')
         self.assertTrue(self.run_op('edit-finish')['ok'])
@@ -866,6 +866,81 @@ class DataCopy(EditCase):
             result=self.run_op('edit-rollback',config=config,restoreData=True);self.refused(result,'ROLLBACK_BLOCKED');self.assertEqual((result['folders'],len(self.fake.stops),(self.data()/'db.sqlite').read_bytes()),([self.root+'/data/other/films'],stops,b'v2'))
         other.rename(self.root+'/away');self.keep={pathlib.Path(self.root+'/away/photo.jpg'):'only copy'};result=self.run_op('edit-rollback',config=config,restoreData=True);self.assertTrue(result['ok'],result)
         self.assertEqual(((other/'old.txt').read_text(),library.is_symlink(),(self.data()/'db.sqlite').read_bytes()),('before',False,b'v1'))
+    def library(self):
+        self.seed();library=self.data()/'library';self.mark(library/'films'/'photo.jpg');(library/'index.db').write_text('before');config=self.chosen_at(library/'films')
+        cache=pathlib.Path(self.root+'/cache');cache.mkdir(exist_ok=True);(cache/'c.txt').write_text('before');self.fake.containers[0]['Mounts'].append({'Type':'bind','Source':self.root+'/cache','Destination':'/cache','RW':True})
+        return library,config
+    def put_back(self,config,**expected):
+        result=self.run_op('edit-rollback',config=config,restoreData=True);self.assertTrue(result['ok'],result)
+        library=self.data()/'library';self.assertEqual((library.is_symlink(),(library/'index.db').read_text(),(self.data()/'db.sqlite').read_bytes(),(self.data()/'extra').exists()),(False,'before',b'v1',False));return result
+    def moved(self,source,target):os.rename(source,target);self.keep={pathlib.Path(target)/'photo.jpg' if source.name=='films' else pathlib.Path(target)/'films'/'photo.jpg':'only copy'}
+    def test_a_left_out_folder_is_found_wherever_the_new_version_moved_it(self):
+        data=self.data();library=data/'library';films=library/'films';cache=pathlib.Path(self.root+'/cache')
+        def again():films.mkdir(parents=True);self.mark(films/'new.jpg')
+        cases={
+            'a link as the container sees it':(library,data/'fresh',lambda:self.link('/data/fresh',library),'data/fresh/films'),
+            'a link to the folder itself as the container sees it':(films,data/'media',lambda:self.link('/data/media',films),'data/media'),
+            'another data folder':(library,cache/'lib',lambda:self.link('/cache/lib',library),'cache/lib/films'),
+            'renamed above':(library,data/'fresh',lambda:None,'data/fresh/films'),
+            'renamed':(films,library/'media',lambda:None,'data/library/media'),
+            'links in a circle':(library,data/'fresh',lambda:(self.link('b',library),self.link('library',data/'b')),'data/fresh/films'),
+            'a link to the data folder':(films,data/'media',lambda:self.link('..',films),'data/media'),
+            'a link to the data folder above it':(library,data/'fresh',lambda:self.link('.',library),'data/fresh/films'),
+            'a file in its place':(library,data/'fresh',lambda:library.write_text('now a file'),'data/fresh/films'),
+            'a new folder in its place':(library,data/'fresh',again,'data/fresh/films'),
+        }
+        for name,(source,target,change,place) in cases.items():
+            self.keep={};shutil.rmtree(data);shutil.rmtree(cache,ignore_errors=True);shutil.rmtree(helper.EDITS_ROOT,ignore_errors=True);os.makedirs(data/'uploads')
+            with self.subTest(name):
+                _,config=self.library();self.changed(config);self.moved(source,target);change();(data/'extra').write_text('x');result=self.put_back(config)
+                self.assertEqual((result['moved'],(cache/'c.txt').read_text(),(data/'fresh'/'index.db').exists()),([{'from':self.root+'/data/library/films','to':self.root+'/'+place}],'before',False))
+                self.assertTrue(self.run_op('edit-finish',config=config)['ok'])
+    def test_a_moved_left_out_folder_is_found_after_a_restart_and_after_a_failed_undo(self):
+        library,config=self.library();disk=lambda n:[{**LOCAL_DISK,'id':str(n),'device':'8:%d'%n}];self.mounts=disk(1)
+        with patch('helper.edit_storage_id',return_value='same'):
+            self.changed(config);self.moved(library,pathlib.Path(self.root+'/cache/lib'));self.link('/cache/lib',library);self.mounts=disk(17);self.assertNotIn('8:',json.dumps(self.journal()['leftOut']));copy=helper.edit_copy_tree;calls=[]
+            def broken(*args):
+                calls.append(args[0])
+                if len(calls)==2:raise OSError(errno.EIO,'I/O error')
+                return copy(*args)
+            with patch('helper.edit_copy_tree',side_effect=broken):self.refused(self.run_op('edit-rollback',config=config,restoreData=True),'ROLLBACK_FAILED')
+            with patch('helper.edit_search',side_effect=AssertionError('searched again')):self.assertEqual(self.put_back(config)['moved'],[{'from':self.films,'to':self.root+'/cache/lib/films'}])
+    def test_a_left_out_folder_at_its_place_is_never_searched_for(self):
+        library,config=self.library();self.changed(config);self.mark(library/'films'/'new.jpg')
+        with patch('helper.edit_search',side_effect=AssertionError('searched')):self.assertNotIn('moved',self.put_back(config))
+    def test_a_new_folder_with_the_number_of_the_deleted_one_is_told_apart_where_the_disk_allows_it(self):
+        for now,kept in ((6,False),(5,True),(None,True)):
+            with self.subTest(now),patch('helper.edit_version',return_value=5):
+                library,config=self.library();self.changed(config);shutil.rmtree(library/'films');self.keep={};other=self.data()/'other';other.mkdir();(other/'new.txt').write_text('new')
+                journal=self.journal();journal['leftOut'][0]['identity']['inode']=os.lstat(other).st_ino;helper.edit_save(EDIT,journal)
+                with patch('helper.edit_version',return_value=now):self.put_back(config)
+                self.assertEqual(other.exists(),kept);self.assertTrue(self.run_op('edit-finish',config=config)['ok']);shutil.rmtree(self.data());os.makedirs(self.data()/'uploads')
+    def test_an_undo_that_cannot_search_everything_stops_before_anything_is_cleared(self):
+        library,config=self.library();self.changed(config);self.moved(library/'films',self.data()/'media');stops=len(self.fake.stops);listed=os.listdir
+        def closed(path):
+            if str(path).endswith('/uploads'):raise PermissionError(errno.EACCES,'denied')
+            return listed(path)
+        (self.data()/'zz').mkdir();real=helper.edit_same_folder
+        for stop in (patch('helper.EDIT_SEARCH_SECONDS',-1),patch('helper.os.listdir',side_effect=closed)):
+            with stop,patch('helper.edit_same_folder',side_effect=lambda saved,path,table:not path.endswith('/media') and real(saved,path,table)):result=self.run_op('edit-rollback',config=config,restoreData=True)
+            self.refused(result,'ROLLBACK_SEARCH');self.assertEqual((result['folders'],result['dataCopy'],len(self.fake.stops),(self.data()/'db.sqlite').read_bytes(),(self.data()/'zz').exists()),([self.films],True,stops,b'v2',True))
+        self.moved(self.data()/'media',library/'films');self.keep={library/'films'/'photo.jpg':'only copy'}
+        with patch('helper.EDIT_SEARCH_SECONDS',-1):self.put_back(config)
+    def test_where_folders_have_no_lasting_number_a_missing_left_out_folder_stops_the_undo(self):
+        self.mounts=[{**LOCAL_DISK,'filesystem':'overlay'}];library,config=self.library();self.changed(config);self.moved(library/'films',self.data()/'media');result=self.run_op('edit-rollback',config=config,restoreData=True)
+        self.refused(result,'ROLLBACK_SEARCH');self.assertEqual((result['folders'],(self.data()/'db.sqlite').read_bytes()),([self.films],b'v2'))
+        (self.data()/'media').rename(library/'films');self.keep={library/'films'/'photo.jpg':'only copy'};self.put_back(config);self.assertTrue(self.run_op('edit-finish',config=config)['ok'])
+        shutil.rmtree(self.data());os.makedirs(self.data()/'uploads');library,config=self.library();self.changed(config);shutil.rmtree(library/'films');self.keep={}
+        self.refused(self.run_op('edit-rollback',config=config,restoreData=True),'ROLLBACK_SEARCH');os.mkdir(library/'films');self.put_back(config)
+    def test_an_undo_never_opens_a_left_out_share_that_a_new_link_leads_to(self):
+        library,config=self.library();nas=self.root+'/data/nas';photo=self.mark(nas+'/films/photo.jpg','on the share');self.mounts=self.nested('nas')
+        self.fake.containers[0]['Mounts'].append({'Type':'bind','Source':nas,'Destination':'/nas','RW':True});config['mountExclusions'].append({'source':nas,'path':nas,'reason':'kept elsewhere','mode':'external','confirmed':{'filesystem':'nfs4','destinations':[{'container':'web','destination':'/nas'}]}})
+        self.changed(config);shutil.rmtree(library/'films');self.keep={photo:'on the share'};self.link('../nas/films',library/'films')
+        guard=lambda real:lambda path,*a,**k:self.fail('opened the share') if str(path).startswith((nas,self.films+'/')) else real(path,*a,**k)
+        self.keep={};self.answers={path:{'type':'folder','uid':0,'gid':0,'mode':0o755} for path in (nas,self.films)}
+        with patch('helper.os.lstat',side_effect=guard(os.lstat)),patch('helper.os.listdir',side_effect=guard(os.listdir)),patch('helper.os.scandir',side_effect=guard(os.scandir)),patch('helper.os.stat',side_effect=guard(os.stat)):
+            self.assertNotIn('moved',self.put_back(config))
+        self.assertEqual(photo.read_text(),'on the share')
     def test_a_left_out_folder_that_is_named_through_another_path_is_protected(self):
         self.seed();self.mark(self.data()/'library'/'films'/'photo.jpg');self.link('data',self.root+'/alias')
         config=self.chosen_at(self.root+'/alias/library/films');self.changed(config);self.mark(self.data()/'library'/'films'/'new.jpg')
@@ -960,7 +1035,7 @@ class ReviewFixes(EditCase):
     def seed(self):(self.data()/'uploads'/'a.txt').write_text('before');(self.data()/'db.sqlite').write_bytes(b'v1')
     def test_out_of_space_after_the_candidate_is_written_is_a_plain_failure_and_keeps_the_journal(self):
         self.seed();digest,_=self.prepare()
-        def full(args):raise OSError(28,'No space left on device')
+        def full(args):raise OSError(errno.ENOSPC,'No space left on device')
         self.fake.on_up=full
         result=self.run_op('edit-apply',reviewedModelSha256=digest)
         self.assertEqual(result['code'],'FAILED',result);self.assertTrue(result['dataCopy'])

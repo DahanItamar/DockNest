@@ -4,7 +4,7 @@ import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
 import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
-import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, stoppedText, REVIEW_CODES, REASONS, CHANGE_STORAGE_CODES, SAY, mountedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
+import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, stoppedText, REVIEW_CODES, REASONS, CHANGE_STORAGE_CODES, SAY, mountedFolder, movedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
@@ -282,11 +282,11 @@ const RUNNERS = {
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (answer?.ok !== true) {
       if (helperCode(answer?.code) === 'SITE_BUSY') { busyRetry(edit, () => goAttention(edit, 'roll_back', SAY.rollbackFailed)); return; }
-      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_BLOCKED: SAY.rollbackBlocked, ROLLBACK_SILENT: SAY.rollbackSilent, FOLDER_MISSING: SAY.folderMissing + SAY.pressTryAgain }[code] ?? SAY.rollbackFailed;
+      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_BLOCKED: SAY.rollbackBlocked, ROLLBACK_SEARCH: SAY.rollbackSearch, ROLLBACK_SILENT: SAY.rollbackSilent, FOLDER_MISSING: SAY.folderMissing + SAY.pressTryAgain }[code] ?? SAY.rollbackFailed;
       goAttention(edit, 'roll_back', said + mountedFolder(code, answer?.folders)); return;
     }
     const at = clock();
-    moveTo(edit, 'rollback_health', { rolledBack: true, dataRestored: answer.dataRestored === true, windowStartedAt: at, helperStartedAt: at / 1000, nextPollAt: at });
+    moveTo(edit, 'rollback_health', { rolledBack: true, dataRestored: answer.dataRestored === true, movedFolder: movedFolder(answer.moved), windowStartedAt: at, helperStartedAt: at / 1000, nextPollAt: at });
   },
   async finish(edit, ctx) {
     setStep(edit.id, 'finish', 'running');
@@ -306,7 +306,7 @@ const RUNNERS = {
     atomic(() => {
       save(edit, { dataCopy: false });
       setStep(edit.id, 'finish', 'done', p.finishSilent ? SAY.startedLater : '');
-      if (p.outcome === 'rolled_back') setStep(edit.id, 'roll_back', 'done', p.dataRestored ? 'Previous version and data back.' : 'Previous version back.');
+      if (p.outcome === 'rolled_back') setStep(edit.id, 'roll_back', 'done', (p.dataRestored ? 'Previous version and data back.' : 'Previous version back.') + (p.movedFolder ?? ''));
       conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending });
     });
     if (p.outcome === 'applied') await confirmKnownGood(edit.site_id, { source: 'safe-edit', actor: 'edit:' + edit.id, only: safeEditItems(p.keysTrust), remote: (server, request) => editTransport.remote(server, request) }).catch(() => {});

@@ -345,6 +345,13 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
 
   const disks = '/srv/editdisks', target = `${disks}/data`, uuid = randomUUID(), byUuid = `/dev/disk/by-uuid/${uuid}`;
   const place = (...saved) => helperOnHost(['place=h.edit_place(sys.argv[1],h.mount_table())', "print(json.dumps({'place':place,'same':[h.edit_same_place({'path':sys.argv[1],'place':json.loads(p)},h.mount_table()) for p in sys.argv[2:]]}))"], target, ...saved.map(value => JSON.stringify(value)));
+  const identityOf = async () => { await sh(`mkdir -p ${target}/library/films`); return helperOnHost(['print(json.dumps(h.edit_identity(sys.argv[1],h.mount_table())))'], `${target}/library/films`); };
+  const foundAt = identity => helperOnHost(["found=h.edit_search([{'path':sys.argv[1]+'/library/films','identity':json.loads(sys.argv[2])}],[(0,{'path':sys.argv[1],'exclude':[]})],h.mount_table())", 'print(json.dumps([child for _,child,_ in found]))'], target, JSON.stringify(identity));
+  const followed = async identity => {
+    assert.ok(Number.isInteger(identity.version), 'the disk gives every folder its own number'); await sh(`cd ${target} && mv library fresh && mkdir -p library/films`);
+    assert.deepEqual(await foundAt(identity), [`${target}/fresh/films`], 'the moved folder is found after the disk came back');
+    await sh(`cd ${target} && rmdir fresh/films && mkdir fresh/one fresh/two`); assert.deepEqual(await foundAt(identity), [], 'a new folder is not taken for the deleted one');
+  };
   const attach = (image, wanted = '') => sh(`set -e; dev='${wanted}'; [ -n "$dev" ] || dev=$(losetup -f); dev=\${dev%% *}; [ -b "$dev" ] || mknod "$dev" b 7 "\${dev#/dev/loop}"; losetup "$dev" ${disks}/${image}; echo "$dev"`).then(value => value.trim());
   const release = () => sh(`while grep -q ' ${target} ' /proc/mounts; do umount ${target} || break; done; losetup -a | grep '${disks}/' | cut -d: -f1 | while read -r dev; do losetup -d "$dev"; for i in 1 2 3 4 5 6 7 8 9 10; do losetup "$dev" >/dev/null 2>&1 || break; sleep 1; done; done; [ ! -L ${byUuid} ] || rm ${byUuid}`);
   const possible = async (what, work) => { try { return await work(); } catch (error) { throw new Error(`This test host cannot ${what}, so Safe Edit was not checked on real disks: ${error.message}`); } };
@@ -353,22 +360,22 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
     if (lacks) throw new Error(lacks);
     await possible('make disk images with ext4 and xfs', () => sh(`set -e; mkdir -p ${target}; cd ${disks}; truncate -s 32M first second; truncate -s 400M third; mkfs.ext4 -q -F first; mkfs.ext4 -q -F second; mkfs.xfs -q -i exchange=0 -n parent=0 -m uuid=${uuid} third; [ -c /dev/loop-control ] || mknod /dev/loop-control c 10 237`));
     const mounted = (image, kind) => possible(`mount a disk image with ${kind}`, async () => { const dev = await attach(image); await sh(`mount -t ${kind} ${dev} ${target}`); return dev; });
-    const firstDevice = await mounted('first', 'ext4'), first = (await place()).place;
+    const firstDevice = await mounted('first', 'ext4'), first = (await place()).place, onExt4 = await identityOf();
     await mounted('second', 'ext4');
     const over = await place(first);
     assert.match(first.storage ?? '', /^[0-9a-f]{8}$/); assert.notEqual(over.place.storage, first.storage);
     assert.deepEqual({ ...over.place, storage: null }, { ...first, storage: null }, 'only the identity of the disk tells the two apart'); assert.deepEqual(over.same, [false]);
     await release(); await attach('second', firstDevice);
     assert.notEqual(await mounted('first', 'ext4'), firstDevice, 'the disk comes back under another device name');
-    assert.deepEqual(await place(first, over.place), { place: first, same: [true, false] });
+    assert.deepEqual(await place(first, over.place), { place: first, same: [true, false] }); await followed(onExt4);
     await release();
     let device = await mounted('third', 'xfs');
     await sh(`mkdir -p /dev/disk/by-uuid && ln -s ${device} ${byUuid}`);
-    const xfs = (await place()).place; assert.equal(xfs.filesystem, 'xfs'); assert.equal(xfs.storage, uuid);
+    const xfs = (await place()).place; assert.equal(xfs.filesystem, 'xfs'); assert.equal(xfs.storage, uuid); const onXfs = await identityOf();
     await release(); await attach('first', device); const again = await mounted('third', 'xfs'); assert.notEqual(again, device); device = again;
     await sh(`ln -s ${device} ${byUuid}`);
-    assert.deepEqual(await place(xfs, first), { place: xfs, same: [true, false] });
-    record('Safe Edit disks: a second ext4 disk over the data disk is recognised by its identity alone; an ext4 and an xfs disk are the same storage again after an unmount and a mount under another device name');
+    assert.deepEqual(await place(xfs, first), { place: xfs, same: [true, false] }); await followed(onXfs);
+    record('Safe Edit disks: a second ext4 disk over the data disk is recognised by its identity alone; an ext4 and an xfs disk are the same storage again after an unmount and a mount under another device name, and a left-out folder that was moved on it is found by its own number, also after that');
   } finally {
     await release().catch(() => {}); await sh(`grep -q ' ${target} ' /proc/mounts || rm -rf ${disks}`).catch(() => {});
   }

@@ -113,8 +113,9 @@ new image, DockNest also keeps the data:
   app's data on the server into its journal folder (`/var/lib/docknest/edits/<id>/data`): every named volume of the
   local driver and every data folder the app binds, keeping owners, permissions, extended attributes and symbolic links
   (links are copied as links, never followed). Compose and configuration files are not part of it; they come back from
-  the file journal. Folders the app leaves out of its backups are not copied, and an undo leaves them as they are. This
-  includes every folder set to **External storage** or **Temporary data** under **Folders** in the app settings.
+  the file journal. Folders the app leaves out of its backups are not copied, and an undo does not clear them. This
+  includes every folder set to **External storage** or **Temporary data** under **Folders** in the app settings. What
+  happens when the new version moves such a folder is described below.
 - The copy needs free disk space of at least 1.2 times the data size. With less, the change stops before anything is
   written: "Not enough free disk space for the safety copy." Review shows the size of the data.
 - On rollback the services stop, each data folder gets exactly the copied contents back (files added since are
@@ -155,6 +156,24 @@ new image, DockNest also keeps the data:
 - When a left-out folder lies deeper in the data, for example `data/library/films`, and `library` was a file or a link when
   the copy was made but is a folder now, the undo stops before anything is cleared. Move `library` to another place on the
   server (unmount storage inside it first), then press Try again.
+- The undo stops in the same way when the new version put a link in the place of a left-out folder and the link leads to data
+  that was copied: the message names the folder that the link leads to. Move that folder away, then press Try again. The copy
+  is put in its place. This can also happen to a change made with DockNest 3.0.12 or older and undone after the update, when
+  the left-out folder was already behind a link.
+- When the new version renamed a left-out folder on a local disk, or moved it inside the data folders of the app, the undo
+  finds it by the number that the disk gives every folder, and keeps it where it is now. It does not move it back: the **Roll
+  back** step names the old and the new place, so you can move it back if the app needs it. DockNest searches only when the
+  folder is not in its place, for up to 4 minutes, and does not follow links or enter other storage. When the folder is not
+  there any more, the undo goes on.
+- When DockNest cannot search all the data in that time, or cannot open a folder, the undo stops before anything is cleared and
+  names the left-out folder. Move it back to its place, then press Try again. When it does not exist any more, first move
+  large folders that the new version made out of the data folders. Where folders have no lasting number (an overlay file
+  system), DockNest does not search: the undo stops when the left-out folder is missing. Move it back, or create an empty
+  folder there when it was deleted.
+- Some cases cannot be recognised. When the new version copied the files of a left-out folder to another place and deleted the
+  folder, or moved single files out of it, the undo treats them as new data and removes them, unless a relative
+  link in the old place leads to them. A move from one mounted folder of a container to another is always such a copy. The
+  same is true for a single left-out file that was moved.
 - Data on a volume of another driver (for example NFS), or on a volume with a device or type option, which Docker mounts only
   while a container uses it, cannot be copied, so an image change on such an app is refused.
   So is one whose data cannot all be read, or is too large to copy within the time limit (3 hours at a conservative

@@ -118,6 +118,7 @@ EDIT_REASONS={
     'ROLLBACK_MOVED':'The data folder is not on the same storage as before, so the previous version was not put back. Unmount the disk that covers it, or mount its own disk again, then try again.',
     'ROLLBACK_SILENT':'Storage that this app uses does not answer or cannot be opened, so the previous version was not put back. Check its connection, or unmount it on the server if it is gone, then try again.',
     'ROLLBACK_BLOCKED':'The new version changed folders or links around a left-out folder, so the previous version was not put back. Move the folder named below away on the server, then try again.',
+    'ROLLBACK_SEARCH':'DockNest could not find a left-out folder that the new version moved or deleted, so the previous version was not put back. Move it back to its place on the server, then try again.',
     'FINISH_SILENT':'The change was not made, but the app is stopped because its storage does not answer. Check its connection, or unmount it on the server if it is gone, then try again.',
     'FOLDER_MISSING':'A folder this app uses does not exist, so the app was not started again. Connect its storage, or create an empty folder there, then try again.',
     'OWN_SITE':'This is DockNest itself. Change it with the DockNest upgrade, not Safe Edit.',
@@ -993,6 +994,8 @@ def edit_disk_low():
     except OSError:return False
 
 EDIT_DATA_SCAN_LIMIT=1000000
+EDIT_SEARCH_SECONDS=240
+EDIT_GET_VERSION=0x80007601|(8 if sys.maxsize>2**32 else 4)<<16
 EDIT_COPY_BYTES_PER_SECOND=20*1024*1024
 EDIT_COPY_MAX_SECONDS=3*3600
 def edit_stopping():return bool(globals().get('STOPPING'))
@@ -1043,9 +1046,73 @@ def edit_same_place(record,table):
 def edit_aliases(path,items,table):
     roots=folder_forms(path,table) if items else []
     return sorted({posixpath.normpath(posixpath.join(path,posixpath.relpath(form,root))) for item in items for form in folder_forms(item,table) for root in roots if form!=root and within(form,root)})
-def edit_protected(record):
-    left=record.get('leftOut',record['exclude'])
-    return {**record,'exclude':sorted({*record['exclude'],*edit_aliases(record['path'],left,edit_table('ROLLBACK_FAILED'))})} if left else record
+def edit_version(path):
+    try:
+        import fcntl
+        fd=os.open(path,os.O_RDONLY|NOFOLLOW)
+    except (ImportError,OSError):return None
+    try:return int.from_bytes(fcntl.ioctl(fd,EDIT_GET_VERSION,bytes(8))[:4],sys.byteorder) or None
+    except (OSError,TypeError):return None
+    finally:os.close(fd)
+def edit_identity(path,table):
+    if uncopied_kind(path,table) or edit_kind(path)!='folder':return None
+    return {**(edit_place(path,table) or {}),'version':edit_version(path)}
+def edit_same_folder(saved,path,table):
+    try:now=edit_identity(path,table)
+    except OSError:return False
+    if not now or 'inode' not in saved:return bool(now)
+    return saved['inode']==now.get('inode') and not any(saved.get(key) and now.get(key) and saved[key]!=now[key] for key in ('storage','version'))
+def edit_left_out(cfg,records):
+    left=[];table=edit_table('DATA_UNREADABLE')
+    for item in edit_exclusions(cfg):
+        real=follow_links(item,table);entry={'path':item};left.append(entry)
+        if (visible_mount(real,table) or {}).get('path')==real or not any(edit_aliases(r['path'],[real],table) for r in records):continue
+        try:identity=edit_identity(real,table)
+        except OSError:edit_refuse('DATA_UNREADABLE')
+        if identity:entry.update(real=real,identity=identity)
+    return left
+def edit_search(missing,pending,table):
+    found=[];deadline=time.monotonic()+EDIT_SEARCH_SECONDS
+    for index,record in pending:
+        stack=[record['path']]
+        while stack and missing:
+            folder=stack.pop()
+            try:names=os.listdir(folder)
+            except FileNotFoundError:names=[]
+            except OSError:edit_refuse('ROLLBACK_SEARCH',folders=[missing[0]['path']])
+            for name in names:
+                if edit_stopping():edit_refuse('FAILED')
+                if time.monotonic()>deadline:edit_refuse('ROLLBACK_SEARCH',folders=[missing[0]['path']])
+                child=posixpath.join(folder,name)
+                if edit_skip(child,record['exclude']):continue
+                try:st=os.lstat(child)
+                except FileNotFoundError:continue
+                except OSError:edit_refuse('ROLLBACK_SEARCH',folders=[missing[0]['path']])
+                if not stat.S_ISDIR(st.st_mode):continue
+                entry=next((e for e in missing if e['identity']['inode']==st.st_ino and edit_same_folder(e['identity'],child,table)),None)
+                if entry:found.append((index,child,entry));missing.remove(entry)
+                else:stack.append(child)
+    return found
+def edit_protect(journal,pending):
+    left=journal.get('leftOut')
+    if not left and not any(r['exclude'] for _,r in pending):return pending
+    table=edit_table('ROLLBACK_FAILED');places=[];missing=[];moved={}
+    for entry in left or []:
+        if 'identity' not in entry:continue
+        known=[entry['path'],entry['real'],*[item for item in [(journal.get('moved') or {}).get(entry['path'])] if item]]
+        place=next((p for p in dict.fromkeys(follow_links(item,table) for item in known) if edit_same_folder(entry['identity'],p,table)),None)
+        if place is None:missing.append(entry);continue
+        places.append(place)
+        if place!=entry['real']:moved[entry['path']]=place
+    lost=[entry['path'] for entry in missing if 'inode' not in entry['identity']]
+    if lost:edit_refuse('ROLLBACK_SEARCH',folders=lost)
+    found=edit_search(missing,pending,table) if missing else [];moved.update({entry['path']:child for _,child,entry in found});result=[]
+    for index,record in pending:
+        items=[*([entry['path'] for entry in left] if left else record['exclude']),*places]
+        exclude={*record['exclude'],*edit_aliases(record['path'],items,table),*(child for at,child,_ in found if at==index)}
+        result.append((index,{**record,'exclude':sorted(item for item in exclude if not any(item!=other and within(item,other) for other in exclude))}))
+    if moved or 'moved' in journal:journal['moved']=moved
+    return result
 def edit_refuse_undo(records):
     edit_refuse_mounted(records,'ROLLBACK_MOUNTED','ROLLBACK_FAILED');table=edit_table('ROLLBACK_FAILED')
     moved=sorted(r['path'] for r in records if not edit_same_place(r,table))
@@ -1068,6 +1135,10 @@ def edit_blocking(path,copy,exclude):
 def edit_refuse_blocked(edit_id,records):
     base=edit_dir(edit_id)/'data';blocked=sorted({folder for index,r in records for folder in edit_blocking(r['path'],(base/str(index)).as_posix(),r['exclude'])})
     if blocked:edit_refuse('ROLLBACK_BLOCKED',folders=blocked)
+def edit_refuse_unsafe(edit_id,journal):
+    pending=[(index,r) for index,r in enumerate(journal.get('data') or []) if r.get('state')!='restored']
+    edit_refuse_undo([r for _,r in pending]);pending=edit_protect(journal,pending);edit_refuse_blocked(edit_id,pending)
+    return pending
 def edit_refuse_storage(sets,waiting,cfg,containers,table):
     places=[(mounted,mount) for s in sets for mounted in [edit_mounted(s,table)] for mount in mounted]+[(None,path) for path in waiting]
     if not places:return
@@ -1151,7 +1222,7 @@ def edit_data_sets(cfg,containers,inv=None):
             entry['rw']=entry['rw'] or m.get('RW',True) is not False
     excluded=[item for item in edit_exclusions(cfg) if item not in chosen]
     memory=edit_memory_volumes({entry['name'] for path,entry in found.items() if entry['rw'] and entry['name'] and path not in chosen and not any(within(path,item) for item in excluded)},inv)
-    left=[*excluded,*sorted(chosen)];sets=[]
+    left=edit_exclusions(cfg);sets=[]
     for path,entry in sorted(found.items()):
         if not entry['rw'] or path in PROTECTED_PATHS or path in chosen or quiet and quiet.intersection(folder_forms(path,table)):continue
         if any(within(path,item) for item in excluded) or within(path,str(EDITS_ROOT)) or entry['name'] in memory:continue
@@ -1161,7 +1232,7 @@ def edit_data_sets(cfg,containers,inv=None):
         if entry['kind']=='bind' and (os.path.islink(path) or not os.path.isdir(path) or edit_path_refused(path) or protected_lexical(path)):continue
         exclude=edit_aliases(path,left,table)
         if within(str(EDITS_ROOT),path):exclude.append(str(EDITS_ROOT))
-        sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude,**({'leftOut':left} if left else {})})
+        sets.append({'kind':entry['kind'],'name':entry['name'],'path':path,'exclude':exclude})
     sets=[s for s in sets if not any(o is not s and within(s['path'],o['path']) and not edit_skip(s['path'],o['exclude']) for o in sets)]
     edit_refuse_storage(sets,edit_waiting_folders(waiting,table) if waiting else [],cfg,containers,table)
     return sets
@@ -1262,13 +1333,15 @@ def edit_snapshot(edit_id,journal,sets):
 def edit_restores_data(journal):
     return bool(journal.get('restoreData') and journal.get('data') and journal.get('state') in ('candidate_written','applied','rolled_back'))
 def edit_restore_data(edit_id,journal):
-    base=edit_dir(edit_id)/'data'
+    base=edit_dir(edit_id)/'data';pending=edit_refuse_unsafe(edit_id,journal)
+    for index,now in pending:journal['data'][index]['exclude']=now['exclude']
+    edit_save(edit_id,journal)
     for index,record in enumerate(journal.get('data') or []):
         if record.get('state')=='restored':continue
         if record.get('state') not in ('saved','restoring') or not (base/str(index)).is_dir():edit_refuse('ROLLBACK_FAILED')
-        path=record['path'];now=edit_protected(record);edit_refuse_undo([now]);edit_refuse_blocked(edit_id,[(index,now)])
+        path=record['path'];edit_refuse_undo([record]);edit_refuse_blocked(edit_id,[(index,record)])
         if os.path.islink(path) or not os.path.isdir(path):edit_refuse('ROLLBACK_FAILED')
-        record.update(state='restoring',exclude=now['exclude']);edit_save(edit_id,journal)
+        record['state']='restoring';edit_save(edit_id,journal)
         edit_clear(path,record['exclude']);edit_copy_tree((base/str(index)).as_posix(),path)
         root=record.get('root') or {}
         if edit_is_root() and 'uid' in root:edit_chown(path,root['uid'],root['gid'])
@@ -1290,9 +1363,10 @@ def edit_take_data_copy(edit_id,journal,cfg,containers,stop,inv):
         try:free=shutil.disk_usage(str(edit_dir(edit_id))).free
         except OSError:free=0
         if free<size*1.2:edit_refuse('DATA_COPY_SPACE')
-        journal['data']=[{'kind':s['kind'],'name':s['name'],'path':s['path'],'exclude':s['exclude'],'state':'pending','place':place,**({'leftOut':s['leftOut']} if 'leftOut' in s else {})} for s,place in zip(sets,edit_places(sets))];journal['dataBytes']=size
+        journal['data']=[{'kind':s['kind'],'name':s['name'],'path':s['path'],'exclude':s['exclude'],'state':'pending','place':place} for s,place in zip(sets,edit_places(sets))];journal['dataBytes']=size
     journal['servicesStopped']=True;edit_save(edit_id,journal)
     stop();edit_data_sets(cfg,containers,inv);edit_refuse_moved(journal['data'])
+    if edit_exclusions(cfg):journal['leftOut']=edit_left_out(cfg,journal['data']);edit_save(edit_id,journal)
     edit_snapshot(edit_id,journal,[{'path':r['path'],'exclude':r['exclude']} for r in journal['data']])
     edit_answering(cfg,'STORAGE_SILENT','DATA_UNREADABLE',lambda:containers)
 
@@ -1645,9 +1719,7 @@ def edit_rollback(req,edit_id,site,roots,inv):
     if not journal:emit(result={'ok':True,'journal':False,'leftovers':0,'dataCopy':False,'dataRestored':False});return
     if journal.get('invocation')!=inv:edit_refuse('INVALID_REQUEST')
     if isinstance(req.get('restoreData'),bool):journal['restoreData']=req['restoreData']
-    pending=[]
-    if edit_restores_data(journal):
-        pending=[(index,edit_protected(r)) for index,r in enumerate(journal['data']) if r.get('state')!='restored'];edit_refuse_undo([r for _,r in pending]);edit_refuse_blocked(edit_id,pending)
+    pending=edit_refuse_unsafe(edit_id,journal) if edit_restores_data(journal) else []
     if journal.get('state') in ('candidate_written','applied','rolled_back') or journal.get('servicesStopped'):edit_storage_ready(journal,inv,'ROLLBACK_SILENT','ROLLBACK_FAILED',bool(pending))
     journal['rollbackStartedAt']=time.time();edit_save(edit_id,journal)
     edit_remove_temporaries(edit_id,journal)
@@ -1680,7 +1752,7 @@ def edit_rollback(req,edit_id,site,roots,inv):
     if journal.get('state') in ('candidate_written','applied','rolled_back'):journal['state']='rolled_back'
     journal['rolledBackAt']=time.time();edit_save(edit_id,journal)
     restored=bool(journal.get('data')) and all(r.get('state')=='restored' for r in journal['data'])
-    emit(result={'ok':True,'journal':True,'leftovers':leftovers,'dataCopy':(edit_dir(edit_id)/'data').is_dir(),'dataRestored':restored})
+    emit(result={'ok':True,'journal':True,'leftovers':leftovers,'dataCopy':(edit_dir(edit_id)/'data').is_dir(),'dataRestored':restored,**({'moved':[{'from':path,'to':place} for path,place in sorted(journal['moved'].items())]} if restored and journal.get('moved') else {})})
 def edit_container_id(name,inv):
     try:return json.loads(edit_docker('inspect','--type','container',name,inv=inv))[0].get('Id')
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError,OSError,IndexError):return None

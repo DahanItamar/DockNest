@@ -18,7 +18,7 @@ const { claimJob, executeJob, tickScheduler, enqueueBackup } = await import('../
 const { CLAIMABLE_JOB_SQL } = await import('../src/job-claim.js');
 const se = await import('../src/site-edits/engine.js');
 const tokens = await import('../src/site-edits/tokens.js');
-const { REASONS, SAY, mountedFolder } = await import('../src/site-edits/state.js');
+const { REASONS, SAY, mountedFolder, movedFolder } = await import('../src/site-edits/state.js');
 const { CHOICE_LABELS } = await import('../web/mounts/model.js');
 const { messageFor, templateFor, EVENTS } = await import('../src/alerts/events.js');
 const listener = await listenAllowed(app);
@@ -594,10 +594,15 @@ test('other storage inside the data: a change stops with nothing changed, a roll
   answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_BLOCKED', dataCopy: true, folders: ['/srv/shop/data/library'] });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
   assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^The new version changed folders or links around a left-out folder, .* then press Try again\. Folder: \/srv\/shop\/data\/library\.$/);
-  answers['edit-rollback'] = () => ({ ok: true, dataCopy: true, dataRestored: true }); answers['edit-poll'] = () => ({ state: 'healthy' });
+  answers['edit-rollback'] = () => ({ ok: false, code: 'ROLLBACK_SEARCH', dataCopy: true, folders: ['/srv/shop/data/library/films'] });
+  assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202); await drive(20);
+  assert.equal(edit(editId).state, 'needs_attention'); assert.match(edit(editId).reason, /^DockNest could not find a left-out folder .* then press Try again\. Folder: \/srv\/shop\/data\/library\/films\.$/);
+  answers['edit-rollback'] = () => ({ ok: true, dataCopy: true, dataRestored: true, moved: [{ from: '/srv/shop/data/library/films', to: '/srv/shop/data/fresh/films' }] }); answers['edit-poll'] = () => ({ state: 'healthy' });
   assert.equal((await admin('POST', `/site-edits/${editId}/retry`, {})).status, 202);
   await drive(20);
   assert.equal(edit(editId).result, 'rolled_back');
+  assert.equal(se.loadSteps(editId).find(step => step.step === 'roll_back').detail, 'Previous version and data back. The new version moved the left-out folder /srv/shop/data/library/films. It is now /srv/shop/data/fresh/films. Move it back if the app needs it.');
+  for (const moved of [undefined, 'x', [], [{ from: 'x', to: '/y' }], [{ from: '/x' }], [null]]) assert.equal(movedFolder(moved), '');
 });
 
 test('an app that stays stopped because its storage is silent says so at once, names the folder, and starts when the storage answers', async () => {
@@ -634,7 +639,7 @@ test('a long folder name fits into every stored reason that names a folder', () 
   const folder = '/srv/' + 'a'.repeat(300) + '/media', named = code => mountedFolder(code, [folder]);
   assert.ok(named('STORAGE_MOUNTED').endsWith('a/media.'));
   for (const code of ['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']) assert.ok(`${REASONS[code]} Nothing was changed.${named(code)}`.length <= 300, code);
-  for (const [code, text] of [['ROLLBACK_MOUNTED', SAY.rollbackMounted], ['ROLLBACK_MOVED', SAY.rollbackMoved], ['ROLLBACK_BLOCKED', SAY.rollbackBlocked], ['ROLLBACK_SILENT', SAY.rollbackSilent], ['FINISH_SILENT', SAY.finishSilent + SAY.retriesItself], ['FOLDER_MISSING', SAY.folderMissing + SAY.retriesItself]]) assert.ok(`${text}${named(code)}`.length <= 300, code);
+  for (const [code, text] of [['ROLLBACK_MOUNTED', SAY.rollbackMounted], ['ROLLBACK_MOVED', SAY.rollbackMoved], ['ROLLBACK_BLOCKED', SAY.rollbackBlocked], ['ROLLBACK_SEARCH', SAY.rollbackSearch], ['ROLLBACK_SILENT', SAY.rollbackSilent], ['FINISH_SILENT', SAY.finishSilent + SAY.retriesItself], ['FOLDER_MISSING', SAY.folderMissing + SAY.retriesItself]]) assert.ok(`${text}${named(code)}`.length <= 300, code);
 });
 
 test('the data copy kept flag follows the journal: apply failed after the copy, then the rollback failed', async () => {

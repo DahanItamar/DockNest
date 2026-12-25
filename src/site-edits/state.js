@@ -67,15 +67,19 @@ export const REASONS = Object.freeze({
 });
 export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
 export const CHANGE_STORAGE_CODES = Object.freeze(['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']);
-const STORAGE_CODES = Object.freeze([...CHANGE_STORAGE_CODES, 'ROLLBACK_MOUNTED', 'ROLLBACK_MOVED', 'ROLLBACK_BLOCKED', 'ROLLBACK_SILENT', 'FINISH_SILENT', 'FOLDER_MISSING']);
+const STORAGE_CODES = Object.freeze([...CHANGE_STORAGE_CODES, 'ROLLBACK_MOUNTED', 'ROLLBACK_MOVED', 'ROLLBACK_BLOCKED', 'ROLLBACK_SEARCH', 'ROLLBACK_SILENT', 'FINISH_SILENT', 'FOLDER_MISSING']);
 export const FIELD = /^[A-Za-z0-9_.\-[\]]{1,200}$/;
 export const reasonFor = (code, fallback = 'The change could not be checked. Try again.') => (Object.hasOwn(REASONS, code) ? REASONS[code] : fallback);
 export const helperCode = value => (typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(value) ? (value === 'FILE_CHANGED_APPLY' ? 'FILE_CHANGED' : value) : null);
 
+const shownFolder = folder => (typeof folder === 'string' && /^\/[^\p{C}]{1,400}$/u.test(folder) ? (folder.length > 100 ? '...' + folder.slice(-97) : folder) : null);
 export function mountedFolder(code, folders) {
-  if (!STORAGE_CODES.includes(code)) return '';
-  const folder = Array.isArray(folders) ? folders[0] : null;
-  return typeof folder === 'string' && /^\/[^\p{C}]{1,400}$/u.test(folder) ? ` Folder: ${folder.length > 100 ? '...' + folder.slice(-97) : folder}.` : '';
+  const folder = STORAGE_CODES.includes(code) && Array.isArray(folders) ? shownFolder(folders[0]) : null;
+  return folder ? ` Folder: ${folder}.` : '';
+}
+export function movedFolder(moved) {
+  const [from, to] = Array.isArray(moved) ? [shownFolder(moved[0]?.from), shownFolder(moved[0]?.to)] : [];
+  return from && to ? ` The new version moved the left-out folder ${from}. It is now ${to}. Move it back if the app needs it${moved.length > 1 ? `. ${moved.length} left-out folders were moved in all` : ''}.` : '';
 }
 
 export const SAY = Object.freeze({
@@ -94,6 +98,7 @@ export const SAY = Object.freeze({
   rollbackMoved: 'The data folder is not on the same storage as before, so the previous version was not put back. Unmount the disk that covers it, or mount its own disk again, then press Try again.',
   rollbackSilent: 'Storage of this app does not answer or cannot be opened, so the previous version was not started. Check its connection, or unmount it on the server if it is gone, then press Try again.',
   rollbackBlocked: 'The new version changed folders or links around a left-out folder, so the previous version was not put back. Move the folder named below away on the server, then press Try again.',
+  rollbackSearch: 'DockNest could not find a left-out folder that the new version moved or deleted, so the previous version was not put back. Move it back to its place on the server, then press Try again.',
   dataCopySpace: 'Not enough free disk space for the safety copy. Nothing was changed.',
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',
