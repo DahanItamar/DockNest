@@ -171,8 +171,14 @@ class DeployRestoreTests(unittest.TestCase):
                 if args[:2]==('ps','-aq'):return b'cid1 cid2'
                 if args[:2]==('volume','ls'):return b'shop_data0\nshop_data1\n'
                 if args[:2]==('network','ls'):return b'netid\n'
+                if args[:2]==('volume','inspect'):return host.docker(*args)
                 return b''
-            with patch('helper.MOVES_ROOT',base/'moves'),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',io.StringIO()),patch('helper.shutil.which',return_value=None):helper.deploy_teardown({'moveId':MOVE})
+            def teardown(mounts):
+                with patch('helper.MOVES_ROOT',base/'moves'),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',io.StringIO()),patch('helper.shutil.which',return_value=None),patch('helper.mount_table',return_value=mounts):helper.deploy_teardown({'moveId':MOVE})
+            volume=base/'volumes'/'shop_data0'/'_data'
+            with self.assertRaisesRegex(ValueError,'Other storage is mounted in the data of this copy'):teardown(LOCAL_DISK+[{**LOCAL_DISK[0],'id':'2','device':'0:50','filesystem':'nfs4','path':str(volume/'media')}])
+            self.assertFalse([call for call in calls if 'rm' in call]);self.assertTrue(volume.is_dir() and (base/'srv'/'shop'/'config.txt').is_file() and (base/'moves'/MOVE/'resources.json').is_file())
+            teardown(LOCAL_DISK)
             self.assertIn(['rm','-f','cid1','cid2'],calls);self.assertIn(['volume','rm','shop_data0'],calls);self.assertIn(['network','rm','netid'],calls)
             self.assertFalse((base/'srv'/'shop').exists());self.assertEqual(keep.read_text(),'owner data');self.assertFalse((base/'moves'/MOVE).exists())
             __import__('shutil').rmtree(base/'volumes');(base/'srv'/'shop').mkdir();(base/'srv'/'shop'/'config.txt').write_text('existing')

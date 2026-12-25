@@ -125,7 +125,7 @@ class Protection(unittest.TestCase):
 class FakeDocker:
     def __init__(self,containers=(),images=(),volumes=(),build_cache=None,store='[["Backing Filesystem","extfs"],["Supports d_type","true"]]'):
         self.containers={c['Id']:c for c in containers};self.images={i['Id']:i for i in images};self.volumes={v['Name']:v for v in volumes};self.calls=[]
-        self.build_cache=build_cache;self.store=store
+        self.build_cache=build_cache;self.store=store;self.described=None
     def __call__(self,*args):
         self.calls.append(list(args))
         if args[:2]==('ps','-aq'):
@@ -142,6 +142,7 @@ class FakeDocker:
         if args[:2]==('volume','ls'):
             used={m.get('Name') for c in self.containers.values() for m in c['Mounts']}
             return '\n'.join(n for n in self.volumes if n not in used).encode()
+        if args[:2]==('volume','inspect') and self.described is not None:return self.described
         if args[:2]==('volume','inspect'):return json.dumps([self.volumes[n] for n in args[2:] if n in self.volumes]).encode() if any(n in self.volumes for n in args[2:]) else self.missing()
         if args[0]=='info':return self.store.encode() if self.store is not None else self.missing()
         if args[:3]==('system','df','-v'):return json.dumps({'BuildCache':self.build_cache}).encode() if self.build_cache is not None else self.missing()
@@ -237,6 +238,13 @@ class Clean(unittest.TestCase):
                 self.mounts=mounts;done=self.run_op(helper.cleanup_apply,{'items':items},fake);self.assertIn(ANON,fake.volumes);self.assertEqual(ANON2 in fake.volumes,mounts is None)
                 self.assertEqual({r['id']:r.get('reason') for r in done['results']}[ANON],reason)
                 scan=self.scan(fake);self.assertNotIn(ANON,[i['id'] for i in scan['items']]);self.assertEqual({i['id']:i['reason'] for i in scan['protected']}[ANON],reason)
+    def test_a_volume_docker_cannot_describe_is_never_offered_or_removed(self):
+        for title,answer in [('no output',b''),('empty list',b'[]'),('no folder',b'missing'),('relative folder',b'relative')]:
+            with self.subTest(title):
+                fake=FakeDocker(volumes=[volume(ANON)]);items=[i for i in self.scan(fake)['items'] if i['kind']=='volumes'];self.assertEqual(len(items),1)
+                if answer in (b'missing',b'relative'):fake.volumes[ANON]['Mountpoint']={b'missing':'',b'relative':'volumes/'+ANON}[answer]
+                else:fake.described=answer
+                self.assertFalse([i for i in self.scan(fake)['items'] if i['kind']=='volumes']);self.assertEqual(self.run_op(helper.cleanup_apply,{'items':items},fake)['results'][0]['status'],'skipped');self.assertIn(ANON,fake.volumes)
     def test_storage_mounted_after_the_check_stops_the_removal_of_a_volume(self):
         fake=FakeDocker(volumes=[volume(ANON)]);items=[i for i in self.scan(fake)['items'] if i['kind']=='volumes'];tables=[[DISK],[DISK,{**DISK,'path':'/nonexistent/'+ANON+'/media'}]]
         self.table=lambda:tables.pop(0) if len(tables)>1 else tables[0]

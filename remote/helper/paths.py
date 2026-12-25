@@ -138,8 +138,8 @@ def local_only(path,table):
     mount=max(covering,key=lambda m:len(m['path']));inner=posixpath.normpath(posixpath.join(mount['root'],posixpath.relpath(path,mount['path'])))
     return not any(m is not mount and m['device']==mount['device'] and within(m['root'],inner) for m in table)
 def volume_folder(record):
-    if not record.get('Mountpoint'):raise ValueError('The volume has no folder on this server')
-    path=lexical(record['Mountpoint'])
+    value=record.get('Mountpoint');path=lexical(value) if isinstance(value,str) and value else ''
+    if not path.startswith('/') and not os.path.isabs(path):raise ValueError('The volume has no folder on this server')
     return posixpath.dirname(path) if posixpath.basename(path)=='_data' else path
 
 def classify_source(source,table=None,excluded=()):

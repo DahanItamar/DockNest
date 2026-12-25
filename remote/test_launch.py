@@ -645,6 +645,11 @@ class TeardownTests(unittest.TestCase):
         self.assertEqual([item for item in result['left'] if item['kind'] in ('path','volume')],[{'kind':'volume','name':'shop_db'},{'kind':'path','name':str(host.site())}])
         with patch('helper.mounts_at',side_effect=ValueError('unreadable')):self.assertTrue(host.run('launch-teardown',keepBackup=True)['left'])
         self.assertTrue(media.exists());host.mounts=disk;host.run('launch-teardown',keepBackup=True);self.assertFalse(host.site().exists())
+    def test_teardown_leaves_a_volume_docker_cannot_describe(self):
+        for title,answer in [('docker failed',(1,b'','',None)),('no output',(0,b'','',None)),('no value',(0,b'<no value>\n','',None))]:
+            with self.subTest(title):
+                host=self.launched();host.existing={'own_containers':[],'own_volumes':['shop_db'],'own_networks':[]};host.fail={'docker volume inspect':answer};host.calls=[];result=host.run('launch-teardown',keepBackup=True)
+                self.assertNotIn(['docker','volume','rm','shop_db'],[c['argv'] for c in host.calls]);self.assertIn({'kind':'volume','name':'shop_db'},result['left'])
     def test_certbot_lineage_not_journalled_is_never_deleted(self):
         host=self.launched();j=host.journal();j['created']['certificates']=[];(host.launches/LID/'journal.json').write_text(json.dumps(j))
         host.calls=[];host.run('launch-teardown',keepBackup=True)

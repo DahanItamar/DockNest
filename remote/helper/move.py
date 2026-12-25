@@ -857,11 +857,16 @@ def compose_up(compose,mid,mode,d,state,manifest,port_map,keys,tokens,target,rew
 def read_mounts():
     try:return mount_table()
     except ValueError:return None
+def copy_volume_folder(name):
+    try:answer=docker('volume','inspect',name)
+    except subprocess.SubprocessError:answer=b''
+    try:return volume_folder(json.loads(answer)[0])
+    except (ValueError,LookupError,TypeError,AttributeError):raise ValueError('DockNest could not read where the volume %s of this copy keeps its data on this server, so it does not delete the data of this copy. Check that Docker works there, then try again.'%name)
 def refuse_mounted(paths,volumes=()):
     if not (paths or volumes):return
     table=read_mounts()
     if table is None:raise ValueError('DockNest could not read which storage is mounted on this server, so it does not delete the data of this copy. Try again.')
-    folders=[*paths,*(volume_folder(json.loads(docker('volume','inspect',name))[0]) for name in volumes)]
+    folders=[*paths,*(copy_volume_folder(name) for name in volumes)]
     found=sorted({mount for folder in folders for mount in mounts_at(folder,table)})
     if found:raise ValueError('Other storage is mounted in the data of this copy (%s), so DockNest does not delete that data. Unmount it on this server, then try again.'%', '.join(found))
 def remove_path(record):

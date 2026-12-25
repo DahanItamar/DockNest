@@ -16,7 +16,7 @@ MOUNT_TABLE,REMOVE_TREE=helper.mount_table,shutil.rmtree
 
 class FakeDocker:
     def __init__(self,base):
-        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.lost=False;self.stuck=False
+        self.base=pathlib.Path(base);self.containers=[];self.volumes={};self.calls=[];self.lost=False;self.stuck=False;self.answer=None
     def volume(self,name,**record):
         folder=self.base/'volumes'/name/'_data';folder.mkdir(parents=True);(folder/'db.sqlite').write_text('rows')
         self.volumes[name]={'Name':name,'Driver':'local','Options':None,'Mountpoint':str(folder),**record};return folder
@@ -33,6 +33,8 @@ class FakeDocker:
             wanted=next((part[6:-1] for part in args if part.startswith('name=^')),None)
             return '\n'.join(name for name in self.volumes if wanted in (None,name)).encode()
         if args[:2]==('volume','inspect'):
+            if isinstance(self.answer,Exception):raise self.answer
+            if self.answer is not None:return self.answer
             if args[2] not in self.volumes:raise subprocess.CalledProcessError(1,['docker'])
             return json.dumps([self.volumes[args[2]]]).encode()
         if args[:2]==('volume','rm'):
@@ -41,6 +43,9 @@ class FakeDocker:
             if self.lost:raise subprocess.TimeoutExpired(['docker'],60)
             return b''
         return b''
+
+UNREADABLE=[('no output',b''),('empty list',b'[]'),('no record',b'[null]'),('no folder',b'[{}]'),('relative folder',b'[{"Mountpoint":"volumes/shop_db/_data"}]'),('not JSON',b'<no value>'),
+    ('docker failed',subprocess.CalledProcessError(1,['docker'])),('docker too slow',subprocess.TimeoutExpired(['docker'],60))]
 
 class CleanupCase(unittest.TestCase):
     def setUp(self):
@@ -299,6 +304,12 @@ class OldVolumeTests(CleanupCase):
         self.docker.containers.append({'Id':'z','Mounts':[{'Type':'volume','Name':'shared','Source':'/x'}]})
         result=self.clean();self.assertIn('shared',self.docker.volumes);self.assertEqual((result['volumes'],result.get('keptVolumes')),([],['shared']))
 
+    def test_a_volume_docker_cannot_describe_is_kept(self):
+        for title,answer in UNREADABLE:
+            with self.subTest(title):
+                self.setUp();files=self.docker.volume('shop_db');self.old_copy(volumes=['shop_db']);self.docker.answer=answer;result=self.clean()
+                self.assertTrue((files/'db.sqlite').exists());self.assertEqual((result['volumes'],result['keptVolumes']),([],['shop_db']))
+
 class NewCopyRemovalTests(CleanupCase):
     def copy(self):
         data=self.folder('data','app.db','media/photo.jpg');files=self.docker.volume('shop_db')
@@ -318,5 +329,16 @@ class NewCopyRemovalTests(CleanupCase):
         data,files=self.copy();self.tables=[None]
         with self.assertRaisesRegex(ValueError,'could not read which storage is mounted'):self.run_op(helper.deploy_teardown)
         self.assertTrue(data.exists() and files.exists())
+    def test_a_volume_docker_cannot_describe_stops_the_removal_with_a_plain_message(self):
+        for title,answer in UNREADABLE:
+            with self.subTest(title):
+                self.setUp();data,files=self.copy();self.docker.answer=answer
+                with self.assertRaises(ValueError) as refused:self.run_op(helper.deploy_teardown)
+                self.assertEqual(str(refused.exception),'DockNest could not read where the volume shop_db of this copy keeps its data on this server, so it does not delete the data of this copy. Check that Docker works there, then try again.')
+                self.assertTrue(data.exists() and (files/'db.sqlite').exists() and self.d.exists());self.assertFalse([c for c in self.docker.calls if 'rm' in c])
+                self.docker.answer=None;self.assertTrue(self.run_op(helper.deploy_teardown)['removed']);self.assertFalse(data.exists() or files.exists())
+    def test_a_stopped_step_keeps_its_own_message(self):
+        self.copy();self.docker.answer=ValueError('DockNest stopped this step.')
+        with self.assertRaisesRegex(ValueError,'^DockNest stopped this step.$'):self.run_op(helper.deploy_teardown)
 
 if __name__=='__main__':unittest.main()
