@@ -311,4 +311,31 @@ export async function runSafeEditScenario({ run, until, hosts, servers, db, reco
   assert.equal(await inspect('editmulti-web-1', '{{.Config.Image}}'), 'edit-app:1.1');
   assert.equal(await inspect('editmulti-web-1', '{{(index (index .HostConfig.PortBindings "8080/tcp") 0).HostPort}}'), '8305');
   record('Safe Edit: a two-file project (port in the override), env_file, the image from .env and no health check: changed together, "running and stable" counted');
+
+  const films = '/srv/editmounts/data/library/films', data = '/srv/editmounts/data', value = "import sqlite3,sys;d=sqlite3.connect('/site/database.sqlite');sys.argv[1:] and d.execute('UPDATE records SET value=?',(sys.argv[1],));d.commit();print(d.execute('SELECT value FROM records').fetchone()[0])";
+  const inApp = (...args) => run('exec', host, 'docker', 'exec', 'editmounts-web-1', 'python', '-c', value, ...args);
+  try {
+    await sh(`mkdir -p ${films} && mount -t tmpfs tmpfs ${films} && printf 'only copy' > ${films}/photo.jpg`);
+    const mounts = await composeSite('editmounts', { '/srv/editmounts/compose.yaml': 'services:\n  web:\n    image: edit-app:1.0\n    ports:\n      - "127.0.0.1:8306:8080"\n    volumes:\n      - ./data:/site\n      - ./data/library/films:/films\n' });
+    await inApp('before-edit');
+    const started = await inspect('editmounts-web-1', '{{.Id}} {{.State.StartedAt}}'), newer = () => editCompose(mounts, 'compose.yaml', text => text.replace('edit-app:1.0', 'edit-app:migrate'));
+    await assert.rejects(newer().then(next => reviewed(mounts, next)), error => { assert.equal(error.code, 'STORAGE_UNDECIDED', error.message); assert.ok(error.message.endsWith(`Folder: ${films}.`), error.message); return true; });
+    assert.equal(await inspect('editmounts-web-1', '{{.Id}} {{.State.StartedAt}}'), started, 'the app was not stopped');
+    const leftOut = { source: films, path: films, reason: 'QA', mode: 'external', confirmed: { filesystem: 'tmpfs', destinations: [{ container: 'editmounts-web-1', destination: '/films' }] } };
+    db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({ ...siteInfo(mounts).site.config, mountExclusions: [leftOut], mountExclusionsConfirmed: true }), mounts);
+    ({ editId } = await applyChange(mounts, await newer(), { timeLimitSeconds: 60 }));
+    let covered = false;
+    row = await drive(editId, undefined, { minutes: 15, during: async current => { if (!covered && current.progress.phase === 'check_health') { covered = true; await sh(`printf later > ${films}/later.txt && mount -t tmpfs tmpfs ${data} && printf 'another disk' > ${data}/disk.txt`); } } });
+    assert.ok(covered, row.reason ?? ''); assert.equal(row.state, 'needs_attention', row.reason ?? '');
+    assert.match(row.reason, /not on the same storage as before/); assert.ok(row.reason.endsWith(`Folder: ${data}.`), row.reason);
+    assert.equal(await sh(`cat ${data}/disk.txt && umount ${data}`), 'another disk', 'the disk over the data folder is not cleared');
+    se.retrySiteEdit(editId, userId);
+    row = await drive(editId, undefined, { minutes: 15 });
+    assert.equal(row.result, 'rolled_back', row.reason ?? '');
+    assert.equal(await inApp(), 'before-edit', 'the data of the app is back');
+    assert.equal(await sh(`cat ${films}/photo.jpg ${films}/later.txt`), 'only copylater', 'the mounted files are untouched');
+    record('Safe Edit mounts: storage mounted inside the data is refused before the app stops; left out in Folders the change goes through; a disk mounted over the data stops the undo, and after unmounting it Try again puts the data back and leaves the mounted files alone');
+  } finally {
+    await sh(`docker rm -f editmounts-web-1 >/dev/null 2>&1; grep -q ' ${data} ' /proc/mounts && umount ${data}; umount ${films} 2>/dev/null || true`);
+  }
 }
