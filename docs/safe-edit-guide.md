@@ -169,7 +169,8 @@ new image, DockNest also keeps the data:
   names the left-out folder. Move it back to its place, then press Try again. When it does not exist any more, first move
   large folders that the new version made out of the data folders. Where folders have no lasting number (an overlay file
   system), DockNest does not search: the undo stops when the left-out folder is missing. Move it back, or create an empty
-  folder there when it was deleted.
+  folder there when it was deleted. A new folder in the old place is taken for the left-out folder there, so when the new
+  version moved the old one, the undo removes it as new data.
 - Some cases cannot be recognised. When the new version copied the files of a left-out folder to another place and deleted the
   folder, or moved single files out of it, the undo treats them as new data and removes them, unless a relative
   link in the old place leads to them. A move from one mounted folder of a container to another is always such a copy. The
