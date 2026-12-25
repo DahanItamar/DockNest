@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { storageCapacity } from '../storage.js';
-import { transport, siteInfo, enqueueBackup, uploadBackupTo, jobRunners, captureHooks, discardIncrementalState, editingSite, lockedSite, needsRecovery } from '../engine.js';
+import { transport, siteInfo, enqueueBackup, uploadBackupTo, jobRunners, captureHooks, discardIncrementalState, editingSite, lockedSite, needsRecovery, excludedFrom } from '../engine.js';
 import { maintenancePage } from '../maintenance/page.js';
 import { incrementalSettings, chainSize } from '../incremental.js';
 import { installActive } from '../installs.js';
@@ -374,7 +374,7 @@ function statusLine(move, steps, names, actions) {
     case 'recovery_required': return onlyOffered(move.error ?? 'This move needs your decision.', actions, copyRuns(steps)) + oldServerChoice(move, steps, source) + (db.prepare(`SELECT ${MOVE_HOLDS_OLD('?')} AS held`).get(move.id).held ? ` Other jobs on ${source} wait for your choice, for up to 6 hours.` : '');
     case 'switching_back': return stepOf(steps, KEEP_STEP) ? `Starting ${site} on ${target} again.` : stepOf(steps, 'sb_stop_new').state === 'skipped' ? `Switching back: ${site} starts again on ${source}. DockNest could not stop the copy on ${target}.` : `Switching back: ${site} starts again on ${source}; the copy on ${target} is stopped and kept.`;
     case 'switched_back': if (move.preflight.copyLeft) return `Switched back. ${site} runs on ${source} again.${record && move.options.dnsMode !== 'cloudflare' ? ` Change the DNS record back: ${record.type} ${record.name} -> ${record.value}.` : ''} The copy on ${target} was not stopped: it may still run there. Stop it there by hand.${nameList(copyOnTarget(move, steps))}`; return move.options.dnsMode === 'cloudflare' ? `Switched back. ${site} runs on ${source} again and its DNS record points there.${keptCopy}` : `Switched back. ${site} runs on ${source} again.${record ? ` Change the DNS record back: ${record.type} ${record.name} -> ${record.value}.` : ''}${keptCopy}`;
-    case 'cleaned': if (move.preflight.forgotten) return `Done. ${site} runs on ${target}. DockNest did not stop or remove the old copy on ${source}: it may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}`; return `Done. ${site} runs on ${target}; the old copy on ${source} was removed${move.preflight.removed?.dataKept === false ? ' with its data' : ', its data folders were kept'}.`;
+    case 'cleaned': if (move.preflight.forgotten) return `Done. ${site} runs on ${target}. DockNest did not stop or remove the old copy on ${source}: it may start again when that server returns. Remove it there by hand.${nameList(copyOnTarget(move, steps))}`; return `Done. ${site} runs on ${target}; the old copy on ${source} was removed${oldDataText({ ...move.preflight.removed, ...stepOf(steps, REMOVE_STEP)?.result }, source)}`;
     case 'completed': case 'retention_expired': if (!move.preflight.oldCopyRunning) return move.state === 'completed' ? `Done. ${site} now runs on ${target}. The old copy on ${source} is kept, stopped, until ${move.retain_until?.slice(0, 10)}.` : `Done. The old copy of ${site} on ${source} has been kept for ${RETENTION_DAYS} days. Decide whether to remove it.`; return `Done. ${site} now runs on ${target}. Warning: ${source} could not be reached, so the old copy there was not stopped and may start again. When ${source} is back, press Disable old copy.${canForgetOldCopy(move, steps) ? ` If ${source} is gone for good, choose Forget the old copy.` : ''}`;
     case 'rolled_back': if (move.preflight.copyLeft || move.preflight.appStopped) return endedText(move, steps, names); return `The move was undone. ${site} runs on ${source} as before.${move.error ? ' Reason: ' + move.error : ''}`;
     case 'cancelled': if (move.preflight.copyLeft || move.preflight.appStopped) return endedText(move, steps, names); return `Cancelled. ${site} stays on ${source}.`;
@@ -398,6 +398,25 @@ function copyOnTarget(move, steps, show = folderName) {
   };
 }
 const nameList = ({ containers, folders }) => `${containers.length ? ` Containers: ${containers.join(', ')}.` : ''}${folders.length ? ` Folders: ${folders.join(', ')}.` : ''}`;
+const shortList = (label, items) => (items?.length ? ` ${label}: ${items.slice(0, 10).join(', ')}${items.length > 10 ? ` and ${items.length - 10} more` : ''}.` : '');
+function oldDataText(removed, source) {
+  const gone = shortList('Deleted folders', removed.paths) + shortList('Deleted volumes', removed.volumes), left = shortList('Kept folders', removed.kept) + shortList('Kept volumes', removed.keptVolumes) + shortList('Possibly incomplete', removed.partlyDeleted);
+  if (removed.dataUnknown) return `. Its containers were already gone, so DockNest could not tell which data belonged to the app. Check ${source} by hand.${gone}${left}`;
+  if (removed.stopped && left) return `. An earlier try already deleted a part of its data. The rest stays on ${source}.${gone}${left}`;
+  if (removed.dataKept !== false) return ', its data folders were kept.';
+  if (left) return `. ${removed.leftOutUnknown ? `DockNest could not read what the backups of this move left out, so it kept ${gone ? 'the rest of the data' : 'the data'} on ${source}.` : `Some of its data stays on ${source}, because it may hold something that was not moved, or something else may use it.`} Check it before you delete anything there by hand.${removed.leftOutUnknown ? gone : ''}${left}`;
+  return gone ? ' with its data.' : `. DockNest found no data to delete there. If the app kept data on ${source}, check it by hand.`;
+}
+function movedData(move) {
+  const manifests = [move.final_backup_id, move.backup_id].map(backupId => {
+    try { return JSON.parse(db.prepare('SELECT manifest FROM backups WHERE id=?').get(backupId)?.manifest); } catch { return null; }
+  });
+  const lists = manifests.map(manifest => {
+    const whole = manifest?.kind === 'static' ? typeof manifest.documentRoot === 'string' : Array.isArray(manifest?.containers), excluded = manifest?.excludedPaths === undefined ? excludedFrom(manifest) : manifest.excludedPaths;
+    return whole && Array.isArray(excluded) && excluded.every(item => typeof item?.path === 'string' && item.path.startsWith('/')) ? excluded.map(item => item.path) : null;
+  });
+  return { leftOut: lists[0] && [...new Set([...lists[0], ...lists[1] ?? []])], documentRoots: [...new Set(manifests.map(manifest => manifest?.documentRoot).filter(root => typeof root === 'string'))] };
+}
 const keptCopyText = (move, steps, target) => {
   const { containers, folders } = copyOnTarget(move, steps, path => path), volumes = (move.preflight.plan.volumes ?? []).map(volume => volume.name);
   const off = [...(containers.length ? ['the automatic restart of its containers is off'] : []), ...(move.preflight.copyMaintenance ? ['its maintenance page is on'] : [])].join(' and ');
@@ -447,7 +466,7 @@ export function moveView(moveId) {
     createdAt: move.created_at, updatedAt: move.updated_at, switchedAt: move.switched_at, retainUntil: move.retain_until, finishedAt: move.finished_at,
   };
 }
-const publicResult = result => Object.fromEntries(Object.entries(result ?? {}).filter(([key]) => ['error', 'status', 'skipped', 'mailBlocked', 'ports', 'http', 'lastCheck', 'lastCheckAt', 'record', 'backupId', 'undoError', 'command', 'reason', 'dataKept', 'volumes', 'paths', 'kept', 'proxied', 'waitingSince'].includes(key)));
+const publicResult = result => Object.fromEntries(Object.entries(result ?? {}).filter(([key]) => ['error', 'status', 'skipped', 'mailBlocked', 'ports', 'http', 'lastCheck', 'lastCheckAt', 'record', 'backupId', 'undoError', 'command', 'reason', 'dataKept', 'volumes', 'paths', 'kept', 'keptVolumes', 'partlyDeleted', 'stopped', 'dataUnknown', 'leftOutUnknown', 'proxied', 'waitingSince'].includes(key)));
 export function listMoves() {
   if (!tableReady()) return [];
   return db.prepare("SELECT id FROM site_moves WHERE state NOT IN ('draft','rolled_back','cancelled','failed','switched_back','cleaned') ORDER BY created_at DESC LIMIT 100").all().map(row => moveView(row.id));
@@ -882,7 +901,7 @@ const STEPS = {
     await requireCopy(move, site, target, signal);
     await remote(target, { operation: 'move-finalize-target', moveId: move.id }, signal);
     const latest = loadMove(move.id);
-    const retired = latest.preflight.skipRetire ? { containers: [], skipped: true } : await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config }, signal);
+    const retired = latest.preflight.skipRetire ? { containers: [], skipped: true } : await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config, ...movedData(latest) }, signal);
     transaction(() => {
       const current = loadMove(move.id);
       if (current.state === 'completed') return;
@@ -962,7 +981,7 @@ const OWNER_STEPS = {
     return { final: true };
   },
   async retire_old({ move, site, source, signal }) {
-    const retired = await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config }, signal);
+    const retired = await remote(source, { operation: 'move-retire-source', moveId: move.id, config: site.config, ...movedData(move) }, signal);
     transaction(() => { const current = loadMove(move.id); saveMove({ ...current, preflight: { ...current.preflight, oldCopyRunning: false, oldLost: false }, error: null, updated_at: now() }); });
     return { resources: { retired: retired.containers.map(({ name, restartPolicy }) => ({ name, restartPolicy })) }, result: { status: 'disabled' } };
   },
@@ -970,12 +989,13 @@ const OWNER_STEPS = {
     const keepPaths = [];
     const collect = value => { if (typeof value === 'string' && value.startsWith('/')) keepPaths.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(collect); };
     for (const row of db.prepare('SELECT config FROM sites WHERE id<>?').all(site.id)) { try { collect(JSON.parse(row.config)); } catch {  } }
-    const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, keepPaths: [...new Set(keepPaths)].slice(0, 2000) }, signal);
+    const result = await remote(source, { operation: 'move-remove-old', moveId: move.id, config: site.config, deleteData: !!step.resources.deleteData, ...movedData(move), keepPaths: [...new Set(keepPaths)].slice(0, 2000) }, signal);
+    const { dataKept, volumes = [], paths = [], kept = [], keptVolumes = [], partlyDeleted = [], stopped = false, dataUnknown = false, leftOutUnknown = false } = result;
     transaction(() => {
       const current = loadMove(move.id);
-      saveStep(completeStep(step, { result: { status: 'removed', dataKept: result.dataKept, volumes: result.volumes, paths: result.paths, kept: result.kept ?? [] } }, now()));
-      saveMove(applyTransition({ ...current, preflight: { ...current.preflight, removed: { dataKept: result.dataKept } } }, 'cleaned', now(), { error: null }));
-      audit('worker', 'move.cleanup', site.id, { move: move.id, dataDeleted: !result.dataKept });
+      saveStep(completeStep(step, { result: { status: 'removed', dataKept, volumes, paths, kept, keptVolumes, partlyDeleted, stopped, dataUnknown, leftOutUnknown } }, now()));
+      saveMove(applyTransition({ ...current, preflight: { ...current.preflight, removed: { dataKept } } }, 'cleaned', now(), { error: null }));
+      audit('worker', 'move.cleanup', site.id, { move: move.id, dataDeleted: [volumes, paths, partlyDeleted].some(list => list.length) });
     });
     return { final: true };
   },

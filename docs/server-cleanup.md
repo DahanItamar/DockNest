@@ -29,7 +29,10 @@ and the outcome (also when it was refused).
 - Anonymous volumes of an app's Compose project (from the app's recent backups), even when every container of that
   stack is gone after `docker compose down`.
 - Anything of a backup in progress (its snapshot images), of a restore or restore test (its copies and their images and
-  volumes), and of an app move (its copies, and the stopped old copy kept on the old server after a move).
+  volumes), and of an app move (its copies, the stopped old copy kept on the old server after a move, and the volumes
+  that **Remove old copy** did not delete).
+- A volume with other storage mounted on it or inside it, such as a network share. When DockNest cannot read what is
+  mounted on the server, it keeps every volume.
 - DockNest itself: its containers, images (also old builds), volumes and staging folders.
 - Containers in a Compose project that still has a running container.
 - Named volumes of unknown owner. DockNest cannot tell whether a stack that is down will use them again, so it keeps

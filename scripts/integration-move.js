@@ -15,6 +15,26 @@ const FIT_HOST_CHECK = ["import sys,subprocess;sys.path.insert(0,'/plain-helper'
   "assert subprocess.run(['docker','create','--cpus',str(n+1),image],capture_output=True).returncode!=0,'docker refuses the original limit'",
   "cid=subprocess.check_output(['docker','create','--cpus',spec['cpus'],*[a for k,v in spec['sysctls'].items() for a in ['--sysctl',k+'='+v]],image]).decode().strip()",
   "subprocess.check_call(['docker','rm',cid],stdout=subprocess.DEVNULL);print('fitted')"].join('\n');
+const NESTED_CLEANUP_CHECK = ["import sys,json,pathlib,subprocess,uuid,io;sys.path.insert(0,'/plain-helper');import helper",
+  "sh=lambda *args:subprocess.check_output(args).decode().strip();tidy=lambda *args:subprocess.run(args,capture_output=True);image=sys.argv[1]",
+  "base=pathlib.Path('/srv/nested-check');share=pathlib.Path('/srv/nested-share'+chr(0x3000)+'2024');move=str(uuid.uuid4());record=helper.MOVES_ROOT/move;mounts=[]",
+  "def mount(at,*args):sh('mount',*args,str(at));mounts.append(at)",
+  "try:",
+  " for folder in [base/'data'/'media',base/'plain',share]:folder.mkdir(parents=True)",
+  " (share/'photo.jpg').write_text('only copy');(base/'data'/'app.db').write_text('old');(base/'plain'/'app.db').write_text('old')",
+  " cid=sh('docker','create','--name','nested-old','-v',str(base/'data')+':/a','-v',str(base/'plain')+':/b','-v','nested-kept:/c','-v','nested-plain:/d',image)",
+  " extra=pathlib.Path(sh('docker','volume','inspect','--format','{{.Mountpoint}}','nested-kept'))/'extra';extra.mkdir()",
+  " mount(base/'data'/'media','--bind',str(share));mount(extra,'-t','tmpfs','tmpfs');(extra/'photo.jpg').write_text('only copy')",
+  " record.mkdir(parents=True);(record/'retired.json').write_text(json.dumps({'containers':[{'id':cid,'name':'nested-old','restartPolicy':'no'}]}))",
+  " helper.EVENT_STREAM=io.StringIO();helper.move_remove_old({'moveId':move,'config':{},'deleteData':True,'leftOut':[]})",
+  " result=json.loads(helper.EVENT_STREAM.getvalue().splitlines()[-1])['result']",
+  " assert (share/'photo.jpg').read_text()==(extra/'photo.jpg').read_text()=='only copy',result",
+  " assert (result['paths'],result['kept'],result['volumes'],result['keptVolumes'])==([str(base/'plain')],[str(base/'data')],['nested-plain'],['nested-kept']),result",
+  " assert not (base/'plain').exists() and sh('docker','ps','-aq','--no-trunc','--filter','id='+cid)==''",
+  "finally:",
+  " for at in reversed(mounts):tidy('umount',str(at))",
+  " tidy('docker','rm','-f','nested-old');tidy('docker','volume','rm','-f','nested-kept','nested-plain');tidy('rm','-rf','--one-file-system',str(base),str(share),str(record))",
+  "assert not any(path.exists() for path in [base,share,record]) and sh('docker','volume','ls','-q','--filter','name=nested-')=='';print('kept')"].join('\n');
 const PLAIN_SECRET = 'PLAIN_SECRET=a$b\\c';
 const UNPACK_RUN_DEFINITION = ["import zipfile,pathlib,shutil",
   "z=zipfile.ZipFile('/plain.zip');out=pathlib.Path('/plain');out.mkdir();prefix='recovery-originals/run-definition/'",
@@ -255,6 +275,8 @@ export async function runMoveScenario({ run, until, hosts, servers, db, record, 
   const helperFolder = join(directory, 'plain-helper'); writeHelperBundle(helperFolder);
   await run('cp', helperFolder, target + ':/plain-helper');
   assert.equal(await run('exec', target, 'python3', '-c', FIT_HOST_CHECK, await run('exec', target, 'docker', 'inspect', '--format', '{{.Image}}', 'move-plain')), 'fitted');
+  assert.equal(await run('exec', target, 'python3', '-c', NESTED_CLEANUP_CHECK, await run('exec', target, 'docker', 'inspect', '--format', '{{.Image}}', 'move-plain')), 'kept');
+  record('Remove old copy with data keeps a folder with a bind mount of the same filesystem inside and a volume with a tmpfs inside, with their files, and deletes the plain folder and volume');
   await run('exec', target, 'rm', '-rf', '/plain-helper'); await rm(helperFolder, { recursive: true });
   await compose('down', '--volumes');
   await run('exec', target, 'rm', '-rf', '/plain', '/plain.zip');

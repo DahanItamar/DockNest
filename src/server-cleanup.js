@@ -65,7 +65,7 @@ export function busyReason(serverId) {
 }
 
 const itemOf = item => ({ kind: item.kind, id: String(item.id), name: String(item.name ?? '').slice(0, 128), bytes: Number.isFinite(item.bytes) ? item.bytes : null, fingerprint: String(item.fingerprint ?? '') });
-const REASONS = new Set(['site', 'oldCopy', 'move', 'restoreTest', 'restoreCopy', 'backup', 'docknest', 'inUse', 'runningStack', 'named', 'tooNew']);
+const REASONS = new Set(['site', 'oldCopy', 'move', 'restoreTest', 'restoreCopy', 'backup', 'docknest', 'inUse', 'runningStack', 'named', 'tooNew', 'mounted', 'mountsUnknown']);
 function remember(preview) {
   const now = Date.now();
   for (const [token, entry] of previews) if (entry.expires <= now) previews.delete(token);

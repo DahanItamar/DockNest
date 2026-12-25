@@ -2,6 +2,8 @@
 import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,urllib.error,urllib.parse,tarfile,re,http.client,threading,ssl,socket,shlex,hashlib,stat,tempfile,sqlite3,io,ipaddress,posixpath,errno
 from .common import (
     NOFOLLOW, VERSION, atomic_json, emit, private_staging_base, run)
+from .paths import (
+    mount_lines, mount_name)
 # </build:header>
 def install_recovery_file(path,content):
     for leftover in path.parent.glob(path.name+'.new*'):leftover.unlink(missing_ok=True)
@@ -43,14 +45,12 @@ def staging_base(cfg):
 RAM_FILESYSTEMS={'tmpfs','ramfs','rootfs'}
 def filesystem_type(path):
     best,kind='',''
-    try:
-        with open('/proc/mounts',encoding='utf8',errors='replace') as table:
-            for line in table:
-                fields=line.split()
-                if len(fields)<3:continue
-                point=re.sub(r'\\([0-7]{3})',lambda m:chr(int(m.group(1),8)),fields[1])
-                if (str(path)==point or str(path).startswith(point.rstrip('/')+'/')) and len(point)>=len(best):best,kind=point,fields[2]
+    try:lines=mount_lines(source='/proc/mounts')
     except OSError:return ''
+    for fields in lines:
+        if len(fields)<3:continue
+        point=mount_name(fields[1])
+        if (str(path)==point or str(path).startswith(point.rstrip('/')+'/')) and len(point)>=len(best):best,kind=point,fields[2]
     return kind
 def nas_staging_facts(base):
     path=staging_base({'stagingRoot':base})

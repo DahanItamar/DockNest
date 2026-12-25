@@ -3,7 +3,7 @@ import sys,json,subprocess,os,time,uuid,pathlib,shutil,signal,urllib.request,url
 from .common import (
     LAUNCH_CHILDREN, NOFOLLOW, STOPPING, atomic_json, emit, inspect)
 from .paths import (
-    lexical, within)
+    lexical, mount_table, mounts_at, volume_folder, within)
 from .net import (
     LETSENCRYPT)
 from .restore import (
@@ -1244,13 +1244,20 @@ def launch_present(lid,journal):
     for item in created['certificates']:
         if (LETSENCRYPT/'live'/item['name']).exists():present.append({'kind':'certificate','name':item['name']})
     return present
+def launch_mounted(path):
+    try:return bool(mounts_at(path,mount_table()))
+    except ValueError:return True
+def launch_volume_mounted(name):
+    code,stdout,_=launch_exec(['docker','volume','inspect','--format','{{.Mountpoint}}',name],60)
+    try:return code!=0 or launch_mounted(volume_folder({'Mountpoint':stdout.decode('utf-8','replace').strip()}))
+    except ValueError:return True
 def launch_remove_path(path,slug,lid):
     allowed=[str(launch_site(slug)),str(ACME_ROOT/('launch-'+lid))]
     in_journal=os.path.dirname(path)==str(launch_dir(lid)) and os.path.basename(path).startswith(('key-','known-hosts-'))
     if path not in allowed and not in_journal:return False
     if os.path.islink(path) or os.path.isfile(path):os.unlink(path)
     elif os.path.isdir(path):
-        if os.name=='posix' and not getattr(shutil.rmtree,'avoids_symlink_attacks',False):return False
+        if os.name=='posix' and not getattr(shutil.rmtree,'avoids_symlink_attacks',False) or launch_mounted(path):return False
         shutil.rmtree(path)
     return True
 def launch_teardown_op(req):
@@ -1285,7 +1292,8 @@ def launch_teardown_op(req):
         for kind,listing,remove in (('networks',['network','ls','--filter',label,'--format','{{.Name}}'],'network'),('volumes',['volume','ls','-q','--filter',label],'volume')):
             owned=set(launch_docker_lines(*listing))
             for name in reversed(created[kind]):
-                if name in owned:attempt(kind[:-1],name,['docker',remove,'rm',name])
+                if name in owned and kind=='volumes' and launch_volume_mounted(name):left.append({'kind':'volume','name':name})
+                elif name in owned:attempt(kind[:-1],name,['docker',remove,'rm',name])
         for image in created['images']:
             owner,present=launch_image_label(image)
             if present and owner==lid:attempt('image',image,['docker','image','rm',image])

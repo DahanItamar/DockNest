@@ -8,7 +8,7 @@ import {formatBytes} from '../shared/format-bytes.js';
 import './server-cleanup.css';
 
 export const KINDS=[['containers','Stopped containers'],['images','Dangling images'],['volumes','Unused volumes'],['buildCache','Build cache']];
-export const REASONS={site:'Used by an app',oldCopy:'Kept old copy',move:'App move',restoreTest:'Restore test',restoreCopy:'Restore copy',backup:'Backup running',docknest:'DockNest',inUse:'In use',runningStack:'Running stack',named:'Named volume',tooNew:'Under an hour old',gone:'Already gone',unknown:'Unknown',changed:'Changed since scan',docker:'Docker refused',buildCache:'Prune failed',timeLimit:'Time limit reached'};
+export const REASONS={site:'Used by an app',oldCopy:'Kept old copy',move:'App move',restoreTest:'Restore test',restoreCopy:'Restore copy',backup:'Backup running',docknest:'DockNest',inUse:'In use',runningStack:'Running stack',named:'Named volume',tooNew:'Under an hour old',mounted:'Other storage mounted inside',mountsUnknown:'Mounted storage unknown',gone:'Already gone',unknown:'Unknown',changed:'Changed since scan',docker:'Docker refused',buildCache:'Prune failed',timeLimit:'Time limit reached'};
 const UNSURE='DockNest did not get the result of the cleanup. Some items may already have been removed. Scan again to see what is left.';
 const size=bytes=>Number.isFinite(bytes)?formatBytes(bytes):'Unknown';
 const kindLabel=kind=>(KINDS.find(([key])=>key===kind)||[kind,kind])[1];

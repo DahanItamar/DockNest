@@ -171,8 +171,14 @@ class DeployRestoreTests(unittest.TestCase):
                 if args[:2]==('ps','-aq'):return b'cid1 cid2'
                 if args[:2]==('volume','ls'):return b'shop_data0\nshop_data1\n'
                 if args[:2]==('network','ls'):return b'netid\n'
+                if args[:2]==('volume','inspect'):return host.docker(*args)
                 return b''
-            with patch('helper.MOVES_ROOT',base/'moves'),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',io.StringIO()),patch('helper.shutil.which',return_value=None):helper.deploy_teardown({'moveId':MOVE})
+            def teardown(mounts):
+                with patch('helper.MOVES_ROOT',base/'moves'),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',io.StringIO()),patch('helper.shutil.which',return_value=None),patch('helper.mount_table',return_value=mounts):helper.deploy_teardown({'moveId':MOVE})
+            volume=base/'volumes'/'shop_data0'/'_data'
+            with self.assertRaisesRegex(ValueError,'Other storage is mounted in the data of this copy'):teardown(LOCAL_DISK+[{**LOCAL_DISK[0],'id':'2','device':'0:50','filesystem':'nfs4','path':str(volume/'media')}])
+            self.assertFalse([call for call in calls if 'rm' in call]);self.assertTrue(volume.is_dir() and (base/'srv'/'shop'/'config.txt').is_file() and (base/'moves'/MOVE/'resources.json').is_file())
+            teardown(LOCAL_DISK)
             self.assertIn(['rm','-f','cid1','cid2'],calls);self.assertIn(['volume','rm','shop_data0'],calls);self.assertIn(['network','rm','netid'],calls)
             self.assertFalse((base/'srv'/'shop').exists());self.assertEqual(keep.read_text(),'owner data');self.assertFalse((base/'moves'/MOVE).exists())
             __import__('shutil').rmtree(base/'volumes');(base/'srv'/'shop').mkdir();(base/'srv'/'shop'/'config.txt').write_text('existing')
@@ -268,6 +274,7 @@ class ComposeOverrideTests(unittest.TestCase):
     def test_unknown_service_is_refused(self):
         with self.assertRaises(ValueError):helper.compose_override({'services':{}},MOVE,'test',fixture_manifest(),[],set(),[],'')
 
+LOCAL_DISK=[{'id':'1','device':'8:1','root':'/','path':'/','filesystem':'ext4','readOnly':False}]
 class FakeDocker:
     def __init__(self,*containers,volumes=()):self.containers=list(containers);self.volumes=volumes;self.calls=[]
     def state(self,name):return next((c['state'],c['policy']) for c in self.containers if c['name']==name)
@@ -279,6 +286,7 @@ class FakeDocker:
             show=lambda c:re.sub(r'{{\.Label "([^"]+)"}}',lambda m:c['labels'].get(m[1],''),template).replace('{{.ID}}',c['id']).replace('{{.Names}}',c['name']).replace('{{.State}}',c['state'])
             return '\n'.join(show(c) for c in self.containers if all(c['labels'].get(k)==v for k,v in filters)).encode()
         if args[:2]==('volume','ls'):return '\n'.join(self.volumes).encode()
+        if args[:2]==('volume','inspect'):return json.dumps([{'Mountpoint':'/var/lib/docker/volumes/%s/_data'%args[2]}]).encode()
         if args[0]=='inspect':return json.dumps([{'Id':c['id'],'Mounts':c.get('mounts',[]),'Name':'/'+c['name'],'State':{'Running':c['state']=='running'},'HostConfig':{'RestartPolicy':{'Name':c['policy']}}} for c in self.containers if wanted(c)]).encode()
         for c in self.containers:
             if wanted(c) and args[0]=='stop' and not c.get('stubborn'):c['state']='exited'
@@ -515,7 +523,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             for prefix,value in docker_outputs:
                 if list(args[:len(prefix)])==prefix:return value(args) if callable(value) else value
             return b''
-        with patch('helper.MOVES_ROOT',pathlib.Path(temporary)),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',events),patch('helper.atomic_json',side_effect=lambda p,v:pathlib.Path(p).write_text(json.dumps(v))):
+        with patch('helper.MOVES_ROOT',pathlib.Path(temporary)),patch('helper.docker',side_effect=docker),patch('helper.EVENT_STREAM',events),patch('helper.mount_table',return_value=LOCAL_DISK),patch('helper.atomic_json',side_effect=lambda p,v:pathlib.Path(p).write_text(json.dumps(v))):
             op(req)
         return calls,json.loads(events.getvalue().splitlines()[-1])['result']
     def test_stop_target_keeps_the_copy_and_records_policies_once(self):
@@ -629,9 +637,9 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             (d/'retired.json').write_text(json.dumps({'containers':[{'id':'o1','name':'web','restartPolicy':'always'}]}))
             old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'volume','Name':'shop_data','Source':'/x'},{'Type':'volume','Name':'shared','Source':'/y'}]}]
             other=[{'Id':'z','Mounts':[{'Type':'volume','Name':'shared','Source':'/y'}]}]
-            outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b'z'),(['inspect','o1'],json.dumps(old).encode()),(['inspect','z'],json.dumps(other).encode())]
-            calls,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,temporary)
-            self.assertEqual(result['volumes'],['shop_data']);self.assertNotIn(['volume','rm','shared'],calls)
+            outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b'z'),(['inspect','o1'],json.dumps(old).encode()),(['inspect','z'],json.dumps(other).encode()),(['volume','ls'],b'shop_data'),(['volume','inspect'],json.dumps([{'Mountpoint':'/var/lib/docker/volumes/shop_data/_data'}]).encode())]
+            calls,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[]},outputs,temporary)
+            self.assertEqual((result['volumes'],result['keptVolumes']),(['shop_data'],['shared']));self.assertNotIn(['volume','rm','shared'],calls)
     @unittest.skipUnless(os.name=='posix','Removes real folders')
     def test_remove_old_copy_deletes_only_read_write_data_not_used_elsewhere(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -643,7 +651,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':mounts}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]):
-                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'keepPaths':[str(other)]},outputs,str(base/'moves'))
+                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[],'keepPaths':[str(other)]},outputs,str(base/'moves'))
             self.assertFalse(data.exists());self.assertTrue(ro.exists(),'read-only mounts are not this site\'s data');self.assertTrue(other.exists(),'declared by another site')
             self.assertTrue(sysdir.exists());self.assertIn('/etc/letsencrypt',result['kept']);self.assertEqual(result['paths'],[str(data)])
     @unittest.skipUnless(os.name=='posix','Uses real symbolic links')
@@ -656,7 +664,7 @@ class SwitchBackAndRemovalTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':mounts}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]):
-                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'keepPaths':[str(shared)]},outputs,str(base/'moves'))
+                _,result=self.run_op(helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[],'keepPaths':[str(shared)]},outputs,str(base/'moves'))
             self.assertTrue(shared.exists(),'a path another site uses is kept even when reached through a symlink')
             self.assertIn('/home/alice',result['kept']);self.assertEqual(result['paths'],[])
 
@@ -868,6 +876,7 @@ class OwnershipProbeTests(unittest.TestCase):
         self.assertEqual([(m['path'],m['filesystem']) for m in table],[('/srv/data','ext4'),('/mnt/share','nfs4')])
         self.assertIn('nosuid',table[0]['options']);self.assertIn('noexec',table[0]['options']);self.assertIn('ro',table[1]['options'])
         self.assertEqual(helper.covering_mount('/srv/data/app',table)['path'],'/srv/data');self.assertIsNone(helper.covering_mount('/other',table))
+        self.assertEqual([m['path'] for m in helper.mount_details('36 35 98:0 /a\u3000b /srv/c\xa0d\re rw - ext4 /dev/sda1 rw\n')],['/srv/c\xa0d\re'])
         with self.assertRaises(ValueError):helper.mount_details('')
     def test_target_filesystem_reports_mount_flags_and_cleans_its_probe(self):
         text='36 35 98:0 / /srv rw,nosuid,noexec - ext4 /dev/sda1 rw\n'
@@ -999,7 +1008,7 @@ class RuntimeSocketMoveUnitTests(unittest.TestCase):
             old=[{'Id':'o1','State':{'Running':False},'Mounts':[{'Type':'bind','Source':str(data),'RW':True},{'Type':'bind','Source':'/var/run/docker.sock','RW':True}]}]
             outputs=[(['ps','-aq','--no-trunc'],b'o1'),(['ps','-aq'],b''),(['inspect','o1'],json.dumps(old).encode())]
             with patch('helper.nginx_sites',return_value=[]),patch('helper.socket_present',return_value=False):
-                _,result=SwitchBackAndRemovalTests.run_op(self,helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True},outputs,str(base/'moves'))
+                _,result=SwitchBackAndRemovalTests.run_op(self,helper.move_remove_old,{'moveId':MOVE,'config':{},'deleteData':True,'leftOut':[]},outputs,str(base/'moves'))
             self.assertEqual(result['paths'],[str(data)]);self.assertNotIn('/var/run/docker.sock',result['kept'])
 
     def test_the_target_socket_must_be_a_socket_and_a_rootless_one_must_belong_to_that_users_own_engine(self):

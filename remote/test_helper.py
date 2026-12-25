@@ -286,6 +286,7 @@ class FilesystemPlanTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in sync.call_args_list],[root,*root.parents])
     def test_mount_table_decodes_paths_and_rejects_incomplete_input(self):
         self.assertEqual(mount_table('12 1 8:1 / /data\\040files rw - ext4 /dev/sda rw')[0]['path'],'/data files')
+        self.assertEqual([(m['root'],m['path'],m['filesystem']) for m in mount_table('12 1 8:1 / / rw - ext4 /dev/sda rw\n13 12 8:2 /a\u3000b /srv/c\xa0d\re rw shared:1 - ext4  rw\n')],[('/','/','ext4'),('/a\u3000b','/srv/c\xa0d\re','ext4')])
         for value in ['', '12 1 incomplete']:
             with self.assertRaises(ValueError):mount_table(value)
     def test_unknown_remote_and_nested_mounts_are_blocked(self):
