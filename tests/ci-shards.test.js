@@ -59,22 +59,24 @@ test('integration-linux.js runs every scenario through its table, and nothing ou
 test('a manual run can take the mount choices alone, fails when a share cannot run, and is never full evidence', async () => {
   const linux = await read('scripts/integration-linux.js'), only = linux.slice(linux.indexOf('\n  if (only) {\n'), linux.indexOf('\n  } else {\n', linux.indexOf('\n  if (only) {\n')));
   const allowed = only.match(/if \(!\[([^\]]+)\]\.includes\(only\)\) throw new Error\(`([^`]+)`\)/), names = allowed[1].split(',').map(name => name.replace(/'/g, ''));
-  assert.deepEqual(names, ['self-heal', 'launch', 'mongo', 'dumps', 'maintenance', 'mount-choices']);
+  assert.deepEqual(names, ['self-heal', 'launch', 'mongo', 'dumps', 'maintenance', 'mount-choices', 'safe-edit']);
   for (const name of names) assert.ok(allowed[2].includes(`"${name}"`), `the refusal names ${name}`);
   for (const name of names.filter(name => name !== 'self-heal')) assert.ok(only.includes(`only === '${name}'`), `${name} has its own branch`);
   const branch = only.slice(only.indexOf("only === 'mount-choices'"), only.indexOf("only === 'launch'"));
   assert.ok(branch.indexOf("'docknest-fixture:local'") > 0 && branch.indexOf("'docknest-fixture:local'") < branch.indexOf('await runMountChoicesScenario('), 'the app image is built before the scenario');
+  const safeEdit = only.slice(only.indexOf("only === 'safe-edit'"), only.indexOf("only === 'mongo'")), order = ["'build'", "'site-b'", 'await runSafeEditScenario('].map(part => safeEdit.indexOf(part));
+  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'a container keeps the app image when Safe Edit prunes the unused images');
   assert.match(linux, /if \(only\) evidence\.onlyResult = 'passed';/);
   const scenario = await read('scripts/integration-mount-choices.js');
   assert.match(scenario, /const reason = await kernelLacks\([^\n]+\);\n {2}if \(reason\) throw new Error\(reason\);/, 'a missing kernel module fails the scenario');
   assert.doesNotMatch(scenario, /evidence\.partial|NOT RUN|apk add/);
-  for (const name of ['nfs-utils', 'cifs-utils', 'samba']) assert.match(await read('tests/integration/Dockerfile'), new RegExp(`\\b${name}\\b`), `${name} is in the host image`);
+  for (const name of ['nfs-utils', 'cifs-utils', 'samba', 'e2fsprogs', 'xfsprogs', 'losetup']) assert.match(await read('tests/integration/Dockerfile'), new RegExp(`\\b${name}\\b`), `${name} is in the host image`);
   const single = shardRun(1, { only: 'mount-choices', onlyResult: 'passed' });
   assert.throws(() => merge([single, shardRun(2)]), /single-scenario run/);
   const { betaGate } = await import('../src/beta-gate.js');
   assert.ok(betaGate(single, { release: SHA }).blockers.includes('Passing versioned Linux evidence is required'));
   const ci = await read('.github/workflows/ci.yml'), input = ci.slice(ci.indexOf('\n      only:\n'), ci.indexOf('\nconcurrency:'));
-  assert.match(input, /mount-choices/, 'the input names the scenario');
+  for (const name of ['mount-choices', 'safe-edit']) assert.ok(input.includes(name), `the input names ${name}`);
   const check = ci.match(/- name: Single-scenario evidence\n[^]*?node -e "([^\n]+)"\n/)[1];
   assert.ok(check.includes("run.release!==process.env.GITHUB_SHA||run.only!==process.env.ONLY||run.onlyResult!=='passed'"), 'the evidence step checks the commit, the scenario and its result');
 });

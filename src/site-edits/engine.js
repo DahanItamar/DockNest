@@ -4,14 +4,14 @@ import { db, id, audit, transaction } from '../db.js';
 import { deploymentHeld } from '../deployment-hold.js';
 import { seal, open } from '../crypto.js';
 import { transport, siteInfo, enqueueBackup, enqueueRestore, jobRunners, movingSite, busySite, lockedSite, needsRecovery, editingSite } from '../engine.js';
-import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, REVIEW_CODES, REASONS, SAY, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
+import { COPY, copySeconds, STEPS, LIMITS, POLL_PHASES, PHASE_STEP, stoppedText, REVIEW_CODES, REASONS, CHANGE_STORAGE_CODES, SAY, mountedFolder, movedFolder, UNDO, FIELD, ENV_KEY, ENV_REFUSED_PREFIX, stateFor, cancellable, reasonFor, helperCode, changesRecord, tabsUsed, sharedText, removedText, requiredText, passThroughText, unsetText, NO_UNDO, UNDO_MAX_BYTES, interruptedChange, finishProblem } from './state.js';
 import { resolveInvocation, storedInvocation, allowedRoots, invocationHash, helperInvocation } from './invocation.js';
 import { issueToken, takeToken } from './tokens.js';
 import { reviewDiff, inlineSecretKeys } from './diff.js';
 import { confirmKnownGood, safeEditItems } from '../keys-safe/scan.js';
 import { checkAfterJob, maintenanceActive } from '../maintenance/state.js';
 
-export const editTiming = { scale: 1, pollSeconds: 10, retrySeconds: [30, 60, 120, 300, 600, 900], callSeconds: { 'edit-load': 120, 'edit-check': 180, 'edit-prepare': 1200, 'edit-apply': 600, 'edit-poll': 120, 'edit-rollback': 900, 'edit-finish': 300, 'edit-status': 120, discover: 120 } };
+export const editTiming = { scale: 1, pollSeconds: 10, retrySeconds: [30, 60, 120, 300, 600, 900], stoppedSeconds: Array(17).fill(120), callSeconds: { 'edit-load': 120, 'edit-check': 180, 'edit-prepare': 1200, 'edit-apply': 600, 'edit-poll': 120, 'edit-rollback': 900, 'edit-finish': 300, 'edit-status': 120, discover: 120 } };
 export const editTransport = {
   remote: (server, request, options) => transport.remote(server, request, () => {}, () => {}, options),
   enqueueRestore: (backupId, plan, actor) => enqueueRestore(backupId, plan, actor),
@@ -186,8 +186,8 @@ function context(edit, details) {
   return { server, base: { editId: edit.id, siteId: edit.site_id, invocation, allowedRoots: roots, config: siteInfo(edit.site_id).site.config, sshPort: server.port }, services: details.services ?? [] };
 }
 const invocationUnchanged = (edit, ctx) => { const stored = storedInvocation(edit.site_id); return !!stored && invocationHash(stored) === edit.progress.invocationSha && JSON.stringify(helperInvocation(stored)) === JSON.stringify(ctx.base.invocation); };
-function retryLater(edit, onGiveUp) {
-  const attempts = (edit.progress.attempts ?? 0) + 1, delays = editTiming.retrySeconds;
+function retryLater(edit, onGiveUp, delays = editTiming.retrySeconds) {
+  const attempts = (edit.progress.attempts ?? 0) + 1;
   if (attempts > delays.length) { onGiveUp(); return; }
   save(edit, { attempts, nextAttemptAt: clock() + delays[attempts - 1] * 1000 * editTiming.scale });
 }
@@ -232,7 +232,7 @@ const RUNNERS = {
       return;
     }
     if (answer?.ok !== true) {
-      const code = helperCode(answer?.code), reason = failReason(code, SAY.applyFailed + ' Nothing was changed.');
+      const code = helperCode(answer?.code), reason = failReason(code, SAY.applyFailed + ' Nothing was changed.') + mountedFolder(code, answer?.folders);
       if (code === 'SITE_BUSY') { busyRetry(edit, () => atomic(() => { setStep(edit.id, 'prepare', 'failed', REASONS.SITE_BUSY); goFinish(edit, 'failed', { failedStep: 'prepare', reason: REASONS.SITE_BUSY + ' Nothing was changed.' }); })); return; }
       atomic(() => { setStep(edit.id, 'prepare', 'failed', reason); goFinish(edit, 'failed', { failedStep: 'prepare', reason }); });
       return;
@@ -252,11 +252,11 @@ const RUNNERS = {
     try { answer = await call(ctx.server, { ...ctx.base, operation: 'edit-apply', reviewedModelSha256: reviewed }, applySeconds(edit)); }
     catch (error) { failure = classify(error); }
     finally { db.prepare("UPDATE jobs SET details=json_set(details,'$.payload',json('{}')) WHERE id=?").run(job.id); }
-    if (!failure && answer?.ok !== true) failure = { kind: 'remote', code: helperCode(answer?.code) };
+    if (!failure && answer?.ok !== true) failure = { kind: 'remote', code: helperCode(answer?.code), folders: answer?.folders };
     if (failure?.kind === 'unreachable') { moveTo(edit, 'recover', { interrupted: 'apply', recoverWhy: 'unreachable' }); return; }
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (failure) {
-      const before = { DATA_COPY_SPACE: SAY.dataCopySpace, MAINTENANCE_FAILED: REASONS.MAINTENANCE_FAILED + ' Nothing was changed.', INVALID_REQUEST: REASONS.INVALID_REQUEST + ' Nothing was changed.', DATA_TOO_LARGE: REASONS.DATA_TOO_LARGE, DATA_UNREADABLE: REASONS.DATA_UNREADABLE, DATA_NOT_LOCAL: REASONS.DATA_NOT_LOCAL };
+      const before = { DATA_COPY_SPACE: SAY.dataCopySpace, MAINTENANCE_FAILED: REASONS.MAINTENANCE_FAILED + ' Nothing was changed.', INVALID_REQUEST: REASONS.INVALID_REQUEST + ' Nothing was changed.', DATA_TOO_LARGE: REASONS.DATA_TOO_LARGE, DATA_UNREADABLE: REASONS.DATA_UNREADABLE, DATA_NOT_LOCAL: REASONS.DATA_NOT_LOCAL, ...Object.fromEntries(CHANGE_STORAGE_CODES.map(code => [code, `${REASONS[code]} Nothing was changed.${mountedFolder(code, failure.folders)}`])) };
       if (before[failure.code]) { const reason = before[failure.code]; atomic(() => { setStep(edit.id, 'apply', 'failed', reason); goFinish(edit, 'failed', { failedStep: 'apply', reason }); }); return; }
       if (failure.code === 'SITE_BUSY') { busyRetry(edit, () => moveTo(edit, 'recover', { interrupted: 'apply', recoverWhy: 'unreachable' })); return; }
       if (failure.code === 'NO_JOURNAL') { atomic(() => { setStep(edit.id, 'apply', 'failed', REASONS.NO_JOURNAL); goFinish(edit, 'failed', { failedStep: 'apply', reason: REASONS.NO_JOURNAL + ' Nothing was changed.' }); }); return; }
@@ -282,28 +282,31 @@ const RUNNERS = {
     if (typeof answer?.dataCopy === 'boolean') save(edit, { dataCopy: answer.dataCopy, ...largerBytes(edit, answer.dataBytes) });
     if (answer?.ok !== true) {
       if (helperCode(answer?.code) === 'SITE_BUSY') { busyRetry(edit, () => goAttention(edit, 'roll_back', SAY.rollbackFailed)); return; }
-      goAttention(edit, 'roll_back', SAY.rollbackFailed); return;
+      const code = helperCode(answer?.code), said = { ROLLBACK_MOUNTED: SAY.rollbackMounted, ROLLBACK_MOVED: SAY.rollbackMoved, ROLLBACK_BLOCKED: SAY.rollbackBlocked, ROLLBACK_SEARCH: SAY.rollbackSearch, ROLLBACK_SILENT: SAY.rollbackSilent, FOLDER_MISSING: SAY.folderMissing + SAY.pressTryAgain }[code] ?? SAY.rollbackFailed;
+      goAttention(edit, 'roll_back', said + mountedFolder(code, answer?.folders)); return;
     }
     const at = clock();
-    moveTo(edit, 'rollback_health', { rolledBack: true, dataRestored: answer.dataRestored === true, windowStartedAt: at, helperStartedAt: at / 1000, nextPollAt: at });
+    moveTo(edit, 'rollback_health', { rolledBack: true, dataRestored: answer.dataRestored === true, movedFolder: movedFolder(answer.moved), windowStartedAt: at, helperStartedAt: at / 1000, nextPollAt: at });
   },
   async finish(edit, ctx) {
     setStep(edit.id, 'finish', 'running');
     const p = edit.progress;
     try {
       const answer = await call(ctx.server, { ...ctx.base, operation: 'edit-finish', ...(p.keepMaintenance ? { keepMaintenance: true } : {}) });
-      if (answer?.ok === false) throw Object.assign(new Error('finish'), { remoteReported: true });
-    } catch {
+      if (answer?.ok === false) throw Object.assign(new Error('finish'), { remoteReported: true, stopped: ['FINISH_SILENT', 'FOLDER_MISSING'].includes(answer.code) ? { code: answer.code, folder: mountedFolder(answer.code, answer.folders) } : null });
+    } catch (error) {
+      const stopped = error.stopped ?? (error.remoteReported ? null : p.finishSilent ?? null), waiting = stopped !== null || p.finishSilent !== undefined;
+      if (stopped || p.finishSilent) atomic(() => { save(edit, { finishSilent: stopped }); setStep(edit.id, 'finish', 'running', stopped ? stoppedText(stopped, SAY.retriesItself) : SAY.cleanupFailed); });
       retryLater(edit, () => {
         if (!p.applyStarted && ['failed', 'cancelled'].includes(p.outcome)) { setStep(edit.id, 'finish', 'failed', SAY.unreachable); conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending }); }
         else finishStuck(edit);
-      });
+      }, waiting ? editTiming.stoppedSeconds : editTiming.retrySeconds);
       return;
     }
     atomic(() => {
       save(edit, { dataCopy: false });
-      setStep(edit.id, 'finish', 'done');
-      if (p.outcome === 'rolled_back') setStep(edit.id, 'roll_back', 'done', p.dataRestored ? 'Previous version and data back.' : 'Previous version back.');
+      setStep(edit.id, 'finish', 'done', p.finishSilent ? SAY.startedLater : '');
+      if (p.outcome === 'rolled_back') setStep(edit.id, 'roll_back', 'done', (p.dataRestored ? 'Previous version and data back.' : 'Previous version back.') + (p.movedFolder ?? ''));
       conclude(edit, p.outcome, { failedStep: p.failedStep, reason: p.reasonPending });
     });
     if (p.outcome === 'applied') await confirmKnownGood(edit.site_id, { source: 'safe-edit', actor: 'edit:' + edit.id, only: safeEditItems(p.keysTrust), remote: (server, request) => editTransport.remote(server, request) }).catch(() => {});
@@ -382,7 +385,7 @@ async function editContext(siteId) {
   const roots = found.length ? found : [config.maintenance.directory];
   return { site, server, resolved, base: { editId: id(), siteId: site.id, invocation: helperInvocation(resolved), allowedRoots: roots, config, sshPort: server.port }, roots };
 }
-const refusal = code => (code === 'SITE_BUSY' ? httpError(409, 'SITE_BUSY', REASONS.SITE_BUSY) : httpError(422, code ?? 'NOT_EDITABLE', reasonFor(code, REASONS.NOT_EDITABLE)));
+const refusal = (code, folders) => (code === 'SITE_BUSY' ? httpError(409, 'SITE_BUSY', REASONS.SITE_BUSY) : httpError(422, code ?? 'NOT_EDITABLE', reasonFor(code, REASONS.NOT_EDITABLE) + mountedFolder(code, folders)));
 async function helperRead(server, request, { refusalIsAnswer = false } = {}) {
   let answer;
   try { answer = await call(server, request); }
@@ -391,7 +394,7 @@ async function helperRead(server, request, { refusalIsAnswer = false } = {}) {
     if (failure.kind === 'remote') throw refusal(failure.code);
     throw unreachableError();
   }
-  if (answer?.ok === false && !refusalIsAnswer) throw refusal(helperCode(answer.code));
+  if (answer?.ok === false && !refusalIsAnswer) throw refusal(helperCode(answer.code), answer.folders);
   return answer;
 }
 
@@ -460,7 +463,7 @@ export async function reviewSiteEdit(siteId, body, { userId, sessionHash }, { un
   if (answer?.ok !== true) {
     const code = helperCode(answer?.code), known = code && REVIEW_CODES.includes(code) ? code : 'COMPOSE_INVALID';
     if (code === 'SITE_BUSY') throw refusal(code);
-    throw httpError(422, known, REASONS[known], typeof answer?.field === 'string' && FIELD.test(answer.field) ? { field: answer.field } : {});
+    throw httpError(422, known, REASONS[known] + mountedFolder(known, answer?.folders), typeof answer?.field === 'string' && FIELD.test(answer.field) ? { field: answer.field } : {});
   }
   const verdict = answer.verdict ?? {};
   const hashes = (Array.isArray(verdict.hashes) ? verdict.hashes : []).filter(item => typeof item?.path === 'string').map(item => ({ path: item.path, before: str(item.before, 64), after: str(item.after, 64) }));

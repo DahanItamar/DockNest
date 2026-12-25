@@ -7,7 +7,7 @@ import { wholeChoices } from '../mount-choices.js';
 
 const LOOKING = new Set(['test', 'discover', 'readiness', 'plan', 'describe-containers', 'list-folders', 'domain-routes', 'key-scan', 'list-project-files', 'nas-template-restore', 'maintenance-sync']);
 export const SKIPPED_BINDS = Object.freeze(['/etc/localtime', '/etc/timezone', '/etc/hosts', '/etc/hostname', '/etc/resolv.conf', '/var/run/docker.sock', '/run/docker.sock']);
-const FOLDER_OPERATIONS = new Set(['readiness', 'plan', 'capture', 'capture-stream', 'list-folders', 'key-scan', 'move-facts']);
+const FOLDER_OPERATIONS = new Set(['readiness', 'plan', 'capture', 'capture-stream', 'list-folders', 'key-scan', 'move-facts', 'edit-load', 'edit-check', 'edit-prepare', 'edit-apply', 'edit-rollback', 'edit-finish']);
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const LOCK_FOLDER = '/var/lib/docknest/incremental';
 const takesAppLock = request => /^(maintenance|maintenance-sync|self-heal-restart|incremental-commit|incremental-discard|edit-.+)$/.test(request?.operation ?? '') || Boolean(request?.incremental);
@@ -51,7 +51,7 @@ async function resolvedMount(run, lead, path, { nasKind, create }) {
   return resolved === path ? path : { src: resolved, dst: path };
 }
 const PAGE_SECONDS = 5, CAPTURE_SECONDS = 30;
-export const hostSeconds = operation => (['capture', 'capture-stream'].includes(operation) ? CAPTURE_SECONDS : PAGE_SECONDS);
+export const hostSeconds = operation => (['capture', 'capture-stream', 'edit-load', 'edit-check', 'edit-prepare', 'edit-apply', 'edit-rollback', 'edit-finish'].includes(operation) ? CAPTURE_SECONDS : PAGE_SECONDS);
 export async function listedSources({ run, identity, request }) {
   const names = (Array.isArray(request?.containers) ? request.containers : []).filter(name => typeof name === 'string' && CONTAINER_NAME.test(name)).slice(0, 30);
   try { return [...new Set(await mountSources(run, identity === 'sudo' ? sudoPrefix() : [], names, '{{if .Source}}'))].filter(path => path.startsWith('/') && !SKIPPED_BINDS.includes(path)); } catch (error) { if (error instanceof MountRefused) return []; throw error; }

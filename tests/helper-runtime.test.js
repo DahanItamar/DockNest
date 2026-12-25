@@ -213,6 +213,7 @@ test('the folder list describes every folder of the chosen containers as the ser
   const inspected = asked.find(argv => argv.includes('inspect')); assert.equal(inspected.at(-1), 'app-web-1'); assert.ok(!inspected.some(part => part.includes('"bind"')), 'named volumes are asked too');
   assert.deepEqual(await listedSources({ run: async () => ({ code: 1, stdout: '' }), identity: 'root', request: { containers: ['gone'] } }), []);
   assert.deepEqual([hostSeconds('capture'), hostSeconds('capture-stream'), hostSeconds('readiness'), hostSeconds('list-folders')], [30, 30, 5, 5]);
+  assert.deepEqual(['edit-load', 'edit-check', 'edit-prepare', 'edit-apply', 'edit-rollback', 'edit-finish', 'edit-poll'].map(hostSeconds), [30, 30, 30, 30, 30, 30, 5]);
 });
 
 test('a backup call mounts the app folders and the staging base, and refuses a system folder as a whole', async () => {

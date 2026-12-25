@@ -53,6 +53,10 @@ export const REASONS = Object.freeze({
   APPLY_FAILED: 'Docker could not start the changed app.',
   FAILED: 'Safe Edit could not run on the server.',
   DATA_NOT_LOCAL: 'This app keeps data on a volume DockNest cannot copy, so an image change cannot be undone safely. Change the image by hand.',
+  STORAGE_MOUNTED: 'Other storage is mounted inside the data of this app and cannot be left out in Folders. Unmount it on the server or move its data to a local disk, then try again.',
+  STORAGE_UNDECIDED: 'Other storage is mounted inside the data of this app. Open the app settings, go to Folders, choose External storage or Temporary data for it, then try again.',
+  STORAGE_UNSELECTED: 'A container that is not part of this app in DockNest uses other storage. Add it to the app, choose External storage or Temporary data under Folders, then try again.',
+  STORAGE_SILENT: 'Storage that this app uses does not answer or cannot be opened, so the app could not start again after a change. Check its connection, then try again.',
   OWN_SITE: 'This is DockNest itself. Update it with the DockNest upgrade, not Safe Edit.',
   DATA_TOO_LARGE: 'The app\'s data is too large to copy safely within the time limit, so an image change cannot be undone safely. Change the image by hand.',
   DATA_UNREADABLE: 'Some of the app\'s data cannot be read, so it cannot be copied safely. Change the image by hand.',
@@ -61,10 +65,22 @@ export const REASONS = Object.freeze({
   ISOLATION_FAILED: 'DockNest could not read this app\'s Compose files in an isolated view of the server, so it cannot check a change safely. Change it by hand.',
   COMPOSE_UNDECLARED: 'Docker Compose read a service, volume, config or secret that the changed files do not list themselves (an include or extends). Change it by hand.',
 });
-export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
+export const REVIEW_CODES = Object.freeze(['PRIVILEGE_ADDED', 'PATH_REFUSED', 'FILE_CHANGED', 'COMPOSE_INVALID', 'SERVICE_REMOVED', 'PORT_IN_USE', 'SERVICE_FROZEN', 'ENV_REFUSED', 'COMPOSE_TOO_OLD', 'FILE_TOO_LARGE', 'UNKNOWN_SETTING', 'SYMLINK_REFUSED', 'NO_ENV_FILE', 'NOT_COMPOSE', 'UNSUPPORTED_CONTAINER', 'INVALID_REQUEST', 'DATA_NOT_LOCAL', 'STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT', 'OWN_SITE', 'DATA_TOO_LARGE', 'DATA_UNREADABLE', 'YAML_REFUSED', 'ISOLATION_FAILED', 'COMPOSE_UNDECLARED']);
+export const CHANGE_STORAGE_CODES = Object.freeze(['STORAGE_MOUNTED', 'STORAGE_UNDECIDED', 'STORAGE_UNSELECTED', 'STORAGE_SILENT']);
+const STORAGE_CODES = Object.freeze([...CHANGE_STORAGE_CODES, 'ROLLBACK_MOUNTED', 'ROLLBACK_MOVED', 'ROLLBACK_BLOCKED', 'ROLLBACK_SEARCH', 'ROLLBACK_SILENT', 'FINISH_SILENT', 'FOLDER_MISSING']);
 export const FIELD = /^[A-Za-z0-9_.\-[\]]{1,200}$/;
 export const reasonFor = (code, fallback = 'The change could not be checked. Try again.') => (Object.hasOwn(REASONS, code) ? REASONS[code] : fallback);
 export const helperCode = value => (typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(value) ? (value === 'FILE_CHANGED_APPLY' ? 'FILE_CHANGED' : value) : null);
+
+const shownFolder = folder => (typeof folder === 'string' && /^\/[^\p{C}]{1,400}$/u.test(folder) ? (folder.length > 100 ? '...' + folder.slice(-97) : folder) : null);
+export function mountedFolder(code, folders) {
+  const folder = STORAGE_CODES.includes(code) && Array.isArray(folders) ? shownFolder(folders[0]) : null;
+  return folder ? ` Folder: ${folder}.` : '';
+}
+export function movedFolder(moved) {
+  const [from, to] = Array.isArray(moved) ? [shownFolder(moved[0]?.from), shownFolder(moved[0]?.to)] : [];
+  return from && to ? ` The new version moved the left-out folder ${from}. It is now ${to}. Move it back if the app needs it${moved.length > 1 ? `. ${moved.length} left-out folders were moved in all` : ''}.` : '';
+}
 
 export const SAY = Object.freeze({
   backupFailed: 'The backup before the change did not finish. Nothing was changed.',
@@ -78,10 +94,20 @@ export const SAY = Object.freeze({
   unhealthy: seconds => `The app did not become healthy in ${seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}` : `${seconds} seconds`}.`,
   previousUnhealthy: 'The previous version did not become healthy either. The app stays behind the maintenance page.',
   rollbackFailed: 'The previous version could not be put back. The app stays behind the maintenance page.',
+  rollbackMounted: 'Other storage is mounted inside the data of this app, so the previous version was not put back. Unmount it on the server, then press Try again. The app stays behind the maintenance page.',
+  rollbackMoved: 'The data folder is not on the same storage as before, so the previous version was not put back. Unmount the disk that covers it, or mount its own disk again, then press Try again.',
+  rollbackSilent: 'Storage of this app does not answer or cannot be opened, so the previous version was not started. Check its connection, or unmount it on the server if it is gone, then press Try again.',
+  rollbackBlocked: 'The new version changed folders or links around a left-out folder, so the previous version was not put back. Move the folder named below away on the server, then press Try again.',
+  rollbackSearch: 'DockNest could not find a left-out folder that the new version moved or deleted, so the previous version was not put back. Move it back to its place on the server, then press Try again.',
   dataCopySpace: 'Not enough free disk space for the safety copy. Nothing was changed.',
   dataCopyKept: 'A safety copy of the data is kept on the server.',
   applyFailedUndone: 'The change could not be applied, so it was undone.',
   finishFailed: 'The maintenance page could not be turned off.',
+  finishSilent: 'The change was not made, but the app is stopped because its storage does not answer. Check its connection, or unmount it on the server if it is gone',
+  folderMissing: 'A folder this app uses does not exist, so the app was not started again. Connect its storage, or create an empty folder there',
+  retriesItself: '. DockNest tries again by itself.',
+  pressTryAgain: ', then press Try again.',
+  startedLater: 'The app was started again.',
   uncheckedWrite: 'DockNest could not check whether the change was written.',
   uncheckedHealth: 'The server could not be reached. The health check could not finish.',
   healthStopped: 'The health check could not finish.',
@@ -95,7 +121,8 @@ export const SAY = Object.freeze({
 });
 
 export const interruptedChange = reason => [SAY.restartedUndone, SAY.unreachableUndone, SAY.uncheckedHealth, SAY.healthStopped].includes(reason);
-export const finishProblem = progress => (progress.restoredBackup ? ['restored', SAY.restoreCleanupFailed] : progress.outcome === 'applied' ? ['live', SAY.finishFailed] : progress.outcome === 'rolled_back' ? ['undone', SAY.finishFailed] : ['unchanged', SAY.cleanupFailed]);
+export const stoppedText = ({ code, folder }, end) => (code === 'FOLDER_MISSING' ? SAY.folderMissing : SAY.finishSilent) + end + folder;
+export const finishProblem = progress => (progress.restoredBackup ? ['restored', SAY.restoreCleanupFailed] : progress.outcome === 'applied' ? ['live', SAY.finishFailed] : progress.outcome === 'rolled_back' ? ['undone', SAY.finishFailed] : progress.finishSilent ? ['unchanged', stoppedText(progress.finishSilent, SAY.pressTryAgain)] : ['unchanged', SAY.cleanupFailed]);
 
 export function changesRecord({ tabs, changed = [], envChanged = {}, hashes = [], imageChanged = false, undoOf = null }) {
   const record = { tabs: [...new Set(tabs)].filter(tab => TABS.includes(tab)), changed: changed.filter(path => FIELD.test(path)).slice(0, 200), env: { added: [...(envChanged.added ?? [])], replaced: [...(envChanged.replaced ?? [])], removed: [...(envChanged.removed ?? [])] }, files: hashes.map(({ path, before, after }) => ({ path: String(path).slice(0, 512), before, after })), imageChanged: !!imageChanged, ...(typeof undoOf === 'string' && /^[0-9a-f-]{36}$/.test(undoOf) ? { undoOf } : {}) };
