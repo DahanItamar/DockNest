@@ -26,3 +26,4 @@ Thank you to the people whose reports and ideas shaped DockNest.
 | [@dipanshu-tiwari](https://github.com/dipanshu-tiwari) | Tests: the Map alert line helpers ([#433](https://github.com/DahanItamar/DockNest/pull/433)) |
 | [@mahdi-taghi](https://github.com/mahdi-taghi) | Docs: connecting restore test alerts on the Map ([#434](https://github.com/DahanItamar/DockNest/pull/434)) |
 | [@ktwu1997](https://github.com/ktwu1997) | Docs: Change and Self-heal events in the alerts table ([#432](https://github.com/DahanItamar/DockNest/pull/432)) |
+| [@jeremyjpj0916](https://github.com/jeremyjpj0916) | Docs: what to check when an alert does not arrive ([#493](https://github.com/DahanItamar/DockNest/pull/493)) |
