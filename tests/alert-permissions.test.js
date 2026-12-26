@@ -207,24 +207,41 @@ test('every failed test says why to an administrator, by error class, and never 
   assert.equal(view.lastTest, 'failed'); assert.match(view.testError, /could not be reached/); assert.equal(view.sendError, null);
 });
 
-test('an operator\'s failed test is one sentence at one fixed time, for a refusal and a timeout alike', async () => {
+test('an operator\'s failed test is one sentence at one fixed time, for a refusal and a timeout alike', { timeout: 60_000 }, async t => {
   reset(); operatorsOn(true); routes.operatorPolicy.failMs = 600;
+  let response; const watch = (_request, value) => { response = value; value.setHeader('Connection', 'close'); };
+  listener.prependListener('request', watch); t.after(() => listener.off('request', watch));
   const made = (await operator('POST', '/connections', telegram())).body;
-  const times = [];
-  for (const handler of [() => { throw new OutboundError('blocked'); }, () => new Response('{}', { status: 401 }), async () => { await new Promise(resolve => setTimeout(resolve, 600)); throw new OutboundError('timeout'); }]) {
-    mockFetch(handler);
-    for (const route of [`/connections/${made.id}/test`, '/connections/test']) {
-      const answer = await operator('POST', route, route.endsWith('/test') && route.startsWith('/connections/test') ? telegram() : undefined);
-      assert.equal(answer.status, 502); assert.deepEqual(answer.body, { error: 'DockNest could not deliver to this address.', code: 'TEST_FAILED' });
-      times.push(answer.ms);
-    }
+  const settle = async () => { for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  const begin = async (route, body, after, outcome) => {
+    let reached; const sending = new Promise(resolve => { reached = resolve; });
+    mockFetch(async () => { reached(); if (after) await new Promise(resolve => setTimeout(resolve, after)); return outcome(); });
+    const asked = operator('POST', route, body); await sending; await settle();
+    const answer = response; return { asked, sent: () => answer.headersSent };
+  };
+  const targets = [[`/connections/${made.id}/test`, undefined], ['/connections/test', telegram()]];
+  const blocked = () => { throw new OutboundError('blocked'); }, refused = () => new Response('{}', { status: 401 }), timedOut = () => { throw new OutboundError('timeout'); };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const advance = async ms => { t.mock.timers.tick(ms); await settle(); };
+  for (const [kind, after, outcome] of [['blocked at once', 0, blocked], ['refused at once', 0, refused], ['refused after 250 ms', 250, refused], ['timed out', 600, timedOut]]) for (const [route, body] of targets) {
+    db.exec('DELETE FROM rate_limits');
+    const name = `${kind}, ${route}`, { asked, sent } = await begin(route, body, after, outcome), first = Math.min(after, 599);
+    await advance(first); await advance(599 - first);
+    assert.equal(sent(), false, `${name}: not answered before the fixed time`);
+    await advance(1); await advance(0);
+    assert.equal(sent(), true, `${name}: answered at the fixed time`);
+    const answer = await asked;
+    assert.equal(answer.ms, 600, name);
+    assert.equal(answer.status, 502, name); assert.deepEqual(answer.body, { error: 'DockNest could not deliver to this address.', code: 'TEST_FAILED' }, name);
   }
-  assert.ok(times.every(ms => ms >= 590 && ms < 1100), `fixed answer time: ${times.join(', ')}`);
   const view = (await operator('GET', '/connections')).body.connections[0];
   assert.equal(view.testError, 'DockNest could not deliver to this address.', 'the operator view holds the same sentence');
-  mockFetch(ok);
-  const passed = await operator('POST', `/connections/${made.id}/test`);
-  assert.equal(passed.status, 200); assert.ok(passed.ms < 590, 'a success answers at once');
+  for (const [route, body] of targets) {
+    db.exec('DELETE FROM rate_limits');
+    const { asked, sent } = await begin(route, body, 0, ok);
+    assert.equal(sent(), true, `${route}: a success answers at once`);
+    const passed = await asked; assert.equal(passed.status, 200, route); assert.equal(passed.ms, 0, route);
+  }
 });
 
 test('an operator test still running at the fixed time (a slow or silent host) is answered as failed at that time', async t => {
