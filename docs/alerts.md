@@ -177,6 +177,19 @@ for (up to 15 minutes, no try used). At most 20 messages per Connection per 10 m
 into "N more alerts"), and nothing older than 24 hours is sent. A failed real send shows a warning on the Connections
 page and on the node. No alert is sent about a failed alert.
 
+## If an alert does not arrive
+
+- [ ] In **Administration > Connections**, check that the login and destination are saved. Look for a
+  [delivery warning](#delivery) on the Connection or its node.
+- [ ] On the Map, check that the [alert node](#connections-and-alert-nodes) uses that Connection and has a line
+  from DockNest, the server or the app you want to hear about.
+- [ ] Open that line and check that the [event](#events) is selected.
+- [ ] For a webhook or self-hosted service, check whether the [outbound rules](alert-channels.md#outbound-safety)
+  block the destination, especially if it has a private address.
+- [ ] For a [missed scheduled backup](#missed-scheduled-backups), check the grace period and whether DockNest
+  already reported a miss. For [certificates](#certificates), check which certificates qualify and which
+  certificate events you selected on the line.
+
 ## API
 
 Every route needs a signed-in administrator, or an operator while "Operators can manage alerts" is on (otherwise 403
