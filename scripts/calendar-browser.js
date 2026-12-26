@@ -254,10 +254,11 @@ try {
     await noOverlap(page, 'long reason');
     await shoot(page, 'calendar-light-1280-not-planned.png');
     await page.route('**/api/calendar?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, truncated: true, days: body.days.map(day => day.date === dateOf(1) ? { ...day, capped: true } : day) } }); });
+    const title = await page.locator('.cal-nav h2').innerText();
     await page.getByRole('button', { name: 'Next month' }).click();
     await page.locator('.cal-grid[aria-busy=false]').waitFor();
     await page.getByRole('button', { name: 'Today', exact: true }).click();
-    await page.locator('.cal-grid[aria-busy=false]').waitFor();
+    await page.locator(`.cal-grid[aria-label="${title}"][aria-busy=false]`).waitFor();
     const capped = await show(page, dateOf(1));
     assert.match(await capped.locator('.cal-count').innerText(), /^\d+\+$/, 'a capped day says there are more');
     assert.match(await capped.locator('.cal-sr').textContent(), /at least \d+ planned/);
@@ -302,6 +303,55 @@ try {
     await page.unroute('**/api/sites/*/incremental');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
+    await context.close();
+  }
+
+  {
+    const { context, page } = await open(1280, 'light');
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.monthRequests = [];
+      window.fetch = (input, init) => {
+        if (String(input?.url ?? input).includes('/api/calendar?')) {
+          const count = selector => document.querySelectorAll(selector).length;
+          window.monthRequests.push({ busy: document.querySelector('.cal-grid')?.getAttribute('aria-busy') ?? 'no grid', results: count('.cal .cal-result'), notes: count('.cal .cal-note'), warnings: count('.cal .alert-panel'), empty: count('.cal .empty-state') });
+        }
+        return send(input, init);
+      };
+    });
+    const unloaded = { busy: 'true', results: 0, notes: 0, warnings: 0, empty: 0 };
+    const changesMonth = async (label, change) => {
+      await page.evaluate(() => { window.monthRequests = []; });
+      await change();
+      await page.waitForFunction(() => window.monthRequests.length > 0);
+      assert.deepEqual(await page.evaluate(() => window.monthRequests), [unloaded], `${label}: a new month shows nothing from the month before while it loads`);
+    };
+    const loaded = () => page.locator('.cal-grid[aria-busy=false]').waitFor();
+    const press = name => page.getByRole('button', { name, exact: true }).click();
+    await page.route('**/api/calendar?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, truncated: true } }); });
+    await page.getByRole('button', { name: 'Next month' }).click();
+    await loaded();
+    await changesMonth('Today', () => press('Today'));
+    await loaded();
+    await changesMonth('Next month', () => press('Next month'));
+    await loaded();
+    const last = page.locator('.cal-cell').last();
+    const below = addDays(await last.getAttribute('data-date'), 7);
+    await last.focus();
+    await changesMonth('arrow key', () => page.keyboard.press('ArrowDown'));
+    await loaded();
+    assert.equal(await focusedDate(page), below, 'keyboard focus moves into the next month');
+    await page.unroute('**/api/calendar?*');
+    await page.route('**/api/calendar?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, days: body.days.map(day => ({ ...day, succeeded: 0, failed: 0, review: 0, planned: 0 })) } }); });
+    await press('Previous month');
+    await page.getByText('Nothing in this month').waitFor();
+    await changesMonth('empty month', () => press('Previous month'));
+    await page.unroute('**/api/calendar?*');
+    await page.route('**/api/calendar?*', route => route.fulfill({ status: 500, json: { error: 'Calendar is unavailable.' } }));
+    await press('Previous month');
+    await page.getByRole('heading', { name: 'Could not load the calendar' }).waitFor();
+    await changesMonth('after an error', () => press('Previous month'));
+    await page.getByRole('heading', { name: 'Could not load the calendar' }).waitFor();
     await context.close();
   }
 
