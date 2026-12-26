@@ -87,13 +87,14 @@ function DayPanel({ date, tz, today, reveal, onClose, onOpenJob, onOpenJobs, onE
 
 export default function CalendarView({ api, hasJobs, onOpenJob, onOpenJobs, onSchedule, onEditSchedules, onSessionExpired }) {
   const tz = useRef(zone()).current, today = todayIn(tz);
-  const [month, setMonth] = useState(today.slice(0, 7)), [selected, setSelected] = useState(today), [reveal, setReveal] = useState(false), [data, setData] = useState(null), [error, setError] = useState(''), expired = useLatest(onSessionExpired), latest = useRef(0);
+  const [month, setMonth] = useState(today.slice(0, 7)), [selected, setSelected] = useState(today), [reveal, setReveal] = useState(false), [loaded, setLoaded] = useState(null), [failed, setFailed] = useState(null), expired = useLatest(onSessionExpired), latest = useRef(0);
+  const data = loaded?.month === month ? loaded.body : null, error = failed?.month === month ? failed.message : '';
   const grid = monthGrid(month), layout = useRef(null), pending = useRef(null), [focused, setFocused] = useState(today);
   const load = useCallback(() => {
     const mine = ++latest.current;
-    setData(null); setError('');
+    setLoaded(null); setFailed(null);
     const { from, to } = monthGrid(month);
-    return api('/calendar?' + query({ from, to, tz })).then(body => { if (latest.current === mine) setData(body); }).catch(failure => { if (latest.current !== mine) return; if (failure.status === 401) expired.current(); else setError(failure.message || 'The calendar could not be loaded.'); });
+    return api('/calendar?' + query({ from, to, tz })).then(body => { if (latest.current === mine) setLoaded({ month, body }); }).catch(failure => { if (latest.current !== mine) return; if (failure.status === 401) expired.current(); else setFailed({ month, message: failure.message || 'The calendar could not be loaded.' }); });
   }, [api, month, tz, expired, latest]);
   useEffect(() => { load(); }, [load]);
   const days = new Map((data?.days || []).map(day => [day.date, day]));

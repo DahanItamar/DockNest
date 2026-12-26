@@ -10,6 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
 - When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
 - A move is refused when the app leaves out data that a restore needs, because the move cannot copy it. Before, the new copy could start without that data.
