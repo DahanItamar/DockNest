@@ -188,6 +188,8 @@ try {
     await pick(page, dateOf(2));
     assert.doesNotMatch(await page.locator('.cal-day').innerText(), /old-app/);
 
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.locator('.cal-grid[aria-busy=false]').waitFor();
     const current = await page.locator('.cal-nav h2').innerText();
     await page.getByRole('button', { name: 'Previous month' }).click();
     await page.locator('.cal-grid[aria-busy=false]').waitFor();
@@ -243,6 +245,7 @@ try {
 
   {
     const { context, page } = await open(1280, 'light');
+    const title = await page.locator('.cal-nav h2').innerText();
     const warning = page.locator('.cal .alert-panel');
     await warning.waitFor();
     assert.match(await warning.innerText(), /1 app is not planned[\s\S]*legacy-app uses a time zone this server does not know/);
@@ -253,8 +256,9 @@ try {
     assert.match(await reason.innerText(), /access key permissions…$/, 'the reason is cut at a word with an ellipsis');
     await noOverlap(page, 'long reason');
     await shoot(page, 'calendar-light-1280-not-planned.png');
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.locator(`.cal-grid[aria-label="${title}"][aria-busy=false]`).waitFor();
     await page.route('**/api/calendar?*', async route => { const response = await route.fetch(); const body = await response.json(); await route.fulfill({ response, json: { ...body, truncated: true, days: body.days.map(day => day.date === dateOf(1) ? { ...day, capped: true } : day) } }); });
-    const title = await page.locator('.cal-nav h2').innerText();
     await page.getByRole('button', { name: 'Next month' }).click();
     await page.locator('.cal-grid[aria-busy=false]').waitFor();
     await page.getByRole('button', { name: 'Today', exact: true }).click();
