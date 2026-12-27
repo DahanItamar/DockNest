@@ -390,6 +390,27 @@ class StaticSiteTests(unittest.TestCase):
                     return tree_digest(path,**options)
                 with patch('helper.tree_digest',side_effect=changing),self.assertRaisesRegex(ValueError,'changed during'):self.capture_website(root,base,direct)
 
+    @unittest.skipUnless(GNU_TAR,'Needs GNU tar')
+    def test_a_key_folder_that_appears_or_goes_during_the_capture_is_named_too(self):
+        for direct in (0,1):
+            with self.subTest('direct' if direct else 'staged'),tempfile.TemporaryDirectory() as d:
+                base=pathlib.Path(d).resolve();root,_=self.website(base);left_out=self.add_keys(root);digests=[]
+                def changing(path,**options):
+                    digests.append(1)
+                    if len(digests)==3:shutil.rmtree(root/'.ssh');(root/'assets'/'.ssh').mkdir();(root/'assets'/'.ssh'/'late').write_text(self.KEY_TEXT)
+                    return tree_digest(path,**options)
+                with patch('helper.tree_digest',side_effect=changing):manifest,payload=self.capture_website(root,base,direct)
+                with tarfile.open(payload) as package:self.assertNotIn(self.KEY_TEXT.encode(),package.extractfile('static-files.tar').read())
+                self.assertEqual([item['path'] for item in manifest['protectedPaths']],[*left_out,helper.lexical(root)+'/assets/.ssh'])
+
+    def test_the_preflight_never_reads_a_key_folder_of_a_website(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d).resolve();root,_=self.website(base);self.add_keys(root);real=pathlib.Path.open;opened=[]
+            def reading(path,*args,**kw):opened.append(path.relative_to(root).as_posix());return real(path,*args,**kw)
+            host,user=self.static_host(root,[])
+            with host,user,patch.object(pathlib.Path,'open',reading):static_preflight(self.static_config(root,base))
+            self.assertIn('.htaccess',opened);self.assertEqual([name for name in opened if {'.ssh','.gnupg'}&set(name.split('/'))],[])
+
     def test_a_backup_that_already_holds_a_key_folder_still_restores_and_verifies(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d).resolve();root,_=self.website(base);self.add_keys(root);unpacked=base/'unpacked';unpacked.mkdir()

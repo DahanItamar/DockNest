@@ -136,6 +136,10 @@ class OldCopyTests(CleanupCase):
     def test_key_folders_that_no_backup_holds_keep_their_folder(self):
         data=self.folder('data','app.db','git/.ssh/authorized_keys');self.old_copy(data)
         self.assert_kept(data,self.clean(),'app.db','git/.ssh/authorized_keys')
+    def test_key_folders_in_a_static_website_keep_its_folder(self):
+        site=self.folder('site','index.html','assets/.ssh/id_ed25519');(self.d/'retired.json').write_text(json.dumps({'containers':[],'static':True}))
+        result=self.clean(config={'kind':'static','documentRoot':str(site)},documentRoots=[str(site)])
+        self.assertEqual((result['paths'],result['kept']),([],[posix(site)]));self.assertTrue((site/'index.html').exists() and (site/'assets'/'.ssh'/'id_ed25519').exists())
     def test_a_static_site_folder_follows_the_same_rules(self):
         config={'kind':'static'}
         for title,tables,kept in [('plain',[[DISK]],False),('mounted inside',None,True)]:

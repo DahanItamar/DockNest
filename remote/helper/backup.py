@@ -374,6 +374,7 @@ def capture_static(req):
     if shutil.disk_usage(root).free<before['bytes']*3+1024**3:raise ValueError('Insufficient staging capacity')
     source_archive(source,root/'static-files.tar',guard=True)
     if tree_digest(source,guard=True)!=before:raise ValueError('Website changed during capture. Retry when its deployment has finished.')
+    keys_left_out+=[item for item in protected_site_paths(source) if item not in keys_left_out]
     verification=root/'verification';safe_extract(root/'static-files.tar',verification)
     if tree_digest(verification/source.name)!=before:raise ValueError('Captured static files do not match the website. Retry after its deployment has finished.')
     shutil.rmtree(verification)
@@ -403,6 +404,7 @@ def capture_static_stream(req,output):
     with tarfile.open(fileobj=output,mode='w|gz',compresslevel=6,bufsize=1024*1024) as archive:
         inventory=stream_artifacts(archive,specs)
         if tree_digest(source,guard=True)!=before:raise ValueError('Website changed during direct capture')
+        keys_left_out+=[item for item in protected_site_paths(source) if item not in keys_left_out]
         revalidate_sources(plan)
         manifest={'formatVersion':1,'kind':'static','complete':True,'deliveryMode':'direct','capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'automaticRestore':'accepted','backupPlan':v1_plan(plan),'artifacts':inventory,'consistency':{'status':'passed','method':'stable source tree and streamed artifact digests','scope':'static files'}}
         if keys_left_out:manifest['protectedPaths']=keys_left_out

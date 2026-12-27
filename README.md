@@ -173,8 +173,8 @@ Version notes, rollback and exit codes: [Upgrading](docs/upgrading.md).
 - Backups are encrypted with AES-256-GCM on the DockNest host, with `data/master.key`. The same key seals stored SSH keys and credentials.
 - SSH host keys are pinned, and sign-in needs the password and an authenticator app. All accounts share one system password; each person has their own authenticator.
 - **Not encrypted:** the DockNest database as a whole (names, addresses, history), ZIP downloads and the temporary staged copy on the source server.
-- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
-- **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied whole.
+- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders and static website folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
+- **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied without any `.ssh` or `.gnupg` folders inside them.
 - Restore removes setuid, setgid and file capabilities from restored files (not from folders or Docker images).
 - S3 Object Lock and append-only SFTP are optional and depend on your storage.
 - Problem reports hold fixed values by default. You can tick to add redacted error lines. You review the report, and the DockNest server sends nothing.

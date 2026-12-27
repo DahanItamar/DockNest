@@ -10,7 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- **Privacy: this changes what new backups of static websites contain.** `.ssh` and `.gnupg` folders inside the folder of a static website are no longer copied. Before, they were in the backup and in its ZIP download, which is not encrypted. The rest of the website, including `.htaccess` and `.well-known`, is copied as before. The job result and the readiness check name each folder left out. Backups made before still hold such a folder and still restore: [what to do with them](docs/upgrading.md#key-folders-inside-static-websites-after-3012).
+- **Privacy: this changes what new backups of static websites contain.** `.ssh` and `.gnupg` folders inside the folder of a static website are no longer copied. Before, they were in the backup and in its ZIP download, which is not encrypted. The rest of the website, including `.htaccess` and `.well-known`, is copied as before. The job result and the readiness check name each folder left out, and a link named `.ssh` or `.gnupg`, which used to stop the backup, is now left out and named too. Backups made before still hold such a folder and still restore: [what to do with them](docs/upgrading.md#key-folders-inside-static-websites-3013).
 - The result of a backup job now names the mounts and the `.ssh` and `.gnupg` folders that the backup left out. Only the readiness check named them before.
 - The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
