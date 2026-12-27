@@ -10,6 +10,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- The **Shared system password** form on the Access page asked for 4 to 16 characters, but DockNest accepts 12 to 128. A shorter password was refused and a longer one could not be typed. The form now asks for 12 to 128 characters.
 - The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
 - When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
