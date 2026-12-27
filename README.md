@@ -2,10 +2,10 @@
   <img src="docs/media/logo-teal.png" alt="DockNest" width="320" />
   <h3>Worry less. Sleep more. Restore anytime.</h3>
   <p><strong>Backup &amp; Restore for Self-Hosted Apps</strong></p>
-  <a href="https://github.com/DahanItamar/DockNest/releases/latest"><img src="https://img.shields.io/github/v/release/DahanItamar/DockNest?style=flat-square&label=version&color=0D786C&sort=semver&display_name=tag" alt="Latest release" /></a>
-  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DahanItamar/DockNest/ci.yml?branch=main&style=flat-square&label=verify" alt="Verify workflow status" /></a>
-  <img src="https://img.shields.io/badge/deployment-self--hosted-0D786C?style=flat-square" alt="Self-hosted" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-0D786C?style=flat-square" alt="License: AGPL-3.0" /></a>
+  <a href="https://github.com/DahanItamar/DockNest/releases/latest"><img src="docs/media/badges/version.svg" alt="DockNest version" /></a>
+  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml/badge.svg?branch=main" alt="Verify workflow status" /></a>
+  <img src="docs/media/badges/self-hosted.svg" alt="Self-hosted" />
+  <a href="LICENSE"><img src="docs/media/badges/license.svg" alt="License: AGPL-3.0" /></a>
 </div>
 
 <p align="center">
