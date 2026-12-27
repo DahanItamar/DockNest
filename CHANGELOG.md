@@ -13,6 +13,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The first setup page said the setup token is in `/opt/docknest`. It now says `data/setup.token` in the DockNest folder on the server, wherever you installed it.
 - The lines shown for adding a **Local folder** destination named a service that does not exist, and DockNest said to put them in `compose.yaml`, which blocks later upgrades. They now set up both `api` and `worker` and go in `compose.override.yaml`. If you added such lines to `compose.yaml`, move them to `compose.override.yaml`.
 - The message about an unreadable setup token now says to run setup and upgrades as root or as the user with UID 1000, and that the `chown` command is for a root install.
+- The **Shared system password** form on the Access page asked for 4 to 16 characters, but DockNest accepts 12 to 128. A shorter password was refused and a longer one could not be typed. The form now asks for 12 to 128 characters.
 - The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
 - When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
