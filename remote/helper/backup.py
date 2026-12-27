@@ -5,10 +5,10 @@ from .runtime import (
 from .common import (
     atomic_json, complete_recovery, create_staging_root, diagnostic, docker, emit, inspect, mark_flag, run)
 from .guides import (
-    DUMP_GUIDE, FOLDERS_GUIDE, INCREMENTAL_GUIDE, RESTORE_GUIDE, RUN_DEFINITION_GUIDE, hand_steps_guide)
+    DUMP_GUIDE, FOLDERS_GUIDE, INCREMENTAL_GUIDE, RESTORE_GUIDE, RUN_DEFINITION_GUIDE, STATIC_KEYS_GUIDE, hand_steps_guide)
 from .paths import (
-    READINESS_SCAN_ENTRIES, classify_source, excluded_path, guarded_mount, lexical, mount_exclusions, mount_table,
-    protected_mount, protected_mount_warning, protected_mounts, protected_path_warning, protected_paths,
+    PROTECTED_NAMES, READINESS_SCAN_ENTRIES, classify_source, excluded_path, guarded_mount, lexical, mount_exclusions, mount_table,
+    protected_mount, protected_mount_warning, protected_mounts, protected_path_warning, protected_paths, protected_site_paths,
     refuse_protected_sources, runtime_dependency_warning, scoped_classify, source_archive, source_archive_command,
     split_runtime_sockets, with_runtime_sockets, within)
 from .folders import (
@@ -338,12 +338,13 @@ def static_preflight(cfg):
         if not p.is_absolute() or '..' in p.parts or not p.is_file() or p.is_symlink():raise ValueError('Static configuration file is unreadable or invalid')
     classify_source(str(root))
     for source in cfg.get('configFiles',[]):classify_source(source)
-    tree_digest(root)
+    tree_digest(root,guard=True)
     return root
 
-def tree_digest(root):
+def tree_digest(root,guard=False):
     digest=hashlib.sha256();count=0;size=0
     for current,dirs,files in os.walk(root,followlinks=False):
+        if guard:dirs[:],files=([name for name in names if name not in PROTECTED_NAMES] for names in (dirs,files))
         dirs.sort();files.sort()
         for name in dirs+files:
             p=pathlib.Path(current)/name;s=p.lstat();relative=str(p.relative_to(root))
@@ -369,20 +370,22 @@ def capture_static(req):
     if root.exists():raise ValueError('Staging already exists; inspect retained job before retry')
     create_staging_root(root)
     emit(stage='source_ready')
-    before=tree_digest(source)
+    before=tree_digest(source,guard=True);keys_left_out=protected_site_paths(source)
     if shutil.disk_usage(root).free<before['bytes']*3+1024**3:raise ValueError('Insufficient staging capacity')
-    run(['tar','--xattrs','--acls','--numeric-owner','-cpf',str(root/'static-files.tar'),'-C',str(source.parent),'--',source.name])
-    if tree_digest(source)!=before:raise ValueError('Website changed during capture. Retry when its deployment has finished.')
+    source_archive(source,root/'static-files.tar',guard=True)
+    if tree_digest(source,guard=True)!=before:raise ValueError('Website changed during capture. Retry when its deployment has finished.')
+    keys_left_out+=[item for item in protected_site_paths(source) if item not in keys_left_out]
     verification=root/'verification';safe_extract(root/'static-files.tar',verification)
     if tree_digest(verification/source.name)!=before:raise ValueError('Captured static files do not match the website. Retry after its deployment has finished.')
     shutil.rmtree(verification)
     for i,filename in enumerate(cfg.get('configFiles',[])):
         p=pathlib.Path(filename);run(['tar','--xattrs','--acls','--numeric-owner','-cpf',str(root/('config-%d.tar'%i)),'-C',str(p.parent),'--',p.name])
     manifest={'formatVersion':1,'kind':'static','complete':True,'capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'automaticRestore':'accepted'}
+    if keys_left_out:manifest['protectedPaths']=keys_left_out
     revalidate_sources(plan);manifest['backupPlan']=v1_plan(plan);manifest['artifacts']=artifact_inventory(root)
     manifest['consistency']={'status':'passed','method':'stable source tree and extracted-file digest','scope':'static files'}
     (root/'manifest.json').write_text(json.dumps(manifest));os.chmod(root/'manifest.json',0o600)
-    (root/'restore-guide.md').write_text('Static website backup. static-files.tar preserves numeric owners, permissions, ACLs and xattrs. Restore into a new private directory and verify staticFiles.sha256 before an explicit nginx cutover. Original website and nginx/TLS configuration must never be overwritten automatically. Configuration archives are for review; TLS keys and external services are not included.\n')
+    (root/'restore-guide.md').write_text('Static website backup. static-files.tar preserves numeric owners, permissions, ACLs and xattrs. Restore into a new private directory and verify staticFiles.sha256 before an explicit nginx cutover. Original website and nginx/TLS configuration must never be overwritten automatically. Configuration archives are for review; TLS keys and external services are not included.\n'+(STATIC_KEYS_GUIDE if keys_left_out else ''))
     (root/'disarmed').touch(mode=0o600);(root/'watchdog.done').touch(mode=0o600)
     emit(stage='packing')
     run(['tar','-czf',str(root/'payload.tar.gz'),'-C',str(root),'static-files.tar','manifest.json','restore-guide.md',*[p.name for p in root.glob('config-*.tar')]])
@@ -396,15 +399,17 @@ def capture_static_stream(req,output):
     if os.path.commonpath([str(base),str(source)]) in [str(base),str(source)]:raise ValueError('Staging and static website paths cannot overlap')
     root=base/req['job']
     if root.exists():raise ValueError('Staging already exists; inspect retained job before retry')
-    create_staging_root(root);emit(stage='source_ready');before=tree_digest(source)
-    specs=[('static-files.tar',source_archive_command(source),None),*[(f'config-{i}.tar',source_archive_command(path),None) for i,path in enumerate(cfg.get('configFiles',[]))]]
+    create_staging_root(root);emit(stage='source_ready');before=tree_digest(source,guard=True);keys_left_out=protected_site_paths(source)
+    specs=[('static-files.tar',source_archive_command(source,guard=True),None),*[(f'config-{i}.tar',source_archive_command(path),None) for i,path in enumerate(cfg.get('configFiles',[]))]]
     with tarfile.open(fileobj=output,mode='w|gz',compresslevel=6,bufsize=1024*1024) as archive:
         inventory=stream_artifacts(archive,specs)
-        if tree_digest(source)!=before:raise ValueError('Website changed during direct capture')
+        if tree_digest(source,guard=True)!=before:raise ValueError('Website changed during direct capture')
+        keys_left_out+=[item for item in protected_site_paths(source) if item not in keys_left_out]
         revalidate_sources(plan)
         manifest={'formatVersion':1,'kind':'static','complete':True,'deliveryMode':'direct','capturedAt':time.time(),'architecture':'portable-static','containers':[],'originalImages':[],'snapshotImages':[],'documentRoot':str(source),'staticFiles':before,'configurationFiles':cfg.get('configFiles',[]),'downtimeSeconds':0,'containerDowntimeSeconds':0,'visitorDowntimeSeconds':0,'restoreTested':False,'automaticRestore':'accepted','backupPlan':v1_plan(plan),'artifacts':inventory,'consistency':{'status':'passed','method':'stable source tree and streamed artifact digests','scope':'static files'}}
+        if keys_left_out:manifest['protectedPaths']=keys_left_out
         stream_document(archive,'manifest.json',json.dumps(manifest))
-        stream_document(archive,'restore-guide.md','Static website backup. Restore static-files.tar into a new private directory and verify staticFiles.sha256. Never overwrite the live website automatically.\n')
+        stream_document(archive,'restore-guide.md','Static website backup. Restore static-files.tar into a new private directory and verify staticFiles.sha256. Never overwrite the live website automatically.\n'+(STATIC_KEYS_GUIDE if keys_left_out else ''))
     (root/'disarmed').touch(mode=0o600);(root/'watchdog.done').touch(mode=0o600);output.flush()
     emit(result={'streamed':True,'root':str(root),'manifest':manifest,'certificates':certificate_facts(),'routing':proxy_routes()})
 
@@ -514,6 +519,7 @@ def readiness(cfg):
         try:healthy=health(cfg['containers'],cfg.get('healthUrl') or cfg.get('maintenance',{}).get('healthUrl'),cfg.get('domains',()))
         except ProbePolicyError as error:raise ValueError("Probe URL policy: %s. Update the app's health URL."%error)
         if not healthy:raise ValueError('Application health URL must return HTTP 200 from the source server. Check the URL and that all selected services are running.')
+    keys,unscanned=protected_site_paths(cfg['documentRoot']) if cfg.get('kind')=='static' and 'containers' in selected and cfg.get('documentRoot') else [],[]
     if cfg.get('kind')!='static':
         try:exclusions=mount_exclusions(cfg,selected.get('containers') or [])
         except ValueError:exclusions={}
@@ -522,7 +528,7 @@ def readiness(cfg):
         if protected or dependencies:checks.append({'name':'Mounts that are not copied','ok':False,'required':False,'message':' '.join(([protected_mount_warning(protected)] if protected else [])+([runtime_dependency_warning(dependencies)] if dependencies else []))})
         try:keys,unscanned=protected_paths(kept,mount_exclusions(cfg,selected.get('containers') or []),READINESS_SCAN_ENTRIES)
         except ValueError:keys,unscanned=[],[]
-        if keys or unscanned:checks.append({'name':'Key folders that are not copied','ok':False,'required':False,'message':protected_path_warning(keys,unscanned)})
+    if keys or unscanned:checks.append({'name':'Key folders that are not copied','ok':False,'required':False,'message':protected_path_warning(keys,unscanned)})
     if cfg.get('kind')!='static' and cfg.get('onlineDumps') and selected.get('containers'):
         try:
             cs=selected['containers'];plan=backup_plan(cfg,cs)

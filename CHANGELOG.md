@@ -4,12 +4,20 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [3.0.13] - 2026-12-27
+
 ### Added
 
-- You decide per folder what a backup does with it. Include copies it, as before. External storage leaves it out: you connect the storage again when you restore, and DockNest never puts an empty folder in its place. Temporary data leaves it out, and the folder starts empty after a restore. This also makes it possible to back up an app that uses a network folder (NFS, SMB): it waits for your choice, and the rest of the app is backed up as usual. Existing apps keep their backups as they are, except an app with a network share mounted on top of a local mount at the same path: it now waits for your choice ([upgrade notes](docs/upgrading.md)). Folders used by a database container, Compose and configuration files, and SQLite files named in the app settings cannot be left out. When a folder you leave out on a local disk holds another SQLite file near its top, the readiness check says so. When the storage behind a left-out folder does not answer, the backup is refused before the app is stopped. When the storage behind a left-out folder changes, backups stop until you confirm the choice again. Suggested by [@rhino53150](https://github.com/rhino53150) in [#487](https://github.com/DahanItamar/DockNest/issues/487).
+- You decide per folder what a backup does with it. Include copies it, as before. External storage leaves it out: you connect the storage again when you restore, and DockNest never puts an empty folder in its place. Temporary data leaves it out, and the folder starts empty after a restore. This also makes it possible to back up an app that uses a network folder (NFS, SMB): it waits for your choice, and the rest of the app is backed up as usual. Existing apps keep their backups as they are, with one exception: an app or a static website that keeps data where a network share or other special storage (for example mergerfs) is mounted over a local disk, on the same folder or on a folder above it. Its backups are now refused before the app is stopped, until an app has a choice for the folder or the data is on a local disk ([upgrade notes](docs/upgrading.md)). Folders used by a database container, Compose and configuration files, and SQLite files named in the app settings cannot be left out. When a folder you leave out on a local disk holds another SQLite file near its top, the readiness check says so. When the storage behind a left-out folder does not answer, the backup is refused before the app is stopped. When the storage behind a left-out folder changes, backups stop until you confirm the choice again. Suggested by [@rhino53150](https://github.com/rhino53150) in [#487](https://github.com/DahanItamar/DockNest/issues/487).
 
 ### Fixed
 
+- The result of a backup job now names the mounts and the `.ssh` and `.gnupg` folders that the backup left out. Only the readiness check named them before.
+- The first setup page said the setup token is in `/opt/docknest`. It now says `data/setup.token` in the DockNest folder on the server, wherever you installed it.
+- The lines shown for adding a **Local folder** destination named a service that does not exist, and DockNest said to put them in `compose.yaml`, which blocks later upgrades. They now set up both `api` and `worker` and go in `compose.override.yaml`. If you added such lines to `compose.yaml`, move them to `compose.override.yaml`, under both `api` and `worker`.
+- The message about an unreadable setup token now says to run setup and upgrades as root or as the user with UID 1000, and that the `chown` command, for both `data/master.key` and `data/setup.token`, is for a root install.
+- When DockNest cannot open or write to a **Local folder**, the message now says to make it readable or writable by UID 1000, and a read-only mount is named as such.
+- The **Shared system password** form on the Access page asked for 4 to 16 characters, but DockNest accepts 12 to 128. Passwords of 4 to 11 characters were refused, and more than 16 could not be typed. The form now asks for 12 to 128 characters.
 - The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
 - When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
@@ -29,6 +37,12 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - Server cleanup no longer offers or removes an unused volume with other storage mounted inside, and it keeps the volumes that Remove old copy left on the server.
 - The alert "Change needs you" now says what really happened. When a change had passed its health check and only the maintenance page could not be turned off afterwards, it said that the app could not be put back. It now tells you whether the change was made, was undone, was not made or could not be checked, when the app may be stopped, and what to do. The Safe Edit window no longer gives the wrong reason either. "Change undone" no longer says that a change did not come up when DockNest only lost contact with the server or restarted.
 - After you restore the backup of a change and the server stops answering, you now get one "Change needs you" alert instead of one about every 36 minutes.
+
+### Security
+
+- **Privacy: this changes what new backups of static websites contain.** `.ssh` and `.gnupg` folders inside the folder of a static website are no longer copied. Before, they were in the backup and in its ZIP download, which is not encrypted. The rest of the website, including `.htaccess` and `.well-known`, is copied as before. The job result and the readiness check name each folder left out, and a link named `.ssh` or `.gnupg`, which used to stop the backup, is now left out and named too. Backups made before still hold such a folder and still restore: [what to do with them](docs/upgrading.md#key-folders-inside-static-websites-3013).
+
+See [docs/releases/2026-12-27-v3.0.13.md](docs/releases/2026-12-27-v3.0.13.md).
 
 ## [3.0.12] - 2026-12-24
 

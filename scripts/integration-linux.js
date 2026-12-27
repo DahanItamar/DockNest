@@ -151,6 +151,7 @@ try {
   const staticRoot='/var/www/static.example.invalid',staticDefinition='server { listen 8084; server_name static.example.invalid; root '+staticRoot+'; location / { try_files $uri $uri/ =404; } }\n';
   await run('exec',hosts[0],'mkdir','-p',staticRoot+'/assets','/etc/nginx/conf.d');
   await run('exec',hosts[0],'sh','-c',"printf 'static-snapshot' > "+staticRoot+"/index.html; printf 'asset-snapshot' > "+staticRoot+"/assets/logo.txt; chmod 640 "+staticRoot+"/assets/logo.txt");
+  await run('exec',hosts[0],'sh','-c',"cd "+staticRoot+" && mkdir -p .ssh assets/.gnupg .well-known && printf 'fake-key-text' > .ssh/id_ed25519 && printf 'fake-key-text' > assets/.gnupg/a.key && printf 'contact' > .well-known/security.txt && printf 'deny' > .htaccess");
   const staticConfig=join(directory,'static.conf');await writeFile(staticConfig,staticDefinition);await run('cp',staticConfig,hosts[0]+':/etc/nginx/conf.d/static.conf');
   await writeFile(proxyFile,'events {}\nhttp {\ninclude /etc/nginx/conf.d/*.conf;\n'+proxy+'\n}\n');
   const visitorPage=Buffer.from(renderMaintenancePage({template:'business',mode:'auto',businessName:'Harbor Lane Bakery',logo:'a'.repeat(64),email:'hello@example.com',phone:'+1 555 0100',statusUrl:'https://status.example.com'},{font:'data:font/woff2;base64,'+(await readFile('public/fonts/Roboto-Latin.woff2')).toString('base64'),logo:'data:image/png;base64,'+randomBytes(102400).toString('base64')}));
@@ -293,7 +294,7 @@ try {
   const discovery=await remote(servers[0],{operation:'discover'});assert.ok(discovery.staticSites.some(site=>site.documentRoot===staticRoot));
   const staticId=randomUUID(),staticCfg={kind:'static',documentRoot:staticRoot,containers:[],configFiles:['/etc/nginx/conf.d/static.conf'],composeFiles:[],stagingRoot:'/var/lib/docknest',healthUrl:'http://127.0.0.1:8084/',domains:['static.example.invalid'],externalReferencesConfirmed:true,exclusiveSourcesConfirmed:true,maintenanceRequired:false};
   db.prepare('INSERT INTO sites VALUES(?,?,?,?,?)').run(staticId,servers[0].id,'Static QA website',JSON.stringify(staticCfg),new Date().toISOString());
-  assert.equal((await checkReadiness(staticId)).ready,true);enqueueBackup(staticId,'qa');const staticJob=claimJob();await executeJob(staticJob);
+  const staticReady=await checkReadiness(staticId);assert.equal(staticReady.ready,true);assert.ok(staticReady.checks.find(check=>check.name==='Key folders that are not copied')?.message.includes(staticRoot+'/.ssh'));enqueueBackup(staticId,'qa');const staticJob=claimJob();await executeJob(staticJob);
   assert.equal(db.prepare('SELECT status,error FROM jobs WHERE id=?').get(staticJob.id).status,'completed');const staticBackup=db.prepare('SELECT * FROM backups WHERE job_id=?').get(staticJob.id);
   assert.equal(await verifyEncrypted(staticBackup.path),staticBackup.checksum);assert.equal(JSON.parse(staticBackup.manifest).kind,'static');
   await run('exec',hosts[0],'sh','-c',"printf 'live-edit' > "+staticRoot+'/index.html');
@@ -302,6 +303,15 @@ try {
   assert.equal(staticResult.hostingUnchanged,true);assert.equal(staticResult.filesVerified,true);assert.equal(await run('exec',hosts[1],'cat',staticResult.documentRoot+'/index.html'),'static-snapshot');
   assert.equal(await run('exec',hosts[1],'stat','-c','%a',staticResult.documentRoot+'/assets/logo.txt'),'640');assert.equal(await run('exec',hosts[0],'cat',staticRoot+'/index.html'),'live-edit');
   await assert.rejects(remote(servers[0],{operation:'readiness',config:{...staticCfg,documentRoot:'/etc'}}).then(result=>{if(!result.ready)throw new Error('blocked')}));
+  const staticKept=['/.htaccess','/.well-known/security.txt','/assets/logo.txt','/index.html'],keyFoldersNamed=id=>assert.ok((JSON.parse(db.prepare('SELECT details FROM jobs WHERE id=?').get(id).details).warnings||[]).some(text=>text.includes(staticRoot+'/.ssh')&&text.includes(staticRoot+'/assets/.gnupg')));
+  const restoredFiles=async folder=>(await run('exec',hosts[1],'find',folder,'-type','f')).split('\n').map(file=>file.trim().slice(folder.length)).sort();
+  assert.deepEqual(await restoredFiles(staticResult.documentRoot),staticKept);keyFoldersNamed(staticJob.id);
+  db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify({...staticCfg,deliveryMode:'direct'}),staticId);enqueueBackup(staticId,'qa');const staticDirectJob=claimJob();await executeJob(staticDirectJob);
+  const staticDirect=db.prepare('SELECT * FROM backups WHERE job_id=?').get(staticDirectJob.id);assert.equal(JSON.parse(staticDirect.manifest).deliveryMode,'direct');keyFoldersNamed(staticDirectJob.id);
+  await enqueueRestore(staticDirect.id,await planRestore(staticDirect.id,{serverId:servers[1].id}),'qa');const staticDirectRestore=claimJob();await executeJob(staticDirectRestore);
+  const staticDirectDone=db.prepare('SELECT * FROM jobs WHERE id=?').get(staticDirectRestore.id);assert.equal(staticDirectDone.status,'completed',staticDirectDone.error);assert.deepEqual(await restoredFiles(JSON.parse(staticDirectDone.details).result.documentRoot),staticKept);
+  db.prepare('UPDATE sites SET config=? WHERE id=?').run(JSON.stringify(staticCfg),staticId);
+  record('Static websites, staged and direct: .ssh and .gnupg folders are left out and named on the job result, .htaccess and .well-known are restored');
   record('Native static discovery, real SFTP encrypted backup and second-host restore preserve original files and permissions; live nginx stays online, live edits survive and unsafe roots are blocked');
   const scenarios={
     'restore-check':async()=>{

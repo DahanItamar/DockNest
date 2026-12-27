@@ -248,13 +248,17 @@ export async function runRestoreTestScenario({ run, until, hosts, servers, db, r
   await verifyClean(oom, before);
   record('Restore test: a copy over its 512 MB memory limit ends couldnt_run ("memory limit") with no backup evidence');
 
-  before = await snapshot(target);
-  const staticTest = rt.createRestoreTest({ siteId: staticSiteId, serverId: servers[1].id, actor: 'qa' }).id;
-  const staticDone = await drive(staticTest);
-  assert.equal(staticDone.result, 'passed', staticDone.reason ?? '');
-  assert.deepEqual(rt.loadSteps(staticTest).map(step => step.state), ['done', 'done', 'done', 'skipped', 'skipped', 'done']);
-  await verifyClean(staticTest, before);
-  record('Restore test, static site: passes on the captured file digest; staging and journal are removed');
+  const staticBackups = db.prepare('SELECT id,manifest FROM backups WHERE site_id=?').all(staticSiteId);
+  assert.deepEqual(staticBackups.map(row => JSON.parse(row.manifest).deliveryMode).sort(), ['direct', 'staged']);
+  for (const { id: backupId } of staticBackups) {
+    before = await snapshot(target);
+    const staticTest = rt.createRestoreTest({ siteId: staticSiteId, serverId: servers[1].id, backupId, actor: 'qa' }).id;
+    const staticDone = await drive(staticTest);
+    assert.equal(staticDone.result, 'passed', staticDone.reason ?? '');
+    assert.deepEqual(rt.loadSteps(staticTest).map(step => step.state), ['done', 'done', 'done', 'skipped', 'skipped', 'done']);
+    await verifyClean(staticTest, before);
+  }
+  record('Restore test, static site, staged and direct package: passes on the captured file digest; staging and journal are removed');
 
   const step = async (name, ...args) => { try { return await run(...args); } catch (error) { throw new Error(`Tag collision case: ${name} failed${name.startsWith('helper ') ?': ' + String(error.stderr || error.message).slice(-800) : ''}`); } };
   await step('clear paths', 'exec', target, 'rm', '-rf', '/rt-qa-helper', '/rt-collide-site');

@@ -5,7 +5,7 @@ releases ignore move jobs but cannot continue or undo a move.
 
 Before rolling back to 2.8.x or older, finish or cancel every automatic restore test and its clean-up ([restore-tests-guide.md](restore-tests-guide.md)). Older releases ignore test jobs and cannot continue a test or clean up its copy on the test server. The test server's safety timer removes leftovers in that case, but it is better to see "Clean up" finish first. Releases from 2.9.0 add new tables only (migration 9, `compatible: true`), so older releases run on the upgraded database. Restore test settings and history stay in the database and show again after you upgrade.
 
-Before rolling back to 3.0.12 or older, set every folder you left out as External storage or Temporary data back to Include in the app settings, under Folders. Older releases do not know these choices: they refuse the next backup of such an app, and they cannot restore a backup made with them. An app that cannot include a folder (NFS, SMB) had no backups on those releases either. Upgrading needs no action for almost every app: it keeps its backups as they are until you change a choice. One case needs a choice: an app folder where a network share (NFS, SMB) is mounted on top of a local folder that is a mount of its own at the same path. Older releases judged such a folder by the local mount below and copied it as if it were local. Now the share counts, because that is what the app uses, so the next backup is refused before the app is stopped. Open the app settings, go to Folders and choose External storage or Temporary data, or mount the app folder from a local disk.
+Before rolling back to 3.0.12 or older, set every folder you left out as External storage or Temporary data back to Include in the app settings, under Folders. Older releases do not know these choices: they refuse the next backup of such an app, and they cannot restore a backup made with them. An app that cannot include a folder (NFS, SMB) had no backups on those releases either. Upgrading needs no action for almost every app: it keeps its backups as they are until you change a choice. One case needs action: data of an app or a static website where a network share (NFS, SMB) or other special storage (for example mergerfs) is mounted over a local disk, on the same folder or on a folder above it. Older releases judged such a folder by the local mount underneath and copied it as if it were local. Now the storage on top counts, because that is what is used, so the next backup is refused before the app is stopped. Press Check readiness after updating to find such a folder. For an app, open the app settings, go to Folders and choose External storage or Temporary data; that data is then no longer in its backups. To keep it in backups, or for a database or a static website, move it to a local disk.
 
 Before rolling back from 3.0.0 to 2.16.x, read [Upgrading to 3.0.0](#upgrading-to-300): the migrations added since 2.16.4 are all compatible, so 2.16.x runs on the upgraded database as is, but it ignores everything the newer release added.
 
@@ -306,6 +306,22 @@ out of the backup; the rest of the mount is copied as before. Names that only co
   backup the first time 2.12.1 finds it. Later increments continue normally.
 - A bind mount of a `.gnupg` folder itself is now a protected mount, like a `.ssh` mount: it is not copied, and a
   move refuses the app.
+
+### Key folders inside static websites (3.0.13)
+
+Up to 3.0.12, an entry named `.ssh` or `.gnupg` inside the folder of a static website was copied into its backups, and
+so into their ZIP downloads, which are not encrypted. From 3.0.13 it is left out like in a copied bind mount;
+everything else, such as `.htaccess` and `.well-known`, is still copied. Nothing needs doing to keep backups running,
+and the job result and the readiness check name each entry that was left out.
+
+- Older backups are not changed. They still hold the folder, and they still restore, pass restore tests and download.
+- If **Check readiness** names such a folder, treat its keys as copied: anyone who can restore or download an older
+  backup can read them. Replace the keys, and delete the older backups and ZIP downloads that you no longer need.
+- The same applies if such a folder was in the website folder in the past. The check only sees what is there now, but
+  older backups may still hold it.
+- Keys do not belong in a website folder at all, because the web server may serve them to visitors too. Move them out
+  of the folder and replace them.
+- A restored or moved website has no such folder. Recover the keys separately.
 
 ## Restored files never keep setuid or setgid (2.12.1)
 

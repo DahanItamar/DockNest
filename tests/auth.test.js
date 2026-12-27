@@ -118,6 +118,8 @@ test('an unreadable setup token file is reported as a file problem instead of an
   const blocked = await request('/auth/setup', { email: 'second@example.org', password: 'auth-test-1234', setupToken: 'integration-test-setup-token' });
   assert.equal(blocked.status, 503);
   assert.equal(blocked.data.code, 'SETUP_TOKEN_UNAVAILABLE');
+  assert.match(blocked.data.error, /Run setup and upgrades as root or as the user with UID 1000/);
+  assert.match(blocked.data.error, /For a root install: sudo chown 1000:1000 data\/master\.key data\/setup\.token$/);
   await writeFile(process.env.SETUP_TOKEN_FILE, 'integration-test-setup-token');
 });
 

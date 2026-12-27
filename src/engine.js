@@ -611,8 +611,8 @@ export async function executeJob(job){
   stage(job.id,'verifying');await syncFile(temporary);const checksum=await verifyEncrypted(temporary);
   const size=(await statFile(temporary)).size;authenticatePublication(backupId,checksum,size);
   const warnings=probeWarnings(job.id,manifest.probePolicyFallback);
-  const notCopied=protectedMountWarning(manifest.protectedMounts);if(notCopied)warnings.push(notCopied);
-  const keysNotCopied=protectedPathWarning(manifest.protectedPaths);if(keysNotCopied)warnings.push(keysNotCopied);
+  const notCopied=protectedMountWarning(result.manifest.protectedMounts);if(notCopied)warnings.push(notCopied);
+  const keysNotCopied=protectedPathWarning(result.manifest.protectedPaths);if(keysNotCopied)warnings.push(keysNotCopied);
   const socketNotCopied=runtimeDependencyWarning(manifest.runtimeDependencies);if(socketNotCopied)warnings.push(socketNotCopied);
   if(captured.adjusted)warnings.push('Source server clock: the reported capture time was outside this job\'s run, so the DockNest server time was recorded. Check the source server clock (NTP).');
   if(decision&&!chain)warnings.push('Incremental backups: the server made a standard full backup. Check that the app server can run the current helper.');

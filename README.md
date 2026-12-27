@@ -2,10 +2,10 @@
   <img src="docs/media/logo-teal.png" alt="DockNest" width="320" />
   <h3>Worry less. Sleep more. Restore anytime.</h3>
   <p><strong>Backup &amp; Restore for Self-Hosted Apps</strong></p>
-  <a href="https://github.com/DahanItamar/DockNest/releases/latest"><img src="https://img.shields.io/github/v/release/DahanItamar/DockNest?style=flat-square&label=version&color=0D786C&sort=semver&display_name=tag" alt="Latest release" /></a>
-  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DahanItamar/DockNest/ci.yml?branch=main&style=flat-square&label=verify" alt="Verify workflow status" /></a>
-  <img src="https://img.shields.io/badge/deployment-self--hosted-0D786C?style=flat-square" alt="Self-hosted" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-0D786C?style=flat-square" alt="License: AGPL-3.0" /></a>
+  <a href="https://github.com/DahanItamar/DockNest/releases/latest"><img src="docs/media/badges/version.svg" alt="DockNest version" /></a>
+  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="docs/media/badges/ci.svg" alt="CI runs on GitHub Actions" /></a>
+  <img src="docs/media/badges/self-hosted.svg" alt="Self-hosted" />
+  <a href="LICENSE"><img src="docs/media/badges/license.svg" alt="License: AGPL-3.0" /></a>
 </div>
 
 <p align="center">
@@ -34,7 +34,7 @@ DockNest is a self-hosted web app that connects to your Linux servers over SSH, 
 - **Keep them on your storage.** Backups are encrypted and go to SFTP, S3-compatible storage, a local folder or a cloud drive.
 - **See what needs attention.** A map of servers, apps and storage, live job progress and alerts.
 
-New in 3.0.12: maintenance that can end by itself or cover all apps, nine page designs, Find and "If this goes down" on the Map, and restore of a locked app whose server is gone. See the [changelog](CHANGELOG.md#3012---2026-12-24).
+New in 3.0.13: choose per folder what a backup includes, safer Remove old copy and Safe Edit on apps with mounted storage, and static website backups that leave out `.ssh` and `.gnupg` folders. See the [changelog](CHANGELOG.md#3013---2026-12-27).
 
 ## Quick start
 
@@ -76,7 +76,7 @@ docker compose --profile https up -d --build
 
 | | |
 | :-- | :-- |
-| **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. For each folder of a Docker app, include it or leave it out as external storage or temporary data. |
 | **Restore and verify** | Restore to a separate copy, scheduled restore tests, a restore check that lists what a new server would miss, and a storage check for damaged or missing backups. |
 | **Watch** | Job steps and plain-language errors, a backup calendar, and alerts by Telegram, email, WhatsApp, Discord, Slack, Teams, Google Chat, Mattermost, ntfy, Gotify, Pushover, Matrix or webhook. |
 | **Run your servers** | Map with search and "If this goes down", moving apps (tested on the new server before the switch), launching apps, Safe Edit, self-heal, server cleanup, hardening score, domain checks and client PDF reports. |
@@ -173,8 +173,8 @@ Version notes, rollback and exit codes: [Upgrading](docs/upgrading.md).
 - Backups are encrypted with AES-256-GCM on the DockNest host, with `data/master.key`. The same key seals stored SSH keys and credentials.
 - SSH host keys are pinned, and sign-in needs the password and an authenticator app. All accounts share one system password; each person has their own authenticator.
 - **Not encrypted:** the DockNest database as a whole (names, addresses, history), ZIP downloads and the temporary staged copy on the source server.
-- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
-- **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied whole.
+- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders and static website folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
+- **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied without any `.ssh` or `.gnupg` folders inside them.
 - Restore removes setuid, setgid and file capabilities from restored files (not from folders or Docker images).
 - S3 Object Lock and append-only SFTP are optional and depend on your storage.
 - Problem reports hold fixed values by default. You can tick to add redacted error lines. You review the report, and the DockNest server sends nothing.
