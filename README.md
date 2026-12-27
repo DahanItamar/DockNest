@@ -34,7 +34,7 @@ DockNest is a self-hosted web app that connects to your Linux servers over SSH, 
 - **Keep them on your storage.** Backups are encrypted and go to SFTP, S3-compatible storage, a local folder or a cloud drive.
 - **See what needs attention.** A map of servers, apps and storage, live job progress and alerts.
 
-New in 3.0.13: choose per folder what a backup includes, safer Remove old copy and Safe Edit on apps with mounted storage, and website backups that leave out `.ssh` and `.gnupg` folders. See the [changelog](CHANGELOG.md#3013---2026-12-27).
+New in 3.0.13: choose per folder what a backup includes, safer Remove old copy and Safe Edit on apps with mounted storage, and static website backups that leave out `.ssh` and `.gnupg` folders. See the [changelog](CHANGELOG.md#3013---2026-12-27).
 
 ## Quick start
 
