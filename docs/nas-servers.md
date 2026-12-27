@@ -4,6 +4,12 @@ Backend building blocks for TrueNAS SCALE, Unraid and Synology DSM. In 3.0.0 NAS
 as a NAS: those keep the exact command and root identity DockNest has always used. The screens, discovery of NAS app
 managers and the connect wizard come in later changes.
 
+## Why a helper container
+
+The helper needs Python 3.9 or newer. When the NAS has it, the helper runs on the host as on any Linux server; only a NAS without it uses the container. DockNest does not install Python on a NAS: Unraid keeps its root file system in memory, and vendor systems do not support such changes and can undo them on update. The container gets the Docker socket and the computed folders, which is root-equivalent: the same power DockNest already has over root SSH, not more.
+
+The staging folder is on persistent pool storage, never in memory: `/mnt/cache/system/docknest` or `/mnt/user/system/docknest` on Unraid, `/volume1/@docknest` on Synology, `/mnt/<pool>/.docknest` on TrueNAS.
+
 ## What exists
 
 - **Detection** (`src/nas/detect.js`): read-only facts read with fixed argv (no shell, no Python needed): `/etc/unraid-version`;

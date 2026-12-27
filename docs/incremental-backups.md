@@ -213,4 +213,4 @@ chain (one full backup and two increments) was captured, re-verified and restore
 - The Linux integration tests above pass on the release commit and are part of the required checks.
 - The owner's server has run chains for at least 4 weeks with no failed restore test on an increment.
 - Restoring from a chain without DockNest, using only the recovery kit, has been done once and recorded in
-  [acceptance.md](acceptance.md).
+  [support-matrix.md](support-matrix.md).

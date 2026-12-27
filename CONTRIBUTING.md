@@ -43,7 +43,7 @@ npm run test:integration
 
 Locally this runs every scenario in one process. CI splits the Linux suite into five parallel shards and the browser suites into four (`scripts/ci-shards.js`); every Linux shard builds the same shared core first, and the required `linux-integration` and `browser` checks pass only when every shard passed. The `linux-integration` check also joins the shard evidence into one result and fails if any scenario is missing or ran twice. A new scenario in `scripts/integration-linux.js` or a new browser suite in `package.json` must be added to a shard; `npm test` fails until it is. To run one Linux shard locally: `INTEGRATION_SHARD=2 npm run test:integration`.
 
-CI runs all of these on every pull request, plus browser tests and a Gitleaks scan of the full history. A pull request is merged only when CI passes.
+CI runs the checks, the privacy audit, browser tests and a Gitleaks scan of the full history on every pull request. The Linux integration suite (and the MongoDB matrix) is skipped on drafts and on pull requests that change only docs (not `docs/releases/`), unit test files or top-level Markdown; it runs when a pull request with other changes is marked ready, and on every push to `main`. A pull request is merged only when CI passes.
 
 ## Pull requests
 
@@ -51,10 +51,20 @@ CI runs all of these on every pull request, plus browser tests and a Gitleaks sc
 - Do not change how DockNest looks. Layout, colours, spacing, fonts and components are maintained by the project owner: use the existing design tokens and components from [docs/design/DESIGN.md](docs/design/DESIGN.md), and do not edit styles or CSS. Design ideas are welcome in [Ideas](https://github.com/DahanItamar/DockNest/discussions/categories/ideas).
 - Add or update tests for behavior you change. Recovery code needs a test that fails without your fix.
 - Use mock data only, in code, tests, docs and screenshots. Use reserved domains (`example.invalid`) and documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`).
-- Never commit `.env` files, keys, databases, backups or real server details. See [repository privacy](docs/repository-privacy.md).
+- Never commit `.env` files, keys, databases, backups or real server details. See [Repository privacy](#repository-privacy).
 - Update the relevant docs when behavior changes.
 - Fill in the **Release note** line of the pull request template: one plain sentence for dashboard users, or "None".
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and pull request titles, for example `fix(restore): reject archives with absolute paths`.
+
+## Repository privacy
+
+Git holds code, documentation, generic configuration examples, licensed assets and screenshots made from synthetic data. Production operations, addresses, identities, metadata databases and recovery material stay outside it.
+
+- Run `npm run audit:repo` before publishing. It checks tracked content for private infrastructure markers and credential file types.
+- CI also scans the whole Git history with Gitleaks. The published RFC 6238 test vector is excluded as a TOTP value; the few other exceptions for made-up test values are listed in `.gitleaks.toml`.
+- Never put production credentials, customer data or private screenshots in issues or security reports.
+- If a real secret is exposed, rotate or revoke it first, then follow [GitHub's sensitive data removal process](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository). Removing it cannot retract copies already cloned, and GitHub may keep cached views.
+- The history was once rewritten to remove private data. Recreate or rebase an old clone; merging an old branch can bring that data back.
 
 ## Release checklist
 

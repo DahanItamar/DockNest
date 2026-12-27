@@ -10,7 +10,7 @@ I needed it today?"
 
 Real restore tests count as validated only when the Linux integration test below passes (see AGENTS.md). Until then
 the feature was not claimed as validated at first. It was validated in 2.13.1 on real apps (see
-[acceptance.md](acceptance.md)).
+[support-matrix.md](support-matrix.md)).
 
 ## Decisions at a glance
 

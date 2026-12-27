@@ -33,6 +33,12 @@ Storage, **Add storage destination**: the provider list has the groups Cloud dri
   from the container.
 - rclone's stderr is matched against known failures and dropped. Logs, job text and API errors carry only the mapped reason.
 
+## Risks and limits
+
+- Someone who has both the DockNest data and the master key can use the drive token, as with SFTP keys and S3 secrets. The Docker Compose setup keeps the master key file outside the data volume; keep the two apart.
+- Connect a dedicated account or app folder, not one that holds your personal files.
+- Only these five rclone backends are offered. Each one needs its own test evidence before it is added.
+
 ## Signing in (OAuth providers)
 
 1. `POST /api/storage-targets/rclone/authorize { backend, flow?, clientId?, clientSecret? }` (admin, recent verification) returns

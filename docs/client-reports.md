@@ -42,6 +42,14 @@ A client has a name, a list of apps (an app can belong to more than one client),
 settings. Administrators create and change clients (`/api/clients`). Other roles can open a client and download its
 report, but never see recipients or the schedule.
 
+## How it is built
+
+- A client is its own object instead of grouping by server: one server often hosts several clients' apps.
+- Branding is text only. No logo is uploaded, so there is no image to parse.
+- The PDF is built in memory with DockNest's own PDF writer (`src/runbook/pdf.js`), sent with `Cache-Control: no-store` and never written to disk. The preview is not cached either.
+- Scheduled reports are picked up by the worker's existing scheduler tick; there is no separate timer.
+- API, under `/api/clients`: `GET`, `POST`; `GET`, `PUT`, `DELETE` `/:id`; `GET /:id/report?from&to` (preview); `POST /:id/report.pdf`; `POST /:id/report/send-test`.
+
 ## Email
 
 Per client, off by default. When on, the report for the previous month is made on day 1 at 08:00 in the client's time

@@ -12,7 +12,7 @@ Backup pagination measures available viewport space and collapsed site summaries
 
 Maintenance has three tabs: Apps (a list and a window that shows what visitors see), Designs (your own designs, the DockNest themes and the editor) and Text and brand. Saving a design does not change what visitors see and does not turn maintenance on; publishing sends the page to the server. Its self-contained visitor renderer preserves health recovery behavior, embedded typography and reduced-motion support.
 
-The header holds branding and useful controls; there is no duplicate bottom status strip. See the [logo guide](homebird-brand/README.md) and [mock screenshots](../media/README.md).
+The header holds branding and useful controls; there is no duplicate bottom status strip. See [Logo and brand assets](#logo-and-brand-assets) and [mock screenshots](../media/README.md).
 
 The sidebar ends with backup storage. The collapsed rail shows a capacity ring with used and total amounts; its storage details appear on hover or keyboard focus and dismiss with Escape. Unknown capacity is explicitly marked rather than shown as an empty percentage.
 
@@ -46,3 +46,11 @@ Motion: durations `--dur-fast` 120ms, `--dur-base` 160ms, `--dur-slow` 240ms and
 ## Map (2.7)
 
 The Map page (`web/map/`) is an n8n-style canvas: dotted background, square nodes with a large icon and the label under them, ports, elbow lines with arrowheads that never cross a card, zoom and fit buttons bottom right and a hint strip below. Columns: servers, sites, Backup storage (read-only; a site backs up to the active destination unless the backup says otherwise). Servers, sites, backup storage and, read-only, domains (a column left of the servers, with a toggle) are nodes; databases, tools and backups appear in the details panel of a node. Layout is a pure function of the data (`web/map/layout.js`), nothing is stored, and the map always opens at 100% (centred if it fits, otherwise top left with the out-of-view hint); only **Fit to screen** (and the 0 key) shrinks it, down to 45%. A click opens the details panel on the right; a "+" at the top right adds a server or storage with the existing screens; a "+" beside a server lists discovered, not yet added sites. One panel at a time, one size, Escape or Close closes it and focus returns to the opener; on a phone the panel is a full-screen sheet and the canvas is a list. Moving a site: pull the end of its line off the server (site shows "Not connected", amber dashed line, **Save changes** disabled with its reason, **Cancel** restores) and drop it on another server's port; the same server again undoes it. Move and install sheets share one size and footer position. All styles are in `web/map/map.css` under `.map-root`, tokens only.
+
+## Logo and brand assets
+
+The identity is a bird with angled DockNest lettering. The source is a transparent raster master (2172 × 724 pixels, not a vector file) in [homebird-brand](homebird-brand/docknest-homebird-transparent.png), with its checksum in [asset-manifest.json](homebird-brand/asset-manifest.json). The cropped horizontal logo is 2015 × 395 pixels. There is also a [logo pack](homebird-brand/DockNest-Homebird-Logo-Pack.zip).
+
+`npm run brand:export` rebuilds [public/brand](../../public/brand): logo and mark PNGs, 600 and 1200px WebP wordmarks, 16, 32 and 48px favicons, a multi-resolution ICO, a 180px Apple touch icon, 192 and 512px app icons and a 512px maskable icon. Wordmarks are recoloured for each accent from `--dn-brand-logo` in `web/tokens.css`; dark wordmarks start from the [blue README logo](../media/logo-blue.png).
+
+Keep the proportions and clear space. Use the bird alone for small browser and app tiles and the full lockup for headers. The slogan is separate live text. Do not stretch the logo or add shadows. A phone home-screen shortcut can keep a cached icon until it is added again; native iPhone behaviour has not been device-tested.
