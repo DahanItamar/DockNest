@@ -1,7 +1,7 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-import {servers,names,sites,state,open as openWith,settle,go} from './readme-fixtures.js';
+import {servers,names,sites,state,version,open as openWith,settle,go} from './readme-fixtures.js';
 
 const browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true}).catch(()=>chromium.launch({headless:true}));
 const open=options=>openWith(browser,options);
@@ -21,7 +21,7 @@ try{
  await context.close();
  ({context,page}=await open({height:1300}));
  await go(page,'Map');await page.locator('.map-site').first().waitFor();
- await page.locator('[data-node^="storage:"]').first().waitFor();await page.locator('[data-node^="alert:"]').first().waitFor();
+ await page.locator('.map-layers').getByText('Domains').waitFor();
  await page.getByRole('button',{name:'Fit to screen'}).click();await settle(page);
  assert.equal(await page.locator('.map-site').count(),sites.length);await shot(page,'map.png');
  await context.close();
@@ -42,15 +42,15 @@ try{
  const nasState={...state,servers:[truenas],sites:[nasSite],policies:[{siteId:nasSite.id,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7}],backups:[],jobs:[]};
  ({context,page}=await open({width:1280,height:800,scale:1,pageState:nasState,extra:p=>p==='/api/servers/'+truenas.id+'/nas'?{nas:truenas.capabilities.nas,identity:'sudo',helperRuntime:'container',stagingBase:truenas.capabilities.stagingBase,ready:true,checks:nasChecks}:undefined}));
  await go(page,'Map');await page.getByRole('heading',{level:1,name:'Map'}).waitFor();
- await page.locator('[data-node="server:'+truenas.id+'"]').click();await page.getByText('Helper runtime: Container (no Python on host)').waitFor();await settle(page);await shot(page,'nas-server.png');await context.close();
+ await page.locator('[data-node="server:'+truenas.id+'"]').click();await page.getByText('Helper runtime: Container (no Python on host)').waitFor();await page.getByText('Readiness',{exact:true}).evaluate(e=>{const body=e.closest('.map-panel-body');body.scrollTop+=e.getBoundingClientRect().top-body.getBoundingClientRect().top;});await page.mouse.move(400,600);await page.mouse.down();await page.mouse.move(230,600,{steps:8});await page.mouse.up();await settle(page);await shot(page,'nas-server.png');await context.close();
  const rootless={engine:'podman',rootless:true,user:'svc',uid:1002};
  const podSites=[{id:'demo-pod-1',name:'Demo Shop',serverId:servers[0].id,config:{containers:['shop-web'],domains:[]}},{id:'demo-pod-2',name:'Team Portal',serverId:servers[0].id,config:{containers:['portal-app'],runtime:rootless,domains:[]}}];
  const podServer={...servers[0],capabilities:{...servers[0].capabilities,engines:[{engine:'docker',rootless:false,version:'28.0.1',cgroupDelegated:true},{...rootless,version:'5.2.1',cgroupDelegated:true}]}};
  const podState={...state,servers:[podServer],sites:podSites,policies:podSites.map(s=>({siteId:s.id,enabled:true,schedule:'0 2 * * *',timezone:'UTC',retention:7})),backups:[],jobs:[]};
  ({context,page}=await open({width:1280,height:800,scale:1,pageState:podState}));
  await go(page,'Apps & Schedules');await page.locator('.site-card',{hasText:'Team Portal'}).getByText('Podman rootless, user svc').waitFor();await settle(page);await shot(page,'podman-app.png');await context.close();
- ({context,page}=await open({width:1280,height:1180,scale:1,extra:p=>p==='/api/version'?{version:'3.0.0',schemaVersion:28}:undefined}));
+ ({context,page}=await open({width:1280,height:1180,scale:1}));
  await page.getByRole('button',{name:'Open account preferences'}).click();
- await page.getByText('DockNest v3.0.0').waitFor();await page.locator('.accent-options label.selected',{hasText:'Teal'}).waitFor();await settle(page);await shot(page,'accent-colours.png');await context.close();
+ await page.getByText('DockNest v'+version).waitFor();await page.locator('.accent-options label.selected',{hasText:'Teal'}).waitFor();await page.getByText('Full · ').waitFor();await settle(page);await shot(page,'accent-colours.png');await context.close();
  console.log('Documentation screenshots captured with synthetic data only.');
 }finally{await browser.close();}
