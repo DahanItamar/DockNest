@@ -10,16 +10,17 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#using-docknest">Using DockNest</a> ·
+  <a href="#install-options">Install options</a> ·
+  <a href="#first-backup">First backup</a> ·
   <a href="#updating">Updating</a> ·
+  <a href="#security">Security</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="#support-and-contributing">Community</a> ·
   <a href="https://github.com/DahanItamar/DockNest/releases/latest">Latest release</a> ·
   <a href="https://trydocknest.com">Website</a>
 </p>
 
-<p align="center"><b>Back up the Docker apps and static sites on your Linux servers to storage you own, encrypted, and prove that each backup restores.</b></p>
+<p align="center"><b>Back up the Docker apps and static sites on your Linux servers to storage you own, encrypted, and check that they restore.</b></p>
 
 <p align="center">
   <img src="docs/media/demo.gif" alt="A short tour with synthetic data: the dashboard, the Map of three servers with their apps and backup storage, a server's details, a running backup with live progress and steps, and the Backup Library" width="100%" />
@@ -27,116 +28,31 @@
 
 ## Why DockNest
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><b>Backups you can prove</b><br />Restore any backup to a separate copy and see that it works, with automatic restore tests and the recovery time of the last test. The live app is not overwritten.</td>
-    <td width="50%" valign="top"><b>Your storage, encrypted</b><br />SFTP, S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO), a NAS, Google Drive, OneDrive, Dropbox, WebDAV or SMB. Backups are encrypted.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><b>See everything on one map</b><br />Servers, their apps and your backup storage on one Map. Open any node, launch apps and move an app to another server.</td>
-    <td width="50%" valign="top"><b>Knows when something is wrong</b><br />Live progress and the steps of every job, plain-language errors, and alerts to Telegram, email, WhatsApp, Discord, Slack and other channels.</td>
-  </tr>
-</table>
+DockNest is a self-hosted web app that connects to your Linux servers over SSH, backs up each Docker app or static nginx site, and restores it to a separate copy.
+
+- **Test your backups.** Restore tests run on a schedule you set and record the recovery time. The live app is not overwritten.
+- **Keep them on your storage.** Backups are encrypted and go to SFTP, S3-compatible storage, a local folder or a cloud drive.
+- **See what needs attention.** A map of servers, apps and storage, live job progress and alerts.
+
+New in 3.0.12: maintenance that can end by itself or cover all apps, nine page designs, Find and "If this goes down" on the Map, and restore of a locked app whose server is gone. See the [changelog](CHANGELOG.md#3012---2026-12-24).
 
 ## Quick start
 
-```sh
-git clone https://github.com/DahanItamar/DockNest.git
-cd DockNest
-npm ci
-npm run setup
-docker compose --profile https up -d --build
-```
+Run all these steps, and every later upgrade, as root or as the user with UID 1000 (`id -u` shows it). That user must be able to use Docker. The containers run as UID 1000, and `scripts/upgrade.sh` must be able to copy the secrets.
 
-Set your domain in `.env` before the last step. The full steps, the published image and a local trial are under [Install](#install).
-
-## What it does
-
-DockNest is a self-hosted web app. It connects to your Linux servers over SSH, backs up each Docker or static nginx site to storage you own, and lets you restore any backup to a separate copy to check that it works.
-
-| | |
-| :-- | :-- |
-| **Back up** | Images, volumes, bind mounts, writable layers and databases. Per-app schedules, retention, pinned backups, extra copies on other storage, an optional space limit per storage, optional incremental backups and backups on several servers at the same time. Choose per folder what is copied, stays on external storage or restores empty. The contents of network folders (NFS, SMB) are never copied; the rest of the app is. Podman, rootless Docker and TrueNAS. |
-| **Restore and verify** | Restore to a separate copy, automatic restore tests with recovery time, a restore check before a move, and a scheduled storage check that finds damaged or missing backups. |
-| **Watch** | Jobs page with progress, a step timeline and plain-language errors, plus a month calendar of results and planned backups. An app that could not restart stays behind the maintenance page while other apps keep backing up. |
-| **Recover DockNest itself** | DockNest backs up its own data, a recovery kit restores it, and a Recovery Guide gives the steps and commands for a new server. |
-| **Maintenance page** | Turn it on and off per app, with an optional time limit, choose from nine designs or make your own, and publish to all apps. |
-| **Run your servers** | Map with search, a list of what needs attention and a view of what you would lose if a server or storage goes down, Safe Edit for Compose, environment, port and image changes, opt-in self-heal, server cleanup, hardening score, backup coverage, linked apps with an impact preview, Map layers and PNG/SVG export, Map groups, notes per app, and client PDF reports. |
-| **Stay secure** | Encrypted backups, S3 Object Lock, append-only SFTP, pinned SSH host keys and sign-in with an authenticator app. |
-
-Full list: [Features](docs/features.md). What changed in each version: [changelog](CHANGELOG.md) and [release notes](https://github.com/DahanItamar/DockNest/releases).
-
-> [!NOTE]
-> DockNest runs real Docker and static sites in production, and every release passes real Linux Docker tests. The [support matrix](docs/support-matrix.md) lists the tested configurations.
-
-<details>
-<summary><b>Screenshots</b> (synthetic data)</summary>
-<br />
-
-![Dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
-
-![Map page with three synthetic servers and the apps on each one](docs/media/map.png)
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/maintenance.png" width="100%" alt="Maintenance page listing synthetic apps, with a preview of the maintenance page visitors see on one of them" /></td>
-    <td width="50%"><img src="docs/media/if-this-goes-down.png" width="100%" alt="Map with a panel showing which synthetic apps are recoverable, at risk, lost or unknown if one server goes down" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/servers.png" width="100%" alt="Servers page with three synthetic servers" /></td>
-    <td width="50%"><img src="docs/media/backups.png" width="100%" alt="Backup library listing recovery points per synthetic app" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/recovery-time.png" width="100%" alt="Dashboard apps list with a recovery time line under each last test" /></td>
-    <td width="50%"><img src="docs/media/job-details.png" width="100%" alt="Job details for a running backup of a synthetic app, with transfer progress and a step timeline" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/cloud-drives.png" width="100%" alt="Storage page with a Google Drive destination card" /></td>
-    <td width="50%"><img src="docs/media/client-report.png" width="100%" alt="Client report preview with one row per app and a Download PDF button" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/nas-server.png" width="100%" alt="Map panel of a NAS with its readiness list" /></td>
-    <td width="50%"><img src="docs/media/podman-app.png" width="100%" alt="Apps page with a Podman rootless engine badge on an app" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/self-backup.png" width="100%" alt="Self Backup page with the latest recovery kit and recovery settings" /></td>
-    <td width="50%"><img src="docs/media/update-center.png" width="100%" alt="Update Center showing an available update and the host updater status" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/dashboard-dark.png" width="100%" alt="Dashboard in the dark theme" /></td>
-    <td width="50%"><img src="docs/media/self-backup-dark.png" width="100%" alt="Self Backup page in the dark theme" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/accent-colours.png" width="100%" alt="Settings with the five accent colours, Teal selected" /></td>
-    <td width="50%"><img src="docs/media/login.png" width="100%" alt="Sign-in page with a password field showing typed dots" /></td>
-  </tr>
-</table>
-
-</details>
-
-## Requirements
-
-| Where | What you need |
-| :-- | :-- |
-| DockNest host (runs the dashboard) | Linux with Docker and Docker Compose, and Node.js 24 for the one-time setup. |
-| Each server you back up | Linux, Docker, Python 3.9 or newer and SSH with a key. Root access (a NAS can use a user with passwordless sudo), and free disk space for a temporary copy (or use direct streaming). |
-| Backup storage | SFTP server that supports `fsync@openssh.com`, or an S3-compatible bucket. S3-compatible storage is supported: backup and restore are validated against a MinIO-compatible server, and Cloudflare R2 passed a manual run; other providers are not tested on every release. See [storage backends](docs/storage-backends.md). Since 3.0.0 also a local folder, or a cloud drive (Google Drive, OneDrive, Dropbox), WebDAV or an SMB share when DockNest runs on `linux/amd64`; see [cloud drives](docs/cloud-drives.md). |
-| You | A browser and an authenticator app. |
-
-## Install
-
-### Build from source (default)
+On a Linux host with git, Docker, Docker Compose v2 and Node.js 24, clone and check out the latest release (the `main` branch holds unreleased code):
 
 ```sh
 git clone https://github.com/DahanItamar/DockNest.git
 cd DockNest
+git checkout "$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
 npm ci
 npm run setup
 ```
 
-Setup creates `.env`, `data/master.key` and `data/setup.token`. Keep them private and keep a safe copy of `data/master.key`. Without it your backups cannot be decrypted, and resetting the password does not help.
+Setup creates `.env`, `data/master.key` and `data/setup.token`. **Keep a safe copy of `data/master.key`.** Without it your backups cannot be decrypted.
 
-Point a domain at the host, open ports 80 and 443, and set these in `.env`:
+Point a domain at the host and open ports 80 and 443. In `.env`, change `APP_ORIGIN` and `SECURE_COOKIES`, which setup already wrote, and add `APP_DOMAIN` (the app does not start in production without HTTPS and secure cookies):
 
 ```dotenv
 APP_DOMAIN=backup.example.com
@@ -144,73 +60,125 @@ APP_ORIGIN=https://backup.example.com
 SECURE_COOKIES=true
 ```
 
-Start everything. Caddy obtains the HTTPS certificate:
+If you installed as root, give the two secrets to UID 1000:
+
+```sh
+chown 1000:1000 data/master.key data/setup.token
+```
+
+Start DockNest. Caddy obtains the HTTPS certificate:
 
 ```sh
 docker compose --profile https up -d --build
 ```
 
-If you already run an HTTPS reverse proxy, leave out `--profile https`. See [Deployment](docs/deployment.md).
+## What it does
 
-### Published image (alternative)
+| | |
+| :-- | :-- |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. |
+| **Restore and verify** | Restore to a separate copy, scheduled restore tests, a restore check that lists what a new server would miss, and a storage check for damaged or missing backups. |
+| **Watch** | Job steps and plain-language errors, a backup calendar, and alerts by Telegram, email, WhatsApp, Discord, Slack, Teams, Google Chat, Mattermost, ntfy, Gotify, Pushover, Matrix or webhook. |
+| **Run your servers** | Map with search and "If this goes down", moving apps (tested on the new server before the switch), launching apps, Safe Edit, self-heal, server cleanup, hardening score, domain checks and client PDF reports. |
+| **Maintenance page** | Per app or all apps, with an optional time limit and nine designs or your own. For apps behind nginx, DockNest can set it up. |
+| **Work as a team** | Administrator and operator accounts, invitations, and an Audit page. |
+| **Recover DockNest** | Self Backup, a recovery kit and a printable Recovery Guide for a new server. |
 
-Final releases are published as a signed `linux/amd64` image, `ghcr.io/dahanitamar/docknest`. Set `DOCKNEST_IMAGE` in `.env` to a tag and use `compose.override.example.yaml` as your `compose.override.yaml`. The steps and the signature check are in [Use the published image](docs/upgrading.md#use-the-published-image). On ARM hosts, build from source.
+Details: [Features](docs/features.md).
 
-### Try it locally
+## Screenshots
 
-```sh
-npm ci
-npm run setup
-npm run build
-npm start
-```
+All data is synthetic.
 
-In a second terminal run `npm run worker`, then open http://127.0.0.1:3000. On Windows PowerShell, use `npm.cmd` if `npm` is blocked.
+![Dashboard with synthetic apps, activity and storage metrics](docs/media/dashboard.png)
 
-## Using DockNest
+![Map page with three synthetic servers and the apps on each one](docs/media/map.png)
 
-1. **Sign in.** Use the setup token from `data/setup.token`, add your authenticator app and save the recovery codes.
-2. **Connect storage** under **Storage**.
-3. **Add a server** and confirm its SSH fingerprint. See [server connection](docs/server-connection.md).
-4. **Add an app.** DockNest discovers Docker projects and static nginx sites; review what it found. See [app setup](docs/site-setup.md).
-5. **Check readiness.** The maintenance page is optional. Without it, visitors may see an error for the few seconds a Docker app is stopped.
-6. **Run a backup**, then watch it under **Jobs**.
-7. **Verify and restore.** Restore a recovery point to a separate copy to confirm it works. See [recovery verification](docs/recovery-verification.md).
-8. **Turn on the schedule** for the app.
+<details>
+<summary><b>More screenshots</b></summary>
+<br />
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/maintenance.png" width="100%" alt="Maintenance page listing synthetic apps, with a preview of the page visitors see" /></td>
+    <td width="50%"><img src="docs/media/if-this-goes-down.png" width="100%" alt="Map panel showing which synthetic apps are recoverable, at risk, lost or unknown if one server goes down" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/backups.png" width="100%" alt="Backup library listing recovery points per synthetic app" /></td>
+    <td width="50%"><img src="docs/media/job-details.png" width="100%" alt="Running backup of a synthetic app with transfer progress and a step timeline" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/recovery-time.png" width="100%" alt="Dashboard apps list with a recovery time under each last test" /></td>
+    <td width="50%"><img src="docs/media/servers.png" width="100%" alt="Servers page with three synthetic servers" /></td>
+  </tr>
+</table>
+</details>
 
-Notes:
+## Requirements
 
-- ZIP downloads are not encrypted and can contain passwords and keys. Keep them private.
-- To set or change the password on Windows, run `scripts\set-admin-password.ps1`.
-- Using a Docker management UI (Arcane, Dockge, Portainer, Komodo) that mounts your projects folder? Mount it read-only, or add the label `docknest.shared-mount=ignore` to that UI's container, so backups don't refuse the apps under it and Linked apps doesn't tie it to them. See [backup format](docs/backup-format.md) and [linked apps](docs/linked-apps.md).
+| Where | What you need |
+| :-- | :-- |
+| DockNest host | Linux, git, Docker, Docker Compose v2 (2.24 or newer for the published image) and Node.js 24 for setup. A domain for HTTPS. |
+| Each server you back up | Linux with Docker or Podman (rootful or rootless), Python 3.9 or newer and root SSH with a key. Free disk space for a temporary copy, unless the app streams directly. |
+| NAS as a server | TrueNAS SCALE 24.10 or newer may use a user with passwordless sudo. Synology and Unraid support is early access and off by default in Settings; until then they connect as normal Linux servers with Docker. See [NAS servers](docs/nas-servers.md). |
+| Backup storage | An SFTP server with `fsync@openssh.com`, or S3-compatible storage. A local folder works on any architecture once it is mounted into the containers and listed in `DOCKNEST_LOCAL_STORAGE`. Google Drive, OneDrive, Dropbox, WebDAV and SMB need rclone, which only the `linux/amd64` image includes. Google Drive, OneDrive and Dropbox have not been tested with real accounts yet. See [storage backends](docs/storage-backends.md) and [cloud drives](docs/cloud-drives.md). |
+| You | A browser and an authenticator app. |
+
+Tested configurations: [support matrix](docs/support-matrix.md). A release is published only after its commit passes the full CI run, including Linux Docker integration tests, and an upgrade from a v2.0.0 installation on real Docker.
+
+## Install options
+
+The [quick start](#quick-start) builds from source with Caddy for HTTPS. The other options:
+
+- **Your own reverse proxy.** Leave out `--profile https` and proxy HTTPS to `127.0.0.1:3000` (change the port with `HOST_PORT`). Keep `APP_DOMAIN` set in `.env`; Compose requires it. See [Deployment](docs/deployment.md).
+- **Published image.** A signed `linux/amd64` image, `ghcr.io/dahanitamar/docknest`. You still need the clone, setup, `.env` and secrets above. Check out the tag that matches the image, then follow [Use the published image](docs/upgrading.md#use-the-published-image).
+- **ARM hosts.** Build from source. rclone is not included.
+- **Local trial.** Needs git and Node.js 24, not Docker. After cloning, run `npm ci`, `npm run setup`, `npm run build` and `npm start`, run `npm run worker` in a second terminal, and open http://127.0.0.1:3000. On Windows PowerShell, use `npm.cmd` if `npm` is blocked.
+
+## First backup
+
+1. Open your domain. Enter your name, email, a password of 12 to 128 characters and the token from `data/setup.token`. Add your authenticator app and save the recovery codes.
+2. Under **Storage**, connect a destination.
+3. Under **Servers**, add a server. Run the command shown on it, paste its JSON report (it carries the SSH fingerprint) and choose **Test connection & save**. See [server connection](docs/server-connection.md).
+4. Under **Apps & Schedules**, choose **Add app** and review what DockNest found. See [app setup](docs/site-setup.md).
+5. Choose **Back up now** and follow it under **Jobs**.
+6. Under **Backups**, choose **Restore** to restore into a separate copy and check it.
+7. Turn on the app's **Schedule**.
+
+Good to know:
+
+- An app can be unavailable while it is stopped for a backup. With direct streaming it stays stopped through transfer and verification. The maintenance page is optional.
+- ZIP downloads are not encrypted and can contain passwords and keys. Incremental backups have no ZIP download.
+- If a management UI such as Portainer or Dockge mounts your projects folder, mount it read-only, or set the label `docknest.shared-mount=ignore` on that container (a label inherited from its image does not count). See [backup format](docs/backup-format.md).
+- Change the password under **Access**. `scripts\set-admin-password.ps1` is only for a local Windows run without Docker.
 
 ## Updating
 
-Version numbers and release notes are on the [latest release](https://github.com/DahanItamar/DockNest/releases/latest) page, and in the [changelog](CHANGELOG.md).
-
-**From the app.** Administrators have an **Update Center** page. Nothing contacts GitHub until an administrator agrees once; after that DockNest checks the public release list daily. An update starts only when an administrator confirms with the password and an authenticator code. It runs through a small root service on the host, the host updater, which you install once on the DockNest host (Linux with systemd and rootful Docker; not Docker Desktop or rootless Docker):
+Administrators have an **Update Center**. The update check is off until an administrator agrees; after that DockNest checks the public release list daily. An update starts only when an administrator confirms with the password and an authenticator code. It needs the host updater, installed once on a Linux host with systemd and rootful Docker:
 
 ```sh
 sudo scripts/install-updater.sh
 ```
 
-**From the command line.** The updater is optional. Without it:
+Without it, upgrade from the command line:
 
 ```sh
-scripts/upgrade.sh              # newest final release
 scripts/upgrade.sh --dry-run    # show the plan only
+scripts/upgrade.sh              # newest final release
 ```
 
-With the host updater installed, a command-line upgrade that cannot register the new version itself (for example a checkout not owned by root) ends by printing the `sudo scripts/install-updater.sh --repair` command to run.
+Version notes, rollback and exit codes: [Upgrading](docs/upgrading.md).
 
-Version-specific notes, rollback and exit codes: [Upgrading](docs/upgrading.md).
+## Security
 
-## Security and privacy
-
-- Backups are encrypted, SSH host keys are pinned, and sign-in needs a password plus an authenticator app.
-- Backups never copy password files, sudo rules or SSH and GPG keys, including `.ssh` and `.gnupg` folders inside mounted host folders (Docker volumes are copied whole); the job result names what was left out. Restored files never keep setuid or setgid bits.
-- Update checks are off until an administrator opts in, and send nothing about your servers, apps or users. See [outbound requests](docs/security.md#update-checks-outbound-requests).
-- Problem reports contain typed values only (no names, addresses, paths or error text), you review them first, and the server sends nothing. See [problem reports](docs/security.md#problem-reports).
+- Backups are encrypted with AES-256-GCM on the DockNest host, with `data/master.key`. The same key seals stored SSH keys and credentials.
+- SSH host keys are pinned, and sign-in needs the password and an authenticator app. All accounts share one system password; each person has their own authenticator.
+- **Not encrypted:** the DockNest database as a whole (names, addresses, history), ZIP downloads and the temporary staged copy on the source server.
+- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
+- **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied whole.
+- Restore removes setuid, setgid and file capabilities from restored files (not from folders or Docker images).
+- S3 Object Lock and append-only SFTP are optional and depend on your storage.
+- Problem reports hold fixed values by default. You can tick to add redacted error lines. You review the report, and the DockNest server sends nothing.
+- Update checks are opt-in and send nothing about your servers, apps or users. Other outbound traffic happens only for what you configure or use.
 
 Full model: [docs/security.md](docs/security.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
@@ -218,24 +186,22 @@ Full model: [docs/security.md](docs/security.md). Report vulnerabilities private
 
 | Topic | Guides |
 | :-- | :-- |
-| Setup | [Deployment](docs/deployment.md) · [Server connection](docs/server-connection.md) · [App setup](docs/site-setup.md) · [Storage backends](docs/storage-backends.md) · [Storage check and space limit](docs/storage-check.md) · [Cloud drive setup](docs/cloud-drive-setup.md) · [Moving apps](docs/moving-sites.md) · [Domains](docs/domains.md) · [Safe Edit](docs/safe-edit-guide.md) · [Self-heal](docs/self-heal-guide.md) · [Alerts](docs/alerts.md) · [Server cleanup](docs/server-cleanup.md) · [Hardening score](docs/hardening-score.md) · [Linked apps](docs/linked-apps.md) · [Keys safe](docs/keys-safe.md) · [API tokens](docs/api-tokens.md) |
-| Recovery | [Support matrix](docs/support-matrix.md) · [Database contracts](docs/database-contracts.md) · [Recovery verification](docs/recovery-verification.md) · [Independent recovery](docs/independent-recovery.md) · [Restore check](docs/restore-check.md) · [Restore tests](docs/restore-tests-guide.md) · [Backup calendar](docs/backup-calendar.md) · [Incremental backups](docs/incremental-backups.md) · [Self Backup](docs/docknest-self-backup.md) · [Kit check and emergency kit](docs/emergency-kit.md) · [Recovery Guide](docs/recovery-guide.md) |
-| Internals | [Backup format](docs/backup-format.md) · [Remote helper](docs/remote-helper.md) · [Security](docs/security.md) · [History API](docs/history-api.md) · [Interface design](docs/design/DESIGN.md) |
+| Setup | [Deployment](docs/deployment.md) · [Server connection](docs/server-connection.md) · [NAS servers](docs/nas-servers.md) · [App setup](docs/site-setup.md) · [Storage backends](docs/storage-backends.md) · [Cloud drives](docs/cloud-drives.md) · [Cloud drive setup](docs/cloud-drive-setup.md) · [Alerts](docs/alerts.md) · [Notifications](docs/notifications.md) · [API tokens](docs/api-tokens.md) |
+| Backup and recovery | [Support matrix](docs/support-matrix.md) · [Database contracts](docs/database-contracts.md) · [Online dumps](docs/online-dumps.md) · [Incremental backups](docs/incremental-backups.md) · [Backup copies](docs/backup-copies.md) · [Backup calendar](docs/backup-calendar.md) · [Storage check and space limit](docs/storage-check.md) · [Recovery verification](docs/recovery-verification.md) · [Restore tests](docs/restore-tests-guide.md) · [Restore check](docs/restore-check.md) · [Independent recovery](docs/independent-recovery.md) · [Self Backup](docs/docknest-self-backup.md) · [Kit check and emergency kit](docs/emergency-kit.md) · [Recovery Guide](docs/recovery-guide.md) |
+| Running apps | [Moving apps](docs/moving-sites.md) · [Domains](docs/domains.md) · [Launch a site](docs/launch-site-guide.md) · [Safe Edit](docs/safe-edit-guide.md) · [Self-heal](docs/self-heal-guide.md) · [Server cleanup](docs/server-cleanup.md) · [Hardening score](docs/hardening-score.md) · [Linked apps](docs/linked-apps.md) · [Keys safe](docs/keys-safe.md) · [Client reports](docs/client-reports.md) |
 | Upgrades | [Upgrading and rollback](docs/upgrading.md) · [Update Center design](docs/update-center.md) · [Host updater threat model](docs/updater-threat-model.md) · [Release validation](docs/release-validation.md) |
-| Quality | [Acceptance and limits](docs/acceptance.md) · [Repository privacy](docs/repository-privacy.md) |
-| Design records | [Why DockNest works the way it does](docs/design-records.md) |
+| Internals | [Backup format](docs/backup-format.md) · [Remote helper](docs/remote-helper.md) · [Security](docs/security.md) · [History API](docs/history-api.md) · [Interface design](docs/design/DESIGN.md) · [Design records](docs/design-records.md) |
 
 ## Support and contributing
 
 - Bug or problem: open an [issue](https://github.com/DahanItamar/DockNest/issues/new/choose), or use **Report a bug** under Settings > About in the app.
 - Questions and ideas: [Discussions](https://github.com/DahanItamar/DockNest/discussions).
 - Security issues: privately, see [SECURITY.md](SECURITY.md).
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the checks every pull request runs.
-- First contribution: start with a [good first issue](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22); comment on one to claim it.
-- Credits: [CREDITS.md](CREDITS.md) thanks the people whose reports and ideas shaped DockNest.
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the checks every pull request runs. A [good first issue](https://github.com/DahanItamar/DockNest/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) is a place to start; comment to claim it.
+- Credits: [CREDITS.md](CREDITS.md).
 
 If DockNest saves you a bad day, a ⭐ helps other self-hosters find it.
 
 ## License
 
-[GNU AGPL-3.0](LICENSE). Bundled fonts and dependencies keep their own licenses.
+[GNU AGPL-3.0-only](LICENSE), with one additional term under section 7(b) in [NOTICE](NOTICE): visitor-facing pages that DockNest or a modified version displays must keep "Powered by DockNest" and its link. Bundled fonts and dependencies keep their own licenses.

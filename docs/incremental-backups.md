@@ -1,7 +1,7 @@
-# Incremental backups (ADR, Q6)
+# Incremental backups (ADR)
 
 Status: accepted by the owner on 2026-10-28 (option A). Implemented in 2.12.0. The Linux integration `incremental` scenario runs on every release commit, and 3.0.0 removed its Beta label. Date: 2026-10-28.
-Background: [open question Q6](product/open-questions.md), the storage report in [restore-tests.md](restore-tests.md)
+Background: full packages are simple and portable, but cost more storage for frequent backups of large apps. See the storage report in [restore-tests.md](restore-tests.md)
 (Storage report), and the backup package format in [backup-format.md](backup-format.md).
 
 Today every backup is one complete, self-contained, encrypted package. On the owner's server, the storage report
@@ -180,9 +180,9 @@ folders swap names) and compares the file tree and database with the source at t
 
 ## What we will not do
 
-- No dedup engine of our own (Q6 option b). GNU tar's incremental mode compares whole files. It does not split files
+- No dedup engine of our own. GNU tar's incremental mode compares whole files. It does not split files
   into chunks.
-- No block-level database increments. A database file that changed is stored whole. Online database dumps (Q2) are a
+- No block-level database increments. A database file that changed is stored whole. Online database dumps are a
   separate topic.
 - No cross-app dedup.
 
@@ -213,4 +213,4 @@ chain (one full backup and two increments) was captured, re-verified and restore
 - The Linux integration tests above pass on the release commit and are part of the required checks.
 - The owner's server has run chains for at least 4 weeks with no failed restore test on an increment.
 - Restoring from a chain without DockNest, using only the recovery kit, has been done once and recorded in
-  [acceptance.md](acceptance.md).
+  [support-matrix.md](support-matrix.md).

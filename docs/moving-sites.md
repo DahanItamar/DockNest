@@ -176,8 +176,7 @@ change in between stays as you set it.
 
 ### Owners, permissions and folders (read-only checks)
 
-The preview also asks both servers three read-only questions (ids `owner-map`, `file-mode`, `target-filesystem`; see
-docs/adr-3.0.0-keys-safe.md section 6):
+The preview also asks both servers three read-only questions (ids `owner-map`, `file-mode`, `target-filesystem`):
 
 - **Owners and groups** (warning): Docker uses remapped user IDs (userns-remap or rootless) on either server, so the owners a
   container sees can differ from the archive.

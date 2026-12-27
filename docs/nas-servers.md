@@ -1,8 +1,13 @@
 # NAS servers: helper runtime and sudo mode (backend)
 
 Backend building blocks for TrueNAS SCALE, Unraid and Synology DSM. In 3.0.0 NAS support is TrueNAS SCALE; Unraid and Synology are early access, off by default (see the last section). Nothing here changes a server that is not detected
-as a NAS: those keep the exact command and root identity DockNest has always used. The screens, discovery of NAS app
-managers and the connect wizard come in later changes.
+as a NAS: those keep the exact command and root identity DockNest has always used.
+
+## Why a helper container
+
+The helper needs Python 3.9 or newer. When the NAS has it, the helper runs on the host as on any Linux server; only a NAS without it uses the container. DockNest does not install Python on a NAS: Unraid keeps its root file system in memory, and vendor systems do not support such changes and can undo them on update. The container gets the Docker socket and the computed folders, which is root-equivalent: the same power DockNest already has over root SSH, not more.
+
+The staging folder is on persistent pool storage, never in memory: `/mnt/cache/system/docknest` or `/mnt/user/system/docknest` on Unraid, `/volume1/@docknest` on Synology, `/mnt/<pool>/.docknest` on TrueNAS.
 
 ## What exists
 
@@ -64,12 +69,12 @@ The staging folders on the server are root-only (0700) and stay that way: DockNe
 - **Confinement**: the helper accepts only an absolute path with no `..`, no symbolic link anywhere in it (`realpath` must equal the path, the file is opened with `O_NOFOLLOW`), below `/var/lib/docknest`, `/var/lib/docker-backup-manager` or the server's own staging base (never a system folder). A staging folder named by the request must carry DockNest's own folder name (`.docknest`, `@docknest` or `docknest`). The file must be a regular file with one link; sizes are capped. Created files are 0600.
 - Servers with a root SSH user keep the SFTP code unchanged. Each call is audited by operation name only.
 
-Replacement restores (`replace` mode) are refused on every server, NAS included, by design: they need a safety backup and a rollback adapter that do not exist yet (see [open questions](product/open-questions.md), Q10). Restore into a new copy, review it, then switch DNS or the proxy yourself.
+Replacement restores (`replace` mode) are refused on every server, NAS included, by design: they need a safety backup and a rollback adapter that do not exist yet. Restore into a new copy, review it, then switch DNS or the proxy yourself.
 
 
-## Not in this change
+## Not done yet
 
-Pool-aware staging for every helper operation through the container runtime, the Synology Docker path, and the UI. Real NAS checks (TrueNAS lab, Unraid) are still pending.
+Pool-aware staging for every helper operation through the container runtime, and the Synology Docker path. Unraid and Synology have not run on real hardware.
 
 ## Unraid and Synology (early access in 3.0.0)
 
