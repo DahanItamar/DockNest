@@ -97,8 +97,17 @@ test('sign-in paste: addresses and token JSON are told apart, anything else is e
 test('the local folder snippet is the documented one and holds no real path', () => {
   const docs = readFileSync(new URL('../docs/cloud-drives.md', import.meta.url), 'utf8');
   assert.match(docs, /DOCKNEST_LOCAL_STORAGE: \/backups\/usb/);
-  assert.match(COMPOSE_SNIPPET, /DOCKNEST_LOCAL_STORAGE: \/backups\/usb/);
-  assert.match(COMPOSE_SNIPPET, /- \/mnt\/usb-backup:\/backups\/usb/);
+  const compose = readFileSync(new URL('../compose.yaml', import.meta.url), 'utf8').replace(/\r/g, '');
+  const services = compose.split('\nservices:\n')[1].split(/\n(?=\S)/)[0];
+  const known = [...services.matchAll(/^ {2}([\w-]+):$/gm)].map(match => match[1]);
+  const blocks = COMPOSE_SNIPPET.split(/\n(?= {2}\S)/).slice(1);
+  const names = blocks.map(block => block.match(/^ {2}([\w-]+):\n/)?.[1]);
+  for (const name of names) assert.ok(known.includes(name), `compose.yaml has no service named ${name}`);
+  assert.deepEqual(names, ['api', 'worker']);
+  for (const block of blocks) {
+    assert.match(block, /\n {4}environment:\n {6}DOCKNEST_LOCAL_STORAGE: \/backups\/usb\n/);
+    assert.match(block, /\n {4}volumes:\n {6}- \/mnt\/usb-disk:\/backups\/usb(\n|$)/);
+  }
 });
 
 test('providers: new groups come after SFTP and S3, with brand marks only where Tabler has one', async () => {

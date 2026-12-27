@@ -131,7 +131,7 @@ function expectedSetupToken(){
  let token,reason='empty';
  try{token=fs.readFileSync(config.setupTokenFile,'utf8').trim();}catch(error){reason=error.code||'unreadable';}
  if(token)return token;
- throw Object.assign(new Error('DockNest cannot read the setup token at '+config.setupTokenFile+' ('+reason+'). On the host, check that data/setup.token exists, is not empty and belongs to the api container user: sudo chown 1000:1000 data/setup.token'),{status:503,publicCode:'SETUP_TOKEN_UNAVAILABLE'});
+ throw Object.assign(new Error('DockNest cannot read the setup token at '+config.setupTokenFile+' ('+reason+'). On the host, check that data/setup.token exists, is not empty and can be read by UID 1000. Run setup and upgrades as root or as the user with UID 1000. For a root install: sudo chown 1000:1000 data/setup.token'),{status:503,publicCode:'SETUP_TOKEN_UNAVAILABLE'});
 }
 function validSetupToken(provided){
  const expected=expectedSetupToken();
