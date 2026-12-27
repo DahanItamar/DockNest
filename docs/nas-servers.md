@@ -70,7 +70,7 @@ The staging folders on the server are root-only (0700) and stay that way: DockNe
 - **Confinement**: the helper accepts only an absolute path with no `..`, no symbolic link anywhere in it (`realpath` must equal the path, the file is opened with `O_NOFOLLOW`), below `/var/lib/docknest`, `/var/lib/docker-backup-manager` or the server's own staging base (never a system folder). A staging folder named by the request must carry DockNest's own folder name (`.docknest`, `@docknest` or `docknest`). The file must be a regular file with one link; sizes are capped. Created files are 0600.
 - Servers with a root SSH user keep the SFTP code unchanged. Each call is audited by operation name only.
 
-Replacement restores (`replace` mode) are refused on every server, NAS included, by design: they need a safety backup and a rollback adapter that do not exist yet (see [open questions](product/open-questions.md), Q10). Restore into a new copy, review it, then switch DNS or the proxy yourself.
+Replacement restores (`replace` mode) are refused on every server, NAS included, by design: they need a safety backup and a rollback adapter that do not exist yet. Restore into a new copy, review it, then switch DNS or the proxy yourself.
 
 
 ## Not in this change

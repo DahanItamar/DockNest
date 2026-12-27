@@ -4,7 +4,7 @@ Status: design record, revised after independent AppSec review 1 (findings F1 to
 
 Role reference: Security Engineer from [agency-agents](https://github.com/msitarzewski/agency-agents/blob/main/engineering/engineering-security-engineer.md) (used as a checklist only).
 
-Inputs: [upgrading.md](upgrading.md) (request contract and the nine known requirements, R1 to R9 below), `scripts/upgrade.sh`, `scripts/release-manifest.js`, `.github/workflows/release.yml`, `compose.yaml`, `Dockerfile`, [update-center.md](update-center.md), [roadmap](product/roadmap.md) and [open questions](product/open-questions.md) Q4, Q5 and Q7.
+Inputs: [upgrading.md](upgrading.md) (request contract and the nine known requirements, R1 to R9 below), `scripts/upgrade.sh`, `scripts/release-manifest.js`, `.github/workflows/release.yml`, `compose.yaml`, `Dockerfile`, [update-center.md](update-center.md), and the owner decisions on outbound calls, supported systems and unattended updates.
 
 ## 1. Scope and system diagram
 

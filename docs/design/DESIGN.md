@@ -49,7 +49,7 @@ The Map page (`web/map/`) is an n8n-style canvas: dotted background, square node
 
 ## Logo and brand assets
 
-The identity is a bird with angled DockNest lettering. The source is a transparent raster master (2172 × 724 pixels, not a vector file) in [homebird-brand](homebird-brand/docknest-homebird-transparent.png), with its checksum in [asset-manifest.json](homebird-brand/asset-manifest.json). The cropped horizontal logo is 2015 × 395 pixels. There is also a [logo pack](homebird-brand/DockNest-Homebird-Logo-Pack.zip).
+The identity is a bird with angled DockNest lettering. The source is a transparent raster master (2172 × 724 pixels, not a vector file) in [homebird-brand](homebird-brand/docknest-homebird-transparent.png), with its checksum in [asset-manifest.json](homebird-brand/asset-manifest.json). The cropped horizontal logo is 2015 × 395 pixels.
 
 `npm run brand:export` rebuilds [public/brand](../../public/brand): logo and mark PNGs, 600 and 1200px WebP wordmarks, 16, 32 and 48px favicons, a multi-resolution ICO, a 180px Apple touch icon, 192 and 512px app icons and a 512px maskable icon. Wordmarks are recoloured for each accent from `--dn-brand-logo` in `web/tokens.css`; dark wordmarks start from the [blue README logo](../media/logo-blue.png).
 
