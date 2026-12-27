@@ -13,6 +13,7 @@ const openApp=async(page,id,narrow)=>{
 };
 const noOverflow=async(page,label)=>{const o=await page.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));assert.ok(o.sw<=o.cw,label+': horizontal overflow')};
 const seed=(mock,key,text,reviewBy)=>{mock.notes[ids[key]]={text,reviewBy,updatedAt:'2026-11-01T10:00:00.000Z'}};
+const headerFlag=panel=>panel.locator('.map-problems .status',{hasText:'Needs review'}),noteFlag=panel=>panel.locator('.map-note-meta').getByText('Needs review',{exact:true});
 const browser=await launch();
 
 try{
@@ -38,7 +39,8 @@ try{
   let panel=await openApp(page,'photos',narrow);
   await panel.getByRole('heading',{name:'Notes'}).waitFor();
   assert.equal(await panel.locator('.map-note-text').textContent(),'Family photo library.\nAsk the person who set up the share before changing the storage.');
-  await panel.getByText('Needs review',{exact:true}).waitFor();
+  await headerFlag(panel).waitFor();
+  await noteFlag(panel).waitFor();
   await panel.getByText(/Review by/).waitFor();
   assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),1);
   await picture(page,`notes-panel-${width}-${scheme}.png`);
@@ -84,7 +86,9 @@ try{
   const sent=mock.noteWrites.at(-1);
   assert.deepEqual(Object.keys(sent.body).sort(),['expectedUpdatedAt','reviewBy','text']);
   assert.equal(sent.body.expectedUpdatedAt,'2026-11-01T10:00:00.000Z');assert.equal(sent.body.text,hostile);assert.ok(sent.body.reviewBy>dayOffset(150));
-  assert.equal(await panel.getByText('Needs review',{exact:true}).count(),0,L+': saving a future date clears the label');
+  await headerFlag(panel).waitFor({state:'detached'});
+  assert.equal(await noteFlag(panel).count(),0,L+': saving a future date clears the label beside the date');
+  assert.equal(await panel.getByText('Needs review',{exact:true}).count(),0,L+': and in the panel header, without a reload');
   assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),0);
 
   mock.failNext={status:409,json:{error:'This note was changed by someone else. Reload to see the latest.',code:'STALE'}};
@@ -110,7 +114,8 @@ try{
   await page.locator('.map-site').first().waitFor();
   let panel=await openApp(page,'photos',false);
   await panel.locator('.map-note-text').waitFor();
-  await panel.getByText('Needs review',{exact:true}).waitFor();
+  await headerFlag(panel).waitFor();
+  await noteFlag(panel).waitFor();
   assert.equal(await panel.getByRole('button',{name:'Edit note'}).count(),0,'operators only read');
   assert.equal(await panel.getByRole('button',{name:'Mark as reviewed'}).count(),0);
   await page.keyboard.press('Escape');

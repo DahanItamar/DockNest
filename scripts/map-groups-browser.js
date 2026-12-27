@@ -225,8 +225,11 @@ try{
  }
 
  for(const scheme of ['light','dark']){
-  const mock=createMock(),{context,page}=await openMap(browser,mock,{width:390,height:844,scheme,touch:true,errors,offOrigin});
+  const allButPhotos=Object.values(ids).filter(siteId=>siteId!==ids.photos).map(siteId=>({id:'bk-'+siteId,siteId,capturedAt:new Date().toISOString(),verified:1}));
+  const mock=createMock(),{context,page}=await openMap(browser,mock,{width:390,height:844,scheme,touch:true,errors,offOrigin,backups:allButPhotos});
   await page.locator('.map-list').waitFor();
+  const rows=await page.getByRole('button',{name:/^Details for (media|photos),/}).evaluateAll(list=>list.map(e=>e.getAttribute('aria-label').split(',')[0]));
+  assert.deepEqual(rows,['Details for media','Details for photos'],'the app with the problem is the second of its group');
   const heads=await page.locator('.map-list-sub').allTextContents();
   assert.ok(heads.some(t=>/Not in a group/.test(t))&&heads.some(t=>/Media/.test(t))&&heads.some(t=>/Client A/.test(t)),scheme+': group headings '+heads);
   await noOverflow(page,scheme+' list');
@@ -235,6 +238,10 @@ try{
   assert.equal(await media.getAttribute('aria-expanded'),'true');
   await media.click();
   assert.equal(await media.getAttribute('aria-expanded'),'false');
+  assert.match(await media.locator('.map-caption.warn').innerText(),/apps?, collapsed$/,'a collapsed group keeps the warning of its apps');
+  assert.equal(await media.locator('.map-caption.warn svg').count(),1);
+  assert.match(await media.getAttribute('aria-label'),/At least one app needs attention\./);
+  await picture(page,'groups-phone-collapsed-'+scheme+'.png');
   assert.equal(await page.getByRole('button',{name:/^Details for photos/}).count(),0,'a collapsed group hides its rows');
   assert.deepEqual((await storedView(page)).collapsed,['g-media']);
   await media.click();

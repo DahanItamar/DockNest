@@ -64,10 +64,10 @@ export function GroupField({groups,current,onPick,onNew,busy,error,waiting}){
  return <><label className="map-field map-gfield">Group<select value={current||''} disabled={busy||waiting} onChange={e=>e.target.value==='__new'?onNew():onPick(e.target.value||null)}><option value="">{waiting?'Not known':'Not in a group'}</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}<option value={'__new'} disabled={groups.length>=MAX_GROUPS}>New group…</option></select><span className="map-caption">{waiting?'Groups are not loaded, so the group cannot be shown or changed.':'A group only tidies the map.'}</span></label>{error&&<p className="map-caption warn" role="alert">{error}</p>}</>;
 }
 
-export function ListGroupHead({group,total,collapsed,onToggle}){
+export function ListGroupHead({group,total,warn,collapsed,onToggle}){
  if(!group)return <li className="map-list-sub"><span className="map-list-sub-plain"><span className="map-gname">Not in a group</span><span className="map-caption">{count(total,'app')}</span></span></li>;
  const Chevron=collapsed?ChevronRight:ChevronDown;
- return <li className="map-list-sub" data-group={group.id}><button type="button" aria-expanded={!collapsed} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto">{group.name}</span><span className="map-caption">{count(total,'app')}</span></button></li>;
+ return <li className="map-list-sub" data-group={group.id}><button type="button" aria-expanded={!collapsed} aria-label={warn?`${group.name}, ${count(total,'app')}, collapsed. At least one app needs attention.`:undefined} onClick={onToggle}><Chevron size={16} stroke={1.75} aria-hidden="true"/><Folders size={16} stroke={1.75} aria-hidden="true"/><span className="map-gname" dir="auto">{group.name}</span>{warn?<span className="map-caption warn"><AlertTriangle size={14} stroke={2} aria-hidden="true"/>{count(total,'app')}, collapsed</span>:<span className="map-caption">{count(total,'app')}</span>}</button></li>;
 }
 
 export const GroupUndo=({undone,onUndo,onDismiss})=>undone&&<div className="map-undo" role="status"><span>{undone.name} is removed. Its apps are untouched.</span><span className="map-undo-actions"><button type="button" onClick={onUndo}>Undo</button><button type="button" className="icon-button small" aria-label="Dismiss" onClick={onDismiss}><X size={16} stroke={1.75} aria-hidden="true"/></button></span></div>;

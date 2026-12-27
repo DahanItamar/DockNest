@@ -125,6 +125,7 @@
 .map-root .map-db .map-label{width:120px}
 .map-root .map-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-weight:500;color:var(--heading)}
 .map-root .map-label .map-caption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-root .map-label .map-caption.warn{white-space:normal;overflow-wrap:anywhere}
 .map-root .map-caption.warn{color:var(--warning)}
 .map-root .map-caption.bad{color:var(--error)}
 .map-root .map-badge{position:absolute;top:-8px;right:-8px;box-sizing:content-box;padding:1px;border-radius:50%;background:var(--surface);color:var(--text-muted)}
@@ -395,6 +396,7 @@
 .map-root .map-list-sub .map-gname{font-weight:600;color:var(--heading);overflow-wrap:anywhere}
 .map-root .map-list-sub .map-caption{margin-left:auto;white-space:nowrap}
 .map-root .map-list-sub svg{flex:none;color:var(--text-muted)}
+.map-root .map-list-sub .map-caption.warn{display:inline-flex;align-items:center;gap:4px}.map-root .map-list-sub .map-caption.warn svg{color:inherit}
 .map-root .map-gfilter-list{display:flex;margin:0 0 var(--spacing)}
 .map-root .map-gfilter-list select{flex:1;min-height:44px;max-width:none}
 .map-root .map-note-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -405,5 +407,6 @@
 .map-root .map-note-edit textarea{min-height:128px;resize:vertical;font:inherit}
 .map-root .map-note-counter{display:flex;justify-content:space-between;gap:var(--edge)}
 .map-root .map-note-presets{display:flex;flex-wrap:wrap;gap:var(--edge)}
+.map-root .map-problems{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .map-root .map-review-flag{display:inline-flex;align-items:center;gap:4px;color:var(--warning)}
 .map-root .map-list-sub .map-list-sub-plain{display:flex;align-items:center;gap:8px;flex:1;min-height:44px;padding:0 4px}

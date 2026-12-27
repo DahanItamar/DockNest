@@ -50,6 +50,8 @@ export function cardFor(siteId, { cursor, backupId } = {}) {
 }
 
 const LAST_BY_SITE = `SELECT t.id,t.site_id,t.result,t.finished_at,t.restore_seconds,t.failed_step,t.reason,t.server_id FROM sites s JOIN json_each('["passed","failed","couldnt_run","cancelled"]') r JOIN restore_tests t ON t.id=(SELECT p.id FROM restore_tests p WHERE p.site_id=s.id AND p.result=r.value ORDER BY p.finished_at DESC,p.id DESC LIMIT 1)`;
+const NEWEST_VERDICT = result => `(SELECT MAX(finished_at) FROM restore_tests WHERE site_id=s.id AND result='${result}')`;
+export const failedTestSites = () => new Set(db.prepare(`SELECT id FROM (SELECT s.id,${NEWEST_VERDICT('failed')} AS failed,${NEWEST_VERDICT('passed')} AS passed FROM sites s) WHERE failed IS NOT NULL AND (passed IS NULL OR failed>=passed)`).all().map(row => row.id));
 const newer = (row, other) => !other || (row.finished_at ?? '') > (other.finished_at ?? '') || ((row.finished_at ?? '') === (other.finished_at ?? '') && row.id > other.id);
 const ACTIVE_BY_SITE = `SELECT * FROM (SELECT t.*,ROW_NUMBER() OVER (PARTITION BY t.site_id ORDER BY t.created_at DESC,t.id DESC) AS n FROM restore_tests t WHERE (t.result IS NULL OR t.cleanup IN ('pending','failed')) AND (t.result IS NULL OR t.cleanup='pending')) WHERE n=1`;
 export function summaryFor() {
