@@ -52,9 +52,14 @@ export function pasteKind(text) {
 export const PASTE_HELP = { other: 'Paste the address that starts with 127.0.0.1:53682, or the token JSON from rclone.' };
 
 export const COMPOSE_SNIPPET = `services:
-  docknest:
+  api:
     environment:
       DOCKNEST_LOCAL_STORAGE: /backups/usb
     volumes:
-      - /mnt/usb-backup:/backups/usb`;
+      - /mnt/usb-disk:/backups/usb
+  worker:
+    environment:
+      DOCKNEST_LOCAL_STORAGE: /backups/usb
+    volumes:
+      - /mnt/usb-disk:/backups/usb`;
 export const LOCAL_DOCS = 'https://github.com/DahanItamar/DockNest/blob/main/docs/cloud-drives.md#a-folder-on-a-usb-disk-or-nas';
