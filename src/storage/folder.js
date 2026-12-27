@@ -15,7 +15,7 @@ export const FOLDER_UNMOUNTED = 'The folder looks unmounted: none of the latest 
 export const FOLDER_OTHER_DISK = 'This folder belongs to another DockNest destination, so a different disk looks mounted. Mount the right disk, then select Test. If both destinations really share this folder, an administrator can select This is the right disk on the Storage page. Nothing stored here was changed or removed.';
 export const FOLDER_EMPTY = 'This folder holds no DockNest backups, so it does not look like the right disk. Check that the disk is mounted, then select Test. If the backups on it are gone for good, remove the destination and choose Remove the records only. Nothing was changed.';
 export const FOLDER_MARKER = '.docknest-destination';
-export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, recordedChecks: 10, recordedParallel: 2, realpath, stat, statfs, readdir, readFile: value => readFile(value, 'utf8'), appendFile };
+export const folderReads = { timeoutMs: 5000, markRetryMs: 60_000, recordedChecks: 10, recordedParallel: 2, access, realpath, stat, statfs, readdir, readFile: value => readFile(value, 'utf8'), appendFile };
 const folderError = (message, status, publicCode, code) => Object.assign(new Error(message), { status, expose: true, publicCode, code });
 const folderMissing = () => folderError(FOLDER_MISSING, 409, 'folder_missing', 'FOLDER_MISSING');
 const folderNotResponding = () => folderError(FOLDER_NOT_RESPONDING, 503, 'folder_not_responding', 'FOLDER_NOT_RESPONDING');
@@ -23,7 +23,7 @@ const folderUnmounted = () => folderError(FOLDER_UNMOUNTED, 409, 'folder_unmount
 const folderOtherDisk = () => folderError(FOLDER_OTHER_DISK, 409, 'folder_other_disk', 'FOLDER_OTHER_DISK');
 const folderEmpty = () => folderError(FOLDER_EMPTY, 409, 'folder_empty', 'FOLDER_EMPTY');
 const missingCodes = new Set(['ENOENT', 'ENOTDIR']);
-const writeRefused = 'DockNest cannot write to this folder. Check its permissions, then select Test.';
+const writeRefused = 'DockNest cannot write to this folder. Make it writable by UID 1000, the user DockNest runs as, then select Test.';
 const safeFolderErrors = { EACCES: writeRefused, EPERM: writeRefused, EROFS: 'The folder is read-only. Mount it with write access, then select Test.', ENOSPC: 'The disk of this folder is full. Free some space, then select Test.' };
 const folderStates = { FOLDER_MISSING: 'missing', FOLDER_NOT_RESPONDING: 'not_responding', FOLDER_UNMOUNTED: 'unmounted', FOLDER_OTHER_DISK: 'other_disk' };
 async function bounded(read) {
@@ -112,7 +112,11 @@ export async function checkFolder(value) {
   const text = String(value ?? '');
   if (!path.isAbsolute(text) || /[\u0000-\u001f\u007f]/.test(text) || text.length > 500) throw fail('Enter the absolute path of the mounted folder.');
   let real;
-  try { real = await realpath(text); } catch { throw fail('That folder does not exist inside DockNest. Mount it in compose.override.yaml and run docker compose up -d.', { publicCode: 'folder_missing' }); }
+  try { real = await folderReads.realpath(text); }
+  catch (error) {
+    if (['EACCES', 'EPERM'].includes(error?.code)) throw fail('DockNest cannot open that folder. Make it and the folders above it readable by UID 1000, the user DockNest runs as.', { publicCode: 'folder_readonly' });
+    throw fail('That folder does not exist inside DockNest. Mount it in compose.override.yaml and run docker compose up -d when no job is running.', { publicCode: 'folder_missing' });
+  }
   const allowed = [];
   for (const entry of config.localStorage) { try { allowed.push(await realpath(entry)); } catch {  } }
   if (!allowed.some(entry => inside(entry, real))) throw fail('That folder is not inside a path listed in DOCKNEST_LOCAL_STORAGE.', { publicCode: 'folder_not_allowed' });
@@ -120,7 +124,7 @@ export async function checkFolder(value) {
   if (inside(data, real) || inside(real, data)) throw fail('Choose a folder outside the DockNest data folder.', { publicCode: 'folder_in_data' });
   const attrs = await stat(real);
   if (!attrs.isDirectory()) throw fail('That path is not a folder.');
-  await access(real, constants.R_OK | constants.W_OK).catch(() => { throw fail('DockNest cannot write to that folder. Check its permissions.', { publicCode: 'folder_readonly' }); });
+  await folderReads.access(real, constants.R_OK | constants.W_OK).catch(error => { throw fail(error?.code === 'EROFS' ? 'That folder is mounted read-only. Mount it with write access and run docker compose up -d when no job is running.' : 'DockNest cannot write to that folder. Make it writable by UID 1000, the user DockNest runs as.', { publicCode: 'folder_readonly' }); });
   return { path: real, sameDisk: attrs.dev === (await stat(data)).dev };
 }
 

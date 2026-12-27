@@ -96,7 +96,7 @@ test('sign-in paste: addresses and token JSON are told apart, anything else is e
 
 test('the local folder snippet is the documented one and holds no real path', () => {
   const docs = readFileSync(new URL('../docs/cloud-drives.md', import.meta.url), 'utf8');
-  assert.match(docs, /DOCKNEST_LOCAL_STORAGE: \/backups\/usb/);
+  assert.ok(docs.replace(/\r/g, '').includes(COMPOSE_SNIPPET), 'docs/cloud-drives.md shows the same lines');
   const compose = readFileSync(new URL('../compose.yaml', import.meta.url), 'utf8').replace(/\r/g, '');
   const services = compose.split('\nservices:\n')[1].split(/\n(?=\S)/)[0];
   const known = [...services.matchAll(/^ {2}([\w-]+):$/gm)].map(match => match[1]);

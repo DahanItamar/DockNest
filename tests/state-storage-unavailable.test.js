@@ -206,7 +206,7 @@ test('a refused folder check names the problem in plain words without the folder
   await withReads({ stat: refused }, async () => {
     const tested = await post(`/storage-targets/${targetId}/test`), text = await tested.text();
     assert.equal(tested.status, 409);
-    assert.match(JSON.parse(text).error, /^DockNest cannot write to this folder\. Check its permissions/);
+    assert.match(JSON.parse(text).error, /^DockNest cannot write to this folder\. Make it writable by UID 1000, the user DockNest runs as, then select Test\.$/);
     assert.ok(!text.includes(locked) && !text.includes('EACCES: permission denied'));
     assert.equal((await (await get('/storage-targets')).json()).targets.find(target => target.id === targetId).folderState, 'unreachable');
   });
