@@ -1,5 +1,5 @@
 import unittest, tempfile, pathlib, tarfile, io, urllib.error, subprocess
-import json,zipfile
+import json,shutil,zipfile
 from export_zip import export_zip
 from unittest.mock import patch
 import helper_path
@@ -13,6 +13,8 @@ from helper import database_query
 from helper import create_staging_root, sync_directory, capture, foreign_flag, mark_flag
 from helper import ProbePolicyError, probe_policy_preflight
 from boot_recovery import recover_jobs
+
+GNU_TAR=bool(shutil.which('tar')) and b'GNU tar' in subprocess.run(['tar','--version'],capture_output=True).stdout
 
 class DatabaseSocketTests(unittest.TestCase):
     def test_container_socket_override_remains_private_and_default_config_is_preserved(self):
@@ -331,6 +333,100 @@ class StaticSiteTests(unittest.TestCase):
                 with self.assertRaises(ValueError):static_preflight({**cfg,'containers':['app']})
                 with patch('helper.nginx_sites',return_value=[]):
                     with self.assertRaises(ValueError):static_preflight(cfg)
+
+    KEY_TEXT='FAKE-KEY-TEXT-FOR-TESTS'
+    def website(self,base):
+        root=base/'www'/'site';files={'index.html':'home','.htaccess':'deny','.well-known/security.txt':'contact','assets/.sshrc':'kept','assets/x.ssh/note':'kept','docs/ssh/guide.html':'kept'}
+        for name,text in files.items():(root/name).parent.mkdir(parents=True,exist_ok=True);(root/name).write_text(text)
+        return root,sorted(files)
+    def add_keys(self,root):
+        for name in ['.ssh/id_ed25519','assets/deep/.gnupg/private-keys-v1.d/a.key','docs/.ssh']:(root/name).parent.mkdir(parents=True,exist_ok=True);(root/name).write_text(self.KEY_TEXT)
+        return [helper.lexical(root)+'/'+name for name in ['.ssh','assets/deep/.gnupg','docs/.ssh']]
+    def static_host(self,root,events):
+        import os
+        source=lambda path,*_:{'path':os.path.abspath(path)}
+        return patch.multiple('helper',nginx_sites=lambda *_:[{'kind':'static','documentRoot':str(root)}],classify_source=source,mount_table=lambda *_:[],check_runtime_source=lambda *_:None,certificate_facts=lambda *_:[],proxy_routes=lambda *_:[],create_staging_root=lambda path:path.mkdir(parents=True),emit=lambda **event:events.append(event)),patch('helper.os.geteuid',return_value=0,create=True)
+    def static_config(self,root,base):
+        return {'kind':'static','documentRoot':str(root),'containers':[],'configFiles':[],'externalReferencesConfirmed':True,'exclusiveSourcesConfirmed':True,'stagingRoot':str(base/'staging')}
+    def capture_website(self,root,base,direct):
+        events=[];host,user=self.static_host(root,events);output=io.BytesIO()
+        with host,user:capture({'config':self.static_config(root,base),'job':'00000000-0000-4000-8000-00000000000%d'%direct},*([output] if direct else []))
+        result=events[-1]['result'];payload=base/('payload-%d.tar.gz'%direct);payload.write_bytes(output.getvalue() if direct else pathlib.Path(result['remotePath']).read_bytes())
+        return result['manifest'],payload
+
+    @unittest.skipUnless(GNU_TAR,'Needs GNU tar')
+    def test_key_folders_in_a_website_never_reach_the_package_or_its_zip(self):
+        for direct in (0,1):
+            with self.subTest('direct' if direct else 'staged'),tempfile.TemporaryDirectory() as d:
+                base=pathlib.Path(d).resolve();root,kept=self.website(base);left_out=self.add_keys(root)
+                manifest,payload=self.capture_website(root,base,direct)
+                with tarfile.open(payload) as package:
+                    archive=package.extractfile('static-files.tar').read();stored=json.load(package.extractfile('manifest.json'));guide=package.extractfile('restore-guide.md').read().decode()
+                (base/'static-files.tar').write_bytes(archive);restored=base/'restored';safe_extract(base/'static-files.tar',restored)
+                self.assertEqual(sorted(p.relative_to(restored/'site').as_posix() for p in (restored/'site').rglob('*') if p.is_file()),kept,'only .ssh and .gnupg entries are left out')
+                self.assertNotIn(self.KEY_TEXT.encode(),archive)
+                self.assertEqual(tree_digest(restored/'site'),manifest['staticFiles'],'the restore check passes for the files that were copied')
+                self.assertEqual([item['path'] for item in stored['protectedPaths']],left_out);self.assertEqual(manifest['protectedPaths'],stored['protectedPaths'])
+                self.assertIn('Key folders that were not copied',guide)
+                with tarfile.open(base/'zip-payload.tar.gz','w:gz') as package:
+                    for name,data in [('manifest.json',json.dumps({**stored,'documentRoot':'/var/www/site'}).encode()),('static-files.tar',archive)]:
+                        info=tarfile.TarInfo(name);info.size=len(data);package.addfile(info,io.BytesIO(data))
+                with open(base/'site.zip','wb') as output:export_zip(base/'zip-payload.tar.gz',output)
+                with zipfile.ZipFile(base/'site.zip') as z:
+                    self.assertFalse(any(self.KEY_TEXT.encode() in z.read(name) for name in z.namelist()))
+                    self.assertEqual(sorted(name[len('site-files/site/'):] for name in z.namelist() if name.startswith('site-files/site/') and not name.endswith('/')),kept)
+
+    @unittest.skipUnless(GNU_TAR,'Needs GNU tar')
+    def test_a_website_without_key_folders_keeps_its_package_and_a_changed_file_still_stops_the_capture(self):
+        for direct in (0,1):
+            with self.subTest('direct' if direct else 'staged'),tempfile.TemporaryDirectory() as d:
+                base=pathlib.Path(d).resolve();root,kept=self.website(base);manifest,payload=self.capture_website(root,base,direct)
+                self.assertNotIn('protectedPaths',manifest);self.assertEqual(manifest['staticFiles'],tree_digest(root));self.assertEqual(manifest['staticFiles']['files'],len(kept))
+                with tarfile.open(payload) as package:self.assertNotIn('Key folders',package.extractfile('restore-guide.md').read().decode())
+                shutil.rmtree(base/'staging');digests=[]
+                def changing(path,**options):
+                    digests.append(1)
+                    if len(digests)==3:(root/'.htaccess').write_text('changed')
+                    return tree_digest(path,**options)
+                with patch('helper.tree_digest',side_effect=changing),self.assertRaisesRegex(ValueError,'changed during'):self.capture_website(root,base,direct)
+
+    def test_a_backup_that_already_holds_a_key_folder_still_restores_and_verifies(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d).resolve();root,_=self.website(base);self.add_keys(root);unpacked=base/'unpacked';unpacked.mkdir()
+            with tarfile.open(unpacked/'static-files.tar','w') as tar:tar.add(root,'site')
+            manifest={'formatVersion':1,'kind':'static','containers':[],'configurationFiles':[],'documentRoot':str(root),'staticFiles':tree_digest(root)};events=[]
+            with patch.multiple('helper',owned_job_root=lambda _:base/'job',unpack_verified=lambda *_:(unpacked,manifest,True),emit=lambda **event:events.append(event)):helper.restore_copy({})
+            self.assertTrue(events[-1]['result']['filesVerified'])
+            self.assertEqual((base/'job'/'static-site'/'site'/'.ssh'/'id_ed25519').read_text(),self.KEY_TEXT)
+            self.assertNotEqual(tree_digest(root,guard=True),manifest['staticFiles'],'a restored copy is always compared in full')
+
+    def test_readiness_names_key_folders_in_a_website_that_are_not_copied(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d).resolve();root,_=self.website(base);events=[]
+            def key_check(cfg):
+                host,user=self.static_host(root,events)
+                with host,user,patch.multiple('helper',health=lambda *_:True,restore_check=lambda *_:None):result=readiness(cfg)
+                return result['ready'],next((item for item in result['checks'] if item['name']=='Key folders that are not copied'),None)
+            self.assertEqual(key_check(self.static_config(root,base)),(True,None))
+            left_out=self.add_keys(root);ready,check=key_check(self.static_config(root,base))
+            self.assertTrue(ready);self.assertEqual((check['ok'],check['required']),(False,False))
+            for path in left_out:self.assertIn(path,check['message'])
+            self.assertNotIn('mounted into',check['message']);self.assertNotIn(self.KEY_TEXT,check['message'])
+            self.assertEqual(key_check({**self.static_config(root,base),'exclusiveSourcesConfirmed':False}),(False,None))
+
+    @unittest.skipUnless(GNU_TAR and __import__('os').name=='posix','Uses real symbolic links and GNU tar')
+    def test_a_link_to_a_key_folder_is_refused_and_a_link_named_like_one_is_left_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d).resolve();root,_=self.website(base);self.add_keys(root);(root/'keys').symlink_to(root/'.ssh')
+            for direct in (0,1):
+                with self.assertRaisesRegex(ValueError,'contains a link'):self.capture_website(root,base,direct)
+            (root/'keys').unlink();shutil.rmtree(root/'.ssh');(base/'outside').mkdir();(base/'outside'/'id').write_text(self.KEY_TEXT);(root/'.ssh').symlink_to(base/'outside')
+            for direct in (0,1):
+                manifest,payload=self.capture_website(root,base,direct)
+                with tarfile.open(payload) as package:
+                    archive=package.extractfile('static-files.tar').read()
+                    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:self.assertNotIn('site/.ssh',tar.getnames())
+                self.assertNotIn(self.KEY_TEXT.encode(),archive);self.assertIn(helper.lexical(root)+'/.ssh',[item['path'] for item in manifest['protectedPaths']])
 
 class TemporaryMemoryTests(unittest.TestCase):
     def test_every_ram_folder_is_recreated_empty_with_its_options(self):

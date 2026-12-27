@@ -20,6 +20,11 @@ def hand_steps_guide(files):
     steps=''.join('- copy %s (config-%d.tar) from the backup to %s\n'%(posixpath.basename(path),index,path) for index,path in files)
     return '\n# Put back by hand\nThese configuration files live outside the app folders, where neither a move nor a restore writes. After restoring, put each one back yourself:\n'+steps
 
+STATIC_KEYS_GUIDE="""
+# Key folders that were not copied
+The .ssh and .gnupg entries listed in manifest.protectedPaths sit inside the website folder and hold SSH or GPG keys. DockNest never copies them; the restored website has no such entry. Recover them separately and never delete the real folders when putting restored files back.
+"""
+
 INCREMENTAL_GUIDE="""
 # Incremental backups (format v2)
 manifest.backupKind says whether this package is a full backup or an increment. manifest.chain names the chain, this

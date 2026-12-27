@@ -97,9 +97,11 @@ def protected_paths(containers,exclusions=None,limit=None):
             if not complete:unscanned.append(source)
             result+=[{'container':c.get('Name','').lstrip('/'),'source':source,'path':path} for path in found]
     return result,unscanned
+def protected_site_paths(root):
+    return [{'source':str(root),'path':path} for path in protected_subpaths(str(root))[0]]
 def protected_path_warning(items,unscanned=()):
     more=' and %d more'%(len(items)-20) if len(items)>20 else ''
-    text='Not copied: %s%s. These folders hold SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.'%('; '.join('%s (mounted into %s)'%(item['path'],item['container'] or 'a container') for item in items[:20]),more) if items else ''
+    text='Not copied: %s%s. These folders hold SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.'%('; '.join('%s (mounted into %s)'%(item['path'],item['container']) if item.get('container') else item['path'] for item in items[:20]),more) if items else ''
     if unscanned:text+=(' ' if text else '')+'Not fully scanned: %s. Backups leave out every .ssh and .gnupg folder in them anyway.'%'; '.join(unscanned[:20])
     return text
 MAINTENANCE_ROOTS=('/var/lib/docknest','/var/www','/srv','/usr/share/nginx')

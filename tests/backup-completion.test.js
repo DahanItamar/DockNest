@@ -119,3 +119,15 @@ test('key folders left out of a copied mount are named on the job result',async(
  assert.equal(many.match(/\/\.ssh/g).length,20);assert.match(many,/ and 5 more\./);
  assert.ok(protectedPathWarning([{path:'/x'.repeat(2000),container:'c'.repeat(500)}]).length<1000,'source-supplied names are bounded');
 });
+test('a finished backup names the mounts and key folders its package left out, for Docker apps and static websites',async t=>{
+ const original=transport.remote;t.after(()=>{transport.remote=original;});
+ let extra;
+ transport.remote=async(server,request)=>{const result=await original(server,request);return request.operation==='capture'?{...result,manifest:{...result.manifest,...extra}}:result;};
+ const warned=async(siteId,manifest)=>{extra=manifest;const row=db.prepare('SELECT status,details FROM jobs WHERE id=?').get((await run(siteId)).id);assert.equal(row.status,'completed',row.details);return JSON.parse(row.details).warnings;};
+ site('website-site','other-server',{kind:'static',documentRoot:'/var/www/example.com'});
+ assert.deepEqual(await warned('website-site',{kind:'static',documentRoot:'/var/www/example.com',staticFiles:{files:1,bytes:1,sha256:'a'.repeat(64)},protectedPaths:[{source:'/var/www/example.com',path:'/var/www/example.com/.ssh'}]}),
+  ['Not copied: /var/www/example.com/.ssh. These folders hold SSH or GPG keys, which DockNest never copies; recover them separately before using a restored copy.']);
+ const docker=await warned('done-site',{protectedMounts:[{container:'git',source:'/etc/ssh',destination:'/host-ssh'}],protectedPaths:[{container:'web',source:'/home/deploy',path:'/home/deploy/.ssh'}]});
+ assert.equal(docker.length,2);assert.match(docker[0],/^Not copied: \/etc\/ssh \(mounted into git\)\./);assert.match(docker[1],/^Not copied: \/home\/deploy\/\.ssh \(mounted into web\)\./);
+ assert.equal(await warned('done-site',{}),undefined);
+});

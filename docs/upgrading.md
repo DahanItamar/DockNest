@@ -307,6 +307,18 @@ out of the backup; the rest of the mount is copied as before. Names that only co
 - A bind mount of a `.gnupg` folder itself is now a protected mount, like a `.ssh` mount: it is not copied, and a
   move refuses the app.
 
+### Key folders inside static websites (after 3.0.12)
+
+Up to 3.0.12, an entry named `.ssh` or `.gnupg` inside the folder of a static website was copied into its backups, and
+so into their ZIP downloads, which are not encrypted. From the next release it is left out like in a copied bind mount;
+everything else, such as `.htaccess` and `.well-known`, is still copied. Nothing needs doing to keep backups running,
+and the job result and the readiness check name each entry that was left out.
+
+- Older backups are not changed. They still hold the folder, and they still restore, pass restore tests and download.
+- If **Check readiness** names such a folder, treat its keys as copied: anyone who can restore or download an older
+  backup can read them. Replace the keys, and delete the older backups and ZIP downloads that you no longer need.
+- A restored or moved website has no such folder. Recover the keys separately.
+
 ## Restored files never keep setuid or setgid (2.12.1)
 
 Restores, restore tests and moves clear the setuid and setgid bits on every restored file and remove file
