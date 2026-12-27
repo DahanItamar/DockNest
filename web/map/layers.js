@@ -1,4 +1,5 @@
 import {age} from '../age.js';
+import {appProblems} from './attention.js';
 
 export const LAYERS=[['apps','Apps'],['backups','Backups'],['domains','Domains'],['alerts','Alerts']];
 export const NOTES={
@@ -39,10 +40,8 @@ export const layerInputs=(layer,{storage,backupOf,links,alerts,domains})=>({
  domains:layer==='domains'?domains:[],
 });
 
-export function backupLine(layer,{locked,failed,capturedAt}){
- if(locked)return {text:'Needs recovery',warn:true};
- if(layer!=='backups')return null;
- if(failed)return {text:'Last backup failed',warn:true};
- const when=capturedAt?age(capturedAt):'';
- return when?{text:'Backed up '+when,warn:false}:{text:'Not backed up yet',warn:false};
+export function backupLine(layer,facts){
+ const when=facts.capturedAt?age(facts.capturedAt):'',[problem]=appProblems({...facts,connected:true,never:!when});
+ if(problem)return {text:problem,warn:true};
+ return layer==='backups'?{text:'Backed up '+when,warn:false}:null;
 }

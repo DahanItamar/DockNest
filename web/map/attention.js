@@ -1,7 +1,7 @@
 export const serverReason=server=>server.status&&server.status!=='connected'&&server.status!=='unchecked'?'Needs attention':'';
-export const appProblems=({connected,locked,failed})=>[!connected&&'Not connected',locked?'Needs recovery':failed&&'Last backup failed'].filter(Boolean);
+export const appProblems=({connected,locked,failed,checkFailed,never,testFailed})=>[!connected&&'Not connected',locked?'Needs recovery':failed&&'Last backup failed',checkFailed&&'Backup check failed',never&&'Not backed up yet',testFailed&&'Restore test failed'].filter(Boolean);
 export const appReasons=facts=>[...appProblems(facts),facts.reviewDue&&'Needs review',facts.key==='red'&&'A key is missing from the last backup'].filter(Boolean);
-export const appFacts=(site,{connected,state,key})=>({connected,locked:!!state?.locked,failed:state?.failedBackupJob?.status==='failed',reviewDue:!!site.reviewDue,key});
+export const appFacts=(site,{connected,state,key})=>({connected,locked:!!state?.locked,failed:state?.failedBackupJob?.status==='failed',checkFailed:state?.lastBackup?.integrity==='failed',never:!state?.lastBackup,testFailed:!!site.restoreTestFailed,reviewDue:!!site.reviewDue,key});
 export const storageReason=target=>target.needsReconnect?'Needs sign-in':target.lastTestFailedAt?'Last test failed':target.status&&target.status!=='connected'&&target.status!=='unchecked'?'Needs attention':'';
 export const domainReason=status=>status==='failed'?'Failed':status==='needs-review'?'Needs review':'';
 export const alertReason=node=>node.needsConnection?'Needs a connection':node.lastSend==='failed'?'Last message failed':'';

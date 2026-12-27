@@ -98,3 +98,25 @@ test('the summary needs a session and refuses API tokens like every other non-au
   assert.equal(body.code, 'TOKEN_SCOPE');
   assert.ok(!JSON.stringify(body).includes(passed.siteId));
 });
+
+test('the app state marks an app whose newest finished restore test failed, for every role', async () => {
+  const history = (name, ...results) => {
+    const made = site(name);
+    results.forEach((result, index) => restoreTest(made, result === 'running' ? { at: 100 + index * 10, startedAt: iso(100 + index * 10), step: 'restore_copy' } : { at: 100 + index * 10, result, cleanup: 'done' }));
+    return made.siteId;
+  };
+  const expected = new Map([
+    [history('untested'), false],
+    [history('broke', 'passed', 'failed'), true],
+    [history('mended', 'failed', 'passed'), false],
+    [history('broke-then-cancelled', 'failed', 'cancelled'), true],
+    [history('broke-then-could-not-run', 'failed', 'couldnt_run'), true],
+    [history('only-cancelled', 'cancelled', 'couldnt_run'), false],
+  ]);
+  db.prepare("UPDATE restore_tests SET result='cancelled',cleanup='done',finished_at=? WHERE result IS NULL").run(iso(90));
+  expected.set(history('broke-then-running', 'failed', 'running'), true);
+  for (const call of [admin, operator]) {
+    const { sites } = await (await call('/state')).json();
+    for (const [siteId, failed] of expected) assert.equal(sites.find(x => x.id === siteId).restoreTestFailed === true, failed, sites.find(x => x.id === siteId).name);
+  }
+});

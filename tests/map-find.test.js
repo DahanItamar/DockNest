@@ -129,7 +129,7 @@ test('the attention list uses the rules of the badges', () => {
   const server = { id: 's', name: 'server-a', status: 'error' }, sites = [
     { id: 'ok', name: 'ok' }, { id: 'lost', name: 'lost' }, { id: 'locked', name: 'locked' }, { id: 'review', name: 'review', reviewDue: true }, { id: 'keys', name: 'keys' },
   ];
-  const facts = site => appFacts(site, { connected: site.id !== 'lost', key: site.id === 'keys' ? 'red' : 'amber', state: site.id === 'locked' ? { locked: true, failedBackupJob: { status: 'failed' } } : {} });
+  const facts = site => appFacts(site, { connected: site.id !== 'lost', key: site.id === 'keys' ? 'red' : 'amber', state: { lastBackup: { integrity: 'passed' }, ...(site.id === 'locked' ? { locked: true, failedBackupJob: { status: 'failed' } } : {}) } });
   const list = attentionList({
     groups: [{ server, sites }], appFacts: facts,
     storage: [{ id: 'drive', name: 'Drive', needsReconnect: true, lastTestFailedAt: '2026-01-01', status: 'needs_reconnect' }, { id: 'fine', name: 'Fine', status: 'connected' }, { id: 'new', name: 'New', status: 'unchecked' }],
@@ -154,5 +154,5 @@ test('a locked app and a failed app stay listed behind more than 1,000 newer bac
   db.exec('COMMIT');
   const states = Object.fromEntries(appBackupStates().map(state => [state.siteId, state]));
   const list = attentionList({ groups: [{ server: null, sites: [locked, failed, busy] }], appFacts: site => appFacts(site, { connected: true, state: states[site.id] }), domainStatus: () => '' });
-  assert.deepEqual(list.map(item => [item.name, item.reasons]), [['locked', ['Needs recovery']], ['failed', ['Last backup failed']]]);
+  assert.deepEqual(list.map(item => [item.name, item.reasons]), [['locked', ['Needs recovery', 'Not backed up yet']], ['failed', ['Last backup failed', 'Not backed up yet']]]);
 });

@@ -897,7 +897,7 @@ async function layoutFlow(scheme){
 async function quietAppsFlow(scheme){
  const daysAgo=days=>new Date(Date.now()-days*864e5).toISOString(),blank={lastBackup:null,lastGoodBackup:null,hasCheckedBackup:false,locked:false,failedBackupJob:null,attentionJob:null};
  const last=(days,targetId)=>({id:'old-'+days,capturedAt:daysAgo(days),size:412*1024**2,targetId});
- const appState={...state,policies:[],jobs:[],backups:[],backupStates:{'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}},'3':{...blank,lastBackup:last(4,'t1'),locked:true,failedBackupJob:{id:'job-locked',status:'recovery_required',createdAt:daysAgo(4)}}}};
+ const appState={...state,sites:state.sites.map(site=>site.id===SHOP?{...site,restoreTestFailed:true}:site),policies:[],jobs:[],backups:[],backupStates:{[SHOP]:{...blank,lastBackup:last(2,null),hasCheckedBackup:true},'2':{...blank,lastBackup:last(3,'t1'),hasCheckedBackup:true},'4':{...blank,lastBackup:last(9,'t2'),failedBackupJob:{id:'job-old',status:'failed',createdAt:daysAgo(2)}},'3':{...blank,lastBackup:last(4,'t1'),locked:true,failedBackupJob:{id:'job-locked',status:'recovery_required',createdAt:daysAgo(4)}}}};
  const [vault,signedOut]=targets.targets;vault.lastTestFailedAt=daysAgo(3);Object.assign(signedOut,{needsReconnect:true,lastTestFailedAt:daysAgo(3)});
  try{
   for(const width of [1280,390]){
@@ -908,6 +908,12 @@ async function quietAppsFlow(scheme){
     await pick(page,layer);
     assert.match(await app(long).innerText(),/Needs recovery/,layer+': an app that waits for a recovery check needs attention');
     if(desktop){assert.equal(await app(long).locator('.map-badge.warn').count(),1);assert.match(await app(long).getAttribute('aria-label'),/Needs recovery/);}
+    for(const [name,words] of [['shop.example.com','Restore test failed'],['wiki.example.com','Not backed up yet']]){
+     assert.ok((await app(name).innerText()).includes(words),layer+': '+name+' says '+words);
+     if(desktop){assert.equal(await app(name).locator('.map-badge.warn').count(),1,name+' has no green check');assert.ok((await app(name).getAttribute('aria-label')).includes(words));}
+     else assert.ok((await app(name).getByRole('button').first().getAttribute('aria-label')).includes(words));
+    }
+    if(desktop)assert.equal(await app('blog.example.com').locator('.map-badge.ok').count(),1,'a healthy app keeps its green check');
    }
    assert.match(await storage('nas-backup').innerText(),/Last test failed/);
    assert.match(await (desktop?storage('nas-backup'):storage('nas-backup').getByRole('button')).getAttribute('aria-label'),/The last test failed/);
@@ -919,7 +925,7 @@ async function quietAppsFlow(scheme){
    assert.match(await app('wiki.example.com').innerText(),/Not backed up yet/);
    await shot(page,scheme,width+'-quiet-apps');
    if(desktop){
-    assert.equal(await page.locator('.map-lines path.backup').count(),3,'the apps are drawn to the storage that holds their last backup');
+    assert.equal(await page.locator('.map-lines path.backup').count(),4,'the apps are drawn to the storage that holds their last backup');
     await openMore(page);
     const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
     for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);

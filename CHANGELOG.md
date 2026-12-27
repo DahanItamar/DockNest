@@ -21,6 +21,7 @@ All notable changes to DockNest are documented here. The format follows [Keep a 
 - The calendar no longer shows the previous month's days, notes or error for a moment after you change the month.
 - Restoring a rootless app that mounts a single file no longer fails with "A restore folder cannot be a link or missing".
 - When several mounts share one path on a server, DockNest judges a folder by the one that is visible.
+- The Map showed a green check on an app that had never been backed up, or whose last restore test had failed. Such an app now shows a warning with the reason, as does one whose newest backup failed its check, and it counts under **Need attention**.
 - A move is refused when the app leaves out data that a restore needs, because the move cannot copy it. Before, the new copy could start without that data.
 - The search for keys no longer opens network folders or folders you left out of backups.
 - A selected search box or form field now shows one focus outline instead of two overlapping ones, on the Maintenance page and in the filter bar of the list pages. On the Maintenance page you can now also see which accent color or design preview has the keyboard focus.

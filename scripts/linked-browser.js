@@ -159,9 +159,10 @@ async function phone(open, options, fits) {
   const {context, page} = await start(open, linkedState(), {...options, width: 390, height: 844});
   await page.locator('.map-list').waitFor();
   const item = name => page.locator('.map-list li').filter({has: page.locator('.map-name', {hasText: new RegExp(`^${name}$`)})});
-  assert.equal((await item('Demo Shop').locator('.lk-line').textContent()).trim(), 'Linked to Ledger and Wiki');
-  assert.equal((await item('Ledger').locator('.lk-line').textContent()).trim(), 'Linked to Wiki and Demo Shop');
-  assert.equal(await item('Media').locator('.lk-line').count(), 0, 'no caption without links');
+  assert.equal((await item('Demo Shop').locator('.lk-line:not(.warn)').textContent()).trim(), 'Linked to Ledger and Wiki');
+  assert.equal((await item('Ledger').locator('.lk-line:not(.warn)').textContent()).trim(), 'Linked to Wiki and Demo Shop');
+  assert.equal(await item('Media').locator('.lk-line:not(.warn)').count(), 0, 'no caption without links');
+  assert.equal((await item('Media').locator('.lk-line.warn').textContent()).trim(), 'Not backed up yet');
   await fits(page, 'phone linked list');
   await item('Ledger').getByRole('button', {name: 'Details'}).click();
   const sheet = page.getByRole('dialog');
