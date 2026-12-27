@@ -23,7 +23,7 @@ export function AdminSetup({api,Field,status,onAuth,onExit}) {
  return <AuthLayout><h2 className="lg-title">{enrollment?'Connect your authenticator':setupRequired?'Set up DockNest':'Resume administrator setup'}</h2><p className="lg-sub">{enrollment?'Scan the QR code, save your recovery codes, then confirm your authenticator.':'Create the first administrator using the private setup token from your deployment server.'}</p><form className="lg-form" onSubmit={submit}>
   {!enrollment?<>
    {setupRequired&&<><AuthField label="Administrator name" name="name" required maxLength={100}/><AuthField label="Administrator email" name="email" type="email" required maxLength={254}/></>}
-   <PasswordField label="Setup token" name="setupToken" autoComplete="off" required help="Available only in /opt/docknest/data/setup.token on the deployment server. Never share it in chat."/>
+   <PasswordField label="Setup token" name="setupToken" autoComplete="off" required help="Available only in data/setup.token in the DockNest folder on the server. Never share it in chat."/>
    <PasswordField label="System password" name="password" autoComplete="new-password" minLength={setupRequired?12:undefined} maxLength={setupRequired?128:undefined} help={setupRequired?'12 to 128 characters. Use a passphrase.':undefined} required/>
    <PasswordField label="Confirm system password" name="confirmPassword" autoComplete="new-password" minLength={setupRequired?12:undefined} maxLength={setupRequired?128:undefined} required error={error==='Passwords do not match.'}/>
   </>:<>

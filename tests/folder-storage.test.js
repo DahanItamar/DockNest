@@ -46,6 +46,26 @@ test('only a folder inside DOCKNEST_LOCAL_STORAGE, outside the data folder, is a
   await rm(link, { recursive: true, force: true });
 });
 
+test('a refused folder says what to do on the server for each cause', async () => {
+  const gone = error => error.publicCode === 'folder_missing' && error.message === 'That folder does not exist inside DockNest. Mount it in compose.override.yaml and run docker compose up -d when no job is running.';
+  const saved = { realpath: folder.folderReads.realpath, access: folder.folderReads.access };
+  const refuse = code => async () => { throw Object.assign(new Error(code), { code }); };
+  try {
+    for (const code of ['EACCES', 'EPERM']) {
+      folder.folderReads.realpath = refuse(code);
+      await assert.rejects(folder.checkFolder(disk), { publicCode: 'folder_readonly', message: 'DockNest cannot open that folder. Make it and the folders above it readable by UID 1000, the user DockNest runs as.' });
+    }
+    folder.folderReads.realpath = saved.realpath;
+    for (const code of ['EACCES', 'EPERM']) {
+      folder.folderReads.access = refuse(code);
+      await assert.rejects(folder.checkFolder(disk), { publicCode: 'folder_readonly', message: 'DockNest cannot write to that folder. Make it writable by UID 1000, the user DockNest runs as.' });
+    }
+    folder.folderReads.access = refuse('EROFS');
+    await assert.rejects(folder.checkFolder(disk), { publicCode: 'folder_readonly', message: 'That folder is mounted read-only. Mount it with write access and run docker compose up -d when no job is running.' });
+  } finally { Object.assign(folder.folderReads, saved); }
+  await assert.rejects(folder.checkFolder(join(usb, 'missing')), gone);
+});
+
 test('the destination is created through the API; a folder on the same disk as DockNest needs an explicit yes', async () => {
   assert.equal((await post('/storage-targets/local/connect', { name: 'USB', path: disk, root: 'docknest' }, operator)).status, 403);
   const first = await post('/storage-targets/local/connect', { name: 'USB', path: disk, root: 'docknest' });

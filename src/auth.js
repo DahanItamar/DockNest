@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { db, id, audit, transaction } from './db.js';
 import { config } from './config.js';
 import { seal, open, passwordHash, passwordVerify, digest, base32, verifyTotp } from './crypto.js';
+import { SYSTEM_PASSWORD_MIN, SYSTEM_PASSWORD_MAX } from '../shared/password-limits.js';
 
 export const auth = Router();
 export const securityPolicy = Object.freeze({ idleMinutes:30, absoluteHours:8, invitationMinutes:15, recentAuthMinutes:5 });
@@ -19,7 +20,7 @@ const ENROLLMENT_CHALLENGE_MS=30*60_000;
 export const opaque = () => randomBytes(32).toString('base64url');
 const tokenSchema=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const passwordSchema=z.string().min(1).max(256);
-export const newPasswordSchema=z.string().min(12,'Choose a system password of 12 to 128 characters.').max(128,'Choose a system password of 12 to 128 characters.');
+export const newPasswordSchema=z.string().min(SYSTEM_PASSWORD_MIN,'Choose a system password of 12 to 128 characters.').max(SYSTEM_PASSWORD_MAX,'Choose a system password of 12 to 128 characters.');
 const cookieOptions={httpOnly:true,secure:config.secureCookies,sameSite:'strict',path:'/',maxAge:ABSOLUTE_MS};
 const dummyHash=passwordHash('unavailable-credential-timing-protection');
 const userView=user=>({id:user.id,name:user.name||user.email,email:user.email,role:user.role});
@@ -131,7 +132,7 @@ function expectedSetupToken(){
  let token,reason='empty';
  try{token=fs.readFileSync(config.setupTokenFile,'utf8').trim();}catch(error){reason=error.code||'unreadable';}
  if(token)return token;
- throw Object.assign(new Error('DockNest cannot read the setup token at '+config.setupTokenFile+' ('+reason+'). On the host, check that data/setup.token exists, is not empty and belongs to the api container user: sudo chown 1000:1000 data/setup.token'),{status:503,publicCode:'SETUP_TOKEN_UNAVAILABLE'});
+ throw Object.assign(new Error('DockNest cannot read the setup token at '+config.setupTokenFile+' ('+reason+'). On the host, check that data/setup.token exists, is not empty and can be read by UID 1000. Run setup and upgrades as root or as the user with UID 1000. For a root install: sudo chown 1000:1000 data/master.key data/setup.token'),{status:503,publicCode:'SETUP_TOKEN_UNAVAILABLE'});
 }
 function validSetupToken(provided){
  const expected=expectedSetupToken();
