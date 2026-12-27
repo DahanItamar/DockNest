@@ -137,7 +137,7 @@ test('the attention list uses the rules of the badges', () => {
     alerts: [{ id: 'n', name: 'Chat', needsConnection: true }, { id: 'm', name: 'Mail', lastSend: 'ok' }],
   });
   assert.deepEqual(list.map(item => [item.id, item.reasons]), [['s', ['Needs attention']], ['lost', ['Not connected']], ['locked', ['Needs recovery']], ['review', ['Needs review']], ['keys', ['A key is missing from the last backup']], ['drive', ['Needs sign-in']], ['bad.example.invalid', ['Failed']], ['n', ['Needs a connection']]]);
-  assert.deepEqual(list.filter(item => item.type === 'app').map(item => item.id).filter(name => appProblems(facts({ id: name })).length), ['lost', 'locked']);
+  assert.deepEqual(list.filter(item => item.type === 'app').map(item => item.id).filter(name => appProblems(facts({ id: name })).length), ['lost', 'locked', 'keys']);
   assert.equal(serverReason({ status: 'unchecked' }), '');
   assert.equal(storageReason({ lastTestFailedAt: '2026-01-01', status: 'connected' }), 'Last test failed');
 });

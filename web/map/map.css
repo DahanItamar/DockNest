@@ -125,6 +125,7 @@
 .map-root .map-db .map-label{width:120px}
 .map-root .map-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-weight:500;color:var(--heading)}
 .map-root .map-label .map-caption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-root .map-label .map-caption.warn{white-space:normal;overflow-wrap:anywhere}
 .map-root .map-caption.warn{color:var(--warning)}
 .map-root .map-caption.bad{color:var(--error)}
 .map-root .map-badge{position:absolute;top:-8px;right:-8px;box-sizing:content-box;padding:1px;border-radius:50%;background:var(--surface);color:var(--text-muted)}

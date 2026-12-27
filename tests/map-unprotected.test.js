@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appFacts,appProblems,appReasons,attentionList} from '../web/map/attention.js';
+import {appFacts,appProblems,attentionList} from '../web/map/attention.js';
 import {backupLine} from '../web/map/layers.js';
 
 const at=new Date(Date.now()-2*3600000).toISOString();
@@ -29,7 +29,7 @@ test('a failed restore test and a newest backup that failed its check are proble
 test('several problems are listed strongest first and none is dropped',()=>{
  assert.deepEqual(problems({...none,failedBackupJob:failedJob},{restoreTestFailed:true}),['Last backup failed','Not backed up yet','Restore test failed']);
  assert.deepEqual(problems({...none,locked:true,failedBackupJob:failedJob},{},false),['Not connected','Needs recovery','Not backed up yet']);
- assert.deepEqual(appReasons(facts(none,{reviewDue:true})),['Not backed up yet','Needs review']);
+ assert.deepEqual(problems(none,{reviewDue:true}),['Not backed up yet','Needs review']);
 });
 
 test('every layer says the strongest problem, and only the Backups layer says when the app was backed up',()=>{
@@ -46,4 +46,32 @@ test('the apps that need attention include the unprotected ones',()=>{
  const sites=[{id:'ok',name:'ok'},{id:'never',name:'never'},{id:'tested',name:'tested',restoreTestFailed:true}];
  const list=attentionList({groups:[{server:null,sites}],domainStatus:()=>'',appFacts:site=>appFacts(site,{connected:true,state:site.id==='never'?none:good,key:'amber'})});
  assert.deepEqual(list.map(item=>[item.id,item.reasons]),[['never',['Not backed up yet']],['tested',['Restore test failed']]]);
+});
+
+const keyed=(state,key,codes,site={})=>appProblems(appFacts({id:'a',...site,keys:{keys:codes.map(reasonCode=>({status:'missing',reasonCode}))}},{connected:true,state,key}));
+const damaged={...good,lastBackup:{...good.lastBackup,integrity:'failed'}};
+
+test('a missing key ranks above every backup problem, and a review reminder comes last',()=>{
+ assert.deepEqual(keyed({...damaged,failedBackupJob:failedJob},'red',['not-included'],{restoreTestFailed:true,reviewDue:true}),['A key is missing from the last backup','Last backup failed','Backup check failed','Restore test failed','Needs review']);
+ assert.deepEqual(keyed({...good,locked:true},'red',['older']),['Needs recovery','A key is missing from the last backup']);
+ assert.deepEqual(keyed(good,'amber',[]),[]);
+});
+
+test('an app with no usable backup is not also told that a key is missing from it',()=>{
+ assert.deepEqual(keyed(none,'red',['no-backup']),['Not backed up yet']);
+ assert.deepEqual(keyed(damaged,'red',['no-backup']),['Backup check failed']);
+ assert.deepEqual(keyed(good,'red',['no-backup']),['A key is missing from the last backup']);
+});
+
+test('every reason that lists an app under Need attention also marks it, in words',()=>{
+ const flags=['locked','failed','checkFailed','never','testFailed','reviewDue'];
+ for(let mask=0;mask<2**(flags.length+2);mask++){
+  const set=Object.fromEntries(flags.map((name,bit)=>[name,!!(mask>>bit&1)]));
+  const facts={...set,connected:!(mask>>flags.length&1),key:mask>>(flags.length+1)&1?'red':'green'};
+  const listed=attentionList({groups:[{server:null,sites:[{id:'a',name:'a'}]}],domainStatus:()=>'',appFacts:()=>facts});
+  assert.equal(listed.length>0,appProblems(facts).length>0);
+  if(!listed.length)continue;
+  const words=backupLine('apps',{...facts,capturedAt:facts.never?undefined:at});
+  assert.ok(!facts.connected||words?.warn||facts.reviewDue,JSON.stringify(facts));
+ }
 });

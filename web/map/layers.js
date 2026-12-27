@@ -41,7 +41,7 @@ export const layerInputs=(layer,{storage,backupOf,links,alerts,domains})=>({
 });
 
 export function backupLine(layer,facts){
- const when=facts.capturedAt?age(facts.capturedAt):'',[problem]=appProblems({...facts,connected:true,never:!when});
+ const when=facts.capturedAt?age(facts.capturedAt):'',[problem]=appProblems({...facts,connected:true,reviewDue:false,never:!when});
  if(problem)return {text:problem,warn:true};
  return layer==='backups'?{text:'Backed up '+when,warn:false}:null;
 }

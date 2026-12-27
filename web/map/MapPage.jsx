@@ -42,7 +42,7 @@ import {GroupFrames,CollapsedGroup,GroupFilter,SelectionBar,GroupDialog,GroupFie
 import {siteGroupOf,cleanGroups,cleanView,loadView,saveView,toggleCollapsed,showsSite,listRows,collapseSites,isCollapsedId,groupIdOf,createGroupsClient,ALL,NONE,MAX_GROUPS} from './map-groups.js';
 import {AppNote} from '../notes/AppNote.jsx';
 import './map.css';
-import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList} from './attention.js';
+import {serverReason,appProblems,appFacts,storageReason,domainReason,alertReason,attentionList,KEY_MISSING} from './attention.js';
 import {peekFor,openPeek,changesView,movedPeek,detailsPeek,ownChoice,peekedLayer,peekedView,peekSentences,peekLine,peekReturn,nodeKey} from './peek.js';
 import {buildIndex,slashOpens} from './find/find-model.js';
 import {DownPanel,DownEntry} from './down/DownPanel.jsx';
@@ -698,7 +698,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
 
  const lastBackup=s=>backupStates[s.id]?.lastBackup,backupFailed=s=>backupStates[s.id]?.failedBackupJob?.status==='failed',locked=s=>!!backupStates[s?.id]?.locked,lockNote=id=>`${short(byId.sites[id]?.name)} needs recovery. ${RECOVERY_FIRST}`;
  const factsFor=s=>appFacts(s,{connected:!!byId.servers[s.serverId]&&unconnected?.siteId!==s.id,state:backupStates[s.id],key:keyState(s)});
- const siteWarn=s=>appProblems(factsFor(s)).length>0,protectionOf=s=>appProblems(factsFor(s)).filter(p=>p!=='Not connected');
+ const siteWarn=s=>appProblems(factsFor(s)).length>0,warningsOf=s=>appProblems(factsFor(s)).filter(p=>p!=='Not connected'),protectionOf=s=>warningsOf(s).filter(p=>p!=='Needs review');
  const when=v=>{const d=new Date(v);if(isNaN(d))return '';const day=new Date(d).setHours(0,0,0,0),today=new Date().setHours(0,0,0,0),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return day===today?'Today '+time:day===today-864e5?'Yesterday '+time:formatDate(v,{shortTime:true})};
  const tool=(label,pkg,v,server)=>{
   if(v===undefined)return null;
@@ -713,9 +713,9 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
   if(panel.kind==='add-server'&&byId.servers[panel.id])return <AddServerPanel key={panel.id} onDragItem={canMove?i=>{dragItem.current={...i,serverId:panel.id}}:undefined} server={byId.servers[panel.id]} sites={sites} api={api} narrow={narrow} onClose={close} onPick={c=>{closePanel(false);onAddSite?.(panel.id,c.name)}} onNewSite={canMove?e=>{closePanel(false);setFlow({kind:'launch',serverId:panel.id})}:undefined}/>;
   if(panel.kind==='site'&&byId.sites[panel.id]){
    const s=byId.sites[panel.id],home=byId.servers[s.serverId],dbs=databasesOf(s),doms=domainsOf(s),lb=lastBackup(s),target=byId.storage[backupOf[s.id]],failed=backupFailed(s),pol=(policies||[]).find(x=>x.siteId===s.id),ports=Array.isArray(s.config?.ports)?s.config.ports.map(String):[],sched=pol?.enabled?(pol.zoneUnknown?'Paused: time zone unknown':pol.nextRun?'Next run '+when(pol.nextRun):'On a schedule'):'No schedule';
-   const appRows=appDomainRows(s),warnings=protectionOf(s);
+   const appRows=appDomainRows(s),warnings=warningsOf(s);
    const cs=Array.isArray(s.config?.containers)?s.config.containers:[],names=cs.length&&cs.every(x=>typeof x==='string')?cs.join(', '):cs.length?String(cs.length):'';
-   return <SidePanel narrow={narrow} labelId="map-panel-title" title={s.name} icon={<SiteIcon site={s} size={20}/>} sub={warnings.length?<div className="map-problems">{warnings.map(w=><StatusLabel key={w} state={w==='Needs recovery'||w==='Not backed up yet'?'needs-review':'failed'}>{w}</StatusLabel>)}{lb&&warnings.join()==='Restore test failed'&&<span className="map-caption">Backed up {when(lb.capturedAt)}</span>}</div>:<StatusLabel state="success">{'Backed up '+when(lb?.capturedAt)}</StatusLabel>} onClose={close} footer={<>{locked(s)?<span className="link-row"><button type="button" className="link-action" onClick={recoveryOf(s.id)}>Review recovery</button></span>:((canMove&&home)||(canMove&&onSafeEdit&&s.config?.kind!=='static'))&&<span className="link-row">{canMove&&home&&<button type="button" className="link-action" onClick={e=>moveTo(s.id,opener.current||e.currentTarget)}>Move to{'…'}</button>}{canMove&&onSafeEdit&&s.config?.kind!=='static'&&<button type="button" className="link-action" onClick={()=>onSafeEdit(s)}>Edit</button>}</span>}<button type="button" className="primary" onClick={()=>onOpenSite?.(s)}>Open app</button></>}>
+   return <SidePanel narrow={narrow} labelId="map-panel-title" title={s.name} icon={<SiteIcon site={s} size={20}/>} sub={warnings.length?<div className="map-problems">{warnings.map(w=><StatusLabel key={w} state={['Needs recovery','Not backed up yet','Needs review'].includes(w)?'needs-review':'failed'}>{w}</StatusLabel>)}{lb&&!locked(s)&&!failed&&!warnings.includes('Backup check failed')&&<span className="map-caption">Backed up {when(lb.capturedAt)}</span>}</div>:<StatusLabel state="success">{'Backed up '+when(lb?.capturedAt)}</StatusLabel>} onClose={close} footer={<>{locked(s)?<span className="link-row"><button type="button" className="link-action" onClick={recoveryOf(s.id)}>Review recovery</button></span>:((canMove&&home)||(canMove&&onSafeEdit&&s.config?.kind!=='static'))&&<span className="link-row">{canMove&&home&&<button type="button" className="link-action" onClick={e=>moveTo(s.id,opener.current||e.currentTarget)}>Move to{'…'}</button>}{canMove&&onSafeEdit&&s.config?.kind!=='static'&&<button type="button" className="link-action" onClick={()=>onSafeEdit(s)}>Edit</button>}</span>}<button type="button" className="primary" onClick={()=>onOpenSite?.(s)}>Open app</button></>}>
     {locked(s)&&<p>{RECOVERY_FIRST} Until then, this app cannot be moved or changed.</p>}
     {canMove&&offerOpen(s.launch)&&<LaunchOffer launch={s.launch} onRemove={locked(s)?undefined:e=>{const el=e.currentTarget;keepNote(()=>{opener.current=el;setPanel(null);setFlow({kind:'remove-launch',siteId:s.id})})}}/>}
     {s.recovery&&<section className="map-sec"><h3 className="map-group-title">Recovery</h3><RecoveryLine recovery={s.recovery}/><RecoveryBar phases={s.recovery.phases}/>{s.recovery.mayBeLow&&<MayBeLow/>}</section>}
@@ -858,7 +858,7 @@ export function MapPage({focus,onFocused,servers=[],sites=[],backups=[],policies
    <SiteIcon site={s} size={32}/>
    <Padlock state={keyState(s)}/>
    {warn?<IconAlertTriangle className="map-badge warn" size={16} stroke={2} aria-hidden="true"/>:<IconCircleCheck className="map-badge ok" size={16} stroke={2} aria-hidden="true"/>}
-   <span className="map-label"><b className="map-name" dir="auto">{s.name}</b><span className={'map-caption'+(lost||bw?.warn?' warn':'')}>{lost||!home?'Not connected':bw?bw.text:siteFacts(s)}</span>{s.reviewDue&&<span className="map-caption map-review-flag"><IconAlertTriangle size={12} stroke={2} aria-hidden="true"/>Needs review</span>}</span>
+   <span className="map-label"><b className="map-name" dir="auto">{s.name}</b><span className={'map-caption'+(lost||bw?.warn?' warn':'')}>{lost||!home?'Not connected':bw?bw.text:siteFacts(s)}</span>{s.reviewDue&&(lost||!home||bw?.text!==KEY_MISSING)&&<span className="map-caption map-review-flag"><IconAlertTriangle size={12} stroke={2} aria-hidden="true"/>Needs review</span>}</span>
   </article>;
  };
  return <section className="map-root" aria-label="Infrastructure map">

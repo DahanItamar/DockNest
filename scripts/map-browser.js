@@ -955,6 +955,45 @@ async function quietAppsFlow(scheme){
   }
  }finally{delete vault.lastTestFailedAt;delete signedOut.lastTestFailedAt;delete signedOut.needsReconnect;}
 }
+async function attentionRuleFlow(scheme){
+ resetAlerts(false);
+ const good={...state.sites[1],config:{containers:[1]}},passed={id:'b',capturedAt:new Date().toISOString(),size:1,targetId:null,integrity:'passed'},base={lastBackup:passed,hasCheckedBackup:true,locked:false,failedBackupJob:null,attentionJob:null};
+ const keys={state:'red',keys:[{ruleId:'r',app:null,name:'APP_KEY',location:'env:web',fingerprint:'0a1b2c3d',status:'missing',reasonCode:'not-included',reason:'The file is not one of the files this app backs up.'}],changed:[],knownGood:null};
+ const damaged={...base,lastBackup:{...passed,integrity:'failed'}},failedJob={id:'job-f',status:'failed',createdAt:new Date().toISOString()};
+ const cases=[['never',{},{...base,lastBackup:null,hasCheckedBackup:false},'Not backed up yet'],['failing',{},{...base,failedBackupJob:failedJob},'Last backup failed'],['damaged',{},damaged,'Backup check failed'],['tested',{restoreTestFailed:true},base,'Restore test failed'],['keyless',{keys},base,'A key is missing from the last backup'],['review',{reviewDue:true},base,'Needs review'],['locked',{},{...base,locked:true},'Needs recovery'],['loose',{serverId:null},base,'Not connected'],['several',{keys,restoreTestFailed:true,reviewDue:true},damaged,'A key is missing from the last backup'],['healthy',{},base,null]];
+ const appState={...state,servers:state.servers.filter(s=>s.status!=='failed'),policies:[],jobs:[],backups:[],sites:cases.map(([id,extra])=>({...good,id,name:id+'.example.com',...extra})),backupStates:Object.fromEntries(cases.map(([id,,value])=>[id,value]))};
+ const warned=cases.filter(x=>x[3]).length;
+ for(const width of [1440,390]){
+  const {context,page}=await open({scheme,width,height:width===390?844:900,appState}),desktop=width===1440;
+  await page.locator(desktop?'.map-site':'.map-list').first().waitFor();
+  await page.getByText(warned+' need attention').filter({visible:true}).waitFor();
+  const app=name=>desktop?page.locator(`.map-site[data-site="${name}"]`):page.locator('.map-list li',{hasText:name+'.example.com'});
+  for(const [id,,,words] of cases){
+   const node=app(id),label=await (desktop?node:node.getByRole('button').first()).getAttribute('aria-label');
+   if(desktop){assert.equal(await node.locator('.map-badge.warn').count(),words?1:0,id);assert.equal(await node.locator('.map-badge.ok').count(),words?0:1,id+' is green only when nothing lists it');}
+   if(words){assert.ok((await node.innerText()).includes(words),id+' says '+words);assert.ok(label.includes(desktop&&id==='loose'?'Not on a server':words),id+' reads '+words);}
+  }
+  if(desktop){
+   assert.equal(await page.locator('.map-site .map-badge.warn').count(),warned,'the count is the number of warning nodes');
+   const overflow=await page.locator('.map-site .map-label').evaluateAll(list=>{const boxes=list.map(e=>e.getBoundingClientRect());return boxes.some((a,i)=>boxes.some((b,j)=>i<j&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom))});
+   assert.equal(overflow,false,'no label covers another');
+   const covered=await page.locator('.map-site').evaluateAll(nodes=>nodes.flatMap(node=>{const a=node.querySelector('.map-label').getBoundingClientRect();return nodes.filter(other=>other!==node).filter(other=>{const b=other.querySelector('.map-badge').getBoundingClientRect();return a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom}).map(other=>node.dataset.site+' covers '+other.dataset.site)}));
+   assert.deepEqual(covered,[],'no label covers the badge of another app');
+  }
+  await shot(page,scheme,width+'-attention-rule');
+  for(const [id,expected] of [['damaged',['Backup check failed']],['several',['A key is missing from the last backup','Backup check failed','Restore test failed','Needs review']]]){
+   if(desktop){await app(id).focus();await page.keyboard.press('Enter');}else await app(id).getByRole('button').first().click();
+   const panel=desktop?page.locator('.map-panel'):dialog(page);
+   await panel.locator('.map-problems').waitFor();
+   assert.deepEqual((await panel.locator('.map-problems .status').allInnerTexts()).map(x=>x.trim()),expected);
+   assert.equal(await panel.getByText(/^Backed up /).count(),0,'a damaged backup is not offered as backed up');
+   await shot(page,scheme,width+'-panel-'+id);
+   await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
+  }
+  await fits(page,'attention rule '+width);
+  await context.close();
+ }
+}
 async function layersFlow(scheme){
  resetAlerts(true);
  {
@@ -1184,7 +1223,7 @@ async function alertsPhone(scheme){
 browser=await chromium.launch({channel:process.env.TEST_BROWSER_CHANNEL||'chrome',headless:true});
 try{
  for(const scheme of ['light','dark']){
-  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await crossLayerTest(scheme);await quietAppsFlow(scheme);await layersFlow(scheme);
+  await alertsFlow(scheme);await alertsPhone(scheme);await detailsPhone(scheme);await layoutFlow(scheme);await glideTest(scheme);await crossLayerTest(scheme);await quietAppsFlow(scheme);await attentionRuleFlow(scheme);await layersFlow(scheme);
   if(shots){resetAlerts(true);const {context,page}=await open({scheme,width:2551,height:1257,appState:alertState,layer:'alerts'});await page.locator('.map-alert').first().waitFor();await page.waitForTimeout(150);await shot(page,scheme,'2551-alerts');await context.close();}
   resetAlerts(false);
   {
