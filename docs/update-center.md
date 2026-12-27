@@ -1,10 +1,10 @@
 # Update center (2.2.0 design)
 
-Status: design for owner approval. Nothing on this page is implemented or validated. Author role: [Software Architect](https://github.com/msitarzewski/agency-agents/blob/main/engineering/engineering-software-architect.md) (reference only). Date: 2026-10-22.
+Status: design record, implemented in 2.2.0 (`src/updates/`, `updater/`). Where this page and the code differ, the code is right. Author role: [Software Architect](https://github.com/msitarzewski/agency-agents/blob/main/engineering/engineering-software-architect.md) (reference only). Date: 2026-10-22.
 
 This page describes how DockNest 2.2.0 checks for releases, offers an upgrade, follows it across the server restart, keeps upgrade leftovers from filling the disk, and shows "What's new". The request and status transport, release verification, the service account and the limits are decided in the [updater threat model](updater-threat-model.md) (decisions D1 to D22). This page uses that transport only through three operations, **submit request**, **read status** and **read updater presence**, and never weakens it.
 
-Inputs: [roadmap 2.2.0](product/roadmap.md), owner decisions Q4 and Q7 in [open questions](product/open-questions.md), [upgrading.md](upgrading.md) (planned request contract and its nine known requirements), `scripts/upgrade.sh`, [release-validation.md](release-validation.md), the [handoff](agents/HANDOFF.md), and the owner decisions of 2026-10-22: upgrade only in the UI, and disk retention for upgrade leftovers. The owner's Codex implementation spec is folded in as owner input for layout, check states, Overview data, lock copy and Activity labels; it does not override the threat model's rulings.
+Inputs: the owner decisions that the update check is opt-in with no telemetry and that nothing installs unattended, [upgrading.md](upgrading.md) (planned request contract and its nine known requirements), `scripts/upgrade.sh`, [release-validation.md](release-validation.md), and the owner decisions of 2026-10-22: upgrade only in the UI, and disk retention for upgrade leftovers. The owner's Codex implementation spec is folded in as owner input for layout, check states, Overview data, lock copy and Activity labels; it does not override the threat model's rulings.
 
 ## 1. Goal and non-goals
 
@@ -14,11 +14,11 @@ Inputs: [roadmap 2.2.0](product/roadmap.md), owner decisions Q4 and Q7 in [open 
 
 - **No downgrade in the UI** (owner decision). The update center offers Upgrade only. Automatic rollback when an upgrade fails stays. Manual rollback stays CLI-only, as documented in [Rolling back](upgrading.md#rolling-back).
 - No Docker socket in any container. The API never runs `docker`, `git` or `upgrade.sh`.
-- No unattended or scheduled installs. Only an administrator's click starts an upgrade (Q7).
-- No outbound call of any kind before an administrator answers "yes" to the update check. No telemetry, install ID or usage data, ever (Q4).
+- No unattended or scheduled installs. Only an administrator's click starts an upgrade.
+- No outbound call of any kind before an administrator answers "yes" to the update check. No telemetry, install ID or usage data, ever.
 - No pre-release option anywhere, in the UI or the updater configuration (D11); no arm64 images, no fleet updates, no in-app update of the host updater itself (D6).
 - No installing the host updater from the browser, and DockNest never uses its managed-server SSH access to reach its own host. Either would give the API a path to root and defeat the trust boundary; the operator runs the installer once on the host.
-- R1 (retention keeps the latest isolated-restore pass) is tracked separately in the backlog.
+- R1 (retention keeps the latest isolated-restore pass) is not part of this design.
 
 ## 2. Components
 
@@ -387,7 +387,7 @@ One branch, one pull request and one commit per section. Every PR passes the fiv
 | 10 | `feat/update-progress-ui` (REQ-02, 03, 06, 10 to 14) | Update lock view on every route (replaces sign-in, setup, enrollment and every page while running; renders on any 423), Activity timeline, success summary, What happened, Retry update, the **Open GitHub** problem report (section 7.1), result screens with Back to DockNest and Reload DockNest, failure details in the Update Center, no banner | Frontend Developer | UX Architect, Accessibility Auditor, QA |
 | 11 | `feat/whats-new` (REQ-04, 10, 12, 14) | Notes renderer (shipped notes and the GitHub release body), dialog, toast, seen route | Frontend Developer | AppSec Engineer, UI Designer, QA |
 | 12 | `ci/release-validation-from-2.1` | `--from` replacing the hard-coded `FROM_TAG`, per-source checks, matrix, key unsealing, volume survival, updater presence and retention phases, docs | DevOps Automator | Reality Checker, QA |
-| 13 | `docs/update-center-guide` | `README.md` (Update Center section, one-time host updater setup, problem reports, new screenshots from mock data, the upgrade path from 2.1.x); `.github/ISSUE_TEMPLATE/update-failure.yml` (same field ids as `buildUpdateReport()`, including `reason` and the environment fields, asks reporters to remove anything private); `upgrading.md` (final contract replaces "planned"; stability contract adds the progress endpoint and the volume; retention replaces "never deleted automatically"), install guide, 2.2.0 notes, `docs/agents/README.md` roles, handoff | Technical Writer | Software Architect, Security Engineer |
+| 13 | `docs/update-center-guide` | `README.md` (Update Center section, one-time host updater setup, problem reports, new screenshots from mock data, the upgrade path from 2.1.x); `.github/ISSUE_TEMPLATE/update-failure.yml` (same field ids as `buildUpdateReport()`, including `reason` and the environment fields, asks reporters to remove anything private); `upgrading.md` (final contract replaces "planned"; stability contract adds the progress endpoint and the volume; retention replaces "never deleted automatically"), install guide, 2.2.0 notes, handoff | Technical Writer | Software Architect, Security Engineer |
 | 16 | `feat/problem-reports` | Area report builders and templates (`job-failure.yml`, `storage-failure.yml`, `server-connection.yml`, `self-backup-failure.yml`, `app-error.yml`, `bug-report.yml`), the app error boundary, Report a bug in Settings > About, the error class returned next to storage and server test messages; lands before PR 14; adds a "Problem reports" section to `docs/security.md` | Frontend Developer + Backend Architect | AppSec Engineer, UX Architect, QA |
 | 14 | `release/2.2.0` | Version `2.2.0`, CHANGELOG, release notes, README checklist (version, badges, feature list, links); after merge and a green `main`, run the private release validation (from 2.0.0 and 2.1.0) on the merge commit | Release owner | [Release order](release-validation.md#release-order) |
 | 15 | Tag `v2.2.0` | Tag the validated merge commit; no release candidate is ever published (owner decision, 2026-10-22) | Release owner | Same |

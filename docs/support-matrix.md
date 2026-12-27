@@ -2,7 +2,7 @@
 
 The M1–M5 code is gated by `npm run check`, privacy/history checks, browser checks and versioned real Linux evidence. Feature implementation is not evidence that an arbitrary app works.
 
-Qualification is per release commit. "Qualified at release 3e58f01" means the exact commit `3e58f0143ea263736f15f6b068793c8ea5d4d609` passed real Linux integration with the versions listed below ([acceptance record](acceptance.md#m1m5-qualification-and-manager-upgrade--2026-10-03)); the image IDs and digests are kept in that run's evidence. A later commit is qualified only after its own Linux integration run and beta gate pass.
+Qualification is per release commit. "Qualified at release 3e58f01" means the exact commit `3e58f0143ea263736f15f6b068793c8ea5d4d609` passed real Linux integration with the versions listed below ([qualification record](#m1m5-qualification-2026-10-03)); the image IDs and digests are kept in that run's evidence. A later commit is qualified only after its own Linux integration run and beta gate pass.
 
 | Configuration | Policy / required evidence |
 | --- | --- |
@@ -40,3 +40,99 @@ The Node 24 runtime uses `--no-addons` so SSH2 uses standard Node crypto instead
 ## Sanitized support intake
 
 Include commit, Node/Python/Docker versions, engine/version and immutable image digest, filesystem types, plan blocker category, anonymized topology and verification dimensions. Use synthetic names/addresses. Exclude environment dumps, Compose secrets, credentials, decrypted manifests, private keys, production domains, full database output and archive contents. Reproduce issues in disposable fixture hosts before advertising a newly supported configuration.
+
+## Known limitations
+
+- Replacing an existing app in place is blocked until there is a validated safety backup and rollback path.
+- Not every database or application has a clean-shutdown profile; see the table above.
+- A build or browser test is never proof of a real recovery. Replacement restores, custom privilege or network adapters and a complete host-loss disaster-recovery drill are outside the validated scope.
+
+## Real-app results
+
+### 2.13.0, 2026-10-30, the owner's three-server installation
+
+- Upgrade from 2.12.2 with the command-line upgrade, and an earlier in-app Update Center update.
+- Review recovery unlocked an app that a failed backup had locked.
+- Automatic maintenance page setup on host nginx: `nginx -t` passed, the page answered during the test and the app answered normally afterwards.
+- A Docker backup with the maintenance page shown completed and verified.
+- Incremental chain on a one-container app: a full backup (about 525 MB) and two increments (about 85 MB each), all verified, and the chain verified again.
+- Isolated restore tests on a separate test server: a one-container app from a full backup (127 s), from the second increment through its chain (151 s), and a two-container app (328 s). Each cleaned up after itself.
+- Readiness passed on four apps.
+- Reboot drill on the DockNest host (2.13.2): the server rebooted during a backup and was back in 51 s with every container running, but the recovery driver stopped on a folder mode check and the maintenance page stayed on until turned off by hand. Fixed in 2.13.3; the fixed driver then recovered the app on the same server.
+
+### Earlier production checks
+
+A native static backup with private restore (33 files, and a full ZIP that passed CRC checks) and one Docker application backup completed. These are specific to those apps and do not show that other apps or databases are recoverable.
+
+## M1–M5 qualification, 2026-10-03
+
+Release `3e58f0143ea263736f15f6b068793c8ea5d4d609` passed code and build checks, browser checks, repository and history privacy checks, real Linux integration (Docker 28.0.4, three disposable Docker-in-Docker SSH hosts) and the beta gate.
+
+- Real cold capture and isolated data recovery passed for each engine and a mixed-engine app. MySQL and MariaDB fast-shutdown settings returned to their original values. Forced kills were refused and the source recovered.
+- A package made with the older pre-M1 helper restored without changing its metadata.
+- Nested and tmpfs mount refusal, the boot driver with a simulated reboot, protected-archive deletion refusal, copy-failure recovery and watchdog recovery passed.
+- A production manager upgrade to that release verified configuration records, four saved app plans and seven retained packages. An independently retrieved recovery kit restored into a private folder. This does not prove every retained package recovers its app, and no production capture or restore was started by those checks.
+
+## Live checks for 3.0.0
+
+What automated tests cannot prove, checked on real systems with fake data only. A real backup or restore still counts as validated only through the Linux Docker run in [release validation](release-validation.md).
+
+### Passed
+
+| Check | Where and notes |
+| --- | --- |
+| TrueNAS SCALE 25.10 lab: connect with a passwordless-sudo user, discover apps, back up, restore into a new copy, restore test | Lab VM, 2026-11-24, after a fix for staged file transfer under sudo. The restore test measured 20 s. |
+| A NAS user without passwordless sudo gets the one-line fix | TrueNAS lab, 2026-11-24. |
+| TrueNAS SCALE 24.04 refused with the Kubernetes message | Lab, 2026-11-24. |
+| Local folder destination: connect with the same-disk warning, backup, verification, restore | A folder on the test PC, not a USB disk or NAS folder. |
+| WebDAV and SMB through the pinned rclone | Adapter level on GitHub runners (store, read back, matching data; WebDAV also refuses a wrong password). Not a full connect in the dashboard against a real Nextcloud or NAS. |
+| Rootless Podman: discover, backup, restore copy, restore test, cleanup; a server with Podman and no Docker | GitHub runner. |
+| Rootless Docker: discover, backup, restore copy, restore test, second user | Fedora 45 lab VM with SELinux enforcing. It did not run on the GitHub runner, where the rootless installer does not complete. |
+| Rootless without memory and CPU delegation is refused; user ID translation into a second user, with an unmappable owner refused; leftover restore folder listed and removed; quadlet, native database engine and split Compose project refused; 2.16.4 refuses a format 3 backup; move preflight blocks low ports and warns when linger is off | GitHub runner. |
+| SMTP: test email, client report email with the PDF, retries then one alert on a wrong password | A test mail account, 2026-11-24. Retries were driven by the attempt clock. |
+| Client report PDF with Hebrew names (329 KB, 3 apps), no private details in its text | Page 1 rendered to PNG; fake data. |
+| Recovery time flags `mayBeLow` and `stale` | Fake database rows. |
+
+### Still untested
+
+- [ ] Google Drive, OneDrive (personal and work or school) and Dropbox with real accounts: connect, back up, restore, revoke access, Needs sign-in, one alert, Reconnect; the OneDrive drive choice.
+- [ ] Token paste and your own app ID with real `rclone authorize` output.
+- [ ] A real provider rate limit ends the step with the plain message and recovers at the next run.
+- [ ] A full WebDAV (Nextcloud) and SMB connect, backup and restore in the dashboard.
+- [ ] Local folder on a USB disk and on a NAS folder.
+- [ ] On the released image: the pinned rclone checksum and the cloud drive notice on other CPU architectures.
+- [ ] The helper runtime image loaded over SSH on a real NAS without Python (the Linux integration suite loads it onto a nested host).
+- [ ] Unraid (early access): connect, key kept after reboot, template apps, backup and restore; Compose Manager stacks are not half backed up.
+- [ ] Synology DSM (early access): not run on hardware, including the plain info line when connected as a Linux server.
+- [ ] Moving an app between container engines: live, only the "not available yet" block was seen; the cross-engine rule is unit-tested only.
+- [ ] A stopped image copy step ending the container engine (unit tests only).
+- [ ] Recovery time flags after real backups grow.
+- [ ] The report PDF in other common viewers, and the day-1 schedule timing in real time.
+
+Open follow-up from the lab run: the readiness list shows "Enable maintenance protection before backing up a live site" in red for an app with maintenance switched off, although the backup runs.
+
+## Acceptance checklist per deployment
+
+Automated checks cover only what their tests assert. Record the date, versions, fixture, observed result and evidence for each item on your own systems. These boxes are a template and none is marked as passed here.
+
+- [ ] Build and start Compose; restart API and worker; verify shared SQLite persistence and secret permissions.
+- [ ] Complete first-admin token setup, authenticator enrollment, password+TOTP login, recovery-code use, session expiry, and setup lockout.
+- [ ] Verify HTTPS, secure cookies, origin protection, authenticated downloads, and rate limiting.
+- [ ] Connect two Linux SSH servers; verify Docker, Python, architecture, disk capacity, and independently pinned host keys. Changed host keys must fail closed.
+- [ ] Capture apps with a database, uploaded files, named volumes, bind mounts, writable layers, image IDs, Compose/env files, and ownership/symlinks.
+- [ ] Verify all included containers and other writers are identified; unsupported mounts or unresolved dependencies block a complete backup.
+- [ ] Backup app A while app B remains active; measure container downtime and public maintenance downtime separately.
+- [ ] Verify graceful database shutdown; forced/timeout shutdown must not be called consistent.
+- [ ] Verify the app restarts and passes direct health checks before compression/transfer; edits to live data do not modify the staging copy.
+- [ ] Interrupt SSH and stop/restart the central manager during shutdown/copy. Verify the local watchdog restarts the app, verifies health, and clears maintenance safely.
+- [ ] Fill staging/central disks and interrupt transfer. Verify no incomplete backup is published and earlier good backups survive.
+- [ ] Perform eight successful backups with retention seven, plus pinned backups. Verify retention excludes pinned and actively downloaded/restored packages.
+- [ ] Verify daily scheduling across timezone/daylight-saving boundaries, disabled policies, restart catch-up behavior, and non-overlap per app/server.
+- [ ] Download a large package with HTTP range/resume, authenticate it offline, and detect intentional ciphertext corruption.
+- [ ] Restore to a clean compatible host without registry access. Verify images, DB rows, assets, UID/GID, modes, settings, and key application actions.
+- [ ] Verify restored copies use distinct names/ports and cannot send real emails, payments, or other outbound actions by default.
+- [ ] Verify maintenance 503/Retry-After/no-store responses on the original HTTPS domain and API JSON 503 responses; another app remains unaffected.
+- [ ] Turn maintenance on by hand, then run a full backup, an interrupted backup and a Safe Edit. Verify the page stays up each time and goes only when you turn it off or its time limit ends with a healthy app.
+- [ ] Verify maintenance is available with the central manager offline, polling reloads the original GET page after health recovery, and POST actions are never replayed.
+- [ ] Recover the central manager from independent state/backups/key copies; decrypt and restore without the original manager.
+- [ ] Review sanitized audit/job logs and verify no secrets are leaked.

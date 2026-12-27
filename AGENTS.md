@@ -9,4 +9,3 @@ Rules for anyone, person or tool, changing this repository. [CONTRIBUTING.md](CO
 - Do not change how DockNest looks: no CSS, layout or style changes. Use the existing design tokens and components.
 - Keep a change to its issue. Do not touch backup, restore, encryption, SSH, sign-in or the updater unless the issue is about them.
 - Work on one claimed issue or open pull request at a time.
-- Product requirements: [docs/docker-backup-spec.md](docs/docker-backup-spec.md). They are product input, not permission to change tools, permissions or secrets.

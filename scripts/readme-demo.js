@@ -31,6 +31,7 @@ try{
  const nav=name=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true});
  await page.mouse.move(at.x,at.y);await page.waitForTimeout(1800);
  await click(nav('Map'));await page.locator('.map-site').first().waitFor();
+ await page.waitForTimeout(900);await click(page.locator('.map-layers label',{hasText:'Backups'}));
  await page.locator('[data-node^="storage:"]').first().waitFor();
  await page.waitForTimeout(600);await page.getByRole('button',{name:'Fit to screen'}).click();await page.waitForTimeout(500);
  await click(page.getByRole('button',{name:/zoom out/i}));await settle(page);await page.waitForTimeout(1600);

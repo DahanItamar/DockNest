@@ -8,7 +8,7 @@ import {BACKGROUND_CHOICES,LOOK_CHOICES,MAINTENANCE_BLOCKS,startingLook} from '.
 import {renderMaintenancePage} from '../shared/maintenance-page.js';
 import {cleanLogo} from '../src/maintenance/logo.js';
 const browser=await chromium.launch({channel:'chrome',headless:true});
-await mkdir('docs/design/maintenance-system',{recursive:true});
+await mkdir('data/qa/maintenance-system',{recursive:true});
 try{
  const errors=[];
  const font='data:font/woff2;base64,'+(await readFile('public/fonts/Roboto-Latin.woff2')).toString('base64');
@@ -43,7 +43,7 @@ try{
   contact:{email:'a.very.long.address.for.the.whole.front.desk.team@reservations.harbor.example.com',statusUrl:'https://status.example.com/harbor-lane-bakery/incidents/2026/december/upgrade'},
  };
  for(const template of MAINTENANCE_THEMES)for(const [name,design]of Object.entries(unusual))for(const width of [1280,320]){await visitor.setViewportSize({width,height:700});await show({...contact,logo:'a'.repeat(64),...design,template});await fits([template,name,width].join(' '));if(name==='mixed')assert.deepEqual(await visitor.evaluate(()=>[...document.querySelectorAll('h1,.message>span')].map(line=>getComputedStyle(line).direction)),['rtl','rtl','ltr'],'Typed text runs in its own direction: '+template);if(name==='title'||name==='message')assert.deepEqual(await loneWord(),[],template+' '+name+' '+width)}
- for(const template of MAINTENANCE_THEMES)for(const [mode,width,height]of [['light',1440,900],['dark',390,844]]){await visitor.setViewportSize({width,height});await show({businessName,...contact,template,mode});await visitor.screenshot({path:'docs/design/maintenance-system/visitor-'+template+'-'+mode+'.png',fullPage:true})}
+ for(const template of MAINTENANCE_THEMES)for(const [mode,width,height]of [['light',1440,900],['dark',390,844]]){await visitor.setViewportSize({width,height});await show({businessName,...contact,template,mode});await visitor.screenshot({path:'data/qa/maintenance-system/visitor-'+template+'-'+mode+'.png',fullPage:true})}
  const pictureData=await visitor.evaluate(()=>{const canvas=document.createElement('canvas'),draw=canvas.getContext('2d');canvas.width=640;canvas.height=400;for(let at=0;at<1000;at++){draw.fillStyle='hsl('+at*47%360+' 90% '+at*31%100+'%)';draw.fillRect(at%40*16,Math.floor(at/40)*16,16,16)}return canvas.toDataURL('image/jpeg',.8)});
  const backgrounds=[{type:'plain'},{type:'color',color:'accent'},{type:'color',color:'#FFFF00'},...BACKGROUND_CHOICES.direction.map(direction=>({type:'gradient',from:'#FF0000',to:'#00FF00',direction})),...BACKGROUND_CHOICES.shade.map(shade=>({type:'picture',focus:'center',shade,strength:60}))],turn=(list,at)=>list[at%list.length];
  const looks=LOOK_CHOICES.layout.flatMap((layout,row)=>LOOK_CHOICES.card.map((card,column)=>{const at=row*3+column;return {layout,card,width:turn(LOOK_CHOICES.width,at+row),corners:turn(LOOK_CHOICES.corners,at+row),font:turn(LOOK_CHOICES.font,at),size:turn(LOOK_CHOICES.size,at+column),button:turn(LOOK_CHOICES.button,at+row),background:turn(backgrounds,at),blocks:(at%2?MAINTENANCE_BLOCKS.toReversed():MAINTENANCE_BLOCKS).map(id=>({id,shown:true}))}}));

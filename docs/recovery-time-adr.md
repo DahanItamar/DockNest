@@ -1,6 +1,6 @@
 # ADR: measured recovery time per app
 
-Status: proposed for 3.0.0. Related: [restore-tests.md](restore-tests.md), [recovery-guide.md](recovery-guide.md).
+Status: implemented in 3.0.0. Related: [restore-tests.md](restore-tests.md), [recovery-guide.md](recovery-guide.md).
 
 ## Problem
 
@@ -10,7 +10,7 @@ how long the app is down while it comes back. Owners guess, and guesses are usua
 ## Users
 
 - Self-hosters who want to know "if this server dies tonight, how long until Shop is back".
-- Freelancers and agencies who promise a recovery time to a client (the [client report](client-reports-adr.md) shows it).
+- Freelancers and agencies who promise a recovery time to a client (the [client report](client-reports.md) shows it).
 
 ## Audit
 

@@ -18,7 +18,7 @@ The repository remains private. Publishable history was sanitized while preservi
 
 GitHub evidence review covered 53 downloaded archives and offline OCR of 204 screenshots. Thirteen screenshot artifacts containing private infrastructure examples were removed individually. Clean integration artifacts and workflow logs were preserved; their text/secret scans found no private matches. The README uses the current logo and two high-resolution screenshots generated entirely from synthetic API responses. Current logo assets remain available in a sanitized pack.
 
-CI now checks tracked privacy markers and Git history for secrets. Arbitrary browser screenshot uploads were removed. See [repository privacy](../repository-privacy.md) for scope and history-rewrite limitations.
+CI now checks tracked privacy markers and Git history for secrets. Arbitrary browser screenshot uploads were removed. See [repository privacy](../../CONTRIBUTING.md#repository-privacy) for scope and history-rewrite limitations.
 
 ## Verification and rollout
 
@@ -26,4 +26,4 @@ CI now checks tracked privacy markers and Git history for secrets. Arbitrary bro
 
 Release `release-d35a299` was applied with protected metadata, an idle-worker guard, graceful worker shutdown and rollback handling. Existing state, accounts, storage credentials, backups and hosting were preserved. Exactly identified unused image tags, obsolete source files and superseded release artifacts were removed after verification. Layers required by the current image remain.
 
-Selected agency roles and skills are documented in [reference roles](../agents/README.md). This release does not claim universal database, external-dependency or live-replacement recovery support.
+This release does not claim universal database, external-dependency or live-replacement recovery support.

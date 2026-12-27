@@ -2,7 +2,7 @@ name: Environment live checks
 # Manual only (workflow_dispatch): never on pull requests or pushes, and never part of the required gate or the release gate.
 # These jobs need things a normal Verify run cannot give: a real rootless Docker, a real rootless Podman, a real WebDAV
 # server through the pinned rclone. They run on a GitHub-hosted Ubuntu runner with fake data only (scripts/integration-env-live.js)
-# and record their result in data/qa/env-live-<scenario>.json. Results go into docs/live-checks-3.0.0.md.
+# and record their result in data/qa/env-live-<scenario>.json. Results go into docs/support-matrix.md.
 on:
   workflow_dispatch:
     inputs:

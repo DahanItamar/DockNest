@@ -1,10 +1,10 @@
 # In-app updater threat model (2.2.0)
 
-Status: design for owner review, revised after independent AppSec review 1 (findings F1 to F19). Nothing on this page is implemented, and nothing is validated. Every item marked "prove on Linux" must pass on a real rootful Linux Docker host before the feature is called safe.
+Status: design record, revised after independent AppSec review 1 (findings F1 to F19) and implemented in 2.2.0. Every item marked "prove on Linux" must pass on a real rootful Linux Docker host before the feature is called safe. This page does not record which of those items have passed.
 
 Role reference: Security Engineer from [agency-agents](https://github.com/msitarzewski/agency-agents/blob/main/engineering/engineering-security-engineer.md) (used as a checklist only).
 
-Inputs: [upgrading.md](upgrading.md) (request contract and the nine known requirements, R1 to R9 below), `scripts/upgrade.sh`, `scripts/release-manifest.js`, `.github/workflows/release.yml`, `compose.yaml`, `Dockerfile`, [HANDOFF](agents/HANDOFF.md), [update-center.md](update-center.md), [roadmap](product/roadmap.md) and [open questions](product/open-questions.md) Q4, Q5 and Q7.
+Inputs: [upgrading.md](upgrading.md) (request contract and the nine known requirements, R1 to R9 below), `scripts/upgrade.sh`, `scripts/release-manifest.js`, `.github/workflows/release.yml`, `compose.yaml`, `Dockerfile`, [update-center.md](update-center.md), and the owner decisions on outbound calls, supported systems and unattended updates.
 
 ## 1. Scope and system diagram
 
@@ -169,7 +169,7 @@ Accepted, with these limits. It lets the Update Center show real pre-update resu
 - **Interrupted runs.** If the broker is killed (OOM, power loss), the status can stay at `ok: null`. On start, the broker sees an unfinished run in its lock and history and publishes `ok: false` with "interrupted; check the host". If the run step had started, the updater is then blocked until a host-side acknowledgement (section 7). If the run stopped during `verify`, nothing changed and only the cool-down applies; if the last status was `cleanup` or `done` with `ok: true`, it is recorded as a success. The broker reads that last status back from its own `status/` directory descriptor with `O_NOFOLLOW|O_NONBLOCK` and accepts only a single-link regular file owned by root (security audit after 2.4.1); anything else counts as no status, so the run is classified as interrupted.
 - **Stale rule (one rule, F14).** The broker always writes a heartbeat during a run. The run is stale when either there is no heartbeat for 2 minutes, or the phase has not changed for 15 minutes (45 minutes in `build`, where the script writes no status). The hard stop is a 2 hour limit per run, enforced by the broker on the run step (section 7). A missing `heartbeatAt` during a run counts as no heartbeat. Stale never releases the hold or re-submits anything. [update-center.md](update-center.md) must state the same rule.
 
-**Installs without the updater.** The volume is a named volume, not a host path, so `docker compose up` creates it empty on every platform: 2.1 to 2.2 upgrades, Docker Desktop and rootless Docker all keep working. The API sees no `service.json` or socket and shows `updater-not-installed` with the manual command. A manual CLI downgrade to 2.1 leaves the volume unused and harmless. The installer detects and refuses rootless Docker and user-namespace remapping (`docker info` security options `name=rootless` or `name=userns`) and Docker Desktop (`OperatingSystem`), matching Q5: rootful Docker on systemd Linux only.
+**Installs without the updater.** The volume is a named volume, not a host path, so `docker compose up` creates it empty on every platform: 2.1 to 2.2 upgrades, Docker Desktop and rootless Docker all keep working. The API sees no `service.json` or socket and shows `updater-not-installed` with the manual command. A manual CLI downgrade to 2.1 leaves the volume unused and harmless. The installer detects and refuses rootless Docker and user-namespace remapping (`docker info` security options `name=rootless` or `name=userns`) and Docker Desktop (`OperatingSystem`). Only rootful Docker on systemd Linux is supported.
 
 ## 5. Version trust
 

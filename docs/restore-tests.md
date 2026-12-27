@@ -1,8 +1,7 @@
-# Automatic restore tests (ADR, PM-22)
+# Automatic restore tests (ADR)
 
 Status: accepted design for 2.9.0. Implemented in 2.9.0; validated since 2.13.1. Date: 2026-10-26.
-Backlog: PM-22 (this design), PM-23 (build), PM-19 (storage report part). Owner answers: Q9 (test server), Q6 (no
-incremental backups in 2.9.0). Release order: restore tests are 2.9.0; the radar moves to 2.10.0.
+Scope: this design, its build and the storage report. There were no incremental backups in 2.9.0.
 
 An automatic restore test restores an app's latest verified backup onto a test server, starts it, checks it, records
 the result, and removes everything it created. It answers one question on a schedule: "would this backup come back if
@@ -10,7 +9,7 @@ I needed it today?"
 
 Real restore tests count as validated only when the Linux integration test below passes (see AGENTS.md). Until then
 the feature was not claimed as validated at first. It was validated in 2.13.1 on real apps (see
-[acceptance.md](acceptance.md)).
+[support-matrix.md](support-matrix.md)).
 
 ## Decisions at a glance
 
@@ -238,7 +237,7 @@ Checks run in order. The first failure ends the test at that step.
 - `cancel_requested` on the test row is polled between steps and inside long helper calls, as moves do. The current
   step stops, then clean-up runs. The result is `cancelled`.
 - `restore_seconds` runs from the start of `copy_backup` to healthy containers at the end of `start_containers`,
-  excluding queue and tick gaps. PM-24 uses it as RTO.
+  excluding queue and tick gaps. Recovery time uses it.
 
 ## Clean-up that survives restarts
 
@@ -418,7 +417,7 @@ Implementation notes (PR C, `src/restore-tests/routes.js`):
 `GET /api/backups` and backup detail add `restoreTest: { "status": "passed | failed | not-tested", "testId",
 "testedAt" }` from the newest `passed` or `failed` test of that backup.
 
-## Storage report (Q6 / PM-19)
+## Storage report
 
 Helps the owner decide later whether incremental backups are worth building. It measures what is stored and gives a
 rough best-case estimate per app, labelled as an estimate.
@@ -512,7 +511,7 @@ arguments (they hold data paths).
 - The compatibility floor does not move, so rolling back to 2.8.x still opens the database. 2.8.x ignores `test_*`
   jobs and the new tables, but it also does not see a test holding a server. `upgrading.md` gets: "Finish or cancel
   restore tests before rolling back to 2.8.x." A test caught mid-run is removed by its reaper.
-- Upgrade fixtures (PM-01) gain a 2.8.2 database; the test asserts exact preservation and idempotence.
+- Upgrade fixtures gain a 2.8.2 database; the test asserts exact preservation and idempotence.
 - 3.0.0 (migration 26, compatible): `restore_test_settings.source_target_id` is added as NULL for every row, so every
   existing schedule keeps testing the main package. Older releases ignore the column.
 
@@ -534,7 +533,7 @@ arguments (they hold data paths).
 7. Reaper: reviewed source sent by the manager, root-owned 0700, one timer, one teardown only if the journal is still
    there, its own systemd scope where available.
 
-Sign-off before PM-23 merges: Security Engineer and Reality Checker (per PM-22).
+Sign-off before the build merges: Security Engineer and Reality Checker.
 
 ## Linux integration test plan
 

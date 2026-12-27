@@ -1,6 +1,6 @@
 # ADR: Podman and rootless Docker
 
-Status: proposed for 3.0.0. Related: [support-matrix.md](support-matrix.md), [remote-helper.md](remote-helper.md),
+Status: implemented in 3.0.0. Related: [support-matrix.md](support-matrix.md), [remote-helper.md](remote-helper.md),
 [backup-format.md](backup-format.md), [moving-sites.md](moving-sites.md).
 
 ## Problem
