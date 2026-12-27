@@ -5,6 +5,7 @@ const FETCH_BLOCKED = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 
 export async function listenAllowed(app, host = '127.0.0.1') {
   for (;;) {
     const server = app.listen(0, host);
+    server.keepAliveTimeout = 0;
     await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
     if (!FETCH_BLOCKED.has(server.address().port)) return server;
     await new Promise(resolve => server.close(resolve));
