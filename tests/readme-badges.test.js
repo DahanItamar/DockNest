@@ -12,6 +12,6 @@ test('the README badges match package.json', () => {
 test('the README shows its own badges and asks no badge service', () => {
   const readme = read('README.md');
   for (const name of Object.keys(badges(packageVersion()))) assert.ok(readme.includes(`src="${BADGE_FOLDER}/${name}"`), name);
-  assert.ok(readme.includes('https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml/badge.svg?branch=main'));
   assert.ok(!readme.includes('img.shields.io'));
+  assert.ok(!/github\.com\/[^"\s)]*badge\.svg/.test(readme));
 });

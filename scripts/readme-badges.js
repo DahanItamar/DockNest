@@ -23,9 +23,10 @@ function badge({ label, value, labelWidth, valueWidth }) {
 export function badges(version) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) throw new Error('package.json has no usable version');
   return {
-    'version.svg': badge({ label: 'version', value: version, labelWidth: 44, valueWidth: versionWidth(version) }),
-    'self-hosted.svg': badge({ label: 'deployment', value: 'self-hosted', labelWidth: 66, valueWidth: 64 }),
-    'license.svg': badge({ label: 'license', value: 'AGPL-3.0', labelWidth: 39, valueWidth: 56 }),
+    'version.svg': badge({ label: 'version', value: version, labelWidth: 40, valueWidth: versionWidth(version) }),
+    'ci.svg': badge({ label: 'CI', value: 'GitHub Actions', labelWidth: 12, valueWidth: 82 }),
+    'self-hosted.svg': badge({ label: 'deployment', value: 'self-hosted', labelWidth: 65, valueWidth: 61 }),
+    'license.svg': badge({ label: 'license', value: 'AGPL-3.0', labelWidth: 38, valueWidth: 51 }),
   };
 }
 

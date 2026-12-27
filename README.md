@@ -3,7 +3,7 @@
   <h3>Worry less. Sleep more. Restore anytime.</h3>
   <p><strong>Backup &amp; Restore for Self-Hosted Apps</strong></p>
   <a href="https://github.com/DahanItamar/DockNest/releases/latest"><img src="docs/media/badges/version.svg" alt="DockNest version" /></a>
-  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml/badge.svg?branch=main" alt="Verify workflow status" /></a>
+  <a href="https://github.com/DahanItamar/DockNest/actions/workflows/ci.yml"><img src="docs/media/badges/ci.svg" alt="CI runs on GitHub Actions" /></a>
   <img src="docs/media/badges/self-hosted.svg" alt="Self-hosted" />
   <a href="LICENSE"><img src="docs/media/badges/license.svg" alt="License: AGPL-3.0" /></a>
 </div>
