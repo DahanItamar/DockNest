@@ -87,12 +87,19 @@ parent in `DOCKNEST_LOCAL_STORAGE` (comma separated), for example:
 
 ```yaml
 services:
-  docknest:
+  api:
+    environment:
+      DOCKNEST_LOCAL_STORAGE: /backups/usb
+    volumes:
+      - /mnt/usb-disk:/backups/usb
+  worker:
     environment:
       DOCKNEST_LOCAL_STORAGE: /backups/usb
     volumes:
       - /mnt/usb-disk:/backups/usb
 ```
+
+Both services need the setting and the folder. The folder must be writable by UID 1000, the user the containers run as.
 
 `POST /api/storage-targets/local/connect { name, path, root?, acceptSameDisk? }` accepts a folder only when its real path is inside
 a listed parent, is not inside (or around) the DockNest data folder, exists and is writable. When it is on the same disk as

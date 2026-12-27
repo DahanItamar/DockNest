@@ -61,7 +61,7 @@ CI runs the checks, the privacy audit, browser tests and a Gitleaks scan of the 
 Git holds code, documentation, generic configuration examples, licensed assets and screenshots made from synthetic data. Production operations, addresses, identities, metadata databases and recovery material stay outside it.
 
 - Run `npm run audit:repo` before publishing. It checks tracked content for private infrastructure markers and credential file types.
-- CI also scans the whole Git history with Gitleaks. The published RFC 6238 test vector is excluded as a TOTP value; the few other exceptions for made-up test values are listed in `.gitleaks.toml`.
+- CI also scans the whole Git history with Gitleaks. The published RFC 6238 test vector is excluded as a TOTP value; the few other exceptions for made-up test values are listed in `.gitleaks.toml` and `.gitleaksignore`.
 - Never put production credentials, customer data or private screenshots in issues or security reports.
 - If a real secret is exposed, rotate or revoke it first, then follow [GitHub's sensitive data removal process](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository). Removing it cannot retract copies already cloned, and GitHub may keep cached views.
 - The history was once rewritten to remove private data. Recreate or rebase an old clone; merging an old branch can bring that data back.

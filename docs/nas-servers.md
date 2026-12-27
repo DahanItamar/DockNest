@@ -1,8 +1,7 @@
 # NAS servers: helper runtime and sudo mode (backend)
 
 Backend building blocks for TrueNAS SCALE, Unraid and Synology DSM. In 3.0.0 NAS support is TrueNAS SCALE; Unraid and Synology are early access, off by default (see the last section). Nothing here changes a server that is not detected
-as a NAS: those keep the exact command and root identity DockNest has always used. The screens, discovery of NAS app
-managers and the connect wizard come in later changes.
+as a NAS: those keep the exact command and root identity DockNest has always used.
 
 ## Why a helper container
 
@@ -73,9 +72,9 @@ The staging folders on the server are root-only (0700) and stay that way: DockNe
 Replacement restores (`replace` mode) are refused on every server, NAS included, by design: they need a safety backup and a rollback adapter that do not exist yet. Restore into a new copy, review it, then switch DNS or the proxy yourself.
 
 
-## Not in this change
+## Not done yet
 
-Pool-aware staging for every helper operation through the container runtime, the Synology Docker path, and the UI. Real NAS checks (TrueNAS lab, Unraid) are still pending.
+Pool-aware staging for every helper operation through the container runtime, and the Synology Docker path. Unraid and Synology have not run on real hardware.
 
 ## Unraid and Synology (early access in 3.0.0)
 

@@ -38,6 +38,8 @@ New in 3.0.12: maintenance that can end by itself or cover all apps, nine page d
 
 ## Quick start
 
+Run all these steps, and every later upgrade, as root or as the user with UID 1000 (`id -u` shows it). That user must be able to use Docker. The containers run as UID 1000, and `scripts/upgrade.sh` must be able to copy the secrets.
+
 On a Linux host with git, Docker, Docker Compose v2 and Node.js 24, clone and check out the latest release (the `main` branch holds unreleased code):
 
 ```sh
@@ -50,7 +52,7 @@ npm run setup
 
 Setup creates `.env`, `data/master.key` and `data/setup.token`. **Keep a safe copy of `data/master.key`.** Without it your backups cannot be decrypted.
 
-Point a domain at the host and open ports 80 and 443. Then set these in `.env` (the app does not start in production without HTTPS and secure cookies):
+Point a domain at the host and open ports 80 and 443. In `.env`, change `APP_ORIGIN` and `SECURE_COOKIES`, which setup already wrote, and add `APP_DOMAIN` (the app does not start in production without HTTPS and secure cookies):
 
 ```dotenv
 APP_DOMAIN=backup.example.com
@@ -58,10 +60,10 @@ APP_ORIGIN=https://backup.example.com
 SECURE_COOKIES=true
 ```
 
-The containers run as UID 1000. If you installed as another user (for example root), give them the two secrets:
+If you installed as root, give the two secrets to UID 1000:
 
 ```sh
-sudo chown 1000:1000 data/master.key data/setup.token
+chown 1000:1000 data/master.key data/setup.token
 ```
 
 Start DockNest. Caddy obtains the HTTPS certificate:
@@ -77,7 +79,7 @@ docker compose --profile https up -d --build
 | **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. |
 | **Restore and verify** | Restore to a separate copy, scheduled restore tests, a restore check that lists what a new server would miss, and a storage check for damaged or missing backups. |
 | **Watch** | Job steps and plain-language errors, a backup calendar, and alerts by Telegram, email, WhatsApp, Discord, Slack, Teams, Google Chat, Mattermost, ntfy, Gotify, Pushover, Matrix or webhook. |
-| **Run your servers** | Map with search and "what would I lose", moving apps (tested on the new server before the switch), launching apps, Safe Edit, self-heal, server cleanup, hardening score, domain checks and client PDF reports. |
+| **Run your servers** | Map with search and "If this goes down", moving apps (tested on the new server before the switch), launching apps, Safe Edit, self-heal, server cleanup, hardening score, domain checks and client PDF reports. |
 | **Maintenance page** | Per app or all apps, with an optional time limit and nine designs or your own. For apps behind nginx, DockNest can set it up. |
 | **Work as a team** | Administrator and operator accounts, invitations, and an Audit page. |
 | **Recover DockNest** | Self Backup, a recovery kit and a printable Recovery Guide for a new server. |
@@ -118,7 +120,7 @@ All data is synthetic.
 | DockNest host | Linux, git, Docker, Docker Compose v2 (2.24 or newer for the published image) and Node.js 24 for setup. A domain for HTTPS. |
 | Each server you back up | Linux with Docker or Podman (rootful or rootless), Python 3.9 or newer and root SSH with a key. Free disk space for a temporary copy, unless the app streams directly. |
 | NAS as a server | TrueNAS SCALE 24.10 or newer may use a user with passwordless sudo. Synology and Unraid support is early access and off by default in Settings; until then they connect as normal Linux servers with Docker. See [NAS servers](docs/nas-servers.md). |
-| Backup storage | An SFTP server with `fsync@openssh.com`, or S3-compatible storage. A local folder works on any architecture once it is mounted into the containers and listed in `DOCKNEST_LOCAL_STORAGE`. Google Drive, OneDrive, Dropbox, WebDAV and SMB need rclone, which only the `linux/amd64` image includes. See [storage backends](docs/storage-backends.md) and [cloud drives](docs/cloud-drives.md). |
+| Backup storage | An SFTP server with `fsync@openssh.com`, or S3-compatible storage. A local folder works on any architecture once it is mounted into the containers and listed in `DOCKNEST_LOCAL_STORAGE`. Google Drive, OneDrive, Dropbox, WebDAV and SMB need rclone, which only the `linux/amd64` image includes. Google Drive, OneDrive and Dropbox have not been tested with real accounts yet. See [storage backends](docs/storage-backends.md) and [cloud drives](docs/cloud-drives.md). |
 | You | A browser and an authenticator app. |
 
 Tested configurations: [support matrix](docs/support-matrix.md). A release is published only after its commit passes the full CI run, including Linux Docker integration tests, and an upgrade from a v2.0.0 installation on real Docker.
@@ -134,7 +136,7 @@ The [quick start](#quick-start) builds from source with Caddy for HTTPS. The oth
 
 ## First backup
 
-1. Open your domain. Enter your name, email, a password of 12 to 128 characters and the token from `data/setup.token` (use `sudo cat` if you changed its owner). Add your authenticator app and save the recovery codes.
+1. Open your domain. Enter your name, email, a password of 12 to 128 characters and the token from `data/setup.token`. Add your authenticator app and save the recovery codes.
 2. Under **Storage**, connect a destination.
 3. Under **Servers**, add a server. Run the command shown on it, paste its JSON report (it carries the SSH fingerprint) and choose **Test connection & save**. See [server connection](docs/server-connection.md).
 4. Under **Apps & Schedules**, choose **Add app** and review what DockNest found. See [app setup](docs/site-setup.md).
@@ -169,9 +171,9 @@ Version notes, rollback and exit codes: [Upgrading](docs/upgrading.md).
 ## Security
 
 - Backups are encrypted with AES-256-GCM on the DockNest host, with `data/master.key`. The same key seals stored SSH keys and credentials.
-- SSH host keys are pinned, and sign-in needs the password and an authenticator app.
+- SSH host keys are pinned, and sign-in needs the password and an authenticator app. All accounts share one system password; each person has their own authenticator.
 - **Not encrypted:** the DockNest database as a whole (names, addresses, history), ZIP downloads and the temporary staged copy on the source server.
-- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders.
+- **Left out of backups:** system password databases, sudoers, SSH host keys, `/root/.ssh`, and `.ssh` and `.gnupg` folders in mounted host folders. A mounted folder that holds protected system paths, such as `/etc` or `/root`, is left out as a whole: the backup keeps an empty placeholder and lists it. A static website folder, Compose file or configuration file in such a place is refused.
 - **Copied:** other secrets such as `.env` files and TLS keys, and whole Docker volumes and images. Static website folders are copied whole.
 - Restore removes setuid, setgid and file capabilities from restored files (not from folders or Docker images).
 - S3 Object Lock and append-only SFTP are optional and depend on your storage.
