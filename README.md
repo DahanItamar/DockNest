@@ -34,7 +34,7 @@ DockNest is a self-hosted web app that connects to your Linux servers over SSH, 
 - **Keep them on your storage.** Backups are encrypted and go to SFTP, S3-compatible storage, a local folder or a cloud drive.
 - **See what needs attention.** A map of servers, apps and storage, live job progress and alerts.
 
-New in 3.0.12: maintenance that can end by itself or cover all apps, nine page designs, Find and "If this goes down" on the Map, and restore of a locked app whose server is gone. See the [changelog](CHANGELOG.md#3012---2026-12-24).
+New in 3.0.13: choose per folder what a backup includes, safer Remove old copy and Safe Edit on apps with mounted storage, and website backups that leave out `.ssh` and `.gnupg` folders. See the [changelog](CHANGELOG.md#3013---2026-12-27).
 
 ## Quick start
 
@@ -76,7 +76,7 @@ docker compose --profile https up -d --build
 
 | | |
 | :-- | :-- |
-| **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. |
+| **Back up** | Images, volumes, bind mounts, writable layers and databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB). Schedules, retention, pinned backups, extra copies, space limits, optional incremental backups, direct streaming and parallel backups on several servers. For each folder of a Docker app, include it or leave it out as external storage or temporary data. |
 | **Restore and verify** | Restore to a separate copy, scheduled restore tests, a restore check that lists what a new server would miss, and a storage check for damaged or missing backups. |
 | **Watch** | Job steps and plain-language errors, a backup calendar, and alerts by Telegram, email, WhatsApp, Discord, Slack, Teams, Google Chat, Mattermost, ntfy, Gotify, Pushover, Matrix or webhook. |
 | **Run your servers** | Map with search and "If this goes down", moving apps (tested on the new server before the switch), launching apps, Safe Edit, self-heal, server cleanup, hardening score, domain checks and client PDF reports. |
