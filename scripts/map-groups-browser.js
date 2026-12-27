@@ -235,6 +235,10 @@ try{
   assert.equal(await media.getAttribute('aria-expanded'),'true');
   await media.click();
   assert.equal(await media.getAttribute('aria-expanded'),'false');
+  assert.match(await media.locator('.map-caption.warn').innerText(),/apps?, collapsed$/,'a collapsed group keeps the warning of its apps');
+  assert.equal(await media.locator('.map-caption.warn svg').count(),1);
+  assert.match(await media.getAttribute('aria-label'),/At least one app needs attention\./);
+  await picture(page,'groups-phone-collapsed-'+scheme+'.png');
   assert.equal(await page.getByRole('button',{name:/^Details for photos/}).count(),0,'a collapsed group hides its rows');
   assert.deepEqual((await storedView(page)).collapsed,['g-media']);
   await media.click();

@@ -928,7 +928,7 @@ async function quietAppsFlow(scheme){
     assert.equal(await page.locator('.map-lines path.backup').count(),4,'the apps are drawn to the storage that holds their last backup');
     await openMore(page);
     const [svg]=await Promise.all([page.waitForEvent('download'),page.getByRole('menuitem',{name:'Export as SVG'}).click()]),svgText=await readFile(await svg.path(),'utf8');
-    for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery'])assert.ok(svgText.includes(words),'the export says '+words);
+    for(const words of ['Backed up 3 days ago','Last backup failed','Needs recovery','Not backed up yet','Restore test failed'])assert.ok(svgText.includes(words),'the export says '+words);
     await app(long).focus();await page.keyboard.press('Enter');await panel.getByText('Needs recovery').waitFor();
     await panel.getByText('Review the recovery first. Until then, this app cannot be moved or changed.').waitFor();
     for(const name of ['Move to…','Edit'])assert.equal(await panel.getByRole('button',{name,exact:true}).count(),0,name+' is refused by the server for a locked app');
@@ -986,7 +986,7 @@ async function attentionRuleFlow(scheme){
    const panel=desktop?page.locator('.map-panel'):dialog(page);
    await panel.locator('.map-problems').waitFor();
    assert.deepEqual((await panel.locator('.map-problems .status').allInnerTexts()).map(x=>x.trim()),expected);
-   assert.equal(await panel.getByText(/^Backed up /).count(),0,'a damaged backup is not offered as backed up');
+   assert.equal(await panel.locator('.map-problems .map-caption').filter({hasText:/^Backed up .+/}).count(),1,'the date of the last backup stays next to the reasons');
    await shot(page,scheme,width+'-panel-'+id);
    await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
   }

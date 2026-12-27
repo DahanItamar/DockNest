@@ -396,6 +396,7 @@
 .map-root .map-list-sub .map-gname{font-weight:600;color:var(--heading);overflow-wrap:anywhere}
 .map-root .map-list-sub .map-caption{margin-left:auto;white-space:nowrap}
 .map-root .map-list-sub svg{flex:none;color:var(--text-muted)}
+.map-root .map-list-sub .map-caption.warn{display:inline-flex;align-items:center;gap:4px}.map-root .map-list-sub .map-caption.warn svg{color:inherit}
 .map-root .map-gfilter-list{display:flex;margin:0 0 var(--spacing)}
 .map-root .map-gfilter-list select{flex:1;min-height:44px;max-width:none}
 .map-root .map-note-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}

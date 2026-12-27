@@ -75,3 +75,8 @@ test('every reason that lists an app under Need attention also marks it, in word
   assert.ok(!facts.connected||words?.warn||facts.reviewDue,JSON.stringify(facts));
  }
 });
+
+test('a backup whose time cannot be read is still a backup',()=>{
+ const state={...good,lastBackup:{...good.lastBackup,capturedAt:'unreadable'}};
+ assert.deepEqual(backupLine('backups',{...facts(state),capturedAt:'unreadable'}),{text:'Backup time not known',warn:false});
+});

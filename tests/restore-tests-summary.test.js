@@ -99,6 +99,17 @@ test('the summary needs a session and refuses API tokens like every other non-au
   assert.ok(!JSON.stringify(body).includes(passed.siteId));
 });
 
+test('finding the apps with a failed restore test reads them through an index', async () => {
+  const { failedTestSites } = await import('../src/restore-tests/views.js');
+  const prepare = db.prepare, seen = [];
+  db.prepare = sql => { seen.push(sql); return prepare.call(db, sql); };
+  try { failedTestSites(); } finally { delete db.prepare; }
+  assert.equal(seen.length, 1);
+  const plan = prepare.call(db, 'EXPLAIN QUERY PLAN ' + seen[0]).all().map(row => row.detail);
+  assert.equal(plan.filter(detail => /^SEARCH restore_tests USING COVERING INDEX restore_tests_site_result /.test(detail)).length >= 2, true, plan.join('\n'));
+  assert.equal(plan.some(detail => /^SCAN restore_tests\b/.test(detail)), false, plan.join('\n'));
+});
+
 test('the app state marks an app whose newest finished restore test failed, for every role', async () => {
   const history = (name, ...results) => {
     const made = site(name);
