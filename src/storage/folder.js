@@ -112,7 +112,7 @@ export async function checkFolder(value) {
   const text = String(value ?? '');
   if (!path.isAbsolute(text) || /[\u0000-\u001f\u007f]/.test(text) || text.length > 500) throw fail('Enter the absolute path of the mounted folder.');
   let real;
-  try { real = await realpath(text); } catch { throw fail('That folder does not exist inside DockNest. Mount it in compose.yaml and restart DockNest.', { publicCode: 'folder_missing' }); }
+  try { real = await realpath(text); } catch { throw fail('That folder does not exist inside DockNest. Mount it in compose.override.yaml and run docker compose up -d.', { publicCode: 'folder_missing' }); }
   const allowed = [];
   for (const entry of config.localStorage) { try { allowed.push(await realpath(entry)); } catch {  } }
   if (!allowed.some(entry => inside(entry, real))) throw fail('That folder is not inside a path listed in DOCKNEST_LOCAL_STORAGE.', { publicCode: 'folder_not_allowed' });
