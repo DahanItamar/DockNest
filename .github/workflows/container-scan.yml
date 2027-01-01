@@ -40,17 +40,17 @@ jobs:
           /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output trivy-docknest.sarif docknest-scan:local
           /tmp/trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output trivy-helper-runtime.sarif docknest-helper-runtime-scan:local
           /tmp/trivy config --quiet --skip-dirs tests --ignorefile .github/trivy-ignore.yaml --format sarif --output trivy-dockerfiles.sarif .
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           sarif_file: trivy-docknest.sarif
           category: trivy-docknest-image
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           sarif_file: trivy-helper-runtime.sarif
           category: trivy-helper-runtime-image
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           sarif_file: trivy-dockerfiles.sarif
