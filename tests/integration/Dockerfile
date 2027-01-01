@@ -1,4 +1,4 @@
-FROM docker:29-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+FROM docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
 # setpriv and nsenter (util-linux) run the restore test's internal web check as nobody inside a copy's network.
 RUN (apk add --no-cache setpriv nsenter || apk add --no-cache util-linux) \
     && apk add --no-cache python3 openssh nginx tar coreutils acl curl nfs-utils cifs-utils samba e2fsprogs xfsprogs losetup \
